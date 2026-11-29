@@ -157,11 +157,46 @@ describe("local folder projects", () => {
     expect(tasksTo(mac.sent)).toEqual([]);
     expect(tasksTo(pc.sent)).toEqual([]);
     await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true }]);
-    expect(tasksTo(pc.sent)).toMatchObject([{ task: { ticket: ticket!.id, light: true } }]);
+    expect(tasksTo(pc.sent)).toMatchObject([{ task: { ticket: ticket!.id, light: true, localProject: { id: project.id, path } } }]);
     expect(tasksTo(mac.sent)).toEqual([]);
     expect(hub.tickets.get(ticket!.id)).toMatchObject({ state: "working", machine: "pc" });
     const refused = await request(`/${project.id}/deactivate`, "POST", {});
     expect(refused.status).toBe(409);
+  });
+
+  it("runs one task at a time in a local project and shows the run with the result", async () => {
+    const project = await create();
+    const pc = connect("pc", "win32");
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true }]);
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const assign = turn(brain, topic, "这个话题属于 Rhino 项目");
+    await assign.call("set_topic_repository", { repository: project.id });
+    assign.finish();
+    for (const words of ["导出最新图纸", "再导出一次"]) {
+      const start = turn(brain, topic, words);
+      const started = await start.call("start_light_task", { ...writing, project: project.id });
+      expect(started.isError, started.text).toBe(false);
+      start.finish();
+    }
+    const [first, second] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
+    expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id]);
+    expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a local project at a time") });
+    const commit = (digit: string) => digit.repeat(40);
+    const run = {
+      project: project.id, run: "20261129-0905_export-the-drawings", owner: null, base: commit("a"), commit: commit("b"), omitted: 0,
+      tracked: { added: ["runs/20261129-0905_export-the-drawings/output/result.md"], changed: ["docs/status.md"], deleted: [] },
+      untracked: { added: ["runs/20261129-0905_export-the-drawings/output/plan.pdf"], changed: [], deleted: [] },
+    };
+    pc.link.receive({ type: "work.event", ticket: first!.id, attempt: 1, seq: 1, at: clock.now(), event: { kind: "delivered", outcome: "done", text: "Exported.", files: [], report: { en: "Exported", zh: "已导出" }, run } });
+    await settled();
+    expect(hub.tickets.get(first!.id)?.state).toBe("delivered");
+    const delivery = hub.conversations.stream(Number.MAX_SAFE_INTEGER, 50, { kind: "repository", repository: project.id }).entries
+      .filter((item) => item.topic.id === topic).map((item) => item.entry).find((entry) => entry.kind === "delivery");
+    expect(delivery).toMatchObject({ text: expect.stringContaining("Run folder: runs/20261129-0905_export-the-drawings") });
+    expect(delivery).toMatchObject({ text: expect.stringContaining(`Commits: ${commit("a").slice(0, 12)}..${commit("b").slice(0, 12)}`) });
+    expect(delivery).toMatchObject({ text: expect.stringContaining("+ runs/20261129-0905_export-the-drawings/output/plan.pdf") });
+    expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id, second!.id]);
   });
 
   it("keeps a local project's work off machines outside its allowed list", async () => {

@@ -61,7 +61,9 @@ import { replaceFile } from "./replace-file.js";
 import { screenshotTransferFolder, stageScreenshots } from "./screenshots.js";
 import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./storage.js";
 import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
-import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
+import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
+import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
+import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 export type WorkMessage = Extract<
   HubToRunner,
@@ -172,6 +174,7 @@ const WorkRecord = z.object({
   workspace: WorkspaceLocation.nullable().optional(),
   handbackProgress: HandbackProgress.nullable().default(null),
   question: z.object({ id: z.uuid(), text: z.string() }).nullable().default(null),
+  local: LocalRunState.nullable().default(null),
   ended: z.boolean(),
 });
 type WorkRecord = z.output<typeof WorkRecord>;
@@ -392,7 +395,19 @@ export function createWorks(options: WorksOptions): Works {
 
   const gitFor = (task: Credentialed, shared = false): Git => createGit(run, environmentOf(task, shared), find("git") ?? "git");
 
-  const placeOf = (work: Work, assignment: TaskAssignment) => taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment);
+  const placeOf = (work: Work, assignment: TaskAssignment) => {
+    const local = work.record.local;
+    return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run });
+  };
+
+  const projectGit = <T>(body: (git: Git) => Promise<T>): Promise<T> => {
+    const gitOptions = { platform: process.platform, environment: options.environment, run, ...(options.findProgram === undefined ? {} : { gitProgram: find("git") ?? "git" }) };
+    const program = projectGitProgram(gitOptions);
+    if (program === undefined) return Promise.reject(new Error("Git is not installed on this machine."));
+    return withProjectGit(gitOptions, program, body);
+  };
+
+  const localHolder = (work: Work): number => work.record.folder ?? work.record.ticket;
 
   const place = (work: Work): BriefPlace => ({
     worktree: work.paths.worktree,
@@ -529,6 +544,16 @@ export function createWorks(options: WorksOptions): Works {
       if (!outcome.ok) {
         return outcome;
       }
+      const local = work.record.local;
+      let run;
+      if (local !== null) {
+        const assignment = work.assignment;
+        try {
+          run = await projectGit((git) => finishLocalRun(git, { state: local, reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()) }));
+        } catch (error) {
+          return { ok: true, event: { kind: "failed", failure: "prepare", reason: `The worker handed back, but the run in ${local.root} could not be recorded: ${messageOf(error)}` } };
+        }
+      }
       return {
         ok: true,
         event: {
@@ -540,6 +565,7 @@ export function createWorks(options: WorksOptions): Works {
           report: outcome.report,
           ...(outcome.products === undefined ? {} : { products: [...outcome.products] }),
           ...(outcome.decisions.length === 0 ? {} : { decisions: [...outcome.decisions] }),
+          ...(run === undefined ? {} : { run }),
         },
       };
     }
@@ -639,7 +665,7 @@ export function createWorks(options: WorksOptions): Works {
       codexConfig: workerCodexConfig,
       processTree: true,
     });
-    const handle = adapter.open({ session, tools: null, ...(task.extraMcp === undefined ? {} : { extraMcp: task.extraMcp }), workspace: work.record.kind === "task" && task.engine === "antigravity" ? scratchFolder(work.paths) : work.paths.worktree }, (event) => onProgram(work, handle, event));
+    const handle = adapter.open({ session, tools: null, ...(task.extraMcp === undefined ? {} : { extraMcp: task.extraMcp }), workspace: work.record.kind === "task" && task.engine === "antigravity" && work.record.local === null ? scratchFolder(work.paths) : work.paths.worktree }, (event) => onProgram(work, handle, event));
     work.handle = handle;
     const pid = handle.processId?.();
     if (pid !== undefined) {
@@ -873,10 +899,39 @@ ${output}` },
     if (!work.stopping) await end(work, report);
   };
 
+  const openRun = async (work: Work, task: TaskAssignment, target: NonNullable<TaskAssignment["localProject"]>): Promise<string | undefined> => {
+    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()) }));
+    if (work.assignment !== task || work.stopping) return undefined;
+    if (!opened.ok) {
+      await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });
+      return undefined;
+    }
+    const located = localTaskPaths(work.paths, target.path, opened.state.run);
+    work.paths = task.engine === "antigravity" ? antigravityTaskPaths(located, task.ticket) : located;
+    work.record = { ...work.record, local: opened.state, workspace: locationOf(work.paths) };
+    save(work);
+    const { state } = opened;
+    return opened.resumed
+      ? `Continued the run ${state.run} in ${state.root} from ${state.base}`
+      : `Started the run ${state.run} in ${state.root} from ${state.base}${state.ownerChanges === null ? "" : ` after committing the owner's changes as ${state.ownerChanges}`}`;
+  };
+
   const beginTask = async (work: Work, task: TaskAssignment) => {
-    emit(work, { kind: "phase", phase: "preparing", detail: `Preparing the scratch folder ${scratchFolder(work.paths)}${task.checkout === null ? "" : ` and a checkout of ${task.checkout.repository}`}` });
+    const target = task.localProject;
+    emit(work, { kind: "phase", phase: "preparing", detail: target === undefined
+      ? `Preparing the scratch folder ${scratchFolder(work.paths)}${task.checkout === null ? "" : ` and a checkout of ${task.checkout.repository}`}`
+      : `Preparing a run in the local project ${target.id} at ${target.path}` });
     const details: string[] = [];
     try {
+      if (target !== undefined) {
+        const pending = openRun(work, task, target);
+        work.preparing = pending;
+        const detail = await pending.finally(() => {
+          work.preparing = undefined;
+        });
+        if (detail === undefined || work.assignment !== task || work.stopping) return;
+        details.push(detail);
+      }
       const files = new Map<string, string>();
       for (const material of task.materials) {
         if (material.attachment !== null && material.attachment !== undefined) {
@@ -887,7 +942,7 @@ ${output}` },
         return;
       }
       prepareScratch(work.paths, task.materials, files);
-      details.push(`Prepared the scratch folder ${scratchFolder(work.paths)} with ${task.materials.length} material(s)`);
+      details.push(`Prepared the ${target === undefined ? "scratch" : "run"} folder ${scratchFolder(work.paths)} with ${task.materials.length} material(s)`);
       const credentialed = credentialedOf(task);
       if (task.checkout !== null && credentialed !== undefined) {
         await learnIdentity(credentialed).catch(() => undefined);
@@ -1012,6 +1067,7 @@ ${output}` },
       workspace,
       handbackProgress: sameAttempt ? existing.record.handbackProgress : null,
       question: sameAttempt ? existing.record.question : null,
+      local: existing === undefined ? null : existing.record.local,
       ended: false,
     };
     const work = blank(record, paths);
@@ -1026,7 +1082,8 @@ ${output}` },
     changed();
     try {
       const projects = storage.projectsDir;
-      if (workspace === null && projects !== undefined && !("assignment" in given && given.assignment.localBuild === true)) {
+      const localProject = "assignment" in given && given.assignment.localProject !== undefined;
+      if (workspace === null && projects !== undefined && !localProject && !("assignment" in given && given.assignment.localBuild === true)) {
         await preparing(work, async () => {
           if (work.stopping) return;
           const credentialed = "code" in given ? given.code : credentialedOf(given.assignment);
@@ -1045,7 +1102,14 @@ ${output}` },
       }
       if (work.stopping) return;
       if ("assignment" in given && task.engine === "antigravity") work.paths = antigravityTaskPaths(work.paths, task.ticket);
-      if (existing !== undefined && !sameAttempt && "assignment" in given && !given.assignment.takeover) clearOutput(work.paths);
+      if (existing !== undefined && !sameAttempt && "assignment" in given && !given.assignment.takeover) {
+        if (localProject) {
+          rmSync(work.paths.handback, { force: true });
+          rmSync(taskQuestionPath(work.paths), { force: true });
+        } else {
+          clearOutput(work.paths);
+        }
+      }
       const artifacts = await ticketArtifacts(options.home, storage.artifactsDir, repository || null, task.ticket);
       if (work.stopping) return;
       work.paths = { ...work.paths, artifacts };
@@ -1261,7 +1325,21 @@ ${output}` },
       }
       emit(work, { kind: "stopped", saved: saved.saved, detail: saved.detail });
     }
-    if (remove) {
+    if (remove && work.record.local !== null) {
+      const local = work.record.local;
+      const holder = localHolder(work);
+      const sharing = [...works.values()].some((other) => other !== work && other.live && other.record.local?.root === local.root && localHolder(other) === holder);
+      try {
+        if (!sharing && releaseLocalRun(local.root, holder)) log(`Released the run lock of ${local.project} at ${local.root}`);
+      } catch (error) {
+        log(`Could not release the run lock at ${local.root}: ${messageOf(error)}`);
+      }
+      emit(work, { kind: "phase", phase: "removed", detail: `Left the local project folder ${local.root} and its run folder runs/${local.run} in place` });
+      rmSync(work.paths.folder, { recursive: true, force: true });
+      if (works.get(ticket) === work) {
+        works.delete(ticket);
+      }
+    } else if (remove) {
       const git = task === undefined ? createGit(run, mergeEnvironment(clean, {}), find("git") ?? "git") : gitFor(task, work.paths.shared);
       try {
         if (work.record.kind === "code" && work.record.workspace != null) {

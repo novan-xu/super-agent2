@@ -31,6 +31,10 @@ export function taskPaths(home: string, ticket: number, repository: string | nul
   return { clone: join(home, "repos", owner, name), worktree: join(home, "worktrees", `${name}-t${folderOf}`), folder, handback: join(folder, "handback.json"), scratch };
 }
 
+export function localTaskPaths(paths: WorkPaths, root: string, run: string): WorkPaths {
+  return { ...paths, worktree: root, scratch: join(root, "runs", run) };
+}
+
 export function antigravityTaskPaths(paths: WorkPaths, ticket: number): WorkPaths {
   return { ...paths, handback: join(scratchFolder(paths), `.superagent2-t${ticket}`, "handback.json") };
 }
@@ -323,9 +327,16 @@ export interface TaskPlace {
   readonly machine: string | undefined;
   readonly deployment?: DeploymentFile | undefined;
   readonly artifacts?: ArtifactFolder;
+  readonly project?: LocalProjectPlace | undefined;
 }
 
-export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"], commit: string | null, machine: string | undefined, deployment?: DeploymentFile): TaskPlace {
+export interface LocalProjectPlace {
+  readonly id: string;
+  readonly root: string;
+  readonly run: string;
+}
+
+export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"], commit: string | null, machine: string | undefined, deployment?: DeploymentFile, project?: LocalProjectPlace): TaskPlace {
   return {
     scratch: scratchFolder(paths),
     input: inputFolder(paths),
@@ -337,7 +348,27 @@ export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"]
     machine,
     deployment,
     ...(paths.artifacts === undefined ? {} : { artifacts: paths.artifacts }),
+    ...(project === undefined ? {} : { project }),
   };
+}
+
+export function localProjectLines(place: TaskPlace): string[] {
+  const project = place.project;
+  if (project === undefined) return [];
+  return [
+    "",
+    "# Local project",
+    "",
+    `You work directly in the local project ${project.id}, whose folder is ${project.root}; it is your working folder.`,
+    `Your run folder is ${place.scratch} (runs/${project.run} in the project): your material is in its input folder and the files you hand back go in its output folder.`,
+    "Read AGENTS.md, docs/status.md and docs/method.md in the project first, and update docs/status.md at the end with where the work stands and where to resume.",
+    "The owner's boundary rules:",
+    "- Change files offline only inside the project folder. You may read files outside it, and copy them into the folder to change them there, but never change a file outside the folder in place.",
+    "- A document the owner has open, for example a model open in Rhino reached through live MCP tools, may be changed live even when its file is outside the folder.",
+    "- Only one task runs in a local project at a time; the runner holds the project for you until you hand back.",
+    "The runner committed any uncommitted changes of the owner before you started, and records every file outside Git; after you hand back it commits your changes and reports the files you changed to the owner.",
+    "Do not commit, reset or rewrite the project's Git history yourself.",
+  ];
 }
 
 export function deploymentInstructions(task: TaskAssignment, place: TaskPlace): string[] {
@@ -361,7 +392,7 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
     ...(task.ticketReference === undefined ? [] : [`You are working on ticket ${task.ticketReference}.`]),
     `Title: ${task.title}`,
     ...(place.machine === undefined ? [] : [`This machine: ${place.machine}`]),
-    `Scratch folder: ${place.scratch}`,
+    ...(place.project === undefined ? [`Scratch folder: ${place.scratch}`] : [`Project folder: ${place.project.root}`, `Run folder: ${place.scratch}`]),
     `Material folder: ${place.input}`,
     `Output folder: ${place.output}`,
     ...(repository === undefined || place.checkout === null
@@ -379,6 +410,7 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
     "",
     task.materials.length === 0 ? "There is no material beyond the task text." : "Material, and where each piece comes from:",
     ...task.materials.map(materialLine),
+    ...localProjectLines(place),
     ...(task.agentWringArticle === true ? [
       "",
       "# Agent_wring article delivery",

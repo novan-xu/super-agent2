@@ -47,7 +47,7 @@ import { commandIssueHost, createIssueFiler, type IssueHost } from "./filing.js"
 import { createFollowUps, createFollowUpRecords } from "./follow-ups.js";
 import { createTicketService, type TicketService, type TicketWork } from "./tickets.js";
 import { createStartDefaults, type StartDefaults, type SubscriptionAdjustment } from "./defaults.js";
-import { createWorkService, type WorkService } from "./work.js";
+import { createWorkService, deliveredText, type WorkService } from "./work.js";
 import { createTicketFiles } from "./files.js";
 import { createLightTransfer } from "./transfer.js";
 import { isAgentWringWriting } from "./agent-wring.js";
@@ -348,6 +348,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         files,
         attachments,
         defaults,
+        localProject: (id) => localProjects.get(id),
         ...(options.workTicker === undefined ? {} : { ticker: options.workTicker }),
         ...(config.workerSilenceMinutes === undefined ? {} : { silenceMinutes: config.workerSilenceMinutes }),
         ...(options.localInstallation === undefined ? {} : { pauseLocalWork: () => taskTickets?.pausesLocalWork() === true }),
@@ -372,7 +373,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           }
           const entry = told.writeDelivery(ticket.conversation, {
             ticket: ticket.id, title: ticket.title, report: article ? undefined : event.report,
-            text: article ? null : ticket.light === "agent_wring" && event.text !== null ? `${event.report.zh}\n\n${event.text}` : event.text,
+            text: article ? null : ticket.light === "agent_wring" && event.text !== null ? `${event.report.zh}\n\n${event.text}` : deliveredText(event),
             files: delivered.map(({ name, size }) => ({ name, size })), light: true, prompt: "",
           });
           return () => {
