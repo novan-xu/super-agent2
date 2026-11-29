@@ -11,6 +11,7 @@ import { type Prober, probePrograms, programDefinitions, systemProber } from "./
 import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps } from "./program-update.js";
 import { createUpdater, systemSteps, type Updater, type UpdateSteps } from "./update.js";
 import { MachineStorage } from "./storage.js";
+import { createLocalProjectReaches, type PathProbe, systemPathProbe } from "./local-projects.js";
 import { createWorks, type WorkMessage, type Works, type WorksOptions } from "./works.js";
 
 export interface RunnerServiceOptions {
@@ -35,6 +36,7 @@ export interface RunnerServiceOptions {
   readonly confirmed?: () => void;
   readonly updateSteps?: UpdateSteps;
   readonly programUpdateSteps?: ProgramUpdateSteps;
+  readonly pathProbe?: PathProbe;
 }
 
 export interface RunnerService {
@@ -92,6 +94,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       }
     });
   };
+  const localProjects = createLocalProjectReaches({ platform, probe: options.pathProbe ?? systemPathProbe(), changed: () => bound?.update(), log });
   const ledger = createLedger({ path: files.running });
   const leftovers = await ledger.cleanup();
   if (leftovers.length > 0) {
@@ -136,12 +139,14 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     repositoryChecks: true as const,
     updatingPrograms,
     storage: storageReport,
+    localProjects: localProjects.report(),
     load,
     ...(options.version === undefined ? {} : { version: options.version }),
   });
   const link = createRunnerLink({
     config,
     setStorage: (settings) => { storage.apply(settings); refreshStorage(); },
+    setLocalProjects: (projects) => { void localProjects.set(projects); },
     refreshAllowance: () => requestAllowance(),
     allowanceMode: (read) => setAllowanceMode(read),
     refreshPrograms: (id) => requestPrograms(id),
@@ -236,7 +241,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const loadTimer = setInterval(refreshLoad, loadSampleInterval);
   loadTimer.unref();
   refreshStorage();
-  const storageTimer = setInterval(refreshStorage, 30000);
+  const storageTimer = setInterval(() => { refreshStorage(); void localProjects.refresh(); }, 30000);
   storageTimer.unref();
   const probed = probe().then(() => programUpdater?.check()).catch((error: unknown) => log(`Could not list the programs: ${error instanceof Error ? error.message : String(error)}`));
   const timer = setInterval(() => {
@@ -284,6 +289,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         await probe();
         if (reading !== undefined) await reading;
         await readAllowance();
+        await localProjects.refresh();
         for (const id of ids) link.send({ type: "report", machine: report(), refreshId: id });
       } catch (error) {
         log(`Could not recheck the programs: ${String(error)}`);

@@ -24,3 +24,17 @@ it("renders fixed tabs, counts and status in persistent opening order", () => {
   expect(html).toContain('class="count">1</span>');
   expect(html.match(/wb-tab-close/g)).toHaveLength(3);
 });
+
+it("shows active local projects next to the repositories with a local mark", () => {
+  const task = ticket(3, { form: "task", repository: null, project: "local:rhino", state: "working", work: workStatus() });
+  const local = { path: "V:\Rhino", machines: null, createdAt: 1, updatedAt: 1 };
+  const html = renderToStaticMarkup(<RepositoryTabs repositories={[{ repository: "org/code", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 1 }]}
+    localProjects={[{ ...local, id: "local:rhino", name: "Rhino flows", active: true }, { ...local, id: "local:old", name: "Old flows", active: false }]}
+    tickets={[task]} topics={[]} waiting={initialWaiting} selected="local:rhino" select={() => undefined} order={async () => true} pin={async () => true} />);
+  expect(html.indexOf("org/code")).toBeLessThan(html.indexOf("Rhino flows"));
+  expect(html).toContain(`<span class="wb-tab-local">${text("workbench.local")}</span>`);
+  expect(html).toContain('data-repository="local:rhino" class="wb-tab is-active"');
+  expect(html).not.toContain("Old flows");
+  expect(html.match(/wb-tab-close/g)).toHaveLength(1);
+  expect(html).toContain('class="count">1</span>');
+});

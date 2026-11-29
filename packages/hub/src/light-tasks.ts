@@ -1,4 +1,4 @@
-import { GeneratedText, LightTaskMode, Platform, Difficulty, RepositoryName, TaskMaterial, MachineName, ProgramId, type Ticket } from "@super-agent2/protocol";
+import { GeneratedText, LightTaskMode, Platform, Difficulty, ProjectName, TaskMaterial, MachineName, ProgramId, type Ticket } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { HubDatabase } from "./database.js";
 import { ownerConfirmation } from "./owner-confirmation.js";
@@ -10,7 +10,7 @@ export const LightTaskRequest = z.strictObject({
   summary: GeneratedText,
   task: z.string().trim().min(1),
   kind: z.enum(["writing", "operation"]),
-  project: RepositoryName.optional(),
+  project: ProjectName.optional(),
   materials: z.array(TaskMaterial),
   mode: LightTaskMode.default("transfer"),
   platform: Platform.default("any"),

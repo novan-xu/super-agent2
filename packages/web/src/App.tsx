@@ -152,12 +152,13 @@ export function App() {
   const [workPane, setWorkPane] = useState<"canvas" | "panel">("canvas");
   const [workTicket, setWorkTicket] = useState<number | null>(null);
   const pinnedRepositories = useMemo(() => page.settings?.repositories.filter((row) => row.pinned).map(({ repository, alias }) => ({ repository, alias })) ?? [], [page.settings?.repositories]);
+  const workRepositories = useMemo(() => [...pinnedRepositories, ...(page.settings?.localProjects ?? []).filter((project) => project.active).map((project) => ({ repository: project.id, alias: project.name }))], [pinnedRepositories, page.settings?.localProjects]);
   const selectWorkRepository = useCallback((repository: string | null | undefined) => { setWorkRepository(repository); setWorkTopic(null); }, []);
   useEffect(() => {
     if (typeof workRepository !== "string" || page.settings === null) return;
-    const current = pinnedRepositories.find((row) => row.repository.toLowerCase() === workRepository.toLowerCase())?.repository;
+    const current = workRepositories.find((row) => row.repository.toLowerCase() === workRepository.toLowerCase())?.repository;
     if (current !== workRepository) selectWorkRepository(current);
-  }, [page.settings, pinnedRepositories, selectWorkRepository, workRepository]);
+  }, [page.settings, workRepositories, selectWorkRepository, workRepository]);
   const workScope = useMemo(() => workbenchScope(workRepository), [workRepository]);
   const inWorkbench = route.view === "workbench";
   const conversationId = inWorkbench ? workTopic : route.view === "conversations" ? route.conversation : null;
@@ -177,6 +178,10 @@ export function App() {
   const repositories = useMemo(
     () => conversationRepositories(page.repositories, [...page.tickets.open, ...page.list], scope),
     [page.repositories, page.tickets.open, page.list, scope],
+  );
+  const projectLabels = useMemo(
+    () => new Map((page.settings?.localProjects ?? []).map((project) => [project.id.toLowerCase(), text("workbench.localProject", { name: project.name })] as const)),
+    [page.settings?.localProjects],
   );
   const ticketId = inWorkbench ? workTicket : route.view === "ticket" ? route.ticket : null;
 
@@ -354,7 +359,7 @@ export function App() {
   const known = useMemo(() => new Map(page.tickets.open.map((ticket) => [ticket.id, ticket])), [page.tickets.open]);
 
   const { linked, model } = page.brain;
-  const conversationTabs = <ConversationTabs scope={scope} transfer={inTransfer} repositories={repositories} navigate={navigate} />;
+  const conversationTabs = <ConversationTabs scope={scope} transfer={inTransfer} repositories={repositories} labels={projectLabels} navigate={navigate} />;
 
   return (
     <FeatureContext.Provider value={features}>
@@ -376,7 +381,7 @@ export function App() {
       hasPeers={Boolean(page.peers?.length)}
       allowance={<AllowanceSidebar report={page.allowance} now={now} />}
       collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />}
-      headerTabs={inWorkbench ? <RepositoryTabs repositories={page.settings?.repositories ?? []} tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={(repository) => { selectWorkRepository(repository); setWorkTicket(null); setWorkPane("canvas"); }} pin={(repository, pinned) => controller.setPinned(repository, pinned)} order={(repositories) => controller.setRepositoryOrder(repositories)} /> : undefined}
+      headerTabs={inWorkbench ? <RepositoryTabs repositories={page.settings?.repositories ?? []} localProjects={page.settings?.localProjects ?? []} tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={(repository) => { selectWorkRepository(repository); setWorkTicket(null); setWorkPane("canvas"); }} pin={(repository, pinned) => controller.setPinned(repository, pinned)} order={(repositories) => controller.setRepositoryOrder(repositories)} /> : undefined}
       actions={<>
         {peer === undefined ? null : <a className="btn btn-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="od-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
         {section === "memory" ? (
@@ -418,7 +423,7 @@ export function App() {
           tickets={page.tickets.open}
           pane={workPane}
           setPane={setWorkPane}
-          pinnedRepositories={pinnedRepositories}
+          pinnedRepositories={workRepositories}
           waiting={page.waiting}
           actions={cardActions}
           repository={workRepository}

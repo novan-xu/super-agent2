@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { type Clock, type Sleep, systemClock, systemSleep } from "./clock.js";
 import { ticketReferences } from "./ticket-codes.js";
-import { openTicketStates, RoutingProposal, type TopicScope } from "@super-agent2/protocol";
+import { isLocalProjectId, localProjectPrefix, openTicketStates, RoutingProposal, type TopicScope } from "@super-agent2/protocol";
 import {
   adjusted,
   bigramConfiguration,
@@ -125,6 +125,7 @@ const ItemRow = EntryRow.extend({ streaming: z.number().int().optional() });
 const Id = z.object({ id: z.string() });
 const Conversation = z.object({ conversation_id: z.string() });
 const Repository = z.object({ repository: z.string() });
+const LocalProjectRow = z.object({ id: z.string(), name: z.string() });
 const StoredVector = z.object({ vector: z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength > 0 && bytes.byteLength % 4 === 0) });
 const Body = z.looseObject({
   text: z.string().optional(),
@@ -195,12 +196,17 @@ function escaped(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function namedRepository(text: string, known: readonly string[]): string | null {
+export function namedRepository(text: string, known: readonly string[], aliases: ReadonlyMap<string, string> = new Map()): string | null {
   const lowered = text.toLowerCase();
   const found = new Map<string, string>();
   for (const repository of known) {
     const full = repository.toLowerCase();
-    const name = full.slice(full.indexOf("/") + 1);
+    const name = isLocalProjectId(full) ? full.slice(localProjectPrefix.length) : full.slice(full.indexOf("/") + 1);
+    const alias = aliases.get(full)?.trim().toLowerCase();
+    if (alias !== undefined && alias.length > 1 && lowered.includes(alias)) {
+      found.set(full, repository);
+      continue;
+    }
     const whole = (value: string) => new RegExp(`(?<![\\w./-])${escaped(value)}(?![\\w/-]|\\.\\w)`).test(lowered);
     if (whole(full) || whole(name)) {
       found.set(full, repository);
@@ -265,7 +271,9 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
     SELECT coalesce(repository, project) AS repository FROM tickets
     WHERE (repository IS NOT NULL OR project IS NOT NULL) AND joined_into IS NULL AND state IN (${openTicketStates.map(() => "?").join(", ")})
     UNION SELECT repository FROM repositories WHERE github_archived = 0 AND (pinned = 1 OR listed = 1 OR retained = 1)
+    UNION SELECT id FROM local_projects WHERE active = 1
   `);
+  const localProjectNames = connection.prepare("SELECT id, name FROM local_projects WHERE active = 1");
   const insertDecision = connection.prepare(`
     INSERT INTO routing_decisions (
       entry, decided_at, scope, candidates, configuration, fallback_reason, rule, topic, placed_in, best_topic, best_score, runner_up_score,
@@ -604,7 +612,11 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
         known.set(name.toLowerCase(), name);
       }
     }
-    return namedRepository(text, [...known.values()]);
+    const aliases = new Map(localProjectNames.all().map((row) => {
+      const project = LocalProjectRow.parse(row);
+      return [project.id.toLowerCase(), project.name] as const;
+    }));
+    return namedRepository(text, [...known.values()], aliases);
   };
 
   const finish = (context: Context, { decision: decided, scores }: Evaluation, shadow: Evaluation | null, fallback: string | null): Routing => ({

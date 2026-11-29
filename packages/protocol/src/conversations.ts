@@ -3,7 +3,7 @@ import { ScreenshotReport } from "./ui-screenshots.js";
 import { Attachment, AttachmentId } from "./attachments.js";
 import { Questions, QuestionAnswers } from "./questions.js";
 import { GeneratedText } from "./generated.js";
-import { RepositoryName } from "./repositories.js";
+import { ProjectName } from "./repositories.js";
 
 export const providers = ["gpt", "claude", "deepseek"] as const;
 export const Provider = z.enum(providers);
@@ -18,7 +18,7 @@ export const MessageId = z.string().min(1).max(256);
 export const TopicScope = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("daily") }),
   z.object({ kind: z.literal("code") }),
-  z.object({ kind: z.literal("repository"), repository: RepositoryName }),
+  z.object({ kind: z.literal("repository"), repository: ProjectName }),
 ]);
 export type TopicScope = z.infer<typeof TopicScope>;
 
@@ -41,7 +41,7 @@ export const Conversation = z.object({
   title: z.string(),
   state: ConversationState,
   topicState: z.enum(["active", "archived"]).default("active"),
-  repository: RepositoryName.nullable().default(null),
+  repository: ProjectName.nullable().default(null),
   needsRepository: z.literal(true).optional(),
   system: z.literal(true).optional(),
   mergedInto: ConversationId.optional(),
@@ -146,7 +146,7 @@ export type BrainStatus = z.infer<typeof BrainStatus>;
 export const ConversationList = z.object({
   brain: BrainStatus,
   conversations: z.array(Conversation),
-  repositories: z.array(RepositoryName).optional(),
+  repositories: z.array(ProjectName).optional(),
 });
 export type ConversationList = z.infer<typeof ConversationList>;
 

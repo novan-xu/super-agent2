@@ -30,6 +30,7 @@ import {
   type Platform,
   type RepairOpener,
   RepositoryName,
+  ProjectName,
   fitsForm,
   fitsPlatform,
   hasStartPins,
@@ -937,8 +938,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       || request.task.deploys === true || request.task.commitRef != null || request.conversation === undefined || (request.waitsFor?.length ?? 0) > 0)) {
       throw new TicketError("A light task must be a standalone task without a checkout, commit or deployment.");
     }
-    if (request.project !== undefined && (form !== "task" || request.repository !== null || !RepositoryName.safeParse(request.project).success)) {
-      throw new TicketError("Use project as owner/name for a task ticket without a checkout.");
+    if (request.project !== undefined && (form !== "task" || request.repository !== null || !ProjectName.safeParse(request.project).success)) {
+      throw new TicketError("Use project as owner/name or local:<slug> for a task ticket without a checkout.");
     }
     if (request.task !== undefined && form !== "task") {
       throw new TicketError("Only a task ticket has a task");

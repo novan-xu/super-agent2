@@ -7,6 +7,9 @@ import {
   EngineTable,
   engineOrder,
   hasStartPins,
+  isLocalProjectId,
+  type LocalProject,
+  reachesLocalProject,
   requiredMachineFor,
   isComplete,
   type EngineContext,
@@ -55,6 +58,7 @@ export interface StartDefaults {
   recovered(program: ProgramId, at: number, model?: string): boolean;
   machines(): MachineChoice[];
   machinesFor(ticket: Ticket): MachineChoice[];
+  eligible(ticket: Ticket): MachineChoice[];
   resolve(ticket: Ticket, owner?: OwnerChoice): StartChoice;
   subscribe(listener: DefaultsListener): () => void;
   changed(): void;
@@ -67,6 +71,7 @@ export interface StartDefaultsOptions {
   readonly adjust?: SubscriptionAdjustment;
   readonly lowBalance?: number;
   readonly providerOrder?: () => readonly Provider[] | undefined;
+  readonly localProject?: (id: string) => LocalProject | undefined;
 }
 
 const tableKey = "engine_table";
@@ -141,6 +146,15 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
   };
 
   const machines = (): MachineChoice[] => machineChoices(options.statuses());
+  const eligible = (ticket: Ticket): MachineChoice[] => {
+    const offered = [...deploymentMachinesFor(ticket, machines())];
+    const project = ticket.repository === null && ticket.project !== undefined && isLocalProjectId(ticket.project) ? ticket.project : undefined;
+    if (project === undefined) return offered;
+    const registered = options.localProject?.(project);
+    if (registered === undefined) return [];
+    const statuses = options.statuses();
+    return offered.filter((machine) => statuses.some((status) => status.name === machine.name && reachesLocalProject(registered, status)));
+  };
 
   const marks = (): ProviderMark[] =>
     selectMarks.all().flatMap((row) => {
@@ -212,7 +226,8 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
       return true;
     },
     machines,
-    machinesFor: (ticket) => machinesFor(ticket.platform, deploymentMachinesFor(ticket, machines()), ticket.machinePinned === true ? null : ticket.requiredMachine),
+    eligible,
+    machinesFor: (ticket) => machinesFor(ticket.platform, eligible(ticket), ticket.machinePinned === true ? null : ticket.requiredMachine),
     resolve: (ticket, owner = ticket.ownerChoice) => {
       const input = {
         kind: ticket.kind,
@@ -225,8 +240,8 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
         owner,
       };
       const choices = table();
-      const eligible = deploymentMachinesFor(ticket, machines());
-      const online = ticket.machinePinned === true ? machinesFor(ticket.platform, eligible) : eligible;
+      const offered = eligible(ticket);
+      const online = ticket.machinePinned === true ? machinesFor(ticket.platform, offered) : offered;
       const context = contextOf();
       const ordinary = resolveStart(input, choices, online, context);
       const link = followUps.get(ticket.id);

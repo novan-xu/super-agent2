@@ -119,6 +119,19 @@ describe("the runner's link", () => {
     await link.close();
   });
 
+  it("hands the registered local projects to the runner", async () => {
+    const hub = fakeHub();
+    const given: unknown[] = [];
+    const link = createRunnerLink({ config, report: () => report, connect: hub.connect, setLocalProjects: (projects) => { given.push(projects); } });
+    link.start();
+    const socket = await hub.until(() => hub.sockets[0]);
+    socket.events.open();
+    socket.events.message(JSON.stringify({ type: "welcome", protocol: protocolVersion, name: "pc" }));
+    socket.events.message(JSON.stringify({ type: "projects.set", projects: [{ id: "local:rhino", path: "V:\\Rhino" }] }));
+    expect(given).toEqual([[{ id: "local:rhino", path: "V:\\Rhino" }]]);
+    await link.close();
+  });
+
   it("runs no command the hub sends, and ignores a kind of message it does not know without dropping the link", async () => {
     const hub = fakeHub();
     const events: LinkEvent[] = [];

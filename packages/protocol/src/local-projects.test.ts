@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import {
+  ConversationList,
+  HubToRunner,
+  isLocalProjectId,
+  LocalProjectCreate,
+  LocalProjectId,
+  localProjectMachines,
+  localProjectRefusal,
+  localProjectSlug,
+  localProjectTargets,
+  MachineReport,
+  ProjectName,
+  projectOf,
+  RepositoryName,
+  Ticket,
+} from "./index.js";
+
+const project = { id: "local:rhino", name: "Rhino", path: "V:\\Rhino", machines: null, active: true, createdAt: 1, updatedAt: 1 };
+
+describe("local project identifiers", () => {
+  it("accepts local:<slug> and keeps it apart from owner/name", () => {
+    for (const id of ["local:rhino", "local:a", "local:rhino-flows-2", `local:${"a".repeat(63)}`]) expect(LocalProjectId.safeParse(id).success, id).toBe(true);
+    for (const id of ["local:", "local:-rhino", "local:Rhino", "local:rhino_flows", "local:rhino/flows", `local:${"a".repeat(64)}`, "rhino", "Local:rhino"]) {
+      expect(LocalProjectId.safeParse(id).success, id).toBe(false);
+    }
+    expect(RepositoryName.safeParse("local:rhino").success).toBe(false);
+    expect(LocalProjectId.safeParse("novan-xu/super-agent2").success).toBe(false);
+    expect(ProjectName.safeParse("local:rhino").success).toBe(true);
+    expect(ProjectName.safeParse("novan-xu/super-agent2").success).toBe(true);
+    expect(ProjectName.safeParse("rhino").success).toBe(false);
+    expect(projectOf("local:rhino")).toEqual({ kind: "local", id: "local:rhino" });
+    expect(projectOf("novan-xu/super-agent2")).toEqual({ kind: "github", repository: "novan-xu/super-agent2" });
+    expect(projectOf("rhino")).toBeUndefined();
+    expect(isLocalProjectId("local:rhino")).toBe(true);
+    expect(isLocalProjectId(null)).toBe(false);
+  });
+
+  it("lets topics and tickets reference either project kind", () => {
+    const conversation = { id: "topic", title: "Rhino", state: "idle", provider: null, createdAt: 1, updatedAt: 1 };
+    const list = ConversationList.parse({ brain: { linked: true }, conversations: [{ ...conversation, repository: "local:rhino" }], repositories: ["local:rhino", "owner/name"] });
+    expect(list.conversations[0]?.repository).toBe("local:rhino");
+    expect(Ticket.shape.project.safeParse("local:rhino").success).toBe(true);
+    expect(Ticket.shape.project.safeParse("owner/name").success).toBe(true);
+    expect(Ticket.shape.repository.safeParse("local:rhino").success).toBe(false);
+  });
+
+  it("derives slugs from names and refuses local projects for code tools", () => {
+    expect(localProjectSlug("Rhino Flows (V2)")).toBe("rhino-flows-v2");
+    expect(localProjectSlug("工程流程")).toBe("project");
+    expect(localProjectSlug("Café")).toBe("cafe");
+    expect(LocalProjectCreate.safeParse({ name: "Rhino", path: "V:\\Rhino" }).success).toBe(true);
+    expect(LocalProjectCreate.safeParse({ name: "Rhino", path: "" }).success).toBe(false);
+    expect(LocalProjectCreate.safeParse({ name: "Rhino", path: "V:\\Rhino", slug: "local:rhino" }).success).toBe(false);
+    expect(localProjectRefusal("local:rhino", "file_issue")).toContain("no GitHub issues or pull requests");
+    expect(localProjectRefusal("owner/name", "file_issue")).toBeUndefined();
+  });
+});
+
+describe("local project reach", () => {
+  const reach = (reachable: boolean, path = project.path) => ({ localProjects: [{ id: project.id, path, reachable }] });
+
+  it("lists the online, allowed machines that report the current path reachable", () => {
+    const machines = [
+      { name: "pc", online: true, report: reach(true) },
+      { name: "mac", online: true, report: reach(false) },
+      { name: "laptop", online: false, report: reach(true) },
+      { name: "old", online: true, report: {} },
+      { name: "moved", online: true, report: reach(true, "W:\\Rhino") },
+      { name: "none", online: true, report: null },
+    ];
+    expect(localProjectMachines(project, machines)).toEqual(["pc"]);
+    expect(localProjectMachines({ ...project, machines: ["mac"] }, machines)).toEqual([]);
+    expect(localProjectMachines({ ...project, active: false }, machines)).toEqual([]);
+  });
+
+  it("sends each machine only the active projects it is allowed to work in", () => {
+    const others = [{ ...project, id: "local:other", machines: ["mac"] }, { ...project, id: "local:gone", active: false }];
+    expect(localProjectTargets([project, ...others], "pc")).toEqual([{ id: "local:rhino", path: "V:\\Rhino" }]);
+    expect(localProjectTargets([project, ...others], "mac").map(({ id }) => id)).toEqual(["local:rhino", "local:other"]);
+  });
+
+  it("carries reach in machine reports and the registry in hub messages", () => {
+    const report = MachineReport.parse({
+      hostname: "pc", platform: "win32", release: "1", arch: "x64", user: "owner", slots: { total: 1, free: 1 }, programs: [],
+      localProjects: [{ id: "local:rhino", path: "V:\\Rhino", reachable: false, problem: "not-found" }],
+    });
+    expect(report.localProjects).toEqual([{ id: "local:rhino", path: "V:\\Rhino", reachable: false, problem: "not-found" }]);
+    const message = { type: "projects.set", projects: [{ id: "local:rhino", path: "V:\\Rhino" }] };
+    expect(HubToRunner.parse(message)).toEqual(message);
+    expect(HubToRunner.safeParse({ type: "projects.set", projects: [{ id: "rhino", path: "V:\\Rhino" }] }).success).toBe(false);
+  });
+});

@@ -39,6 +39,7 @@ export class PeerRelay {
   private readonly reconcile: ReturnType<typeof setInterval>;
   private previous = "";
   private closed = false;
+  private readonly watches = new Set<() => void>();
 
   constructor(private readonly options: PeerRelayOptions, private readonly announce: (peers: readonly PeerStatus[]) => void) {
     this.previous = JSON.stringify(this.status());
@@ -100,7 +101,9 @@ export class PeerRelay {
         this.refresh();
       });
       client.once("close", () => session.destroy());
-      watchPeer(client, () => this.options.store.find(peer.name)?.clientId === peer.clientId);
+      const stop = watchPeer(client, () => !this.closed && this.options.store.find(peer.name)?.clientId === peer.clientId);
+      this.watches.add(stop);
+      client.once("close", () => this.watches.delete(stop));
     });
   }
 
@@ -201,6 +204,8 @@ export class PeerRelay {
     this.closed = true;
     this.links.clear();
     clearInterval(this.reconcile);
+    for (const stop of this.watches) stop();
+    this.watches.clear();
     for (const socket of this.sockets.clients) socket.terminate();
     this.sockets.close();
   }

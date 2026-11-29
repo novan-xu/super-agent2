@@ -1,0 +1,229 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type HubToRunner, type LocalProject, type LocalProjectReach, type MachineReport, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { BrainLink } from "./conversations.js";
+import type { Hub } from "./hub.js";
+import type { RunnerLink } from "./runners.js";
+import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
+import { requestBrainTool } from "./testing/brain-tools.js";
+import { startTestHub } from "./testing/http.js";
+
+const path = "V:\\Engineering\\Rhino flows";
+const writing = {
+  title: { en: "Export the drawings", zh: "导出图纸" },
+  summary: { en: "Export the latest drawings", zh: "导出最新图纸" },
+  task: "Export the latest drawings from the project folder.",
+  kind: "operation",
+  reason: { en: "A routine export", zh: "常规导出" },
+};
+
+function machineReport(hostname: string, platform: MachineReport["platform"], localProjects: LocalProjectReach[] | null): MachineReport {
+  return {
+    hostname, platform, release: "1", arch: "x64", user: "owner", slots: { total: 2, free: 2 }, allowances: [],
+    programs: (["codex", "claude"] as const).map((id) => ({
+      id, installed: true, path: id, version: "1", source: "program" as const, problem: null,
+      models: [{ id: startingEngineTable[id].standard.model, efforts: [startingEngineTable[id].standard.effort] }],
+    })),
+    ...(localProjects === null ? {} : { localProjects }),
+  };
+}
+
+let dataDir: string;
+let clock: TestClock;
+let key: SigningKey;
+let hub: Hub;
+
+beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "hub-local-projects-"));
+  key = await signingKey("key-1");
+  clock = new TestClock();
+  hub = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, workTicker: () => () => undefined });
+});
+
+afterEach(async () => {
+  await hub?.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+async function request(route: string, method = "GET", body?: unknown): Promise<Response> {
+  const base = `http://127.0.0.1:${hub.address.port}`;
+  return fetch(`${base}/api/local-projects${route}`, {
+    method,
+    headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), ...(body === undefined ? {} : { "content-type": "application/json", origin: base }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+async function create(body: Record<string, unknown> = { name: "Rhino flows", path }): Promise<LocalProject> {
+  const response = await request("", "POST", body);
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { project: LocalProject }).project;
+}
+
+function connect(name: string, platform: MachineReport["platform"], localProjects: LocalProjectReach[] | null = []): { link: RunnerLink; sent: HubToRunner[] } {
+  hub.machines.add({ name, accessClientId: `${name}.access` });
+  const machine = hub.machines.get(name);
+  if (machine === undefined) throw new Error("The test machine was not stored");
+  const sent: HubToRunner[] = [];
+  const link = hub.runners.attach(machine, { send: (message) => void sent.push(message), close: () => undefined });
+  link.receive({ type: "hello", protocol: protocolVersion, machine: machineReport(name, platform, localProjects), works: [] });
+  return { link, sent };
+}
+
+async function reach(link: RunnerLink, name: string, platform: MachineReport["platform"], reaches: LocalProjectReach[]): Promise<void> {
+  link.receive({ type: "report", machine: machineReport(name, platform, reaches) });
+  await settled();
+}
+
+function settled(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+function connectBrain(): BrainLink {
+  const link = hub.conversations.attach({ send: () => undefined, close: () => undefined });
+  link.receive({ type: "hello", protocol: protocolVersion, running: [] });
+  return link;
+}
+
+function turn(brain: BrainLink, conversation: string, owner?: string) {
+  const inputs = owner === undefined ? [] : [hub.conversations.send(conversation, owner)!.id];
+  const scope = { conversation, turn: randomUUID() };
+  brain.receive({ type: "turn.started", ...scope, provider: "gpt", model: "test", inputs });
+  return {
+    call: (name: string, args: Record<string, unknown>) => requestBrainTool(hub, name, args, scope),
+    finish: () => brain.receive({ type: "turn.finished", ...scope, outcome: "completed", reason: null }),
+  };
+}
+
+function tasksTo(sent: readonly HubToRunner[]) {
+  return sent.filter((message) => message.type === "work.task");
+}
+
+describe("local folder projects", () => {
+  it("creates, lists, changes and deactivates local projects through the API", async () => {
+    const project = await create();
+    expect(project).toMatchObject({ id: "local:rhino-flows", name: "Rhino flows", path, machines: null, active: true });
+    expect((await create({ name: "Rhino flows", path })).id).toBe("local:rhino-flows-2");
+    expect((await request("", "POST", { slug: "rhino-flows", name: "Again", path })).status).toBe(409);
+    expect((await request("", "POST", { name: "No path" })).status).toBe(400);
+    const changed = await request(`/${project.id}`, "PATCH", { name: "Rhino", path: "W:\\Rhino", machines: ["pc"] });
+    expect(changed.status).toBe(200);
+    expect(((await changed.json()) as { project: LocalProject }).project).toMatchObject({ name: "Rhino", path: "W:\\Rhino", machines: ["pc"] });
+    expect((await request("/local:missing", "PATCH", { name: "x" })).status).toBe(404);
+    const deactivated = await request(`/${project.id}/deactivate`, "POST", {});
+    expect(((await deactivated.json()) as { project: LocalProject }).project.active).toBe(false);
+    const listed = (await (await request("")).json()) as { projects: LocalProject[] };
+    expect(listed.projects.map(({ id, active }) => ({ id, active }))).toEqual([
+      { id: "local:rhino-flows", active: false },
+      { id: "local:rhino-flows-2", active: true },
+    ]);
+    expect(hub.settings.snapshot().localProjects?.map((entry) => entry.id)).toEqual(["local:rhino-flows", "local:rhino-flows-2"]);
+    const reactivated = await request(`/${project.id}`, "PATCH", { active: true });
+    expect(((await reactivated.json()) as { project: LocalProject }).project.active).toBe(true);
+  });
+
+  it("sends registered paths to runners that probe them and to the machines it allows", async () => {
+    const pc = connect("pc", "win32");
+    const old = connect("old", "win32", null);
+    const project = await create();
+    expect(pc.sent.filter((message) => message.type === "projects.set").at(-1)).toEqual({ type: "projects.set", projects: [{ id: project.id, path }] });
+    expect(old.sent.some((message) => message.type === "projects.set")).toBe(false);
+    await request(`/${project.id}`, "PATCH", { machines: ["mac"] });
+    expect(pc.sent.filter((message) => message.type === "projects.set").at(-1)).toEqual({ type: "projects.set", projects: [] });
+    const mac = connect("mac", "darwin");
+    expect(mac.sent.filter((message) => message.type === "projects.set").at(-1)).toEqual({ type: "projects.set", projects: [{ id: project.id, path }] });
+  });
+
+  it("dispatches a light task of a local project only to a machine that reaches its folder", async () => {
+    const project = await create();
+    const mac = connect("mac", "darwin");
+    const pc = connect("pc", "win32");
+    await reach(mac.link, "mac", "darwin", [{ id: project.id, path, reachable: false, problem: "not-absolute" }]);
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const assign = turn(brain, topic, "这个话题属于 Rhino 项目");
+    expect(await assign.call("set_topic_repository", { repository: project.id })).toMatchObject({ isError: false });
+    assign.finish();
+    expect(hub.conversations.get(topic)?.repository).toBe(project.id);
+    const start = turn(brain, topic, "导出最新图纸");
+    const started = await start.call("start_light_task", { ...writing, project: project.id });
+    expect(started.isError, started.text).toBe(false);
+    start.finish();
+    const ticket = hub.tickets.list().find((candidate) => candidate.light !== undefined);
+    expect(ticket).toMatchObject({ project: project.id, state: "waiting" });
+    expect(tasksTo(mac.sent)).toEqual([]);
+    expect(tasksTo(pc.sent)).toEqual([]);
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true }]);
+    expect(tasksTo(pc.sent)).toMatchObject([{ task: { ticket: ticket!.id, light: true } }]);
+    expect(tasksTo(mac.sent)).toEqual([]);
+    expect(hub.tickets.get(ticket!.id)).toMatchObject({ state: "working", machine: "pc" });
+    const refused = await request(`/${project.id}/deactivate`, "POST", {});
+    expect(refused.status).toBe(409);
+  });
+
+  it("keeps a local project's work off machines outside its allowed list", async () => {
+    const project = await create({ name: "Rhino flows", path, machines: ["mac"] });
+    const pc = connect("pc", "win32");
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true }]);
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const start = turn(brain, topic, "导出图纸");
+    expect((await start.call("start_light_task", { ...writing, project: project.id })).isError).toBe(false);
+    start.finish();
+    await settled();
+    expect(tasksTo(pc.sent)).toEqual([]);
+    expect(hub.tickets.list().find((candidate) => candidate.light !== undefined)?.state).toBe("waiting");
+  });
+
+  it("ignores a reach reported for a path the project no longer has", async () => {
+    const project = await create();
+    const pc = connect("pc", "win32");
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true }]);
+    await request(`/${project.id}`, "PATCH", { path: "W:\\Moved" });
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const start = turn(brain, topic, "导出图纸");
+    expect((await start.call("start_light_task", { ...writing, project: project.id })).isError).toBe(false);
+    start.finish();
+    await settled();
+    expect(tasksTo(pc.sent)).toEqual([]);
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path: "W:\\Moved", reachable: true }]);
+    expect(tasksTo(pc.sent)).toHaveLength(1);
+  });
+
+  it("refuses code-ticket tools and unknown local projects with a clear message", async () => {
+    const project = await create();
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const call = turn(brain, topic, "提交一个问题");
+    const filed = await call.call("file_issue", {
+      repository: project.id, title: { en: "Fix it", zh: "修复" }, summary: { en: "Fix it", zh: "修复" }, body: "Fix it.", kind: "fix",
+    });
+    expect(filed).toMatchObject({ isError: true, text: expect.stringContaining("local folder project, which has no GitHub issues or pull requests, so file_issue cannot use it") });
+    const opened = await call.call("open_ticket", { repository: project.id, issue: 1, title_zh: "修复", summary: { en: "Fix it", zh: "修复" }, kind: "fix" });
+    expect(opened).toMatchObject({ isError: true, text: expect.stringContaining("open_ticket cannot use it") });
+    const arranged = await call.call("arrange_chains", { chains: [{ name: "one", repository: project.id, issues: [1] }] });
+    expect(arranged).toMatchObject({ isError: true, text: expect.stringContaining("arrange_chains cannot use it") });
+    const checkout = await call.call("open_task_ticket", { ...writing, repository: project.id });
+    expect(checkout).toMatchObject({ isError: true, text: expect.stringContaining("local folder project") });
+    expect(await call.call("start_light_task", { ...writing, project: "local:missing" })).toMatchObject({ isError: true, text: expect.stringContaining("no active local project local:missing") });
+    expect(await call.call("set_topic_repository", { repository: "local:missing" })).toMatchObject({ isError: true, text: expect.stringContaining("no active local project") });
+    call.finish();
+    expect(hub.tickets.list()).toEqual([]);
+    expect(hub.conversations.get(topic)?.repository).toBeNull();
+  });
+
+  it("opens a visible task ticket labelled with a local project", async () => {
+    const project = await create();
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const call = turn(brain, topic, "开一个任务");
+    const opened = await call.call("open_task_ticket", { ...writing, project: project.id });
+    expect(opened.isError, opened.text).toBe(false);
+    call.finish();
+    expect(hub.tickets.list()[0]).toMatchObject({ form: "task", repository: null, project: project.id });
+  });
+});

@@ -4085,3 +4085,25 @@ Other options were to keep separate hand-written preset styles or attempt to upd
   The existing `remind` argument requires a due time and uses the installation's notification setting.
 - **Why:** The time and notification controls already apply to all timed to-dos.
 - **Other options:** Apply a separate reminder default to tasks created by the brain.
+
+## 2026-11-28 — Local folder projects (#413)
+
+- **Chosen:** Identify a local folder project as `local:<slug>` and keep it in the same project fields as `owner/name`, with a separate `local_projects` table for its name, path and allowed machines.
+- **Why:** The prefix can never match a repository name, so existing rows keep their values without a migration and every place that takes a project accepts either kind through one schema.
+- **Other options:** Store a project kind next to every project column, or give local projects numeric identifiers in a separate column.
+
+- **Chosen:** Store one path per project plus an optional list of allowed machines, and count a machine's reach only for the path currently registered.
+- **Why:** The owner's shares are mapped to the same letter on the machines in use, and a reach reported for an older path must not admit work after the path changes.
+- **Other options:** Store a path per machine for shares mapped to different letters.
+
+- **Chosen:** Check a path by its existence, its type, reading the folder and the write permission, in a separate process with a time limit, without creating any file.
+- **Why:** A disconnected network drive can block file calls for a long time, and writing a probe file into the owner's folder every 30 seconds would add noise to a working folder.
+- **Other options:** Create and delete a probe file to prove writing, or check only on connection and refresh.
+
+- **Chosen:** Refuse to deactivate a local project while it has open tickets, and allow reactivating it later.
+- **Why:** Deactivation should not strand or silently stop running work, like other destructive changes.
+- **Other options:** Stop the open tickets when the project is deactivated.
+
+- **Chosen:** Show active local projects in 代码 as tabs after the open repositories, always present and not pinnable.
+- **Why:** Local projects are few and registered on purpose, and the management UI arrives with the 流程 page.
+- **Other options:** Make local projects pinnable like repositories, or list them only in the repository menu.

@@ -407,6 +407,8 @@ export const messages = {
   "workbench.filterRepositories": "\u7b5b\u9009\u4ed3\u5e93",
   "workbench.noRepositories": "\u6ca1\u6709\u53ef\u6253\u5f00\u7684\u4ed3\u5e93",
   "workbench.all": "全部",
+  "workbench.local": "本地",
+  "workbench.localProject": "{name}（本地）",
   "workbench.resizePanel": "调整对话面板宽度",
   "workbench.section.waits": "等你",
   "workbench.section.running": "进行中",

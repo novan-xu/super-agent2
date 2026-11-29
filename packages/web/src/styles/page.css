@@ -378,10 +378,11 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .wb-tab-close { margin-right: 5px; visibility: hidden; }
 .wb-tab:hover .wb-tab-close, .wb-tab:focus-within .wb-tab-close, .wb-tab.is-active .wb-tab-close { visibility: visible; }
 @container (max-width: 72px) {
-  .wb-tab:not(.is-active) .od-truncate, .wb-tab:not(.is-active) .count, .wb-tab:not(.is-active) .wb-tab-close { display: none; }
+  .wb-tab:not(.is-active) .od-truncate, .wb-tab:not(.is-active) .count, .wb-tab:not(.is-active) .wb-tab-close, .wb-tab:not(.is-active) .wb-tab-local { display: none; }
   .wb-tab.is-active .count { display: none; }
 }
 .wb-tab-close:hover, .wb-add:hover { background: var(--surface-warm); }
+.wb-tab-local { flex: none; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-pill); color: var(--fg-2); font: 600 var(--text-xs)/18px var(--font-body); }
 .wb-add-wrap { position: relative; flex: none; padding: 0 4px 8px; }
 .wb-repo-menu { position: absolute; z-index: 30; top: 100%; right: 0; display: grid; gap: 8px; width: 260px; max-width: 80vw; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface); box-shadow: var(--elev-raised); }
 .wb-repo-options { display: flex; flex-direction: column; max-height: 280px; overflow-y: auto; }

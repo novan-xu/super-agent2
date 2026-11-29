@@ -9,7 +9,6 @@ import {
   attachmentPartBytes,
   type DeliveredFile,
   defaultMachine,
-  deploymentMachinesFor,
   type FetchAttachment,
   type FilePart,
   filePartBytes,
@@ -1735,7 +1734,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     if (ticket === undefined || ticket.state !== "working" || latestOf(id)?.attempt !== previous.attempt) {
       return;
     }
-    const machines = deploymentMachinesFor(ticket, defaults.machines());
+    const machines = defaults.eligible(ticket);
     const online = machines.some((machine) => machine.name === previous.machine);
     const pinnedEngine = ticket.enginePin === undefined ? undefined : ticket.ownerChoice.engine ?? ticket.enginePin;
     const out = defaults.out();

@@ -10,6 +10,7 @@ import { MachineLoadSettings, MachineName, MachineStatus, MachineSystem, type Pr
 import { type Difficulty, difficulties, RepositoryName } from "./tickets.js";
 import { TodoReminderStatus } from "./todos.js";
 import { TickTickSyncStatus } from "./ticktick-sync.js";
+import { LocalProject } from "./local-projects.js";
 
 export const tableEngines = ["codex", "claude", "dsh", "antigravity"] as const;
 export type TableEngine = (typeof tableEngines)[number];
@@ -150,6 +151,7 @@ export const SettingsSnapshot = z.object({
   machineLoad: MachineLoadSettings.optional(),
   canAdd: z.object({ cloudflare: z.boolean(), release: z.boolean() }),
   repositories: z.array(RepositoryAccount),
+  localProjects: z.array(LocalProject).optional(),
   accounts: z.array(AccountState),
   brain: BrainSettings,
   workerOrder: ProviderOrder,

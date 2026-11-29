@@ -1,4 +1,4 @@
-import { GitHubAccount, type RepositoryAccount, RepositoryName } from "@super-agent2/protocol";
+import { GitHubAccount, isLocalProjectId, type RepositoryAccount, RepositoryName } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
@@ -45,6 +45,9 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
     "SELECT DISTINCT coalesce(repository, project) AS repository FROM tickets WHERE repository IS NOT NULL OR project IS NOT NULL",
   );
   const selectChosen = connection.prepare("SELECT repository, account FROM repository_accounts");
+  const selectLocalNames = connection.prepare(
+    "SELECT id AS repository FROM local_projects WHERE active = 1 UNION SELECT project AS repository FROM tickets WHERE repository IS NULL AND project LIKE 'local:%'",
+  );
   const selectOne = connection.prepare("SELECT repository, account FROM repository_accounts WHERE repository = ?");
   const selectCatalog = connection.prepare("SELECT * FROM repositories");
   const selectDiscoveredAccount = connection.prepare("SELECT account FROM repositories WHERE repository = ?");
@@ -122,7 +125,14 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       const account = row === undefined ? undefined : GitHubAccount.safeParse(AccountRow.parse(row).account);
       return account?.success === true ? account.data : defaultAccount(repository);
     },
-    conversationNames: () => sortedNames(knownNames(chosen())),
+    conversationNames: () => {
+      const names = knownNames(chosen());
+      for (const row of selectLocalNames.all()) {
+        const name = NameRow.parse(row).repository;
+        if (isLocalProjectId(name)) names.set(name.toLowerCase(), name);
+      }
+      return sortedNames(names);
+    },
     list,
     set: (repository, account) => {
       if (!RepositoryName.safeParse(repository).success) {
