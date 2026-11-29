@@ -7,6 +7,9 @@ export const localRunsFolder = "runs";
 export const localRunRecordFile = "run.json";
 export const localRunSchemaVersion = 1;
 export const localRunListLimit = 200;
+export const localRunBackupFolder = ".superagent2/backup";
+export const localRunExpectedFile = "expected.json";
+export const localCheckProblemLimit = 20;
 
 export const LocalRunName = z.string().regex(/^[0-9]{8}-[0-9]{4}_[a-z0-9](?:[a-z0-9-]{0,62})$/);
 
@@ -19,6 +22,45 @@ export const LocalRunChanges = z.object({
 });
 export type LocalRunChanges = z.infer<typeof LocalRunChanges>;
 
+export const LocalCheckResult = z.object({
+  name: z.string().min(1).max(80),
+  ok: z.boolean(),
+  problems: z.array(z.string()),
+  note: z.string().optional(),
+});
+export type LocalCheckResult = z.infer<typeof LocalCheckResult>;
+
+export const LocalRunChecks = z.object({
+  passed: z.boolean(),
+  results: z.array(LocalCheckResult),
+});
+export type LocalRunChecks = z.infer<typeof LocalRunChecks>;
+
+export const LocalRunExpected = z.strictObject({
+  outputs: z.array(z.strictObject({
+    path: z.string().min(1).max(500).refine((path) => !path.startsWith("/") && !path.includes("\\") && !/^[A-Za-z]:/.test(path) && !path.split("/").includes(".."), { message: "is not a path inside the run folder" }),
+    schema: z.string().min(1).max(500).refine((path) => !path.startsWith("/") && !path.includes("\\") && !/^[A-Za-z]:/.test(path) && !path.split("/").includes(".."), { message: "is not a path inside the project" }).optional(),
+  })).max(200),
+});
+export type LocalRunExpected = z.infer<typeof LocalRunExpected>;
+
+export function checksOf(results: readonly LocalCheckResult[]): LocalRunChecks {
+  return { passed: results.every((result) => result.ok), results: [...results] };
+}
+
+export function clipChecks(checks: LocalRunChecks, limit: number = localCheckProblemLimit): LocalRunChecks {
+  return {
+    passed: checks.passed,
+    results: checks.results.map((result) => result.problems.length <= limit ? result : { ...result, problems: [...result.problems.slice(0, limit), `${result.problems.length - limit} more problems`] }),
+  };
+}
+
+export function checkReport(checks: LocalRunChecks): string {
+  const failed = checks.results.filter((result) => !result.ok);
+  if (failed.length === 0) return `All ${checks.results.length} checks passed.`;
+  return failed.flatMap((result) => [`${result.name} failed:`, ...result.problems.map((problem) => `  ${problem}`)]).join("\n");
+}
+
 export const LocalRunSummary = z.object({
   project: LocalProjectId,
   run: LocalRunName,
@@ -28,6 +70,7 @@ export const LocalRunSummary = z.object({
   tracked: LocalRunChanges,
   untracked: LocalRunChanges,
   omitted: z.number().int().nonnegative().default(0),
+  checks: LocalRunChecks.optional(),
 });
 export type LocalRunSummary = z.infer<typeof LocalRunSummary>;
 
@@ -44,6 +87,7 @@ export const LocalRunRecord = z.object({
   commits: z.object({ owner: Commit.nullable(), base: Commit }),
   tracked: LocalRunChanges,
   untracked: LocalRunChanges,
+  checks: LocalRunChecks.optional(),
 });
 export type LocalRunRecord = z.infer<typeof LocalRunRecord>;
 
@@ -80,5 +124,6 @@ export function localRunText(summary: LocalRunSummary): string {
     ...changeLines("Files in Git", summary.tracked),
     ...changeLines("Files outside Git", summary.untracked),
     ...(summary.omitted === 0 ? [] : [`${summary.omitted} more changes are listed in runs/${summary.run}/run.json.`]),
+    ...(summary.checks === undefined ? [] : [`Checks: ${summary.checks.passed ? `all ${summary.checks.results.length} passed` : "failed"}`]),
   ].join("\n");
 }

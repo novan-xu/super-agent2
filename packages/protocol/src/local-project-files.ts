@@ -9,6 +9,7 @@ export const localProjectSchemaVersion = 1;
 
 export const defaultBinaryPatterns: readonly string[] = ["*.3dm", "*.3dmbak", "*.dwg", "*.dxf", "*.pdf", "*.xlsx", "*.docx", "*.png", "*.jpg", "*.zip"];
 export const defaultLargeFileBytes = 5 * 1024 * 1024;
+export const defaultAppendOnly: readonly string[] = ["inputs/**"];
 
 const printable = (value: string) => !/[\x00-\x1f\x7f]/.test(value);
 
@@ -29,6 +30,7 @@ export const LocalProjectFile = z.strictObject({
   name: LocalProjectName,
   writable: z.array(ProjectPathPattern).max(200),
   readOnly: z.array(ProjectPathPattern).max(200),
+  appendOnly: z.array(ProjectPathPattern).max(200).default([...defaultAppendOnly]),
   protected: z.array(ProtectedPath).max(200),
   binaryPatterns: z.array(BinaryPattern).max(200),
   largeFileBytes: z.number().int().positive(),
@@ -37,9 +39,21 @@ export type LocalProjectFile = z.infer<typeof LocalProjectFile>;
 
 export const checkPlatforms = ["windows", "macos", "any"] as const;
 
+export const LocalVerifyName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+
+export const LocalVerifyScript = z.strictObject({
+  name: LocalVerifyName,
+  command: checkCommand,
+  platform: z.enum(checkPlatforms).optional(),
+});
+export type LocalVerifyScript = z.infer<typeof LocalVerifyScript>;
+
 export const LocalCheckFile = z.strictObject({
   command: checkCommand,
   platform: z.enum(checkPlatforms).optional(),
+  verify: z.array(LocalVerifyScript).max(20)
+    .refine((scripts) => new Set(scripts.map((script) => script.name)).size === scripts.length, { message: "names a verification script twice" })
+    .optional(),
 });
 export type LocalCheckFile = z.infer<typeof LocalCheckFile>;
 
@@ -105,7 +119,8 @@ export function localProjectFileFor(project: { readonly id: string; readonly nam
     id: project.id,
     name: project.name,
     writable: ["docs/status.md", "tools/**", "runs/**", "deliverables/**"],
-    readOnly: ["AGENTS.md", "docs/decisions.md", "docs/method.md", "inputs/**", "config/**", ".superagent2/**"],
+    readOnly: ["AGENTS.md", "docs/decisions.md", "docs/method.md", "config/**", ".superagent2/**"],
+    appendOnly: [...defaultAppendOnly],
     protected: [],
     binaryPatterns: [...defaultBinaryPatterns],
     largeFileBytes: defaultLargeFileBytes,
@@ -152,7 +167,8 @@ export function localProjectTemplate(project: { readonly id: string; readonly na
       content: lines(
         "# Decisions",
         "",
-        "Each record gives the date and a title, then what was chosen, why, and what the other options were.",
+        "Each record is a section headed `## <yyyy-mm-dd> — <title>`.",
+        "A section holds one or more choices, each as three bullets in this order: `- **Chosen:** ...`, `- **Why:** ...` and `- **Other options:** ...`.",
         "Records are added with the newest last.",
       ),
     },
@@ -173,9 +189,12 @@ export function localProjectTemplate(project: { readonly id: string; readonly na
         "",
         "- A run changes only the writable paths.",
         "- A run never changes the read-only paths.",
+        "- A run may add files under the append-only paths, such as `inputs`, but never changes or deletes a file that was there before.",
         "- The content of the protected paths never changes.",
+        "- A run backs up a binary file outside Git under `.superagent2/backup/<run>/` before it changes or deletes it.",
+        "- A run records `runs/<run>/run.json` and updates `docs/status.md`.",
         "- Files matching the binary patterns, and files larger than the size limit, stay out of Git.",
-        `- The check command \`${localCheckCommand}\` passes before results are promoted.`,
+        `- The project check, the generic checks and the check command \`${localCheckCommand}\`, passes before a run is committed and before results are promoted.`,
       ),
     },
     { path: ".superagent2/project.json", content: `${JSON.stringify(file, null, 2)}\n` },

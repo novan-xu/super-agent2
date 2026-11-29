@@ -23,6 +23,7 @@ export const loopFailureWords: Readonly<Record<LoopFailureKind, string>> = {
   lost: "the worker was lost: its machine came back without it",
   prepare: "the worker's folder could not be prepared",
   "task-failed": "the worker handed back that its task failed",
+  "run-check": "the run check of its local project failed after the worker handed back, so the run was not committed",
 };
 
 export function waitedLine(waited: WaitedFor): string {

@@ -75,6 +75,50 @@ describe("a task in a local project", () => {
     expect(existsSync(taskPaths(home, 70).folder)).toBe(false);
   });
 
+  it("sends a run that fails its run check back without a commit and commits it once the next attempt passes", async () => {
+    const path = await project();
+    const works = start();
+    works.receive({ type: "work.task", task: localTask(74, path) });
+    let handle = await programs.prompted(1);
+    expect(handle.prompts[0]).toContain("never change or delete a file that was there before");
+    expect(handle.prompts[0]).toContain("copy it unchanged to .superagent2/backup/");
+    const run = readdirSync(join(path, "runs")).find((name) => name !== ".gitkeep") ?? "";
+    writeFileSync(join(path, "AGENTS.md"), "# Rewritten\n");
+    writeFileSync(taskPaths(home, 74).handback, JSON.stringify({ report: summary }));
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    const failed = await ended(74);
+    expect(failed).toMatchObject({ kind: "failed", failure: "run-check" });
+    const reason = failed.kind === "failed" ? failed.reason : "";
+    expect(reason).toContain("AGENTS.md: changed, but it is read-only (AGENTS.md)");
+    expect(reason).toContain("docs/status.md: not updated in the run");
+    expect(git(path, "log", "-1", "--format=%s")).toBe("Create the standard local project structure");
+    expect(existsSync(join(path, localRunLockFile))).toBe(true);
+    works.receive({ type: "work.task", task: { ...localTask(74, path), attempt: 2, note: "Restore AGENTS.md and update the status." } });
+    const first = handle;
+    await programs.changed.until(() => programs.last() !== first && programs.last().prompts.length === 1);
+    handle = programs.last();
+    expect(handle.prompts[0]).toContain(`Run folder: ${join(path, "runs", run)}`);
+    writeFileSync(join(path, "AGENTS.md"), `${git(path, "show", "HEAD:AGENTS.md")}\n`);
+    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
+    writeFileSync(taskPaths(home, 74).handback, JSON.stringify({ report: summary }));
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    expect(await ended(74, 2)).toMatchObject({ kind: "delivered", run: { run, checks: { passed: true } } });
+    expect(git(path, "log", "--format=%s", "-2").split("\n")).toEqual([`Run ${run}: Export the layers`, "Create the standard local project structure"]);
+    expect(existsSync(join(path, localRunLockFile))).toBe(false);
+  });
+
+  it("refuses to start a run while the project fails its own check", async () => {
+    const path = await project();
+    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nOne sentence. Another one.\n");
+    execFileSync("git", ["-c", "safe.directory=*", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Owner"], { cwd: path });
+    const works = start();
+    works.receive({ type: "work.task", task: localTask(75, path) });
+    const refused = await ended(75);
+    expect(refused).toMatchObject({ kind: "failed", failure: "prepare" });
+    expect(refused.kind === "failed" ? refused.reason : "").toContain("docs/status.md:3:");
+    expect(existsSync(join(path, localRunLockFile))).toBe(false);
+  });
+
   it("refuses a second ticket while another holds the project, and frees it when the holder is removed", async () => {
     const path = await project();
     const works = start();

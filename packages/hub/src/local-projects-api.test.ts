@@ -199,6 +199,29 @@ describe("local folder projects", () => {
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id, second!.id]);
   });
 
+  it("treats a failed run check as a failure of the worker and keeps the project held", async () => {
+    const project = await create();
+    const pc = connect("pc", "win32");
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true }]);
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const assign = turn(brain, topic, "这个话题属于 Rhino 项目");
+    await assign.call("set_topic_repository", { repository: project.id });
+    assign.finish();
+    for (const words of ["导出最新图纸", "再导出一次"]) {
+      const start = turn(brain, topic, words);
+      expect((await start.call("start_light_task", { ...writing, project: project.id })).isError).toBe(false);
+      start.finish();
+    }
+    const [first, second] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
+    const reason = "The run check of runs/20261129-0905_export-the-drawings failed, so the run was not committed.\nwritable-paths failed:\n  AGENTS.md: changed, but it is read-only (AGENTS.md)";
+    pc.link.receive({ type: "work.event", ticket: first!.id, attempt: 1, seq: 1, at: clock.now(), event: { kind: "failed", failure: "run-check", reason } });
+    await settled();
+    expect(hub.tickets.get(first!.id)).toMatchObject({ state: "working", work: { state: "failed", failure: "run-check", reason } });
+    expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a local project at a time") });
+    expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id]);
+  });
+
   it("keeps a local project's work off machines outside its allowed list", async () => {
     const project = await create({ name: "Rhino flows", path, machines: ["mac"] });
     const pc = connect("pc", "win32");

@@ -7,6 +7,7 @@ import { entryFiles, readState } from "./entry.js";
 import { defaultInstallContext, describeAutostart, directFlag, install, keepAutostart, launchSupervisor, restartCode, supervise, supervisedVariable, supervisorState, uninstall } from "./install.js";
 import { readAllowances } from "./allowance.js";
 import { probePrograms, programDefinitions, systemProber } from "./programs.js";
+import { projectCli } from "./local-project-cli.js";
 import { startRunnerService } from "./service.js";
 import { runSetup } from "./setup.js";
 import { runnerVersion } from "./version.js";
@@ -21,6 +22,7 @@ const usage = [
   "  programs     List the command-line programs found here, with their models and efforts",
   "  allowance    Read the Codex, Claude Code and Antigravity quotas and DeepSeek balance logged in here",
   "  version      Print this runner's version and protocol",
+  "  project      Run the project check or the run check of a local project folder",
 ];
 
 const files = runnerFiles(runnerHome(process.env));
@@ -125,6 +127,8 @@ async function main(argv: readonly string[]): Promise<number> {
       process.on("SIGTERM", () => stop(0));
       return -1;
     }
+    case "project":
+      return projectCli(rest, { environment: process.env, platform: process.platform, say });
     case "version":
       say(JSON.stringify({ version: version ?? null, protocol: protocolVersion }));
       return 0;

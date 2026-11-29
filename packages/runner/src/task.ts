@@ -366,7 +366,17 @@ export function localProjectLines(place: TaskPlace): string[] {
     "- Change files offline only inside the project folder. You may read files outside it, and copy them into the folder to change them there, but never change a file outside the folder in place.",
     "- A document the owner has open, for example a model open in Rhino reached through live MCP tools, may be changed live even when its file is outside the folder.",
     "- Only one task runs in a local project at a time; the runner holds the project for you until you hand back.",
-    "The runner committed any uncommitted changes of the owner before you started, and records every file outside Git; after you hand back it commits your changes and reports the files you changed to the owner.",
+    "The runner committed any uncommitted changes of the owner before you started, and records every file outside Git.",
+    "After you hand back, the runner runs the run check and commits your changes only when it passes; a failure comes back to you with its output.",
+    "The run check holds you to .superagent2/project.json and .superagent2/check.json:",
+    "- Change only the writable paths, and never the read-only ones.",
+    "- Under the append-only paths, such as inputs, you may add new files and folders, but never change or delete a file that was there before.",
+    "- The protected files keep their content.",
+    `- Before you change or delete a binary file outside Git that existed before the run, copy it unchanged to .superagent2/backup/${project.run}/ under the same relative path.`,
+    "- Update docs/status.md.",
+    `- If runs/${project.run}/expected.json lists expected outputs, each exists in the run folder and validates against its schema.`,
+    "- The project check passes: the standard structure is present, Markdown documents have one sentence per line, files in tools have no comments, every JSON file in config validates against the <name>.schema.json beside it, the records in docs/decisions.md have a date, a title and Chosen, Why and Other options bullets, and the declared check command and verification scripts succeed.",
+    "Fix the work when a check fails; never weaken, skip or change a check.",
     "Do not commit, reset or rewrite the project's Git history yourself.",
   ];
 }

@@ -11,13 +11,13 @@ AGENTS.md                    short advice; names the check command; links to doc
 docs/status.md               where the work stands, where to resume, open items
 docs/decisions.md            decision records: date, title, chosen, why, other options; newest last
 docs/method.md               how the work is done; ends with the closed list of enforced rules
-inputs/<date>_<label>/       received material; read-only once it arrives
+inputs/<date>_<label>/       received material; append-only: new material arrives as new files
 config/                      parameters and mappings the work reads; every JSON file has a schema
 tools/                       project-specific scripts and their tests
 runs/<yyyyMMdd-HHmm>_<name>/ one folder per run, with run.json (inputs, outputs, summary)
 deliverables/                promoted results, copied only from runs whose checks passed
-.superagent2/project.json    project identity, writable paths, read-only paths, protected files
-.superagent2/check.json      the project check command declaration
+.superagent2/project.json    project identity, writable, read-only and append-only paths, protected files
+.superagent2/check.json      the project check command and verification scripts
 .gitattributes / .gitignore  LF for text; large binaries excluded
 ```
 
@@ -43,18 +43,22 @@ deliverables/                promoted results, copied only from runs whose check
 | `name` | The display name |
 | `writable` | Path patterns relative to the project root that a run may change |
 | `readOnly` | Path patterns relative to the project root that a run never changes |
+| `appendOnly` | Path patterns where a run may add files but never changes or deletes one that existed before; `inputs/**` when absent |
 | `protected` | Paths, absolute or relative, inside or outside the folder, whose content must not change |
 | `binaryPatterns` | File patterns kept out of Git and marked binary |
 | `largeFileBytes` | The size above which a file is kept out of Git, 5 MiB by default |
 
 Path patterns use forward slashes, never start with `/` or a drive letter, and never contain `..`.
-The template makes `docs/status.md`, `tools`, `runs` and `deliverables` writable, and `AGENTS.md`, `docs/decisions.md`, `docs/method.md`, `inputs`, `config` and `.superagent2` read-only.
+The template makes `docs/status.md`, `tools`, `runs` and `deliverables` writable, `AGENTS.md`, `docs/decisions.md`, `docs/method.md`, `config` and `.superagent2` read-only, and `inputs` append-only.
+A declaration written before `appendOnly` existed reads as `inputs/**`, and an append-only pattern takes precedence over a read-only one, so such a project still accepts new inputs.
 The default binary patterns are `*.3dm`, `*.3dmbak`, `*.dwg`, `*.dxf`, `*.pdf`, `*.xlsx`, `*.docx`, `*.png`, `*.jpg` and `*.zip`.
 The writable, read-only and protected rules are enforced by the run checks, and this structure only declares them.
 
 ## Check declaration
 
 `.superagent2/check.json` holds one `command`, run from the project root, and an optional `platform` of `windows`, `macos` or `any`.
+It may also list up to 20 `verify` scripts, each with a `name`, a `command` and an optional `platform`, which the run check runs after every run.
+A verification script is deterministic, may read a live model through MCP tools without changing it, and fails the run by exiting non-zero.
 The template declares `node tools/check.mjs`, which checks that the standard paths exist, that every JSON file in `.superagent2` and `config` parses, that every JSON file in `config` has a `<name>.schema.json` beside it, and that every run folder has a `run.json` that parses.
 
 ## Git
@@ -99,9 +103,10 @@ The material of the task goes in `runs/<run>/input` and the files the worker han
 
 ### After the worker hands back
 
-The runner stages every change, leaving newly added files above `largeFileBytes` out of Git, and lists the added, changed and deleted files in Git against the commit the run started from.
+The runner stages every change, leaving newly added files above `largeFileBytes` out of Git, and lists the added, changed and deleted files in Git against the working tree and the commit the run started from.
 It compares a new scan of the files outside Git with the manifest, reusing a recorded hash when the size and modification time are unchanged, and lists the added, changed and deleted ones.
-It writes `runs/<run>/run.json` and commits everything as `Run <run>: <title>`, then releases the lock.
+It writes `runs/<run>/run.json` and runs the run check described below.
+Only when the run check passes does it record the results in `run.json`, commit everything as `Run <run>: <title>` and release the lock.
 `run.json` holds the project, the run, the ticket and its reference, the title, the start and end, the outcome, the owner-changes commit and the commit the run started from, and both change lists.
 The run commit is the commit that adds `run.json`, because a file cannot name the commit that contains it.
 The result in the topic lists the run folder, the commit range and the changed files.
@@ -117,3 +122,54 @@ Offline changes happen only inside the project folder.
 Files outside may be read, and copied into the folder and changed there, but are never changed offline in place.
 A document the owner has open, such as a Rhino model reached through live MCP tools, may be changed live even when its file is outside the folder.
 The worker does not commit or rewrite the project's history itself.
+
+## Checks
+
+Local projects have no pull requests, so the repository flow's check command and CI have a local equivalent in two layers.
+Both are static and deterministic, and no model reviews another model's work.
+
+### Project check
+
+The project check is the local equivalent of `pnpm check`.
+Its generic part ships with the runner, so projects do not copy it, and its project part is the command in `.superagent2/check.json`.
+`node packages/runner/dist/main.js project check <path>` runs it, prints each check with the file and line of each problem, and exits non-zero when one fails.
+The runner also runs it before every new run, and a project that fails its own check refuses the run before anything changes, with the problems in the failure.
+
+### Run check
+
+The run check is the local equivalent of CI on a pull request, and the runner performs it after every hand-back of a local project run.
+It reads the changes from Git against the commit the run started from and from the manifest of the files outside Git.
+`node packages/runner/dist/main.js project run-check <path> <run>` runs it by hand for a run in progress or the latest run.
+
+A failing run check goes back to the worker like failed CI.
+The runner reports the attempt as failed with the kind `run-check` and the check output as the reason, the run stays uncommitted and the project stays locked, and the hub feeds the failure into the failure loop, where the brain guides the worker to fix the work.
+The worker fixes the work and never weakens or skips a check.
+The final run commit, and any later copy into `deliverables`, happen only after the run check passes, and `run.json` holds the results of every check.
+
+A run declares expected outputs in `runs/<run>/expected.json` as `{"outputs": [{"path": "output/<file>", "schema": "<path in the project>"}]}`, with paths of outputs relative to the run folder and an optional JSON Schema.
+Flows write this file in a later phase, and a run without it has no expected outputs.
+
+A worker backs up a binary file outside Git before it changes or deletes it, by copying it unchanged to `.superagent2/backup/<run>/` under the same relative path.
+The runner's own files, `runs/<run>/run.json`, `.superagent2/manifests/<run>.json`, the lock and the run's backups, are exempt from the path rules.
+
+JSON Schemas are validated with Ajv, using draft 2020-12 or 2019-09 when the schema's `$schema` names it and draft-07 otherwise.
+
+### Built-in checks
+
+This list is closed; anything else a project needs goes in its check command or its verification scripts.
+
+1. `writable-paths`: every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and a `writable` pattern.
+2. `protected`: every protected path has the same content hash, or without a hash the same size and modification time, as before the run.
+3. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`.
+4. `run-record`: `runs/<run>/run.json` exists and is a complete record of this run.
+5. `status-updated`: `docs/status.md` changed in the run.
+6. `expected-outputs`: every output the run declares exists and validates against its schema.
+7. `verify:<name>`: every verification script in `.superagent2/check.json` exits with zero.
+8. `structure`: the standard paths exist and `.superagent2/project.json` and `.superagent2/check.json` are valid.
+9. `sentences`: Markdown documents in `AGENTS.md`, `docs`, `tools` and `config` are one sentence per line.
+10. `tool-comments`: files in `tools` have no comments.
+11. `config-schemas`: every JSON file in `config` validates against the `<name>.schema.json` beside it.
+12. `decisions`: every record in `docs/decisions.md` is headed `## <yyyy-mm-dd> — <title>` and holds one or more choices as `- **Chosen:**`, `- **Why:**` and `- **Other options:**` bullets in that order.
+13. `project-command`: the command in `.superagent2/check.json` exits with zero, unless its platform differs from the machine's.
+
+The project check is checks 8 to 13, and the run check is all of them.

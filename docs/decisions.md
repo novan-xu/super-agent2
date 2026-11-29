@@ -4186,6 +4186,44 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Why:** The structure keeps large files out of Git, and `.gitignore` cannot express a size.
 - **Other options:** Commit them, or refuse a run that adds one.
 
+## 2026-11-29 — Project and run checks for local projects (#416)
+
+- **Chosen:** Add an `appendOnly` list to `project.json`, `inputs/**` when absent, and let an append-only pattern take precedence over a read-only one.
+- **Why:** The owner's rule lets new material arrive as new files under `inputs` while files already there never change, which read-only patterns cannot express, and older declarations still list `inputs/**` as read-only.
+- **Other options:** Hard-code `inputs` in the run check, or forbid every change under `inputs`.
+
+- **Chosen:** Have the worker copy a binary outside Git to `.superagent2/backup/<run>/` before changing or deleting it, and check that the copy is byte-identical to the manifest's hash.
+- **Why:** Only the worker knows which binaries it will touch, and copying every binary before each run would be slow on a network share.
+- **Other options:** Let the runner copy every binary outside Git before each run.
+
+- **Chosen:** Report a failed run check as a new work failure kind `run-check`, counted as a guided round, with the check output as the reason, and keep the run uncommitted and the project locked.
+- **Why:** The issue asks for the failure loop as with failed verification, and the next attempt then continues the same run.
+- **Other options:** Steer the worker in the same attempt, as an invalid hand-back is, without the brain.
+
+- **Chosen:** Make the run check include the project check, and run the project check before every new run.
+- **Why:** A run should leave the project passing its own check, and a project that already fails it reports that before any work starts.
+- **Other options:** Run the project check only by hand.
+
+- **Chosen:** Check one sentence per line in Markdown under `AGENTS.md`, `docs`, `tools` and `config`, and leave `inputs`, `runs` and `deliverables` out.
+- **Why:** Inputs are received material, and run outputs and deliverables may follow a format the task asks for.
+- **Other options:** Check every Markdown file in the project.
+
+- **Chosen:** Validate JSON Schemas with Ajv 8.20.0, added to the runner's dependencies, which the lockfile already held through the MCP SDK.
+- **Why:** Ajv is the standard validator, supports drafts 07, 2019-09 and 2020-12, and names the failing JSON pointer.
+- **Other options:** Use Zod's experimental JSON Schema conversion, or write a small validator for a subset.
+
+- **Chosen:** Declare expected outputs in `runs/<run>/expected.json` and verification scripts as a `verify` list in `.superagent2/check.json`.
+- **Why:** Expected outputs belong to one run and flows will write them, while verification scripts belong to the project.
+- **Other options:** Put both in `project.json`.
+
+- **Chosen:** Run check commands and verification scripts without a time limit, with the runner's environment minus credentials and the run in `SUPERAGENT2_RUN`, `SUPERAGENT2_RUN_FOLDER` and `SUPERAGENT2_PROJECT_ROOT`.
+- **Why:** The issue asks for no time limit, and the scripts must find the run without credentials they do not need.
+- **Other options:** Stop a command after a fixed time.
+
+- **Chosen:** Cache content hashes by size and modification time across runs, reusing the previous run's manifest.
+- **Why:** Hashing large protected files and binaries on a network share is slow, and an unchanged size and time is the issue's suggested cache key.
+- **Other options:** A separate hash cache file, or hashing everything every run.
+
 ## 2026-11-29 — Shared-folder probe limit (#417)
 
 - **Chosen:** Make the time limit of the shared-folder probe an option, `probeTimeout`, with 3000 ms as the default and 0 for no limit, and let the runner tests that expect a reachable folder pass 0.

@@ -17,6 +17,8 @@ import {
   type Attachment,
   attachmentPartBytes,
   type AttachmentPart,
+  checkReport,
+  clipChecks,
   type DeploymentFile,
   type FetchFile,
   isNativeImage,
@@ -63,6 +65,7 @@ import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./sto
 import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
 import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
+import { type CheckOptions, type CommandRunner, projectCheck } from "./local-project-check.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 export type WorkMessage = Extract<
@@ -110,6 +113,7 @@ export interface WorksOptions {
   readonly changed?: () => void;
   readonly machine?: string;
   readonly storage?: () => StorageSelection;
+  readonly runCommand?: CommandRunner;
   readonly probeTimeout?: number;
 }
 
@@ -410,6 +414,8 @@ export function createWorks(options: WorksOptions): Works {
 
   const localHolder = (work: Work): number => work.record.folder ?? work.record.ticket;
 
+  const checkOptions: CheckOptions = { environment: options.environment, platform: process.platform, ...(options.runCommand === undefined ? {} : { runCommand: options.runCommand }) };
+
   const place = (work: Work): BriefPlace => ({
     worktree: work.paths.worktree,
     base: work.record.base ?? "the default branch",
@@ -549,11 +555,17 @@ export function createWorks(options: WorksOptions): Works {
       let run;
       if (local !== null) {
         const assignment = work.assignment;
+        emit(work, { kind: "phase", phase: "checking", detail: `Running the run check of ${local.project} on runs/${local.run}` });
+        let finished;
         try {
-          run = await projectGit((git) => finishLocalRun(git, { state: local, reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()) }));
+          finished = await projectGit((git) => finishLocalRun(git, { state: local, reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()), checks: checkOptions }));
         } catch (error) {
           return { ok: true, event: { kind: "failed", failure: "prepare", reason: `The worker handed back, but the run in ${local.root} could not be recorded: ${messageOf(error)}` } };
         }
+        if (!finished.ok) {
+          return { ok: true, event: { kind: "failed", failure: "run-check", reason: `The run check of runs/${local.run} in ${local.root} failed, so the run was not committed. Fix the work, never the checks, and hand back again:\n${checkReport(clipChecks(finished.checks))}` } };
+        }
+        run = finished.summary;
       }
       return {
         ok: true,
@@ -901,7 +913,7 @@ ${output}` },
   };
 
   const openRun = async (work: Work, task: TaskAssignment, target: NonNullable<TaskAssignment["localProject"]>): Promise<string | undefined> => {
-    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()) }));
+    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions) }));
     if (work.assignment !== task || work.stopping) return undefined;
     if (!opened.ok) {
       await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });
