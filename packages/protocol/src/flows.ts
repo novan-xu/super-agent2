@@ -11,7 +11,8 @@ export type FlowPortName = z.infer<typeof FlowPortName>;
 export const flowPortKinds = ["file", "folder", "json", "text", "images"] as const;
 export const FlowPortKind = z.enum(flowPortKinds);
 export type FlowPortKind = z.infer<typeof FlowPortKind>;
-export const flowNodeKinds = ["trigger", "input", "agent", "script", "check", "approval", "output"] as const;
+export const flowNodeKinds = ["trigger", "input", "agent", "script", "check", "approval", "output", "module"] as const;
+export const flowPaletteKinds = ["trigger", "input", "agent", "script", "check", "approval", "output"] as const;
 export const FlowNodeKind = z.enum(flowNodeKinds);
 export type FlowNodeKind = z.infer<typeof FlowNodeKind>;
 
@@ -68,6 +69,14 @@ export const FlowOutputDestination = z.discriminatedUnion("type", [
 ]);
 export type FlowOutputDestination = z.infer<typeof FlowOutputDestination>;
 
+export const ModuleId = z.string().regex(/^[a-z][a-z0-9-]{1,47}$/);
+export type ModuleId = z.infer<typeof ModuleId>;
+export const ModuleVersion = z.string().regex(/^(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})\.(?:0|[1-9][0-9]{0,5})$/);
+export type ModuleVersion = z.infer<typeof ModuleVersion>;
+export const ModuleParameterName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/);
+export const ModulePin = z.strictObject({ library: RepositoryName, id: ModuleId, version: ModuleVersion, commit: z.string().regex(/^[0-9a-f]{40,64}$/) });
+export type ModulePin = z.infer<typeof ModulePin>;
+
 export const FlowToolGroup = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/);
 export const FlowPosition = z.strictObject({ x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) });
 export type FlowPosition = z.infer<typeof FlowPosition>;
@@ -90,6 +99,10 @@ export const FlowNode = z.discriminatedUnion("kind", [
   z.strictObject({ ...Base, kind: z.literal("check"), command: Command, pass: z.strictObject({ exitCode: z.number().int().min(0).max(255) }), inputs: Inputs, outputs: Outputs.optional() }),
   z.strictObject({ ...Base, kind: z.literal("approval"), summary: z.string().trim().min(1).max(4000), images: FlowPortName.optional(), inputs: Inputs, outputs: Outputs.optional() }),
   z.strictObject({ ...Base, kind: z.literal("output"), destination: FlowOutputDestination, inputs: Inputs }),
+  z.strictObject({
+    ...Base, kind: z.literal("module"), module: ModulePin, parameters: z.record(ModuleParameterName, z.json()).optional(),
+    inputs: Inputs, outputs: Outputs, machine: z.string().trim().min(1).max(100).optional(),
+  }),
 ]);
 export type FlowNode = z.infer<typeof FlowNode>;
 
@@ -106,7 +119,7 @@ export type FlowDefinition = z.infer<typeof FlowDefinition>;
 
 export const flowRules = [
   "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow",
+  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module",
 ] as const;
 export const FlowRule = z.enum(flowRules);
 export type FlowRule = z.infer<typeof FlowRule>;
@@ -232,7 +245,7 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
   if (brain !== undefined) {
     const agents = graph.nodes.filter((node) => node.kind === "agent");
     const triggers = graph.nodes.filter((node) => node.kind === "trigger");
-    const others = graph.nodes.filter((node) => node.kind === "input" || node.kind === "script" || node.kind === "check" || node.kind === "approval" || (node.kind === "output" && node.destination.type !== "topic"));
+    const others = graph.nodes.filter((node) => node.kind === "input" || node.kind === "script" || node.kind === "check" || node.kind === "approval" || node.kind === "module" || (node.kind === "output" && node.destination.type !== "topic"));
     const timed = triggers.length === 1 && triggers[0]!.kind === "trigger" && triggers[0]!.trigger.type !== "manual";
     if (agents.length !== 1 || others.length > 0 || (options.runnable === true && !timed) || triggers.length > 1) {
       problems.push({ rule: "brain-flow", node: brain.id, message: "A step the brain runs makes a scheduled flow: one cron, one-time or service trigger, that one agent step and outputs to the flow's topic only." });

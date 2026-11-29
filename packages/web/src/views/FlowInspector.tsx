@@ -12,15 +12,89 @@ import {
   flowInputs,
   flowOutputs,
   flowPortKinds,
+  isPromotable,
+  type ModuleDiff,
+  moduleDiff,
+  moduleDiffEmpty,
+  moduleNode,
+  type ModulePromotion,
+  type ModuleSummary,
+  compareModuleVersions,
+  upgradeModuleNode,
 } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useState } from "react";
 import { compatibleOutputs, type FlowEditAction, type FlowSelection } from "../live/flow-editor.js";
+
+export interface FlowModuleTools {
+  readonly modules: readonly ModuleSummary[];
+  readonly promotions: readonly ModulePromotion[];
+  readonly saved: (node: string) => boolean;
+  readonly promote: (node: string) => void;
+  readonly busy: boolean;
+}
 
 export interface FlowInspectorProps {
   readonly draft: FlowDefinition;
   readonly selected: FlowSelection;
   readonly problems: readonly FlowProblem[];
   readonly dispatch: (action: FlowEditAction) => void;
+  readonly modules?: FlowModuleTools | undefined;
+}
+
+function changeLine(changes: ModuleDiff["inputs"]): string {
+  return [...changes.added.map((name) => `+${name}`), ...changes.removed.map((name) => `−${name}`), ...changes.changed.map((name) => `~${name}`)].join(" ");
+}
+
+function DiffLines({ diff }: { readonly diff: ModuleDiff }) {
+  if (moduleDiffEmpty(diff)) return <p className="muted">{text("flows.modules.diffNone")}</p>;
+  return <ul className="flows-module-diff">
+    {diff.kind ? <li>{text("flows.modules.diffKind")}</li> : null}
+    {changeLine(diff.inputs) === "" ? null : <li>{text("flows.modules.diffInputs", { changes: changeLine(diff.inputs) })}</li>}
+    {changeLine(diff.outputs) === "" ? null : <li>{text("flows.modules.diffOutputs", { changes: changeLine(diff.outputs) })}</li>}
+    {changeLine(diff.parameters) === "" ? null : <li>{text("flows.modules.diffParameters", { changes: changeLine(diff.parameters) })}</li>}
+  </ul>;
+}
+
+function ModuleFields({ node, update, tools }: { readonly node: Extract<FlowNode, { kind: "module" }>; readonly update: (node: FlowNode) => void; readonly tools: FlowModuleTools | undefined }) {
+  const pin = node.module;
+  const summary = tools?.modules.find((item) => item.library.toLowerCase() === pin.library.toLowerCase() && item.id === pin.id);
+  const current = summary?.versions.find((item) => item.version === pin.version && item.commit === pin.commit);
+  const latest = summary?.versions[0];
+  const newer = latest !== undefined && compareModuleVersions(latest.version, pin.version) > 0 ? latest : undefined;
+  const { parameters: _parameters, ...rest } = node;
+  return <>
+    <p className="muted flows-module-pin">{text("flows.modules.pinned", { id: pin.id, version: pin.version, library: pin.library })}</p>
+    <TextField label={text("flows.modules.parameters")} name="module-parameters" multiline value={JSON.stringify(node.parameters ?? {}, null, 2)} commit={(value) => {
+      const parameters = parseJson(value);
+      if (parameters === undefined) return;
+      update(Object.keys(parameters).length === 0 ? rest : { ...rest, parameters: parameters as never });
+    }} />
+    <p className="muted">{text("flows.modules.ports")}</p>
+    {newer === undefined ? <p className="muted">{text("flows.modules.latest")}</p> : <section className="flows-module-upgrade">
+      {current === undefined ? null : <DiffLines diff={moduleDiff(current.manifest, newer.manifest)} />}
+      <button type="button" className="btn btn-sm flows-module-upgrade-button" disabled={tools?.busy === true}
+        onClick={() => update(upgradeModuleNode(node, { library: summary!.library, id: pin.id, version: newer.version, commit: newer.commit }, newer.manifest))}>
+        {text("flows.modules.upgrade", { version: newer.version })}
+      </button>
+    </section>}
+  </>;
+}
+
+function Promotion({ node, update, tools }: { readonly node: FlowNode; readonly update: (node: FlowNode) => void; readonly tools: FlowModuleTools }) {
+  const promotion = tools.promotions.filter((item) => item.node === node.id).at(-1);
+  if (promotion === undefined) {
+    const saved = tools.saved(node.id);
+    return <button type="button" className="btn btn-sm flows-module-promote" disabled={tools.busy || !saved} title={saved ? undefined : text("flows.modules.promoteUnsaved")}
+      onClick={() => tools.promote(node.id)}>{text("flows.modules.promote")}</button>;
+  }
+  const published = tools.modules.find((item) => item.library.toLowerCase() === promotion.library.toLowerCase() && item.id === promotion.id)?.versions[0];
+  return <section className="flows-module-promotion">
+    <a className="link" href={promotion.url} target="_blank" rel="noreferrer">{text("flows.modules.promoted", { library: promotion.library, issue: promotion.issue, id: promotion.id, version: promotion.version })}</a>
+    {published === undefined ? null : <button type="button" className="btn btn-sm flows-module-replace"
+      onClick={() => update(moduleNode({ library: promotion.library, id: promotion.id, version: published.version, commit: published.commit }, published.manifest, node.id, node.position))}>
+      {text("flows.modules.replace", { id: promotion.id, version: published.version })}
+    </button>}
+  </section>;
 }
 
 function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -256,7 +330,7 @@ function Connections({ draft, node, dispatch }: { readonly draft: FlowDefinition
   </fieldset>;
 }
 
-export function FlowInspector({ draft, selected, problems, dispatch }: FlowInspectorProps) {
+export function FlowInspector({ draft, selected, problems, dispatch, modules }: FlowInspectorProps) {
   if (selected !== null && "edge" in selected) {
     const edge = draft.graph.edges[selected.edge];
     if (edge === undefined) return null;
@@ -281,9 +355,10 @@ export function FlowInspector({ draft, selected, problems, dispatch }: FlowInspe
     {own.length === 0 ? null : <ul className="flows-problems">{own.map((problem, index) => <li key={index}><strong>{text(`flows.rule.${problem.rule}`)}</strong> {problem.message}</li>)}</ul>}
     <TextField label={text("flows.field.id")} name="node-id" value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
     <TextField label={text("flows.field.title")} name="node-title" value={node.title} commit={(title) => update({ ...node, title })} />
-    <KindFields node={node} update={update} />
-    {"inputs" in node ? <PortList title={text("flows.inputs")} side="input" ports={node.inputs} change={(ports) => update(withPorts(node, "input", ports))} /> : null}
-    {node.kind === "output" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
+    {node.kind === "module" ? <ModuleFields node={node} update={update} tools={modules} /> : <KindFields node={node} update={update} />}
+    {modules !== undefined && isPromotable(node) ? <Promotion node={node} update={update} tools={modules} /> : null}
+    {"inputs" in node && node.kind !== "module" ? <PortList title={text("flows.inputs")} side="input" ports={node.inputs} change={(ports) => update(withPorts(node, "input", ports))} /> : null}
+    {node.kind === "output" || node.kind === "module" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
     <Connections draft={draft} node={node} dispatch={dispatch} />
     <button type="button" className="btn btn-sm flows-delete" onClick={() => dispatch({ type: "remove", node: node.id })}>{text("flows.deleteNode")}</button>
   </div>;

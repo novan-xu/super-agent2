@@ -122,7 +122,7 @@ describe("flow validation rules", () => {
   it("names every rule in the closed list", () => {
     expect([...flowRules]).toEqual([
       "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow",
+      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module",
     ]);
   });
 

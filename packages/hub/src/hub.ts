@@ -57,7 +57,7 @@ import { createLightTaskQuestions } from "./light-task-questions.js";
 import { createLightTasks } from "./light-tasks.js";
 import { createSchedules, type Schedules } from "./schedules.js";
 import { type AttachmentStore, attachmentsFolder, createAttachmentStore } from "./attachments.js";
-import type { Fetch } from "./github-api.js";
+import { createGitHubApi, type Fetch } from "./github-api.js";
 import { type GeneratedText, ticketReference } from "@super-agent2/protocol";
 import { createVerification, type MergedPart, type Ticker, type VerificationService } from "./verification.js";
 import { createFailureLoop, type FailureLoop } from "./failure-loop.js";
@@ -68,6 +68,7 @@ import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { createFlowProjects, type FlowProjects } from "./flow-projects.js";
 import { createFlows, type Flows } from "./flows.js";
 import { createFlowProposals, type FlowProposals } from "./flow-proposals.js";
+import { createModuleLibrary, type ModuleForge, type ModuleLibrary } from "./module-library.js";
 import { createFlowRuns, type FlowRuns } from "./flow-runs.js";
 import { createFlowTriggers, type FlowTriggers } from "./flow-triggers.js";
 import { FlowRefused } from "./flows.js";
@@ -106,6 +107,7 @@ export interface HubOptions {
   readonly ticketWork?: TicketWork;
   readonly adjustSubscriptions?: SubscriptionAdjustment;
   readonly forgeFetch?: Fetch;
+  readonly moduleForge?: (library: string) => ModuleForge | string;
   readonly gitHubBase?: string;
   readonly liveFetch?: typeof fetch;
   readonly verificationTicker?: Ticker;
@@ -162,6 +164,7 @@ export interface Hub {
   readonly flows: Flows;
   readonly flowRuns: FlowRuns;
   readonly flowProposals: FlowProposals;
+  readonly modules: ModuleLibrary;
   readonly flowTriggers: FlowTriggers;
   readonly flowAction: (flow: string, action: FlowTriggerAction) => boolean;
   readonly projectRepositories: ProjectRepositories;
@@ -305,6 +308,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       flowTriggers?.clear(id);
       queueMicrotask(() => schedules?.changed());
     },
+    problems: (definition) => moduleLibrary?.problems(definition) ?? [],
     topic: (title, project) => {
       const id = storeTopic(database, clock.now(), title, { repository: project });
       queueMicrotask(() => conversations?.announce(id));
@@ -312,9 +316,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     },
   });
   let flowProposals: FlowProposals | undefined;
+  let moduleLibrary: ModuleLibrary | undefined;
   const flowRuns = createFlowRuns({
     database, clock, flows, tickets,
     history: (flow) => flowProposals?.history(flow) ?? "{}",
+    modules: (definition) => moduleLibrary?.bundles(definition) ?? [],
     message: (ticket, body) => {
       const outcome = work?.message(ticket, body, "owner");
       return outcome === undefined ? { ok: false, reason: "No worker can be reached." } : outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
@@ -373,6 +379,19 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   });
   const credentials = options.credentials ?? environmentCredentials(environment);
   const projectRepositories = createProjectRepositories({ repositories, credentials, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase });
+  moduleLibrary = createModuleLibrary({
+    database, clock, flows,
+    forge: options.moduleForge ?? ((library) => {
+      const account = repositories.accountOf(library);
+      const found = credentials(account);
+      if (!found.ok) return found.reason;
+      const token = found.credentials.GITHUB_TOKEN ?? found.credentials.GH_TOKEN;
+      if (token === undefined || token === "") return `There is no GitHub token for ${account}.`;
+      return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
+    }),
+    created: (library) => repositories.link(library, repositories.accountOf(library)),
+  });
+  const modules = moduleLibrary;
   const repositoryDiscovery = createRepositoryDiscovery({
     repositories,
     credentials,
@@ -726,6 +745,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       flows,
       flowRuns,
       flowProposals: proposals,
+      modules,
       flowAction,
       legacyProposal: (proposal) => {
         const row = database.connection.prepare("SELECT flow FROM schedule_proposal_flows WHERE proposal = ?").get(proposal) as { flow?: unknown } | undefined;
@@ -855,6 +875,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       flows,
       flowRuns,
       flowProposals: proposals,
+      modules,
       flowTriggers: triggers,
       flowAction,
       projectRepositories,

@@ -52,6 +52,8 @@ export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatc
     return { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) };
   };
 
+  const pressedSurface = useRef(true);
+
   const startNode = (event: ReactPointerEvent, node: FlowNode) => {
     const target = event.target as HTMLElement;
     if (target.closest(".flow-handle") !== null || event.button !== 0) return;
@@ -96,8 +98,8 @@ export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatc
   })();
 
   return <div className="flow-surface" ref={surface} style={{ width, height }}
-    onPointerDown={startEdge} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}
-    onClick={(event) => { if (event.target === surface.current) dispatch({ type: "select", selected: null }); }}>
+    onPointerDown={(event) => { pressedSurface.current = event.target === surface.current; startEdge(event); }} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}
+    onClick={(event) => { if (event.target === surface.current && pressedSurface.current) dispatch({ type: "select", selected: null }); }}>
     <svg className="flow-edges" width={width} height={height} aria-hidden="true">
       {graph.edges.map((edge, index) => {
         const from = byId.get(edge.from.node);

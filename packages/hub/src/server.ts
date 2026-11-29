@@ -105,6 +105,8 @@ import {
   FlowPropose,
   FlowApprovalDecision,
   FlowProposalDecision,
+  ModuleLibraryChange,
+  ModulePromote,
   FlowRunStart,
   type FlowTriggerAction,
   RepositoryPinChange,
@@ -151,6 +153,7 @@ import type { RepositoryAccounts } from "./repositories.js";
 import type { FlowProjects } from "./flow-projects.js";
 import { FlowRefused, type Flows } from "./flows.js";
 import type { FlowProposals } from "./flow-proposals.js";
+import { type ModuleLibrary, ModuleRefused } from "./module-library.js";
 import type { FlowRuns } from "./flow-runs.js";
 import type { ProjectRepositories } from "./project-repositories.js";
 import { type LocalProjectOutcome, type LocalProjects, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
@@ -190,6 +193,7 @@ export const repositoryProjectsPath = "/api/repositories";
 export const flowPinPath = "/api/flows/pin";
 export const flowOrderPath = "/api/flows/order";
 export const flowsPath = "/api/flows";
+export const modulesPath = "/api/modules";
 const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs|proposals|pause|resume|delete))?$/;
 const legacyProposalRoute = /^\/api\/flows\/schedule-proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const flowRunRoute = /^\/api\/flows\/runs\/([1-9][0-9]{0,15})\/(resume|approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|proposals\/(0|[1-9][0-9]?))$/;
@@ -291,6 +295,7 @@ export interface HubServerOptions {
   readonly flows?: Flows;
   readonly flowRuns?: FlowRuns;
   readonly flowProposals?: FlowProposals;
+  readonly modules?: ModuleLibrary;
   readonly flowAction?: (flow: string, action: FlowTriggerAction) => boolean;
   readonly legacyProposal?: (proposal: string) => string | undefined;
   readonly projectRepositories?: ProjectRepositories;
@@ -877,6 +882,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       && await serveSchedules(request, response, path, method, options.schedules)) return;
     if ((path === flowsPath || path.startsWith(`${flowsPath}/`)) && options.flows !== undefined
       && await serveFlows(request, response, path, method, options.flows)) return;
+    if ((path === modulesPath || path.startsWith(`${modulesPath}/`)) && options.modules !== undefined
+      && await serveModules(request, response, path, method, options.modules)) return;
     if (path.startsWith(todosPath) && options.todos !== undefined
       && await serveTodos(request, response, path, method, options.todos)) return;
     if (path.startsWith("/api/transfer") && options.database !== undefined) {
@@ -1565,6 +1572,47 @@ export function createHubServer(options: HubServerOptions): HubServer {
         if (parseJson(body, z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
         const flow = action === "confirm" ? flows.confirm(id, revision!) : flows.discard(id, revision!);
         sendJson(response, 200, { flow });
+      }
+    } catch (error) {
+      refuse(error);
+    }
+    return true;
+  };
+
+  const serveModules = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, modules: ModuleLibrary): Promise<boolean> => {
+    const refuse = (error: unknown) => {
+      if (error instanceof ModuleRefused || error instanceof FlowRefused) {
+        const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : error.code === "invalid" ? 422 : 503;
+        sendJson(response, status, { error: error.code, reason: error.message.slice(0, refusalReasonLength) });
+        return;
+      }
+      throw error;
+    };
+    if (path === modulesPath && method === "GET") {
+      sendJson(response, 200, { library: modules.state() });
+      return true;
+    }
+    if (path === `${modulesPath}/promotions` && method === "GET") {
+      const flow = new URL(request.url ?? "/", "http://hub").searchParams.get("flow") ?? "";
+      sendJson(response, 200, { promotions: modules.promotions(flow) });
+      return true;
+    }
+    const action = /^\/api\/modules\/(library|refresh|promote)$/.exec(path)?.[1];
+    if (action === undefined || method !== "POST") return false;
+    if (!ownerAction(request, response)) return true;
+    const body = await readBody(request);
+    try {
+      if (action === "library") {
+        const given = parseJson(body, ModuleLibraryChange);
+        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+        sendJson(response, 200, { library: await modules.enable(given.library) });
+      } else if (action === "refresh") {
+        if (parseJson(body, z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+        sendJson(response, 200, { library: await modules.refresh() });
+      } else {
+        const given = parseJson(body, ModulePromote);
+        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+        sendJson(response, 201, { promotion: await modules.promote(given.flow, given.node, given.id) });
       }
     } catch (error) {
       refuse(error);

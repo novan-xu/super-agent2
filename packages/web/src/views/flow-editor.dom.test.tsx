@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { checkFlowDefinition, distilFlowDefinition, type FlowDefinition, type FlowDetail, flowNodeKinds, type FlowProposalCard, type FlowRevisionSummary, type FlowRun, projectEditsOf } from "@super-agent2/protocol";
+import { checkFlowDefinition, distilFlowDefinition, type FlowDefinition, type FlowDetail, flowPaletteKinds, type FlowProposalCard, type FlowRevisionSummary, type FlowRun, type ModuleLibraryState, type ModuleManifest, type ModulePromotion, projectEditsOf } from "@super-agent2/protocol";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -35,6 +35,8 @@ function fakeApi() {
   const calls: string[] = [];
   const runs: FlowRun[] = [];
   const cards: FlowProposalCard[] = [];
+  const library: { state: ModuleLibraryState } = { state: { library: null, suggested: "novan-xu/super-agent-modules", modules: [], problems: [], refreshedAt: null } };
+  const promotions: ModulePromotion[] = [];
   const detail = (): FlowDetail => {
     const latest = revisions.at(-1)!;
     return {
@@ -107,6 +109,20 @@ function fakeApi() {
       return ok({ run: null });
     },
     proposals: () => ok({ proposals: [...cards] }),
+    modules: () => ok({ library: library.state }),
+    enableModules: (name) => {
+      calls.push(`enable ${name}`);
+      library.state = { ...library.state, library: name, refreshedAt: 1 };
+      return ok({ library: library.state });
+    },
+    refreshModules: () => ok({ library: library.state }),
+    promote: (flow, node) => {
+      calls.push(`promote ${node}`);
+      const promotion = { flow, node, library: library.state.library!, id: "draft-letter", version: "0.1.0", issue: 3, url: "https://github.com/novan-xu/super-agent-modules/issues/3", createdAt: 1 };
+      promotions.push(promotion);
+      return ok({ promotion });
+    },
+    promotions: () => ok({ promotions: [...promotions] }),
     decideProposal: (ticket, index, accept) => {
       calls.push(`proposal ${ticket} ${index} ${accept}`);
       const position = cards.findIndex((card) => card.ticket === ticket && card.index === index);
@@ -114,7 +130,7 @@ function fakeApi() {
       return ok({ proposal: cards[position]! });
     },
   };
-  return { api, calls, revisions, runs, cards, brain: (definition: FlowDefinition) => revisions.push({ definition, state: "pending", origin: "brain", basedOn: revisions.length }) };
+  return { api, calls, revisions, runs, cards, library, brain: (definition: FlowDefinition) => revisions.push({ definition, state: "pending", origin: "brain", basedOn: revisions.length }) };
 }
 
 function Page({ api, topics }: { readonly api: FlowApi; readonly topics: (topic: string | null) => void }) {
@@ -148,7 +164,7 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(topics.at(-1)).toBe("topic-1");
   expect(host.querySelector(".flow-node[data-node='trigger-1']")).not.toBeNull();
 
-  for (const kind of flowNodeKinds) await click(host.querySelector(`.flows-add--${kind}`)!);
+  for (const kind of flowPaletteKinds) await click(host.querySelector(`.flows-add--${kind}`)!);
   expect([...host.querySelectorAll(".flow-node")].map((node) => node.getAttribute("data-node"))).toEqual(
     ["trigger-1", "trigger-2", "input-1", "agent-1", "script-1", "check-1", "approval-1", "output-1"]);
   expect(host.textContent).toContain(text("flows.unsaved"));
@@ -345,4 +361,76 @@ it("adds the consolidation flow to a local project and lets the owner accept or 
   expect([...host.querySelectorAll(".flows-proposal .card-actions .chip")].map((chip) => chip.textContent)).toEqual([text("flows.proposals.declined"), text("flows.proposals.accepted")]);
   expect(host.textContent).toContain(text("flows.proposals.resultRun", { reference: "AA-9" }));
   expect(host.querySelectorAll(".flows-proposal-accept")).toHaveLength(0);
+});
+
+it("enables the module library, adds a pinned module from the palette, upgrades it with the differences shown, and promotes a saved step", async () => {
+  const fake = fakeApi();
+  const graph = {
+    nodes: [
+      { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
+      { id: "draft", kind: "agent", title: "Draft", prompt: "Draft it.", inputs: [], outputs: [{ name: "draft", kind: "text" }] },
+    ],
+    edges: [],
+  } satisfies FlowDefinition["graph"];
+  await fake.api.create("local:rhino", { title: "Flow", graph });
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  await click(host.querySelector(".flows-module-enable")!);
+  expect(fake.calls.at(-1)).toBe("enable novan-xu/super-agent-modules");
+  expect(host.textContent).toContain(text("flows.modules.none"));
+
+  const manifest = (version: string, extra: Partial<ModuleManifest> = {}): ModuleManifest => ({
+    schema: 1, id: "sheet", version, title: "Spreadsheet", description: "Builds a sheet.", node: { kind: "script", script: "scripts/run.mjs" },
+    inputs: [{ name: "facts", kind: "json", required: false }], outputs: [{ name: "sheet", kind: "file" }], parameters: [{ name: "sheet", kind: "string", default: "Facts" }], ...extra,
+  });
+  const commit = (digit: string) => digit.repeat(40);
+  fake.library.state = { ...fake.library.state, modules: [{ library: "novan-xu/super-agent-modules", id: "sheet", versions: [{ version: "1.0.0", commit: commit("a"), manifest: manifest("1.0.0") }] }] };
+  await click(host.querySelector(".flows-module-refresh")!);
+  await click(host.querySelector(".flows-add--module")!);
+  const added = fake.revisions.length === 1 ? host.querySelector(".flow-node[data-node='module-1']") : null;
+  expect(added).not.toBeNull();
+  expect(host.querySelector(".flows-module-pin")?.textContent).toBe(text("flows.modules.pinned", { id: "sheet", version: "1.0.0", library: "novan-xu/super-agent-modules" }));
+  expect(host.textContent).toContain(text("flows.modules.latest"));
+
+  fake.library.state = {
+    ...fake.library.state,
+    modules: [{
+      library: "novan-xu/super-agent-modules", id: "sheet",
+      versions: [
+        { version: "1.1.0", commit: commit("b"), manifest: manifest("1.1.0", { outputs: [{ name: "sheet", kind: "file" }, { name: "log", kind: "text" }], parameters: [{ name: "sheet", kind: "string", default: "Facts" }, { name: "units", kind: "string", default: "mm" }] }) },
+        { version: "1.0.0", commit: commit("a"), manifest: manifest("1.0.0") },
+      ],
+    }],
+  };
+  await click(host.querySelector(".flows-module-refresh")!);
+  await selectNode("module-1");
+  expect(host.querySelector(".flows-module-diff")?.textContent).toContain(text("flows.modules.diffOutputs", { changes: "+log" }));
+  expect(host.querySelector(".flows-module-diff")?.textContent).toContain(text("flows.modules.diffParameters", { changes: "+units" }));
+  await click(host.querySelector(".flows-module-upgrade-button")!);
+  expect(host.querySelector(".flows-module-pin")?.textContent).toContain("1.1.0");
+  expect(host.querySelectorAll(".flow-node[data-node='module-1'] .flow-ports--output .flow-port")).toHaveLength(2);
+
+  await selectNode("draft");
+  expect(host.querySelector<HTMLButtonElement>(".flows-module-promote")?.disabled).toBe(true);
+  await click(button(text("flows.save")));
+  await selectNode("draft");
+  expect(host.querySelector<HTMLButtonElement>(".flows-module-promote")?.disabled).toBe(false);
+  await click(host.querySelector(".flows-module-promote")!);
+  expect(fake.calls.at(-1)).toBe("promote draft");
+  expect(host.querySelector(".flows-module-promotion")?.textContent).toContain("#3");
+});
+
+it("keeps a node selected when the browser sends the click of a node press to the canvas that captured the pointer", async () => {
+  const fake = fakeApi();
+  await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } });
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const head = host.querySelector(".flow-node[data-node='start'] .flow-node-head")!;
+  const surface = host.querySelector(".flow-surface")!;
+  await act(async () => { head.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
+  await act(async () => { surface.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(host.querySelector(".flow-node[data-node='start']")?.classList.contains("is-selected")).toBe(true);
+  await act(async () => { surface.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
+  await act(async () => { surface.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  expect(host.querySelector(".flow-node.is-selected")).toBeNull();
 });
