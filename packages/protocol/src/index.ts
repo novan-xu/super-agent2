@@ -22,6 +22,7 @@ export * from "./local-projects.js";
 export * from "./local-project-files.js";
 export * from "./local-project-runs.js";
 export * from "./memory.js";
+export * from "./modules.js";
 export * from "./hub.js";
 export * from "./page.js";
 export * from "./providers.js";

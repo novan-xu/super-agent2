@@ -1,5 +1,7 @@
 import {
   type FlowApprovalDecision,
+  type FlowDefinition,
+  type ModuleBundle,
   flowApprovalText,
   type FlowRun,
   type FlowRunApproval,
@@ -31,6 +33,7 @@ interface FlowRunOptions {
   readonly tickets: TicketService;
   readonly message: FlowMessage;
   readonly history?: ((flow: string) => string) | undefined;
+  readonly modules?: ((definition: FlowDefinition) => ModuleBundle[]) | undefined;
 }
 
 interface RunView {
@@ -50,7 +53,7 @@ export interface FlowRuns {
   active(flow: string): boolean;
 }
 
-export function createFlowRuns({ database, clock, flows, tickets, message, history }: FlowRunOptions): FlowRuns {
+export function createFlowRuns({ database, clock, flows, tickets, message, history, modules }: FlowRunOptions): FlowRuns {
   const { connection } = database;
   const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
@@ -182,6 +185,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
         inputs: FlowRunInputs.parse(JSON.parse(row.inputs)),
         completed: Object.entries(states).filter(([, state]) => state === "done").map(([node]) => node),
         ...(artifactsFrom === undefined ? {} : { artifactsFrom }),
+        modules: modules?.(definition) ?? [],
       };
     },
     flowOf: (ticket) => rowOf(ticket)?.flow,

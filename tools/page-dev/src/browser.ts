@@ -218,6 +218,20 @@ const views = {
       await page.locator(".flows-item[aria-current='true']").waitFor();
     },
   },
+  "flows-modules": {
+    route: { view: "flows" },
+    ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flows-module-pin",
+    targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']" },
+    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
+    desktop: { "module palette": ".flows-add--module", "module refresh": ".flows-module-refresh", "module pin": ".flows-module-pin", "upgrade differences": ".flows-module-diff", "upgrade button": ".flows-module-upgrade-button" },
+    prepare: async (page, width) => {
+      await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
+      await page.locator(".wb-tab-select[aria-label='温室控制']").click();
+      await page.locator(".flows-item", { hasText: "房间清单" }).click();
+      await page.locator(".flows-item[aria-current='true']").waitFor();
+      if (width === "desktop") await page.locator(".flow-node[data-node='table'] .flow-node-head").click();
+    },
+  },
   "flows-triggers": {
     route: { view: "schedules" },
     ready: ".flows-filter[aria-pressed='true']",

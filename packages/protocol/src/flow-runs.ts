@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FlowDefinition, FlowId, FlowNodeId } from "./flows.js";
+import { ModuleBundle } from "./modules.js";
 import { ProjectName } from "./repositories.js";
 
 export const flowNodeStates = ["running", "done", "failed", "waiting", "approved", "rejected"] as const;
@@ -17,6 +18,7 @@ export const FlowRunPlan = z.object({
   inputs: FlowRunInputs.default({}),
   completed: z.array(FlowNodeId).default([]),
   artifactsFrom: z.string().min(1).max(1000).optional(),
+  modules: z.array(ModuleBundle).max(50).default([]),
 });
 export type FlowRunPlan = z.infer<typeof FlowRunPlan>;
 

@@ -1,4 +1,4 @@
-import { checkFlowDefinition, type FlowDefinition, flowNodeKinds, flowProblems } from "@super-agent2/protocol";
+import { checkFlowDefinition, type FlowDefinition, flowPaletteKinds, flowProblems } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { compatibleOutputs, editFlow, editorOf, type FlowEditAction, type FlowEditor, layoutOf, nodeWidth, portPoint } from "./flow-editor.js";
 
@@ -7,7 +7,7 @@ const run = (state: FlowEditor, ...actions: FlowEditAction[]) => actions.reduce(
 
 describe("the flow editor", () => {
   it("adds a node of every kind with unique ids and selects it", () => {
-    const state = run(editorOf(empty), ...flowNodeKinds.map((kind) => ({ type: "add", kind, title: kind }) as const), { type: "add", kind: "agent", title: "second" });
+    const state = run(editorOf(empty), ...flowPaletteKinds.map((kind) => ({ type: "add", kind, title: kind }) as const), { type: "add", kind: "agent", title: "second" });
     expect(state.draft.graph.nodes.map((node) => node.id)).toEqual(["trigger-1", "input-1", "agent-1", "script-1", "check-1", "approval-1", "output-1", "agent-2"]);
     expect(state.selected).toEqual({ node: "agent-2" });
     expect(state.dirty).toBe(true);

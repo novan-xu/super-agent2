@@ -77,6 +77,10 @@ export interface GitHubApi {
   closeIssue(repository: string, number: number): Promise<void>;
   deleteBranch(repository: string, branch: string): Promise<void>;
   closingIssues(repository: string, number: number): Promise<number[]>;
+  tags(repository: string): Promise<{ name: string; commit: string }[]>;
+  tree(repository: string, commit: string): Promise<{ path: string; size: number }[]>;
+  putFile(repository: string, path: string, content: string, message: string): Promise<void>;
+  createIssue(repository: string, title: string, body: string): Promise<{ number: number; url: string }>;
 }
 
 export interface GitHubApiOptions {
@@ -112,6 +116,9 @@ const FileContentJson = z.looseObject({ type: z.string(), content: z.string().op
 const CommitJson = z.looseObject({ sha: z.string() });
 
 const EntryJson = z.looseObject({ name: z.string(), type: z.string() });
+const TagJson = z.looseObject({ name: z.string(), commit: z.looseObject({ sha: z.string() }) });
+const TreeJson = z.looseObject({ tree: z.array(z.looseObject({ path: z.string(), type: z.string(), size: z.number().int().optional() })), truncated: z.boolean().optional() });
+const CreatedIssueJson = z.looseObject({ number: z.number().int().positive(), html_url: z.string() });
 
 const RepositoryJson = z.looseObject({
   allow_squash_merge: z.boolean().optional(),
@@ -387,6 +394,36 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
       const parsed = StatusJson.safeParse(await response.json());
       const status = parsed.success ? parsed.data.status : "";
       return status === "ahead" || status === "behind" || status === "identical" || status === "diverged" ? status : "unknown";
+    },
+    tags: async (repository) => {
+      const tags: { name: string; commit: string }[] = [];
+      for (let page = 1; page <= filePages; page += 1) {
+        const path = `${repo(repository)}/tags?per_page=${pageSize}&page=${page}`;
+        const response = await send("GET", path);
+        if (response.status === 404 || response.status === 409) return tags;
+        const listed = await readResponse(path, response, z.array(TagJson));
+        tags.push(...listed.map((tag) => ({ name: tag.name, commit: tag.commit.sha })));
+        if (listed.length < pageSize) break;
+      }
+      return tags;
+    },
+    tree: async (repository, commit) => {
+      const found = await read(`${repo(repository)}/git/trees/${encodeURIComponent(commit)}?recursive=1`, TreeJson);
+      if (found.truncated === true) throw new ForgeError(`The tree of ${repository} at ${commit} is too large to read at once`, null);
+      return found.tree.filter((entry) => entry.type === "blob").map((entry) => ({ path: entry.path, size: entry.size ?? 0 }));
+    },
+    putFile: async (repository, path, content, message) => {
+      const address = `${repo(repository)}/contents/${pathOf(path)}`;
+      const response = await send("PUT", address, { message, content: Buffer.from(content, "utf8").toString("base64") });
+      if (!response.ok) throw await failure("PUT", address, response);
+    },
+    createIssue: async (repository, title, body) => {
+      const address = `${repo(repository)}/issues`;
+      const response = await send("POST", address, { title, body });
+      if (!response.ok) throw await failure("POST", address, response);
+      const parsed = CreatedIssueJson.safeParse(await response.json());
+      if (!parsed.success) throw new ForgeError(`GitHub answered POST ${address} in an unexpected shape`, response.status);
+      return { number: parsed.data.number, url: parsed.data.html_url };
     },
     mergeMethods: async (repository) => {
       const found = await read(repo(repository), RepositoryJson);

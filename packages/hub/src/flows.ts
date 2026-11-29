@@ -40,6 +40,7 @@ interface FlowOptions {
   readonly describe?: ((id: string, confirmed: FlowDefinition | undefined) => { readonly scheduled: boolean; readonly triggers: FlowTriggerInfo[] }) | undefined;
   readonly confirmed?: ((flow: { readonly id: string; readonly project: string | null; readonly topic: string | null }, definition: FlowDefinition) => void) | undefined;
   readonly removed?: ((id: string) => void) | undefined;
+  readonly problems?: ((definition: FlowDefinition) => FlowProblem[]) | undefined;
 }
 
 export interface Flows {
@@ -60,7 +61,7 @@ export interface Flows {
   ensureTopics(): void;
 }
 
-export function createFlows({ database, clock, owner, project, topic, describe, confirmed: onConfirmed, removed }: FlowOptions): Flows {
+export function createFlows({ database, clock, owner, project, topic, describe, confirmed: onConfirmed, removed, problems: problemsOf }: FlowOptions): Flows {
   const { connection } = database;
   const selectFlow = connection.prepare("SELECT * FROM flows WHERE id = ? AND deleted = 0");
   const selectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 ORDER BY created_at, rowid");
@@ -152,7 +153,8 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
   };
   const valid = (value: unknown, runnable = false): FlowDefinition => {
     const checked = checkFlowDefinition(value, { runnable });
-    if (!checked.ok) throw new FlowRefused(`The flow is not valid: ${checked.problems.map((problem) => `${problem.rule}: ${problem.message}`).join(" ")}`, "invalid", checked.problems);
+    const problems = !checked.ok ? checked.problems : runnable ? problemsOf?.(checked.definition) ?? [] : [];
+    if (!checked.ok || problems.length > 0) throw new FlowRefused(`The flow is not valid: ${problems.map((problem) => `${problem.rule}: ${problem.message}`).join(" ")}`, "invalid", problems);
     return checked.definition;
   };
   const addRevision = (id: string, definition: FlowDefinition, origin: FlowOrigin, basedOn: number | null): number =>
@@ -193,7 +195,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       const found = row === undefined ? undefined : RevisionRow.optional().parse(selectRevision.get(id, revision));
       if (row === undefined || found === undefined) return undefined;
       const definition = definitionOf(found);
-      return { ...summaryOf(found, row.confirmed_revision), definition, problems: checkFlowDefinition(definition, { runnable: true }).problems };
+      return { ...summaryOf(found, row.confirmed_revision), definition, problems: [...checkFlowDefinition(definition, { runnable: true }).problems, ...(problemsOf?.(definition) ?? [])] };
     },
     confirmed: (id) => {
       const row = FlowRow.optional().parse(selectFlow.get(id));

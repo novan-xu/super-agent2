@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { storeTopic, type Hub, type HubOptions } from "@super-agent2/hub";
-import { AttachmentUpload, distilFlowDefinition, type DistilProposal, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
+import { AttachmentUpload, defaultModuleLibrary, type ModuleManifest, moduleNode, distilFlowDefinition, type DistilProposal, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
 
 export interface LayoutFixture {
   readonly ticket: number;
@@ -125,6 +125,40 @@ function seedFlows(hub: Hub, project: string): void {
     },
   });
   seedProposals(hub, project, weekly.id, insert);
+  seedModules(hub, project);
+}
+
+function seedModules(hub: Hub, project: string): void {
+  const library = defaultModuleLibrary;
+  const { connection } = hub.database;
+  connection.prepare("INSERT INTO module_library (id, library, refreshed_at, problems) VALUES (1, ?, ?, '[]')").run(library, Date.now());
+  const manifest = (version: string, extra: Partial<ModuleManifest> = {}): ModuleManifest => ({
+    schema: 1, id: "facts-sheet", version, title: "事实表生成表格", description: "Builds a spreadsheet from a facts JSON.",
+    node: { kind: "script", script: "scripts/run.mjs" }, inputs: [{ name: "facts", kind: "json" }], outputs: [{ name: "sheet", kind: "file" }],
+    parameters: [{ name: "sheet", kind: "string", default: "Facts" }], ...extra,
+  });
+  const versions = [
+    manifest("1.0.0"),
+    manifest("1.1.0", { outputs: [{ name: "sheet", kind: "file" }, { name: "log", kind: "text" }], parameters: [{ name: "sheet", kind: "string", default: "Facts" }, { name: "units", kind: "string", default: "mm" }] }),
+  ];
+  const insert = connection.prepare("INSERT INTO module_versions (library, id, version, commit_sha, manifest, files, current, fetched_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?)");
+  versions.forEach((item, index) => insert.run(library, item.id, item.version, String(index + 1).repeat(40), JSON.stringify(item), JSON.stringify({ "module.json": JSON.stringify(item), "scripts/run.mjs": "process.exitCode = 0;\n", "README.md": "# Facts\n" }), Date.now()));
+  const flow = hub.flows.create(project, {
+    title: "房间清单",
+    graph: {
+      nodes: [
+        { id: "start", kind: "trigger", title: "手动开始", trigger: { type: "manual" } },
+        { id: "facts", kind: "input", title: "房间事实", source: { type: "project-path", path: "inputs/rooms.json" }, outputs: [{ name: "facts", kind: "json" }] },
+        { ...moduleNode({ library, id: "facts-sheet", version: "1.0.0", commit: "1".repeat(40) }, versions[0]!, "table"), parameters: { sheet: "Rooms" } },
+        { id: "deliver", kind: "output", title: "交付表格", destination: { type: "project-path", path: "deliverables/rooms.xlsx" }, inputs: [{ name: "sheet", kind: "file" }] },
+      ],
+      edges: [
+        { from: { node: "facts", port: "facts" }, to: { node: "table", port: "facts" } },
+        { from: { node: "table", port: "sheet" }, to: { node: "deliver", port: "sheet" } },
+      ],
+    },
+  });
+  hub.flows.confirm(flow.id, 1);
 }
 
 function seedProposals(hub: Hub, project: string, weekly: string, insert: ReturnType<Hub["database"]["connection"]["prepare"]>): void {

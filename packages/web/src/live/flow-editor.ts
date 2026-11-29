@@ -11,6 +11,7 @@ import {
   flowInputs,
   flowOrder,
   flowOutputs,
+  flowPaletteKinds,
 } from "@super-agent2/protocol";
 
 export type FlowSelection = { readonly node: string } | { readonly edge: number } | null;
@@ -25,7 +26,8 @@ export interface FlowEditor {
 
 export type FlowEditAction =
   | { readonly type: "load"; readonly definition: FlowDefinition }
-  | { readonly type: "add"; readonly kind: FlowNodeKind; readonly title: string; readonly position?: FlowPosition }
+  | { readonly type: "add"; readonly kind: FlowPaletteKind; readonly title: string; readonly position?: FlowPosition }
+  | { readonly type: "insert"; readonly node: (id: string, position: FlowPosition) => FlowNode }
   | { readonly type: "begin" }
   | { readonly type: "drag"; readonly node: string; readonly position: FlowPosition }
   | { readonly type: "update"; readonly node: string; readonly value: FlowNode }
@@ -90,7 +92,9 @@ function uniqueId(graph: FlowGraph, kind: FlowNodeKind): string {
   }
 }
 
-export function newNode(kind: FlowNodeKind, id: string, position: FlowPosition, title: string): FlowNode {
+export type FlowPaletteKind = (typeof flowPaletteKinds)[number];
+
+export function newNode(kind: FlowPaletteKind, id: string, position: FlowPosition, title: string): FlowNode {
   const base = { id, title, position };
   switch (kind) {
     case "trigger": return { ...base, kind, trigger: { type: "manual" } };
@@ -141,6 +145,12 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       const position = action.position ?? { x: 24, y: lowest + rowGap };
       const node = newNode(action.kind, id, position, action.title);
       return change(state, { nodes: [...graph.nodes, node], edges: graph.edges }, { node: id });
+    }
+    case "insert": {
+      const id = uniqueId(graph, "module");
+      const lowest = Math.max(0, ...[...layoutOf(graph).entries()].map(([node, position]) => position.y + nodeHeight(graph.nodes.find((item) => item.id === node)!)));
+      const node = action.node(id, { x: 24, y: lowest + rowGap });
+      return change(state, { nodes: [...graph.nodes, node], edges: graph.edges }, { node: node.id });
     }
     case "begin":
       return { ...state, past: [...state.past, state.draft].slice(-historyLimit), future: [] };

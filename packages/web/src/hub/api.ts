@@ -50,6 +50,8 @@ import {
   FlowRunList,
   FlowProposalCard,
   FlowProposalList,
+  ModuleLibraryState,
+  ModulePromotion,
   type FlowApprovalDecision,
   type FlowRunInputs,
   type FlowTriggerAction,
@@ -217,6 +219,7 @@ export type HubApi = typeof hubApi;
 
 const flowPath = (id: string) => `/api/flows/${encodeURIComponent(id)}`;
 const FlowAnswer = z.object({ flow: FlowDetail });
+const ModuleLibraryAnswer = z.object({ library: ModuleLibraryState });
 const FlowProposed = z.object({ flow: FlowDetail, revision: z.number().int().positive() });
 
 export const flowApi = {
@@ -237,6 +240,11 @@ export const flowApi = {
   decide: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(`/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`, z.object({ run: FlowRun }), decision),
   resume: (ticket: number) => call(`/api/flows/runs/${ticket}/resume`, z.object({ run: FlowRun.nullable() }), {}),
   proposals: (id: string) => call(`${flowPath(id)}/proposals`, FlowProposalList),
+  modules: () => call("/api/modules", ModuleLibraryAnswer),
+  enableModules: (library: string) => call("/api/modules/library", ModuleLibraryAnswer, { library }),
+  refreshModules: () => call("/api/modules/refresh", ModuleLibraryAnswer, {}),
+  promote: (flow: string, node: string) => call("/api/modules/promote", z.object({ promotion: ModulePromotion }), { flow, node }),
+  promotions: (flow: string) => call(`/api/modules/promotions?flow=${encodeURIComponent(flow)}`, z.object({ promotions: z.array(ModulePromotion) })),
   decideProposal: (ticket: number, index: number, accept: boolean) => call(`/api/flows/runs/${ticket}/proposals/${index}`, z.object({ proposal: FlowProposalCard }), { accept }),
 };
 export type FlowApi = typeof flowApi;

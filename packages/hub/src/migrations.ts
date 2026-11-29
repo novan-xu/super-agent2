@@ -1679,6 +1679,39 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 89,
+    sql: `
+      CREATE TABLE module_library (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        library TEXT NOT NULL,
+        refreshed_at INTEGER,
+        problems TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE module_versions (
+        library TEXT NOT NULL COLLATE NOCASE,
+        id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        commit_sha TEXT NOT NULL,
+        manifest TEXT NOT NULL,
+        files TEXT NOT NULL,
+        current INTEGER NOT NULL CHECK (current IN (0, 1)),
+        fetched_at INTEGER NOT NULL,
+        PRIMARY KEY (library, id, version, commit_sha)
+      ) STRICT;
+      CREATE TABLE module_promotions (
+        flow TEXT NOT NULL REFERENCES flows (id),
+        node TEXT NOT NULL,
+        library TEXT NOT NULL,
+        id TEXT NOT NULL,
+        version TEXT NOT NULL,
+        issue INTEGER NOT NULL,
+        url TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX module_promotions_by_flow ON module_promotions (flow, created_at);
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

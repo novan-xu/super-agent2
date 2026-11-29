@@ -72,6 +72,7 @@ import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./sto
 import { boundaryNote, cachedSandboxProbe, localWriteRoots, type SandboxProbe, writeEnforcement } from "./write-boundary.js";
 import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
 import { withFlowBuiltins } from "./distillation.js";
+import { expandModules } from "./modules.js";
 import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
 import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
@@ -633,9 +634,16 @@ export function createWorks(options: WorksOptions): Works {
 
   const flowNudges = new Map<number, { node: string; count: number }>();
 
-  const flowCheck = async (work: Work, assignment: TaskAssignment, plan: FlowRunPlan) => {
+  const flowCheck = async (work: Work, assignment: TaskAssignment, given: FlowRunPlan) => {
     const generation = work.generation;
     const where = flowPlace(work, assignment);
+    mkdirSync(where.artifacts, { recursive: true });
+    const expanded = expandModules(given, where);
+    if (!expanded.ok) {
+      await end(work, { kind: "failed", failure: "task-failed", reason: expanded.reason });
+      return;
+    }
+    const plan = expanded.plan;
     let state = work.record.flow;
     if (state === null) {
       state = initialFlowState(plan, where);
@@ -1405,7 +1413,9 @@ ${output}` },
     }
     const decision = from === "owner" && work.assignment?.flow !== undefined && work.record.flow?.pending != null ? parseFlowApproval(text) : undefined;
     if (decision !== undefined && work.assignment?.flow !== undefined && work.record.flow !== null) {
-      const decided = decideApproval(work.assignment.flow, work.record.flow, flowPlace(work, work.assignment), decision.id, decision.approved, decision.comment);
+      const place = flowPlace(work, work.assignment);
+      const expanded = expandModules(work.assignment.flow, place);
+      const decided = decideApproval(expanded.ok ? expanded.plan : work.assignment.flow, work.record.flow, place, decision.id, decision.approved, decision.comment);
       emit(work, { kind: "message", id, from, text, delivery: "steered" });
       if (decided === undefined) return;
       work.record = { ...work.record, flow: decided.state };

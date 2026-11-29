@@ -1033,14 +1033,15 @@ Each node has a stable identifier, a title and a kind from a closed list:
 - a script step, with a fixed command and parameters, run without an LLM;
 - a check, with a deterministic command and the exit code that passes;
 - an approval, with a summary and an optional image-set input shown to the owner;
-- an output, to a relative project path, 传输, the flow's topic, a mail draft, a filed issue or proposal cards.
+- an output, to a relative project path, 传输, the flow's topic, a mail draft, a filed issue or proposal cards;
+- a module, a pinned version of a step from the module library with its own ports and parameters.
 
 Ports are named and typed as a file, a folder, JSON with an optional schema, text or an image set.
 An edge connects one output port to one input port, an output may feed many inputs, and an input takes at most one edge.
 Checks and approvals pass artifacts through: each of their outputs repeats an input of the same name and kind, so later nodes wait for the gate.
 The graph has no conditional branches; an agent step decides and a check stops the run.
 
-Validation refuses a graph with the failing rule named, from this closed list: `schema`, `duplicate-node`, `duplicate-port`, `unknown-node`, `unknown-port`, `port-kind`, `port-schema`, `input-fed-twice`, `missing-input`, `gate-passthrough`, `cycle` and `no-trigger`.
+Validation refuses a graph with the failing rule named, from this closed list: `schema`, `duplicate-node`, `duplicate-port`, `unknown-node`, `unknown-port`, `port-kind`, `port-schema`, `input-fed-twice`, `missing-input`, `gate-passthrough`, `cycle`, `no-trigger`, `brain-flow` and `module`.
 A required input needs an edge or a default, and `no-trigger` applies only when a revision is confirmed.
 The run order is a topological order that keeps the listed order between independent nodes.
 
@@ -1095,6 +1096,29 @@ When the flow finishes, the runner writes the task hand-back, and for a local pr
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
 The 流程 page lists the flow's runs with their approval card and colours the canvas nodes by the selected run's states as they change.
 A stopped run can be resumed as a new run of the same revision and inputs, which reuses the finished steps whose outputs are still present, copying the earlier artifacts when they are on the same machine.
+
+### Module library
+
+A module is a reusable flow step kept in a GitHub library repository, so a change to it goes through the normal pull request, check and merge flow.
+The format, its validation, version tags, the upgrade differences and the promotion draft live in `packages/protocol/src/modules.ts`.
+Each module is a folder `modules/<id>/` with a `module.json`, a `prompt.md` for an agent step or a Node script for a script or check step, optional tests and a `README.md`.
+`module.json` holds the schema version, the identifier, the version, the title, the description, the step's kind and file, its input and output ports, its parameters with a kind, an optional default and whether they are required, and optional tool groups and platform.
+A module has at most 60 text files and 256 KiB.
+The library's own check, `node tools/check-modules.mjs`, validates every module folder, and the hub writes it with the library's README and check declaration when it creates the library.
+
+A version is published by tagging a commit `<module-id>/v<x.y.z>`.
+The hub names one library in `module_library`, suggested as `novan-xu/super-agent-modules`, and creates it as a private repository on first use.
+Refreshing the library reads its tags and caches each valid tagged version's files in `module_versions`, and lists the versions that fail validation as problems.
+
+The canvas lists the library's modules beside the node palette, and adding one creates a module node pinned to the latest version by library, identifier, version and commit, with the module's ports and default parameters.
+A module node exposes only its parameters, and its ports change only with the version.
+Confirming a revision refuses a module node whose pinned version is not in the cache or whose parameters do not fit it, under the rule `module`.
+A newer version changes no flow: the inspector shows the added, removed and changed ports and parameters, and upgrading is an edit the owner saves and confirms as a revision.
+A run carries the files of each pinned version in its plan, and the runner writes them read-only to `flow/_modules/<id>@<version>/` and runs the step as an agent step with the module's prompt and parameters, or as a script or check that runs the module's script with Node.
+Project-specific values stay in the flow as parameters, not in the module.
+
+提升为模块 on a saved agent, script or check step drafts a module from it at version 0.1.0 and files an issue in the library with each file of the draft.
+After the module is merged and tagged, the inspector offers to replace the step with the module node, as an edit the owner confirms.
 
 ### Consolidation
 

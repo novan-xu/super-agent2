@@ -4413,3 +4413,33 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Offer 添加整理流程 only for local projects and show the proposal cards on phones as well.
 - **Why:** The template reads `runs/*/run.json` and documents that only local projects have, and the owner can decide a card from a phone like an approval.
 - **Other options:** Offer it for repository projects too, or show the cards on the desktop canvas only.
+
+## 2026-11-29 — Module library (#424)
+
+- **Chosen:** Have the hub read tagged module versions through the GitHub API, cache their files, and send the files of each pinned version with the run plan; the runner writes them read-only into the run's flow folder.
+- **Why:** Local project runs carry no GitHub credentials, and a run then uses exactly the cached commit it was confirmed with.
+- **Other options:** Let the runner fetch the module from GitHub at run time, as the issue suggested, which needs credentials on every work machine.
+
+- **Chosen:** Add a `module` node kind and expand it at run time into the agent, script or check step it describes, with script modules run as `node <script>`.
+- **Why:** The run engine, its checks, send-backs and approvals stay unchanged, and Node runs the same way on macOS and Windows.
+- **Other options:** A separate module engine, or module scripts in any language with a shell command.
+
+- **Chosen:** Keep modules to text files, at most 60 files and 256 KiB each.
+- **Why:** They travel inside the run plan over the runner connection.
+- **Other options:** Binary assets fetched separately.
+
+- **Chosen:** Name the library in the hub's own `module_library` setting, entered beside the node palette on 流程, and create it as a private repository with the check template on first use.
+- **Why:** The palette is where modules are used, and the setting stays in the hub as the issue asked.
+- **Other options:** A field on the settings pages, or several libraries at once, which the issue left for later.
+
+- **Chosen:** Refuse to confirm a revision whose module pin is not cached or whose parameters do not fit, under a new validation rule `module`.
+- **Why:** A confirmed flow must be runnable with the exact version it pins.
+- **Other options:** Accept the revision and fail at run time.
+
+- **Chosen:** Draft a promoted module at version 0.1.0, with a script step's command wrapped in a Node script, and file it as one issue with every file in a code block.
+- **Why:** The draft passes the library check as filed, and review and merge follow the library's normal flow.
+- **Other options:** Open a pull request with the draft directly.
+
+- **Chosen:** Fix the canvas so that pressing a node keeps it selected in a real browser, where the canvas captures the pointer and receives the click.
+- **Why:** Without it a node could not be selected by clicking in Chrome, so neither a module's parameters nor its upgrade could be reached.
+- **Other options:** Leave selection to the keyboard and the list of problems.
