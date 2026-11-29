@@ -59,6 +59,7 @@ export interface SettingsOptions {
   readonly admin: MachineAdmin;
   readonly repositories: RepositoryAccounts;
   readonly localProjects?: () => LocalProject[];
+  readonly flowProjects?: () => string[];
   readonly conversations: () => ConversationService | undefined;
   readonly defaults: StartDefaults;
   readonly credentials: CredentialSource;
@@ -162,6 +163,7 @@ export function createSettings(options: SettingsOptions): Settings {
       canAdd: { ...options.admin.canAdd },
       repositories: options.repositories.list(),
       ...(options.localProjects === undefined ? {} : { localProjects: options.localProjects() }),
+      ...(options.flowProjects === undefined ? {} : { flowProjects: options.flowProjects() }),
       accounts: gitHubAccounts.map((account) => ({ account, configured: options.credentials(account).ok })),
       brain,
       workerOrder: workerOrder(),

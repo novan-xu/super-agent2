@@ -16,6 +16,7 @@ const shapes = {
     </>
   ),
   memory: <path d="M6.5 3.5h11v17L12 16.5l-5.5 4z" />,
+  flow: <><rect x="3.5" y="4" width="6" height="5" rx="1.2" /><rect x="14.5" y="4" width="6" height="5" rx="1.2" /><rect x="9" y="15" width="6" height="5" rx="1.2" /><path d="M6.5 9v2.5h11V9M12 11.5V15" /></>,
   calendar: <><rect x="4" y="5.5" width="16" height="14" rx="2" /><path d="M4 10h16M8 3.5v4m8-4v4m-7 6h3v3" /></>,
   compose: (
     <>

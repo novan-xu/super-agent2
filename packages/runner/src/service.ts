@@ -38,6 +38,7 @@ export interface RunnerServiceOptions {
   readonly updateSteps?: UpdateSteps;
   readonly programUpdateSteps?: ProgramUpdateSteps;
   readonly pathProbe?: PathProbe;
+  readonly probeTimeout?: number;
 }
 
 export interface RunnerService {
@@ -83,7 +84,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     return undefined;
   }
   const { config } = loaded;
-  const storage = new MachineStorage(files.home, config.storage ?? {}, process.platform, log);
+  const storage = new MachineStorage(files.home, config.storage ?? {}, process.platform, log, options.probeTimeout);
   let storageReport = storage.initialReport();
   let storageReading = 0;
   const refreshStorage = () => {
@@ -117,6 +118,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     log,
     machine: config.name,
     storage: () => storage.selection(),
+    ...(options.probeTimeout === undefined ? {} : { probeTimeout: options.probeTimeout }),
     changed: () => {
       bound?.update();
       updater?.changed();
@@ -128,6 +130,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const busy = () => works.busy() + checks.busy();
   const checks = createChecks({
     home: files.home, environment: options.environment, storage: () => storage.selection(), ledger, log,
+    ...(options.probeTimeout === undefined ? {} : { probeTimeout: options.probeTimeout }),
     available: () => !updatingPrograms && busy() < config.slots,
     send: (reply) => bound?.send(reply),
     changed: () => { bound?.update(); updater?.changed(); programUpdater?.changed(); },

@@ -18,6 +18,7 @@ export interface ChecksOptions {
   readonly home: string;
   readonly environment: Environment;
   readonly storage: () => StorageSelection;
+  readonly probeTimeout?: number;
   readonly available: () => boolean;
   readonly send: (reply: CheckReply) => void;
   readonly changed: () => void;
@@ -110,7 +111,7 @@ async function execute(request: RunCheck, options: ChecksOptions, signal: AbortS
     await git.must(["checkout", "--detach", "--quiet", request.head], checkout);
     if ((await git.must(["rev-parse", "HEAD"], checkout)).trim() !== request.head) throw new Error("Git did not check out the requested head");
 
-    const folder = await ticketArtifacts(options.home, storage.artifactsDir, request.repository, request.ticket);
+    const folder = await ticketArtifacts(options.home, storage.artifactsDir, request.repository, request.ticket, options.probeTimeout);
     const artifact = join(folder.path, `check-${request.head.slice(0, 12)}-${request.id}.log`);
     const exitCode = await runCommand(request.command, checkout, env, artifact, signal, options.ledger);
     if (signal.aborted || exitCode === null) return { state: "unavailable", reason: "The check process was interrupted" };

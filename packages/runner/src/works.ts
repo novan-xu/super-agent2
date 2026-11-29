@@ -114,6 +114,7 @@ export interface WorksOptions {
   readonly machine?: string;
   readonly storage?: () => StorageSelection;
   readonly runCommand?: CommandRunner;
+  readonly probeTimeout?: number;
 }
 
 export interface Works {
@@ -1122,7 +1123,7 @@ ${output}` },
           clearOutput(work.paths);
         }
       }
-      const artifacts = await ticketArtifacts(options.home, storage.artifactsDir, repository || null, task.ticket);
+      const artifacts = await ticketArtifacts(options.home, storage.artifactsDir, repository || null, task.ticket, options.probeTimeout);
       if (work.stopping) return;
       work.paths = { ...work.paths, artifacts };
     } catch (error) {

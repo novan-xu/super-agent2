@@ -214,6 +214,7 @@ export function start(overrides: Partial<WorksOptions> = {}): Works {
     readPullRequest: (_repository, number) => Promise.resolve(pulls.get(number) ?? `no pull request ${number}`),
     readClosedIssues: async () => [],
     readBranchPull: async () => null,
+    probeTimeout: 0,
     ...overrides,
   });
   opened.push(works);

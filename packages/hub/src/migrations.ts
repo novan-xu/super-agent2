@@ -1528,6 +1528,15 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 83,
+    sql: `
+      CREATE TABLE flow_projects (
+        project TEXT PRIMARY KEY COLLATE NOCASE,
+        position INTEGER NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function ticketVersionTriggers(table: string): string {

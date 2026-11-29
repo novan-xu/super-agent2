@@ -32,15 +32,15 @@ function isDirectory(path: string): boolean {
 
 const probeFile = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./storage-probe.ts" : "./storage-probe.js", import.meta.url));
 
-export const sharedPathLimit = 3000;
+export const defaultProbeTimeout = 3000;
 
-function sharedPath(root: string, parts: readonly string[] = [], limit = sharedPathLimit): Promise<boolean> {
+function sharedPath(root: string, parts: readonly string[] = [], probeTimeout = defaultProbeTimeout): Promise<boolean> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [probeFile, root, ...parts], { stdio: "ignore", windowsHide: true });
-    const timer = setTimeout(() => {
+    const timer = probeTimeout > 0 ? setTimeout(() => {
       child.kill("SIGKILL");
       resolve(false);
-    }, limit);
+    }, probeTimeout) : undefined;
     const finish = (reachable: boolean) => {
       clearTimeout(timer);
       resolve(reachable);
@@ -51,10 +51,10 @@ function sharedPath(root: string, parts: readonly string[] = [], limit = sharedP
   });
 }
 
-export async function ticketArtifacts(home: string, root: string | undefined, repository: string | null, ticket: number, limit = sharedPathLimit): Promise<ArtifactFolder> {
+export async function ticketArtifacts(home: string, root: string | undefined, repository: string | null, ticket: number, probeTimeout = defaultProbeTimeout): Promise<ArtifactFolder> {
   const repositoryName = repository?.split("/").at(-1)?.toLowerCase() ?? "_tasks";
   const parts = [repositoryName, "tickets", `t${ticket}`];
-  if (root !== undefined && await sharedPath(root, parts, limit)) {
+  if (root !== undefined && await sharedPath(root, parts, probeTimeout)) {
     return { path: join(root, ...parts), unavailable: null };
   }
   const path = join(home, "artifacts", ...parts);
@@ -72,7 +72,7 @@ export class MachineStorage {
     private readonly env: StorageSettings,
     private readonly platform = process.platform,
     private readonly log: (line: string) => void = () => undefined,
-    private readonly probeLimit = sharedPathLimit,
+    private readonly probeTimeout = defaultProbeTimeout,
   ) {
     this.file = join(home, "storage.json");
     try {
@@ -142,7 +142,7 @@ export class MachineStorage {
   async report(): Promise<StorageReport> {
     const { selection, problems } = this.select();
     const shared = selection.artifactsDir;
-    const reachable = shared === undefined ? undefined : await sharedPath(shared, [], this.probeLimit);
+    const reachable = shared === undefined ? undefined : await sharedPath(shared, [], this.probeTimeout);
     return {
       projectsDir: { path: selection.projectsDir ?? join(this.home, "repos"), problem: problems.projectsDir },
       artifactsDir: { path: reachable && shared !== undefined ? shared : join(this.home, "artifacts"), reachable, problem: problems.artifactsDir ?? (reachable === false ? "unreachable" : undefined) },

@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { cardParameter, type ChoiceChange, type PageRoute, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
+import { cardParameter, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, hubApi } from "./hub/api.js";
@@ -26,6 +26,9 @@ import { HistoryView } from "./views/HistoryView.js";
 import { type MemoryActions, MemoryView } from "./views/MemoryView.js";
 import { type TicketActions, type TicketOrigin, TicketView } from "./views/TicketView.js";
 import { RepositoryTabs } from "./views/RepositoryTabs.js";
+import { type ProjectItem, ProjectTabs } from "./views/ProjectTabs.js";
+import { FlowsView } from "./views/FlowsView.js";
+import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDialogs.js";
 import { CanvasWorkbench } from "./views/CanvasWorkbench.js";
 import { type SettingsActions, settingsSectionEnabled, SettingsView } from "./views/SettingsView.js";
 import { RemoteView } from "./views/RemoteView.js";
@@ -159,8 +162,38 @@ export function App() {
     const current = workRepositories.find((row) => row.repository.toLowerCase() === workRepository.toLowerCase())?.repository;
     if (current !== workRepository) selectWorkRepository(current);
   }, [page.settings, workRepositories, selectWorkRepository, workRepository]);
+  const [flowProject, setFlowProject] = useState<string | undefined>(undefined);
+  const [repositoryDialog, setRepositoryDialog] = useState(false);
+  const [localDialog, setLocalDialog] = useState(false);
+  const flowItems = useMemo<ProjectItem[]>(() => {
+    const repositories = page.settings?.repositories ?? [];
+    const locals = (page.settings?.localProjects ?? []).filter((project) => project.active);
+    const byKey = new Map<string, ProjectItem>();
+    for (const row of repositories) byKey.set(row.repository.toLowerCase(), { id: row.repository, label: row.alias ?? row.repository, pinned: false });
+    for (const project of locals) byKey.set(project.id.toLowerCase(), { id: project.id, label: project.name, pinned: false, local: true });
+    const pinned = (page.settings?.flowProjects ?? []).flatMap((id) => {
+      const item = byKey.get(id.toLowerCase());
+      if (item === undefined) return [];
+      byKey.delete(id.toLowerCase());
+      return [{ ...item, pinned: true }];
+    });
+    return [...pinned, ...byKey.values()];
+  }, [page.settings?.repositories, page.settings?.localProjects, page.settings?.flowProjects]);
+  useEffect(() => {
+    if (flowProject === undefined || page.settings === null) return;
+    const current = flowItems.find((item) => item.pinned && item.id.toLowerCase() === flowProject.toLowerCase())?.id;
+    if (current !== flowProject) setFlowProject(current);
+  }, [page.settings, flowItems, flowProject]);
+  const projectActions = useMemo(() => ({
+    addRepository: (request: RepositoryProject) => controller.addRepositoryProject(request),
+    createLocal: (request: LocalProjectCreate) => controller.createLocalProject(request),
+  }), [controller]);
+  const openProject = useCallback((project: string) => {
+    void controller.setFlowPinned(project, true).then((pinned) => { if (pinned) setFlowProject(project); });
+  }, [controller]);
   const workScope = useMemo(() => workbenchScope(workRepository), [workRepository]);
   const inWorkbench = route.view === "workbench";
+  const inFlows = route.view === "flows";
   const conversationId = inWorkbench ? workTopic : route.view === "conversations" ? route.conversation : null;
   const inConversation = route.view === "conversations" || route.view === "home";
   const inTransfer = route.view === "transfer";
@@ -200,7 +233,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if ((route.view === "settings" || route.view === "workbench") && page.settings === null && page.status === "open") {
+    if ((route.view === "settings" || route.view === "workbench" || route.view === "flows") && page.settings === null && page.status === "open") {
       void controller.loadSettings();
     }
   }, [controller, route.view, page.settings, page.status]);
@@ -372,7 +405,7 @@ export function App() {
       status={page.status}
       linked={linked}
       model={model}
-      fill={inConversation || inTransfer || inWorkbench}
+      fill={inConversation || inTransfer || inWorkbench || inFlows}
       subtitle={section === null ? null : text(`settings.section.${section}`)}
       toast={toast}
       waiting={page.waiting.cards.length}
@@ -381,7 +414,10 @@ export function App() {
       hasPeers={Boolean(page.peers?.length)}
       allowance={<AllowanceSidebar report={page.allowance} now={now} />}
       collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />}
-      headerTabs={inWorkbench ? <RepositoryTabs repositories={page.settings?.repositories ?? []} localProjects={page.settings?.localProjects ?? []} tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={(repository) => { selectWorkRepository(repository); setWorkTicket(null); setWorkPane("canvas"); }} pin={(repository, pinned) => controller.setPinned(repository, pinned)} order={(repositories) => controller.setRepositoryOrder(repositories)} /> : undefined}
+      headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
+        creations={[{ key: "repository", label: text("flows.newRepository"), open: () => setRepositoryDialog(true) }, { key: "local", label: text("flows.newLocal"), open: () => setLocalDialog(true) }]}
+        tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={(project) => setFlowProject(project ?? undefined)}
+        pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <RepositoryTabs repositories={page.settings?.repositories ?? []} localProjects={page.settings?.localProjects ?? []} tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={(repository) => { selectWorkRepository(repository); setWorkTicket(null); setWorkPane("canvas"); }} pin={(repository, pinned) => controller.setPinned(repository, pinned)} order={(repositories) => controller.setRepositoryOrder(repositories)} /> : undefined}
       actions={<>
         {peer === undefined ? null : <a className="btn btn-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="od-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
         {section === "memory" ? (
@@ -448,6 +484,12 @@ export function App() {
             backHref={pagePath({ view: "workbench" })} back={() => setWorkTicket(null)} ticketHref={ticketHref}
             openTicket={setWorkTicket} now={now} />}
         />
+      ) : route.view === "flows" ? (
+        <>
+          <FlowsView projects={flowItems} selected={flowProject} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []} />
+          <NewRepositoryDialog open={repositoryDialog} close={() => setRepositoryDialog(false)} actions={projectActions} done={openProject} />
+          <NewLocalProjectDialog open={localDialog} close={() => setLocalDialog(false)} actions={projectActions} machines={page.settings?.machines ?? []} projects={page.settings?.localProjects ?? []} done={openProject} />
+        </>
       ) : route.view === "remote" ? (
         <RemoteView peers={page.peers ?? []} online={page.status === "open"} />
       ) : route.view === "schedules" ? (

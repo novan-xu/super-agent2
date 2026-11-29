@@ -7,6 +7,7 @@ import { Provider, providers, startingBrainOrder } from "./conversations.js";
 import { EngineTable, type MachineChoice, offers } from "./defaults.js";
 import { ProviderUnavailable } from "./providers.js";
 import { MachineLoadSettings, MachineName, MachineStatus, MachineSystem, type ProgramId } from "./runner.js";
+import { ProjectName } from "./repositories.js";
 import { type Difficulty, difficulties, RepositoryName } from "./tickets.js";
 import { TodoReminderStatus } from "./todos.js";
 import { TickTickSyncStatus } from "./ticktick-sync.js";
@@ -77,6 +78,28 @@ export type RepositoryAccountChange = z.infer<typeof RepositoryAccountChange>;
 
 export const RepositoryPinChange = z.object({ repository: RepositoryName, pinned: z.boolean() });
 export type RepositoryPinChange = z.infer<typeof RepositoryPinChange>;
+
+export const FlowPinChange = z.object({ project: ProjectName, pinned: z.boolean() });
+export type FlowPinChange = z.infer<typeof FlowPinChange>;
+
+export const FlowOrderChange = z.object({ projects: z.array(ProjectName).max(500) });
+export type FlowOrderChange = z.infer<typeof FlowOrderChange>;
+
+export const RepositoryShortName = z.string().regex(/^[A-Za-z0-9._-]{1,100}$/).refine((name) => name !== "." && name !== "..", { message: "is not a repository name" });
+
+export const RepositoryProject = z.union([
+  z.strictObject({ repository: RepositoryName }),
+  z.strictObject({ account: GitHubAccount, name: RepositoryShortName }),
+]);
+export type RepositoryProject = z.infer<typeof RepositoryProject>;
+
+export const RepositoryProjectAdded = z.object({
+  repository: RepositoryName,
+  account: GitHubAccount,
+  created: z.boolean(),
+  settings: z.lazy(() => SettingsSnapshot),
+});
+export type RepositoryProjectAdded = z.infer<typeof RepositoryProjectAdded>;
 
 export const RepositoryAliasChange = z.object({ repository: RepositoryName, alias: z.string().max(40).regex(/^[^\r\n]*$/).nullable() });
 export type RepositoryAliasChange = z.infer<typeof RepositoryAliasChange>;
@@ -152,6 +175,7 @@ export const SettingsSnapshot = z.object({
   canAdd: z.object({ cloudflare: z.boolean(), release: z.boolean() }),
   repositories: z.array(RepositoryAccount),
   localProjects: z.array(LocalProject).optional(),
+  flowProjects: z.array(ProjectName).optional(),
   accounts: z.array(AccountState),
   brain: BrainSettings,
   workerOrder: ProviderOrder,

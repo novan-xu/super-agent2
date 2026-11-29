@@ -12,10 +12,10 @@ const problems: Readonly<Record<number, LocalProjectProblem>> = { 2: "not-found"
 export function systemPathProbe(limit = 5000): PathProbe {
   return (path) => new Promise((resolve) => {
     const child = spawn(process.execPath, [probeFile, path], { stdio: "ignore", windowsHide: true });
-    const timer = setTimeout(() => {
+    const timer = limit > 0 ? setTimeout(() => {
       child.kill("SIGKILL");
       resolve("unreachable");
-    }, limit);
+    }, limit) : undefined;
     const finish = (problem: LocalProjectProblem | undefined) => {
       clearTimeout(timer);
       resolve(problem);
