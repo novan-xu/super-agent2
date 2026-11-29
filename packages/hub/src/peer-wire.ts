@@ -40,19 +40,41 @@ export function safePeerMediaType(header: string | string[] | undefined): string
     ? header : "application/octet-stream";
 }
 
-export function watchPeer(socket: WebSocket, check: () => boolean = () => true): void {
+export type PeerSocket = Pick<WebSocket, "on" | "once" | "terminate" | "ping" | "readyState" | "OPEN" | "CLOSING">;
+
+export type PeerWatchTimer = (tick: () => void, milliseconds: number) => () => void;
+
+const peerWatchInterval: PeerWatchTimer = (tick, milliseconds) => {
+  const timer = setInterval(tick, milliseconds);
+  timer.unref();
+  return () => clearInterval(timer);
+};
+
+export function watchPeer(socket: PeerSocket, check: () => boolean = () => true, every: PeerWatchTimer = peerWatchInterval): () => void {
   let alive = true;
+  let stopped = false;
   socket.on("pong", () => { alive = true; });
-  const timer = setInterval(() => {
+  const cancel = every(() => {
+    if (stopped) return;
+    if (socket.readyState >= socket.CLOSING) {
+      stop();
+      return;
+    }
     if (!alive || !check()) {
+      stop();
       socket.terminate();
       return;
     }
     alive = false;
     if (socket.readyState === socket.OPEN) socket.ping();
   }, 15_000);
-  timer.unref();
-  socket.once("close", () => clearInterval(timer));
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancel();
+  };
+  socket.once("close", stop);
+  return stop;
 }
 
 export function copyBothWays(first: NodeJS.ReadWriteStream, second: NodeJS.ReadWriteStream): void {
