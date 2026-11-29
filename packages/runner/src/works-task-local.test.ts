@@ -1,11 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { projectRootVariable, writeRootsVariable } from "@super-agent2/programs";
 import { LocalRunRecord, localRunLockFile } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { taskPaths } from "./task.js";
 import { ended, events, home, programs, scratch, start, summary, writingTask } from "./testing/works.js";
+
+function prepared(ticket: number): string {
+  const found = events(ticket).find(({ event }) => event.kind === "phase" && event.phase === "prepared")?.event;
+  return found?.kind === "phase" ? found.detail : "";
+}
 
 async function project(): Promise<string> {
   const path = join(realpathSync(scratch), "Projects", "rhino");
@@ -132,6 +139,53 @@ describe("a task in a local project", () => {
     await works.idle();
     expect(existsSync(join(path, localRunLockFile))).toBe(false);
     expect(existsSync(join(path, "AGENTS.md"))).toBe(true);
+  });
+
+  it("restricts the writes of Claude Code with its hook to the project, the task folder and the temporary folder, and says so", async () => {
+    const path = await project();
+    const works = start();
+    works.receive({ type: "work.task", task: localTask(76, path) });
+    const handle = await programs.prompted(1);
+    const roots = [path, taskPaths(home, 76).folder, join(home, "artifacts", "_tasks", "tickets", "t76"), tmpdir()].map((root) => resolve(root));
+    expect(handle.options.boundary).toEqual({ projectRoot: path, writeRoots: roots, enforcement: "hook" });
+    expect(handle.settings.environment[writeRootsVariable]).toBe(roots.join(process.platform === "win32" ? ";" : ":"));
+    expect(handle.settings.environment[projectRootVariable]).toBe(path);
+    expect(prepared(76)).toContain(`Write boundary: hook; Claude Code's PreToolUse hook refuses file tool writes and obvious shell writes outside ${resolve(path)}`);
+  });
+
+  it("runs Codex in its sandbox when the probe passes", async () => {
+    const path = await project();
+    const asked: string[] = [];
+    const works = start({ probeSandbox: async (program) => {
+      asked.push(program);
+      return true;
+    } });
+    works.receive({ type: "work.task", task: { ...localTask(77, path), engine: "codex", model: "gpt-6-luna" } });
+    const handle = await programs.prompted(1);
+    expect(handle.options.boundary?.enforcement).toBe("sandbox");
+    expect(prepared(77)).toContain("Write boundary: sandbox; Codex runs in its workspace-write sandbox");
+    expect(asked).toEqual(["/programs/codex"]);
+  });
+
+  it("falls back to the run check for Codex when its sandbox fails the probe", async () => {
+    const path = await project();
+    const works = start({ probeSandbox: async () => false });
+    works.receive({ type: "work.task", task: { ...localTask(78, path), engine: "codex", model: "gpt-6-luna" } });
+    const handle = await programs.prompted(1);
+    expect(handle.options.boundary?.enforcement).toBe("check");
+    expect(prepared(78)).toContain("Write boundary: check only; Codex's sandbox did not pass the probe on this machine");
+  });
+
+  it("relies on the run check alone for dsh and Antigravity, still passing the roots", async () => {
+    const path = await project();
+    const works = start({ probeSandbox: async () => {
+      throw new Error("only Codex is probed");
+    } });
+    works.receive({ type: "work.task", task: { ...localTask(79, path), engine: "antigravity", model: "gemini-3.8-flash" } });
+    const handle = await programs.prompted(1);
+    expect(handle.options.boundary?.enforcement).toBe("check");
+    expect(handle.settings.environment[projectRootVariable]).toBe(path);
+    expect(prepared(79)).toContain("Write boundary: check only; Antigravity has no write restriction the runner can set");
   });
 
   it("refuses a registered folder that is not a Git repository", async () => {

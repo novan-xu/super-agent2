@@ -10,3 +10,4 @@ export * from "./program.js";
 export * from "./rpc.js";
 export * from "./settings.js";
 export * from "./tree.js";
+export * from "./write-guard.js";
