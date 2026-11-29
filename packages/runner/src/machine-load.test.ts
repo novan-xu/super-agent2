@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { createLoadSampler, hardwareLoad, loadChanged, type LoadCommand } from "./machine-load.js";
 
@@ -50,7 +51,10 @@ describe("runner load sampling", () => {
   });
 
   it.runIf(process.platform === "win32")("reads the live Windows runner process", async () => {
-    const { processes } = await hardwareLoad("win32")();
+    const untimed: LoadCommand = (file, args, options) => new Promise((resolve, reject) => {
+      execFile(file, [...args], { windowsHide: true, timeout: 0, maxBuffer: options.maxBuffer }, (error, stdout) => error === null ? resolve(stdout) : reject(error));
+    });
+    const { processes } = await hardwareLoad("win32", untimed)();
     expect(processes).toContainEqual(expect.objectContaining({ pid: process.pid, parent: process.ppid }));
   });
 
