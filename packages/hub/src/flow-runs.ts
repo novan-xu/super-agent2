@@ -1,0 +1,199 @@
+import {
+  type FlowApprovalDecision,
+  flowApprovalText,
+  type FlowRun,
+  type FlowRunApproval,
+  FlowRunInputs,
+  type FlowRunPlan,
+  type FlowNodeState,
+  ticketReference,
+  type Ticket,
+  WorkEvent,
+} from "@super-agent2/protocol";
+import { z } from "zod";
+import type { Clock } from "./clock.js";
+import type { HubDatabase } from "./database.js";
+import { FlowRefused, type Flows } from "./flows.js";
+import type { TicketService } from "./tickets.js";
+
+const RunRow = z.object({ ticket: z.number().int(), flow: z.string(), revision: z.number().int(), inputs: z.string(), resume_of: z.number().int().nullable(), created_at: z.number().int() });
+type RunRow = z.infer<typeof RunRow>;
+const EventRow = z.object({ attempt: z.number().int(), event: z.string() });
+const DecisionRow = z.object({ id: z.string(), approved: z.number().int(), comment: z.string().nullable() });
+
+export type FlowMessage = (ticket: number, text: string) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+interface FlowRunOptions {
+  readonly database: HubDatabase;
+  readonly clock: Clock;
+  readonly flows: Flows;
+  readonly tickets: TicketService;
+  readonly message: FlowMessage;
+}
+
+interface RunView {
+  readonly nodes: Record<string, FlowNodeState>;
+  readonly notes: Record<string, string>;
+  readonly artifacts: string | undefined;
+  readonly approval: Omit<FlowRunApproval, "decision" | "comment"> | undefined;
+}
+
+export interface FlowRuns {
+  start(flow: string, inputs: unknown, resumeOf?: number): Ticket;
+  plan(ticket: number): FlowRunPlan | undefined;
+  flowOf(ticket: number): string | undefined;
+  list(flow: string): FlowRun[];
+  run(ticket: number): FlowRun | undefined;
+  decide(ticket: number, approval: string, decision: FlowApprovalDecision): FlowRun;
+}
+
+export function createFlowRuns({ database, clock, flows, tickets, message }: FlowRunOptions): FlowRuns {
+  const { connection } = database;
+  const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
+  const selectRuns = connection.prepare("SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT 50");
+  const resumedBy = connection.prepare("SELECT ticket FROM flow_runs WHERE resume_of = ? LIMIT 1");
+  const selectEvents = connection.prepare("SELECT attempt, event FROM ticket_work_events WHERE ticket_id = ? ORDER BY attempt, seq");
+  const selectDecision = connection.prepare("SELECT id, approved, comment FROM flow_approvals WHERE id = ?");
+  const insertDecision = connection.prepare("INSERT INTO flow_approvals (id, ticket, approved, comment, decided_at) VALUES (?, ?, ?, ?, ?)");
+
+  const rowOf = (ticket: number): RunRow | undefined => RunRow.optional().parse(selectRun.get(ticket));
+  const eventsOf = (ticket: number) => selectEvents.all(ticket).flatMap((raw) => {
+    const row = EventRow.parse(raw);
+    const parsed = WorkEvent.safeParse(JSON.parse(row.event));
+    return parsed.success ? [parsed.data] : [];
+  });
+
+  const viewOf = (ticket: number): RunView => {
+    const nodes: Record<string, FlowNodeState> = {};
+    const notes: Record<string, string> = {};
+    let artifacts: string | undefined;
+    let approval: RunView["approval"];
+    for (const event of eventsOf(ticket)) {
+      if (event.kind === "flow.node") {
+        nodes[event.node] = event.state;
+        if (event.note === undefined) delete notes[event.node];
+        else notes[event.node] = event.note;
+      } else if (event.kind === "flow.artifacts") {
+        artifacts = event.folder;
+      } else if (event.kind === "flow.approval") {
+        approval = { id: event.id, node: event.node, title: event.title, summary: event.summary, images: event.images };
+      }
+    }
+    return { nodes, notes, artifacts, approval };
+  };
+
+  const chain = (row: RunRow): RunRow[] => {
+    const rows: RunRow[] = [];
+    const seen = new Set<number>();
+    for (let current: RunRow | undefined = row; current !== undefined && !seen.has(current.ticket); current = current.resume_of === null ? undefined : rowOf(current.resume_of)) {
+      seen.add(current.ticket);
+      rows.unshift(current);
+    }
+    return rows;
+  };
+
+  const runOf = (row: RunRow): FlowRun | undefined => {
+    const ticket = tickets.get(row.ticket);
+    if (ticket === undefined) return undefined;
+    const view = viewOf(row.ticket);
+    let approval: FlowRunApproval | null = null;
+    if (view.approval !== undefined) {
+      const decision = DecisionRow.optional().parse(selectDecision.get(view.approval.id));
+      approval = { ...view.approval, decision: decision === undefined ? null : decision.approved === 1 ? "approved" : "rejected", comment: decision?.comment ?? null };
+    }
+    return {
+      ticket: row.ticket,
+      reference: ticketReference(ticket),
+      flow: row.flow,
+      revision: row.revision,
+      state: ticket.state,
+      createdAt: row.created_at,
+      resumeOf: row.resume_of,
+      nodes: view.nodes,
+      notes: view.notes,
+      approval,
+      resumable: ticket.state === "stopped" && resumedBy.get(row.ticket) === undefined,
+    };
+  };
+
+  const pendingApproval = (run: FlowRun) => run.approval !== null && run.approval.decision === null && run.nodes[run.approval.node] === "waiting" && run.state === "working";
+
+  return {
+    start: (flow, given, resumeOf) => {
+      const detail = flows.get(flow);
+      if (detail === undefined) throw new FlowRefused("This flow does not exist.", "not_found");
+      const previous = resumeOf === undefined ? undefined : rowOf(resumeOf);
+      if (resumeOf !== undefined) {
+        const run = previous === undefined ? undefined : runOf(previous);
+        if (previous === undefined || previous.flow !== flow || run === undefined) throw new FlowRefused("There is no run to resume.", "not_found");
+        if (!run.resumable) throw new FlowRefused("Only a stopped run that was not resumed yet can be resumed.", "conflict");
+      }
+      const revision = previous?.revision ?? detail.confirmedRevision;
+      if (revision === null) throw new FlowRefused("Confirm a revision of the flow before running it.", "conflict");
+      const definition = flows.revision(flow, revision)?.definition;
+      if (definition === undefined) throw new FlowRefused("The revision to run is missing.", "not_found");
+      const parsed = FlowRunInputs.safeParse(previous === undefined ? given ?? {} : JSON.parse(previous.inputs));
+      if (!parsed.success) throw new FlowRefused("The run's inputs are not valid.", "invalid");
+      const missing = definition.graph.nodes.filter((node) => node.kind === "input" && node.source.type === "owner" && (parsed.data[node.id] ?? "").trim() === "");
+      if (missing.length > 0) {
+        throw new FlowRefused(`Give the text for ${missing.map((node) => node.id).join(", ")} to start the run.`, "invalid", missing.map((node) => ({ rule: "missing-input", node: node.id, message: `Input ${node.id} needs the owner's text.` })));
+      }
+      if (detail.topic === null) throw new FlowRefused("The flow has no topic.", "conflict");
+      const topic = detail.topic;
+      return tickets.change((writes) => {
+        const id = writes.open({
+          form: "task", light: "transfer", repository: null, project: detail.project, issues: [],
+          title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
+          summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
+          kind: "operation", conversation: topic,
+          task: { task: `Run revision ${revision} of the flow ${JSON.stringify(definition.title)} as the runner directs, one step at a time.`, materials: [] },
+        });
+        writes.state(id, { kind: "operation", difficulty: "standard", difficultyReason: { en: "A flow run the owner started.", zh: "主人启动的流程运行。" }, platform: "any" });
+        insert.run(id, flow, revision, JSON.stringify(parsed.data), resumeOf ?? null, clock.now());
+        writes.move(id, "waiting");
+        const stored = writes.get(id);
+        if (stored === undefined) throw new FlowRefused("The run could not be read after starting.", "conflict");
+        return stored;
+      });
+    },
+    plan: (ticket) => {
+      const row = rowOf(ticket);
+      const detail = row === undefined ? undefined : flows.get(row.flow);
+      const definition = row === undefined ? undefined : flows.revision(row.flow, row.revision)?.definition;
+      if (row === undefined || detail === undefined || definition === undefined) return undefined;
+      const states: Record<string, FlowNodeState> = {};
+      let artifactsFrom: string | undefined;
+      for (const earlier of chain(row)) {
+        const view = viewOf(earlier.ticket);
+        Object.assign(states, view.nodes);
+        if (earlier.ticket !== ticket && view.artifacts !== undefined) artifactsFrom = view.artifacts;
+      }
+      return {
+        flow: row.flow, revision: row.revision, project: detail.project, definition,
+        inputs: FlowRunInputs.parse(JSON.parse(row.inputs)),
+        completed: Object.entries(states).filter(([, state]) => state === "done").map(([node]) => node),
+        ...(artifactsFrom === undefined ? {} : { artifactsFrom }),
+      };
+    },
+    flowOf: (ticket) => rowOf(ticket)?.flow,
+    list: (flow) => selectRuns.all(flow).flatMap((raw) => {
+      const run = runOf(RunRow.parse(raw));
+      return run === undefined ? [] : [run];
+    }),
+    run: (ticket) => {
+      const row = rowOf(ticket);
+      return row === undefined ? undefined : runOf(row);
+    },
+    decide: (ticket, approval, decision) => {
+      const row = rowOf(ticket);
+      const run = row === undefined ? undefined : runOf(row);
+      if (run === undefined) throw new FlowRefused("There is no such run.", "not_found");
+      if (run.approval?.id !== approval || !pendingApproval(run)) throw new FlowRefused("This approval is no longer waiting.", "conflict");
+      const sent = message(ticket, flowApprovalText(approval, decision));
+      if (!sent.ok) throw new FlowRefused(sent.reason, "conflict");
+      insertDecision.run(approval, ticket, decision.approved ? 1 : 0, decision.comment ?? null, clock.now());
+      return runOf(row!)!;
+    },
+  };
+}

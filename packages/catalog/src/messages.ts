@@ -204,6 +204,8 @@ export const messages = {
   "flows.reload": "载入最新修订",
   "flows.importFailed": "这个文件不是有效的流程导出",
   "flows.newerRevision": "有新的修订 {revision}",
+  "flows.run.approvalNotice": "流程「{flow}」的运行在审批「{node}」处等你确认，请到流程页查看后批准或退回。",
+  "flows.run.approvalPush": "「{node}」等你审批",
   "navigation.remote": "远程控制",
   "remote.open": "打开",
   "remote.offline": "离线",

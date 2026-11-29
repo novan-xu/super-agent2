@@ -9,7 +9,7 @@ import { createVoice } from "./voice.js";
 import { codexMailFilter, type MailFilter } from "./mail-filter.js";
 import { extraMcpFromEnvironment } from "./extra-mcp.js";
 import { configuredFeatures } from "./features.js";
-import { hasTransfer, isLocalProjectId, localProjectTargets } from "@super-agent2/protocol";
+import { hasTransfer, isLocalProjectId, localProjectTargets, pagePath } from "@super-agent2/protocol";
 import { createModelDiscovery } from "./model-discovery.js";
 import type { AddressInfo } from "node:net";
 import { text } from "@super-agent2/catalog";
@@ -67,6 +67,7 @@ import { createMachineAdmin, type MachineAdmin } from "./machine-admin.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { createFlowProjects, type FlowProjects } from "./flow-projects.js";
 import { createFlows, type Flows } from "./flows.js";
+import { createFlowRuns, type FlowRuns } from "./flow-runs.js";
 import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
 import { createLocalProjects, type LocalProjects } from "./local-projects.js";
@@ -154,6 +155,7 @@ export interface Hub {
   readonly repositories: RepositoryAccounts;
   readonly flowProjects: FlowProjects;
   readonly flows: Flows;
+  readonly flowRuns: FlowRuns;
   readonly projectRepositories: ProjectRepositories;
   readonly localProjects: LocalProjects;
   readonly settings: Settings;
@@ -263,6 +265,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       const id = storeTopic(database, clock.now(), title, { repository: project });
       queueMicrotask(() => conversations?.announce(id));
       return id;
+    },
+  });
+  const flowRuns = createFlowRuns({
+    database, clock, flows, tickets,
+    message: (ticket, body) => {
+      const outcome = work?.message(ticket, body, "owner");
+      return outcome === undefined ? { ok: false, reason: "No worker can be reached." } : outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
     },
   });
   let settingsChanged = () => undefined as void;
@@ -378,6 +387,23 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         tell: told.tell,
         deliver: told.deliver,
         lightQuestions,
+        flowPlan: (ticket) => flowRuns.plan(ticket),
+        flowEvent: (ticket, _attempt, event) => {
+          const flow = flowRuns.flowOf(ticket.id);
+          if (flow === undefined) return undefined;
+          const topic = ticket.conversation;
+          let notice: string | undefined;
+          if (event.kind === "flow.approval" && topic !== null) {
+            notice = `flow-approval-${event.id}`;
+            const title = flows.get(flow)?.title ?? "";
+            conversations.writePromptNotice(notice, topic, text("flows.run.approvalNotice", { flow: title, node: event.title }));
+            push?.flow(title, text("flows.run.approvalPush", { node: event.title }), pagePath({ view: "flows", flow }), `flow-approval:${event.id}`);
+          }
+          return () => {
+            if (notice !== undefined) conversations.publishPromptNotice(notice);
+            flows.announce(flow);
+          };
+        },
         lightQuestion: (ticket, attempt, event) => {
           const topic = ticket.conversation;
           if (topic === null) return undefined;
@@ -616,6 +642,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       refreshRepositories: repositoryDiscovery.refresh,
       flowProjects,
       flows,
+      flowRuns,
       projectRepositories,
       ...(work === undefined ? {} : { work }),
       chains: chains.starter,
@@ -730,6 +757,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       repositories,
       flowProjects,
       flows,
+      flowRuns,
       projectRepositories,
       localProjects,
       settings,

@@ -1585,6 +1585,27 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX flows_by_topic ON flows (topic) WHERE topic IS NOT NULL;
     `,
   },
+  {
+    version: 86,
+    sql: `
+      CREATE TABLE flow_runs (
+        ticket INTEGER PRIMARY KEY REFERENCES tickets (id),
+        flow TEXT NOT NULL REFERENCES flows (id),
+        revision INTEGER NOT NULL,
+        inputs TEXT NOT NULL,
+        resume_of INTEGER REFERENCES flow_runs (ticket),
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX flow_runs_by_flow ON flow_runs (flow, created_at);
+      CREATE TABLE flow_approvals (
+        id TEXT PRIMARY KEY,
+        ticket INTEGER NOT NULL REFERENCES flow_runs (ticket),
+        approved INTEGER NOT NULL CHECK (approved IN (0, 1)),
+        comment TEXT,
+        decided_at INTEGER NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function ticketVersionTriggers(table: string): string {
