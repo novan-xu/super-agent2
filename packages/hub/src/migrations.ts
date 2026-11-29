@@ -1537,6 +1537,47 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 84,
+    sql: `
+      CREATE TABLE flows (
+        id TEXT PRIMARY KEY,
+        project TEXT NOT NULL COLLATE NOCASE,
+        confirmed_revision INTEGER,
+        deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE INDEX flows_by_project ON flows (project, created_at);
+      CREATE TABLE flow_revisions (
+        flow TEXT NOT NULL REFERENCES flows (id),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        definition TEXT NOT NULL,
+        based_on INTEGER,
+        origin TEXT NOT NULL CHECK (origin IN ('editor', 'import', 'brain')),
+        proposed_at INTEGER NOT NULL,
+        confirmed_at INTEGER,
+        confirmed_by TEXT,
+        discarded_at INTEGER,
+        CHECK ((confirmed_at IS NULL) = (confirmed_by IS NULL)),
+        CHECK (confirmed_at IS NULL OR discarded_at IS NULL),
+        PRIMARY KEY (flow, revision)
+      ) STRICT;
+      CREATE TRIGGER flow_revisions_fixed BEFORE UPDATE OF flow, revision, definition, based_on, origin, proposed_at ON flow_revisions
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revisions are immutable');
+      END;
+      CREATE TRIGGER flow_revisions_decided BEFORE UPDATE OF confirmed_at, confirmed_by, discarded_at ON flow_revisions
+      WHEN OLD.confirmed_at IS NOT NULL OR OLD.discarded_at IS NOT NULL
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revision already decided');
+      END;
+      CREATE TRIGGER flow_revisions_kept BEFORE DELETE ON flow_revisions
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revisions are kept');
+      END;
+    `,
+  },
 ];
 
 function ticketVersionTriggers(table: string): string {

@@ -1,0 +1,193 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FlowDetail, FlowExport, FlowGraph, FlowProblem, FlowRevision } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Hub } from "./hub.js";
+import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
+import { startTestHub } from "./testing/http.js";
+
+let dataDir: string;
+let clock: TestClock;
+let key: SigningKey;
+let hub: Hub;
+
+beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "hub-flows-"));
+  key = await signingKey("key-1");
+  clock = new TestClock();
+  hub = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, workTicker: () => () => undefined });
+  const created = hub.localProjects.create({ slug: "rhino", name: "Rhino", path: join(dataDir, "rhino") });
+  expect(created.ok).toBe(true);
+});
+
+afterEach(async () => {
+  await hub?.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+async function call(method: string, path: string, body?: unknown): Promise<Response> {
+  const base = `http://127.0.0.1:${hub.address.port}`;
+  return fetch(`${base}${path}`, {
+    method,
+    headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: base },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+function graph(): FlowGraph {
+  return {
+    nodes: [
+      { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
+      { id: "site", kind: "input", title: "Site", source: { type: "project-path", path: "inputs/site.3dm" }, outputs: [{ name: "site", kind: "file" }] },
+      { id: "brief", kind: "input", title: "Brief", source: { type: "owner", ask: "Describe the brief." }, outputs: [{ name: "brief", kind: "text" }] },
+      {
+        id: "design", kind: "agent", title: "Design", prompt: "Model the massing.",
+        inputs: [{ name: "site", kind: "file" }, { name: "brief", kind: "text" }],
+        outputs: [{ name: "model", kind: "file" }, { name: "renders", kind: "images" }],
+      },
+      { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "deliverables/model.3dm" }, inputs: [{ name: "model", kind: "file" }] },
+      { id: "show", kind: "output", title: "Show", destination: { type: "transfer" }, inputs: [{ name: "renders", kind: "images" }] },
+    ],
+    edges: [
+      { from: { node: "site", port: "site" }, to: { node: "design", port: "site" } },
+      { from: { node: "brief", port: "brief" }, to: { node: "design", port: "brief" } },
+      { from: { node: "design", port: "model" }, to: { node: "deliver", port: "model" } },
+      { from: { node: "design", port: "renders" }, to: { node: "show", port: "renders" } },
+    ],
+  };
+}
+
+async function create(definition: unknown = { title: "Massing", description: "Site to model", graph: graph() }): Promise<FlowDetail> {
+  const response = await call("POST", "/api/flows", { project: "local:rhino", definition });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { flow: FlowDetail }).flow;
+}
+
+describe("flows API", () => {
+  it("creates a flow as a pending first revision that is not yet runnable", async () => {
+    const flow = await create();
+    expect(flow).toMatchObject({ project: "local:rhino", title: "Massing", description: "Site to model", latestRevision: 1, confirmedRevision: null, pending: 1 });
+    expect(flow.revisions).toEqual([expect.objectContaining({ revision: 1, origin: "editor", basedOn: null, state: "pending", confirmedAt: null, confirmedBy: null })]);
+    expect(hub.flows.confirmed(flow.id)).toBeUndefined();
+    const listed = (await (await call("GET", "/api/flows?project=local:rhino")).json()) as { flows: FlowDetail[] };
+    expect(listed.flows.map((item) => item.id)).toEqual([flow.id]);
+    expect(((await (await call("GET", "/api/flows?project=owner/other")).json()) as { flows: unknown[] }).flows).toEqual([]);
+  });
+
+  it("refuses a flow for an unknown project or an invalid graph and names the failing rule", async () => {
+    expect((await call("POST", "/api/flows", { project: "local:missing", definition: { title: "X", graph: graph() } })).status).toBe(404);
+    const broken = graph();
+    broken.edges.pop();
+    broken.edges.push({ from: { node: "design", port: "model" }, to: { node: "show", port: "renders" } });
+    const response = await call("POST", "/api/flows", { project: "local:rhino", definition: { title: "X", graph: broken } });
+    expect(response.status).toBe(422);
+    const body = (await response.json()) as { error: string; problems: FlowProblem[] };
+    expect(body.error).toBe("invalid_flow");
+    expect(body.problems).toEqual([expect.objectContaining({ rule: "port-kind", node: "show", port: "renders" })]);
+    const schema = await call("POST", "/api/flows", { project: "local:rhino", definition: { title: "X", graph: { nodes: [{ id: "a", kind: "branch" }], edges: [] } } });
+    expect(schema.status).toBe(422);
+    expect(((await schema.json()) as { problems: FlowProblem[] }).problems[0]?.rule).toBe("schema");
+    expect(hub.flows.list()).toEqual([]);
+  });
+
+  it("revises, confirms with who and when, and keeps revisions immutable", async () => {
+    const flow = await create();
+    clock.advance(1_000);
+    const confirmed = await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {});
+    expect(confirmed.status).toBe(200);
+    const first = ((await confirmed.json()) as { flow: FlowDetail }).flow;
+    expect(first).toMatchObject({ confirmedRevision: 1, pending: 0 });
+    expect(first.revisions[0]).toMatchObject({ state: "confirmed", confirmedAt: clock.now(), confirmedBy: hub.flows.confirmed(flow.id)?.confirmedBy });
+    expect(first.revisions[0]?.confirmedBy).toMatch(/@/);
+
+    const changed = graph();
+    changed.nodes.push({ id: "note", kind: "output", title: "Note", destination: { type: "topic" }, inputs: [{ name: "renders", kind: "images" }] });
+    changed.edges.push({ from: { node: "design", port: "renders" }, to: { node: "note", port: "renders" } });
+    const proposed = await call("POST", `/api/flows/${flow.id}/revisions`, { definition: { title: "Massing v2", graph: changed }, basedOn: 1 });
+    expect(proposed.status).toBe(201);
+    expect(((await proposed.json()) as { revision: number }).revision).toBe(2);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions`, { definition: { title: "Stale", graph: graph() }, basedOn: 1 })).status).toBe(409);
+    expect(hub.flows.confirmed(flow.id)?.revision).toBe(1);
+
+    const third = await call("POST", `/api/flows/${flow.id}/revisions`, { definition: { title: "Massing v3", graph: changed }, basedOn: 2 });
+    expect(third.status).toBe(201);
+    clock.advance(1_000);
+    const later = ((await (await call("POST", `/api/flows/${flow.id}/revisions/3/confirm`, {})).json()) as { flow: FlowDetail }).flow;
+    expect(later).toMatchObject({ title: "Massing v3", confirmedRevision: 3, latestRevision: 3, pending: 0 });
+    expect(later.revisions.map((revision) => revision.state)).toEqual(["confirmed", "superseded", "confirmed"]);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/2/confirm`, {})).status).toBe(409);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/3/confirm`, {})).status).toBe(409);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/3/discard`, {})).status).toBe(409);
+    expect(hub.flows.confirmed(flow.id)?.definition.title).toBe("Massing v3");
+
+    const revision = ((await (await call("GET", `/api/flows/${flow.id}/revisions/1`)).json()) as { revision: FlowRevision }).revision;
+    expect(revision.definition.title).toBe("Massing");
+    const { connection } = hub.database;
+    expect(() => connection.prepare("UPDATE flow_revisions SET definition = '{}' WHERE flow = ? AND revision = 1").run(flow.id)).toThrow(/immutable/);
+    expect(() => connection.prepare("UPDATE flow_revisions SET confirmed_by = 'someone' WHERE flow = ? AND revision = 1").run(flow.id)).toThrow(/already decided/);
+    expect(() => connection.prepare("DELETE FROM flow_revisions WHERE flow = ?").run(flow.id)).toThrow(/kept/);
+  });
+
+  it("discards a pending revision and refuses to confirm a flow without a trigger", async () => {
+    const withoutTrigger = graph();
+    withoutTrigger.nodes.shift();
+    const flow = await create({ title: "Draft", graph: withoutTrigger });
+    const refused = await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {});
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { problems: FlowProblem[] }).problems.map((problem) => problem.rule)).toEqual(["no-trigger"]);
+    const revision = ((await (await call("GET", `/api/flows/${flow.id}/revisions/1`)).json()) as { revision: FlowRevision }).revision;
+    expect(revision.problems.map((problem) => problem.rule)).toEqual(["no-trigger"]);
+    const discarded = ((await (await call("POST", `/api/flows/${flow.id}/revisions/1/discard`, {})).json()) as { flow: FlowDetail }).flow;
+    expect(discarded).toMatchObject({ pending: 0, confirmedRevision: null });
+    expect(discarded.revisions[0]).toMatchObject({ state: "discarded", discardedAt: clock.now() });
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {})).status).toBe(409);
+  });
+
+  it("exports one revision as a file and imports it back as a proposed revision", async () => {
+    const flow = await create();
+    const exported = await call("GET", `/api/flows/${flow.id}/revisions/1/export`);
+    expect(exported.status).toBe(200);
+    expect(exported.headers.get("content-disposition")).toBe('attachment; filename="Massing-r1.flow.json"');
+    const file = (await exported.json()) as FlowExport;
+    expect(file).toEqual({ format: "super-agent2/flow", version: 1, flow: { title: "Massing", description: "Site to model", graph: graph() }, source: { flow: flow.id, revision: 1, project: "local:rhino" } });
+
+    const imported = await call("POST", `/api/flows/${flow.id}/import`, { ...file, flow: { ...file.flow, title: "Massing imported" } });
+    expect(imported.status).toBe(201);
+    const body = (await imported.json()) as { flow: FlowDetail; revision: number };
+    expect(body.revision).toBe(2);
+    expect(body.flow.revisions[1]).toMatchObject({ origin: "import", basedOn: 1, state: "pending", title: "Massing imported" });
+    expect(hub.flows.revision(flow.id, 2)?.definition.graph).toEqual(graph());
+
+    expect((await call("POST", `/api/flows/${flow.id}/import`, { format: "other", version: 1, flow: file.flow })).status).toBe(422);
+    const invalid = { ...file, flow: { ...file.flow, graph: { ...file.flow.graph, edges: [...file.flow.graph.edges, file.flow.graph.edges[0]] } } };
+    const refused = await call("POST", `/api/flows/${flow.id}/import`, invalid);
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { problems: FlowProblem[] }).problems.map((problem) => problem.rule)).toEqual(["input-fed-twice"]);
+    expect((await call("GET", `/api/flows/${flow.id}/revisions/9/export`)).status).toBe(404);
+  });
+
+  it("serves only known flows and refuses writes from another origin", async () => {
+    const flow = await create();
+    expect((await call("GET", "/api/flows/00000000-0000-4000-8000-000000000000")).status).toBe(404);
+    expect((await call("POST", "/api/flows/00000000-0000-4000-8000-000000000000/revisions/1/confirm", {})).status).toBe(404);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, { extra: true })).status).toBe(400);
+    const base = `http://127.0.0.1:${hub.address.port}`;
+    const foreign = await fetch(`${base}/api/flows/${flow.id}/revisions/1/confirm`, {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: "https://elsewhere.example" },
+      body: "{}",
+    });
+    expect(foreign.status).toBe(403);
+    expect(hub.flows.get(flow.id)?.confirmedRevision).toBeNull();
+  });
+
+  it("announces changes to listeners with the flow and its project", async () => {
+    const seen: string[] = [];
+    const stop = hub.flows.subscribe((flow, project) => seen.push(`${project} ${flow}`));
+    const flow = await create();
+    await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {});
+    stop();
+    expect(seen).toEqual([`local:rhino ${flow.id}`, `local:rhino ${flow.id}`]);
+  });
+});

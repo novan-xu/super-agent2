@@ -5,6 +5,7 @@ import { BrainUpdate, ConversationUpdate, EntryDelta, EntryUpdate, ReadStreamPag
 import { ProtocolVersion } from "./version.js";
 import { MemoriesUpdate } from "./memory.js";
 import { AllowanceReport } from "./providers.js";
+import { FlowsUpdate } from "./flows.js";
 import { SchedulesUpdate } from "./schedules.js";
 import { TodoChanged } from "./todos.js";
 import { SettingsUpdate } from "./settings.js";
@@ -41,7 +42,7 @@ export type Health = z.infer<typeof Health>;
 export const refusalReasonLength = 500;
 
 export const Refusal = z.object({
-  error: z.enum(["forbidden", "not_found", "unsupported_media_type", "bad_request", "conflict", "refused", "unsupported", "incomplete", "unavailable", "cloudflare", "cloudflare_refused", "release", "too_large"]),
+  error: z.enum(["forbidden", "not_found", "unsupported_media_type", "bad_request", "conflict", "refused", "unsupported", "incomplete", "unavailable", "cloudflare", "cloudflare_refused", "release", "too_large", "invalid_flow"]),
   reason: z.string().max(refusalReasonLength).optional(),
 });
 
@@ -86,6 +87,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   MemoriesUpdate,
   SettingsUpdate,
   SchedulesUpdate,
+  FlowsUpdate,
   TodoChanged,
   z.object({ type: z.literal("allowance"), allowance: AllowanceReport }),
 ]);

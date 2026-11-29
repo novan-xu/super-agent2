@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import { createPeerQueue, nasPeer, sharedUpdateRepository, type PeerExchange } from "./peer-exchange.js";
 import { createPeerUpdates, type PeerUpdates } from "./peer-updates.js";
 import { receivePrinciple } from "./peer-principles.js";
@@ -65,6 +66,7 @@ import type { AccessServiceTokens } from "./cloudflare.js";
 import { createMachineAdmin, type MachineAdmin } from "./machine-admin.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { createFlowProjects, type FlowProjects } from "./flow-projects.js";
+import { createFlows, type Flows } from "./flows.js";
 import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
 import { createLocalProjects, type LocalProjects } from "./local-projects.js";
@@ -151,11 +153,13 @@ export interface Hub {
   readonly admin: MachineAdmin;
   readonly repositories: RepositoryAccounts;
   readonly flowProjects: FlowProjects;
+  readonly flows: Flows;
   readonly projectRepositories: ProjectRepositories;
   readonly localProjects: LocalProjects;
   readonly settings: Settings;
   readonly attachments: AttachmentStore;
   readonly address: AddressInfo;
+  readonly server: Server;
   readonly workRequestAddress?: AddressInfo;
   close(): Promise<void>;
 }
@@ -249,9 +253,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const tickets = createTicketService({ database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id) });
   const repositories = createRepositoryAccounts(database, clock, config.sourceRepository);
   const accountOf = (repository: string) => repositories.accountOf(repository);
-  const flowProjects = createFlowProjects(database, (project) => isLocalProjectId(project)
+  const knownProject = (project: string) => isLocalProjectId(project)
     ? localProjects.active(project)?.id
-    : repositories.list().find((row) => row.repository.toLowerCase() === project.toLowerCase())?.repository);
+    : repositories.list().find((row) => row.repository.toLowerCase() === project.toLowerCase())?.repository;
+  const flowProjects = createFlowProjects(database, knownProject);
+  const flows = createFlows({ database, clock, owner: ownerEmail, project: knownProject });
   let settingsChanged = () => undefined as void;
   let tellOwner: (notice: string, prompt: string) => void = () => undefined;
   const admin = createMachineAdmin({
@@ -601,6 +607,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       }) } : {}),
       refreshRepositories: repositoryDiscovery.refresh,
       flowProjects,
+      flows,
       projectRepositories,
       ...(work === undefined ? {} : { work }),
       chains: chains.starter,
@@ -713,11 +720,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       admin,
       repositories,
       flowProjects,
+      flows,
       projectRepositories,
       localProjects,
       settings,
       attachments,
       address,
+      server: server.server,
       ...(workRequestAddress === undefined ? {} : { workRequestAddress }),
       close: async () => {
         const pendingSync = tickTickSync?.close();

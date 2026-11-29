@@ -1,0 +1,219 @@
+import { describe, expect, it } from "vitest";
+import {
+  checkFlowDefinition,
+  FlowDefinition,
+  FlowExport,
+  FlowGraph,
+  FlowNode,
+  flowOrder,
+  flowProblems,
+  type FlowRule,
+  flowRules,
+  ServerMessage,
+} from "./index.js";
+
+function sampleGraph(): FlowGraph {
+  return {
+    nodes: [
+      { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
+      { id: "brief", kind: "input", title: "Brief", source: { type: "project-path", path: "inputs/brief.md" }, outputs: [{ name: "brief", kind: "file" }] },
+      { id: "params", kind: "input", title: "Parameters", source: { type: "parameters", schema: { type: "object" }, value: { floors: 3 } }, outputs: [{ name: "params", kind: "json", schema: { type: "object" } }] },
+      {
+        id: "design", kind: "agent", title: "Design", prompt: "Draft the massing.",
+        inputs: [{ name: "brief", kind: "file" }, { name: "params", kind: "json" }, { name: "notes", kind: "text", required: false }],
+        outputs: [{ name: "model", kind: "file" }, { name: "renders", kind: "images" }, { name: "report", kind: "text" }],
+        tools: ["MCP_Rhino"], separateSession: false,
+      },
+      { id: "export", kind: "script", title: "Export", command: "node tools/export.mjs", parameters: { FORMAT: "3dm" }, inputs: [{ name: "model", kind: "file" }], outputs: [{ name: "package", kind: "folder" }] },
+      { id: "verify", kind: "check", title: "Verify", command: "node tools/verify.mjs", pass: { exitCode: 0 }, inputs: [{ name: "package", kind: "folder" }], outputs: [{ name: "package", kind: "folder" }] },
+      { id: "review", kind: "approval", title: "Review", summary: "Check the renders.", images: "renders", inputs: [{ name: "renders", kind: "images" }, { name: "report", kind: "text" }], outputs: [{ name: "report", kind: "text" }] },
+      { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "deliverables/package" }, inputs: [{ name: "package", kind: "folder" }] },
+      { id: "tell", kind: "output", title: "Tell", destination: { type: "topic" }, inputs: [{ name: "report", kind: "text" }] },
+    ],
+    edges: [
+      { from: { node: "brief", port: "brief" }, to: { node: "design", port: "brief" } },
+      { from: { node: "params", port: "params" }, to: { node: "design", port: "params" } },
+      { from: { node: "design", port: "model" }, to: { node: "export", port: "model" } },
+      { from: { node: "export", port: "package" }, to: { node: "verify", port: "package" } },
+      { from: { node: "verify", port: "package" }, to: { node: "deliver", port: "package" } },
+      { from: { node: "design", port: "renders" }, to: { node: "review", port: "renders" } },
+      { from: { node: "design", port: "report" }, to: { node: "review", port: "report" } },
+      { from: { node: "review", port: "report" }, to: { node: "tell", port: "report" } },
+    ],
+  };
+}
+
+const rulesOf = (graph: FlowGraph, runnable = true): FlowRule[] => flowProblems(graph, { runnable }).map((problem) => problem.rule);
+const edit = (change: (graph: FlowGraph) => void): FlowGraph => {
+  const graph = structuredClone(sampleGraph());
+  change(graph);
+  return graph;
+};
+const node = (graph: FlowGraph, id: string) => graph.nodes.find((item) => item.id === id)!;
+
+describe("flow schemas", () => {
+  it("accepts every node kind with several inputs and outputs per node", () => {
+    const graph = FlowGraph.parse(sampleGraph());
+    expect(new Set(graph.nodes.map((item) => item.kind))).toEqual(new Set(["trigger", "input", "agent", "script", "check", "approval", "output"]));
+    expect(flowProblems(graph, { runnable: true })).toEqual([]);
+    expect(checkFlowDefinition({ title: "Massing", graph }).ok).toBe(true);
+  });
+
+  it("accepts each trigger, input source and output destination", () => {
+    for (const trigger of [{ type: "manual" }, { type: "cron", cron: "0 9 * * 1-5" }, { type: "once", at: 1_900_000_000_000 }, { type: "service", source: "ci" }]) {
+      expect(FlowNode.safeParse({ id: "t", kind: "trigger", title: "T", trigger }).success, JSON.stringify(trigger)).toBe(true);
+    }
+    for (const source of [
+      { type: "project-path", path: "inputs/site" },
+      { type: "parameters", schema: { type: "object" } },
+      { type: "owner", ask: "Upload the survey.", attachment: true },
+      { type: "live-document", application: "rhino" },
+    ]) {
+      expect(FlowNode.safeParse({ id: "i", kind: "input", title: "I", source, outputs: [] }).success, JSON.stringify(source)).toBe(true);
+    }
+    for (const destination of [
+      { type: "project-path", path: "deliverables/a.pdf" }, { type: "transfer" }, { type: "topic" },
+      { type: "mail-draft", to: "someone@example.com", subject: "Report" }, { type: "issue", repository: "owner/name", title: "Follow up" },
+    ]) {
+      expect(FlowNode.safeParse({ id: "o", kind: "output", title: "O", destination, inputs: [] }).success, JSON.stringify(destination)).toBe(true);
+    }
+  });
+
+  it("refuses unknown kinds, bad identifiers, unsafe paths and stray fields", () => {
+    const bad: unknown[] = [
+      { id: "x", kind: "branch", title: "X" },
+      { id: "Bad Id", kind: "trigger", title: "X", trigger: { type: "manual" } },
+      { id: "x", kind: "trigger", title: "X", trigger: { type: "cron", cron: "every day" } },
+      { id: "x", kind: "input", title: "X", source: { type: "project-path", path: "../secret" }, outputs: [] },
+      { id: "x", kind: "input", title: "X", source: { type: "project-path", path: "C:\\data" }, outputs: [] },
+      { id: "x", kind: "input", title: "X", source: { type: "project-path", path: "/etc/passwd" }, outputs: [] },
+      { id: "x", kind: "agent", title: "X", prompt: "", inputs: [], outputs: [] },
+      { id: "x", kind: "agent", title: "X", prompt: "Go", inputs: [{ name: "Bad-Name", kind: "file" }], outputs: [] },
+      { id: "x", kind: "agent", title: "X", prompt: "Go", inputs: [], outputs: [{ name: "a", kind: "video" }] },
+      { id: "x", kind: "output", title: "X", destination: { type: "topic" }, inputs: [], outputs: [] },
+      { id: "x", kind: "trigger", title: "X", trigger: { type: "manual" }, inputs: [] },
+    ];
+    for (const value of bad) expect(FlowNode.safeParse(value).success, JSON.stringify(value)).toBe(false);
+    const refused = checkFlowDefinition({ title: "", graph: { nodes: [], edges: [] } });
+    expect(refused.ok).toBe(false);
+    expect(refused.problems[0]).toMatchObject({ rule: "schema", path: "title" });
+  });
+
+  it("round-trips an export file", () => {
+    const file = { format: "super-agent2/flow", version: 1, flow: { title: "Massing", graph: sampleGraph() } };
+    expect(FlowExport.parse(JSON.parse(JSON.stringify(file)))).toEqual(file);
+    expect(FlowExport.safeParse({ ...file, version: 2 }).success).toBe(false);
+    expect(FlowDefinition.safeParse({ title: "x", graph: { nodes: [], edges: [] }, extra: 1 }).success).toBe(false);
+  });
+
+  it("carries flow changes on the live channel", () => {
+    expect(ServerMessage.parse({ type: "flows.changed", flow: "00000000-0000-4000-8000-000000000000", project: "local:rhino" }).type).toBe("flows.changed");
+  });
+});
+
+describe("flow validation rules", () => {
+  it("names every rule in the closed list", () => {
+    expect([...flowRules]).toEqual([
+      "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
+      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger",
+    ]);
+  });
+
+  it("refuses a duplicate node id", () => {
+    expect(rulesOf(edit((graph) => { graph.nodes.push({ ...node(graph, "tell") } as FlowNode); }))).toContain("duplicate-node");
+  });
+
+  it("refuses two ports with the same name on one side", () => {
+    expect(rulesOf(edit((graph) => {
+      const design = node(graph, "design");
+      if (design.kind === "agent") design.outputs.push({ name: "model", kind: "file" });
+    }))).toEqual(["duplicate-port"]);
+  });
+
+  it("refuses an edge to a missing node", () => {
+    const problems = flowProblems(edit((graph) => { graph.edges.push({ from: { node: "ghost", port: "x" }, to: { node: "tell", port: "report" } }); }));
+    expect(problems.map((problem) => problem.rule)).toContain("unknown-node");
+    expect(problems.find((problem) => problem.rule === "unknown-node")).toMatchObject({ node: "ghost", edge: 8 });
+  });
+
+  it("refuses an edge from an input port or to an output port", () => {
+    expect(rulesOf(edit((graph) => { graph.edges.push({ from: { node: "design", port: "brief" }, to: { node: "export", port: "model" } }); })))
+      .toEqual(expect.arrayContaining(["unknown-port"]));
+    expect(rulesOf(edit((graph) => { graph.edges[0] = { from: { node: "brief", port: "brief" }, to: { node: "design", port: "model" } }; })))
+      .toEqual(expect.arrayContaining(["unknown-port", "missing-input"]));
+  });
+
+  it("refuses an approval that previews a port that is not an image-set input", () => {
+    expect(rulesOf(edit((graph) => {
+      const review = node(graph, "review");
+      if (review.kind === "approval") review.images = "report";
+    }))).toEqual(["unknown-port"]);
+  });
+
+  it("refuses ports of different kinds", () => {
+    const problems = flowProblems(edit((graph) => { graph.edges[0] = { from: { node: "params", port: "params" }, to: { node: "design", port: "brief" } }; }));
+    expect(problems.map((problem) => problem.rule)).toEqual(["port-kind"]);
+    expect(problems[0]?.message).toContain("json output to a file input");
+  });
+
+  it("refuses a schema on a port that is not JSON", () => {
+    expect(rulesOf(edit((graph) => {
+      const tell = node(graph, "tell");
+      if (tell.kind === "output") tell.inputs[0] = { name: "report", kind: "text", schema: { type: "string" } };
+    }))).toEqual(["port-schema"]);
+  });
+
+  it("refuses an input fed by two edges but lets one output feed many inputs", () => {
+    expect(rulesOf(edit((graph) => { graph.edges.push({ ...graph.edges[0]! }); }))).toEqual(["input-fed-twice"]);
+    expect(rulesOf(edit((graph) => {
+      graph.nodes.push({ id: "archive", kind: "output", title: "Archive", destination: { type: "transfer" }, inputs: [{ name: "package", kind: "folder" }] });
+      graph.edges.push({ from: { node: "verify", port: "package" }, to: { node: "archive", port: "package" } });
+    }))).toEqual([]);
+  });
+
+  it("refuses a required input with no edge and no default", () => {
+    const problems = flowProblems(edit((graph) => { graph.edges.splice(1, 1); }), { runnable: true });
+    expect(problems).toEqual([expect.objectContaining({ rule: "missing-input", node: "design", port: "params" })]);
+    expect(rulesOf(edit((graph) => {
+      graph.edges.splice(1, 1);
+      const design = node(graph, "design");
+      if (design.kind === "agent") design.inputs[1] = { name: "params", kind: "json", default: { floors: 2 } };
+    }))).toEqual([]);
+  });
+
+  it("refuses a gate output that does not pass an input through", () => {
+    expect(rulesOf(edit((graph) => {
+      const verify = node(graph, "verify");
+      if (verify.kind === "check") verify.outputs = [{ name: "package", kind: "file" }];
+    }))).toEqual(expect.arrayContaining(["gate-passthrough"]));
+    expect(rulesOf(edit((graph) => {
+      const review = node(graph, "review");
+      if (review.kind === "approval") review.outputs = [{ name: "summary", kind: "text" }];
+    }))).toEqual(expect.arrayContaining(["gate-passthrough"]));
+  });
+
+  it("refuses a cycle and names its nodes", () => {
+    const graph = edit((value) => {
+      const design = node(value, "design");
+      if (design.kind === "agent") design.inputs[2] = { name: "notes", kind: "text", required: false };
+      value.edges.push({ from: { node: "review", port: "report" }, to: { node: "design", port: "notes" } });
+    });
+    const problems = flowProblems(graph);
+    expect(problems.map((problem) => problem.rule)).toEqual(["cycle"]);
+    expect(problems[0]?.message).toContain("design");
+    expect(flowOrder(graph).cyclic).toEqual(expect.arrayContaining(["design", "review", "tell", "export", "verify", "deliver"]));
+  });
+
+  it("needs a trigger only for a runnable flow", () => {
+    const graph = edit((value) => { value.nodes.splice(0, 1); });
+    expect(rulesOf(graph, false)).toEqual([]);
+    expect(rulesOf(graph, true)).toEqual(["no-trigger"]);
+  });
+
+  it("orders nodes by their edges and keeps the listed order between independent nodes", () => {
+    expect(flowOrder(sampleGraph())).toEqual({
+      order: ["start", "brief", "params", "design", "export", "verify", "review", "deliver", "tell"],
+      cyclic: [],
+    });
+  });
+});

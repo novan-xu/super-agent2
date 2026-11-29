@@ -20,6 +20,7 @@ export async function startTestHub(options: HubOptions): Promise<Hub> {
   for (;;) {
     const hub = await startHub({ forgeFetch: emptyRepositoryForge, verificationTicker: () => () => undefined, workSchedule: (drain) => drain(), ...options });
     if (!fetchBlockedPorts.has(hub.address.port)) {
+      hub.server.keepAliveTimeout = 0;
       return hub;
     }
     await hub.close();
@@ -30,6 +31,7 @@ export async function listenForFetch(server: HubServer): Promise<AddressInfo> {
   for (;;) {
     const address = await server.listen(0, "127.0.0.1");
     if (!fetchBlockedPorts.has(address.port)) {
+      server.server.keepAliveTimeout = 0;
       return address;
     }
     await new Promise<void>((resolve) => server.server.close(() => resolve()));

@@ -4229,3 +4229,33 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Make the time limit of the shared-folder probe an option, `probeTimeout`, with 3000 ms as the default and 0 for no limit, and let the runner tests that expect a reachable folder pass 0.
 - **Why:** A test must not fail because a machine under load started the probe process slowly, and the default still protects the runner from a hung network drive.
 - **Other options:** Raise the fixed limit, or fake the probe in those tests.
+
+## 2026-11-29 — Flow model (#419)
+
+- **Chosen:** Make checks and approvals pass artifacts through, with each output repeating an input of the same name and kind, instead of adding edges without ports.
+- **Why:** Every edge then carries an artifact, the run order follows from data alone, and a node after a gate cannot start before the gate.
+- **Other options:** Add control edges that carry no artifact, or order gates by their position on the canvas.
+
+- **Chosen:** Leave conditional branches out of the first version.
+- **Why:** An agent step can decide and a check can stop the run, as the issue recommended, and branches can come when two flows need them.
+- **Other options:** Add a branch node with conditions on its outputs now.
+
+- **Chosen:** Compare port kinds only, and leave matching two JSON schemas to the run, which checks each artifact against its declared schema.
+- **Why:** Deciding whether one JSON Schema accepts everything another accepts is not decidable in general, and equal schemas would be too strict for flows the brain drafts.
+- **Other options:** Require equal schemas on both ends of a JSON edge.
+
+- **Chosen:** Allow an input to take at most one edge.
+- **Why:** An input with two sources would need a merge rule the model does not have, while one output may still feed many inputs.
+- **Other options:** Collect several edges into a list.
+
+- **Chosen:** Accept a graph without a trigger as a pending revision and refuse it only on confirmation.
+- **Why:** The canvas and the brain save drafts before a flow is complete, and only a confirmed revision is runnable.
+- **Other options:** Refuse every revision without a trigger.
+
+- **Chosen:** Enforce immutable revisions with SQLite triggers, and refuse a proposal based on an older revision than the latest.
+- **Why:** A rule that must hold belongs in code, and the conflict check keeps the canvas and the brain from overwriting each other.
+- **Other options:** Rely on the hub code alone, or let the last proposal win.
+
+- **Chosen:** Import a file only into an existing flow as a pending revision; a new flow is created from the file's definition through the create endpoint.
+- **Why:** The issue asks for import as a proposed revision, and creation already takes a definition.
+- **Other options:** A separate endpoint that creates a flow from a file.
