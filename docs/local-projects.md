@@ -15,6 +15,7 @@ inputs/<date>_<label>/       received material; append-only: new material arrive
 config/                      parameters and mappings the work reads; every JSON file has a schema
 tools/                       project-specific scripts and their tests
 runs/<yyyyMMdd-HHmm>_<name>/ one folder per run, with run.json (inputs, outputs, summary)
+runs/_archive/<yyyy-MM>/     run folders moved by a consolidation, with a summary.md of one line per run
 deliverables/                promoted results, copied only from runs whose checks passed
 .superagent2/project.json    project identity, writable, read-only and append-only paths, protected files
 .superagent2/check.json      the project check command and verification scripts
@@ -59,7 +60,7 @@ The writable, read-only and protected rules are enforced by the run checks, and 
 `.superagent2/check.json` holds one `command`, run from the project root, and an optional `platform` of `windows`, `macos` or `any`.
 It may also list up to 20 `verify` scripts, each with a `name`, a `command` and an optional `platform`, which the run check runs after every run.
 A verification script is deterministic, may read a live model through MCP tools without changing it, and fails the run by exiting non-zero.
-The template declares `node tools/check.mjs`, which checks that the standard paths exist, that every JSON file in `.superagent2` and `config` parses, that every JSON file in `config` has a `<name>.schema.json` beside it, and that every run folder has a `run.json` that parses.
+The template declares `node tools/check.mjs`, which checks that the standard paths exist, that every JSON file in `.superagent2` and `config` parses, that every JSON file in `config` has a `<name>.schema.json` beside it, and that every run folder outside `runs/_archive` has a `run.json` that parses.
 
 ## Git
 
@@ -108,6 +109,7 @@ It compares a new scan of the files outside Git with the manifest, reusing a rec
 It writes `runs/<run>/run.json` and runs the run check described below.
 Only when the run check passes does it record the results in `run.json`, commit everything as `Run <run>: <title>` and release the lock.
 `run.json` holds the project, the run, the ticket and its reference, the title, the start and end, the outcome, the owner-changes commit and the commit the run started from, and both change lists.
+It also lists in `failures` every check that failed in any attempt of the run, with the check's name, its first problem line and a failure key made of the two, normalised for numbers, run names, hashes, slashes, case and spacing, so that a consolidation can tell when the same failure happened in two runs.
 The run commit is the commit that adds `run.json`, because a file cannot name the commit that contains it.
 The result in the topic lists the run folder, the commit range and the changed files.
 A ticket that runs again after handing back keeps its run folder and starts from the last commit.
@@ -122,6 +124,18 @@ Offline changes happen only inside the project folder.
 Files outside may be read, and copied into the folder and changed there, but are never changed offline in place.
 A document the owner has open, such as a Rhino model reached through live MCP tools, may be changed live even when its file is outside the folder.
 The worker does not commit or rewrite the project's history itself.
+
+### Accepted consolidation proposals
+
+A light task that applies a consolidation proposal the owner accepted carries its edits: replacing a file, appending to one, or adding a verification script to `.superagent2/check.json`.
+The runner applies edits to paths a run may not change, judged by `.superagent2/project.json`, before the owner-changes commit, so they are committed as the owner's changes, and the other edits right after the run starts, where the run check sees them.
+An append that is already in the file and a verification script that is already declared are not applied twice.
+
+### Archived runs
+
+The consolidation flow moves the folders of runs that ended more than 30 days ago, by the end time in their `run.json`, from `runs/` to `runs/_archive/<yyyy-MM>/`, never the run that holds the lock.
+It appends one line per run to `runs/_archive/<yyyy-MM>/summary.md` with the title, the outcome and the failure keys.
+When the project still has the standard `tools/check.mjs` from before archives existed, it replaces it with the current one, which skips `runs/_archive`; a changed script stays as it is.
 
 ### Write boundary
 
@@ -185,7 +199,7 @@ This list is closed; anything else a project needs goes in its check command or 
 
 1. `writable-paths`: every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and a `writable` pattern.
 2. `protected`: every protected path has the same content hash, or without a hash the same size and modification time, as before the run.
-3. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`.
+3. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`, or, when it was deleted from a run folder, at the same place in that run's archived folder.
 4. `run-record`: `runs/<run>/run.json` exists and is a complete record of this run.
 5. `status-updated`: `docs/status.md` changed in the run.
 6. `expected-outputs`: every output the run declares exists and validates against its schema.

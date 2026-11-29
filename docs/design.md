@@ -1028,12 +1028,12 @@ The model, its validation and its export format live in `packages/protocol/src/f
 Each node has a stable identifier, a title and a kind from a closed list:
 
 - a trigger, started by hand, by a five-field cron time, once at a time, or by a service source;
-- an input, read from a relative project path, a parameter JSON value with its schema, text or an attachment the owner gives at run time, or a live document such as the open Rhino file;
+- an input, read from a relative project path, a parameter JSON value with its schema, text or an attachment the owner gives at run time, a live document such as the open Rhino file, or the history of the project's flows;
 - an agent step, with a prompt, tool groups, an optional machine and requirements, and an optional separate session;
 - a script step, with a fixed command and parameters, run without an LLM;
 - a check, with a deterministic command and the exit code that passes;
 - an approval, with a summary and an optional image-set input shown to the owner;
-- an output, to a relative project path, 传输, the flow's topic, a mail draft or a filed issue.
+- an output, to a relative project path, 传输, the flow's topic, a mail draft, a filed issue or proposal cards.
 
 Ports are named and typed as a file, a folder, JSON with an optional schema, text or an image set.
 An edge connects one output port to one input port, an output may feed many inputs, and an input takes at most one edge.
@@ -1044,7 +1044,7 @@ Validation refuses a graph with the failing rule named, from this closed list: `
 A required input needs an edge or a default, and `no-trigger` applies only when a revision is confirmed.
 The run order is a topological order that keeps the listed order between independent nodes.
 
-Every change is a new immutable revision with its origin (the editor, an import or the brain), the revision it was based on and when it was proposed.
+Every change is a new immutable revision with its origin (the editor, an import, the brain or a consolidation), the revision it was based on and when it was proposed.
 SQLite triggers refuse any change to a stored definition, a second decision on a revision, and deleting a revision.
 A flow is runnable only from the revision the owner confirmed last, which records who confirmed it and when.
 A pending revision older than the confirmed one counts as superseded, and the owner can discard a pending revision.
@@ -1095,6 +1095,24 @@ When the flow finishes, the runner writes the task hand-back, and for a local pr
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
 The 流程 page lists the flow's runs with their approval card and colours the canvas nodes by the selected run's states as they change.
 A stopped run can be resumed as a new run of the same revision and inputs, which reuses the finished steps whose outputs are still present, copying the earlier artifacts when they are on the same machine.
+
+### Consolidation
+
+A local project can add the built-in flow 整理 from 流程, which distils its recent work into proposals the owner accepts or declines one by one.
+It follows the promotion ladder from run records to the project's status and decisions, to its rules and checks, and to its flows, and every step needs the owner's acceptance.
+The model, the proposal formats and the template live in `packages/protocol/src/distillation.ts`.
+
+A run of 整理 receives the flow history from the hub as a JSON input: the project's flows with their nodes, the approvals and rejections with their comments, and the failures of flow checks, all since the last finished consolidation of that flow and bounded to 20,000 characters.
+Its first script step, a runner built-in, reads the run records of the project's runs since then and lists the failure classes that two or more runs share.
+A failure class is keyed by the failing check's name and its first problem line, normalised for numbers, run names, hashes, slashes, case and spacing, and the run check stores the keys of every failing attempt in `run.json`.
+The agent step drafts the proposals with their evidence, and a built-in check refuses them, sending them back to the agent, unless there is exactly one new `docs/status.md` within 4,000 characters, one new check for every repeated failure class and no check for a failure that happened once, as the development standard's fifth principle requires.
+The check also applies the project's decision format, one sentence per line and no comments in scripts, and refuses evidence that names runs the input does not list.
+A built-in script then moves the run folders that ended more than 30 days ago to `runs/_archive/<yyyy-MM>/` with a one-line summary per run, so the runs a worker reads stay few.
+
+The proposals arrive as cards on 流程 once the run is delivered, and each one is a status, a decision record, a check with its script, command and rule, a script for a repeated procedure, or a patch of one of the project's flows.
+Declining a card changes nothing.
+Accepting a flow patch records a pending revision of that flow with the consolidation as its origin, which the owner confirms as usual.
+Accepting a document proposal starts a light task in the project whose assignment carries the edits: the runner commits edits to paths a run may not change, such as `docs/decisions.md`, `docs/method.md` and the verification list in `.superagent2/check.json`, as the owner's changes before the run, and makes the others inside the run, where the run check verifies them.
 
 ## Worker storage
 

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { storeTopic, type Hub, type HubOptions } from "@super-agent2/hub";
-import { AttachmentUpload, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
+import { AttachmentUpload, distilFlowDefinition, type DistilProposal, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
 
 export interface LayoutFixture {
   readonly ticket: number;
@@ -124,6 +124,33 @@ function seedFlows(hub: Hub, project: string): void {
       edges: [{ from: { node: "plan", port: "plan" }, to: { node: "tell", port: "plan" } }],
     },
   });
+  seedProposals(hub, project, weekly.id, insert);
+}
+
+function seedProposals(hub: Hub, project: string, weekly: string, insert: ReturnType<Hub["database"]["connection"]["prepare"]>): void {
+  const distil = hub.flows.create(project, distilFlowDefinition());
+  hub.flows.confirm(distil.id, 1);
+  const run = hub.flowRuns.start(distil.id, {});
+  hub.tickets.change((writes) => writes.move(run.id, "working"));
+  hub.tickets.change((writes) => writes.move(run.id, "delivered"));
+  const evidence = { runs: ["20261104-0830_weekly-report", "20261111-0830_weekly-report"], excerpts: ["docs/status.md:5: more than one sentence on a line"] };
+  const proposals: DistilProposal[] = [
+    {
+      kind: "status", title: "Shorter status after four weekly reports", evidence,
+      content: "# Status\n\nThe weekly greenhouse reports for November are delivered.\nThe north zone humidity sensor needs a new calibration.\n\n## Where to resume\n\nRun the weekly report flow on Monday.\n",
+    },
+    {
+      kind: "check", title: "Check the status sentences before the run ends", failure: "sentences | docs/status.md:#: more than one sentence on a line", evidence,
+      name: "status-sentences", command: "node tools/status-sentences.mjs", script: { path: "tools/status-sentences.mjs", content: "process.exitCode = 0;\n" },
+      rule: "The status document is checked for one sentence per line before a run ends.",
+    },
+    {
+      kind: "flow-edit", title: "Send the summary to the flow's topic", flow: weekly, evidence: { runs: ["AA-2026-11-18"], excerpts: ["The owner added the topic output by hand twice."] },
+      patch: { addNodes: [{ id: "notify", kind: "output", title: "发到流程对话", destination: { type: "topic" }, inputs: [{ name: "summary", kind: "text" }] }], addEdges: [{ from: { node: "review", port: "summary" }, to: { node: "notify", port: "summary" } }] },
+    },
+  ];
+  insert.run(run.id, 1, Date.now(), JSON.stringify({ kind: "flow.proposals", proposals }));
+  hub.flowProposals.decide(run.id, 2, false);
 }
 
 function seedSchedules(hub: Hub, topic: string, now: number): void {

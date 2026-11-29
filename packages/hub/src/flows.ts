@@ -5,7 +5,7 @@ import {
   FlowExport,
   flowExportFormat,
   type FlowDetail,
-  type FlowOrigin,
+  FlowOrigin,
   type FlowProblem,
   type FlowRevision,
   type FlowRevisionSummary,
@@ -26,7 +26,7 @@ const FlowRow = z.object({
   id: z.string(), project: z.string().transform((value) => value === "" ? null : value), topic: z.string().nullable(), confirmed_revision: z.number().int().nullable(), created_at: z.number().int(), updated_at: z.number().int(),
 });
 const RevisionRow = z.object({
-  flow: z.string(), revision: z.number().int(), definition: z.string(), based_on: z.number().int().nullable(), origin: z.enum(["editor", "import", "brain"]),
+  flow: z.string(), revision: z.number().int(), definition: z.string(), based_on: z.number().int().nullable(), origin: FlowOrigin,
   proposed_at: z.number().int(), confirmed_at: z.number().int().nullable(), confirmed_by: z.string().nullable(), discarded_at: z.number().int().nullable(),
 });
 type RevisionRow = z.infer<typeof RevisionRow>;

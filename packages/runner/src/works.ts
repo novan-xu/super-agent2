@@ -71,6 +71,7 @@ import { screenshotTransferFolder, stageScreenshots } from "./screenshots.js";
 import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./storage.js";
 import { boundaryNote, cachedSandboxProbe, localWriteRoots, type SandboxProbe, writeEnforcement } from "./write-boundary.js";
 import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
+import { withFlowBuiltins } from "./distillation.js";
 import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
 import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
@@ -643,7 +644,7 @@ export function createWorks(options: WorksOptions): Works {
     emit(work, { kind: "phase", phase: "checking", detail: "Advancing the flow" });
     let advanced;
     try {
-      advanced = await advanceFlow(plan, state, where, checkOptions.runCommand ?? defaultCommandRunner, Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, string] => entry[1] !== undefined)), randomUUID);
+      advanced = await advanceFlow(plan, state, where, withFlowBuiltins(checkOptions.runCommand ?? defaultCommandRunner, () => new Date(now())), Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, string] => entry[1] !== undefined)), randomUUID);
     } catch (error) {
       await end(work, { kind: "failed", failure: "task-failed", reason: `The flow could not advance: ${messageOf(error)}` });
       return;
@@ -719,6 +720,7 @@ export function createWorks(options: WorksOptions): Works {
         work.record = { ...work.record, flow: FlowRunState.parse({ done: [], failed: null }) };
         save(work);
       }
+      if (outcome.event.kind === "delivered" && step.proposals !== null) emit(work, { kind: "flow.proposals", proposals: step.proposals });
       await end(work, outcome.event);
       return;
     }
@@ -1041,7 +1043,7 @@ ${output}` },
   };
 
   const openRun = async (work: Work, task: TaskAssignment, target: NonNullable<TaskAssignment["localProject"]>): Promise<string | undefined> => {
-    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions) }));
+    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }) }));
     if (work.assignment !== task || work.stopping) return undefined;
     if (!opened.ok) {
       await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });

@@ -54,6 +54,7 @@ export const FlowInputSource = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("parameters"), schema: FlowJsonSchema, value: z.json().optional() }),
   z.strictObject({ type: z.literal("owner"), ask: z.string().trim().min(1).max(2000), attachment: z.boolean().optional() }),
   z.strictObject({ type: z.literal("live-document"), application: z.string().trim().min(1).max(60) }),
+  z.strictObject({ type: z.literal("flow-history") }),
 ]);
 export type FlowInputSource = z.infer<typeof FlowInputSource>;
 
@@ -63,6 +64,7 @@ export const FlowOutputDestination = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("topic") }),
   z.strictObject({ type: z.literal("mail-draft"), to: z.string().trim().min(1).max(320).optional(), subject: z.string().trim().min(1).max(200).optional() }),
   z.strictObject({ type: z.literal("issue"), repository: RepositoryName.optional(), title: z.string().trim().min(1).max(200).optional() }),
+  z.strictObject({ type: z.literal("proposals") }),
 ]);
 export type FlowOutputDestination = z.infer<typeof FlowOutputDestination>;
 
@@ -182,6 +184,10 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
         }
       }
     }
+    const jsonOnly = node.kind === "input" && node.source.type === "flow-history" ? flowOutputs(node) : node.kind === "output" && node.destination.type === "proposals" ? flowInputs(node) : [];
+    for (const port of jsonOnly.filter((item) => item.kind !== "json")) {
+      problems.push({ rule: "port-kind", node: node.id, port: port.name, message: `Port ${node.id}.${port.name} must be a JSON port, since ${node.kind === "input" ? "the flow history" : "proposals"} are JSON.` });
+    }
     if (node.kind === "approval" && node.images !== undefined && node.inputs.find((input) => input.name === node.images)?.kind !== "images") {
       problems.push({ rule: "unknown-port", node: node.id, port: node.images, message: `Approval ${node.id} shows images from ${node.images}, which is not one of its image-set inputs.` });
     }
@@ -262,7 +268,7 @@ export const FlowExport = z.strictObject({
 });
 export type FlowExport = z.infer<typeof FlowExport>;
 
-export const flowOrigins = ["editor", "import", "brain"] as const;
+export const flowOrigins = ["editor", "import", "brain", "distillation"] as const;
 export const FlowOrigin = z.enum(flowOrigins);
 export type FlowOrigin = z.infer<typeof FlowOrigin>;
 export const FlowRevisionState = z.enum(["pending", "confirmed", "superseded", "discarded"]);

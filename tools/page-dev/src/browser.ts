@@ -205,6 +205,19 @@ const views = {
       await page.locator(".flows-item[aria-current='true']").waitFor();
     },
   },
+  "flows-proposals": {
+    route: { view: "flows" },
+    ready: ".flows-proposals .flows-proposal",
+    targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']", "proposal cards": ".flows-proposal", "proposal actions": ".flows-proposal .card-actions .btn", "proposal text": ".flows-proposal-body" },
+    phone: { "read-only note": ".flows-readonly" },
+    desktop: { "canvas toolbar": ".flows-toolbar", "consolidation entry": ".flows-new-distil" },
+    prepare: async (page) => {
+      await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
+      await page.locator(".wb-tab-select[aria-label='温室控制']").click();
+      await page.locator(".flows-item", { has: page.locator("strong", { hasText: /^整理$/ }) }).click();
+      await page.locator(".flows-item[aria-current='true']").waitFor();
+    },
+  },
   "flows-triggers": {
     route: { view: "schedules" },
     ready: ".flows-filter[aria-pressed='true']",

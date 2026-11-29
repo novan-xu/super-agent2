@@ -7,12 +7,14 @@ import {
   clipChecks,
   clipRunChanges,
   defaultLargeFileBytes,
+  failuresOf,
   localProjectFile,
   LocalProjectId,
   type LocalProjectTarget,
   type LocalCheckResult,
   type LocalRunChanges,
   type LocalRunChecks,
+  LocalRunFailure,
   localRunLockFile,
   localRunManifestFolder,
   LocalRunName,
@@ -21,8 +23,11 @@ import {
   localRunSchemaVersion,
   localRunsFolder,
   type LocalRunSummary,
+  mergeFailures,
+  type ProjectEdit,
   readLocalProjectFile,
 } from "@super-agent2/protocol";
+import { applyProjectEdits } from "./distillation.js";
 import { type CheckOptions, readProjectDeclaration, runCheck } from "./local-project-check.js";
 import { z } from "zod";
 import type { Git } from "./git.js";
@@ -313,6 +318,7 @@ export interface OpenRun {
   readonly machine: string | null;
   readonly now: Date;
   readonly precheck?: () => Promise<readonly LocalCheckResult[]>;
+  readonly edits?: readonly ProjectEdit[];
 }
 
 export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun> {
@@ -352,6 +358,8 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
   const lock: LocalRunLock = { ticket: given.ticket, run, startedAt: held?.startedAt ?? given.now.toISOString(), machine: given.machine, base: null, ownerChanges: null };
   if (held === undefined && !claimRunLock(root, lock)) return refuse(`Another run took ${localRunLockFile} in ${root} just now. Only one task runs in a local project at a time.`);
   try {
+    const edits = given.edits ?? [];
+    applyProjectEdits(root, edits, "owner");
     await stageAll(git, root, limit);
     let ownerChanges: string | null = held?.ownerChanges ?? null;
     if (await hasStaged(git, root)) {
@@ -367,6 +375,7 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
     writeFileSync(manifestPathOf(root, run), `${JSON.stringify(manifest, null, 2)}\n`);
     const ready = { ...lock, base, ownerChanges };
     writeRunLock(root, ready);
+    applyProjectEdits(root, edits, "run");
     return { ok: true, state: stateOf(ready), resumed: false };
   } catch (error) {
     if (held === undefined) rmSync(lockPathOf(root), { force: true });
@@ -375,6 +384,17 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
 }
 
 const EarlierRecord = z.object({ ticket: z.number().int().positive() });
+const EarlierFailures = z.object({ failures: z.array(LocalRunFailure).default([]) });
+
+function earlierFailures(file: string): LocalRunFailure[] {
+  if (!existsSync(file)) return [];
+  try {
+    const parsed = EarlierFailures.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    return parsed.success ? parsed.data.failures : [];
+  } catch {
+    return [];
+  }
+}
 
 function earlierRun(root: string, ticket: number): string | undefined {
   const folder = join(root, localRunsFolder);
@@ -426,10 +446,12 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
   const folder = runFolderOf(root, run);
   mkdirSync(folder, { recursive: true });
   const recordFile = join(folder, localRunRecordFile);
-  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`);
+  const earlier = earlierFailures(recordFile);
+  writeFileSync(recordFile, `${JSON.stringify(earlier.length === 0 ? record : { ...record, failures: earlier }, null, 2)}\n`);
   const protectedNow = await protectedEntries(root, manifest.protected.map((entry) => entry.path), new Map(manifest.protected.map((entry) => [entry.path, entry])), manifest.hashLimit);
   const checks = checksOf(await runCheck({ root, run, manifest, changes: { tracked, untracked }, protectedNow, options: given.checks }));
-  writeFileSync(recordFile, `${JSON.stringify({ ...record, checks }, null, 2)}\n`);
+  const failures = mergeFailures(earlier, failuresOf(checks));
+  writeFileSync(recordFile, `${JSON.stringify({ ...record, checks, ...(failures.length === 0 ? {} : { failures }) }, null, 2)}\n`);
   if (!checks.passed) return { ok: false, checks };
   await git.must(["add", "--force", "--", `${localRunsFolder}/${run}/${localRunRecordFile}`], root);
   await git.must(["commit", "--quiet", "--no-verify", "-m", `Run ${run}: ${record.title}`], root);

@@ -100,7 +100,7 @@ const checkScript = lines(
   "  const schema = path.replace(/\\.json$/, \".schema.json\");",
   "  if (!existsSync(schema)) problems.push(`${path}: no schema at ${schema}`);",
   "}",
-  "const runs = existsSync(\"runs\") ? readdirSync(\"runs\", { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];",
+  "const runs = existsSync(\"runs\") ? readdirSync(\"runs\", { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== \"_archive\") : [];",
   "for (const run of runs) {",
   "  const record = join(\"runs\", run.name, \"run.json\");",
   "  if (existsSync(record)) readJson(record);",
@@ -112,6 +112,9 @@ const checkScript = lines(
 );
 
 export const localCheckCommand = "node tools/check.mjs";
+export const localCheckScriptPath = "tools/check.mjs";
+export const localCheckScript = checkScript;
+export const legacyLocalCheckScripts: readonly string[] = [checkScript.replace(" && entry.name !== \"_archive\")", ")")];
 
 export function localProjectFileFor(project: { readonly id: string; readonly name: string }): LocalProjectFile {
   return LocalProjectFile.parse({
@@ -201,7 +204,7 @@ export function localProjectTemplate(project: { readonly id: string; readonly na
     { path: ".superagent2/check.json", content: `${JSON.stringify(check, null, 2)}\n` },
     { path: ".gitattributes", content: lines("* text=auto eol=lf", ...file.binaryPatterns.map((pattern) => `${pattern} binary`)) },
     { path: ".gitignore", content: lines(...file.binaryPatterns) },
-    { path: "tools/check.mjs", content: checkScript },
+    { path: localCheckScriptPath, content: checkScript },
     ...localProjectKeptFolders.map((folder) => ({ path: `${folder}/.gitkeep`, content: "" })),
   ];
 }

@@ -4383,3 +4383,33 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Refuse 运行 on a flow whose step the brain runs.
 - **Why:** Its run belongs to the schedule engine, which has its own due times and authorization.
 - **Other options:** Post the instruction to the brain at once as an extra scheduled run.
+
+## 2026-11-29 — Consolidating run history into proposals (#423)
+
+- **Chosen:** Ship 整理 as a flow template made of the existing node kinds, with three runner built-in commands for collecting runs, checking proposals and archiving, a new input source for the hub's flow history and a new output destination for proposal cards.
+- **Why:** The owner sees, edits and triggers it like any other flow, and the deterministic parts run without a model while the agent step only drafts.
+- **Other options:** A separate consolidation job outside flows, or shell scripts copied into every project.
+
+- **Chosen:** Make the built-in check refuse proposals unless every failure class shared by two or more runs has a check proposal and no check is proposed for a failure seen once.
+- **Why:** The twice rule then holds in code, so the acceptance case of two runs failing the same check always yields a check proposal, and a single failure never adds a rule.
+- **Other options:** Let the agent judge which repeated failures deserve a check.
+
+- **Chosen:** Count repeated failures only among the runs since the last finished consolidation of the same flow.
+- **Why:** A proposal the owner declined does not come back at every later consolidation, and the evidence stays small.
+- **Other options:** Count across every run that is not archived.
+
+- **Chosen:** Apply an accepted document proposal through a light task whose runner commits edits to read-only paths, such as `docs/decisions.md`, `docs/method.md` and `.superagent2/check.json`, as the owner's changes before the run and makes the other edits inside the run.
+- **Why:** The owner's acceptance is what allows those files to change, the run check still verifies everything, and the edits do not depend on a model copying text exactly.
+- **Other options:** Ask the worker to write the accepted text, which the run check refuses for read-only files, or loosen the read-only patterns.
+
+- **Chosen:** Archive by moving whole run folders to `runs/_archive/<yyyy-MM>/` with a one-line summary per run, accept a byte-identical archived copy in `binary-backups`, and replace the untouched standard `tools/check.mjs` with one that skips the archive.
+- **Why:** Nothing is lost, binary outputs outside Git are moved instead of copied twice, and existing projects keep passing their own check.
+- **Other options:** Delete old run logs and keep only summaries, or copy binaries into the backup folder before moving them.
+
+- **Chosen:** Add `distillation` as a revision origin, rebuilding `flow_revisions` with its guards to widen the origin check.
+- **Why:** The owner sees that a pending revision came from an accepted consolidation proposal rather than from the brain.
+- **Other options:** Record such revisions as coming from the brain.
+
+- **Chosen:** Offer 添加整理流程 only for local projects and show the proposal cards on phones as well.
+- **Why:** The template reads `runs/*/run.json` and documents that only local projects have, and the owner can decide a card from a phone like an approval.
+- **Other options:** Offer it for repository projects too, or show the cards on the desktop canvas only.

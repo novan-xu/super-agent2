@@ -1,6 +1,8 @@
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative } from "node:path";
 import {
+  type DistilProposal,
+  DistilProposals,
   type FlowInputPort,
   type FlowNode,
   type FlowOutputPort,
@@ -48,7 +50,7 @@ export type FlowStep =
   | { readonly kind: "agent"; readonly node: string; readonly prompt: string; readonly separate: boolean }
   | { readonly kind: "approval"; readonly id: string; readonly node: string; readonly title: string; readonly summary: string; readonly images: FlowPreviewImage[] }
   | { readonly kind: "waiting" }
-  | { readonly kind: "finished"; readonly files: string[]; readonly text: string | null; readonly report: string }
+  | { readonly kind: "finished"; readonly files: string[]; readonly text: string | null; readonly report: string; readonly proposals: DistilProposal[] | null }
   | { readonly kind: "failed"; readonly reason: string };
 
 export interface FlowAdvance {
@@ -200,6 +202,7 @@ function materialize(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): strin
     let content: string;
     if (node.kind === "trigger") content = port.kind === "json" ? "{}" : node.title;
     else if (node.source.type === "parameters") content = JSON.stringify(node.source.value ?? {}, null, 2);
+    else if (node.source.type === "flow-history") content = plan.inputs[node.id] ?? "{}";
     else if (node.source.type === "owner") {
       const given = plan.inputs[node.id];
       if (given === undefined || given.trim() === "") return `Input ${node.id} needs the owner's text, and the run was started without it.`;
@@ -303,13 +306,20 @@ function textOf(path: string | undefined): string | undefined {
   return readFileSync(path, "utf8").slice(0, 2000);
 }
 
-function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { kind: "output" }>, files: string[], texts: string[]): string | undefined {
+function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { kind: "output" }>, files: string[], texts: string[], proposals: DistilProposal[]): string | undefined {
   const destination = node.destination;
   for (const port of node.inputs) {
     const source = inputPath(plan, place, node, port);
     if (source === undefined || !existsSync(source)) {
       if (port.required === false) continue;
       return `Output ${node.id} has nothing at its input ${port.name}.`;
+    }
+    if (destination.type === "proposals") {
+      const read = statSync(source).isFile() ? readJsonFile(source) : { ok: false as const, problem: "it is not a file" };
+      const parsed = read.ok ? DistilProposals.safeParse(read.value) : undefined;
+      if (parsed === undefined || !parsed.success) return `Output ${node.id} needs proposals at its input ${port.name}: ${read.ok ? parsed?.error?.issues[0]?.message ?? "not valid" : read.problem}`;
+      proposals.push(...parsed.data.proposals);
+      continue;
     }
     const isFolder = statSync(source).isDirectory();
     if (destination.type === "project-path" && place.local) {
@@ -364,10 +374,11 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
   if (state.pending !== null) return { state, step: { kind: "waiting" }, changes };
   const files: string[] = [];
   const texts: string[] = [];
+  const proposals: DistilProposal[] = [];
   for (const id of order) {
     const node = nodes.get(id)!;
     if (node.kind === "output") {
-      const problem = deliver(plan, place, node, files, texts);
+      const problem = deliver(plan, place, node, files, texts, proposals);
       if (problem !== undefined) {
         changes.push({ node: id, state: "failed", note: problem });
         return { state: { ...state, failed: problem }, step: { kind: "failed", reason: problem }, changes };
@@ -480,7 +491,10 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
   const reports = order.flatMap((id) => state.reports[id] === undefined ? [] : [`${id}: ${state.reports[id]}`]);
   return {
     state,
-    step: { kind: "finished", files, text: texts.length === 0 ? null : texts.join("\n\n"), report: [`The flow ${JSON.stringify(plan.definition.title)} finished.`, ...reports].join("\n") },
+    step: {
+      kind: "finished", files, text: texts.length === 0 ? null : texts.join("\n\n"), report: [`The flow ${JSON.stringify(plan.definition.title)} finished.`, ...reports].join("\n"),
+      proposals: plan.definition.graph.nodes.some((node) => node.kind === "output" && node.destination.type === "proposals") ? proposals.slice(0, 20) : null,
+    },
     changes,
   };
 }

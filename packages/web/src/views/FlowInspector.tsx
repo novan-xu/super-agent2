@@ -124,10 +124,10 @@ function TriggerFields({ trigger, change }: { readonly trigger: FlowTrigger; rea
 
 function SourceFields({ source, change }: { readonly source: FlowInputSource; readonly change: (source: FlowInputSource) => void }) {
   return <>
-    <Choice label={text("flows.field.sourceType")} value={source.type} options={["project-path", "parameters", "owner", "live-document"] as const}
+    <Choice label={text("flows.field.sourceType")} value={source.type} options={["project-path", "parameters", "owner", "live-document", "flow-history"] as const}
       labelOf={(type) => text(`flows.source.${type}`)}
       change={(type) => change(type === "project-path" ? { type, path: "inputs/file" } : type === "parameters" ? { type, schema: { type: "object" } }
-        : type === "owner" ? { type, ask: "Provide the material." } : { type, application: "rhino" })} />
+        : type === "owner" ? { type, ask: "Provide the material." } : type === "flow-history" ? { type } : { type, application: "rhino" })} />
     {source.type === "project-path" ? <TextField label={text("flows.field.path")} value={source.path} commit={(path) => change({ type: "project-path", path })} /> : null}
     {source.type === "parameters" ? <TextField label={text("flows.field.schema")} multiline value={JSON.stringify(source.schema, null, 2)}
       commit={(value) => { const schema = parseJson(value); if (schema !== undefined) change({ ...source, schema: schema as never }); }} /> : null}
@@ -142,7 +142,7 @@ function SourceFields({ source, change }: { readonly source: FlowInputSource; re
 function DestinationFields({ destination, change }: { readonly destination: FlowOutputDestination; readonly change: (destination: FlowOutputDestination) => void }) {
   const optional = <K extends string>(key: K, value: string) => value.trim() === "" ? {} : { [key]: value.trim() } as Record<K, string>;
   return <>
-    <Choice label={text("flows.field.destination")} value={destination.type} options={["project-path", "transfer", "topic", "mail-draft", "issue"] as const}
+    <Choice label={text("flows.field.destination")} value={destination.type} options={["project-path", "transfer", "topic", "mail-draft", "issue", "proposals"] as const}
       labelOf={(type) => text(`flows.destination.${type}`)}
       change={(type) => change(type === "project-path" ? { type, path: "deliverables/result" } : { type })} />
     {destination.type === "project-path" ? <TextField label={text("flows.field.path")} value={destination.path} commit={(path) => change({ type: "project-path", path })} /> : null}

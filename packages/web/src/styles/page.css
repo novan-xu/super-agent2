@@ -684,6 +684,15 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 .flows-approval-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-sm); }
 .flows-approval-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
 .flows-approval-images img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.flows-proposals { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
+.flows-proposals h3 { margin: 0; font-size: var(--text-base); }
+.flows-proposals ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
+.flows-proposal { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface); font-size: var(--text-sm); }
+.flows-proposal--pending { border-color: var(--warn); }
+.flows-proposal p { margin: 0; overflow-wrap: anywhere; }
+.flows-proposal-body { min-width: 0; max-height: 160px; margin: 0; overflow: auto; padding: 6px 8px; border-radius: 6px; background: var(--surface-warm); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.flows-proposal-excerpts { display: grid; gap: 2px; margin: 0; padding-inline-start: 16px; overflow-wrap: anywhere; }
+.flows-proposal .card-actions { flex-wrap: wrap; align-items: center; }
 .flows-run-form { display: grid; gap: var(--space-2); margin: 0 12px; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface); }
 .flow-node-run { flex: none; margin-inline-start: auto; padding: 0 6px; border-radius: 6px; background: var(--border-soft); color: var(--fg-2); font-size: var(--text-xs); }
 .flow-node.run-done .flow-node-run, .flow-node.run-approved .flow-node-run { background: var(--accent-soft); color: var(--meta); }
@@ -699,6 +708,6 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
   .flows-list { border: 0; overflow-y: visible; }
   .flows-readonly { display: block; }
   .flows-steps { display: grid; }
-  .flows-revisions, .flows-new { display: none; }
+  .flows-revisions, .flows-new, .flows-new-distil { display: none; }
   .flows-dialog.dlg { width: 100%; max-width: 100%; max-height: 88dvh; margin: auto 0 0; border-radius: var(--radius-md) var(--radius-md) 0 0; }
 }
