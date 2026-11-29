@@ -5,6 +5,7 @@ import { BrainUpdate, ConversationUpdate, EntryDelta, EntryUpdate, ReadStreamPag
 import { ProtocolVersion } from "./version.js";
 import { MemoriesUpdate } from "./memory.js";
 import { AllowanceReport } from "./providers.js";
+import { FlowsUpdate } from "./flows.js";
 import { SchedulesUpdate } from "./schedules.js";
 import { TodoChanged } from "./todos.js";
 import { SettingsUpdate } from "./settings.js";
@@ -86,6 +87,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   MemoriesUpdate,
   SettingsUpdate,
   SchedulesUpdate,
+  FlowsUpdate,
   TodoChanged,
   z.object({ type: z.literal("allowance"), allowance: AllowanceReport }),
 ]);

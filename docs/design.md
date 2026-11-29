@@ -1005,6 +1005,42 @@ The standard folder structure of a local project, its declaration files and the 
 A task of a local project works in the project folder, one at a time per project, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
 A project check runs before each run and a run check after each hand-back, and a failed run check goes back to the worker through the failure loop without a final commit, as described in [its checks section](local-projects.md#checks).
 
+## Flows
+
+A flow expresses work with several inputs and outputs as a graph of nodes on the 流程 page, for a repository or a local project.
+The model, its validation and its export format live in `packages/protocol/src/flows.ts`, and the hub stores flows in `flows` and `flow_revisions`.
+
+Each node has a stable identifier, a title and a kind from a closed list:
+
+- a trigger, started by hand, by a five-field cron time, once at a time, or by a service source;
+- an input, read from a relative project path, a parameter JSON value with its schema, text or an attachment the owner gives at run time, or a live document such as the open Rhino file;
+- an agent step, with a prompt, tool groups, an optional machine and requirements, and an optional separate session;
+- a script step, with a fixed command and parameters, run without an LLM;
+- a check, with a deterministic command and the exit code that passes;
+- an approval, with a summary and an optional image-set input shown to the owner;
+- an output, to a relative project path, 传输, the flow's topic, a mail draft or a filed issue.
+
+Ports are named and typed as a file, a folder, JSON with an optional schema, text or an image set.
+An edge connects one output port to one input port, an output may feed many inputs, and an input takes at most one edge.
+Checks and approvals pass artifacts through: each of their outputs repeats an input of the same name and kind, so later nodes wait for the gate.
+The graph has no conditional branches; an agent step decides and a check stops the run.
+
+Validation refuses a graph with the failing rule named, from this closed list: `schema`, `duplicate-node`, `duplicate-port`, `unknown-node`, `unknown-port`, `port-kind`, `port-schema`, `input-fed-twice`, `missing-input`, `gate-passthrough`, `cycle` and `no-trigger`.
+A required input needs an edge or a default, and `no-trigger` applies only when a revision is confirmed.
+The run order is a topological order that keeps the listed order between independent nodes.
+
+Every change is a new immutable revision with its origin (the editor, an import or the brain), the revision it was based on and when it was proposed.
+SQLite triggers refuse any change to a stored definition, a second decision on a revision, and deleting a revision.
+A flow is runnable only from the revision the owner confirmed last, which records who confirmed it and when.
+A pending revision older than the confirmed one counts as superseded, and the owner can discard a pending revision.
+A proposal that names the revision it is based on is refused when a newer revision exists.
+
+`/api/flows` lists the flows of a project and creates a flow from a definition, as a pending first revision.
+`/api/flows/<id>` reads a flow with its revision history, `/revisions` proposes a revision, and `/revisions/<n>` reads one with its validation problems.
+`/revisions/<n>/confirm` and `/revisions/<n>/discard` decide a pending revision for the owner.
+`/revisions/<n>/export` downloads a revision as a `super-agent2/flow` version 1 JSON file, and `/import` takes such a file as a new pending revision.
+The hub sends `flows.changed` with the flow and its project on the live connection after each change.
+
 ## Worker storage
 
 Each machine has a projects folder and an artifacts folder in Settings → Machines.

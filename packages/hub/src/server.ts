@@ -100,6 +100,8 @@ import {
   RepositoryAccountChange,
   FlowOrderChange,
   FlowPinChange,
+  FlowCreate,
+  FlowPropose,
   RepositoryPinChange,
   RepositoryProject,
   RepositoryAliasChange,
@@ -142,6 +144,7 @@ import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
 import type { FlowProjects } from "./flow-projects.js";
+import { FlowRefused, type Flows } from "./flows.js";
 import type { ProjectRepositories } from "./project-repositories.js";
 import { type LocalProjectOutcome, type LocalProjects, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
 import type { Settings } from "./settings.js";
@@ -179,6 +182,8 @@ export const repositoryRefreshPath = "/api/repositories/refresh";
 export const repositoryProjectsPath = "/api/repositories";
 export const flowPinPath = "/api/flows/pin";
 export const flowOrderPath = "/api/flows/order";
+export const flowsPath = "/api/flows";
+const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import))?$/;
 export const localProjectsPath = "/api/local-projects";
 const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
 
@@ -274,6 +279,7 @@ export interface HubServerOptions {
   readonly localProjects?: LocalProjects;
   readonly refreshRepositories?: () => Promise<void>;
   readonly flowProjects?: FlowProjects;
+  readonly flows?: Flows;
   readonly projectRepositories?: ProjectRepositories;
 }
 
@@ -856,6 +862,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       && await serveLocalProjects(request, response, path, method, options.localProjects)) return;
     if (path.startsWith("/api/schedules") && options.schedules !== undefined
       && await serveSchedules(request, response, path, method, options.schedules)) return;
+    if ((path === flowsPath || path.startsWith(`${flowsPath}/`)) && options.flows !== undefined
+      && await serveFlows(request, response, path, method, options.flows)) return;
     if (path.startsWith(todosPath) && options.todos !== undefined
       && await serveTodos(request, response, path, method, options.todos)) return;
     if (path.startsWith("/api/transfer") && options.database !== undefined) {
@@ -1401,6 +1409,88 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return true;
     }
     return false;
+  };
+
+  const serveFlows = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, flows: Flows): Promise<boolean> => {
+    const refuse = (error: unknown) => {
+      if (!(error instanceof FlowRefused)) throw error;
+      const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 422;
+      sendJson(response, status, { error: error.code === "invalid" ? "invalid_flow" : error.code, reason: error.message, problems: [...error.problems] });
+    };
+    if (path === flowsPath && method === "GET") {
+      const project = new URL(request.url ?? "/", "http://hub").searchParams.get("project");
+      sendJson(response, 200, { flows: flows.list(project ?? undefined) });
+      return true;
+    }
+    if (path === flowsPath && method === "POST") {
+      if (!ownerAction(request, response)) return true;
+      const given = parseJson(await readBody(request), FlowCreate);
+      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+      try {
+        sendJson(response, 201, { flow: flows.create(given.project, given.definition) });
+      } catch (error) {
+        refuse(error);
+      }
+      return true;
+    }
+    const match = flowRoute.exec(path);
+    if (match === null) return false;
+    const id = match[1]!;
+    const revision = match[2] === undefined ? undefined : Number(match[2]);
+    const action = match[3] ?? match[4];
+    if (method === "GET" && match[2] === undefined && action === undefined) {
+      const flow = flows.get(id);
+      if (flow === undefined) sendJson(response, 404, { error: "not_found" });
+      else sendJson(response, 200, { flow });
+      return true;
+    }
+    if (method === "GET" && revision !== undefined && action === undefined) {
+      const found = flows.revision(id, revision);
+      if (found === undefined) sendJson(response, 404, { error: "not_found" });
+      else sendJson(response, 200, { revision: found });
+      return true;
+    }
+    if (method === "GET" && revision !== undefined && action === "export") {
+      const file = flows.exportRevision(id, revision);
+      if (file === undefined) { sendJson(response, 404, { error: "not_found" }); return true; }
+      const text = `${JSON.stringify(file, null, 2)}
+`;
+      const name = `${file.flow.title.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "flow"}-r${revision}.flow.json`;
+      response.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "content-length": Buffer.byteLength(text),
+        "content-disposition": `attachment; filename="${name}"`,
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff",
+      });
+      response.end(text);
+      return true;
+    }
+    if (method !== "POST") return false;
+    const writes = (revision === undefined && (action === "revisions" || action === "import")) || (revision !== undefined && (action === "confirm" || action === "discard"));
+    if (!writes) return false;
+    if (!ownerAction(request, response)) return true;
+    const body = await readBody(request);
+    try {
+      if (action === "revisions") {
+        const given = parseJson(body, FlowPropose);
+        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+        const result = flows.propose(id, given.definition, "editor", given.basedOn);
+        sendJson(response, 201, { flow: result.flow, revision: result.revision });
+      } else if (action === "import") {
+        const given = parseJson(body, z.unknown());
+        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+        const result = flows.importRevision(id, given);
+        sendJson(response, 201, { flow: result.flow, revision: result.revision });
+      } else {
+        if (parseJson(body, z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+        const flow = action === "confirm" ? flows.confirm(id, revision!) : flows.discard(id, revision!);
+        sendJson(response, 200, { flow });
+      }
+    } catch (error) {
+      refuse(error);
+    }
+    return true;
   };
 
   const serveSchedules = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, schedules: Schedules): Promise<boolean> => {
@@ -2071,6 +2161,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     const unsubscribeSettings = options.settings?.subscribe((settings) => send({ type: "settings", settings })) ?? (() => undefined);
     const unsubscribeSchedules = options.schedules?.subscribe((pending) => send({ type: "schedules.changed", pending }));
     const unsubscribeTodos = options.todos?.subscribe(() => send({ type: "todos.changed" }));
+    const unsubscribeFlows = options.flows?.subscribe((flow, project) => send({ type: "flows.changed", flow, project }));
     const unsubscribeWork =
       options.work?.subscribe((event) => {
         if (watchedTickets.has(event.ticket)) {
@@ -2087,6 +2178,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       unsubscribeSettings();
       unsubscribeSchedules?.();
       unsubscribeTodos?.();
+      unsubscribeFlows?.();
       unsubscribeAllowance();
     });
     client.on("message", (data, binary) => {

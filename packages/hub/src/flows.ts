@@ -1,0 +1,250 @@
+import { randomUUID } from "node:crypto";
+import {
+  checkFlowDefinition,
+  FlowDefinition,
+  FlowExport,
+  flowExportFormat,
+  type FlowDetail,
+  type FlowOrigin,
+  type FlowProblem,
+  type FlowRevision,
+  type FlowRevisionSummary,
+  type FlowSummary,
+} from "@super-agent2/protocol";
+import { z } from "zod";
+import type { Clock } from "./clock.js";
+import type { HubDatabase } from "./database.js";
+
+export class FlowRefused extends Error {
+  constructor(message: string, readonly code: "not_found" | "conflict" | "invalid", readonly problems: readonly FlowProblem[] = []) {
+    super(message);
+  }
+}
+
+const FlowRow = z.object({
+  id: z.string(), project: z.string(), confirmed_revision: z.number().int().nullable(), created_at: z.number().int(), updated_at: z.number().int(),
+});
+const RevisionRow = z.object({
+  flow: z.string(), revision: z.number().int(), definition: z.string(), based_on: z.number().int().nullable(), origin: z.enum(["editor", "import", "brain"]),
+  proposed_at: z.number().int(), confirmed_at: z.number().int().nullable(), confirmed_by: z.string().nullable(), discarded_at: z.number().int().nullable(),
+});
+type RevisionRow = z.infer<typeof RevisionRow>;
+
+interface FlowOptions {
+  readonly database: HubDatabase;
+  readonly clock: Clock;
+  readonly owner: string;
+  readonly project: (name: string) => string | undefined;
+}
+
+export interface Flows {
+  list(project?: string): FlowSummary[];
+  get(id: string): FlowDetail | undefined;
+  revision(id: string, revision: number): FlowRevision | undefined;
+  confirmed(id: string): FlowRevision | undefined;
+  create(project: string, definition: unknown, origin?: FlowOrigin): FlowDetail;
+  propose(id: string, definition: unknown, origin: FlowOrigin, basedOn?: number): { readonly flow: FlowDetail; readonly revision: number };
+  confirm(id: string, revision: number): FlowDetail;
+  discard(id: string, revision: number): FlowDetail;
+  exportRevision(id: string, revision: number): FlowExport | undefined;
+  importRevision(id: string, file: unknown): { readonly flow: FlowDetail; readonly revision: number };
+  subscribe(listener: (flow: string, project: string) => void): () => void;
+}
+
+export function createFlows({ database, clock, owner, project }: FlowOptions): Flows {
+  const { connection } = database;
+  const selectFlow = connection.prepare("SELECT * FROM flows WHERE id = ? AND deleted = 0");
+  const selectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 ORDER BY created_at, rowid");
+  const selectProjectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 AND project = ? ORDER BY created_at, rowid");
+  const selectRevisions = connection.prepare("SELECT * FROM flow_revisions WHERE flow = ? ORDER BY revision");
+  const selectRevision = connection.prepare("SELECT * FROM flow_revisions WHERE flow = ? AND revision = ?");
+  const insertFlow = connection.prepare("INSERT INTO flows (id, project, created_at, updated_at) VALUES (?, ?, ?, ?)");
+  const insertRevision = connection.prepare(`INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at)
+    VALUES (?, (SELECT coalesce(max(revision), 0) + 1 FROM flow_revisions WHERE flow = ?), ?, ?, ?, ?) RETURNING revision`);
+  const confirmRevision = connection.prepare("UPDATE flow_revisions SET confirmed_at = ?, confirmed_by = ? WHERE flow = ? AND revision = ?");
+  const discardRevision = connection.prepare("UPDATE flow_revisions SET discarded_at = ? WHERE flow = ? AND revision = ?");
+  const touch = connection.prepare("UPDATE flows SET updated_at = ? WHERE id = ?");
+  const setConfirmed = connection.prepare("UPDATE flows SET confirmed_revision = ?, updated_at = ? WHERE id = ?");
+  const listeners = new Set<(flow: string, project: string) => void>();
+
+  const transaction = <T>(write: () => T): T => {
+    connection.exec("BEGIN IMMEDIATE");
+    try {
+      const result = write();
+      connection.exec("COMMIT");
+      return result;
+    } catch (error) {
+      connection.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  const announce = (flow: string, name: string) => {
+    for (const listener of listeners) listener(flow, name);
+  };
+
+  const definitionOf = (row: RevisionRow): FlowDefinition => FlowDefinition.parse(JSON.parse(row.definition));
+  const stateOf = (row: RevisionRow, confirmed: number | null): FlowRevisionSummary["state"] => {
+    if (row.confirmed_at !== null) return "confirmed";
+    if (row.discarded_at !== null) return "discarded";
+    return confirmed !== null && row.revision < confirmed ? "superseded" : "pending";
+  };
+  const summaryOf = (row: RevisionRow, confirmed: number | null): FlowRevisionSummary => ({
+    revision: row.revision,
+    title: definitionOf(row).title,
+    origin: row.origin,
+    basedOn: row.based_on,
+    proposedAt: row.proposed_at,
+    confirmedAt: row.confirmed_at,
+    confirmedBy: row.confirmed_by,
+    discardedAt: row.discarded_at,
+    state: stateOf(row, confirmed),
+  });
+  const revisionsOf = (id: string) => selectRevisions.all(id).map((raw) => RevisionRow.parse(raw));
+  const flowRow = (id: string) => {
+    const row = FlowRow.optional().parse(selectFlow.get(id));
+    if (row === undefined) throw new FlowRefused("This flow does not exist.", "not_found");
+    return row;
+  };
+  const revisionRow = (id: string, revision: number) => {
+    const row = RevisionRow.optional().parse(selectRevision.get(id, revision));
+    if (row === undefined) throw new FlowRefused(`Revision ${revision} of this flow does not exist.`, "not_found");
+    return row;
+  };
+
+  const summary = (row: z.infer<typeof FlowRow>, revisions: readonly RevisionRow[]): FlowSummary => {
+    const live = revisions.filter((revision) => revision.discarded_at === null);
+    const shown = live.at(-1) ?? revisions.at(-1)!;
+    const definition = definitionOf(shown);
+    return {
+      id: row.id,
+      project: row.project,
+      title: definition.title,
+      description: definition.description ?? "",
+      latestRevision: revisions.at(-1)!.revision,
+      confirmedRevision: row.confirmed_revision,
+      pending: revisions.filter((revision) => stateOf(revision, row.confirmed_revision) === "pending").length,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  };
+  const detail = (id: string): FlowDetail => {
+    const row = flowRow(id);
+    const revisions = revisionsOf(id);
+    return { ...summary(row, revisions), revisions: revisions.map((revision) => summaryOf(revision, row.confirmed_revision)) };
+  };
+  const valid = (value: unknown, runnable = false): FlowDefinition => {
+    const checked = checkFlowDefinition(value, { runnable });
+    if (!checked.ok) throw new FlowRefused(`The flow is not valid: ${checked.problems.map((problem) => `${problem.rule}: ${problem.message}`).join(" ")}`, "invalid", checked.problems);
+    return checked.definition;
+  };
+  const addRevision = (id: string, definition: FlowDefinition, origin: FlowOrigin, basedOn: number | null): number =>
+    z.object({ revision: z.number().int() }).parse(insertRevision.get(id, id, JSON.stringify(definition), basedOn, origin, clock.now())).revision;
+
+  const propose = (id: string, value: unknown, origin: FlowOrigin, basedOn?: number) => {
+    const definition = valid(value);
+    const result = transaction(() => {
+      const row = flowRow(id);
+      const latest = revisionsOf(id).at(-1)!.revision;
+      if (basedOn !== undefined && basedOn !== latest) throw new FlowRefused(`The flow changed since revision ${basedOn}; read revision ${latest} and propose again.`, "conflict");
+      const revision = addRevision(id, definition, origin, basedOn ?? latest);
+      touch.run(clock.now(), id);
+      return { project: row.project, revision };
+    });
+    announce(id, result.project);
+    return { flow: detail(id), revision: result.revision };
+  };
+
+  return {
+    list: (name) => {
+      const rows = name === undefined ? selectFlows.all() : selectProjectFlows.all(project(name) ?? name);
+      return rows.map((raw) => {
+        const row = FlowRow.parse(raw);
+        return summary(row, revisionsOf(row.id));
+      });
+    },
+    get: (id) => {
+      try {
+        return detail(id);
+      } catch (error) {
+        if (error instanceof FlowRefused) return undefined;
+        throw error;
+      }
+    },
+    revision: (id, revision) => {
+      const row = FlowRow.optional().parse(selectFlow.get(id));
+      const found = row === undefined ? undefined : RevisionRow.optional().parse(selectRevision.get(id, revision));
+      if (row === undefined || found === undefined) return undefined;
+      const definition = definitionOf(found);
+      return { ...summaryOf(found, row.confirmed_revision), definition, problems: checkFlowDefinition(definition, { runnable: true }).problems };
+    },
+    confirmed: (id) => {
+      const row = FlowRow.optional().parse(selectFlow.get(id));
+      if (row?.confirmed_revision === null || row === undefined) return undefined;
+      const found = revisionRow(id, row.confirmed_revision);
+      const definition = definitionOf(found);
+      return { ...summaryOf(found, row.confirmed_revision), definition, problems: [] };
+    },
+    create: (name, value, origin = "editor") => {
+      const resolved = project(name);
+      if (resolved === undefined) throw new FlowRefused(`Project ${name} is not registered.`, "not_found");
+      const definition = valid(value);
+      const id = randomUUID();
+      transaction(() => {
+        const now = clock.now();
+        insertFlow.run(id, resolved, now, now);
+        addRevision(id, definition, origin, null);
+      });
+      announce(id, resolved);
+      return detail(id);
+    },
+    propose,
+    confirm: (id, revision) => {
+      const name = transaction(() => {
+        const row = flowRow(id);
+        const found = revisionRow(id, revision);
+        const state = stateOf(found, row.confirmed_revision);
+        if (state !== "pending") throw new FlowRefused(`Revision ${revision} is ${state} and cannot be confirmed.`, "conflict");
+        valid(definitionOf(found), true);
+        const now = clock.now();
+        confirmRevision.run(now, owner, id, revision);
+        setConfirmed.run(revision, now, id);
+        return row.project;
+      });
+      announce(id, name);
+      return detail(id);
+    },
+    discard: (id, revision) => {
+      const name = transaction(() => {
+        const row = flowRow(id);
+        const found = revisionRow(id, revision);
+        const state = stateOf(found, row.confirmed_revision);
+        if (state !== "pending") throw new FlowRefused(`Revision ${revision} is ${state} and cannot be discarded.`, "conflict");
+        discardRevision.run(clock.now(), id, revision);
+        touch.run(clock.now(), id);
+        return row.project;
+      });
+      announce(id, name);
+      return detail(id);
+    },
+    exportRevision: (id, revision) => {
+      const row = FlowRow.optional().parse(selectFlow.get(id));
+      const found = row === undefined ? undefined : RevisionRow.optional().parse(selectRevision.get(id, revision));
+      if (row === undefined || found === undefined) return undefined;
+      return { format: flowExportFormat, version: 1, flow: definitionOf(found), source: { flow: id, revision, project: row.project } };
+    },
+    importRevision: (id, file) => {
+      const parsed = z.object({ format: z.literal(flowExportFormat), version: z.literal(1), flow: z.unknown() }).safeParse(file);
+      if (!parsed.success) {
+        throw new FlowRefused("The file is not a Super Agent flow export.", "invalid", [{ rule: "schema", message: "The file must be a flow export with format super-agent2/flow and version 1." }]);
+      }
+      valid(parsed.data.flow);
+      const checked = FlowExport.safeParse(file);
+      if (!checked.success) throw new FlowRefused("The flow export has unexpected fields.", "invalid", [{ rule: "schema", message: checked.error.issues[0]?.message ?? "Unexpected fields." }]);
+      return propose(id, checked.data.flow, "import");
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
+}
