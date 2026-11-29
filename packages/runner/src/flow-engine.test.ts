@@ -1,0 +1,205 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type FlowGraph, type FlowRunPlan, FlowRunPlan as PlanSchema, LocalRunExpected } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { advanceFlow, decideApproval, type FlowAdvance, type FlowPlace, FlowRunState, flowExpectedOutputs, handbackPath, initialFlowState, nodeFolder } from "./flow-engine.js";
+import type { CommandRunner } from "./local-project-check.js";
+
+let root: string;
+let place: FlowPlace;
+let ids: number;
+const commands: { command: string; env: Readonly<Record<string, string>> }[] = [];
+let checkCode = 0;
+
+const run: CommandRunner = async (command, _cwd, env) => {
+  commands.push({ command, env });
+  if (command === "render") {
+    writeFileSync(env.FLOW_OUTPUT_PDF!, `pdf of ${readFileSync(env.FLOW_INPUT_MODEL!, "utf8")}`);
+    return { code: 0, output: "rendered" };
+  }
+  if (command === "verify") return { code: checkCode, output: checkCode === 0 ? "ok" : "the PDF has no title page" };
+  return { code: 127, output: "unknown" };
+};
+
+const graph: FlowGraph = {
+  nodes: [
+    { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
+    { id: "brief", kind: "input", title: "Brief", source: { type: "owner", ask: "Describe it." }, outputs: [{ name: "brief", kind: "text" }] },
+    { id: "site", kind: "input", title: "Site", source: { type: "project-path", path: "inputs/site.txt" }, outputs: [{ name: "site", kind: "file" }] },
+    {
+      id: "design", kind: "agent", title: "Design", prompt: "Model it.",
+      inputs: [{ name: "brief", kind: "text" }, { name: "site", kind: "file" }],
+      outputs: [{ name: "model", kind: "file" }, { name: "renders", kind: "images" }, { name: "facts", kind: "json", schema: { type: "object", required: ["floors"] } }],
+    },
+    { id: "render", kind: "script", title: "Render", command: "render", inputs: [{ name: "model", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
+    { id: "verify", kind: "check", title: "Verify", command: "verify", pass: { exitCode: 0 }, inputs: [{ name: "pdf", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
+    { id: "review", kind: "approval", title: "Review", summary: "Look at the renders.", images: "renders", inputs: [{ name: "renders", kind: "images" }, { name: "pdf", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
+    { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "deliverables/report.pdf" }, inputs: [{ name: "pdf", kind: "file" }] },
+  ],
+  edges: [
+    { from: { node: "brief", port: "brief" }, to: { node: "design", port: "brief" } },
+    { from: { node: "site", port: "site" }, to: { node: "design", port: "site" } },
+    { from: { node: "design", port: "model" }, to: { node: "render", port: "model" } },
+    { from: { node: "render", port: "pdf" }, to: { node: "verify", port: "pdf" } },
+    { from: { node: "design", port: "renders" }, to: { node: "review", port: "renders" } },
+    { from: { node: "verify", port: "pdf" }, to: { node: "review", port: "pdf" } },
+    { from: { node: "review", port: "pdf" }, to: { node: "deliver", port: "pdf" } },
+  ],
+};
+
+function plan(extra: Partial<FlowRunPlan> = {}): FlowRunPlan {
+  return PlanSchema.parse({ flow: "00000000-0000-4000-8000-000000000001", revision: 1, project: "local:rhino", definition: { title: "Massing", graph }, inputs: { brief: "Three floors." }, ...extra });
+}
+
+const advance = (state: FlowRunState, given = plan()) => advanceFlow(given, state, place, run, { PATH: "x" }, () => `00000000-0000-4000-8000-00000000000${++ids}`);
+
+function work(produce = true) {
+  const folder = nodeFolder(place, "design");
+  mkdirSync(join(folder, "renders"), { recursive: true });
+  if (produce) {
+    writeFileSync(join(folder, "model.3dm"), "model");
+    writeFileSync(join(folder, "renders", "front.png"), Buffer.from([137, 80, 78, 71]));
+    writeFileSync(join(folder, "facts.json"), JSON.stringify({ floors: 3 }));
+  }
+  writeFileSync(handbackPath(place, "design"), JSON.stringify({ outcome: "done", report: "Modelled three floors." }));
+}
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "flow-engine-"));
+  mkdirSync(join(root, "inputs"));
+  writeFileSync(join(root, "inputs", "site.txt"), "site");
+  place = { root, artifacts: join(root, "runs", "r1", "flow"), output: join(root, "runs", "r1", "output"), local: true };
+  ids = 0;
+  commands.length = 0;
+  checkCode = 0;
+});
+
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+describe("the flow engine", () => {
+  it("runs the graph in order, gives the agent its resolved inputs and declared outputs, and finishes after approval", async () => {
+    let step: FlowAdvance = await advance(initialFlowState(plan(), place));
+    expect(step.step).toMatchObject({ kind: "agent", node: "design", separate: false });
+    expect(step.state.done).toEqual(["start", "brief", "site"]);
+    const prompt = step.step.kind === "agent" ? step.step.prompt : "";
+    expect(prompt).toContain(`- brief (text): ${join(place.artifacts, "brief", "brief.txt")}`);
+    expect(prompt).toContain(`- site (file): ${join(root, "inputs", "site.txt")}`);
+    expect(prompt).toContain(`- model (file): ${join(place.artifacts, "design", "model")}.<extension>`);
+    expect(prompt).toContain(handbackPath(place, "design"));
+    expect(readFileSync(join(place.artifacts, "brief", "brief.txt"), "utf8")).toBe("Three floors.");
+
+    work();
+    step = await advance(step.state);
+    expect(commands.map((item) => item.command)).toEqual(["render", "verify"]);
+    expect(commands[0]?.env.FLOW_INPUT_MODEL).toBe(join(place.artifacts, "design", "model.3dm"));
+    expect(step.step).toMatchObject({ kind: "approval", node: "review", title: "Review", summary: "Look at the renders." });
+    if (step.step.kind !== "approval") throw new Error("expected an approval");
+    expect(step.step.images).toEqual([{ name: "front.png", data: "data:image/png;base64,iVBORw==" }]);
+    expect(step.changes.map((change) => `${change.node}:${change.state}`)).toEqual(["design:done", "render:running", "render:done", "verify:running", "verify:done", "review:waiting"]);
+    expect(existsSync(join(root, "deliverables", "report.pdf"))).toBe(false);
+
+    const paused = await advance(step.state);
+    expect(paused.step).toEqual({ kind: "waiting" });
+    expect(decideApproval(plan(), step.state, place, "00000000-0000-4000-8000-000000000999", true, "")).toBeUndefined();
+    const approved = decideApproval(plan(), step.state, place, step.step.id, true, "")!;
+    expect(approved.changes).toEqual([{ node: "review", state: "approved" }]);
+    const finished = await advance(approved.state);
+    expect(finished.step).toMatchObject({ kind: "finished", files: [], text: null });
+    expect(finished.step.kind === "finished" ? finished.step.report : "").toContain("design: Modelled three floors.");
+    expect(readFileSync(join(root, "deliverables", "report.pdf"), "utf8")).toBe("pdf of model");
+    expect(finished.state.done).toEqual(["start", "brief", "site", "design", "render", "verify", "review", "deliver"]);
+  });
+
+  it("names a missing or invalid output and keeps the step open until it is fixed", async () => {
+    const first = await advance(initialFlowState(plan(), place));
+    work(false);
+    const missing = await advance(first.state);
+    expect(missing.step.kind).toBe("agent");
+    const prompt = missing.step.kind === "agent" ? missing.step.prompt : "";
+    expect(prompt).toContain("Output design.model (file) is missing.");
+    expect(prompt).toContain("Output design.renders has no PNG, JPEG, GIF or WebP image.");
+    expect(prompt).toContain("Output design.facts (json) is missing.");
+    expect(existsSync(handbackPath(place, "design"))).toBe(false);
+    work();
+    writeFileSync(join(nodeFolder(place, "design"), "facts.json"), JSON.stringify({ rooms: 2 }));
+    const invalid = await advance(missing.state);
+    expect(invalid.step.kind === "agent" ? invalid.step.prompt : "").toContain("Output design.facts does not match its schema");
+    expect(commands).toEqual([]);
+  });
+
+  it("sends a failing check back to the step that produced the checked artifact, leaving the check unchanged", async () => {
+    const first = await advance(initialFlowState(plan(), place));
+    work();
+    checkCode = 1;
+    const failed = await advance(first.state);
+    expect(failed.step).toMatchObject({ kind: "agent", node: "design" });
+    const prompt = failed.step.kind === "agent" ? failed.step.prompt : "";
+    expect(prompt).toContain("The check verify \"Verify\" failed: `verify` exited with 1");
+    expect(prompt).toContain("the PDF has no title page");
+    expect(prompt).toContain("the check itself stays as it is");
+    expect(failed.state.done).toEqual(["start", "brief", "site"]);
+    expect(failed.changes.map((change) => `${change.node}:${change.state}`)).toContain("verify:failed");
+    expect(existsSync(handbackPath(place, "design"))).toBe(false);
+    checkCode = 0;
+    work();
+    const again = await advance(failed.state);
+    expect(again.step).toMatchObject({ kind: "approval", node: "review" });
+    expect(commands.map((item) => item.command)).toEqual(["render", "verify", "render", "verify"]);
+  });
+
+  it("returns a rejection with the owner's comment to the preceding agent step", async () => {
+    const first = await advance(initialFlowState(plan(), place));
+    work();
+    const waiting = await advance(first.state);
+    if (waiting.step.kind !== "approval") throw new Error("expected an approval");
+    const rejected = decideApproval(plan(), waiting.state, place, waiting.step.id, false, "Make the roof flatter.")!;
+    expect(rejected.changes).toEqual([{ node: "review", state: "rejected", note: "Make the roof flatter." }, expect.objectContaining({ node: "design", state: "running" })]);
+    const back = await advance(rejected.state);
+    expect(back.step).toMatchObject({ kind: "agent", node: "design" });
+    expect(back.step.kind === "agent" ? back.step.prompt : "").toContain("The owner rejected the approval review \"Review\": Make the roof flatter.");
+  });
+
+  it("fails the run when an owner input is missing or a script fails", async () => {
+    const missing = await advance(initialFlowState(plan({ inputs: {} }), place), plan({ inputs: {} }));
+    expect(missing.step).toEqual({ kind: "failed", reason: "Input brief needs the owner's text, and the run was started without it." });
+    const first = await advance(initialFlowState(plan(), place));
+    work();
+    const broken = { ...plan(), definition: { ...plan().definition, graph: { ...graph, nodes: graph.nodes.map((node) => node.id === "render" ? { ...node, command: "nope" } : node) } } } as FlowRunPlan;
+    const failed = await advance(first.state, broken);
+    expect(failed.step.kind).toBe("failed");
+    expect(failed.step.kind === "failed" ? failed.step.reason : "").toContain("Script render failed. The command exited with 127");
+  });
+
+  it("resumes from the first unfinished node, rerunning steps whose outputs are gone", async () => {
+    const first = await advance(initialFlowState(plan(), place));
+    work();
+    const waiting = await advance(first.state);
+    const completed = waiting.state.done;
+    const resumed = initialFlowState(plan({ completed }), place);
+    expect(resumed.done).toEqual(["design", "render", "verify"]);
+    const step = await advance(resumed);
+    expect(step.step).toMatchObject({ kind: "approval", node: "review" });
+    expect(commands.filter((item) => item.command === "render")).toHaveLength(1);
+
+    const elsewhere: FlowPlace = { ...place, artifacts: join(root, "runs", "r2", "flow") };
+    const copied = initialFlowState(plan({ completed, artifactsFrom: place.artifacts }), elsewhere);
+    expect(copied.done).toEqual(["design", "render", "verify"]);
+    rmSync(join(place.artifacts, "design", "model.3dm"));
+    expect(initialFlowState(plan({ completed }), place).done).toEqual([]);
+    expect(FlowRunState.parse({})).toMatchObject({ done: [], current: null, pending: null });
+  });
+
+  it("lists the file outputs with their schemas as the run's expected outputs", async () => {
+    const first = await advance(initialFlowState(plan(), place));
+    work();
+    await advance(first.state);
+    const expected = LocalRunExpected.parse(flowExpectedOutputs(plan(), place, join(root, "runs", "r1")));
+    expect(expected.outputs).toEqual([
+      { path: "flow/design/model.3dm" },
+      { path: "flow/design/facts.json", schema: "runs/r1/flow/design/facts.schema.json" },
+      { path: "flow/render/pdf" },
+    ]);
+    expect(JSON.parse(readFileSync(join(place.artifacts, "design", "facts.schema.json"), "utf8"))).toEqual({ type: "object", required: ["floors"] });
+  });
+});

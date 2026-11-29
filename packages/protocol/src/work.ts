@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Attachment, AttachmentId } from "./attachments.js";
 import { GitHubAccount } from "./commands.js";
 import { Decision } from "./decisions.js";
+import { FlowApprovalEvent, FlowArtifactsEvent, FlowNodeEvent, FlowRunPlan } from "./flow-runs.js";
 import { GeneratedText } from "./generated.js";
 import { LocalRunSummary } from "./local-project-runs.js";
 import { LocalProjectTarget } from "./local-projects.js";
@@ -93,6 +94,9 @@ export const WorkEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("settled") }),
   z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional() }),
   z.object({ kind: z.literal("stopped"), saved: z.boolean(), detail: z.string() }),
+  FlowNodeEvent,
+  FlowArtifactsEvent,
+  FlowApprovalEvent,
   z.object({ kind: z.literal("unavailable"), reason: z.string(), until: z.number().int().nullable(), category: z.enum(["limit", "problem", "overload"]).optional(), unsent: z.array(z.string()).default([]) }),
 ]);
 export type WorkEvent = z.infer<typeof WorkEvent>;
@@ -190,6 +194,7 @@ export const TaskAssignment = z.object({
   materials: z.array(TaskMaterial),
   checkout: TaskCheckout.nullable().default(null),
   localProject: LocalProjectTarget.optional(),
+  flow: FlowRunPlan.optional(),
   deploys: z.boolean().default(false),
   localBuild: z.literal(true).optional(),
   engine: WorkEngine,

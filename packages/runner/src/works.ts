@@ -25,7 +25,10 @@ import {
   clipChecks,
   type DeploymentFile,
   type FetchFile,
+  type FlowRunPlan,
   isNativeImage,
+  localRunExpectedFile,
+  parseFlowApproval,
   type MessageWork,
   storedName,
   filePartBytes,
@@ -68,9 +71,10 @@ import { screenshotTransferFolder, stageScreenshots } from "./screenshots.js";
 import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./storage.js";
 import { boundaryNote, cachedSandboxProbe, localWriteRoots, type SandboxProbe, writeEnforcement } from "./write-boundary.js";
 import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
+import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
 import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
-import { type CheckOptions, type CommandRunner, projectCheck } from "./local-project-check.js";
+import { type CheckOptions, type CommandRunner, defaultCommandRunner, projectCheck } from "./local-project-check.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 export type WorkMessage = Extract<
@@ -186,6 +190,7 @@ const WorkRecord = z.object({
   handbackProgress: HandbackProgress.nullable().default(null),
   question: z.object({ id: z.uuid(), text: z.string() }).nullable().default(null),
   local: LocalRunState.nullable().default(null),
+  flow: FlowRunState.nullable().default(null),
   ended: z.boolean(),
 });
 type WorkRecord = z.output<typeof WorkRecord>;
@@ -614,8 +619,119 @@ export function createWorks(options: WorksOptions): Works {
     }
   };
 
+  const flowPlace = (work: Work, assignment: TaskAssignment): FlowPlace => {
+    const local = work.record.local;
+    const scratch = scratchFolder(work.paths);
+    return {
+      root: local !== null ? local.root : assignment.checkout === null ? scratch : work.paths.worktree,
+      artifacts: join(scratch, "flow"),
+      output: outputFolder(work.paths),
+      local: local !== null,
+    };
+  };
+
+  const flowNudges = new Map<number, { node: string; count: number }>();
+
+  const flowCheck = async (work: Work, assignment: TaskAssignment, plan: FlowRunPlan) => {
+    const generation = work.generation;
+    const where = flowPlace(work, assignment);
+    let state = work.record.flow;
+    if (state === null) {
+      state = initialFlowState(plan, where);
+      emit(work, { kind: "flow.artifacts", folder: where.artifacts });
+    }
+    emit(work, { kind: "phase", phase: "checking", detail: "Advancing the flow" });
+    let advanced;
+    try {
+      advanced = await advanceFlow(plan, state, where, checkOptions.runCommand ?? defaultCommandRunner, Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, string] => entry[1] !== undefined)), randomUUID);
+    } catch (error) {
+      await end(work, { kind: "failed", failure: "task-failed", reason: `The flow could not advance: ${messageOf(error)}` });
+      return;
+    }
+    if (generation !== work.generation || work.record.ended || work.stopping) return;
+    work.record = { ...work.record, flow: advanced.state };
+    save(work);
+    for (const change of advanced.changes) emit(work, { kind: "flow.node", node: change.node, state: change.state, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
+    const step = advanced.step;
+    if (step.kind === "agent") {
+      const previous = flowNudges.get(work.record.ticket);
+      const count = previous?.node === step.node && step.prompt.startsWith(`[flow] Step ${step.node} has not been handed back`) ? previous.count + 1 : 0;
+      flowNudges.set(work.record.ticket, { node: step.node, count });
+      if (count >= emptyTurnLimit) {
+        await end(work, { kind: "failed", failure: "no-pull-request", reason: `Step ${step.node} was not handed back after ${count} turns.` });
+        return;
+      }
+      const separate = work.record.flow?.separate ?? null;
+      if (step.separate && separate?.node !== step.node) {
+        const main = separate?.main ?? work.record.session;
+        await closeHandle(work);
+        work.record = { ...work.record, session: null, flow: { ...advanced.state, separate: { node: step.node, main } } };
+        save(work);
+        emit(work, { kind: "phase", phase: "started", detail: `Started a separate session for flow step ${step.node}` });
+        openProgram(work, assignment, null);
+      } else if (!step.separate && separate !== null) {
+        await closeHandle(work);
+        work.record = { ...work.record, session: separate.main, flow: { ...advanced.state, separate: null } };
+        save(work);
+        emit(work, { kind: "phase", phase: "resumed", detail: `Returned to the flow's session after step ${separate.node}` });
+        openProgram(work, assignment, separate.main);
+      }
+      startTurn(work, step.prompt);
+      return;
+    }
+    if (step.kind === "approval") {
+      emit(work, { kind: "flow.approval", id: step.id, node: step.node, title: step.title.slice(0, 200), summary: step.summary, images: step.images });
+      return;
+    }
+    if (step.kind === "waiting") return;
+    if (step.kind === "failed") {
+      await end(work, { kind: "failed", failure: "task-failed", reason: step.reason });
+      return;
+    }
+    const local = work.record.local;
+    if (local !== null && !advanced.state.wrapped) {
+      work.record = { ...work.record, flow: { ...advanced.state, wrapped: true } };
+      save(work);
+      startTurn(work, "[flow] Every step of the flow is done. Update docs/status.md in the project with the result of this run and where to resume, then end your turn. Do not write a hand-back file; the runner does that.");
+      return;
+    }
+    mkdirSync(where.output, { recursive: true });
+    let textName: string | null = null;
+    if (step.text !== null) {
+      textName = "flow-result.txt";
+      writeFileSync(join(where.output, textName), step.text, "utf8");
+    }
+    if (local !== null) {
+      const runFolder = scratchFolder(work.paths);
+      writeFileSync(join(runFolder, localRunExpectedFile), `${JSON.stringify(flowExpectedOutputs(plan, where, runFolder), null, 2)}\n`, "utf8");
+    }
+    const details = step.report.split("\n").slice(1);
+    writeFileSync(work.paths.handback, JSON.stringify({
+      outcome: "done",
+      report: { en: step.report.slice(0, 4000), zh: [`流程 ${plan.definition.title} 运行完成。`, ...details].join("\n").slice(0, 4000) },
+      ...(textName === null ? {} : { text: textName }),
+      files: step.files,
+    }), "utf8");
+    const outcome = await checked(work);
+    if (outcome === undefined || generation !== work.generation || work.record.ended || work.stopping) return;
+    if (outcome.ok) {
+      if (outcome.event.kind === "failed" && outcome.event.failure === "run-check") {
+        work.record = { ...work.record, flow: FlowRunState.parse({ done: [], failed: null }) };
+        save(work);
+      }
+      await end(work, outcome.event);
+      return;
+    }
+    await end(work, { kind: "failed", failure: "task-failed", reason: outcome.problem });
+  };
+
   const check = async (work: Work) => {
     if (work.task === undefined && work.assignment === undefined) {
+      return;
+    }
+    const plan = work.assignment?.flow;
+    if (work.assignment !== undefined && plan !== undefined) {
+      await flowCheck(work, work.assignment, plan);
       return;
     }
     const generation = work.generation;
@@ -1102,6 +1218,7 @@ ${output}` },
       workspace,
       handbackProgress: sameAttempt ? existing.record.handbackProgress : null,
       question: sameAttempt ? existing.record.question : null,
+      flow: sameAttempt ? existing.record.flow : null,
       local: existing === undefined ? null : existing.record.local,
       ended: false,
     };
@@ -1282,6 +1399,17 @@ ${output}` },
       return;
     }
     if (!work.live || work.record.ended || work.record.attempt !== incoming.attempt) {
+      return;
+    }
+    const decision = from === "owner" && work.assignment?.flow !== undefined && work.record.flow?.pending != null ? parseFlowApproval(text) : undefined;
+    if (decision !== undefined && work.assignment?.flow !== undefined && work.record.flow !== null) {
+      const decided = decideApproval(work.assignment.flow, work.record.flow, flowPlace(work, work.assignment), decision.id, decision.approved, decision.comment);
+      emit(work, { kind: "message", id, from, text, delivery: "steered" });
+      if (decided === undefined) return;
+      work.record = { ...work.record, flow: decided.state };
+      save(work);
+      for (const change of decided.changes) emit(work, { kind: "flow.node", node: change.node, state: change.state, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
+      track(check(work));
       return;
     }
     const question = work.record.question;

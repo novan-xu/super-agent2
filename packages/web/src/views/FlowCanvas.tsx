@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { type FlowDiff, type FlowEndpoint, type FlowGraph, type FlowNode, type FlowProblem, flowEdgeKey, flowInputs, flowOutputs } from "@super-agent2/protocol";
+import { type FlowDiff, type FlowEndpoint, type FlowGraph, type FlowNode, type FlowNodeState, type FlowProblem, flowEdgeKey, flowInputs, flowOutputs } from "@super-agent2/protocol";
 import { type PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from "react";
 import { type FlowEditAction, type FlowSelection, headerHeight, layoutOf, nodeHeight, nodeWidth, portHeight, portPoint } from "../live/flow-editor.js";
 
@@ -8,6 +8,7 @@ export interface FlowCanvasProps {
   readonly selected: FlowSelection;
   readonly problems: readonly FlowProblem[];
   readonly diff: FlowDiff | null;
+  readonly runStates?: Readonly<Record<string, FlowNodeState>> | undefined;
   readonly dispatch: (action: FlowEditAction) => void;
 }
 
@@ -32,7 +33,7 @@ function Ports({ node, side }: { readonly node: FlowNode; readonly side: "input"
   </ul>;
 }
 
-export function FlowCanvas({ graph, selected, problems, diff, dispatch }: FlowCanvasProps) {
+export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatch }: FlowCanvasProps) {
   const surface = useRef<HTMLDivElement>(null);
   const drag = useRef<{ readonly node: string; readonly dx: number; readonly dy: number; readonly pointer: number } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -116,13 +117,14 @@ export function FlowCanvas({ graph, selected, problems, diff, dispatch }: FlowCa
     {graph.nodes.map((node) => {
       const position = positions.get(node.id)!;
       const isSelected = selected !== null && "node" in selected && selected.node === node.id;
-      const classes = ["flow-node", `flow-node--${node.kind}`, isSelected ? "is-selected" : "", troubled.has(node.id) ? "has-problem" : "", added.has(node.id) ? "is-added" : "", changed.has(node.id) ? "is-changed" : ""].filter(Boolean).join(" ");
+      const classes = ["flow-node", `flow-node--${node.kind}`, isSelected ? "is-selected" : "", troubled.has(node.id) ? "has-problem" : "", added.has(node.id) ? "is-added" : "", changed.has(node.id) ? "is-changed" : "", runStates?.[node.id] === undefined ? "" : `run-${runStates[node.id]}`].filter(Boolean).join(" ");
       return <div key={node.id} className={classes} data-node={node.id} style={{ left: position.x, top: position.y, width: nodeWidth, minHeight: nodeHeight(node) }}
         onPointerDown={(event) => startNode(event, node)}>
         <button type="button" className="flow-node-head" style={{ height: headerHeight }} aria-pressed={isSelected}
           onClick={(event) => { event.stopPropagation(); dispatch({ type: "select", selected: { node: node.id } }); }}>
           <span className="flow-node-kind">{text(`flows.node.${node.kind}`)}</span>
           <span className="flow-node-title od-truncate">{node.title}</span>
+          {runStates?.[node.id] === undefined ? null : <span className="flow-node-run">{text(`flows.run.node.${runStates[node.id]!}`)}</span>}
         </button>
         <div className="flow-node-ports" style={{ gridAutoRows: portHeight }}>
           <Ports node={node} side="input" />

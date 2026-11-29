@@ -46,6 +46,10 @@ import {
   FlowDetail,
   FlowList,
   FlowRevision,
+  FlowRun,
+  FlowRunList,
+  type FlowApprovalDecision,
+  type FlowRunInputs,
   type FlowOrderChange,
   type FlowPinChange,
   type GitHubAccount,
@@ -226,6 +230,10 @@ export const flowApi = {
   discard: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}/discard`, FlowAnswer, {}),
   importFile: (id: string, file: unknown) => call(`${flowPath(id)}/import`, FlowProposed, file),
   exportHref: (id: string, revision: number) => appPath(`${flowPath(id)}/revisions/${revision}/export`),
+  runs: (id: string) => call(`${flowPath(id)}/runs`, FlowRunList),
+  startRun: (id: string, inputs: FlowRunInputs) => call(`${flowPath(id)}/runs`, z.object({ run: FlowRun.nullable() }), { inputs }),
+  decide: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(`/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`, z.object({ run: FlowRun }), decision),
+  resume: (ticket: number) => call(`/api/flows/runs/${ticket}/resume`, z.object({ run: FlowRun.nullable() }), {}),
 };
 export type FlowApi = typeof flowApi;
 

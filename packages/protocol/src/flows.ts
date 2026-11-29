@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ProjectName, RepositoryName } from "./repositories.js";
-import { WorkSourceName } from "./schedules.js";
+import { WorkSourceName } from "./work-sources.js";
 
 export const FlowId = z.uuid();
 export type FlowId = z.infer<typeof FlowId>;

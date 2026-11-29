@@ -19,6 +19,7 @@ export interface PushService {
   inbox(source: string, message: string, topic: string): void;
   transfer(source: string, files: readonly string[], entry: number): void;
   health(message: string, topic: string, key: string): void;
+  flow(title: string, message: string, url: string, tag: string): void;
   hasSubscribers(): boolean;
   todo(payload: PushPayload): Promise<void>;
   idle(): Promise<void>;
@@ -75,6 +76,9 @@ export function createPushService(options: PushServiceOptions): PushService {
     todo: send,
     health: (message, topic, key) => {
       send({ title: "System", body: [...message].slice(0, 160).join(""), url: pagePath({ view: "conversations", conversation: topic, scope: { kind: "daily" } }), tag: `health:${key}` });
+    },
+    flow: (title, message, url, tag) => {
+      send({ title, body: [...message].slice(0, 160).join(""), url, tag });
     },
     inbox: (source, message, topic) => {
       send({ title: source, body: [...message].slice(0, 160).join(""), url: pagePath({ view: "conversations", conversation: topic, scope: { kind: "daily" } }), tag: `inbox:${topic}` });

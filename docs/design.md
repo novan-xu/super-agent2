@@ -1061,6 +1061,30 @@ In a topic turn the brain calls `read_flow` for the flow of its own topic, or fo
 `propose_flow_revision` takes a complete definition or a patch that adds, replaces and removes nodes and edges, applied to the revision it names, and records a pending revision with the brain as its origin.
 Both tools refuse flows outside the topic's project, and no tool confirms a revision.
 
+### Flow runs
+
+The owner runs the confirmed revision of a flow with 运行 on the canvas, giving the text of any input that asks the owner at run time.
+A run is a light task in the flow's topic and project, recorded in `flow_runs` with the flow, the revision and the inputs, and it starts without a separate 开始.
+The work assignment carries the run plan: the revision's definition, the inputs, the nodes already finished and the folder of earlier artifacts.
+
+The runner walks the graph in its run order inside one worker session.
+The first turn gives the worker an overview of the flow, and each agent step then arrives as its own prompt with the paths of its inputs, the outputs it must write and a per-step hand-back file.
+A step marked to run separately gets a fresh session with only its own prompt, and the flow's session resumes after it.
+Artifacts live in `flow/<node>/` in the run folder: a file output is `<port>.<any extension>`, JSON is `<port>.json`, text is `<port>.txt`, and folders and image sets are folders named after the port.
+After each agent step the runner checks every declared output against its kind and JSON Schema, and a missing or invalid output goes back to the worker with the port named.
+Script steps and checks run in the runner without an LLM, with each input and output path in `FLOW_INPUT_<PORT>` and `FLOW_OUTPUT_<PORT>` and parameters in `FLOW_PARAM_<NAME>`.
+A failing script fails the run, and a failing check sends its output back to the nearest agent step that produced what it checked, which runs again with every later node; the check itself never changes.
+An approval pauses the run, posts a notice in the flow's topic, sends a push notification, and shows the summary, the text inputs and up to four images of at most 512 KiB on the 流程 page.
+The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
+Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
+A repository project has no project folder in a run, so its project paths resolve in the run's scratch folder and project outputs arrive as files.
+In a local project the worker then gets one last turn to update `docs/status.md`.
+When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `runs/<run>/expected.json`, so the run check from the local project rules verifies them.
+
+The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
+The 流程 page lists the flow's runs with their approval card and colours the canvas nodes by the selected run's states as they change.
+A stopped run can be resumed as a new run of the same revision and inputs, which reuses the finished steps whose outputs are still present, copying the earlier artifacts when they are on the same machine.
+
 ## Worker storage
 
 Each machine has a projects folder and an artifacts folder in Settings → Machines.

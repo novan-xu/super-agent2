@@ -83,6 +83,8 @@ export interface WorkServiceOptions {
   readonly lightDelivery?: (ticket: Ticket, attempt: number, event: DeliveredEvent) => () => void;
   readonly lightQuestions?: LightTaskQuestions;
   readonly lightQuestion?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "question" }>) => (() => void) | undefined;
+  readonly flowPlan?: (ticket: number) => TaskAssignment["flow"];
+  readonly flowEvent?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "flow.node" | "flow.approval" | "flow.artifacts" }>) => (() => void) | undefined;
   readonly branchSuffix?: () => string;
   readonly report?: (report: FailureReport) => void;
   readonly attachments?: AttachmentStore;
@@ -498,6 +500,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }
       localProject = { id: project.id, path: project.path };
     }
+    const flow = options.flowPlan?.(ticket.id);
     if (ticket.repository !== null) {
       const account = (options.accountOf ?? accountFor)(ticket.repository);
       const credentials = options.credentials(account);
@@ -527,6 +530,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       materials: [...task.materials],
       checkout,
       ...(localProject === undefined ? {} : { localProject }),
+      ...(flow === undefined ? {} : { flow }),
       deploys: task.deploys,
       ...(task.localBuild === true ? { localBuild: true as const } : {}),
       engine: attempt.engine,
@@ -1143,6 +1147,13 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
             clearResumeSession.run(attempt.ticket_id, attempt.attempt);
           }
           return;
+        case "flow.node":
+        case "flow.approval":
+        case "flow.artifacts": {
+          const ticket = writes.get(attempt.ticket_id);
+          if (ticket !== undefined && current) publish = options.flowEvent?.(ticket, attempt.attempt, event);
+          return;
+        }
         case "question": {
           const ticket = current && live ? writes.get(attempt.ticket_id) : undefined;
           if (ticket?.light !== undefined && ticket.state === "working") publish = options.lightQuestion?.(ticket, attempt.attempt, event);

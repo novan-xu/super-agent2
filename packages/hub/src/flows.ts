@@ -51,6 +51,7 @@ export interface Flows {
   importRevision(id: string, file: unknown): { readonly flow: FlowDetail; readonly revision: number };
   subscribe(listener: (flow: string, project: string) => void): () => void;
   forTopic(topic: string): FlowSummary | undefined;
+  announce(flow: string): void;
   ensureTopics(): void;
 }
 
@@ -249,6 +250,10 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
       const checked = FlowExport.safeParse(file);
       if (!checked.success) throw new FlowRefused("The flow export has unexpected fields.", "invalid", [{ rule: "schema", message: checked.error.issues[0]?.message ?? "Unexpected fields." }]);
       return propose(id, checked.data.flow, "import");
+    },
+    announce: (id) => {
+      const row = FlowRow.optional().parse(selectFlow.get(id));
+      if (row !== undefined) announce(id, row.project);
     },
     forTopic: (id) => {
       const row = FlowRow.optional().parse(selectByTopic.get(id));

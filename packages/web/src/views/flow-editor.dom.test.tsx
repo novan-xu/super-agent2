@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { checkFlowDefinition, type FlowDefinition, type FlowDetail, flowNodeKinds, type FlowRevisionSummary } from "@super-agent2/protocol";
+import { checkFlowDefinition, type FlowDefinition, type FlowDetail, flowNodeKinds, type FlowRevisionSummary, type FlowRun } from "@super-agent2/protocol";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -33,6 +33,7 @@ function fakeApi() {
   const revisions: Stored[] = [];
   let confirmed: number | null = null;
   const calls: string[] = [];
+  const runs: FlowRun[] = [];
   const detail = (): FlowDetail => {
     const latest = revisions.at(-1)!;
     return {
@@ -78,8 +79,28 @@ function fakeApi() {
     },
     importFile: () => ok({ flow: detail(), revision: revisions.length }),
     exportHref: (flow, revision) => `/api/flows/${flow}/revisions/${revision}/export`,
+    runs: () => ok({ runs: [...runs].reverse() }),
+    startRun: (_flow, inputs) => {
+      calls.push(`run ${JSON.stringify(inputs)}`);
+      const run: FlowRun = {
+        ticket: runs.length + 1, reference: `AA-${runs.length + 1}`, flow: id, revision: confirmed ?? 1, state: "working", createdAt: 1, resumeOf: null,
+        nodes: {}, notes: {}, approval: null, resumable: false,
+      };
+      runs.push(run);
+      return ok({ run });
+    },
+    decide: (ticket, approval, decision) => {
+      calls.push(`decide ${ticket} ${approval} ${decision.approved} ${decision.comment ?? ""}`);
+      const index = runs.findIndex((run) => run.ticket === ticket);
+      runs[index] = { ...runs[index]!, approval: { ...runs[index]!.approval!, decision: decision.approved ? "approved" : "rejected", comment: decision.comment ?? null } };
+      return ok({ run: runs[index]! });
+    },
+    resume: (ticket) => {
+      calls.push(`resume ${ticket}`);
+      return ok({ run: null });
+    },
   };
-  return { api, calls, revisions, brain: (definition: FlowDefinition) => revisions.push({ definition, state: "pending", origin: "brain", basedOn: revisions.length }) };
+  return { api, calls, revisions, runs, brain: (definition: FlowDefinition) => revisions.push({ definition, state: "pending", origin: "brain", basedOn: revisions.length }) };
 }
 
 function Page({ api, topics }: { readonly api: FlowApi; readonly topics: (topic: string | null) => void }) {
@@ -187,4 +208,67 @@ it("lists the steps of a flow in run order for the read-only phone view", async 
   const steps = [...host.querySelectorAll(".flows-steps .flows-step")];
   expect(steps.map((step) => step.querySelector("strong")?.textContent)).toEqual(["Plan", "Tell"]);
   expect(steps[0]?.textContent).toContain(`plan (${text("flows.port.text")})`);
+});
+
+it("starts a run with the owner's inputs, shows node states on the canvas and sends the owner's approval", async () => {
+  const fake = fakeApi();
+  const graph = {
+    nodes: [
+      { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
+      { id: "brief", kind: "input", title: "Brief", source: { type: "owner", ask: "What should it say?" }, outputs: [{ name: "brief", kind: "text" }] },
+      { id: "draft", kind: "agent", title: "Draft", prompt: "Draft it.", inputs: [{ name: "brief", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
+      { id: "review", kind: "approval", title: "Review", summary: "Read it.", inputs: [{ name: "draft", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
+    ],
+    edges: [
+      { from: { node: "brief", port: "brief" }, to: { node: "draft", port: "brief" } },
+      { from: { node: "draft", port: "draft" }, to: { node: "review", port: "draft" } },
+    ],
+  } satisfies FlowDefinition["graph"];
+  await fake.api.create("local:rhino", { title: "Letter", graph });
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  expect(host.querySelector<HTMLButtonElement>(".flows-run-start")?.disabled).toBe(true);
+  expect(host.textContent).toContain(text("flows.run.none"));
+  await click(button(text("flows.confirm", { revision: 1 })));
+  await click(host.querySelector(".flows-run-start")!);
+  const field = host.querySelector<HTMLTextAreaElement>(".flows-run-form textarea[name='run-brief']")!;
+  expect(host.querySelector(".flows-run-form")?.textContent).toContain("What should it say?");
+  expect(host.querySelector<HTMLButtonElement>(".flows-run-form button[type=submit]")?.disabled).toBe(true);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Thank the gardener.");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { host.querySelector<HTMLFormElement>(".flows-run-form")!.requestSubmit(); });
+  await settle();
+  expect(fake.calls.at(-1)).toBe('run {"brief":"Thank the gardener."}');
+  expect(host.querySelector(".flows-run-form")).toBeNull();
+  expect(host.querySelector(".flows-run[aria-current='true']")?.textContent).toContain("AA-1");
+
+  fake.runs[0] = { ...fake.runs[0]!, nodes: { start: "done", brief: "done", draft: "done", review: "waiting" },
+    approval: { id: "00000000-0000-4000-8000-0000000000aa", node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "a.png", data: "data:image/png;base64,iVBORw==" }], decision: null, comment: null } };
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api}
+    update={{ type: "flows.changed", flow: id, project: "local:rhino" }} />));
+  await settle();
+  expect(host.querySelector(".flow-node[data-node='draft']")?.classList.contains("run-done")).toBe(true);
+  expect(host.querySelector(".flow-node[data-node='review']")?.classList.contains("run-waiting")).toBe(true);
+  expect(host.querySelector(".flow-node[data-node='review'] .flow-node-run")?.textContent).toBe(text("flows.run.node.waiting"));
+  const approval = host.querySelector(".flows-approval")!;
+  expect(approval.textContent).toContain("Dear gardener");
+  expect(approval.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw==");
+  const comment = approval.querySelector<HTMLTextAreaElement>("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Warmer, please.");
+    comment.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(approval.querySelector(".flows-reject")!);
+  expect(fake.calls.at(-1)).toBe("decide 1 00000000-0000-4000-8000-0000000000aa false Warmer, please.");
+  expect(host.querySelector(".flows-approval")).toBeNull();
+  expect(host.querySelector(".flows-run")?.textContent).toContain(text("flows.run.decided.rejected", { comment: "Warmer, please." }));
+
+  fake.runs[0] = { ...fake.runs[0]!, state: "stopped", resumable: true };
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api}
+    update={{ type: "flows.changed", flow: id, project: "local:rhino" }} />));
+  await settle();
+  await click(host.querySelector(".flows-resume")!);
+  expect(fake.calls.at(-1)).toBe("resume 1");
 });

@@ -1,0 +1,177 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Hub } from "./hub.js";
+import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
+import { startTestHub } from "./testing/http.js";
+
+const mac: MachineReport = {
+  hostname: "mac", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 2, free: 2 },
+  programs: (["antigravity", "codex", "claude"] as const).map((id) => ({
+    id, installed: true, path: id, version: "1",
+    models: id === "antigravity" ? startingEngineTable.antigravity.map(({ model, effort }) => ({ id: model, efforts: [effort] })) : [{ id: startingEngineTable[id].standard.model, efforts: [startingEngineTable[id].standard.effort] }],
+    source: "program" as const, problem: null,
+  })),
+  allowances: [],
+};
+
+const graph: FlowGraph = {
+  nodes: [
+    { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
+    { id: "brief", kind: "input", title: "Brief", source: { type: "owner", ask: "What should it say?" }, outputs: [{ name: "brief", kind: "text" }] },
+    { id: "draft", kind: "agent", title: "Draft", prompt: "Draft it.", inputs: [{ name: "brief", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
+    { id: "check", kind: "check", title: "Check", command: "node tools/check.mjs", pass: { exitCode: 0 }, inputs: [{ name: "draft", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
+    { id: "review", kind: "approval", title: "Review", summary: "Read it.", inputs: [{ name: "draft", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
+    { id: "tell", kind: "output", title: "Tell", destination: { type: "topic" }, inputs: [{ name: "draft", kind: "text" }] },
+  ],
+  edges: [
+    { from: { node: "brief", port: "brief" }, to: { node: "draft", port: "brief" } },
+    { from: { node: "draft", port: "draft" }, to: { node: "check", port: "draft" } },
+    { from: { node: "check", port: "draft" }, to: { node: "review", port: "draft" } },
+    { from: { node: "review", port: "draft" }, to: { node: "tell", port: "draft" } },
+  ],
+};
+
+let dataDir: string;
+let clock: TestClock;
+let key: SigningKey;
+let hub: Hub;
+let tickWork: () => void;
+
+beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "hub-flow-runs-"));
+  key = await signingKey("key-1");
+  clock = new TestClock();
+  hub = await startTestHub({
+    config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock,
+    workTicker: (tick) => {
+      tickWork = tick;
+      return () => undefined;
+    },
+  });
+  expect(hub.localProjects.create({ slug: "rhino", name: "Rhino", path: join(dataDir, "rhino") }).ok).toBe(true);
+});
+
+afterEach(async () => {
+  await hub?.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+async function call(method: string, path: string, body?: unknown): Promise<Response> {
+  const base = `http://127.0.0.1:${hub.address.port}`;
+  return fetch(`${base}${path}`, {
+    method,
+    headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: base },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+
+function connectRunner() {
+  hub.machines.add({ name: "mac", accessClientId: "mac.access" });
+  const machine = hub.machines.get("mac")!;
+  const sent: HubToRunner[] = [];
+  const runner = hub.runners.attach(machine, { send: (message) => void sent.push(message), close: () => undefined });
+  runner.receive({ type: "hello", protocol: protocolVersion, machine: { ...mac, localProjects: [{ id: "local:rhino", path: join(dataDir, "rhino"), reachable: true }] }, works: [] });
+  const sequences = new Map<string, number>();
+  const show = (ticket: number, attempt: number, event: WorkEvent) => {
+    const id = `${ticket}:${attempt}`;
+    const seq = (sequences.get(id) ?? 0) + 1;
+    sequences.set(id, seq);
+    runner.receive({ type: "work.event", ticket, attempt, seq, at: clock.now(), event });
+  };
+  return { sent, show };
+}
+
+function confirmedFlow(): string {
+  const flow = hub.flows.create("local:rhino", { title: "Letter", graph });
+  hub.flows.confirm(flow.id, 1);
+  return flow.id;
+}
+
+async function startRun(flow: string, inputs: Record<string, string> = { brief: "Thank the gardener." }): Promise<FlowRun> {
+  const response = await call("POST", `/api/flows/${flow}/runs`, { inputs });
+  expect(response.status).toBe(201);
+  return ((await response.json()) as { run: FlowRun }).run;
+}
+
+describe("flow runs", () => {
+  it("refuses to run a flow without a confirmed revision or without the owner's inputs", async () => {
+    const flow = hub.flows.create("local:rhino", { title: "Letter", graph });
+    expect((await call("POST", `/api/flows/${flow.id}/runs`, {})).status).toBe(409);
+    hub.flows.confirm(flow.id, 1);
+    const missing = await call("POST", `/api/flows/${flow.id}/runs`, { inputs: {} });
+    expect(missing.status).toBe(422);
+    expect(((await missing.json()) as { problems: { node: string }[] }).problems).toEqual([expect.objectContaining({ node: "brief" })]);
+    expect(hub.tickets.list()).toEqual([]);
+  });
+
+  it("starts a light task in the flow's topic that carries the confirmed revision to the runner", async () => {
+    const flow = confirmedFlow();
+    const { sent } = connectRunner();
+    const run = await startRun(flow);
+    expect(run).toMatchObject({ flow, revision: 1, state: "working", nodes: {}, approval: null, resumable: false, resumeOf: null });
+    const ticket = hub.tickets.get(run.ticket)!;
+    expect(ticket).toMatchObject({ light: "transfer", project: "local:rhino", repository: null, conversation: hub.flows.get(flow)?.topic });
+    tickWork();
+    const task = sent.find((message) => message.type === "work.task");
+    expect(task?.type === "work.task" ? task.task.flow : undefined).toMatchObject({ flow, revision: 1, project: "local:rhino", inputs: { brief: "Thank the gardener." }, completed: [] });
+    expect(task?.type === "work.task" ? task.task.flow?.definition.graph.nodes.map((node) => node.id) : []).toEqual(["start", "brief", "draft", "check", "review", "tell"]);
+    expect(task?.type === "work.task" ? task.task.localProject : undefined).toMatchObject({ id: "local:rhino" });
+  });
+
+  it("records node states, pauses at an approval with a notice, and sends the owner's decision to the worker once", async () => {
+    const flow = confirmedFlow();
+    const { sent, show } = connectRunner();
+    const run = await startRun(flow);
+    tickWork();
+    const seen: string[] = [];
+    const stop = hub.flows.subscribe((changed) => seen.push(changed));
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.artifacts", folder: "/runs/r1/flow" });
+    for (const [node, state] of [["start", "done"], ["brief", "done"], ["draft", "running"], ["draft", "done"], ["check", "running"], ["check", "done"], ["review", "waiting"]] as const) {
+      show(run.ticket, 1, { kind: "flow.node", node, state });
+    }
+    const approval = "00000000-0000-4000-8000-0000000000aa";
+    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [] });
+    stop();
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((id) => id === flow)).toBe(true);
+    const listed = ((await (await call("GET", `/api/flows/${flow}/runs`)).json()) as { runs: FlowRun[] }).runs;
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({ state: "working", nodes: { start: "done", draft: "done", check: "done", review: "waiting" }, approval: { id: approval, node: "review", decision: null } });
+    const topic = hub.flows.get(flow)!.topic!;
+    const notices = hub.conversations.stream(Number.MAX_SAFE_INTEGER, 50, { kind: "repository", repository: "local:rhino" }).entries.filter((item) => item.topic.id === topic);
+    expect(notices.some((item) => item.entry.kind === "notice")).toBe(true);
+
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/00000000-0000-4000-8000-0000000000bb`, { approved: true })).status).toBe(409);
+    const decided = await call("POST", `/api/flows/runs/${run.ticket}/approvals/${approval}`, { approved: false, comment: "Make it warmer." });
+    expect(decided.status).toBe(200);
+    expect(((await decided.json()) as { run: FlowRun }).run.approval).toMatchObject({ decision: "rejected", comment: "Make it warmer." });
+    expect(sent.filter((message) => message.type === "work.message").map((message) => message.type === "work.message" ? message.text : "")).toEqual([`[flow-approval ${approval}] rejected: Make it warmer.`]);
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${approval}`, { approved: true })).status).toBe(409);
+  });
+
+  it("resumes a stopped run as a new run that carries the finished nodes and their artifacts", async () => {
+    const flow = confirmedFlow();
+    const { sent, show } = connectRunner();
+    const run = await startRun(flow);
+    tickWork();
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.artifacts", folder: "/runs/r1/flow" });
+    for (const [node, state] of [["start", "done"], ["brief", "done"], ["draft", "done"], ["check", "failed"], ["draft", "running"]] as const) show(run.ticket, 1, { kind: "flow.node", node, state });
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/resume`, {})).status).toBe(409);
+    expect((await call("POST", `/api/tickets/${run.ticket}/stop`, {})).status).toBe(202);
+    const stopped = hub.flowRuns.run(run.ticket);
+    expect(stopped).toMatchObject({ state: "stopped", resumable: true });
+    const resumed = await call("POST", `/api/flows/runs/${run.ticket}/resume`, {});
+    expect(resumed.status).toBe(201);
+    const next = ((await resumed.json()) as { run: FlowRun }).run;
+    expect(next).toMatchObject({ resumeOf: run.ticket, revision: 1, state: "working" });
+    expect(hub.flowRuns.run(run.ticket)?.resumable).toBe(false);
+    expect(hub.flowRuns.plan(next.ticket)).toMatchObject({ completed: ["start", "brief"], artifactsFrom: "/runs/r1/flow", inputs: { brief: "Thank the gardener." } });
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/resume`, {})).status).toBe(409);
+    expect(sent.length).toBeGreaterThan(0);
+  });
+});

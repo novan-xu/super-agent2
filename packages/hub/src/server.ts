@@ -103,6 +103,8 @@ import {
   refusalReasonLength,
   FlowCreate,
   FlowPropose,
+  FlowApprovalDecision,
+  FlowRunStart,
   RepositoryPinChange,
   RepositoryProject,
   RepositoryAliasChange,
@@ -146,6 +148,7 @@ import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
 import type { FlowProjects } from "./flow-projects.js";
 import { FlowRefused, type Flows } from "./flows.js";
+import type { FlowRuns } from "./flow-runs.js";
 import type { ProjectRepositories } from "./project-repositories.js";
 import { type LocalProjectOutcome, type LocalProjects, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
 import type { Settings } from "./settings.js";
@@ -184,7 +187,8 @@ export const repositoryProjectsPath = "/api/repositories";
 export const flowPinPath = "/api/flows/pin";
 export const flowOrderPath = "/api/flows/order";
 export const flowsPath = "/api/flows";
-const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import))?$/;
+const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs))?$/;
+const flowRunRoute = /^\/api\/flows\/runs\/([1-9][0-9]{0,15})\/(resume|approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$/;
 export const localProjectsPath = "/api/local-projects";
 const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
 
@@ -281,6 +285,7 @@ export interface HubServerOptions {
   readonly refreshRepositories?: () => Promise<void>;
   readonly flowProjects?: FlowProjects;
   readonly flows?: Flows;
+  readonly flowRuns?: FlowRuns;
   readonly projectRepositories?: ProjectRepositories;
 }
 
@@ -1434,11 +1439,53 @@ export function createHubServer(options: HubServerOptions): HubServer {
       }
       return true;
     }
+    const runMatch = flowRunRoute.exec(path);
+    if (runMatch !== null) {
+      const runs = options.flowRuns;
+      if (method !== "POST" || runs === undefined) return false;
+      if (!ownerAction(request, response)) return true;
+      const body = await readBody(request);
+      const ticket = Number(runMatch[1]);
+      try {
+        if (runMatch[2] === "resume") {
+          const run = runs.run(ticket);
+          if (parseJson(body, z.strictObject({})) === undefined || run === undefined) { sendJson(response, run === undefined ? 404 : 400, { error: run === undefined ? "not_found" : "bad_request" }); return true; }
+          const started = runs.start(run.flow, undefined, ticket);
+          sendJson(response, 201, { run: runs.run(started.id) ?? null });
+        } else {
+          const given = parseJson(body, FlowApprovalDecision);
+          if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+          sendJson(response, 200, { run: runs.decide(ticket, runMatch[3]!, given) });
+        }
+      } catch (error) {
+        refuse(error);
+      }
+      return true;
+    }
     const match = flowRoute.exec(path);
     if (match === null) return false;
     const id = match[1]!;
     const revision = match[2] === undefined ? undefined : Number(match[2]);
     const action = match[3] ?? match[4];
+    if (action === "runs" && options.flowRuns !== undefined) {
+      const runs = options.flowRuns;
+      if (method === "GET") {
+        if (flows.get(id) === undefined) sendJson(response, 404, { error: "not_found" });
+        else sendJson(response, 200, { runs: runs.list(id) });
+        return true;
+      }
+      if (method !== "POST") return false;
+      if (!ownerAction(request, response)) return true;
+      const given = parseJson(await readBody(request), FlowRunStart);
+      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+      try {
+        const started = runs.start(id, given.inputs ?? {});
+        sendJson(response, 201, { run: runs.run(started.id) ?? null });
+      } catch (error) {
+        refuse(error);
+      }
+      return true;
+    }
     if (method === "GET" && match[2] === undefined && action === undefined) {
       const flow = flows.get(id);
       if (flow === undefined) sendJson(response, 404, { error: "not_found" });
