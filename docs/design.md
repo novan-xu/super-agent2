@@ -1041,6 +1041,22 @@ A proposal that names the revision it is based on is refused when a newer revisi
 `/revisions/<n>/export` downloads a revision as a `super-agent2/flow` version 1 JSON file, and `/import` takes such a file as a new pending revision.
 The hub sends `flows.changed` with the flow and its project on the live connection after each change.
 
+### Flow editor and conversation
+
+On a desktop, 流程 shows the project's flows, a canvas of the selected flow and a side pane that switches between the node settings and the flow's conversation.
+The canvas adds nodes of every kind from a palette, moves them, connects an output port to an input port by dragging, and deletes the selection, with undo and redo in the page.
+The settings pane edits the selected node's title, prompt, command, trigger, source, destination, ports and connections, or the flow's title and description.
+The page runs the same validation as the hub and marks the nodes and edges a problem concerns.
+Saving proposes a revision based on the revision the canvas loaded, and confirm and discard act on the latest pending revision.
+The revision history shows each revision's state, origin and a summary of the nodes and edges it added, removed or changed.
+A pending revision is shown with the nodes and edges it adds or changes highlighted against the confirmed revision.
+A phone shows the flow list and each flow as its steps in run order with their ports, read-only.
+
+Each flow has its own topic in its project, created with the flow.
+In a topic turn the brain calls `read_flow` for the flow of its own topic, or for a flow or the list of flows of the topic's project.
+`propose_flow_revision` takes a complete definition or a patch that adds, replaces and removes nodes and edges, applied to the revision it names, and records a pending revision with the brain as its origin.
+Both tools refuse flows outside the topic's project, and no tool confirms a revision.
+
 ## Worker storage
 
 Each machine has a projects folder and an artifacts folder in Settings → Machines.
@@ -1142,7 +1158,7 @@ Changed by this design:
   Timed items use their due time, and one daily push summarizes due and overdue all-day items at the configured time, initially 09:00.
   A timed push links to its task, and the daily push opens 今天.
   The hub claims each reminder before dispatch and catches up on missed due times for up to three hours while the tasks are still open.
-- 流程 is a tabbed project page for the canvas task editor, and its flows arrive in a later phase.
+- 流程 is a tabbed project page with the flow list, the canvas editor and each flow's conversation, as described in [Flow editor and conversation](#flow-editor-and-conversation).
   It reuses the workbench tab strip for repository and local projects, with 全部 first and the open projects after it.
   The 流程 page keeps its own pinned set and order in the hub's `flow_projects` table, shared with no other page.
   The `+` menu lists the unpinned projects of both kinds and offers 新仓库项目 and 新本地项目.

@@ -43,6 +43,9 @@ import {
   WorkEventList,
   type EngineTable,
   EngineTableBody,
+  FlowDetail,
+  FlowList,
+  FlowRevision,
   type FlowOrderChange,
   type FlowPinChange,
   type GitHubAccount,
@@ -208,6 +211,23 @@ export const hubApi = {
 };
 
 export type HubApi = typeof hubApi;
+
+const flowPath = (id: string) => `/api/flows/${encodeURIComponent(id)}`;
+const FlowAnswer = z.object({ flow: FlowDetail });
+const FlowProposed = z.object({ flow: FlowDetail, revision: z.number().int().positive() });
+
+export const flowApi = {
+  flows: (project: string) => call(`/api/flows?project=${encodeURIComponent(project)}`, FlowList),
+  flow: (id: string) => call(flowPath(id), FlowAnswer),
+  revision: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}`, z.object({ revision: FlowRevision })),
+  create: (project: string, definition: unknown) => call("/api/flows", FlowAnswer, { project, definition }),
+  propose: (id: string, definition: unknown, basedOn: number) => call(`${flowPath(id)}/revisions`, FlowProposed, { definition, basedOn }),
+  confirm: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}/confirm`, FlowAnswer, {}),
+  discard: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}/discard`, FlowAnswer, {}),
+  importFile: (id: string, file: unknown) => call(`${flowPath(id)}/import`, FlowProposed, file),
+  exportHref: (id: string, revision: number) => appPath(`${flowPath(id)}/revisions/${revision}/export`),
+};
+export type FlowApi = typeof flowApi;
 
 export const scheduleApi = {
   schedules: () => call("/api/schedules", ScheduleList),

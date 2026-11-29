@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { storeTopic, type Hub, type HubOptions } from "@super-agent2/hub";
-import { AttachmentUpload, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
+import { AttachmentUpload, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
 
 export interface LayoutFixture {
   readonly ticket: number;
@@ -65,6 +65,56 @@ async function seedTransfer(url: string, icon: Buffer): Promise<void> {
   await uploaded.body?.cancel();
   const sent = await request("/api/transfer", "POST", JSON.stringify({ text: paragraph.repeat(3), device: "desktop", files: [attachment.id] }));
   await sent.body?.cancel();
+}
+
+function seedFlows(hub: Hub, project: string): void {
+  const confirmed: FlowGraph = {
+    nodes: [
+      { id: "start", kind: "trigger", title: "每周一早上", trigger: { type: "cron", cron: "0 8 * * 1" } },
+      { id: "logs", kind: "input", title: "传感器记录", source: { type: "project-path", path: "inputs/sensor-logs" }, outputs: [{ name: "logs", kind: "folder" }] },
+      { id: "limits", kind: "input", title: "报警阈值", source: { type: "parameters", schema: { type: "object" }, value: { humidity: 85 } }, outputs: [{ name: "limits", kind: "json", schema: { type: "object" } }] },
+      {
+        id: "analyze", kind: "agent", title: "分析一周数据", prompt: "Summarize the week's sensor logs against the limits and draw the charts.",
+        inputs: [{ name: "logs", kind: "folder" }, { name: "limits", kind: "json" }],
+        outputs: [{ name: "report", kind: "file" }, { name: "charts", kind: "images" }, { name: "summary", kind: "text" }],
+      },
+      { id: "render", kind: "script", title: "生成 PDF", command: "python tools/render_pdf.py", inputs: [{ name: "report", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
+      { id: "verify", kind: "check", title: "检查 PDF", command: "python tools/check_pdf.py", pass: { exitCode: 0 }, inputs: [{ name: "pdf", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
+      { id: "review", kind: "approval", title: "确认图表", summary: "Check the charts before the report goes out.", images: "charts", inputs: [{ name: "charts", kind: "images" }, { name: "summary", kind: "text" }], outputs: [{ name: "summary", kind: "text" }] },
+      { id: "deliver", kind: "output", title: "交付周报", destination: { type: "project-path", path: "deliverables/weekly-report.pdf" }, inputs: [{ name: "pdf", kind: "file" }] },
+    ],
+    edges: [
+      { from: { node: "logs", port: "logs" }, to: { node: "analyze", port: "logs" } },
+      { from: { node: "limits", port: "limits" }, to: { node: "analyze", port: "limits" } },
+      { from: { node: "analyze", port: "report" }, to: { node: "render", port: "report" } },
+      { from: { node: "render", port: "pdf" }, to: { node: "verify", port: "pdf" } },
+      { from: { node: "verify", port: "pdf" }, to: { node: "deliver", port: "pdf" } },
+      { from: { node: "analyze", port: "charts" }, to: { node: "review", port: "charts" } },
+      { from: { node: "analyze", port: "summary" }, to: { node: "review", port: "summary" } },
+    ],
+  };
+  const first: FlowDefinition = { title: "温室巡检周报", description: "每周汇总传感器记录，生成并交付巡检周报。", graph: confirmed };
+  const weekly = hub.flows.create(project, first);
+  hub.flows.confirm(weekly.id, 1);
+  const proposed: FlowDefinition = {
+    ...first,
+    graph: {
+      nodes: [...confirmed.nodes, { id: "notify", kind: "output", title: "发到流程对话", destination: { type: "topic" }, inputs: [{ name: "summary", kind: "text" }] }],
+      edges: [...confirmed.edges, { from: { node: "review", port: "summary" }, to: { node: "notify", port: "summary" } }],
+    },
+  };
+  hub.flows.propose(weekly.id, proposed, "brain", 1);
+  hub.flows.create(project, {
+    title: "苗床浇水提醒",
+    graph: {
+      nodes: [
+        { id: "start", kind: "trigger", title: "手动开始", trigger: { type: "manual" } },
+        { id: "plan", kind: "agent", title: "排浇水计划", prompt: "Plan this week's watering.", inputs: [], outputs: [{ name: "plan", kind: "text" }] },
+        { id: "tell", kind: "output", title: "发到流程对话", destination: { type: "topic" }, inputs: [{ name: "plan", kind: "text" }] },
+      ],
+      edges: [{ from: { node: "plan", port: "plan" }, to: { node: "tell", port: "plan" } }],
+    },
+  });
 }
 
 function seedSchedules(hub: Hub, topic: string, now: number): void {
@@ -211,7 +261,10 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const greenhouse = hub.localProjects.create({ name: "温室控制", path: "V:\\Greenhouse\\Control" });
   hub.localProjects.create({ name: "苗圃规划", path: "V:\\Nursery\\Planning" });
   for (const project of [repositories[0], repositories[1], repositories[2], repositories[5]]) hub.flowProjects.setPinned(project, true);
-  if (greenhouse.ok) hub.flowProjects.setPinned(greenhouse.project.id, true);
+  if (greenhouse.ok) {
+    hub.flowProjects.setPinned(greenhouse.project.id, true);
+    seedFlows(hub, greenhouse.project.id);
+  }
 
   if (deviceTransfer) await seedTransfer(url, icon);
   return { ticket: detail, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };
