@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { hubEnvironment, readLocalSettings, stateFolder } from "./settings.js";
+import { brainFolders, hubEnvironment, readLocalSettings, stateFolder } from "./settings.js";
 
 let root: string;
 let home: string;
@@ -29,6 +29,13 @@ it("creates the template only on the first start and passes through integration 
     HUB_PORT: "18180", HUB_DATA_DIR: join(home, "hub"), HUB_TICKET_TIME_ZONE: "Asia/Shanghai",
     ACCESS_TEAM: "example", HUB_ROUTING_PRIMARY: "bigram",
   });
+});
+
+it("gives the brain the same attachments folder the hub writes to", () => {
+  const hub = hubEnvironment(home, {});
+  expect(hub.HUB_ATTACHMENTS_DIR).toBe(join(home, "hub", "attachments"));
+  expect(brainFolders(home, hub).BRAIN_ATTACHMENTS_DIR).toBe(hub.HUB_ATTACHMENTS_DIR);
+  expect(brainFolders(home, hub).BRAIN_WORKSPACE).toBe(join(home, "brain"));
 });
 
 it("refuses a state folder within projects even when it is reached through a link", () => {

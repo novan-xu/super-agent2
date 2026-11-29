@@ -8,7 +8,7 @@ import { discardBuild, fastForwardCheckout, readLocalSource, stageRestart, verif
 import { localCredentials } from "./credentials.js";
 import { commandShell, preflight } from "./preflight.js";
 import { prepareRunner, runnerSettings, superviseRunner } from "./runner.js";
-import { hubEnvironment, readLocalSettings, stateFolder } from "./settings.js";
+import { brainFolders, hubEnvironment,readLocalSettings, stateFolder } from "./settings.js";
 
 const report = (line: string) => process.stdout.write(`${line}\n`);
 const shutdown = new AbortController();
@@ -61,8 +61,7 @@ async function main(): Promise<void> {
       ...environment,
       BRAIN_HUB_URL: url,
       BRAIN_TOKEN_FILE: config.brainTokenFile,
-      BRAIN_WORKSPACE: join(home, "brain"),
-      BRAIN_ATTACHMENTS_DIR: join(home, "brain", "attachments"),
+      ...brainFolders(home, environment),
     }, report);
     prepareRunner(hub, runnerHome, projects, runner, env);
     const brain = startBrain(brainConfiguration.environment, systemClock, report, brainConfiguration.available);

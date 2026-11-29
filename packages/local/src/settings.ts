@@ -48,11 +48,22 @@ export function readLocalSettings(home: string, inherited: Environment): { reado
   return { env, projects: projectsFolder(env.PROJECTS_DIR, home) };
 }
 
+export function localAttachmentsFolder(home: string): string {
+  return join(home, "hub", "attachments");
+}
+
+export function brainFolders(home: string, hub: Environment): Environment {
+  return {
+    BRAIN_WORKSPACE: join(home, "brain"),
+    BRAIN_ATTACHMENTS_DIR: hub.HUB_ATTACHMENTS_DIR ?? localAttachmentsFolder(home),
+  };
+}
+
 export function hubEnvironment(home: string, env: Environment): Environment {
   return mergeEnvironment(env, {
     HUB_DATA_DIR: join(home, "hub"),
     HUB_BRAIN_TOKEN_FILE: join(home, "hub", "brain.token"),
-    HUB_ATTACHMENTS_DIR: join(home, "hub", "attachments"),
+    HUB_ATTACHMENTS_DIR: localAttachmentsFolder(home),
     HUB_HOST: env.HUB_HOST ?? "127.0.0.1",
     HUB_PORT: env.HUB_PORT ?? (env.PORT || "18180"),
     HUB_TICKET_TIME_ZONE: env.HUB_TICKET_TIME_ZONE || env.TIME_ZONE || Intl.DateTimeFormat().resolvedOptions().timeZone,
