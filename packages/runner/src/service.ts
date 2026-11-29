@@ -12,6 +12,7 @@ import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps
 import { createUpdater, systemSteps, type Updater, type UpdateSteps } from "./update.js";
 import { MachineStorage } from "./storage.js";
 import { createLocalProjectReaches, type PathProbe, systemPathProbe } from "./local-projects.js";
+import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { createWorks, type WorkMessage, type Works, type WorksOptions } from "./works.js";
 
 export interface RunnerServiceOptions {
@@ -140,6 +141,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     updatingPrograms,
     storage: storageReport,
     localProjects: localProjects.report(),
+    localProjectScaffold: true as const,
     load,
     ...(options.version === undefined ? {} : { version: options.version }),
   });
@@ -147,6 +149,14 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     config,
     setStorage: (settings) => { storage.apply(settings); refreshStorage(); },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
+    scaffold: (request) => {
+      log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
+      void scaffoldLocalProject(request.project, { platform, environment: options.environment }).then((result) => {
+        log(`Scaffolding ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
+        bound?.send({ type: "projects.scaffold.reply", id: request.id, result });
+        void localProjects.refresh();
+      });
+    },
     refreshAllowance: () => requestAllowance(),
     allowanceMode: (read) => setAllowanceMode(read),
     refreshPrograms: (id) => requestPrograms(id),

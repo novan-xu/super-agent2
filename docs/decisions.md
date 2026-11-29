@@ -4107,3 +4107,25 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Show active local projects in 代码 as tabs after the open repositories, always present and not pinnable.
 - **Why:** Local projects are few and registered on purpose, and the management UI arrives with the 流程 page.
 - **Other options:** Make local projects pinnable like repositories, or list them only in the repository menu.
+
+## 2026-11-29 — Local project structure and scaffold (#414)
+
+- **Chosen:** Declare the check command as `node tools/check.mjs`, a short script written by the scaffold that checks the standard paths, JSON files, config schemas and run records.
+- **Why:** A new project needs a check that passes from the start and enforces the structure, and every work machine already has Node.js for its runner.
+- **Other options:** Declare a placeholder command for the owner to replace, or a Git-only command such as `git diff --check`.
+
+- **Chosen:** Mark `AGENTS.md`, `docs/decisions.md`, `docs/method.md`, `inputs`, `config` and `.superagent2` read-only and `docs/status.md`, `tools`, `runs` and `deliverables` writable in the template.
+- **Why:** The owner asked that owner-edited files stay apart from generated files and that inputs never change after they arrive.
+- **Other options:** Make the decision records writable so that workers can append to them.
+
+- **Chosen:** Record a 5 MiB size limit as `largeFileBytes` in the declaration and enforce it with the later run checks.
+- **Why:** `.gitignore` cannot express a size, so the limit belongs with the other rules that code enforces.
+- **Other options:** Leave large files to the binary patterns alone.
+
+- **Chosen:** Run the scaffold's Git commands with an empty profile and a fixed author, and register a project created with `scaffold: true` only after the scaffold succeeds.
+- **Why:** A machine's own Git configuration could sign, run hooks or refuse a share it does not own, and a failed scaffold should leave neither files nor a registration behind.
+- **Other options:** Use the machine's Git configuration, or register first and keep the record when the scaffold fails.
+
+- **Chosen:** Keep empty standard folders in Git with an empty `.gitkeep` file.
+- **Why:** Git does not track empty folders, and the structure should be the same on every clone.
+- **Other options:** Let the check script create missing folders.

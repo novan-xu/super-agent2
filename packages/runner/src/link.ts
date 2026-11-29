@@ -12,6 +12,7 @@ import {
   type RunCheck,
   type StorageSettings,
   type LocalProjectTarget,
+  type ScaffoldLocalProject,
 } from "@super-agent2/protocol";
 import WebSocket from "ws";
 import type { RunnerConfig } from "./config.js";
@@ -55,6 +56,7 @@ export interface RunnerLinkOptions {
   readonly refreshPrograms?: (id: string) => void;
   readonly setStorage?: (settings: StorageSettings) => void;
   readonly setLocalProjects?: (projects: readonly LocalProjectTarget[]) => void;
+  readonly scaffold?: (request: ScaffoldLocalProject) => void;
 }
 
 export interface RunnerLink {
@@ -202,6 +204,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         if (message.type === "allowance.mode") { options.allowanceMode?.(message.read); return; }
         if (message.type === "storage.set") { options.setStorage?.(message.settings); return; }
         if (message.type === "projects.set") { options.setLocalProjects?.(message.projects); return; }
+        if (message.type === "projects.scaffold") { options.scaffold?.(message); return; }
         if (message.type === "check.run" || message.type === "check.cancel") { options.check?.(message); return; }
         options.works?.()?.receive(message);
       },
