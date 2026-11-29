@@ -51,7 +51,17 @@ export interface FlowRuns {
   run(ticket: number): FlowRun | undefined;
   decide(ticket: number, approval: string, decision: FlowApprovalDecision): FlowRun;
   active(flow: string): boolean;
+  outcome(ticket: number): FlowRunOutcome | undefined;
 }
+
+export interface FlowRunOutcome {
+  readonly reference: string;
+  readonly state: string;
+  readonly text: string | null;
+  readonly outputs: Readonly<Record<string, string>>;
+}
+
+const DeliveredText = z.object({ text: z.string().nullable() });
 
 export function createFlowRuns({ database, clock, flows, tickets, message, history, modules }: FlowRunOptions): FlowRuns {
   const { connection } = database;
@@ -60,6 +70,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
   const selectRuns = connection.prepare("SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT 50");
   const resumedBy = connection.prepare("SELECT ticket FROM flow_runs WHERE resume_of = ? LIMIT 1");
   const selectEvents = connection.prepare("SELECT attempt, event FROM ticket_work_events WHERE ticket_id = ? ORDER BY attempt, seq");
+  const selectDelivered = connection.prepare("SELECT event FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'delivered' ORDER BY attempt DESC, seq DESC LIMIT 1");
   const selectDecision = connection.prepare("SELECT id, approved, comment FROM flow_approvals WHERE id = ?");
   const insertDecision = connection.prepare("INSERT INTO flow_approvals (id, ticket, approved, comment, decided_at) VALUES (?, ?, ?, ?, ?)");
 
@@ -189,6 +200,16 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
       };
     },
     flowOf: (ticket) => rowOf(ticket)?.flow,
+    outcome: (ticket) => {
+      const row = rowOf(ticket);
+      const found = row === undefined ? undefined : tickets.get(ticket);
+      const definition = row === undefined ? undefined : flows.revision(row.flow, row.revision)?.definition;
+      if (row === undefined || found === undefined || definition === undefined) return undefined;
+      const delivered = EventRow.pick({ event: true }).optional().parse(selectDelivered.get(ticket));
+      const text = delivered === undefined ? null : DeliveredText.safeParse(JSON.parse(delivered.event)).data?.text ?? null;
+      const outputs = Object.fromEntries(definition.graph.nodes.flatMap((node) => node.kind === "output" && node.destination.type === "project-path" ? [[node.id, node.destination.path]] : []));
+      return { reference: ticketReference(found), state: found.state, text, outputs };
+    },
     list: (flow) => selectRuns.all(flow).flatMap((raw) => {
       const run = runOf(RunRow.parse(raw));
       return run === undefined ? [] : [run];

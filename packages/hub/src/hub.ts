@@ -340,10 +340,20 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       conversations.publishPromptNotice(id);
     },
     changed: (flow) => flows.announce(flow),
+    projectOf: (flow) => flows.get(flow)?.project,
+    projectPath: (project) => localProjects.active(project)?.path,
+    watchesChanged: () => runners.flowWatchesChanged(),
     ticker: options.scheduleTicker,
     report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
   });
   const triggers = flowTriggers;
+  runners.setFlowWatches(
+    (machine) => {
+      const allowed = new Set(localProjectTargets(localProjects.list(), machine).map((target) => target.id));
+      return triggers.watches().filter((watch) => allowed.has(watch.project));
+    },
+    (_machine, arrival) => { triggers.arrive(arrival); },
+  );
   const flowAction = (flow: string, action: FlowTriggerAction): boolean => {
     if (flows.get(flow) === undefined) return false;
     if (schedules?.exists(flow) === true) {

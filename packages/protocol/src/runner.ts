@@ -6,6 +6,7 @@ import { ProtocolVersion } from "./version.js";
 import { SetRunnerStorage, StorageReport, StorageSettings } from "./storage.js";
 import { AttachmentPart, FetchAttachment, FetchFile, FilePart, MessageWork, RunnerWorkEvent, StartTask, StartWork, StopWork, SyncWork, WorkHeld } from "./work.js";
 import { RepositoryName } from "./repositories.js";
+import { FlowArrival, SetFlowWatches } from "./flow-watches.js";
 import { LocalProjectReach, ScaffoldLocalProject, ScaffoldReply, SetLocalProjects } from "./local-projects.js";
 
 export const runnerLinkPath = "/runner/link";
@@ -136,7 +137,7 @@ export type CheckResult = z.infer<typeof CheckResult>;
 export const CheckReply = z.object({ type: z.literal("check.reply"), id: z.string().uuid(), result: CheckResult });
 export type CheckReply = z.infer<typeof CheckReply>;
 
-export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, RunnerWorkEvent, FilePart, FetchAttachment, CheckReply, ScaffoldReply]);
+export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, RunnerWorkEvent, FilePart, FetchAttachment, CheckReply, ScaffoldReply, FlowArrival]);
 export type RunnerToHub = z.infer<typeof RunnerToHub>;
 
 export const RunnerWelcome = z.object({
@@ -162,7 +163,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, SetLocalProjects, ScaffoldLocalProject, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, SetLocalProjects, ScaffoldLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

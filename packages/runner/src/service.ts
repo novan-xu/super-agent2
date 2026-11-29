@@ -1,4 +1,6 @@
+import { join } from "node:path";
 import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, type MachineLoad, programIsConfigured, type ProgramReport, runnerTokenHeader } from "@super-agent2/protocol";
+import { createFolderWatches } from "./folder-watch.js";
 import { readAllowances } from "./allowance.js";
 import { createChecks } from "./checks.js";
 import { programSignedIn } from "./sign-in.js";
@@ -97,6 +99,11 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     });
   };
   const localProjects = createLocalProjectReaches({ platform, probe: options.pathProbe ?? systemPathProbe(), changed: () => bound?.update(), log });
+  const folderWatches = createFolderWatches({
+    file: join(files.home, "flow-watches.json"), platform, log,
+    send: (message) => bound?.send(message),
+    connected: () => bound?.connected() === true,
+  });
   const ledger = createLedger({ path: files.running });
   const leftovers = await ledger.cleanup();
   if (leftovers.length > 0) {
@@ -152,6 +159,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     config,
     setStorage: (settings) => { storage.apply(settings); refreshStorage(); },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
+    setFlowWatches: (watches) => folderWatches.set(watches),
     scaffold: (request) => {
       log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
       void scaffoldLocalProject(request.project, { platform, environment: options.environment }).then((result) => {
@@ -349,6 +357,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       clearInterval(timer);
       clearInterval(allowanceTimer);
       clearInterval(storageTimer);
+      folderWatches.close();
       await programUpdater?.close();
       await checks.close();
       await works.close();

@@ -524,6 +524,19 @@ A service request for a source marks the flow's service triggers, and the flow r
 A run that cannot start, for example because an input needs the owner's text, posts the reason in the flow's topic.
 Pausing, resuming and deleting a flow apply to all its triggers, keep a paused flow paused across new revisions, and delete the flow with its triggers.
 
+A folder trigger names a path inside a local project, a pattern for its direct children with `?` for one character and `*` for any, and whether folders, files or both count; a project that is not local refuses it when the revision is confirmed.
+The hub sends the active folder triggers as watches to every runner that may work in the project, with the hub's `flow.watches` message, again whenever a trigger or the project registry changes.
+The runner polls each watched folder every 30 seconds while it is connected, since network shares do not deliver change notifications reliably, and keeps the items it has seen per watch in `flow-watches.json` in its home folder.
+The first observation of a watch takes every item there as seen, so material that was there before the trigger does not start runs.
+An item counts as arrived when its size and newest modification time, summed and taken over its contents for a folder, are unchanged between two observations, so a folder that is still being copied does not start a run.
+The runner reports the arrival with `flow.arrival`, and the hub records each item once in `flow_trigger_items`, so a second report or a second runner starts nothing.
+Each arrived item starts one run, one after another while a run of the flow is active, with the item's project path as the value of the trigger's output ports.
+An arrival while the trigger is paused, or for a watch that changed since, is recorded as skipped, and a watch that stops being sent is forgotten, so resuming starts from the folder as it is.
+
+A flow completion trigger names another flow and whether it fires on success only or on any end, and a flow cannot follow itself.
+At each trigger tick the hub queues each run of the source flow that was delivered, or also stopped for any end, since the trigger was armed, and starts the following flow once per such run.
+The source run's outputs feed the trigger's output ports: a port named after one of the source's output nodes to a project path gets that path, a text port gets the delivered text, and a JSON port gets the run's reference, state and output paths.
+
 ### Service requests
 
 The hub accepts authenticated work requests on the internal Docker listener described in [deploy.md](deploy.md#internal-work-requests).
@@ -1027,7 +1040,7 @@ The model, its validation and its export format live in `packages/protocol/src/f
 
 Each node has a stable identifier, a title and a kind from a closed list:
 
-- a trigger, started by hand, by a five-field cron time, once at a time, or by a service source;
+- a trigger, started by hand, by a five-field cron time, once at a time, by a service source, by new material in a folder of a local project, or by the end of another flow;
 - an input, read from a relative project path, a parameter JSON value with its schema, text or an attachment the owner gives at run time, a live document such as the open Rhino file, or the history of the project's flows;
 - an agent step, with a prompt, tool groups, an optional machine and requirements, and an optional separate session;
 - a script step, with a fixed command and parameters, run without an LLM;

@@ -1712,6 +1712,23 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX module_promotions_by_flow ON module_promotions (flow, created_at);
     `,
   },
+  {
+    version: 90,
+    sql: `
+      ALTER TABLE flow_triggers ADD COLUMN armed_at INTEGER;
+      CREATE TABLE flow_trigger_items (
+        flow TEXT NOT NULL REFERENCES flows (id),
+        node TEXT NOT NULL,
+        item TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('queued', 'started', 'skipped')),
+        inputs TEXT NOT NULL,
+        ticket INTEGER REFERENCES tickets (id),
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (flow, node, item)
+      ) STRICT;
+      CREATE INDEX flow_trigger_items_queued ON flow_trigger_items (state, created_at);
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

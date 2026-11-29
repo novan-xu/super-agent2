@@ -434,3 +434,23 @@ it("keeps a node selected when the browser sends the click of a node press to th
   await act(async () => { surface.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
   expect(host.querySelector(".flow-node.is-selected")).toBeNull();
 });
+
+it("edits folder and flow-completion triggers in the inspector", async () => {
+  const fake = fakeApi();
+  await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } });
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  await selectNode("start");
+  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "folder");
+  await settle();
+  expect(host.querySelector<HTMLInputElement>(".flows-inspector input[name='trigger-pattern']")?.value).toBe("????-??-??_*");
+  expect(host.querySelectorAll(".flow-node[data-node='start'] .flow-ports--output .flow-port")).toHaveLength(1);
+  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger-items']")!, "both");
+  await settle();
+  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "flow");
+  await settle();
+  expect(host.querySelector(".flows-inspector select[name='trigger-on']")).not.toBeNull();
+  expect(host.querySelector(".flows-inspector select[name='trigger-flow']")).not.toBeNull();
+  await click(button(text("flows.save")));
+  expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ trigger: { type: "flow", on: "success" }, outputs: [{ name: "item", kind: "folder" }] });
+});

@@ -232,6 +232,20 @@ const views = {
       if (width === "desktop") await page.locator(".flow-node[data-node='table'] .flow-node-head").click();
     },
   },
+  "flows-folder-trigger": {
+    route: { view: "flows" },
+    ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flows-inspector input[name='trigger-pattern']",
+    targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']", "trigger chips": ".flows-trigger" },
+    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
+    desktop: { "trigger node": ".flow-node[data-node='arrived']", "folder fields": ".flows-inspector .field" },
+    prepare: async (page, width) => {
+      await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
+      await page.locator(".wb-tab-select[aria-label='温室控制']").click();
+      await page.locator(".flows-item", { hasText: "图纸到达" }).click();
+      await page.locator(".flows-item[aria-current='true']").waitFor();
+      if (width === "desktop") await page.locator(".flow-node[data-node='arrived'] .flow-node-head").click();
+    },
+  },
   "flows-triggers": {
     route: { view: "schedules" },
     ready: ".flows-filter[aria-pressed='true']",

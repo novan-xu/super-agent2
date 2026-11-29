@@ -39,6 +39,7 @@ export interface FlowInspectorProps {
   readonly problems: readonly FlowProblem[];
   readonly dispatch: (action: FlowEditAction) => void;
   readonly modules?: FlowModuleTools | undefined;
+  readonly flows?: readonly FlowChoice[] | undefined;
 }
 
 function changeLine(changes: ModuleDiff["inputs"]): string {
@@ -180,11 +181,39 @@ function PortList<P extends FlowOutputPort | FlowInputPort>({ title, ports, side
   </fieldset>;
 }
 
-function TriggerFields({ trigger, change }: { readonly trigger: FlowTrigger; readonly change: (trigger: FlowTrigger) => void }) {
+export interface FlowChoice {
+  readonly id: string;
+  readonly title: string;
+}
+
+function defaultTrigger(type: FlowTrigger["type"], flows: readonly FlowChoice[]): FlowTrigger {
+  switch (type) {
+    case "manual": return { type };
+    case "cron": return { type, cron: "0 9 * * *" };
+    case "once": return { type, at: Date.now() + 86_400_000 };
+    case "service": return { type, source: "service" };
+    case "folder": return { type, path: "inputs", pattern: "????-??-??_*", items: "folders" };
+    case "flow": return { type, flow: flows[0]?.id ?? "00000000-0000-4000-8000-000000000000", on: "success" };
+  }
+}
+
+function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigger; readonly change: (trigger: FlowTrigger) => void; readonly flows: readonly FlowChoice[] }) {
   return <>
-    <Choice label={text("flows.field.triggerType")} name="trigger" value={trigger.type} options={["manual", "cron", "once", "service"] as const}
+    <Choice label={text("flows.field.triggerType")} name="trigger" value={trigger.type} options={["manual", "cron", "once", "service", "folder", "flow"] as const}
       labelOf={(type) => text(`flows.trigger.${type}`)}
-      change={(type) => change(type === "manual" ? { type } : type === "cron" ? { type, cron: "0 9 * * *" } : type === "once" ? { type, at: Date.now() + 86_400_000 } : { type, source: "service" })} />
+      change={(type) => change(defaultTrigger(type, flows))} />
+    {trigger.type === "folder" ? <>
+      <TextField label={text("flows.field.folderPath")} name="trigger-path" value={trigger.path} commit={(path) => change({ ...trigger, path: path.trim() })} />
+      <TextField label={text("flows.field.pattern")} name="trigger-pattern" value={trigger.pattern} commit={(pattern) => change({ ...trigger, pattern: pattern.trim() })} />
+      <Choice label={text("flows.field.items")} name="trigger-items" value={trigger.items} options={["folders", "files", "both"] as const}
+        labelOf={(items) => text(`flows.items.${items}`)} change={(items) => change({ ...trigger, items })} />
+    </> : null}
+    {trigger.type === "flow" ? <>
+      <Choice label={text("flows.field.sourceFlow")} name="trigger-flow" value={trigger.flow} options={[...new Set([trigger.flow, ...flows.map((flow) => flow.id)])]}
+        labelOf={(id) => flows.find((flow) => flow.id === id)?.title ?? text("flows.field.none")} change={(flow) => change({ ...trigger, flow })} />
+      <Choice label={text("flows.field.on")} name="trigger-on" value={trigger.on} options={["success", "end"] as const}
+        labelOf={(on) => text(`flows.on.${on}`)} change={(on) => change({ ...trigger, on })} />
+    </> : null}
     {trigger.type === "cron" ? <TextField label={text("flows.field.cron")} value={trigger.cron} commit={(cron) => change({ type: "cron", cron })} /> : null}
     {trigger.type === "once" ? <Field label={text("flows.field.at")}>
       <input className="field" type="datetime-local" value={localTime(trigger.at)} onChange={(event) => {
@@ -243,10 +272,13 @@ function parametersOf(value: string): Record<string, string> | undefined {
   return entries.length === 0 ? undefined : Object.fromEntries(entries);
 }
 
-function KindFields({ node, update }: { readonly node: FlowNode; readonly update: (node: FlowNode) => void }) {
+function KindFields({ node, update, flows }: { readonly node: FlowNode; readonly update: (node: FlowNode) => void; readonly flows: readonly FlowChoice[] }) {
   switch (node.kind) {
     case "trigger":
-      return <TriggerFields trigger={node.trigger} change={(trigger) => update({ ...node, trigger })} />;
+      return <TriggerFields trigger={node.trigger} flows={flows} change={(trigger) => {
+        const outputs = (node.outputs ?? []).length > 0 ? node.outputs : trigger.type === "folder" ? [{ name: "item", kind: "folder" as const }] : trigger.type === "flow" ? [{ name: "run", kind: "json" as const }] : node.outputs;
+        update({ ...node, trigger, ...(outputs === undefined ? {} : { outputs }) });
+      }} />;
     case "input":
       return <SourceFields source={node.source} change={(source) => update({ ...node, source })} />;
     case "agent": {
@@ -330,7 +362,7 @@ function Connections({ draft, node, dispatch }: { readonly draft: FlowDefinition
   </fieldset>;
 }
 
-export function FlowInspector({ draft, selected, problems, dispatch, modules }: FlowInspectorProps) {
+export function FlowInspector({ draft, selected, problems, dispatch, modules, flows = [] }: FlowInspectorProps) {
   if (selected !== null && "edge" in selected) {
     const edge = draft.graph.edges[selected.edge];
     if (edge === undefined) return null;
@@ -355,7 +387,7 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules }: 
     {own.length === 0 ? null : <ul className="flows-problems">{own.map((problem, index) => <li key={index}><strong>{text(`flows.rule.${problem.rule}`)}</strong> {problem.message}</li>)}</ul>}
     <TextField label={text("flows.field.id")} name="node-id" value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
     <TextField label={text("flows.field.title")} name="node-title" value={node.title} commit={(title) => update({ ...node, title })} />
-    {node.kind === "module" ? <ModuleFields node={node} update={update} tools={modules} /> : <KindFields node={node} update={update} />}
+    {node.kind === "module" ? <ModuleFields node={node} update={update} tools={modules} /> : <KindFields node={node} update={update} flows={flows} />}
     {modules !== undefined && isPromotable(node) ? <Promotion node={node} update={update} tools={modules} /> : null}
     {"inputs" in node && node.kind !== "module" ? <PortList title={text("flows.inputs")} side="input" ports={node.inputs} change={(ports) => update(withPorts(node, "input", ports))} /> : null}
     {node.kind === "output" || node.kind === "module" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
