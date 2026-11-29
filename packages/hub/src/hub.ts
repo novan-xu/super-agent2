@@ -8,7 +8,7 @@ import { createVoice } from "./voice.js";
 import { codexMailFilter, type MailFilter } from "./mail-filter.js";
 import { extraMcpFromEnvironment } from "./extra-mcp.js";
 import { configuredFeatures } from "./features.js";
-import { hasTransfer, localProjectTargets } from "@super-agent2/protocol";
+import { hasTransfer, isLocalProjectId, localProjectTargets } from "@super-agent2/protocol";
 import { createModelDiscovery } from "./model-discovery.js";
 import type { AddressInfo } from "node:net";
 import { text } from "@super-agent2/catalog";
@@ -64,6 +64,8 @@ import { createDecisionReviews, type DecisionReviews } from "./reviews.js";
 import type { AccessServiceTokens } from "./cloudflare.js";
 import { createMachineAdmin, type MachineAdmin } from "./machine-admin.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
+import { createFlowProjects, type FlowProjects } from "./flow-projects.js";
+import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
 import { createLocalProjects, type LocalProjects } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
@@ -148,6 +150,8 @@ export interface Hub {
   readonly todos: Todos;
   readonly admin: MachineAdmin;
   readonly repositories: RepositoryAccounts;
+  readonly flowProjects: FlowProjects;
+  readonly projectRepositories: ProjectRepositories;
   readonly localProjects: LocalProjects;
   readonly settings: Settings;
   readonly attachments: AttachmentStore;
@@ -245,6 +249,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const tickets = createTicketService({ database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id) });
   const repositories = createRepositoryAccounts(database, clock, config.sourceRepository);
   const accountOf = (repository: string) => repositories.accountOf(repository);
+  const flowProjects = createFlowProjects(database, (project) => isLocalProjectId(project)
+    ? localProjects.active(project)?.id
+    : repositories.list().find((row) => row.repository.toLowerCase() === project.toLowerCase())?.repository);
   let settingsChanged = () => undefined as void;
   let tellOwner: (notice: string, prompt: string) => void = () => undefined;
   const admin = createMachineAdmin({
@@ -267,6 +274,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     attachments.grant(id, materials.flatMap((piece) => piece.attachment == null ? [] : [piece.attachment]));
   });
   const credentials = options.credentials ?? environmentCredentials(environment);
+  const projectRepositories = createProjectRepositories({ repositories, credentials, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase });
   const repositoryDiscovery = createRepositoryDiscovery({
     repositories,
     credentials,
@@ -494,6 +502,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       admin,
       repositories,
       localProjects: () => localProjects.list(true),
+      flowProjects: flowProjects.list,
       conversations: () => linkedConversations,
       defaults,
       credentials,
@@ -591,6 +600,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         liveFetch: options.liveFetch,
       }) } : {}),
       refreshRepositories: repositoryDiscovery.refresh,
+      flowProjects,
+      projectRepositories,
       ...(work === undefined ? {} : { work }),
       chains: chains.starter,
       loop: failures,
@@ -701,6 +712,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       todos,
       admin,
       repositories,
+      flowProjects,
+      projectRepositories,
       localProjects,
       settings,
       attachments,

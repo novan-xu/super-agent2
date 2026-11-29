@@ -1,0 +1,211 @@
+import { text } from "@super-agent2/catalog";
+import {
+  type GitHubAccount,
+  gitHubAccounts,
+  type LocalProject,
+  type LocalProjectCreate,
+  type LocalProjectCreated,
+  localProjectMachines,
+  type MachineStatus,
+  RepositoryName,
+  type RepositoryProject,
+  type RepositoryProjectAdded,
+} from "@super-agent2/protocol";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import type { Answer } from "../hub/api.js";
+import { Icon } from "../parts/icons.js";
+
+export interface NewProjectActions {
+  readonly addRepository: (request: RepositoryProject) => Promise<Answer<RepositoryProjectAdded>>;
+  readonly createLocal: (request: LocalProjectCreate) => Promise<Answer<LocalProjectCreated>>;
+}
+
+type Failed = Extract<Answer<never>, { ok: false }>;
+
+function failureLine(failure: Failed): string {
+  const reason = failure.reason === undefined ? "" : `：${failure.reason}`;
+  if (failure.error === "conflict") return text("flows.form.failedConflict") + reason;
+  if (failure.error === "not_found") return text("flows.form.failedNotFound") + reason;
+  if (failure.error === "refused") return text("flows.form.failedRefused", { reason: failure.reason ?? "" });
+  if (failure.error === "network") return text("failure.network");
+  return text("flows.form.failedUnavailable") + reason;
+}
+
+function Modal({ open, close, title, id, children }: { readonly open: boolean; readonly close: () => void; readonly title: string; readonly id: string; readonly children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const element = dialog.current;
+    if (element === null) return;
+    if (open && !element.open) element.showModal();
+    if (!open && element.open) element.close();
+  }, [open]);
+  return <dialog ref={dialog} className="dlg flows-dialog" aria-labelledby={id} onClose={close} onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+    <header className="flows-dialog-head">
+      <h2 id={id}>{title}</h2>
+      <button className="icon-btn" type="button" aria-label={text("flows.form.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button>
+    </header>
+    {open ? children : null}
+  </dialog>;
+}
+
+const shortName = /^[A-Za-z0-9._-]{1,100}$/;
+
+export function NewRepositoryDialog({ open, close, actions, done }: {
+  readonly open: boolean;
+  readonly close: () => void;
+  readonly actions: NewProjectActions;
+  readonly done: (repository: string) => void;
+}) {
+  const [mode, setMode] = useState<"link" | "create">("link");
+  const [repository, setRepository] = useState("");
+  const [account, setAccount] = useState<GitHubAccount>(gitHubAccounts[0]);
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const trimmed = name.trim();
+  const valid = mode === "link" ? RepositoryName.safeParse(repository.trim()).success : shortName.test(trimmed) && trimmed !== "." && trimmed !== "..";
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !valid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await actions.addRepository(mode === "link" ? { repository: repository.trim() } : { account, name: trimmed });
+      if (!answer.ok) {
+        setError(failureLine(answer));
+        return;
+      }
+      setRepository("");
+      setName("");
+      done(answer.value.repository);
+      close();
+    } finally {
+      setBusy(false);
+    }
+  };
+  const dismiss = () => { setError(null); close(); };
+  return <Modal open={open} close={dismiss} title={text("flows.form.repoTitle")} id="flows-repository-title">
+    <form className="flows-form" onSubmit={(event) => void submit(event)}>
+      <div className="seg" role="group" aria-label={text("flows.form.repoTitle")}>
+        <button type="button" aria-pressed={mode === "link"} onClick={() => setMode("link")}>{text("flows.form.repoLink")}</button>
+        <button type="button" aria-pressed={mode === "create"} onClick={() => setMode("create")}>{text("flows.form.repoCreate")}</button>
+      </div>
+      {mode === "link" ? <label className="flows-field">
+        <span>{text("flows.form.repoName")}</span>
+        <input className="field" name="repository" value={repository} placeholder={text("flows.form.repoPlaceholder", { example: "owner/name" })} autoComplete="off" spellCheck={false} onChange={(event) => setRepository(event.target.value)} />
+      </label> : <>
+        <label className="flows-field">
+          <span>{text("flows.form.account")}</span>
+          <select className="field" name="account" value={account} onChange={(event) => setAccount(event.target.value as GitHubAccount)}>
+            {gitHubAccounts.map((value) => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </label>
+        <label className="flows-field">
+          <span>{text("flows.form.repoNew")}</span>
+          <input className="field" name="name" value={name} autoComplete="off" spellCheck={false} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <p className="muted">{text("flows.form.repoPrivate")}</p>
+      </>}
+      {error === null ? null : <p className="field-err" role="alert">{error}</p>}
+      <div className="card-actions">
+        <button className="btn" type="button" onClick={dismiss}>{text("flows.form.cancel")}</button>
+        <button className="btn btn-primary" type="submit" disabled={busy || !valid}>{busy ? text("flows.form.creating") : text(mode === "link" ? "flows.form.repoLinkSubmit" : "flows.form.repoCreateSubmit")}</button>
+      </div>
+    </form>
+  </Modal>;
+}
+
+type Reaching = Pick<LocalProject, "id" | "path" | "machines" | "active">;
+
+export function reachRows(project: Reaching, machines: readonly MachineStatus[]): { readonly machine: string; readonly reachable: boolean; readonly problem: string | null }[] {
+  const reaching = new Set(localProjectMachines(project, machines));
+  return machines.filter((machine) => machine.online && (project.machines === null || project.machines.includes(machine.name))).map((machine) => {
+    const reach = machine.report?.localProjects?.find((row) => row.id === project.id && row.path === project.path);
+    return { machine: machine.name, reachable: reaching.has(machine.name), problem: reach?.problem === undefined ? null : text(`flows.problem.${reach.problem}`) };
+  });
+}
+
+export function MachineReach({ project, machines }: { readonly project: Reaching; readonly machines: readonly MachineStatus[] }) {
+  const rows = reachRows(project, machines);
+  const reachable = rows.filter((row) => row.reachable);
+  const problems = rows.filter((row) => !row.reachable && row.problem !== null);
+  return <div className="flows-reach">
+    <h3>{text("flows.machines")}</h3>
+    {reachable.length === 0 ? <p className="muted">{text("flows.machinesNone")}</p> : <ul>
+      {reachable.map((row) => <li key={row.machine}><span className="dot dot--ok" aria-hidden="true" /><span className="mono">{row.machine}</span></li>)}
+    </ul>}
+    {problems.length === 0 ? null : <ul>
+      {problems.map((row) => <li key={row.machine}><span className="dot dot--warn" aria-hidden="true" /><span className="mono">{row.machine}</span><span className="muted">{row.problem}</span></li>)}
+    </ul>}
+  </div>;
+}
+
+export function NewLocalProjectDialog({ open, close, actions, machines, projects, done }: {
+  readonly open: boolean;
+  readonly close: () => void;
+  readonly actions: NewProjectActions;
+  readonly machines: readonly MachineStatus[];
+  readonly projects: readonly LocalProject[];
+  readonly done: (project: string) => void;
+}) {
+  const [name, setName] = useState("");
+  const [path, setPath] = useState("");
+  const [scaffold, setScaffold] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [created, setCreated] = useState<LocalProjectCreated | null>(null);
+  const valid = name.trim() !== "" && path.trim() !== "";
+  const finish = () => {
+    setName("");
+    setPath("");
+    setScaffold(true);
+    setError(null);
+    setCreated(null);
+    close();
+  };
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !valid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await actions.createLocal({ name: name.trim(), path: path.trim(), ...(scaffold ? { scaffold: true as const } : {}) });
+      if (!answer.ok) {
+        setError(failureLine(answer));
+        return;
+      }
+      setCreated(answer.value);
+      done(answer.value.project.id);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const project = created === null ? undefined : (projects.find((row) => row.id === created.project.id) ?? created.project);
+  return <Modal open={open} close={finish} title={text("flows.form.localTitle")} id="flows-local-title">
+    {project === undefined || created === null ? <form className="flows-form" onSubmit={(event) => void submit(event)}>
+      <label className="flows-field">
+        <span>{text("flows.form.localName")}</span>
+        <input className="field" name="name" value={name} maxLength={80} autoComplete="off" onChange={(event) => setName(event.target.value)} />
+      </label>
+      <label className="flows-field">
+        <span>{text("flows.form.localPath")}</span>
+        <input className="field mono" name="path" value={path} autoComplete="off" spellCheck={false} onChange={(event) => setPath(event.target.value)} />
+        <small className="muted">{text("flows.form.localPathHint")}</small>
+      </label>
+      <label className="flows-check">
+        <input type="checkbox" name="scaffold" checked={scaffold} onChange={(event) => setScaffold(event.target.checked)} />
+        <span>{text("flows.form.scaffold")}</span>
+      </label>
+      {error === null ? null : <p className="field-err" role="alert">{error}</p>}
+      <div className="card-actions">
+        <button className="btn" type="button" onClick={finish}>{text("flows.form.cancel")}</button>
+        <button className="btn btn-primary" type="submit" disabled={busy || !valid}>{busy ? text("flows.form.creating") : text("flows.form.localSubmit")}</button>
+      </div>
+    </form> : <div className="flows-form">
+      <p><strong>{text("flows.form.created")}</strong> <span className="chip chip--mono">{project.name}</span></p>
+      {created.scaffold === undefined ? null : <p className="muted">{created.scaffold.state === "created" ? text("flows.form.scaffoldCreated", { commit: created.scaffold.commit.slice(0, 8) }) : text("flows.form.scaffoldExisting")}</p>}
+      <MachineReach project={project} machines={machines} />
+      <div className="card-actions"><button className="btn btn-primary" type="button" onClick={finish}>{text("flows.form.done")}</button></div>
+    </div>}
+  </Modal>;
+}

@@ -9,6 +9,7 @@ export interface RepositoryAccounts {
   conversationNames(): string[];
   list(): RepositoryAccount[];
   set(repository: string, account: GitHubAccount): boolean;
+  link(repository: string, account: GitHubAccount): void;
   setPinned(repository: string, pinned: boolean): boolean;
   sweepInactive(): number;
   setOrder(repositories: readonly string[]): boolean;
@@ -61,6 +62,10 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
      ON CONFLICT (repository) DO UPDATE SET pinned = excluded.pinned,
        pinned_order = CASE WHEN excluded.pinned = 0 THEN NULL WHEN repositories.pinned = 1 THEN repositories.pinned_order ELSE excluded.pinned_order END,
        pinned_at = excluded.pinned_at`,
+  );
+  const linkRow = connection.prepare(
+    `INSERT INTO repositories (repository, account, retained) VALUES (?, ?, 1)
+     ON CONFLICT (repository) DO UPDATE SET account = excluded.account, retained = 1, github_archived = 0`,
   );
   const setAlias = connection.prepare("INSERT INTO repositories (repository, alias) VALUES (?, ?) ON CONFLICT (repository) DO UPDATE SET alias = excluded.alias");
   const clearListed = connection.prepare("UPDATE repositories SET listed = 0 WHERE account = ? AND listed = 1");
@@ -145,6 +150,10 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
         upsert.run(key, account, clock.now());
       }
       return true;
+    },
+    link: (repository, account) => {
+      const known = list().find((row) => row.repository.toLowerCase() === repository.toLowerCase());
+      linkRow.run(known?.repository ?? repository, account);
     },
     setPinned: (repository, pinned) => {
       const key = repository.toLowerCase();

@@ -70,6 +70,10 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     setRepositoryOrder: (repositories) => answer(`setRepositoryOrder ${repositories.join(",")}`, settingsSnapshot()),
     setPinned: (repository, pinned) => answer(`setPinned ${repository} ${pinned}`, settingsSnapshot()),
     refreshRepositories: () => answer("refreshRepositories", {}),
+    addRepositoryProject: (request) => answer(`addRepositoryProject ${JSON.stringify(request)}`, { repository: "repository" in request ? request.repository : `${request.account}/${request.name}`, account: "novan-xu", created: !("repository" in request), settings: settingsSnapshot() }),
+    createLocalProject: (request) => answer(`createLocalProject ${request.name}`, { project: { id: "local:made", name: request.name, path: request.path, machines: null, active: true, createdAt: 1, updatedAt: 1 } }),
+    setFlowPinned: (project, pinned) => answer(`setFlowPinned ${project} ${pinned}`, settingsSnapshot({ flowProjects: pinned ? [project] : [] })),
+    setFlowOrder: (projects) => answer(`setFlowOrder ${projects.join(",")}`, settingsSnapshot({ flowProjects: [...projects] })),
     setTable: (table) => answer("setTable", { table }),
     createAttachment: (name, size, mediaType) => answer(`createAttachment ${name}`, { attachment: { id: "0".repeat(32), name, size, mediaType }, received: 0 }),
     uploadState: (id) => answer(`uploadState ${id}`, { attachment: { id, name: "a", size: 0, mediaType: "text/plain" }, received: 0 }),
@@ -710,6 +714,22 @@ describe("PageController and the history", () => {
     page.store.dispatch({ type: "server", message: { type: "settings", settings: current } });
     expect(await update).toBe(true);
     expect(page.store.getState().settings).toBe(current);
+  });
+
+  it("keeps the flow page pins in the settings and hands back the creation answers", async () => {
+    const hub = api();
+    const page = controller(hub);
+    expect(await page.setFlowPinned("org/project", true)).toBe(true);
+    expect(page.store.getState().settings?.flowProjects).toEqual(["org/project"]);
+    expect(await page.setFlowOrder(["org/project"])).toBe(true);
+    const added = await page.addRepositoryProject({ account: "novan-xu", name: "notes" });
+    expect(added).toMatchObject({ ok: true, value: { repository: "novan-xu/notes", created: true } });
+    expect(page.store.getState().settings).not.toBeNull();
+    const local = await page.createLocalProject({ name: "Rhino", path: "V:\Rhino", scaffold: true });
+    expect(local).toMatchObject({ ok: true, value: { project: { id: "local:made" } } });
+    expect(hub.calls).toContain("createLocalProject Rhino");
+    const refused = controller(api({ createLocalProject: () => Promise.resolve({ ok: false, error: "refused", reason: "The folder is not empty." }) }));
+    expect(await refused.createLocalProject({ name: "Rhino", path: "V:\Rhino" })).toEqual({ ok: false, error: "refused", reason: "The folder is not empty." });
   });
 
   it("tells a refused table change apart from other failures", async () => {
