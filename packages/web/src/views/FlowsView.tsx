@@ -266,9 +266,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </button>
         </li>)}
       </ul>}
-      {shown === undefined ? null : <FlowSteps definition={shown} />}
       {detail === null ? null : <FlowRuns runs={runs} selected={selectedRun} select={setSelectedRun} busy={busy}
         decide={(target, decision) => void decideRun(target, decision)} resume={(target) => void resumeRun(target)} />}
+      {shown === undefined ? null : <FlowSteps definition={shown} />}
       {detail === null ? null : <section className="flows-revisions" aria-label={text("flows.revisions")}>
         <h3>{text("flows.revisions")}</h3>
         <ol>
