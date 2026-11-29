@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { checkFlowDefinition, type FlowDefinition, type FlowDetail, flowNodeKinds, type FlowRevisionSummary, type FlowRun } from "@super-agent2/protocol";
+import { checkFlowDefinition, distilFlowDefinition, type FlowDefinition, type FlowDetail, flowNodeKinds, type FlowProposalCard, type FlowRevisionSummary, type FlowRun, projectEditsOf } from "@super-agent2/protocol";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -34,6 +34,7 @@ function fakeApi() {
   let confirmed: number | null = null;
   const calls: string[] = [];
   const runs: FlowRun[] = [];
+  const cards: FlowProposalCard[] = [];
   const detail = (): FlowDetail => {
     const latest = revisions.at(-1)!;
     return {
@@ -105,8 +106,15 @@ function fakeApi() {
       calls.push(`resume ${ticket}`);
       return ok({ run: null });
     },
+    proposals: () => ok({ proposals: [...cards] }),
+    decideProposal: (ticket, index, accept) => {
+      calls.push(`proposal ${ticket} ${index} ${accept}`);
+      const position = cards.findIndex((card) => card.ticket === ticket && card.index === index);
+      cards[position] = { ...cards[position]!, state: accept ? "accepted" : "declined", decidedAt: 2, result: accept ? { ticket: 9, reference: "AA-9", flow: null, revision: null } : null };
+      return ok({ proposal: cards[position]! });
+    },
   };
-  return { api, calls, revisions, runs, brain: (definition: FlowDefinition) => revisions.push({ definition, state: "pending", origin: "brain", basedOn: revisions.length }) };
+  return { api, calls, revisions, runs, cards, brain: (definition: FlowDefinition) => revisions.push({ definition, state: "pending", origin: "brain", basedOn: revisions.length }) };
 }
 
 function Page({ api, topics }: { readonly api: FlowApi; readonly topics: (topic: string | null) => void }) {
@@ -305,4 +313,36 @@ it("lists every flow on the all tab with its triggers, filters by trigger and pa
   expect(host.querySelector(".flows-delete-flow")?.textContent).toBe(text("flows.deleteConfirm"));
   await click(host.querySelector(".flows-delete-flow")!);
   expect(fake.calls.at(-1)).toBe("act delete");
+});
+
+it("adds the consolidation flow to a local project and lets the owner accept or decline each proposal", async () => {
+  const fake = fakeApi();
+  await act(async () => root.render(<Page api={fake.api} topics={() => undefined} />));
+  await settle();
+  await click(button(text("flows.newDistil")));
+  expect(fake.calls).toEqual(["create local:rhino"]);
+  expect(fake.revisions[0]?.definition).toEqual(distilFlowDefinition());
+  expect(host.querySelector(".flows-proposals")?.textContent).toContain(text("flows.proposals.none"));
+
+  const evidence = { runs: ["20261101-0900_survey", "20261102-0900_survey"], excerpts: ["sentences failed twice"] };
+  const status = { kind: "status" as const, title: "Shorter status", content: "# Status\n\nThe survey is done.\n", evidence };
+  const check = {
+    kind: "check" as const, title: "Check sentences early", failure: "sentences | docs/status.md:# two sentences on one line", name: "sentences-early",
+    command: "node tools/sentences-early.mjs", script: { path: "tools/sentences-early.mjs", content: "process.exitCode = 0;\n" }, rule: "Documents are checked for one sentence per line before a run ends.", evidence,
+  };
+  for (const [index, proposal] of [status, check].entries()) {
+    fake.cards.push({ ticket: 7, reference: "AA-7", index, proposal, edits: projectEditsOf(proposal) ?? [], state: "pending", decidedAt: null, result: null });
+  }
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const cards = host.querySelectorAll(".flows-proposal");
+  expect(cards).toHaveLength(2);
+  expect(cards[1]?.textContent).toContain("tools/sentences-early.mjs");
+  expect(cards[1]?.textContent).toContain(text("flows.proposals.evidence", { runs: evidence.runs.join("，") }));
+  await click(cards[0]!.querySelector(".flows-proposal-decline")!);
+  await click(host.querySelectorAll(".flows-proposal")[1]!.querySelector(".flows-proposal-accept")!);
+  expect(fake.calls.slice(-2)).toEqual(["proposal 7 0 false", "proposal 7 1 true"]);
+  expect([...host.querySelectorAll(".flows-proposal .card-actions .chip")].map((chip) => chip.textContent)).toEqual([text("flows.proposals.declined"), text("flows.proposals.accepted")]);
+  expect(host.textContent).toContain(text("flows.proposals.resultRun", { reference: "AA-9" }));
+  expect(host.querySelectorAll(".flows-proposal-accept")).toHaveLength(0);
 });

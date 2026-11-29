@@ -1,6 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import {
   checkFlowDefinition,
+  distilFlowDefinition,
   type FlowDefinition,
   type FlowDetail,
   flowDiff,
@@ -11,6 +12,7 @@ import {
   type FlowRevisionSummary,
   type FlowRun,
   type FlowApprovalDecision,
+  type FlowProposalCard,
   type FlowsUpdate,
   type FlowSummary,
   type FlowTriggerInfo,
@@ -23,6 +25,7 @@ import { editFlow, editorOf, newNode } from "../live/flow-editor.js";
 import { Icon } from "../parts/icons.js";
 import { FlowCanvas } from "./FlowCanvas.js";
 import { FlowInspector } from "./FlowInspector.js";
+import { FlowProposals } from "./FlowProposals.js";
 import { FlowRuns } from "./FlowRuns.js";
 import { MachineReach } from "./NewProjectDialogs.js";
 import type { ProjectItem } from "./ProjectTabs.js";
@@ -118,6 +121,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const [message, setMessage] = useState<string | null>(null);
   const [side, setSide] = useState<"inspector" | "conversation">("conversation");
   const [runs, setRuns] = useState<readonly FlowRun[]>([]);
+  const [proposals, setProposals] = useState<readonly FlowProposalCard[]>([]);
   const [selectedRun, setSelectedRun] = useState<number | null>(null);
   const [runForm, setRunForm] = useState<Record<string, string> | null>(null);
   const loadedFlow = useRef<string | null>(null);
@@ -172,15 +176,27 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     setSelectedRun((current) => choose ?? (current !== null && answer.value.runs.some((item) => item.ticket === current) ? current : answer.value.runs[0]?.ticket ?? null));
   }, [api]);
 
-  useEffect(() => {
-    setRuns([]);
-    setSelectedRun(null);
-    setRunForm(null);
-    if (flow !== undefined) void loadRuns(flow);
-  }, [flow, loadRuns]);
+  const loadProposals = useCallback(async (id: string) => {
+    const answer = await api.proposals(id);
+    if (answer.ok) setProposals(answer.value.proposals);
+  }, [api]);
 
   useEffect(() => {
-    if (flowUpdate !== undefined && flow !== undefined) void loadRuns(flow);
+    setRuns([]);
+    setProposals([]);
+    setSelectedRun(null);
+    setRunForm(null);
+    if (flow !== undefined) {
+      void loadRuns(flow);
+      void loadProposals(flow);
+    }
+  }, [flow, loadRuns, loadProposals]);
+
+  useEffect(() => {
+    if (flowUpdate !== undefined && flow !== undefined) {
+      void loadRuns(flow);
+      void loadProposals(flow);
+    }
   }, [flowUpdate]);
 
   const problems = useMemo(() => checkFlowDefinition(editor.draft, { runnable: true }).problems, [editor.draft]);
@@ -199,8 +215,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     after?.();
   };
 
-  const create = () => run(async () => {
-    const definition = { title: text("flows.newTitle"), graph: { nodes: [newNode("trigger", "trigger-1", { x: 24, y: 24 }, text("flows.node.trigger"))], edges: [] } };
+  const create = (template?: FlowDefinition) => run(async () => {
+    const definition = template ?? { title: text("flows.newTitle"), graph: { nodes: [newNode("trigger", "trigger-1", { x: 24, y: 24 }, text("flows.node.trigger"))], edges: [] } };
     const answer = await api.create(project?.id ?? null, definition);
     if (answer.ok) {
       setFlows((current) => [...current, answer.value.flow]);
@@ -251,6 +267,12 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     return answer;
   });
   const shownRun = editor.dirty ? undefined : runs.find((item) => item.ticket === selectedRun);
+  const decideProposal = (card: FlowProposalCard, accept: boolean) => detail === null ? undefined : run(async () => {
+    const answer = await api.decideProposal(card.ticket, card.index, accept);
+    if (answer.ok) await loadProposals(detail.id);
+    return answer;
+  });
+  const distilling = detail !== null && (proposals.length > 0 || editor.draft.graph.nodes.some((node) => node.kind === "output" && node.destination.type === "proposals"));
 
   const listed = triggersOnly ? flows.filter((item) => item.triggers.length > 0) : flows;
   useEffect(() => setDeleting(false), [flow]);
@@ -294,6 +316,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         <span className="count">{flows.length}</span>
         <button type="button" className="btn btn-sm flows-filter" aria-pressed={triggersOnly} onClick={() => setTriggersOnly(!triggersOnly)}>{text("flows.filter.triggers")}</button>
         <button type="button" className="btn btn-sm flows-new" disabled={busy} onClick={() => void create()}><Icon name="plus" />{text("flows.new")}</button>
+        {project?.local === true ? <button type="button" className="btn btn-sm flows-new-distil" disabled={busy} onClick={() => void create(distilFlowDefinition())}><Icon name="plus" />{text("flows.newDistil")}</button> : null}
       </div>
       {listed.length === 0 ? <Empty icon="flow" title={text("flows.listEmpty")} hint={text("flows.listEmptyHint")} /> : <ul className="flows-items">
         {listed.map((item) => <li key={item.id}>
@@ -311,6 +334,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       </ul>}
       {detail === null ? null : <FlowRuns runs={runs} selected={selectedRun} select={setSelectedRun} busy={busy}
         decide={(target, decision) => void decideRun(target, decision)} resume={(target) => void resumeRun(target)} />}
+      {distilling ? <FlowProposals proposals={proposals} busy={busy} decide={(card, accept) => void decideProposal(card, accept)} /> : null}
       {shown === undefined ? null : <FlowSteps definition={shown} />}
       {detail === null ? null : <section className="flows-revisions" aria-label={text("flows.revisions")}>
         <h3>{text("flows.revisions")}</h3>

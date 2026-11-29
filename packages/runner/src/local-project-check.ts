@@ -4,6 +4,7 @@ import { createReadStream, existsSync, lstatSync, readdirSync, readFileSync } fr
 import { basename, join } from "node:path";
 import { shellInvocation, windowsPowerShell } from "@super-agent2/programs";
 import {
+  distilArchiveFolder,
   type LocalCheckFile as LocalCheckFileType,
   LocalCheckFile,
   type LocalCheckResult,
@@ -384,6 +385,21 @@ async function hashOf(path: string): Promise<string> {
   return hash.digest("hex");
 }
 
+export function archivedPath(path: string): string | undefined {
+  const match = /^runs\/(([0-9]{4})([0-9]{2})[0-9]{2}-[0-9]{4}_[a-z0-9][a-z0-9-]*)\/(.+)$/.exec(path);
+  return match === null ? undefined : `${distilArchiveFolder}/${match[2]}-${match[3]}/${match[1]}/${match[4]}`;
+}
+
+async function sameFile(file: string, entry: ManifestEntry): Promise<boolean> {
+  try {
+    const stat = lstatSync(file);
+    if (!stat.isFile()) return false;
+    return entry.hash !== null ? (await hashOf(file)) === entry.hash : stat.size === entry.size;
+  } catch {
+    return false;
+  }
+}
+
 export async function checkBackups(root: string, run: string, project: LocalProjectFileType, manifest: LocalRunManifest, untracked: LocalRunChanges): Promise<LocalCheckResult> {
   const before = new Map<string, ManifestEntry>(manifest.files.map((entry) => [entry.path, entry]));
   const problems: string[] = [];
@@ -391,6 +407,8 @@ export async function checkBackups(root: string, run: string, project: LocalProj
     const entry = before.get(path);
     if (entry === undefined || runnerOwned(path, run)) continue;
     if (!isBinaryPath(path, project.binaryPatterns) && entry.size <= project.largeFileBytes) continue;
+    const moved = archivedPath(path);
+    if (moved !== undefined && untracked.deleted.includes(path) && await sameFile(join(root, ...moved.split("/")), entry)) continue;
     const backup = `${localRunBackupFolder}/${run}/${path}`;
     const file = join(root, ...backup.split("/"));
     let size: number;

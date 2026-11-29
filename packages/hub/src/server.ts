@@ -104,6 +104,7 @@ import {
   FlowCreate,
   FlowPropose,
   FlowApprovalDecision,
+  FlowProposalDecision,
   FlowRunStart,
   type FlowTriggerAction,
   RepositoryPinChange,
@@ -149,6 +150,7 @@ import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
 import type { FlowProjects } from "./flow-projects.js";
 import { FlowRefused, type Flows } from "./flows.js";
+import type { FlowProposals } from "./flow-proposals.js";
 import type { FlowRuns } from "./flow-runs.js";
 import type { ProjectRepositories } from "./project-repositories.js";
 import { type LocalProjectOutcome, type LocalProjects, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
@@ -188,9 +190,9 @@ export const repositoryProjectsPath = "/api/repositories";
 export const flowPinPath = "/api/flows/pin";
 export const flowOrderPath = "/api/flows/order";
 export const flowsPath = "/api/flows";
-const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs|pause|resume|delete))?$/;
+const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs|proposals|pause|resume|delete))?$/;
 const legacyProposalRoute = /^\/api\/flows\/schedule-proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-const flowRunRoute = /^\/api\/flows\/runs\/([1-9][0-9]{0,15})\/(resume|approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$/;
+const flowRunRoute = /^\/api\/flows\/runs\/([1-9][0-9]{0,15})\/(resume|approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|proposals\/(0|[1-9][0-9]?))$/;
 export const localProjectsPath = "/api/local-projects";
 const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
 
@@ -288,6 +290,7 @@ export interface HubServerOptions {
   readonly flowProjects?: FlowProjects;
   readonly flows?: Flows;
   readonly flowRuns?: FlowRuns;
+  readonly flowProposals?: FlowProposals;
   readonly flowAction?: (flow: string, action: FlowTriggerAction) => boolean;
   readonly legacyProposal?: (proposal: string) => string | undefined;
   readonly projectRepositories?: ProjectRepositories;
@@ -1458,7 +1461,11 @@ export function createHubServer(options: HubServerOptions): HubServer {
       const body = await readBody(request);
       const ticket = Number(runMatch[1]);
       try {
-        if (runMatch[2] === "resume") {
+        if (runMatch[4] !== undefined) {
+          const given = parseJson(body, FlowProposalDecision);
+          if (given === undefined || options.flowProposals === undefined) { sendJson(response, given === undefined ? 400 : 404, { error: given === undefined ? "bad_request" : "not_found" }); return true; }
+          sendJson(response, 200, { proposal: options.flowProposals.decide(ticket, Number(runMatch[4]), given.accept) });
+        } else if (runMatch[2] === "resume") {
           const run = runs.run(ticket);
           if (parseJson(body, z.strictObject({})) === undefined || run === undefined) { sendJson(response, run === undefined ? 404 : 400, { error: run === undefined ? "not_found" : "bad_request" }); return true; }
           const started = runs.start(run.flow, undefined, ticket);
@@ -1484,6 +1491,11 @@ export function createHubServer(options: HubServerOptions): HubServer {
       if (!options.flowAction(id, action)) { sendJson(response, 404, { error: "not_found" }); return true; }
       const flow = flows.get(id);
       sendJson(response, 200, flow === undefined ? { deleted: true } : { flow });
+      return true;
+    }
+    if (action === "proposals" && method === "GET" && options.flowProposals !== undefined) {
+      if (flows.get(id) === undefined) sendJson(response, 404, { error: "not_found" });
+      else sendJson(response, 200, { proposals: options.flowProposals.list(id) });
       return true;
     }
     if (action === "runs" && options.flowRuns !== undefined) {

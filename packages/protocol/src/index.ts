@@ -8,6 +8,7 @@ export * from "./check-file.js";
 export * from "./commands.js";
 export * from "./conversations.js";
 export * from "./decisions.js";
+export * from "./distillation.js";
 export * from "./defaults.js";
 export * from "./deployments.js";
 export * from "./generated.js";

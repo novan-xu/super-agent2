@@ -48,6 +48,8 @@ import {
   FlowRevision,
   FlowRun,
   FlowRunList,
+  FlowProposalCard,
+  FlowProposalList,
   type FlowApprovalDecision,
   type FlowRunInputs,
   type FlowTriggerAction,
@@ -234,6 +236,8 @@ export const flowApi = {
   startRun: (id: string, inputs: FlowRunInputs) => call(`${flowPath(id)}/runs`, z.object({ run: FlowRun.nullable() }), { inputs }),
   decide: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(`/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`, z.object({ run: FlowRun }), decision),
   resume: (ticket: number) => call(`/api/flows/runs/${ticket}/resume`, z.object({ run: FlowRun.nullable() }), {}),
+  proposals: (id: string) => call(`${flowPath(id)}/proposals`, FlowProposalList),
+  decideProposal: (ticket: number, index: number, accept: boolean) => call(`/api/flows/runs/${ticket}/proposals/${index}`, z.object({ proposal: FlowProposalCard }), { accept }),
 };
 export type FlowApi = typeof flowApi;
 

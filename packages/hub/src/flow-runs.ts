@@ -30,6 +30,7 @@ interface FlowRunOptions {
   readonly flows: Flows;
   readonly tickets: TicketService;
   readonly message: FlowMessage;
+  readonly history?: ((flow: string) => string) | undefined;
 }
 
 interface RunView {
@@ -49,7 +50,7 @@ export interface FlowRuns {
   active(flow: string): boolean;
 }
 
-export function createFlowRuns({ database, clock, flows, tickets, message }: FlowRunOptions): FlowRuns {
+export function createFlowRuns({ database, clock, flows, tickets, message, history }: FlowRunOptions): FlowRuns {
   const { connection } = database;
   const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
@@ -144,6 +145,10 @@ export function createFlowRuns({ database, clock, flows, tickets, message }: Flo
       }
       if (detail.topic === null) throw new FlowRefused("The flow has no topic.", "conflict");
       const topic = detail.topic;
+      const inputs = { ...parsed.data };
+      for (const node of definition.graph.nodes) {
+        if (previous === undefined && node.kind === "input" && node.source.type === "flow-history") inputs[node.id] = history?.(flow) ?? "{}";
+      }
       return tickets.change((writes) => {
         const id = writes.open({
           form: "task", light: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }), issues: [],
@@ -153,7 +158,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message }: Flo
           task: { task: `Run revision ${revision} of the flow ${JSON.stringify(definition.title)} as the runner directs, one step at a time.`, materials: [] },
         });
         writes.state(id, { kind: "operation", difficulty: "standard", difficultyReason: { en: "A flow run the owner started.", zh: "主人启动的流程运行。" }, platform: "any" });
-        insert.run(id, flow, revision, JSON.stringify(parsed.data), resumeOf ?? null, clock.now());
+        insert.run(id, flow, revision, JSON.stringify(inputs), resumeOf ?? null, clock.now());
         writes.move(id, "waiting");
         const stored = writes.get(id);
         if (stored === undefined) throw new FlowRefused("The run could not be read after starting.", "conflict");

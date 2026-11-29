@@ -74,6 +74,54 @@ export const LocalRunSummary = z.object({
 });
 export type LocalRunSummary = z.infer<typeof LocalRunSummary>;
 
+export const localRunFailureLimit = 50;
+
+export const LocalRunFailure = z.object({
+  check: z.string().min(1).max(120),
+  key: z.string().min(1).max(320),
+  line: z.string().max(500),
+});
+export type LocalRunFailure = z.infer<typeof LocalRunFailure>;
+
+export function normaliseFailureLine(line: string): string {
+  return line.trim()
+    .replace(/\\/g, "/")
+    .replace(/\b[0-9]{8}-[0-9]{4}_[a-z0-9-]+/g, "<run>")
+    .replace(/\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/gi, "<hash>")
+    .replace(/[0-9]+(?:\.[0-9]+)?/g, "#")
+    .replace(/\s+/g, " ")
+    .toLowerCase()
+    .slice(0, 160);
+}
+
+export function firstFailureLine(problems: readonly string[], note?: string): string {
+  for (const text of [...problems, note ?? ""]) {
+    const line = text.split(/\r?\n/).find((item) => item.trim() !== "");
+    if (line !== undefined) return line.trim().slice(0, 500);
+  }
+  return "";
+}
+
+export function failureKey(check: string, line: string): string {
+  return `${check.trim().slice(0, 120)} | ${normaliseFailureLine(line)}`;
+}
+
+export function failuresOf(checks: LocalRunChecks): LocalRunFailure[] {
+  return checks.results.filter((result) => !result.ok).map((result) => {
+    const line = firstFailureLine(result.problems, result.note);
+    return { check: result.name, key: failureKey(result.name, line), line };
+  });
+}
+
+export function mergeFailures(earlier: readonly LocalRunFailure[], later: readonly LocalRunFailure[]): LocalRunFailure[] {
+  const seen = new Set<string>();
+  return [...earlier, ...later].filter((failure) => {
+    if (seen.has(failure.key)) return false;
+    seen.add(failure.key);
+    return true;
+  }).slice(-localRunFailureLimit);
+}
+
 export const LocalRunRecord = z.object({
   schema: z.literal(localRunSchemaVersion),
   project: LocalProjectId,
@@ -88,6 +136,7 @@ export const LocalRunRecord = z.object({
   tracked: LocalRunChanges,
   untracked: LocalRunChanges,
   checks: LocalRunChecks.optional(),
+  failures: z.array(LocalRunFailure).max(localRunFailureLimit).optional(),
 });
 export type LocalRunRecord = z.infer<typeof LocalRunRecord>;
 

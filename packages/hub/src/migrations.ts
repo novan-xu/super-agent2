@@ -1627,6 +1627,58 @@ export const migrations: readonly Migration[] = [
     `,
     backfill: (connection) => migrateSchedulesToFlows(connection),
   },
+  {
+    version: 88,
+    sql: `
+      DROP TRIGGER flow_revisions_fixed;
+      DROP TRIGGER flow_revisions_decided;
+      DROP TRIGGER flow_revisions_kept;
+      CREATE TABLE flow_revisions_next (
+        flow TEXT NOT NULL REFERENCES flows (id),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        definition TEXT NOT NULL,
+        based_on INTEGER,
+        origin TEXT NOT NULL CHECK (origin IN ('editor', 'import', 'brain', 'distillation')),
+        proposed_at INTEGER NOT NULL,
+        confirmed_at INTEGER,
+        confirmed_by TEXT,
+        discarded_at INTEGER,
+        CHECK ((confirmed_at IS NULL) = (confirmed_by IS NULL)),
+        CHECK (confirmed_at IS NULL OR discarded_at IS NULL),
+        PRIMARY KEY (flow, revision)
+      ) STRICT;
+      INSERT INTO flow_revisions_next SELECT flow, revision, definition, based_on, origin, proposed_at, confirmed_at, confirmed_by, discarded_at FROM flow_revisions;
+      DROP TABLE flow_revisions;
+      ALTER TABLE flow_revisions_next RENAME TO flow_revisions;
+      CREATE TRIGGER flow_revisions_fixed BEFORE UPDATE OF flow, revision, definition, based_on, origin, proposed_at ON flow_revisions
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revisions are immutable');
+      END;
+      CREATE TRIGGER flow_revisions_decided BEFORE UPDATE OF confirmed_at, confirmed_by, discarded_at ON flow_revisions
+      WHEN OLD.confirmed_at IS NOT NULL OR OLD.discarded_at IS NOT NULL
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revision already decided');
+      END;
+      CREATE TRIGGER flow_revisions_kept BEFORE DELETE ON flow_revisions
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revisions are kept');
+      END;
+      CREATE TABLE flow_proposal_decisions (
+        ticket INTEGER NOT NULL REFERENCES flow_runs (ticket),
+        position INTEGER NOT NULL CHECK (position >= 0),
+        accepted INTEGER NOT NULL CHECK (accepted IN (0, 1)),
+        decided_at INTEGER NOT NULL,
+        result_ticket INTEGER REFERENCES tickets (id),
+        result_flow TEXT,
+        result_revision INTEGER,
+        PRIMARY KEY (ticket, position)
+      ) STRICT;
+      CREATE TABLE ticket_project_edits (
+        ticket_id INTEGER PRIMARY KEY REFERENCES tickets (id),
+        edits TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

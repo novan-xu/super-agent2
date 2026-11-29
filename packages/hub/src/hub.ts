@@ -67,6 +67,7 @@ import { createMachineAdmin, type MachineAdmin } from "./machine-admin.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { createFlowProjects, type FlowProjects } from "./flow-projects.js";
 import { createFlows, type Flows } from "./flows.js";
+import { createFlowProposals, type FlowProposals } from "./flow-proposals.js";
 import { createFlowRuns, type FlowRuns } from "./flow-runs.js";
 import { createFlowTriggers, type FlowTriggers } from "./flow-triggers.js";
 import { FlowRefused } from "./flows.js";
@@ -160,6 +161,7 @@ export interface Hub {
   readonly flowProjects: FlowProjects;
   readonly flows: Flows;
   readonly flowRuns: FlowRuns;
+  readonly flowProposals: FlowProposals;
   readonly flowTriggers: FlowTriggers;
   readonly flowAction: (flow: string, action: FlowTriggerAction) => boolean;
   readonly projectRepositories: ProjectRepositories;
@@ -309,13 +311,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       return id;
     },
   });
+  let flowProposals: FlowProposals | undefined;
   const flowRuns = createFlowRuns({
     database, clock, flows, tickets,
+    history: (flow) => flowProposals?.history(flow) ?? "{}",
     message: (ticket, body) => {
       const outcome = work?.message(ticket, body, "owner");
       return outcome === undefined ? { ok: false, reason: "No worker can be reached." } : outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
     },
   });
+  flowProposals = createFlowProposals({ database, clock, flows, runs: flowRuns, tickets });
+  const proposals = flowProposals;
   flowTriggers = createFlowTriggers({
     database, clock, runs: () => flowRuns, definition: (id) => flows.confirmed(id)?.definition,
     notice: (flow, notice) => {
@@ -458,7 +464,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         deliver: told.deliver,
         lightQuestions,
         flowPlan: (ticket) => flowRuns.plan(ticket),
-        flowEvent: (ticket, _attempt, event) => {
+        projectEdits: (ticket) => proposals.edits(ticket),
+        flowEvent: (ticket, attempt, event) => {
           const flow = flowRuns.flowOf(ticket.id);
           if (flow === undefined) return undefined;
           const topic = ticket.conversation;
@@ -468,6 +475,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
             const title = flows.get(flow)?.title ?? "";
             conversations.writePromptNotice(notice, topic, text("flows.run.approvalNotice", { flow: title, node: event.title }));
             push?.flow(title, text("flows.run.approvalPush", { node: event.title }), pagePath({ view: "flows", flow }), `flow-approval:${event.id}`);
+          }
+          if (event.kind === "flow.proposals" && topic !== null && event.proposals.length > 0) {
+            notice = `flow-proposals-${ticket.id}-${attempt}`;
+            conversations.writePromptNotice(notice, topic, text("flows.proposals.notice", { flow: flows.get(flow)?.title ?? "", count: event.proposals.length }));
           }
           return () => {
             if (notice !== undefined) conversations.publishPromptNotice(notice);
@@ -714,6 +725,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       flowProjects,
       flows,
       flowRuns,
+      flowProposals: proposals,
       flowAction,
       legacyProposal: (proposal) => {
         const row = database.connection.prepare("SELECT flow FROM schedule_proposal_flows WHERE proposal = ?").get(proposal) as { flow?: unknown } | undefined;
@@ -842,6 +854,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       flowProjects,
       flows,
       flowRuns,
+      flowProposals: proposals,
       flowTriggers: triggers,
       flowAction,
       projectRepositories,

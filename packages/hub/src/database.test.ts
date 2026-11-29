@@ -171,6 +171,21 @@ describe("applyMigrations", () => {
     expect(connection.prepare("PRAGMA foreign_key_list(schedule_proposals)").all().map((row) => row.table)).toEqual(["schedules", "conversations"]);
   });
 
+  it("keeps the flow revisions and their guards when the consolidation origin is added", () => {
+    using connection = new DatabaseSync(":memory:");
+    connection.exec("PRAGMA foreign_keys = ON");
+    const clock = new TestClock();
+    applyMigrations(connection, migrations.filter(({ version }) => version <= 87), clock);
+    connection.prepare("INSERT INTO flows (id, project, confirmed_revision, created_at, updated_at) VALUES ('f', 'local:rhino', 1, 1, 1)").run();
+    connection.prepare("INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at, confirmed_at, confirmed_by) VALUES ('f', 1, '{}', NULL, 'brain', 1, 2, 'owner')").run();
+    applyMigrations(connection, migrations, clock);
+    expect(connection.prepare("SELECT flow, revision, origin, confirmed_by FROM flow_revisions").all()).toEqual([{ flow: "f", revision: 1, origin: "brain", confirmed_by: "owner" }]);
+    connection.prepare("INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at) VALUES ('f', 2, '{}', 1, 'distillation', 3)").run();
+    expect(() => connection.exec("UPDATE flow_revisions SET definition = 'x' WHERE revision = 2")).toThrow(/immutable/);
+    expect(() => connection.exec("DELETE FROM flow_revisions WHERE revision = 1")).toThrow(/kept/);
+    expect(() => connection.exec("INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at) VALUES ('f', 3, '{}', 2, 'robot', 4)")).toThrow(/CHECK constraint failed/);
+  });
+
   it("backfills codes in local creation order and preserves the old work branch", () => {
     using connection = new DatabaseSync(":memory:");
     const clock = new TestClock();
