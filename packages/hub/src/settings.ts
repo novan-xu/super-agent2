@@ -22,6 +22,7 @@ import {
   type TableCell,
   type TickTickSyncStatus,
   unofferedChanges,
+  type LocalProject,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -57,6 +58,7 @@ export interface SettingsOptions {
   readonly runners: Runners;
   readonly admin: MachineAdmin;
   readonly repositories: RepositoryAccounts;
+  readonly localProjects?: () => LocalProject[];
   readonly conversations: () => ConversationService | undefined;
   readonly defaults: StartDefaults;
   readonly credentials: CredentialSource;
@@ -159,6 +161,7 @@ export function createSettings(options: SettingsOptions): Settings {
       machineLoad: loadSettings(),
       canAdd: { ...options.admin.canAdd },
       repositories: options.repositories.list(),
+      ...(options.localProjects === undefined ? {} : { localProjects: options.localProjects() }),
       accounts: gitHubAccounts.map((account) => ({ account, configured: options.credentials(account).ok })),
       brain,
       workerOrder: workerOrder(),

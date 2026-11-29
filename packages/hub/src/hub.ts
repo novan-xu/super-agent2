@@ -8,7 +8,7 @@ import { createVoice } from "./voice.js";
 import { codexMailFilter, type MailFilter } from "./mail-filter.js";
 import { extraMcpFromEnvironment } from "./extra-mcp.js";
 import { configuredFeatures } from "./features.js";
-import { hasTransfer } from "@super-agent2/protocol";
+import { hasTransfer, localProjectTargets } from "@super-agent2/protocol";
 import { createModelDiscovery } from "./model-discovery.js";
 import type { AddressInfo } from "node:net";
 import { text } from "@super-agent2/catalog";
@@ -65,6 +65,7 @@ import type { AccessServiceTokens } from "./cloudflare.js";
 import { createMachineAdmin, type MachineAdmin } from "./machine-admin.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
+import { createLocalProjects, type LocalProjects } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
 import type { ModelLoader } from "./topic-routing.js";
 import { createSettings, type Settings } from "./settings.js";
@@ -147,6 +148,7 @@ export interface Hub {
   readonly todos: Todos;
   readonly admin: MachineAdmin;
   readonly repositories: RepositoryAccounts;
+  readonly localProjects: LocalProjects;
   readonly settings: Settings;
   readonly attachments: AttachmentStore;
   readonly address: AddressInfo;
@@ -214,6 +216,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   let tickTickSync: TickTickSync | undefined;
   let settings: Settings;
   const machines = createMachineStore(database, clock);
+  const localProjects = createLocalProjects(database, clock);
   const runners = createRunners({
     machines,
     now: () => clock.now(),
@@ -226,11 +229,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     statuses: () => runners.statuses(),
     ...(config.deepseekLowBalance === undefined ? {} : { lowBalance: config.deepseekLowBalance }),
     providerOrder: () => settings?.workerOrder(),
+    localProject: (id) => localProjects.get(id),
     ...(options.adjustSubscriptions === undefined ? {} : { adjust: options.adjustSubscriptions }),
   });
   const openaiCosts = environment.OPENAI_ADMIN_KEY?.trim() ? createOpenAICosts({ key: environment.OPENAI_ADMIN_KEY, timeZone: database.ticketTimeZone, now: () => clock.now(), changed: () => defaults.changed(), report: options.report ?? ((line) => process.stderr.write(`${line}\n`)) }) : undefined;
   const openaiCost = openaiCosts === undefined ? undefined : () => openaiCosts.reading(settings?.budget() ?? null);
   runners.subscribe(() => defaults.changed());
+  runners.setLocalProjects((machine) => localProjectTargets(localProjects.list(), machine));
   let work: WorkService | undefined;
   const ticketWork: TicketWork = options.ticketWork ?? {
     begin: (ticket) => work?.begin(ticket),
@@ -487,6 +492,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       runners,
       admin,
       repositories,
+      localProjects: () => localProjects.list(true),
       conversations: () => linkedConversations,
       defaults,
       credentials,
@@ -500,6 +506,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     const current = settings;
     settingsChanged = () => current.changed();
+    localProjects.subscribe(() => {
+      runners.setLocalProjects((machine) => localProjectTargets(localProjects.list(), machine));
+      defaults.changed();
+      current.changed();
+    });
     waiting = createWaiting({ commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards() });
     const refreshed = waiting;
     runners.subscribe(() => refreshed.refresh());
@@ -535,6 +546,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       schedules,
       todos,
       tools: createToolServer({
+        localProjects,
         commands,
         conversations,
         ...(options.commandShell === undefined ? {} : { commandLocation: options.commandShell.powerShell === undefined ? "the local hub's POSIX shell" : "the local hub's Windows PowerShell" }),
@@ -570,6 +582,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       ...(openaiCost === undefined ? {} : { openaiCost, refreshOpenAICost: () => { void openaiCosts?.refresh(); } }),
       admin,
       repositories,
+      localProjects,
       ...(enabled.includes("voice") ? { voice: createVoice({
         clock, conversations, topics: conversations.topics, repositories, credentials,
         fetch: options.forgeFetch ?? fetch, base: options.gitHubBase,
@@ -687,6 +700,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       todos,
       admin,
       repositories,
+      localProjects,
       settings,
       attachments,
       address,

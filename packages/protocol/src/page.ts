@@ -1,5 +1,5 @@
 import { ConversationId, MessageId, type TopicScope } from "./conversations.js";
-import { RepositoryName } from "./repositories.js";
+import { ProjectName } from "./repositories.js";
 import { ScheduleId } from "./schedules.js";
 import { SettingsSection } from "./settings.js";
 import { TodoId, type TodoView } from "./todos.js";
@@ -68,7 +68,7 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
       return undefined;
     }
     const params = new URLSearchParams(search);
-    const repository = RepositoryName.safeParse(params.get("repository"));
+    const repository = ProjectName.safeParse(params.get("repository"));
     const entry = MessageId.safeParse(params.get("entry"));
     const scope: TopicScope | undefined = repository.success ? { kind: "repository", repository: repository.data }
       : params.get("scope") === "code" ? { kind: "code" } : params.get("scope") === "daily" ? { kind: "daily" } : undefined;

@@ -82,6 +82,9 @@ import {
   protocolVersion,
   releaseVersionHeader,
   RepositoryName,
+  ProjectName,
+  LocalProjectChange,
+  LocalProjectCreate,
   runnerInstallPath,
   runnerLinkPath,
   runnerReleasePath,
@@ -135,6 +138,7 @@ import type { ToolServer } from "./tools.js";
 import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
+import type { LocalProjectOutcome, LocalProjects } from "./local-projects.js";
 import type { Settings } from "./settings.js";
 import { InboxMessage, InboxName, type Inbox } from "./inbox.js";
 import { serveInboxMcp } from "./inbox-mcp.js";
@@ -167,6 +171,8 @@ export const repositoryOrderPath = "/api/repositories/order";
 export const repositoryPinPath = "/api/repositories/pin";
 export const repositoryAliasPath = "/api/repositories/alias";
 export const repositoryRefreshPath = "/api/repositories/refresh";
+export const localProjectsPath = "/api/local-projects";
+const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate)?$/;
 
 const revokeRoute = /^\/api\/machines\/([^/]{1,63})\/revoke$/;
 const storageRoute = /^\/api\/machines\/([^/]{1,63})\/storage$/;
@@ -257,6 +263,7 @@ export interface HubServerOptions {
   readonly refreshOpenAICost?: () => void;
   readonly admin?: MachineAdmin;
   readonly repositories?: RepositoryAccounts;
+  readonly localProjects?: LocalProjects;
   readonly refreshRepositories?: () => Promise<void>;
 }
 
@@ -789,7 +796,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     }
     if (path === "/api/workbench/rearrange" && method === "POST" && options.conversations !== undefined) {
       if (!ownerAction(request, response)) return;
-      const input = parseJson(await readBody(request), z.object({ repository: RepositoryName.nullable().optional() }).strict());
+      const input = parseJson(await readBody(request), z.object({ repository: ProjectName.nullable().optional() }).strict());
       if (input === undefined) {
         sendJson(response, 400, { error: "bad_request" });
       } else {
@@ -803,6 +810,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       sendJson(response, 200, { cards: options.waiting.cards() });
       return;
     }
+    if ((path === localProjectsPath || localProjectRoute.test(path)) && options.localProjects !== undefined
+      && await serveLocalProjects(request, response, path, method, options.localProjects)) return;
     if (path.startsWith("/api/schedules") && options.schedules !== undefined
       && await serveSchedules(request, response, path, method, options.schedules)) return;
     if (path.startsWith(todosPath) && options.todos !== undefined
@@ -1270,6 +1279,47 @@ export function createHubServer(options: HubServerOptions): HubServer {
     return true;
   };
 
+  const serveLocalProjects = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, projects: LocalProjects): Promise<boolean> => {
+    const sendProject = (outcome: LocalProjectOutcome, status: number) => {
+      if (outcome.ok) sendJson(response, status, { project: outcome.project });
+      else sendJson(response, outcome.status, { error: outcome.status === 404 ? "not_found" : "conflict", reason: outcome.reason });
+    };
+    if (path === localProjectsPath && method === "GET") {
+      sendJson(response, 200, { projects: projects.list(true) });
+      return true;
+    }
+    if (path === localProjectsPath && method === "POST") {
+      if (!ownerAction(request, response)) return true;
+      const given = parseJson(await readBody(request), LocalProjectCreate);
+      if (given === undefined) sendJson(response, 400, { error: "bad_request" });
+      else sendProject(projects.create(given), 201);
+      return true;
+    }
+    const match = localProjectRoute.exec(path);
+    if (match === null) return false;
+    const id = match[1]!;
+    if (match[2] === undefined && method === "GET") {
+      const project = projects.get(id);
+      if (project === undefined) sendJson(response, 404, { error: "not_found" });
+      else sendJson(response, 200, { project });
+      return true;
+    }
+    if (match[2] === undefined && method === "PATCH") {
+      if (!ownerAction(request, response)) return true;
+      const given = parseJson(await readBody(request), LocalProjectChange);
+      if (given === undefined) sendJson(response, 400, { error: "bad_request" });
+      else sendProject(projects.change(id, given), 200);
+      return true;
+    }
+    if (match[2] !== undefined && method === "POST") {
+      if (!ownerAction(request, response)) return true;
+      request.resume();
+      sendProject(projects.deactivate(id), 200);
+      return true;
+    }
+    return false;
+  };
+
   const serveSchedules = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, schedules: Schedules): Promise<boolean> => {
     const proposal = /^\/api\/schedules\/proposals\/([^/]+)\/([^/]+)$/.exec(path);
     if (proposal !== null) {
@@ -1517,7 +1567,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       const limit = integerParameter(url, "limit", streamPageSize, streamLargestPage);
       const filter = url.searchParams.get("repository");
       const repository = filter === null ? undefined : filter === "" ? null : filter;
-      if (before === undefined || before === 0 || limit === undefined || limit === 0 || (typeof repository === "string" && !RepositoryName.safeParse(repository).success)) {
+      if (before === undefined || before === 0 || limit === undefined || limit === 0 || (typeof repository === "string" && !ProjectName.safeParse(repository).success)) {
         sendJson(response, 400, { error: "bad_request" });
       } else {
         sendJson(response, 200, conversations.stream(before, limit, repository));

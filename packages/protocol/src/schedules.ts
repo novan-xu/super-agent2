@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ConversationId, MessageId } from "./conversations.js";
-import { RepositoryName } from "./repositories.js";
+import { ProjectName, RepositoryName } from "./repositories.js";
 import { TicketId, TicketState } from "./tickets.js";
 
 export const ScheduleId = z.uuid();
@@ -38,7 +38,7 @@ export type ScheduleRun = z.infer<typeof ScheduleRun>;
 export const Schedule = ScheduleFields.extend({
   id: ScheduleId,
   topic: ConversationId,
-  topicRepository: RepositoryName.nullable(),
+  topicRepository: ProjectName.nullable(),
   state: ScheduleState,
   nextAt: z.number().int().nullable(),
   confirmedAt: z.number().int(),
@@ -51,7 +51,7 @@ export const ScheduleProposal = z.object({
   id: ScheduleId,
   fields: ScheduleFields,
   topic: ConversationId,
-  topicRepository: RepositoryName.nullable(),
+  topicRepository: ProjectName.nullable(),
   target: ScheduleId.nullable(),
   targetRevision: z.number().int().positive().nullable(),
   createdAt: z.number().int(),

@@ -208,6 +208,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
   hub.repositories.replaceDiscovered(["novan-xu"], catalog.map((repository) => ({ repository, account: "novan-xu" as const, archived: false })));
+  hub.localProjects.create({ name: "温室控制", path: "V:\\Greenhouse\\Control" });
 
   if (deviceTransfer) await seedTransfer(url, icon);
   return { ticket: detail, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };

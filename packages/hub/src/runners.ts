@@ -13,6 +13,7 @@ import {
   type RunnerToHub,
   type RunCheck,
   type FetchAttachment,
+  type LocalProjectTarget,
   type FilePart,
   type RunnerWorkEvent,
   type WorkHeld,
@@ -50,6 +51,7 @@ export interface Runners {
   refreshPrograms(machine?: string): Promise<{ name: string; report?: MachineReport; status: "refreshed" | "not reached" | "timed out" }[]>;
   report(machine: string): MachineReport | undefined;
   setStorage(machine: string, storage: StorageSettings): boolean;
+  setLocalProjects(source: (machine: string) => LocalProjectTarget[]): void;
   setLoadSettings(settings: MachineLoadSettings): void;
   admit(identity: Identity, token: string | undefined): Machine | undefined;
   admitLocal(token: string | undefined): Machine | undefined;
@@ -88,6 +90,10 @@ export function createRunners(options: RunnersOptions): Runners {
   const refreshes = new Map<string, { name: string; finish: (report?: MachineReport) => void }>();
   let work: WorkLink | undefined;
   let checks: ((machine: string, message: CheckReply) => void) | undefined;
+  let localProjects: ((machine: string) => LocalProjectTarget[]) | undefined;
+  const sendProjects = (link: Link) => {
+    if (localProjects !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "projects.set", projects: localProjects(link.machine.name) });
+  };
   const tellWork = (body: (link: WorkLink) => void) => {
     if (work === undefined) {
       return;
@@ -240,6 +246,10 @@ export function createRunners(options: RunnersOptions): Runners {
       for (const link of links.values()) link.load.reset();
       announce();
     },
+    setLocalProjects: (source) => {
+      localProjects = source;
+      for (const link of links.values()) sendProjects(link);
+    },
     setStorage: (name, storage) => {
       if (!machines.setStorage(name, storage)) {
         return false;
@@ -290,6 +300,7 @@ export function createRunners(options: RunnersOptions): Runners {
               if (message.machine.storage !== undefined) {
                 connection.send({ type: "storage.set", settings: machines.active(machine.name)?.storage ?? {} });
               }
+              sendProjects(link);
             }
             updateAllowanceMode();
             announce();

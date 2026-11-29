@@ -3,7 +3,8 @@ import { CommandRecord } from "./commands.js";
 import { MachineChoice, StartChoice } from "./defaults.js";
 import { GeneratedText } from "./generated.js";
 import { Hold } from "./holds.js";
-import { RepositoryName, Ticket, TicketId, TicketState } from "./tickets.js";
+import { ProjectName } from "./repositories.js";
+import { Ticket, TicketId, TicketState } from "./tickets.js";
 
 export const cardKinds = ["hold", "start", "stuck"] as const;
 
@@ -26,7 +27,7 @@ export type HoldCard = z.infer<typeof HoldCard>;
 export const ChainBefore = z.object({
   id: TicketId,
   title: GeneratedText,
-  repository: RepositoryName.nullable(),
+  repository: ProjectName.nullable(),
   state: TicketState,
 });
 

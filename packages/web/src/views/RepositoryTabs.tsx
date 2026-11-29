@@ -1,11 +1,12 @@
 import { text } from "@super-agent2/catalog";
-import { type Conversation, type RepositoryAccount, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { type Conversation, type LocalProject, type RepositoryAccount, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { WaitingState } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 
 interface RepositoryTabsProps {
   readonly repositories: readonly RepositoryAccount[];
+  readonly localProjects?: readonly LocalProject[];
   readonly tickets: readonly Ticket[];
   readonly topics: readonly Conversation[];
   readonly waiting: WaitingState;
@@ -19,7 +20,7 @@ function belongs(scope: string | null | undefined, value: string | null): boolea
   return scope === undefined || (scope?.toLowerCase() ?? null) === (value?.toLowerCase() ?? null);
 }
 
-export function RepositoryTabs({ repositories, tickets, topics, waiting, selected, select, pin, order }: RepositoryTabsProps) {
+export function RepositoryTabs({ repositories, localProjects = [], tickets, topics, waiting, selected, select, pin, order }: RepositoryTabsProps) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
@@ -88,7 +89,7 @@ export function RepositoryTabs({ repositories, tickets, topics, waiting, selecte
       }
     } finally { setBusy(false); }
   };
-  const tab = (value: string | null | undefined, label: string) => {
+  const tab = (value: string | null | undefined, label: string, local = false) => {
     const matching = all.filter((ticket) => belongs(value, ticketProject(ticket)));
     const waits = matching.some((ticket) => waiting.cards.some((card) => card.kind !== "hold" && card.ticket.id === ticket.id)) || (value == null && waiting.cards.some((card) => card.kind === "hold"));
     const running = matching.some((ticket) => ticket.state !== "pending") || topics.some((topic) => belongs(value, topic.repository) && topic.state === "working");
@@ -97,14 +98,14 @@ export function RepositoryTabs({ repositories, tickets, topics, waiting, selecte
       style={preview !== null && preview.name === value ? { transform: `translateX(${preview.offset}px)` } : undefined}>
       <button type="button" className="wb-tab-select" title={typeof value === "string" ? value : label} aria-label={label} aria-pressed={active} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } select(value); }}
         onKeyDown={(event) => {
-          if (typeof value !== "string" || !event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+          if (typeof value !== "string" || local || !event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           event.preventDefault();
           const index = names.indexOf(value);
           const target = Math.max(0, Math.min(names.length - 1, index + (event.key === "ArrowLeft" ? -1 : 1)));
           void saveOrder(move(names, index, target));
         }}
         onPointerDown={(event) => {
-          if (typeof value !== "string" || busy || event.button !== 0) return;
+          if (typeof value !== "string" || local || busy || event.button !== 0) return;
           const element = event.currentTarget;
           const state = { pointer: event.pointerId, name: value, start: event.clientX, index: names.indexOf(value), width: element.parentElement?.getBoundingClientRect().width || 160, active: false, element, timer: undefined as number | undefined };
           drag.current = state;
@@ -137,13 +138,13 @@ export function RepositoryTabs({ repositories, tickets, topics, waiting, selecte
         onPointerCancel={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}
         onLostPointerCapture={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}>
         <span className={`dot dot--${waits ? "warn" : running ? "ok" : "mute"}`} role="img" aria-label={text(waits ? "workbench.mark.waits" : running ? "workbench.mark.runs" : "workbench.mark.idle")} />
-        <span className="od-truncate">{label}</span>{matching.length > 0 ? <span className="count">{matching.length}</span> : null}
+        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{matching.length > 0 ? <span className="count">{matching.length}</span> : null}
       </button>
-      {typeof value === "string" ? <button type="button" className="wb-tab-close" aria-label={text("workbench.closeRepository", { repository: value })} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
+      {typeof value === "string" && !local ? <button type="button" className="wb-tab-close" aria-label={text("workbench.closeRepository", { repository: value })} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
     </div>;
   };
   return <div className="wb-tabs" aria-label={text("conversation.repository")}>
-    <div className="wb-tabs-scroll" ref={strip}>{tab(undefined, text("workbench.all"))}{tab(null, text("conversation.daily"))}{displayed.map((row) => tab(row.repository, row.alias ?? row.repository))}</div>
+    <div className="wb-tabs-scroll" ref={strip}>{tab(undefined, text("workbench.all"))}{tab(null, text("conversation.daily"))}{displayed.map((row) => tab(row.repository, row.alias ?? row.repository))}{localProjects.filter((project) => project.active).map((project) => tab(project.id, project.name, true))}</div>
     <div className="wb-add-wrap" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
       <button type="button" className="wb-add" aria-label={text("workbench.openRepository")} aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}><Icon name="plus" /></button>
       {open ? <div className="wb-repo-menu" ref={menu} onKeyDown={(event) => {

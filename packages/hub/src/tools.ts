@@ -30,6 +30,9 @@ import {
   Platform,
   platforms,
   RepositoryName,
+  ProjectName,
+  isLocalProjectId,
+  localProjectRefusal,
   roundCap,
   type TicketRound,
   TicketKind,
@@ -61,6 +64,7 @@ import { allowanceReport, chainProgress, choiceText, clip, commandReport, comman
 import { TicketError, type TicketService } from "./tickets.js";
 import { type TicketTurn, TicketWriteRefused } from "./ticket-versions.js";
 import { LightTaskRequest, type LightTasks } from "./light-tasks.js";
+import type { LocalProjects } from "./local-projects.js";
 import { pagePath, ScheduleFields, ScheduleId } from "@super-agent2/protocol";
 import { ScheduleRefused, type Schedules } from "./schedules.js";
 import type { TaskTickets } from "./task-tickets.js";
@@ -97,7 +101,7 @@ const HandoverArguments = z.strictObject({
   message: MessageId.describe("An owner message id from this turn. Defaults to the latest owner message in the turn.").optional(),
   ownerRequested: z.literal(true).describe("Set only when the owner explicitly asks to move the message.").optional(),
 });
-const AssignRepositoryArguments = z.strictObject({ repository: RepositoryName.nullable(), topic: ConversationId.optional() });
+const AssignRepositoryArguments = z.strictObject({ repository: ProjectName.describe("A repository as owner/name or a local project as local:<slug>").nullable(), topic: ConversationId.optional() });
 const SetTopicTitleArguments = z.strictObject({
   title: z.string().trim().min(1).max(80).describe("A short, single-line title in the owner's language"),
 });
@@ -142,7 +146,7 @@ const TaskArguments = z.object({
   kind: z.enum(taskKinds),
   material: z.array(MaterialArgument).optional(),
   repository: RepositoryName.optional(),
-  project: RepositoryName.optional(),
+  project: ProjectName.optional(),
   commit: z.union([z.literal(mergedCommit), CommitRef]).optional(),
   deploy: z.boolean().optional(),
   after: z.array(TicketReference).optional(),
@@ -277,6 +281,7 @@ export interface ToolServerOptions {
   readonly appGateway?: AppGateway;
   readonly todoTools?: TodoToolCall;
   readonly mailTriage?: MailTriage;
+  readonly localProjects?: Pick<LocalProjects, "active">;
 }
 
 export interface TicketTools {
@@ -623,7 +628,7 @@ function ticketDefinitions(agentWring: boolean) {
           kind: { type: "string", enum: [...taskKinds] },
           material: materialSchema,
           repository: { type: "string", description: "The repository as owner/name, when the task needs a checkout of it" },
-          project: { type: "string", description: "The related repository as owner/name, when the task needs no checkout" },
+          project: { type: "string", description: "The related repository as owner/name, or a local project as local:<slug>, when the task needs no checkout" },
           commit: { type: "string", description: `SHA, branch, or "${mergedCommit}" for the preceding chain's final merge commit. If omitted, use the default branch at start, or "${mergedCommit}" for a deployment after its code chain.` },
           deploy: { type: "boolean", description: `Deploy the repository by its ${deploymentFile}, or build the local installation when this is its own repository` },
           after: { type: "array", items: ticketCodeSchema("Ticket to wait for until merged or done. A dependency already started does not authorize this task.") },
@@ -645,7 +650,7 @@ function ticketDefinitions(agentWring: boolean) {
           summary: generatedSchema("short task summary"),
           task: { type: "string", description: "Full standalone work instructions in English for the worker, including what to deliver" },
           kind: { type: "string", enum: [...taskKinds] },
-          project: { type: "string", description: "The related repository as owner/name, used as a task label" },
+          project: { type: "string", description: "The related repository as owner/name, or a local project as local:<slug>; a local project runs only on a machine that reaches its folder" },
           mode: { type: "string", enum: agentWring ? LightTaskMode.options : ["transfer"], description: "Defaults to transfer" },
           material: materialSchema,
           difficulty: startChoices.difficulty,
@@ -1077,6 +1082,17 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
 
   const invalid = (error: z.ZodError): ToolResult => ({ text: `The arguments are not valid: ${error.message}`, isError: true });
 
+  const unknownLocalProject = (project: string | null | undefined): ToolResult | undefined =>
+    typeof project === "string" && isLocalProjectId(project) && options.localProjects?.active(project) === undefined
+      ? { text: `There is no active local project ${project}. Nothing was changed.`, isError: true }
+      : undefined;
+
+  const refusedLocalProject = (raw: unknown, tool: string): ToolResult | undefined => {
+    const given = z.object({ repository: z.string() }).safeParse(raw);
+    const reason = given.success ? localProjectRefusal(given.data.repository, tool) : undefined;
+    return reason === undefined ? undefined : { text: reason, isError: true };
+  };
+
   const ticketCall = async (name: string, raw: unknown, scope: TicketTurn | undefined): Promise<ToolResult | undefined> => {
     const tools = options.tickets;
     if (tools === undefined) {
@@ -1097,6 +1113,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     };
     switch (name) {
       case "file_issue": {
+        const refused = refusedLocalProject(raw, "file_issue");
+        if (refused !== undefined) return refused;
         const parsed = FileArguments.safeParse(raw);
         if (!parsed.success) {
           return invalid(parsed.error);
@@ -1105,6 +1123,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         return filingText(await tools.filer.file({ ...parsed.data, conversation: turn.conversation }, turn));
       }
       case "open_ticket": {
+        const refused = refusedLocalProject(raw, "open_ticket");
+        if (refused !== undefined) return refused;
         const parsed = OpenArguments.safeParse(raw);
         if (!parsed.success) {
           return invalid(parsed.error);
@@ -1117,10 +1137,14 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (tools.tasks === undefined) {
           return undefined;
         }
+        const refused = refusedLocalProject(raw, "open_task_ticket's repository, which is a checkout,");
+        if (refused !== undefined) return refused;
         const parsed = TaskArguments.safeParse(raw);
         if (!parsed.success) {
           return invalid(parsed.error);
         }
+        const unknown = unknownLocalProject(parsed.data.project);
+        if (unknown !== undefined) return unknown;
         const material = materialsOf(parsed.data.material ?? []);
         if (!material.ok) return material.result;
         const turn = writeTurn();
@@ -1187,6 +1211,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (!parsed.success) return invalid(parsed.error);
         const { material, engine: _engine, ...request } = parsed.data;
         if (request.mode === "agent_wring" && !agentWring) return { text: "Agent_wring is unavailable on this installation.", isError: true };
+        const unknownProject = unknownLocalProject(request.project);
+        if (unknownProject !== undefined) return unknownProject;
         const chosen = materialsOf(material ?? []);
         if (!chosen.ok) return chosen.result;
         const ticket = tools.light.scheduled({ ...request, materials: chosen.materials }, writeTurn());
@@ -1198,6 +1224,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (!parsed.success) return invalid(parsed.error);
         const { material, engine: _engine, ...request } = parsed.data;
         if (request.mode === "agent_wring" && !agentWring) return { text: "Agent_wring is unavailable on this installation.", isError: true };
+        const unknownProject = unknownLocalProject(request.project);
+        if (unknownProject !== undefined) return unknownProject;
         const chosen = materialsOf(material ?? []);
         if (!chosen.ok) return chosen.result;
         const ticket = tools.light.start({ ...request, materials: chosen.materials }, writeTurn());
@@ -1451,6 +1479,11 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     }
     switch (name) {
       case "arrange_chains": {
+        const chainsGiven = z.object({ chains: z.array(z.unknown()) }).safeParse(raw);
+        for (const chain of chainsGiven.success ? chainsGiven.data.chains : []) {
+          const refused = refusedLocalProject(chain, "arrange_chains");
+          if (refused !== undefined) return refused;
+        }
         const parsed = ArrangeArguments.safeParse(raw);
         if (!parsed.success) {
           return invalid(parsed.error);
@@ -1611,7 +1644,12 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       case "set_topic_repository": {
         const args = AssignRepositoryArguments.safeParse(parsed.data.arguments);
         if (conversation === undefined || turn === undefined || aborted.aborted || !args.success) {
-          result = { text: "An active topic turn and a repository in owner/name form or null are required.", isError: true };
+          result = { text: "An active topic turn and a repository in owner/name form, a local project as local:<slug>, or null are required.", isError: true };
+          break;
+        }
+        const unknownProject = unknownLocalProject(args.data.repository);
+        if (unknownProject !== undefined) {
+          result = unknownProject;
           break;
         }
         const error = conversations.assignRepository(conversation, turn, args.data.repository, args.data.topic);

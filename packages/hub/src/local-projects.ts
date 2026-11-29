@@ -1,0 +1,149 @@
+import {
+  isLocalProjectId,
+  LocalProject,
+  type LocalProjectChange,
+  type LocalProjectCreate,
+  LocalProjectId,
+  localProjectMachines,
+  localProjectPrefix,
+  type LocalProjectReporter,
+  localProjectSlug,
+  openTicketStates,
+} from "@super-agent2/protocol";
+import { z } from "zod";
+import type { Clock } from "./clock.js";
+import type { HubDatabase } from "./database.js";
+
+export type LocalProjectOutcome =
+  | { readonly ok: true; readonly project: LocalProject }
+  | { readonly ok: false; readonly status: 404 | 409; readonly reason: string };
+
+export interface LocalProjects {
+  list(all?: boolean): LocalProject[];
+  get(id: string): LocalProject | undefined;
+  active(id: string): LocalProject | undefined;
+  create(input: LocalProjectCreate): LocalProjectOutcome;
+  change(id: string, change: LocalProjectChange): LocalProjectOutcome;
+  deactivate(id: string): LocalProjectOutcome;
+  machinesFor(id: string, machines: readonly LocalProjectReporter[]): string[];
+  subscribe(listener: () => void): () => void;
+}
+
+const Row = z.object({
+  id: z.string(),
+  name: z.string(),
+  path: z.string(),
+  machines: z.string().nullable(),
+  active: z.number().int(),
+  created_at: z.number().int(),
+  updated_at: z.number().int(),
+});
+
+function projectOf(row: unknown): LocalProject | undefined {
+  const value = Row.parse(row);
+  let machines: unknown = null;
+  try {
+    machines = value.machines === null ? null : JSON.parse(value.machines);
+  } catch {
+    machines = null;
+  }
+  const parsed = LocalProject.safeParse({
+    id: value.id, name: value.name, path: value.path, machines, active: value.active === 1, createdAt: value.created_at, updatedAt: value.updated_at,
+  });
+  return parsed.success ? parsed.data : undefined;
+}
+
+function machineList(machines: readonly string[] | null | undefined): string | null {
+  return machines === null || machines === undefined ? null : JSON.stringify([...new Set(machines)].sort());
+}
+
+export function createLocalProjects(database: HubDatabase, clock: Clock): LocalProjects {
+  const { connection } = database;
+  const listeners = new Set<() => void>();
+  const selectAll = connection.prepare("SELECT * FROM local_projects ORDER BY name COLLATE NOCASE, id");
+  const selectActive = connection.prepare("SELECT * FROM local_projects WHERE active = 1 ORDER BY name COLLATE NOCASE, id");
+  const selectOne = connection.prepare("SELECT * FROM local_projects WHERE id = ?");
+  const insert = connection.prepare("INSERT INTO local_projects (id, name, path, machines, active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)");
+  const update = connection.prepare("UPDATE local_projects SET name = ?, path = ?, machines = ?, active = ?, updated_at = ? WHERE id = ?");
+  const openTickets = connection.prepare(
+    `SELECT count(*) AS count FROM tickets WHERE project = ? COLLATE NOCASE AND state IN (${openTicketStates.map(() => "?").join(", ")})`,
+  );
+
+  const changed = () => {
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch {
+        continue;
+      }
+    }
+  };
+  const get = (id: string): LocalProject | undefined => {
+    if (!isLocalProjectId(id)) return undefined;
+    const row = selectOne.get(id);
+    return row === undefined ? undefined : projectOf(row);
+  };
+  const notFound = (id: string): LocalProjectOutcome => ({ ok: false, status: 404, reason: `There is no local project ${id}.` });
+  const save = (project: LocalProject): LocalProjectOutcome => {
+    const now = clock.now();
+    update.run(project.name, project.path, machineList(project.machines), Number(project.active), now, project.id);
+    changed();
+    const saved = get(project.id);
+    return saved === undefined ? notFound(project.id) : { ok: true, project: saved };
+  };
+
+  return {
+    list: (all = false) => (all ? selectAll : selectActive).all().flatMap((row) => projectOf(row) ?? []),
+    get,
+    active: (id) => {
+      const project = get(id);
+      return project?.active === true ? project : undefined;
+    },
+    create: (input) => {
+      const base = input.slug ?? localProjectSlug(input.name);
+      const explicit = input.slug !== undefined;
+      let id = `${localProjectPrefix}${base}`;
+      for (let suffix = 2; get(id) !== undefined; suffix += 1) {
+        if (explicit) return { ok: false, status: 409, reason: `The local project ${id} already exists.` };
+        id = `${localProjectPrefix}${base.slice(0, 56)}-${suffix}`;
+      }
+      if (!LocalProjectId.safeParse(id).success) return { ok: false, status: 409, reason: `${id} is not a local project identifier.` };
+      const now = clock.now();
+      insert.run(id, input.name, input.path, machineList(input.machines), now, now);
+      changed();
+      const created = get(id);
+      return created === undefined ? notFound(id) : { ok: true, project: created };
+    },
+    change: (id, change) => {
+      const project = get(id);
+      if (project === undefined) return notFound(id);
+      return save({
+        ...project,
+        ...(change.name === undefined ? {} : { name: change.name }),
+        ...(change.path === undefined ? {} : { path: change.path }),
+        ...(change.machines === undefined ? {} : { machines: change.machines }),
+        ...(change.active === true ? { active: true } : {}),
+      });
+    },
+    deactivate: (id) => {
+      const project = get(id);
+      if (project === undefined) return notFound(id);
+      if (!project.active) return { ok: true, project };
+      const open = z.object({ count: z.number().int() }).parse(openTickets.get(id, ...openTicketStates)).count;
+      if (open > 0) {
+        return { ok: false, status: 409, reason: `The local project ${id} still has ${open} open ticket${open === 1 ? "" : "s"}; finish or stop them first.` };
+      }
+      return save({ ...project, active: false });
+    },
+    machinesFor: (id, machines) => {
+      const project = get(id);
+      return project === undefined ? [] : localProjectMachines(project, machines);
+    },
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

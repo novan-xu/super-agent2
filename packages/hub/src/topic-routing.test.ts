@@ -637,6 +637,8 @@ describe("repository of a new topic in all of code", () => {
     expect(namedRepository("the alphabet", ["owner/alpha"])).toBeNull();
     expect(namedRepository("see alpha.", ["owner/alpha"])).toBe("owner/alpha");
     expect(namedRepository("project", ["one/project", "two/project"])).toBeNull();
+    expect(namedRepository("run the rhino export", ["owner/alpha", "local:rhino"])).toBe("local:rhino");
+    expect(namedRepository("跑一下工程流程", ["owner/alpha", "local:project"], new Map([["local:project", "工程流程"]]))).toBe("local:project");
 
     const coded = topic(60, { repository: "owner/alpha" });
     said(coded, "delta", 60);

@@ -6,6 +6,7 @@ import { ProtocolVersion } from "./version.js";
 import { SetRunnerStorage, StorageReport, StorageSettings } from "./storage.js";
 import { AttachmentPart, FetchAttachment, FetchFile, FilePart, MessageWork, RunnerWorkEvent, StartTask, StartWork, StopWork, SyncWork, WorkHeld } from "./work.js";
 import { RepositoryName } from "./repositories.js";
+import { LocalProjectReach, SetLocalProjects } from "./local-projects.js";
 
 export const runnerLinkPath = "/runner/link";
 export const runnerReleasePath = "/runner/release";
@@ -104,6 +105,7 @@ export const MachineReport = z.object({
   allowances: z.array(AllowanceReading).default([]),
   load: MachineLoad.optional(),
   storage: StorageReport.optional(),
+  localProjects: z.array(LocalProjectReach).max(500).optional(),
   version: Revision.optional(),
 });
 export type MachineReport = z.infer<typeof MachineReport>;
@@ -159,7 +161,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, SetLocalProjects, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

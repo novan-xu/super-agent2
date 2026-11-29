@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ScreenshotSet } from "./ui-screenshots.js";
 import { ConversationId } from "./conversations.js";
-import { RepositoryName } from "./repositories.js";
+import { ProjectName, RepositoryName } from "./repositories.js";
 import { TicketDecision, TicketReviewCount } from "./decisions.js";
 import { GeneratedText } from "./generated.js";
 import { ProgramId } from "./runner.js";
@@ -210,7 +210,7 @@ export const Ticket = z.object({
   form: TicketForm.default("code"),
   light: LightTaskMode.optional(),
   repository: RepositoryName.nullable(),
-  project: RepositoryName.optional(),
+  project: ProjectName.optional(),
   scheduleRun: z.uuid().optional(),
   issues: z.array(TicketIssue),
   title: GeneratedText,

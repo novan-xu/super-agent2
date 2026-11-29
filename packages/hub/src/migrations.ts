@@ -1514,6 +1514,20 @@ export const migrations: readonly Migration[] = [
       connection.prepare("UPDATE todos SET done_at = ?, updated_at = ? WHERE deleted = 0 AND done_at IS NULL AND topic IS NOT NULL").run(now, now);
     },
   },
+  {
+    version: 82,
+    sql: `
+      CREATE TABLE local_projects (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        machines TEXT,
+        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function ticketVersionTriggers(table: string): string {

@@ -13,10 +13,11 @@ const tabs = [
   { key: "transfer", label: "conversation.transfer", route: { view: "transfer" } },
 ] as const satisfies readonly { key: string; label: string; route: PageRoute }[];
 
-export function ConversationTabs({ scope, transfer, repositories, navigate }: {
+export function ConversationTabs({ scope, transfer, repositories, labels, navigate }: {
   readonly scope: TopicScope;
   readonly transfer: boolean;
   readonly repositories: readonly string[];
+  readonly labels?: ReadonlyMap<string, string>;
   readonly navigate: Navigate;
 }) {
   const active = transfer ? "transfer" : scope.kind === "daily" ? "daily" : "code";
@@ -38,7 +39,7 @@ export function ConversationTabs({ scope, transfer, repositories, navigate }: {
           navigate({ view: "conversations", conversation: null, scope: repository === undefined ? codeScope : { kind: "repository", repository } });
         }}>
           <option value="">{text("conversation.repositories.all")}</option>
-          {repositories.map((repository) => <option key={repository} value={repository.toLowerCase()}>{repository}</option>)}
+          {repositories.map((repository) => <option key={repository} value={repository.toLowerCase()}>{labels?.get(repository.toLowerCase()) ?? repository}</option>)}
         </select>
       ) : null}
     </div>

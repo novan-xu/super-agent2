@@ -166,7 +166,7 @@ A worker does the same, decided by the hub.
 - Each topic has its own long-lived program session.
   It answers one turn at a time, independently of other topics.
   Topics share the hub's confirmed memory, tickets, decisions and attachments.
-- Each project is one GitHub repository, identified by `owner/name`.
+- A project is either one GitHub repository, identified by `owner/name`, or one local folder, identified by `local:<slug>` (see [Local folder projects](#local-folder-projects)).
   Each topic belongs to one project or to 日常.
   A new topic from 代码 may temporarily have no repository while it waits for the owner to name one.
   It stays in 代码 while it waits.
@@ -981,6 +981,25 @@ The quoted message and current input keep priority over everything else.
 If the quote, current input and recent turns alone exceed the soft line, keep them while they fit; drop older turns only as needed to stay within the provider's hard input capacity.
 That capacity is the only hard limit.
 Omitted items remain available through the hub tools.
+
+## Local folder projects
+
+A local folder project is a folder that a work machine can use as if it were local, including a mapped network drive such as `V:\...`.
+The hub stores each one with a stable identifier `local:<slug>`, a display name, the folder path as the owner typed it, an optional list of allowed machines, and an active flag.
+The identifier can never be read as `owner/name`, so existing repository projects, topics and tickets keep their values unchanged.
+`/api/local-projects` lists, creates, renames, moves, restricts and deactivates local projects for the owner.
+Deactivation is refused while a ticket of the project is open.
+
+The hub sends each runner the active projects it is allowed to work in, when the runner connects and whenever the registry changes.
+The runner checks each path on its own platform for existence, a folder, reading and writing permission, without writing anything, and reports the result with its other machine facts.
+It checks again every 30 seconds and when the owner refreshes the machine.
+A path such as `V:\...` can resolve differently on each machine, so reachability is reported per machine and counts only for the path currently registered.
+
+A topic can belong to a local project, and a light task or task ticket names one in `project`.
+Such work runs only on an online machine in the allowed list, when one is set, that reports the path reachable.
+When no such machine is online, the work waits as it does for a pinned machine and starts when one reports the path.
+Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`, `arrange_chains`) and task checkouts refuse local projects with a message naming the tools that accept them.
+代码 shows active local projects after the open repositories with a 本地 mark.
 
 ## Worker storage
 
