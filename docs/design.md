@@ -1002,6 +1002,7 @@ Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`
 代码 shows active local projects after the open repositories with a 本地 mark.
 
 The standard folder structure of a local project, its declaration files and the scaffold that creates it are specified in [local-projects.md](local-projects.md).
+A task of a local project works in the project folder, one at a time per project, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
 
 ## Worker storage
 

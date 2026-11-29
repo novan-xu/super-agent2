@@ -4159,3 +4159,29 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Add `refused` to the owner API's refusal codes, so the form can show why a folder structure was refused.
 - **Why:** The local project endpoint already answered `refused`, but the page treated the answer as a lost connection and dropped the reason.
 - **Other options:** Map the refusal onto `conflict`.
+
+## 2026-11-29 — Tasks in a local project folder (#415)
+
+- **Chosen:** Keep the runner's lock on a local project across the attempts of its ticket, and release it after the run is recorded or when the hub removes the ticket's work.
+- **Why:** A retried or resumed ticket then continues the same run without its unfinished changes being committed as the owner's.
+- **Other options:** Release the lock whenever an attempt ends, and commit leftovers before the next attempt.
+
+- **Chosen:** Make a second task of the same local project wait while another open ticket of the project has started, including one that failed and waits for guidance.
+- **Why:** The owner asked for one task at a time per project, and a failed run may still be continued.
+- **Other options:** Wait only while an attempt is running.
+
+- **Chosen:** Record in `run.json` the commit the run started from, and let the run commit be the one that adds `run.json`.
+- **Why:** A file cannot name the commit that contains it, and the acceptance asks for a single run commit.
+- **Other options:** Make a second commit for `run.json`, or leave it uncommitted.
+
+- **Chosen:** Report the files changed in Git as well as the files outside Git in the result and in `run.json`.
+- **Why:** The owner sees the whole effect of a run in one place, and Git already lists its changes cheaply.
+- **Other options:** Report only the files outside Git and leave the rest to the commit range.
+
+- **Chosen:** Keep the hand-back file in the runner's own ticket folder, outside the project, except for Antigravity, whose hand-back stays in the run folder inside its workspace.
+- **Why:** The project then holds only the work, and Antigravity can write only inside its workspace.
+- **Other options:** Put every hand-back file in the run folder.
+
+- **Chosen:** Leave newly added files above `largeFileBytes` out of the snapshot commits and track them through the manifest.
+- **Why:** The structure keeps large files out of Git, and `.gitignore` cannot express a size.
+- **Other options:** Commit them, or refuse a run that adds one.

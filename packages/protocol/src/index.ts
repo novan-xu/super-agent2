@@ -16,6 +16,7 @@ export * from "./holds.js";
 export * from "./history.js";
 export * from "./local-projects.js";
 export * from "./local-project-files.js";
+export * from "./local-project-runs.js";
 export * from "./memory.js";
 export * from "./hub.js";
 export * from "./page.js";

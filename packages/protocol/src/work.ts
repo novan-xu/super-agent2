@@ -4,6 +4,8 @@ import { Attachment, AttachmentId } from "./attachments.js";
 import { GitHubAccount } from "./commands.js";
 import { Decision } from "./decisions.js";
 import { GeneratedText } from "./generated.js";
+import { LocalRunSummary } from "./local-project-runs.js";
+import { LocalProjectTarget } from "./local-projects.js";
 import { TicketReference } from "./ticket-reference.js";
 import { HandbackScreenshot, screenshotLimit, ScreenshotSet, ScreenshotView } from "./ui-screenshots.js";
 
@@ -86,6 +88,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
     report: GeneratedText,
     products: ArticleProducts.optional(),
     decisions: z.array(Decision).optional(),
+    run: LocalRunSummary.optional(),
   }),
   z.object({ kind: z.literal("settled") }),
   z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional() }),
@@ -186,6 +189,7 @@ export const TaskAssignment = z.object({
   task: z.string().min(1),
   materials: z.array(TaskMaterial),
   checkout: TaskCheckout.nullable().default(null),
+  localProject: LocalProjectTarget.optional(),
   deploys: z.boolean().default(false),
   localBuild: z.literal(true).optional(),
   engine: WorkEngine,

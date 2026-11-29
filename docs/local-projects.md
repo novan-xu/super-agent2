@@ -50,7 +50,7 @@ deliverables/                promoted results, copied only from runs whose check
 Path patterns use forward slashes, never start with `/` or a drive letter, and never contain `..`.
 The template makes `docs/status.md`, `tools`, `runs` and `deliverables` writable, and `AGENTS.md`, `docs/decisions.md`, `docs/method.md`, `inputs`, `config` and `.superagent2` read-only.
 The default binary patterns are `*.3dm`, `*.3dmbak`, `*.dwg`, `*.dxf`, `*.pdf`, `*.xlsx`, `*.docx`, `*.png`, `*.jpg` and `*.zip`.
-The writable, read-only, protected and size rules are enforced by later work on runs in the folder, and this structure only declares them.
+The writable, read-only and protected rules are enforced by the run checks, and this structure only declares them.
 
 ## Check declaration
 
@@ -72,3 +72,48 @@ Git runs with an empty profile, so the machine's own Git configuration, hooks an
 A non-empty folder is refused and left unchanged unless it already has a valid `.superagent2/project.json` with the same identifier, which counts as already scaffolded.
 A failure after writing removes what the scaffold wrote, and the project is registered only after a successful scaffold.
 Adopting an existing non-empty folder is not supported.
+
+## Runs
+
+A light task or task ticket whose project is a local project runs on a machine that reaches the folder, with the project folder as the worker's working folder.
+The hub sends the project's identifier and registered path with the task, and refuses to start it when the project is not registered or not active.
+
+### One task at a time
+
+Only one task runs in a local project at a time.
+On the hub, a task of a local project waits in the queue while another open ticket of the same project has started, with a queue reason that names that ticket.
+The wait ends when that ticket is delivered or stopped.
+On the runner, a lock file `.superagent2/run.lock` names the ticket that holds the project, its run, its start and its machine.
+The lock is created exclusively, so a second runner cannot take it, and a task for another ticket is refused while it exists.
+The lock stays across the attempts of its ticket, so a retried or resumed ticket continues the same run.
+The runner releases it after recording the run, or when the hub removes the ticket's work.
+
+### Before the worker starts
+
+The runner refuses a folder that is not a Git repository with a commit, and changes nothing in it; the owner scaffolds the project or runs `git init` and commits first.
+It also refuses a folder whose `.superagent2/project.json` is invalid or names another project.
+It then takes the lock, chooses the run folder `runs/<yyyyMMdd-HHmm>_<slug>/` from the machine's local time and the ticket title, and commits any uncommitted changes as `Owner changes before <run>`.
+It records a manifest of every file that Git does not track, with its size, modification time and SHA-256 hash, in `.superagent2/manifests/<run>.json`.
+Files above 64 MiB are recorded without a hash.
+The material of the task goes in `runs/<run>/input` and the files the worker hands back in `runs/<run>/output`.
+
+### After the worker hands back
+
+The runner stages every change, leaving newly added files above `largeFileBytes` out of Git, and lists the added, changed and deleted files in Git against the commit the run started from.
+It compares a new scan of the files outside Git with the manifest, reusing a recorded hash when the size and modification time are unchanged, and lists the added, changed and deleted ones.
+It writes `runs/<run>/run.json` and commits everything as `Run <run>: <title>`, then releases the lock.
+`run.json` holds the project, the run, the ticket and its reference, the title, the start and end, the outcome, the owner-changes commit and the commit the run started from, and both change lists.
+The run commit is the commit that adds `run.json`, because a file cannot name the commit that contains it.
+The result in the topic lists the run folder, the commit range and the changed files.
+A ticket that runs again after handing back keeps its run folder and starts from the last commit.
+
+Every Git command of a run uses an empty profile, the author `Super Agent <superagent2@local.invalid>`, no hooks and no signing, as the scaffold does.
+The hub's removal of a finished ticket releases the lock and leaves the project folder and its run folders in place.
+
+### Boundary rules told to the worker
+
+The worker is told the project folder and the run folder, and to read `AGENTS.md`, `docs/status.md` and `docs/method.md` first and update `docs/status.md` at the end.
+Offline changes happen only inside the project folder.
+Files outside may be read, and copied into the folder and changed there, but are never changed offline in place.
+A document the owner has open, such as a Rhino model reached through live MCP tools, may be changed live even when its file is outside the folder.
+The worker does not commit or rewrite the project's history itself.

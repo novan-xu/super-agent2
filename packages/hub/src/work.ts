@@ -15,6 +15,9 @@ import {
   finishedTicketStates,
   type GeneratedText,
   guidanceRefusal,
+  isLocalProjectId,
+  type LocalProject,
+  localRunText,
   type LoopFailure,
   mergedIssueNumbers,
   openIssueNumbers,
@@ -75,6 +78,7 @@ export interface WorkServiceOptions {
   readonly tell?: Tell;
   readonly files?: TicketFiles;
   readonly pauseLocalWork?: () => boolean;
+  readonly localProject?: (id: string) => LocalProject | undefined;
   readonly deliver?: (delivery: Delivery) => void;
   readonly lightDelivery?: (ticket: Ticket, attempt: number, event: DeliveredEvent) => () => void;
   readonly lightQuestions?: LightTaskQuestions;
@@ -105,6 +109,15 @@ export type MessageOutcome = { readonly ok: true; readonly id: string; readonly 
 type DeliveredEvent = Extract<WorkEvent, { readonly kind: "delivered" }>;
 type FinishedEvent = Extract<WorkEvent, { readonly kind: "finished" }>;
 type FileHandback = DeliveredEvent | FinishedEvent;
+
+function localProjectOf(ticket: Ticket): string | undefined {
+  return ticket.repository === null && ticket.project !== undefined && isLocalProjectId(ticket.project) ? ticket.project : undefined;
+}
+
+export function deliveredText(event: DeliveredEvent): string | null {
+  if (event.run === undefined) return event.text;
+  return [event.text, localRunText(event.run)].filter((part): part is string => part !== null).join("\n\n");
+}
 
 function handbackFiles(event: FileHandback): readonly DeliveredFile[] {
   return event.kind === "delivered" ? event.files : event.screenshots?.images ?? [];
@@ -256,6 +269,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const updateState = connection.prepare("UPDATE ticket_attempts SET state = ? WHERE ticket_id = ? AND attempt = ?");
   const updateStarted = connection.prepare("UPDATE ticket_attempts SET state = 'preparing', started_at = COALESCE(started_at, ?), unreachable_since = NULL, reason = NULL WHERE ticket_id = ? AND attempt = ?");
   const updateQueueReason = connection.prepare("UPDATE ticket_attempts SET reason = ? WHERE ticket_id = ? AND attempt = ?");
+  const selectProjectHolder = connection.prepare(
+    `SELECT t.id AS id FROM tickets t WHERE t.repository IS NULL AND t.project = ? COLLATE NOCASE AND t.id <> ? AND t.state NOT IN (${finishedTicketStates.map(() => "?").join(", ")})
+      AND EXISTS (SELECT 1 FROM ticket_attempts a WHERE a.ticket_id = t.id AND a.started_at IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM ticket_repairs r WHERE r.repairs = t.id)
+      ORDER BY t.id LIMIT 1`,
+  );
   const moveQueued = connection.prepare("UPDATE ticket_attempts SET machine = ?, reason = NULL WHERE ticket_id = ? AND attempt = ?");
   const updateEnded = connection.prepare("UPDATE ticket_attempts SET state = ?, ended_at = ?, failure = ?, reason = ? WHERE ticket_id = ? AND attempt = ?");
   const updateSession = connection.prepare("UPDATE ticket_attempts SET session = ? WHERE ticket_id = ? AND attempt = ?");
@@ -465,6 +484,15 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     }
     let checkout: TaskAssignment["checkout"] = null;
     let environment: Record<string, string> = {};
+    let localProject: TaskAssignment["localProject"];
+    const projectId = localProjectOf(ticket);
+    if (projectId !== undefined) {
+      const project = options.localProject?.(projectId);
+      if (project === undefined || !project.active) {
+        return `The local project ${projectId} of ticket ${ticketReference(ticket)} is not registered or not active`;
+      }
+      localProject = { id: project.id, path: project.path };
+    }
     if (ticket.repository !== null) {
       const account = (options.accountOf ?? accountFor)(ticket.repository);
       const credentials = options.credentials(account);
@@ -493,6 +521,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       task: task.task,
       materials: [...task.materials],
       checkout,
+      ...(localProject === undefined ? {} : { localProject }),
       deploys: task.deploys,
       ...(task.localBuild === true ? { localBuild: true as const } : {}),
       engine: attempt.engine,
@@ -505,6 +534,13 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
       environment,
     };
+  };
+
+  const projectHolder = (ticket: Ticket): Ticket | undefined => {
+    const project = localProjectOf(ticket);
+    if (project === undefined) return undefined;
+    const row = selectProjectHolder.get(project, ticket.id, ...finishedTicketStates);
+    return row === undefined ? undefined : tickets.get(z.object({ id: z.number().int() }).parse(row).id);
   };
 
   const startOf = (ticket: Ticket, attempt: Attempt): WorkMessageToRunner | string => {
@@ -596,11 +632,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         }
       }
       const loaded = report?.load?.high === true;
-      const reason = loaded ? `${attempt.machine} is under high load. Work starts when its load falls.` : null;
+      const holder = projectHolder(ticket);
+      const reason = holder !== undefined
+        ? `Ticket ${ticketReference(holder)} is running in the local project ${ticket.project ?? ""}. This ticket starts when it finishes, because only one task runs in a local project at a time.`
+        : loaded ? `${attempt.machine} is under high load. Work starts when its load falls.` : null;
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (loaded) continue;
+      if (loaded || holder !== undefined) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));
@@ -821,10 +860,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     const files = event.files.map((file) => ({ name: file.name, size: file.size }));
     const commit = ticket.commit ?? event.commit ?? null;
     const localBuild = ticket.localBuild === true;
+    const text = deliveredText(event);
     options.deliver({
       ticket: ticket.id,
       title: ticket.title,
-      text: event.text,
+      text,
       report: event.report,
       files,
       prompt: [
@@ -835,12 +875,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
           ? [
               `It deployed ${ticket.repository}${commit === null ? "" : ` at ${commit}`}. The hub marks the merged tickets of ${ticket.repository} that ${commit === null ? "it" : short(commit)} contains as deployed, so what was arranged after this deployment begins by itself.`,
             ]
-          : ticket.repository === null
+          : event.run !== undefined
+            ? [`It ran in the local project ${event.run.project}; the run folder, the commit range and the changed files are part of the delivered text.`]
+            : ticket.repository === null
             ? []
             : [`It worked on ${ticket.repository}${commit === null ? "" : ` at ${commit}`}.`]),
         `The worker's report: ${event.report.en}`,
         files.length === 0 ? "Files: none." : `Files: ${files.map((file) => `${file.name} (${file.size} bytes)`).join(", ")}.`,
-        event.text === null ? "There is no text beyond the report." : `The delivered text:\n${clip(event.text, 20_000)}`,
+        text === null ? "There is no text beyond the report." : `The delivered text:\n${clip(text, 20_000)}`,
         "Tell the owner in Chinese, in a line or two, that it is done, and mention anything the worker flagged. If the owner wants changes, open a new task ticket with this result as its material.",
         ...decisionReport(ticket),
       ].join("\n"),
