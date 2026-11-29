@@ -161,7 +161,7 @@ describe("applyMigrations", () => {
       proposal.run(row.id, row.topic, row.target ?? null, row.target === undefined ? null : 1, at, row.confirmed ?? null);
     }
 
-    applyMigrations(connection, migrations, clock);
+    applyMigrations(connection, migrations.filter(({ version }) => version <= 86), clock);
 
     expect(connection.prepare("SELECT id, topic, target_revision FROM schedule_proposals ORDER BY id").all()).toEqual([
       { id: "latest-edit", topic: "cross-topic", target_revision: 1 }, { id: "pending", topic: "new", target_revision: null },

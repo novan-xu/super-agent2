@@ -105,6 +105,7 @@ import {
   FlowPropose,
   FlowApprovalDecision,
   FlowRunStart,
+  type FlowTriggerAction,
   RepositoryPinChange,
   RepositoryProject,
   RepositoryAliasChange,
@@ -187,7 +188,8 @@ export const repositoryProjectsPath = "/api/repositories";
 export const flowPinPath = "/api/flows/pin";
 export const flowOrderPath = "/api/flows/order";
 export const flowsPath = "/api/flows";
-const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs))?$/;
+const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs|pause|resume|delete))?$/;
+const legacyProposalRoute = /^\/api\/flows\/schedule-proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const flowRunRoute = /^\/api\/flows\/runs\/([1-9][0-9]{0,15})\/(resume|approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$/;
 export const localProjectsPath = "/api/local-projects";
 const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
@@ -286,6 +288,8 @@ export interface HubServerOptions {
   readonly flowProjects?: FlowProjects;
   readonly flows?: Flows;
   readonly flowRuns?: FlowRuns;
+  readonly flowAction?: (flow: string, action: FlowTriggerAction) => boolean;
+  readonly legacyProposal?: (proposal: string) => string | undefined;
   readonly projectRepositories?: ProjectRepositories;
 }
 
@@ -1439,6 +1443,13 @@ export function createHubServer(options: HubServerOptions): HubServer {
       }
       return true;
     }
+    const legacy = legacyProposalRoute.exec(path);
+    if (legacy !== null && method === "GET") {
+      const flow = options.legacyProposal?.(legacy[1]!);
+      if (flow === undefined) sendJson(response, 404, { error: "not_found" });
+      else sendJson(response, 200, { flow });
+      return true;
+    }
     const runMatch = flowRunRoute.exec(path);
     if (runMatch !== null) {
       const runs = options.flowRuns;
@@ -1467,6 +1478,14 @@ export function createHubServer(options: HubServerOptions): HubServer {
     const id = match[1]!;
     const revision = match[2] === undefined ? undefined : Number(match[2]);
     const action = match[3] ?? match[4];
+    if ((action === "pause" || action === "resume" || action === "delete") && method === "POST" && options.flowAction !== undefined) {
+      if (!ownerAction(request, response)) return true;
+      if (parseJson(await readBody(request), z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+      if (!options.flowAction(id, action)) { sendJson(response, 404, { error: "not_found" }); return true; }
+      const flow = flows.get(id);
+      sendJson(response, 200, flow === undefined ? { deleted: true } : { flow });
+      return true;
+    }
     if (action === "runs" && options.flowRuns !== undefined) {
       const runs = options.flowRuns;
       if (method === "GET") {
@@ -1542,30 +1561,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
   };
 
   const serveSchedules = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, schedules: Schedules): Promise<boolean> => {
-    const proposal = /^\/api\/schedules\/proposals\/([^/]+)\/([^/]+)$/.exec(path);
-    if (proposal !== null) {
-      const id = ScheduleId.safeParse(proposal[1]);
-      const action = ScheduleProposalAction.safeParse(proposal[2]);
-      if (method !== "POST" || !id.success || !action.success) return false;
-      if (!ownerAction(request, response)) return true;
-      const body = await readBody(request);
-      try {
-        if (action.data === "confirm") {
-          const given = parseJson(body, ScheduleProposalConfirm);
-          if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-          schedules.confirm(id.data, given.fields);
-        } else {
-          if (parseJson(body, z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-          schedules.discard(id.data);
-        }
-        sendJson(response, 200, schedules.list());
-      } catch (error) {
-        if (!(error instanceof ScheduleRefused)) throw error;
-        const status = error.code === "conflict" ? 409 : error.code === "not_found" ? 404 : 422;
-        sendJson(response, status, { error: error.code, reason: error.message });
-      }
-      return true;
-    }
     const parts = /^\/api\/schedules(?:\/([^/]+)(?:\/(pause|resume|delete))?)?$/.exec(path);
     if (parts === null) return false;
     const id = ScheduleId.safeParse(parts[1]);
@@ -1577,29 +1572,14 @@ export function createHubServer(options: HubServerOptions): HubServer {
       else sendJson(response, 200, result);
       return true;
     }
-    const saving = (method === "POST" && !id.success) || (method === "PUT" && id.success && !action.success);
-    if (!saving && !(method === "POST" && id.success && action.success)) return false;
+    if (!(method === "POST" && id.success && action.success) || options.flowAction === undefined) return false;
     if (!ownerAction(request, response)) return true;
-    const body = await readBody(request);
-    try {
-      if (saving) {
-        const given = parseJson(body, ScheduleSave);
-        if (given === undefined) {
-          sendJson(response, 400, { error: "bad_request" });
-          return true;
-        }
-        schedules.save(given.fields, id.data, given.revision);
-      } else if (id.success && action.success && parseJson(body, z.strictObject({})) !== undefined) {
-        schedules.change(id.data, action.data);
-      } else {
-        sendJson(response, 400, { error: "bad_request" });
-        return true;
-      }
-      sendJson(response, 200, schedules.list());
-    } catch (error) {
-      if (!(error instanceof ScheduleRefused)) throw error;
-      sendJson(response, 422, { error: "bad_request" });
+    if (parseJson(await readBody(request), z.strictObject({})) === undefined) {
+      sendJson(response, 400, { error: "bad_request" });
+      return true;
     }
+    if (!options.flowAction(id.data, action.data)) sendJson(response, 404, { error: "not_found" });
+    else sendJson(response, 200, schedules.list());
     return true;
   };
 

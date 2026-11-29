@@ -16,7 +16,6 @@ const main: readonly Destination[] = [
   { view: "conversations", icon: "chat", label: text("navigation.conversation") },
   { view: "todos", icon: "todos", label: text("navigation.todos") },
   { view: "flows", icon: "flow", label: text("navigation.flows") },
-  { view: "schedules", icon: "calendar", label: text("navigation.schedules") },
 ];
 
 const remote: Destination = { view: "remote", icon: "screen", label: text("navigation.remote") };
@@ -57,15 +56,14 @@ export interface ShellProps {
   readonly toast: string | null;
   readonly waiting: number;
   readonly settingsCount?: number;
-  readonly pendingSchedules?: number;
   readonly hasPeers?: boolean;
   readonly allowance?: ReactNode;
   readonly collapsedAllowance?: ReactNode;
   readonly children?: ReactNode;
 }
 
-export function countOf(view: PageView, waiting: number, settingsCount = 0, pendingSchedules = 0): number {
-  return view === "workbench" ? waiting : view === "settings" ? settingsCount : view === "schedules" ? pendingSchedules : 0;
+export function countOf(view: PageView, waiting: number, settingsCount = 0): number {
+  return view === "workbench" ? waiting : view === "settings" ? settingsCount : 0;
 }
 
 const sidebarKey = "sidebar.collapsed";
@@ -83,7 +81,7 @@ export function Shell(props: ShellProps) {
   };
   const destinations = props.hasPeers ? [...main, remote] : main;
   const current = viewOf(props.route, props.ticketFrom);
-  const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount, props.pendingSchedules);
+  const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount);
   const link = (destination: Destination, className: string, inner: ReactNode) => (
     <a
       key={destination.view}

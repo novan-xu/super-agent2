@@ -13,6 +13,7 @@ import {
   type FlowApprovalDecision,
   type FlowsUpdate,
   type FlowSummary,
+  type FlowTriggerInfo,
   type LocalProject,
   type MachineStatus,
 } from "@super-agent2/protocol";
@@ -38,6 +39,7 @@ export interface FlowsViewProps {
   readonly conversation?: ReactNode;
   readonly update?: FlowsUpdate | undefined;
   readonly api?: FlowApi;
+  readonly triggersOnly?: boolean;
 }
 
 function Empty({ icon, title, hint }: { readonly icon: "flow" | "chat" | "folder"; readonly title: string; readonly hint: string }) {
@@ -86,7 +88,25 @@ export function FlowSteps({ definition }: { readonly definition: FlowDefinition 
   </ol>;
 }
 
-export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, openProject, topicChanged, conversation, update, api = flowApi }: FlowsViewProps) {
+function when(at: number): string {
+  return new Date(at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+export function triggerLabel(trigger: FlowTriggerInfo["trigger"]): string {
+  if (trigger.type === "cron") return text("flows.trigger.label.cron", { cron: trigger.cron });
+  if (trigger.type === "once") return text("flows.trigger.label.once", { time: when(trigger.at) });
+  if (trigger.type === "service") return text("flows.trigger.label.service", { source: trigger.source });
+  return text("flows.trigger.manual");
+}
+
+function TriggerChips({ triggers }: { readonly triggers: readonly FlowTriggerInfo[] }) {
+  return <>{triggers.map((item) => <span key={item.node} className={item.state === "active" ? "chip chip--accent flows-trigger" : "chip flows-trigger"}>
+    {triggerLabel(item.trigger)}
+    {item.state === "active" && item.nextAt !== null ? ` · ${text("flows.trigger.next", { time: when(item.nextAt) })}` : item.state === "active" ? "" : ` · ${text(`flows.trigger.state.${item.state}`)}`}
+  </span>)}</>;
+}
+
+export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, openProject, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
   const project = selected === undefined ? undefined : projects.find((row) => row.id.toLowerCase() === selected.toLowerCase());
   const local = project?.local === true ? localProjects.find((row) => row.id === project.id) : undefined;
   const pinned = projects.some((row) => row.pinned);
@@ -103,13 +123,15 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const loadedFlow = useRef<string | null>(null);
   const [base, setBase] = useState<number | null>(null);
   const importer = useRef<HTMLInputElement>(null);
-  const projectUpdate = update !== undefined && project !== undefined && update.project.toLowerCase() === project.id.toLowerCase() ? update : undefined;
+  const [triggersOnly, setTriggersOnly] = useState(initialFilter);
+  const [deleting, setDeleting] = useState(false);
+  useEffect(() => setTriggersOnly(initialFilter), [initialFilter]);
+  const projectUpdate = update !== undefined && (project === undefined || (update.project ?? "").toLowerCase() === project.id.toLowerCase()) ? update : undefined;
   const flowUpdate = update !== undefined && update.flow === flow ? update : undefined;
 
   useEffect(() => {
-    if (project === undefined) { setFlows([]); return; }
     let live = true;
-    void api.flows(project.id).then((answer) => { if (live && answer.ok) setFlows(answer.value.flows); });
+    void (project === undefined ? api.all() : api.flows(project.id)).then((answer) => { if (live && answer.ok) setFlows(answer.value.flows); });
     return () => { live = false; };
   }, [api, project?.id, projectUpdate]);
 
@@ -118,7 +140,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (!answer.ok) { setDetail(null); return; }
     const found = answer.value.flow;
     setDetail(found);
-    if (project === undefined || found.project.toLowerCase() !== project.id.toLowerCase()) openProject?.(found.project);
+    if (project !== undefined && found.project !== null && found.project.toLowerCase() !== project.id.toLowerCase()) openProject?.(found.project);
     const revisions = await Promise.all(found.revisions.map((revision) => api.revision(id, revision.revision)));
     const map = new Map<number, FlowDefinition>();
     for (const revision of revisions) if (revision.ok) map.set(revision.value.revision.revision, revision.value.revision.definition);
@@ -177,9 +199,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     after?.();
   };
 
-  const create = () => project === undefined ? undefined : run(async () => {
+  const create = () => run(async () => {
     const definition = { title: text("flows.newTitle"), graph: { nodes: [newNode("trigger", "trigger-1", { x: 24, y: 24 }, text("flows.node.trigger"))], edges: [] } };
-    const answer = await api.create(project.id, definition);
+    const answer = await api.create(project?.id ?? null, definition);
     if (answer.ok) {
       setFlows((current) => [...current, answer.value.flow]);
       selectFlow?.(answer.value.flow.id);
@@ -230,6 +252,23 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   });
   const shownRun = editor.dirty ? undefined : runs.find((item) => item.ticket === selectedRun);
 
+  const listed = triggersOnly ? flows.filter((item) => item.triggers.length > 0) : flows;
+  useEffect(() => setDeleting(false), [flow]);
+  const act = (action: "pause" | "resume" | "delete") => detail === null ? undefined : run(async () => {
+    const answer = await api.act(detail.id, action);
+    if (answer.ok) {
+      setDeleting(false);
+      if (action === "delete") {
+        setFlows((current) => current.filter((item) => item.id !== detail.id));
+        selectFlow?.(null);
+      } else {
+        await load(detail.id, false);
+        setFlows((current) => current.map((item) => item.id === detail.id && answer.value.flow !== undefined ? answer.value.flow : item));
+      }
+    }
+    return answer;
+  });
+
   const keys = (event: KeyboardEvent) => {
     if ((event.target as HTMLElement).closest("input, textarea, select") !== null) return;
     const command = event.ctrlKey || event.metaKey;
@@ -253,15 +292,19 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       <div className="section-head">
         <h2>{text("flows.listTitle")}</h2>
         <span className="count">{flows.length}</span>
-        {project === undefined ? null : <button type="button" className="btn btn-sm flows-new" disabled={busy} onClick={() => void create()}><Icon name="plus" />{text("flows.new")}</button>}
+        <button type="button" className="btn btn-sm flows-filter" aria-pressed={triggersOnly} onClick={() => setTriggersOnly(!triggersOnly)}>{text("flows.filter.triggers")}</button>
+        <button type="button" className="btn btn-sm flows-new" disabled={busy} onClick={() => void create()}><Icon name="plus" />{text("flows.new")}</button>
       </div>
-      {flows.length === 0 ? <Empty icon="flow" title={text("flows.listEmpty")} hint={text("flows.listEmptyHint")} /> : <ul className="flows-items">
-        {flows.map((item) => <li key={item.id}>
+      {listed.length === 0 ? <Empty icon="flow" title={text("flows.listEmpty")} hint={text("flows.listEmptyHint")} /> : <ul className="flows-items">
+        {listed.map((item) => <li key={item.id}>
           <button type="button" className="flows-item" aria-current={item.id === flow ? "true" : undefined} onClick={() => selectFlow?.(item.id)}>
             <strong className="od-truncate">{item.title}</strong>
             <span className="flows-item-meta">
               {item.pending > 0 ? <span className="chip chip--warn">{text("flows.state.pending")}</span> : null}
               {item.confirmedRevision === null ? null : <span className="chip chip--accent">{text("flows.revisionLine", { revision: item.confirmedRevision })}</span>}
+              {project === undefined ? <span className="chip">{item.project === null ? text("flows.daily") : projects.find((row) => row.id.toLowerCase() === item.project!.toLowerCase())?.label ?? item.project}</span> : null}
+              {item.scheduled ? <span className="chip">{text("flows.scheduled")}</span> : null}
+              <TriggerChips triggers={item.triggers} />
             </span>
           </button>
         </li>)}
@@ -301,9 +344,13 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
               <button type="button" className="btn btn-sm btn-primary flows-confirm" disabled={busy || problems.length > 0} onClick={() => void decide("confirm")}>{text("flows.confirm", { revision: pending.revision })}</button>
               <button type="button" className="btn btn-sm flows-discard" disabled={busy} onClick={() => void decide("discard")}>{text("flows.discard", { revision: pending.revision })}</button>
             </>}
-            <button type="button" className="btn btn-sm btn-primary flows-run-start" disabled={busy || runnable === undefined}
+            {detail.triggers.some((item) => item.state === "active") ? <button type="button" className="btn btn-sm flows-pause" disabled={busy} onClick={() => void act("pause")}>{text("flows.triggers.pause")}</button> : null}
+            {detail.triggers.some((item) => item.state === "paused") ? <button type="button" className="btn btn-sm flows-resume-triggers" disabled={busy} onClick={() => void act("resume")}>{text("flows.triggers.resume")}</button> : null}
+            <button type="button" className={deleting ? "btn btn-sm btn-danger flows-delete-flow" : "btn btn-sm flows-delete-flow"} disabled={busy}
+              onClick={() => { if (deleting) void act("delete"); else setDeleting(true); }}>{text(deleting ? "flows.deleteConfirm" : "flows.delete")}</button>
+            {detail.scheduled ? null : <button type="button" className="btn btn-sm btn-primary flows-run-start" disabled={busy || runnable === undefined}
               title={runnable === undefined ? text("flows.run.needsConfirm") : undefined}
-              onClick={() => { if (ownerInputs.length === 0) void startRun({}); else setRunForm(Object.fromEntries(ownerInputs.map((input) => [input.id, ""]))); }}>{text("flows.run.start")}</button>
+              onClick={() => { if (ownerInputs.length === 0) void startRun({}); else setRunForm(Object.fromEntries(ownerInputs.map((input) => [input.id, ""]))); }}>{text("flows.run.start")}</button>}
             <a className="btn btn-sm" href={api.exportHref(detail.id, detail.latestRevision)} download>{text("flows.export")}</a>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => importer.current?.click()}>{text("flows.import")}</button>
             <input ref={importer} type="file" accept="application/json,.json" hidden onChange={(event) => {

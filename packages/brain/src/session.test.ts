@@ -495,9 +495,10 @@ describe("the brain's session", () => {
       instruction: "Check available disk space.",
       recurrence: { at: clock.now() + 60_000 },
     });
-    const proposal = /Schedule proposal ([a-f0-9-]+)/.exec(planned)?.[1];
-    if (proposal === undefined) throw new Error(planned);
-    request.handle.finish(`请在[定时](/schedules?proposal=${proposal})确认。`);
+    const found = /Schedule proposal for flow ([a-f0-9-]+) is pending as revision ([0-9]+)/.exec(planned);
+    if (found === null) throw new Error(planned);
+    const [, proposal, revision] = found;
+    request.handle.finish(`请在[流程](/flows?flow=${proposal})确认。`);
     await turnEnded(topic.id, 1);
 
     await say(topic.id, "好。");
@@ -505,7 +506,7 @@ describe("the brain's session", () => {
     expect(approval.text).not.toContain("Current schedule proposal");
     expect(await callTool(approval.handle.options, "create_schedule", { proposal })).toContain("Unknown tool");
     expect(running.schedules.list().schedules).toEqual([]);
-    const confirmation = await owner(`/api/schedules/proposals/${proposal}/confirm`, { method: "POST", body: "{}" });
+    const confirmation = await owner(`/api/flows/${proposal}/revisions/${revision}/confirm`, { method: "POST", body: "{}" });
     expect(confirmation.status).toBe(200);
     clock.advance(60_000);
     running.schedules.tick();

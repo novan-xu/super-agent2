@@ -10,6 +10,7 @@ import {
   type FlowRevision,
   type FlowRevisionSummary,
   type FlowSummary,
+  type FlowTriggerInfo,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -22,7 +23,7 @@ export class FlowRefused extends Error {
 }
 
 const FlowRow = z.object({
-  id: z.string(), project: z.string(), topic: z.string().nullable(), confirmed_revision: z.number().int().nullable(), created_at: z.number().int(), updated_at: z.number().int(),
+  id: z.string(), project: z.string().transform((value) => value === "" ? null : value), topic: z.string().nullable(), confirmed_revision: z.number().int().nullable(), created_at: z.number().int(), updated_at: z.number().int(),
 });
 const RevisionRow = z.object({
   flow: z.string(), revision: z.number().int(), definition: z.string(), based_on: z.number().int().nullable(), origin: z.enum(["editor", "import", "brain"]),
@@ -35,31 +36,36 @@ interface FlowOptions {
   readonly clock: Clock;
   readonly owner: string;
   readonly project: (name: string) => string | undefined;
-  readonly topic?: ((title: string, project: string) => string) | undefined;
+  readonly topic?: ((title: string, project: string | null) => string) | undefined;
+  readonly describe?: ((id: string, confirmed: FlowDefinition | undefined) => { readonly scheduled: boolean; readonly triggers: FlowTriggerInfo[] }) | undefined;
+  readonly confirmed?: ((flow: { readonly id: string; readonly project: string | null; readonly topic: string | null }, definition: FlowDefinition) => void) | undefined;
+  readonly removed?: ((id: string) => void) | undefined;
 }
 
 export interface Flows {
-  list(project?: string): FlowSummary[];
+  list(project?: string | null): FlowSummary[];
   get(id: string): FlowDetail | undefined;
   revision(id: string, revision: number): FlowRevision | undefined;
   confirmed(id: string): FlowRevision | undefined;
-  create(project: string, definition: unknown, origin?: FlowOrigin): FlowDetail;
+  create(project: string | null, definition: unknown, origin?: FlowOrigin, topic?: string): FlowDetail;
+  remove(id: string): boolean;
   propose(id: string, definition: unknown, origin: FlowOrigin, basedOn?: number): { readonly flow: FlowDetail; readonly revision: number };
   confirm(id: string, revision: number): FlowDetail;
   discard(id: string, revision: number): FlowDetail;
   exportRevision(id: string, revision: number): FlowExport | undefined;
   importRevision(id: string, file: unknown): { readonly flow: FlowDetail; readonly revision: number };
-  subscribe(listener: (flow: string, project: string) => void): () => void;
+  subscribe(listener: (flow: string, project: string | null) => void): () => void;
   forTopic(topic: string): FlowSummary | undefined;
   announce(flow: string): void;
   ensureTopics(): void;
 }
 
-export function createFlows({ database, clock, owner, project, topic }: FlowOptions): Flows {
+export function createFlows({ database, clock, owner, project, topic, describe, confirmed: onConfirmed, removed }: FlowOptions): Flows {
   const { connection } = database;
   const selectFlow = connection.prepare("SELECT * FROM flows WHERE id = ? AND deleted = 0");
   const selectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 ORDER BY created_at, rowid");
   const selectProjectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 AND project = ? ORDER BY created_at, rowid");
+  const deleteFlow = connection.prepare("UPDATE flows SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0");
   const selectRevisions = connection.prepare("SELECT * FROM flow_revisions WHERE flow = ? ORDER BY revision");
   const selectRevision = connection.prepare("SELECT * FROM flow_revisions WHERE flow = ? AND revision = ?");
   const insertFlow = connection.prepare("INSERT INTO flows (id, project, created_at, updated_at) VALUES (?, ?, ?, ?)");
@@ -67,12 +73,12 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
     VALUES (?, (SELECT coalesce(max(revision), 0) + 1 FROM flow_revisions WHERE flow = ?), ?, ?, ?, ?) RETURNING revision`);
   const confirmRevision = connection.prepare("UPDATE flow_revisions SET confirmed_at = ?, confirmed_by = ? WHERE flow = ? AND revision = ?");
   const discardRevision = connection.prepare("UPDATE flow_revisions SET discarded_at = ? WHERE flow = ? AND revision = ?");
-  const selectByTopic = connection.prepare("SELECT * FROM flows WHERE topic = ? AND deleted = 0");
+  const selectByTopic = connection.prepare("SELECT * FROM flows WHERE topic = ? AND deleted = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1");
   const withoutTopic = connection.prepare("SELECT * FROM flows WHERE topic IS NULL AND deleted = 0 ORDER BY created_at, rowid");
   const setTopic = connection.prepare("UPDATE flows SET topic = ? WHERE id = ? AND topic IS NULL");
   const touch = connection.prepare("UPDATE flows SET updated_at = ? WHERE id = ?");
   const setConfirmed = connection.prepare("UPDATE flows SET confirmed_revision = ?, updated_at = ? WHERE id = ?");
-  const listeners = new Set<(flow: string, project: string) => void>();
+  const listeners = new Set<(flow: string, project: string | null) => void>();
 
   const transaction = <T>(write: () => T): T => {
     connection.exec("BEGIN IMMEDIATE");
@@ -85,7 +91,7 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
       throw error;
     }
   };
-  const announce = (flow: string, name: string) => {
+  const announce = (flow: string, name: string | null) => {
     for (const listener of listeners) listener(flow, name);
   };
 
@@ -122,6 +128,8 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
     const live = revisions.filter((revision) => revision.discarded_at === null);
     const shown = live.at(-1) ?? revisions.at(-1)!;
     const definition = definitionOf(shown);
+    const current = row.confirmed_revision === null ? undefined : revisions.find((revision) => revision.revision === row.confirmed_revision);
+    const described = describe?.(row.id, current === undefined ? undefined : definitionOf(current)) ?? { scheduled: false, triggers: [] };
     return {
       id: row.id,
       project: row.project,
@@ -131,6 +139,8 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
       confirmedRevision: row.confirmed_revision,
       pending: revisions.filter((revision) => stateOf(revision, row.confirmed_revision) === "pending").length,
       topic: row.topic,
+      scheduled: described.scheduled,
+      triggers: described.triggers,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -164,7 +174,7 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
 
   return {
     list: (name) => {
-      const rows = name === undefined ? selectFlows.all() : selectProjectFlows.all(project(name) ?? name);
+      const rows = name === undefined ? selectFlows.all() : selectProjectFlows.all(name === null ? "" : project(name) ?? name);
       return rows.map((raw) => {
         const row = FlowRow.parse(raw);
         return summary(row, revisionsOf(row.id));
@@ -192,16 +202,17 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
       const definition = definitionOf(found);
       return { ...summaryOf(found, row.confirmed_revision), definition, problems: [] };
     },
-    create: (name, value, origin = "editor") => {
-      const resolved = project(name);
+    create: (name, value, origin = "editor", given) => {
+      const resolved = name === null ? null : project(name);
       if (resolved === undefined) throw new FlowRefused(`Project ${name} is not registered.`, "not_found");
       const definition = valid(value);
       const id = randomUUID();
       transaction(() => {
         const now = clock.now();
-        insertFlow.run(id, resolved, now, now);
+        insertFlow.run(id, resolved ?? "", now, now);
         addRevision(id, definition, origin, null);
-        if (topic !== undefined) setTopic.run(topic(definition.title, resolved), id);
+        if (given !== undefined) setTopic.run(given, id);
+        else if (topic !== undefined) setTopic.run(topic(definition.title, resolved), id);
       });
       announce(id, resolved);
       return detail(id);
@@ -213,10 +224,11 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
         const found = revisionRow(id, revision);
         const state = stateOf(found, row.confirmed_revision);
         if (state !== "pending") throw new FlowRefused(`Revision ${revision} is ${state} and cannot be confirmed.`, "conflict");
-        valid(definitionOf(found), true);
+        const definition = valid(definitionOf(found), true);
         const now = clock.now();
         confirmRevision.run(now, owner, id, revision);
         setConfirmed.run(revision, now, id);
+        onConfirmed?.({ id, project: row.project, topic: row.topic }, definition);
         return row.project;
       });
       announce(id, name);
@@ -250,6 +262,16 @@ export function createFlows({ database, clock, owner, project, topic }: FlowOpti
       const checked = FlowExport.safeParse(file);
       if (!checked.success) throw new FlowRefused("The flow export has unexpected fields.", "invalid", [{ rule: "schema", message: checked.error.issues[0]?.message ?? "Unexpected fields." }]);
       return propose(id, checked.data.flow, "import");
+    },
+    remove: (id) => {
+      const row = FlowRow.optional().parse(selectFlow.get(id));
+      if (row === undefined) return false;
+      transaction(() => {
+        deleteFlow.run(clock.now(), id);
+        removed?.(id);
+      });
+      announce(id, row.project);
+      return true;
     },
     announce: (id) => {
       const row = FlowRow.optional().parse(selectFlow.get(id));

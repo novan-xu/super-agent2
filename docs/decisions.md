@@ -4353,3 +4353,33 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Ask the owner only for text at run start, and show the runs and the approval card in the flow list pane, which phones also show.
 - **Why:** Text covers the inputs the acceptance needs, and the owner can approve from a push notification on a phone.
 - **Other options:** File uploads at run start, or approvals on the canvas pane only.
+
+## 2026-11-29 — Flow triggers and schedules as flows (#422)
+
+- **Chosen:** Keep the schedule engine for flows whose one agent step the brain runs, written only from the flow's confirmed revision, and give the flow and its schedule one ID.
+- **Why:** Timing, skipping, service batches, run authorization and light-task staging then behave exactly as before, which the issue requires of every migrated schedule.
+- **Other options:** Reimplement scheduled brain turns inside the flow run engine.
+
+- **Chosen:** Mark an agent step with `executor: "brain"`, and allow it only in a flow with one cron, one-time or service trigger, that one step and outputs to the topic.
+- **Why:** A brain turn answers in the topic and arranges work itself, so a graph around it would have nothing to feed or check.
+- **Other options:** Let brain steps mix with worker steps in one run.
+
+- **Chosen:** Migrate each schedule's current plan as a confirmed first revision with its confirmer and time, pending proposals as pending brain revisions, and keep a table from old proposal IDs to flows.
+- **Why:** Schedules stored only their current plan and a revision counter, and the table keeps old 定时 links in topics working.
+- **Other options:** Recreate one flow revision per schedule revision number with the same content.
+
+- **Chosen:** Let a flow have no project for daily schedules, list every flow on the 全部 tab with a 有触发器 filter, and redirect `/schedules` there.
+- **Why:** Daily schedules belong to no project, and the issue recommended the filter instead of keeping 定时.
+- **Other options:** Put daily schedules into a placeholder project, or keep 定时 as a filtered view.
+
+- **Chosen:** Retire schedule proposals and the owner's schedule editing API, keeping `/api/schedules` for reading, run history, pause, resume and delete.
+- **Why:** A second way to change a schedule would bypass flow revisions and confirmation.
+- **Other options:** Keep both and copy changes between schedules and flows.
+
+- **Chosen:** Run worker flows from triggers with a skip while a run is active, one follow-up run for service requests during a run, and a topic notice for skips and runs that cannot start.
+- **Why:** This matches how schedules treat overlapping due times and batches without a second queue of requests.
+- **Other options:** Queue every due time and request as its own run.
+
+- **Chosen:** Refuse 运行 on a flow whose step the brain runs.
+- **Why:** Its run belongs to the schedule engine, which has its own due times and authorization.
+- **Other options:** Post the instruction to the brain at once as an extra scheduled run.

@@ -2,7 +2,7 @@ import { text } from "@super-agent2/catalog";
 import { cardParameter, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { type Failure, hubApi } from "./hub/api.js";
+import { type Failure, flowApi, hubApi } from "./hub/api.js";
 import { PageController } from "./hub/controller.js";
 import { browserPush } from "./hub/browser-push.js";
 import { PushController } from "./hub/push.js";
@@ -32,7 +32,6 @@ import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDi
 import { CanvasWorkbench } from "./views/CanvasWorkbench.js";
 import { type SettingsActions, settingsSectionEnabled, SettingsView } from "./views/SettingsView.js";
 import { RemoteView } from "./views/RemoteView.js";
-import { SchedulesView } from "./views/SchedulesView.js";
 import { TodosView } from "./views/TodosView.js";
 import { type Appearance, appearanceEvent, readAppearance, writeAppearance, themeKey, accentKey } from "./live/appearance.js";
 
@@ -340,10 +339,17 @@ export function App() {
     [navigate],
   );
   const openLinked = useCallback((ticket: number) => navigate({ view: "ticket", ticket }), [navigate]);
-  const fromSchedules = useCallback((destination: PageRoute, replace?: boolean) => {
-    if (destination.view === "ticket") setOrigin("schedules");
-    navigate(destination, replace);
-  }, [navigate]);
+  const legacySchedules = route.view === "schedules" ? ("proposal" in route ? route.proposal : "") : undefined;
+  useEffect(() => {
+    if (legacySchedules === undefined) return;
+    if (legacySchedules === "") {
+      navigate({ view: "flows", filter: "triggers" }, true);
+      return;
+    }
+    void flowApi.legacyProposal(legacySchedules).then((answer) => {
+      navigate(answer.ok ? { view: "flows", flow: answer.value.flow } : { view: "flows", filter: "triggers" }, true);
+    });
+  }, [legacySchedules, navigate]);
   const backRoute: PageRoute = origin === "history" ? { view: "settings", section: "history" } : { view: origin };
   const backFromTicket = useCallback(() => navigate(backRoute), [navigate, origin]);
   const searchHistory = useCallback((query: string) => void controller.searchHistory(query), [controller]);
@@ -417,7 +423,6 @@ export function App() {
       toast={toast}
       waiting={page.waiting.cards.length}
       settingsCount={Object.values(settingsCounts).reduce((sum, count) => sum + count, 0)}
-      pendingSchedules={page.schedules?.pending ?? 0}
       hasPeers={Boolean(page.peers?.length)}
       allowance={<AllowanceSidebar report={page.allowance} now={now} />}
       collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />}
@@ -494,7 +499,7 @@ export function App() {
       ) : route.view === "flows" ? (
         <>
           <FlowsView projects={flowItems} selected={flowProject} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
-            flow={flowId} selectFlow={selectFlow} openProject={openProject} topicChanged={setFlowTopic} update={page.flowsChanged}
+            flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} openProject={openProject} topicChanged={setFlowTopic} update={page.flowsChanged}
             conversation={flowTopic === null ? null : <ConversationView
               waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
               compact conversation={conversationId} scope={scope} state={currentTopic} stream={null}
@@ -507,8 +512,6 @@ export function App() {
         </>
       ) : route.view === "remote" ? (
         <RemoteView peers={page.peers ?? []} online={page.status === "open"} />
-      ) : route.view === "schedules" ? (
-        <SchedulesView navigate={fromSchedules} update={page.schedules} focusedProposal={"proposal" in route ? route.proposal : undefined} />
       ) : route.view === "todos" ? (
         <TodosView selection={"selection" in route ? route.selection : "today"} focused={"todo" in route ? route.todo : undefined}
           navigate={navigate} topicRoute={topicRoute} online={page.status === "open"} update={page.todosChanged} now={now} />

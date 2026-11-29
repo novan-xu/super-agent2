@@ -2,9 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { protocolVersion, ScheduleHistory, ScheduleList, SchedulesUpdate, startingEngineTable, ticketReference, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import WebSocket from "ws";
+import { type FlowDetail, protocolVersion, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, staticKeySource, TestClock, testConfig, type SigningKey } from "./testing/access.js";
@@ -87,23 +86,41 @@ async function propose(link: BrainLink, topic: string, plan: ScheduleFields = fi
   const asking = turn(link, topic, owner(topic, requested));
   const result = await asking.call("propose_schedule", { ...plan, ...(target === undefined ? {} : { schedule: target }) });
   expect(result.isError, result.text).toBe(false);
-  const proposal = /Schedule proposal ([a-f0-9-]+)/.exec(result.text)?.[1];
-  if (proposal === undefined) throw new Error(result.text);
-  expect(result.text).toContain(`[定时](/schedules?proposal=${proposal})`);
+  const found = /Schedule proposal for flow ([a-f0-9-]+) is pending as revision ([0-9]+)/.exec(result.text);
+  if (found === null) throw new Error(result.text);
+  expect(result.text).toContain(`[流程](/flows?flow=${found[1]})`);
   asking.finish();
-  return proposal;
+  return `${found[1]}:${found[2]}`;
+}
+
+async function flowRequest(path: string, method = "GET", body?: unknown, trusted = true): Promise<Response> {
+  const base = `http://127.0.0.1:${hub.address.port}`;
+  return fetch(`${base}/api/flows${path}`, {
+    method, headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), ...(body === undefined ? {} : {
+      "content-type": "application/json", origin: trusted ? base : "https://untrusted.example",
+    }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
 }
 
 async function approve(proposal: string, edited?: ScheduleFields): Promise<Schedule> {
-  const pending = hub.schedules.list().proposals.find(({ id }) => id === proposal);
-  if (pending === undefined) throw new Error("The proposal is missing");
-  const response = await request(`/proposals/${proposal}/confirm`, "POST", edited === undefined ? {} : { fields: edited });
-  expect(response.status).toBe(200);
-  const activated = ScheduleList.parse(await response.json());
-  expect(activated.proposals.some(({ id }) => id === proposal)).toBe(false);
-  const schedule = pending.target === null ? activated.schedules[0] : activated.schedules.find(({ id }) => id === pending.target);
+  const [flow, given] = proposal.split(":") as [string, string];
+  let revision = Number(given);
+  if (edited !== undefined) {
+    const response = await flowRequest(`/${flow}/revisions`, "POST", { definition: scheduleDefinition(edited) });
+    expect(response.status).toBe(201);
+    revision = ((await response.json()) as { revision: number }).revision;
+  }
+  const response = await flowRequest(`/${flow}/revisions/${revision}/confirm`, "POST", {});
+  expect(response.status, await response.clone().text()).toBe(200);
+  const schedule = hub.schedules.list().schedules.find(({ id }) => id === flow);
   if (schedule === undefined) throw new Error("The schedule was not activated");
   return schedule;
+}
+
+function createSchedule(plan: ScheduleFields): string {
+  const flow = hub.flows.create(null, scheduleDefinition(plan));
+  hub.flows.confirm(flow.id, 1);
+  return flow.id;
 }
 
 function fire(schedule: Schedule, inputs: readonly BrainInput[]): string {
@@ -177,17 +194,20 @@ describe("scheduled work", () => {
     scheduled.finish();
   });
 
-  it("confirms once on the schedules page, runs on the requested machine and delivers quietly", async () => {
+  it("confirms once on the flows page, runs on the requested machine and delivers quietly", async () => {
     const topic = hub.conversations.create().id;
     const { link, inputs } = brain();
     const proposal = await propose(link, topic);
+    const flow = proposal.split(":")[0]!;
     expect(hub.schedules.list().schedules).toEqual([]);
-    const pending = ScheduleList.parse(await (await request("")).json()).proposals;
-    expect(pending).toEqual([{ id: proposal, topic, topicRepository: null, fields, target: null, targetRevision: null, createdAt: clock.now() }]);
+    expect(hub.flows.get(flow)).toMatchObject({ project: null, topic, pending: 1, confirmedRevision: null, scheduled: false });
+    expect(hub.flows.revision(flow, 1)?.definition).toEqual(scheduleDefinition(fields));
     expect(hub.conversations.entries(topic).map(({ kind }) => kind)).toEqual(["owner"]);
     const schedule = await approve(proposal);
+    expect(schedule.id).toBe(flow);
+    expect(hub.flows.get(flow)).toMatchObject({ scheduled: true, triggers: [{ node: "when", trigger: { type: "cron", cron: fields.recurrence.cron }, state: "active", nextAt: Date.UTC(2026, 10, 22, 8) }] });
     expect(hub.conversations.entries(topic).at(-1)).toMatchObject({ kind: "notice", text: "定时任务「清理 Mac 空间」已确认。" });
-    expect((await request(`/proposals/${proposal}/confirm`, "POST", {})).status).toBe(404);
+    expect((await flowRequest(`/${flow}/revisions/1/confirm`, "POST", {})).status).toBe(409);
     expect(hub.schedules.list().schedules).toHaveLength(1);
     expect(schedule).toMatchObject({ topic, machine: "mac-mini", nextAt: Date.UTC(2026, 10, 22, 8) });
     expect(hub.tickets.list()).toEqual([]);
@@ -217,7 +237,7 @@ describe("scheduled work", () => {
     expect(hub.schedules.history(schedule.id)?.runs).toMatchObject([{ state: "completed", entry: result?.id }]);
   });
 
-  it("keeps pending cards across a restart and removes a discarded proposal without activating it", async () => {
+  it("keeps pending proposals across a restart and removes a discarded proposal without activating it", async () => {
     const topic = hub.conversations.create().id;
     const { link } = brain();
     const proposal = await propose(link, topic);
@@ -226,54 +246,32 @@ describe("scheduled work", () => {
     clock.advance(24 * 60 * minute);
     await start();
 
-    expect(hub.schedules.list().proposals.map(({ id }) => id)).toEqual([independent, proposal]);
-    const discardPath = `/proposals/${proposal}/discard`;
-    const confirmPath = `/proposals/${proposal}/confirm`;
-    const base = `http://127.0.0.1:${hub.address.port}`;
-    expect((await fetch(base + "/api/schedules" + confirmPath, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: "{}" })).status).toBe(403);
-    expect((await request(confirmPath, "POST", {}, false)).status).toBe(403);
-    expect((await request(discardPath, "POST", {}, false)).status).toBe(403);
-    expect((await request(discardPath, "POST", {})).status).toBe(200);
-    expect((await request(confirmPath, "POST", {})).status).toBe(404);
-    expect(hub.schedules.list()).toMatchObject({ schedules: [], proposals: [{ id: independent }] });
+    expect(hub.flows.list().filter((flow) => flow.pending > 0).map((flow) => `${flow.id}:${flow.latestRevision}`)).toEqual([proposal, independent]);
+    const [flow] = proposal.split(":") as [string];
+    expect((await flowRequest(`/${flow}/revisions/1/confirm`, "POST", {}, false)).status).toBe(403);
+    expect((await flowRequest(`/${flow}/revisions/1/discard`, "POST", {})).status).toBe(200);
+    expect((await flowRequest(`/${flow}/revisions/1/confirm`, "POST", {})).status).toBe(409);
+    expect(hub.schedules.list().schedules).toEqual([]);
     await approve(independent);
-    expect(hub.schedules.list().proposals).toEqual([]);
+    expect(hub.schedules.list().schedules.map(({ title }) => title)).toEqual(["检查备份"]);
   });
 
-  it("pushes the global pending count to the owner socket", async () => {
-    const base = `ws://127.0.0.1:${hub.address.port}`;
-    const socket = new WebSocket(base + "/ws", { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
-    const counts: number[] = [];
-    socket.on("message", (data) => {
-      const update = SchedulesUpdate.safeParse(JSON.parse(String(data)));
-      if (update.success) counts.push(update.data.pending);
-    });
-    try {
-      await vi.waitFor(() => expect(counts).toEqual([0]));
-      const proposal = await propose(brain().link, hub.conversations.create().id);
-      await vi.waitFor(() => expect(counts).toEqual([0, 1]));
-      expect((await request(`/proposals/${proposal}/discard`, "POST", {})).status).toBe(200);
-      await vi.waitFor(() => expect(counts).toEqual([0, 1, 0]));
-    } finally {
-      socket.close();
-    }
-  });
-
-  it.each(["pause", "delete"] as const)("refuses an edit proposal after the target receives %s", async (action) => {
+  it.each(["pause", "delete"] as const)("handles an edit proposal after the target receives %s", async (action) => {
     const topic = hub.conversations.create().id;
     const { link } = brain();
     const target = await approve(await propose(link, topic));
-    const superseded = await propose(link, topic, { ...fields, title: "检查硬盘" }, target.id);
     const source = hub.conversations.create().id;
     const proposal = await propose(link, source, { ...fields, title: "检查主机" }, target.id);
-    expect(hub.schedules.list().proposals).toMatchObject([{ id: proposal, topic: source, target: target.id, targetRevision: 1 }]);
-    expect((await request(`/proposals/${superseded}/confirm`, "POST", {})).status).toBe(404);
+    expect(proposal).toBe(`${target.id}:2`);
     expect((await request(`/${target.id}/${action}`, "POST", {})).status).toBe(200);
-    const refused = await request(`/proposals/${proposal}/confirm`, "POST", {});
-    expect(refused.status).toBe(409);
-    expect(await refused.json()).toEqual({ error: "conflict", reason: "The schedule changed or was deleted. Read it again." });
-    expect(hub.schedules.list().proposals).toMatchObject([{ id: proposal }]);
-    expect(hub.schedules.list().schedules.some(({ title }) => title === "检查主机")).toBe(false);
+    if (action === "delete") {
+      expect((await flowRequest(`/${target.id}/revisions/2/confirm`, "POST", {})).status).toBe(404);
+      expect(hub.schedules.list().schedules).toEqual([]);
+      expect(hub.flows.get(target.id)).toBeUndefined();
+      return;
+    }
+    const revised = await approve(proposal);
+    expect(revised).toMatchObject({ id: target.id, title: "检查主机", state: "paused", topic });
   });
 
   it("starts the arranged code chain and its task without starting an unrelated pending ticket", async () => {
@@ -371,7 +369,7 @@ describe("scheduled work", () => {
 
   it.each(["completed", "interrupted"] as const)("continues the same scheduled run until the retry is %s", async (outcome) => {
     const first = brain();
-    const id = hub.schedules.save({ ...fields, recurrence: { at: clock.now() + minute } });
+    const id = createSchedule({ ...fields, recurrence: { at: clock.now() + minute } });
     const schedule = hub.schedules.list().schedules[0]!;
     const run = fire(schedule, first.inputs);
     const scheduled = turn(first.link, schedule.topic, run);
@@ -401,20 +399,28 @@ describe("scheduled work", () => {
     }
   });
 
-  it("lets the same-origin owner create, edit, pause, resume and delete from the API", async () => {
+  it("lets the same-origin owner create, edit, pause, resume and delete a scheduled flow from the API", async () => {
     const plan = { ...fields, recurrence: { at: clock.now() + 2 * minute } };
-    expect((await request("", "POST", { fields: plan }, false)).status).toBe(403);
-    expect((await request("", "POST", { fields: { ...plan, recurrence: { cron: "90 * * * *" } } })).status).toBe(422);
-    const created = ScheduleList.parse(await (await request("", "POST", { fields: plan })).json()).schedules[0]!;
-    expect(created).toMatchObject({ state: "active", nextAt: plan.recurrence.at });
-    expect((await request(`/${created.id}`, "PUT", { fields: { ...plan, title: "重新检查空间" }, revision: created.revision })).status).toBe(200);
-    expect((await request(`/${created.id}`, "PUT", { fields: plan, revision: created.revision })).status).toBe(422);
-    expect((await request(`/${created.id}/pause`, "POST", {})).status).toBe(200);
+    const definition = scheduleDefinition(plan);
+    expect((await flowRequest("", "POST", { project: null, definition }, false)).status).toBe(403);
+    const created = ((await (await flowRequest("", "POST", { project: null, definition })).json()) as { flow: FlowDetail }).flow;
+    const late = await flowRequest(`/${created.id}/revisions`, "POST", { definition: scheduleDefinition({ ...plan, recurrence: { at: clock.now() - minute } }) });
+    expect(late.status).toBe(201);
+    expect((await flowRequest(`/${created.id}/revisions/2/confirm`, "POST", {})).status).toBe(422);
+    expect((await flowRequest(`/${created.id}/revisions/1/confirm`, "POST", {})).status).toBe(200);
+    expect(hub.schedules.list().schedules[0]).toMatchObject({ id: created.id, state: "active", nextAt: plan.recurrence.at });
+    const renamed = await flowRequest(`/${created.id}/revisions`, "POST", { definition: { ...definition, title: "重新检查空间" } });
+    expect(renamed.status).toBe(201);
+    expect((await flowRequest(`/${created.id}/revisions/3/confirm`, "POST", {})).status).toBe(200);
+    expect(hub.schedules.list().schedules[0]).toMatchObject({ title: "重新检查空间", revision: 2 });
+    expect((await flowRequest(`/${created.id}/pause`, "POST", {})).status).toBe(200);
+    expect(hub.flows.get(created.id)?.triggers[0]?.state).toBe("paused");
     const { link, inputs } = brain();
     clock.advance(3 * minute);
     hub.schedules.tick();
     expect(inputs).toEqual([]);
-    const resumed = ScheduleList.parse(await (await request(`/${created.id}/resume`, "POST", {})).json()).schedules[0]!;
+    expect((await request(`/${created.id}/resume`, "POST", {})).status).toBe(200);
+    const resumed = hub.schedules.list().schedules[0]!;
     hub.schedules.tick();
     const run = inputs.at(-1)?.scheduleRun;
     if (run === undefined) throw new Error("The resumed schedule did not run");
@@ -423,13 +429,14 @@ describe("scheduled work", () => {
     scheduled.finish();
     const history = ScheduleHistory.parse(await (await request(`/${created.id}`)).json());
     expect(history.runs).toMatchObject([{ state: "completed" }]);
-    expect(history.runs[0]?.entry).not.toBe(run);
     expect(hub.schedules.list().schedules[0]).toMatchObject({ state: "completed", nextAt: null });
+    expect(hub.flows.get(created.id)?.triggers[0]).toMatchObject({ state: "completed", nextAt: null });
     clock.advance(10 * minute);
     hub.schedules.tick();
     expect(inputs.filter((item) => item.scheduleRun !== undefined)).toHaveLength(1);
-    expect((await request(`/${created.id}/delete`, "POST", {})).status).toBe(200);
+    expect((await flowRequest(`/${created.id}/delete`, "POST", {})).status).toBe(200);
     expect(ScheduleList.parse(await (await request("")).json()).schedules).toEqual([]);
+    expect(hub.flows.get(created.id)).toBeUndefined();
   });
 });
 
@@ -486,9 +493,8 @@ describe("service-triggered schedules", () => {
     registerSource();
     const otherToken = "O".repeat(64);
     registerSource("other", otherToken);
-    const created = await request("", "POST", { fields: triggerFields });
-    expect(created.status).toBe(200);
-    const schedule = ScheduleList.parse(await created.json()).schedules[0]!;
+    const created = createSchedule(triggerFields);
+    const schedule = hub.schedules.list().schedules.find(({ id }) => id === created)!;
     expect((await workRequest("public", { port: hub.address.port })).status).toBe(404);
     expect((await workRequest("missing", { token: "" })).status).toBe(401);
     expect((await workRequest("wrong", { token: otherToken })).status).toBe(401);
@@ -515,9 +521,9 @@ describe("service-triggered schedules", () => {
 
   it("fans out and keeps one follow-up batch per schedule across a queued or running turn", async () => {
     registerSource();
-    const first = hub.schedules.save(triggerFields);
-    const second = hub.schedules.save({ ...triggerFields, title: "更新 Loom 主题" });
-    hub.schedules.save({ ...triggerFields, recurrence: { trigger: "other" } });
+    const first = createSchedule(triggerFields);
+    const second = createSchedule({ ...triggerFields, title: "更新 Loom 主题" });
+    createSchedule({ ...triggerFields, recurrence: { trigger: "other" } });
     const { link, inputs } = brain();
     const initial = await workRequest("initial");
     expect(initial.status).toBe(202);
@@ -552,8 +558,8 @@ describe("service-triggered schedules", () => {
   it("persists pending requests and idempotency across a hub restart and limits each source", async () => {
     registerSource();
     registerSource("other", "O".repeat(64));
-    const schedule = hub.schedules.save(triggerFields);
-    hub.schedules.save({ ...triggerFields, recurrence: { trigger: "other" } });
+    const schedule = createSchedule(triggerFields);
+    createSchedule({ ...triggerFields, recurrence: { trigger: "other" } });
     const original = await workRequest("original");
     expect(original.status).toBe(202);
     const receipt = await original.json();

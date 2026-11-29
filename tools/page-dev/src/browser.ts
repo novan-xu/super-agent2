@@ -205,6 +205,16 @@ const views = {
       await page.locator(".flows-item[aria-current='true']").waitFor();
     },
   },
+  "flows-triggers": {
+    route: { view: "schedules" },
+    ready: ".flows-filter[aria-pressed='true']",
+    targets: { "project tabs": ".wb-tabs", "flow list": ".flows-list", "flow items": ".flows-item", "trigger chips": ".flows-trigger", "trigger filter": ".flows-filter" },
+    desktop: { "new flow": ".flows-new" },
+    prepare: async (page) => {
+      await page.waitForURL((url) => url.pathname === "/flows" && url.searchParams.get("filter") === "triggers");
+      await page.locator(".flows-item .flows-trigger").first().waitFor();
+    },
+  },
   "flows-menu": {
     route: { view: "flows" },
     ready: ".wb-repo-options .wb-repo-option",
@@ -340,13 +350,6 @@ const views = {
     phone: { "settings back link": ".set-back" },
     desktop: settingsMenu,
   },
-  schedules: {
-    route: { view: "schedules" },
-    ready: ".schedule-card",
-    targets: { "schedule canvas": ".schedules", "schedule proposals": ".schedule-card--proposal", "schedule cards": ".schedule-card:not(.schedule-card--proposal)", "schedule actions": ".schedule-actions button" },
-    phone: { "pending count": ".tab[href='/schedules'] .tab-badge" },
-    desktop: { "pending count": ".nav-btn[href='/schedules'] .count" },
-  },
   remote: {
     route: { view: "remote" },
     ready: ".remote-peer a",
@@ -463,18 +466,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && (name === "repository-menu" || name === "flows-menu")) await checkRepositoryMenu(page);
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
-    if (name === "schedules" && (mode.kind === "check" || await page.locator(".schedule-card--proposal").count() > 0)) {
-      await page.locator(phone ? ".tab[href='/schedules'] .tab-badge" : ".nav-btn[href='/schedules'] .count").waitFor({ timeout: 5000 });
-    }
     const targets = { [phone ? "bottom navigation" : "sidebar"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
     if (mode.kind === "check" && name === "machines" && width === "desktop" && issues.length === 0) await checkLoadSettings(page);
-    if (mode.kind === "check" && name === "schedules" && issues.length === 0) {
-      const proposal = page.locator(".schedule-card--proposal");
-      await proposal.locator("summary").click();
-      await proposal.getByRole("button", { name: "修改", exact: true }).click();
-      issues.push(...await checkLayout(page, width, { "proposal changes": ".schedule-changes dd", "proposal editor": ".schedule-card--proposal .schedule-editor", "editor fields": ".schedule-editor .field" }));
-    }
     if (view.after !== undefined && issues.length === 0) {
       await view.after(page, fixture);
       if (mode.kind === "check") issues.push(...await checkLayout(page, width, {

@@ -1,0 +1,137 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { FlowDefinition, FlowTrigger } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Hub } from "./hub.js";
+import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
+import { startTestHub } from "./testing/http.js";
+
+const minute = 60_000;
+let dataDir: string;
+let clock: TestClock;
+let key: SigningKey;
+let hub: Hub;
+
+beforeEach(async () => {
+  dataDir = mkdtempSync(join(tmpdir(), "hub-flow-triggers-"));
+  clock = new TestClock();
+  key = await signingKey("key-1");
+  hub = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, workTicker: () => () => undefined, scheduleTicker: () => () => undefined });
+  expect(hub.localProjects.create({ slug: "rhino", name: "Rhino", path: join(dataDir, "rhino") }).ok).toBe(true);
+});
+
+afterEach(async () => {
+  await hub?.close();
+  rmSync(dataDir, { recursive: true, force: true });
+});
+
+function definition(...triggers: FlowTrigger[]): FlowDefinition {
+  return {
+    title: "Nightly report",
+    graph: {
+      nodes: [
+        ...triggers.map((trigger, index) => ({ id: `when-${index + 1}`, kind: "trigger" as const, title: `When ${index + 1}`, trigger })),
+        { id: "draft", kind: "agent", title: "Draft", prompt: "Draft the report.", inputs: [], outputs: [{ name: "report", kind: "text" }] },
+        { id: "tell", kind: "output", title: "Tell", destination: { type: "topic" }, inputs: [{ name: "report", kind: "text" }] },
+      ],
+      edges: [{ from: { node: "draft", port: "report" }, to: { node: "tell", port: "report" } }],
+    },
+  };
+}
+
+function confirmed(...triggers: FlowTrigger[]): string {
+  const flow = hub.flows.create("local:rhino", definition(...triggers));
+  hub.flows.confirm(flow.id, 1);
+  return flow.id;
+}
+
+async function post(path: string): Promise<Response> {
+  const base = `http://127.0.0.1:${hub.address.port}`;
+  return fetch(`${base}${path}`, { method: "POST", headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: base }, body: "{}" });
+}
+
+const runs = (flow: string) => hub.flowRuns.list(flow);
+
+describe("flow triggers", () => {
+  it("starts a run at a cron time without a manual start once confirmed, and skips while a run is active", async () => {
+    const pending = hub.flows.create("local:rhino", definition({ type: "cron", cron: "*/10 * * * *" }));
+    expect(hub.flows.get(pending.id)?.triggers).toEqual([]);
+    clock.advance(30 * minute);
+    hub.flowTriggers.tick();
+    expect(runs(pending.id)).toEqual([]);
+    hub.flows.confirm(pending.id, 1);
+    const next = hub.flows.get(pending.id)!.triggers[0]!;
+    expect(next).toMatchObject({ node: "when-1", state: "active", trigger: { type: "cron", cron: "*/10 * * * *" } });
+    expect(next.nextAt).toBeGreaterThan(clock.now());
+    clock.advance(next.nextAt! - clock.now() - 1);
+    hub.flowTriggers.tick();
+    expect(runs(pending.id)).toEqual([]);
+    clock.advance(1);
+    hub.flowTriggers.tick();
+    expect(runs(pending.id)).toMatchObject([{ revision: 1, state: "waiting" }]);
+    expect(hub.flows.get(pending.id)!.triggers[0]!.nextAt).toBe(next.nextAt! + 10 * minute);
+
+    clock.advance(10 * minute);
+    hub.flowTriggers.tick();
+    expect(runs(pending.id)).toHaveLength(1);
+    const topic = hub.flows.get(pending.id)!.topic!;
+    expect(hub.conversations.entries(topic).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("跳过") });
+    expect((await post(`/api/tickets/${runs(pending.id)[0]!.ticket}/stop`)).status).toBe(202);
+    clock.advance(10 * minute);
+    hub.flowTriggers.tick();
+    expect(runs(pending.id)).toHaveLength(2);
+  });
+
+  it("runs a one-time trigger once, and pauses and resumes the flow's triggers", async () => {
+    const flow = confirmed({ type: "once", at: clock.now() + 5 * minute }, { type: "manual" });
+    expect(hub.flows.get(flow)?.triggers).toMatchObject([{ node: "when-1", state: "active", nextAt: clock.now() + 5 * minute }]);
+    expect((await post(`/api/flows/${flow}/pause`)).status).toBe(200);
+    expect(hub.flows.get(flow)?.triggers).toMatchObject([{ state: "paused", nextAt: null }]);
+    clock.advance(6 * minute);
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toEqual([]);
+    expect((await post(`/api/flows/${flow}/resume`)).status).toBe(200);
+    expect(hub.flows.get(flow)?.triggers).toMatchObject([{ state: "completed", nextAt: null }]);
+
+    const later = confirmed({ type: "once", at: clock.now() + 5 * minute });
+    clock.advance(5 * minute);
+    hub.flowTriggers.tick();
+    hub.flowTriggers.tick();
+    expect(runs(later)).toHaveLength(1);
+    expect(hub.flows.get(later)?.triggers).toMatchObject([{ state: "completed", nextAt: null }]);
+    expect((await post(`/api/flows/${later}/delete`)).status).toBe(200);
+    expect(hub.flows.get(later)).toBeUndefined();
+  });
+
+  it("starts a run for a service request and runs once more for requests that arrive during it", async () => {
+    const flow = confirmed({ type: "service", source: "loom" });
+    expect(hub.flowTriggers.request("other")).toBe(0);
+    expect(hub.flowTriggers.request("loom")).toBe(1);
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toHaveLength(1);
+    expect(hub.flowTriggers.request("loom")).toBe(1);
+    expect(hub.flowTriggers.request("loom")).toBe(1);
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toHaveLength(1);
+    expect((await post(`/api/tickets/${runs(flow)[0]!.ticket}/stop`)).status).toBe(202);
+    hub.flowTriggers.tick();
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toHaveLength(2);
+  });
+
+  it("refuses a step the brain runs unless it is a single scheduled step reporting to the topic", () => {
+    const base = definition({ type: "cron", cron: "0 9 * * *" });
+    const brain = { ...base, graph: { ...base.graph, nodes: base.graph.nodes.map((node) => node.kind === "agent" ? { ...node, executor: "brain" as const } : node) } };
+    const flow = hub.flows.create("local:rhino", brain);
+    hub.flows.confirm(flow.id, 1);
+    expect(hub.flows.get(flow.id)).toMatchObject({ scheduled: true, triggers: [{ state: "active" }] });
+    expect(hub.schedules.list().schedules).toMatchObject([{ id: flow.id, title: "Nightly report", instruction: "Draft the report.", recurrence: { cron: "0 9 * * *" } }]);
+    const twice = { ...brain, graph: { ...brain.graph, nodes: [...brain.graph.nodes, { id: "manual", kind: "trigger" as const, title: "Manual", trigger: { type: "manual" as const } }] } };
+    expect(() => hub.flows.propose(flow.id, twice, "editor")).toThrow(/brain-flow/);
+    const worker = hub.flows.propose(flow.id, base, "editor");
+    hub.flows.confirm(flow.id, worker.revision);
+    expect(hub.schedules.list().schedules).toEqual([]);
+    expect(hub.flows.get(flow.id)).toMatchObject({ scheduled: false, triggers: [{ trigger: { type: "cron" }, state: "active" }] });
+  });
+});

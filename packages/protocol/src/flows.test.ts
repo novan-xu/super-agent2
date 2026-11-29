@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  scheduleDefinition,
+  scheduleOfDefinition,
+  isBrainFlow,
   applyFlowPatch,
   checkFlowDefinition,
   flowDiff,
@@ -119,7 +122,7 @@ describe("flow validation rules", () => {
   it("names every rule in the closed list", () => {
     expect([...flowRules]).toEqual([
       "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger",
+      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow",
     ]);
   });
 
@@ -264,5 +267,32 @@ describe("flow patches, diffs and links", () => {
     expect(pagePath({ view: "flows", flow })).toBe(`/flows?flow=${flow}`);
     expect(pageRoute("/flows", `?flow=${flow}`)).toEqual({ view: "flows", flow });
     expect(pageRoute("/flows", "?flow=nope")).toEqual({ view: "flows" });
+  });
+});
+
+describe("scheduled flows", () => {
+  const fields = { title: "清理空间", instruction: "Check free space.", machine: "mac-mini", repository: "owner/repo", recurrence: { cron: "0 3 * * 0" } };
+
+  it("turns a schedule into a flow whose one step the brain runs, and back", () => {
+    const definition = scheduleDefinition(fields);
+    expect(isBrainFlow(definition.graph)).toBe(true);
+    expect(checkFlowDefinition(definition, { runnable: true }).ok).toBe(true);
+    expect(scheduleOfDefinition(definition, "owner/repo")).toEqual(fields);
+    expect(scheduleOfDefinition(definition, "local:rhino")).toEqual({ title: fields.title, instruction: fields.instruction, machine: "mac-mini", recurrence: fields.recurrence });
+    for (const recurrence of [{ at: 1_900_000_000_000 }, { trigger: "loom" }]) {
+      expect(scheduleOfDefinition(scheduleDefinition({ ...fields, recurrence }), null)).toMatchObject({ recurrence });
+    }
+    expect(scheduleOfDefinition({ title: "x", graph: sampleGraph() }, null)).toBeUndefined();
+  });
+
+  it("refuses a brain step with other steps, other outputs or without a timed trigger", () => {
+    const definition = scheduleDefinition(fields);
+    const manual = { ...definition.graph, nodes: definition.graph.nodes.map((node) => node.kind === "trigger" ? { ...node, trigger: { type: "manual" as const } } : node) };
+    expect(rulesOf(manual, false)).toEqual([]);
+    expect(rulesOf(manual, true)).toEqual(["brain-flow"]);
+    const extra = { ...definition.graph, nodes: [...definition.graph.nodes, { id: "pack", kind: "script" as const, title: "Pack", command: "pack", inputs: [], outputs: [] }] };
+    expect(rulesOf(extra, false)).toEqual(["brain-flow"]);
+    const mail = { ...definition.graph, nodes: definition.graph.nodes.map((node) => node.kind === "output" ? { ...node, destination: { type: "transfer" as const } } : node) };
+    expect(rulesOf(mail, false)).toEqual(["brain-flow"]);
   });
 });

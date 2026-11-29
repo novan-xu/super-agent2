@@ -482,19 +482,20 @@ Agent_wring article writing uses the Antigravity model order and code fallback, 
 
 ### Scheduled work
 
+A schedule is a flow whose one agent step the brain runs: a cron, one-time or service trigger, that step with the instruction as its prompt and the work machine as its machine, and an output to the flow's topic.
+The flow's project is the schedule's repository, or none for a daily schedule, and the flow and the schedule share one ID.
+The hub keeps the schedule's timing, runs and pending service batch in `schedules` and writes them from the flow's confirmed revision, so a flow is the only way to create or change a schedule.
 A schedule stores a title, instructions, timing, an optional repository and work machine, and the topic that receives its results.
 Recurring schedules use numeric five-field cron in `HUB_TICKET_TIME_ZONE`.
 Service-triggered schedules use `{ "trigger": "<source>" }` and have no next run time.
 A single run uses an absolute timestamp and keeps its history after completion.
 The schedule records who confirmed its plan and when.
 
-During an active owner turn, the brain calls `propose_schedule` with an English instruction and briefly links to the pending card on 定时.
-The owner confirms, edits and confirms, or discards the proposal on 定时.
-Pending cards stay until the owner acts or a newer proposal replaces a pending edit for the same schedule.
-An edit proposal records the target revision and can apply only while that revision is current.
-The hub saves a confirmed plan as a new schedule or revision and posts a confirmation notice in the schedule's topic.
-`list_schedules`, `pause_schedule`, `resume_schedule` and `delete_schedule` manage existing schedules.
-The owner can also create and edit schedules directly on 定时.
+During an active owner turn, the brain calls `propose_schedule` with an English instruction, which creates a flow in the turn's topic or a pending revision of the schedule's flow, and briefly links to it on 流程.
+The owner confirms, edits and confirms, or discards the pending revision on the canvas.
+The hub applies a confirmed revision as a new schedule or revision and posts a confirmation notice in the flow's topic.
+`list_schedules` reads the schedules and the flows with pending revisions, and `pause_schedule`, `resume_schedule` and `delete_schedule` act on a flow's triggers by its ID, whether the brain or a worker runs its step.
+The owner can also create and edit scheduled flows directly on 流程 by choosing the brain as the agent step's executor.
 
 At a due time or on a service trigger the hub records a run and posts its instruction into its topic as a scheduled input.
 The brain takes this input in a dedicated turn and decides what the work needs at that time.
@@ -513,10 +514,20 @@ The topic receives a short skip notice and keeps the run's output.
 Pausing, editing or deleting a plan invalidates automatic starts from its older revision.
 Work the hub already started continues under its own ticket.
 
+### Flow triggers
+
+A flow whose agent steps workers run starts from its triggers once a revision is confirmed, as well as from 运行.
+A cron trigger uses numeric five-field cron in `HUB_TICKET_TIME_ZONE`, a one-time trigger fires once and then shows as finished, and a manual trigger only marks that the owner runs it by hand; a flow may have several.
+The hub keeps each trigger's state and next time in `flow_triggers`, recomputed when a revision is confirmed, and starts a run of the confirmed revision when one is due.
+A due time that finds a run of the flow still active is skipped with a notice in the flow's topic.
+A service request for a source marks the flow's service triggers, and the flow runs once when no run of it is active, so requests during a run lead to one more run.
+A run that cannot start, for example because an input needs the owner's text, posts the reason in the flow's topic.
+Pausing, resuming and deleting a flow apply to all its triggers, keep a paused flow paused across new revisions, and delete the flow with its triggers.
+
 ### Service requests
 
 The hub accepts authenticated work requests on the internal Docker listener described in [deploy.md](deploy.md#internal-work-requests).
-Each new request joins the pending batch of every active, confirmed trigger schedule bound to that source.
+Each new request joins the pending batch of every active, confirmed trigger schedule bound to that source, and marks the service triggers of flows that workers run.
 The hub saves the receipt and the fan-out together in SQLite, so a retry with the same source, idempotency key and payload returns the original receipt for seven days.
 The request cannot select a schedule revision, set the machine or change the owner's instruction.
 The run input contains the confirmed instruction and a JSON block labelled as untrusted service data.
@@ -1167,7 +1178,7 @@ Kept from it:
 - one accent colour, for primary actions, the current item and counts that ask for attention
 - state dots in fixed hues that never take the accent colour
 - a sidebar on wide screens and a tab bar on phones
-- the navigation: 工作台, 对话, 待办, 流程, 定时, with 设置 last
+- the navigation: 工作台, 对话, 待办, 流程, with 设置 last
 - start cards in 工作台: what can start now, and what comes after it
 
 Changed by this design:
@@ -1195,11 +1206,9 @@ Changed by this design:
   新本地项目 posts to `/api/local-projects`, optionally with the scaffold, and then lists the machines that report the folder reachable.
   Each project tab shows a flow list, a canvas and a conversation pane, each with an empty state until flows exist.
   On a phone the page shows the tabs and the flow list read-only and hides the canvas and the conversation.
-- 定时 uses a canvas of cards with a 待确认 group and persistent cards for active, paused and completed schedules.
-  The tab counts pending proposals, and each proposal links to its source topic and shows the changes when it proposes an edit.
-  Confirmed cards show the recurrence, next run or triggering service, and latest outcome.
-  The owner can create, edit, pause, resume and delete schedules on the canvas.
-  The run history links to topic messages and visible tickets, and the workbench marks tickets that came from schedules.
+- 流程 took over 定时: the 全部 tab lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
+  `/schedules` opens 流程 with that filter, and an old proposal link opens the flow it became.
+  The canvas pauses, resumes and deletes a flow's triggers, and the workbench marks tickets that came from schedules.
 - 对话 keeps a switch at the top, 代码 | 日常 | 传输.
   代码 shows all repository topics or the topics in one selected repository.
   日常 shows daily topics, including System.

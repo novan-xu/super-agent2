@@ -17,10 +17,6 @@ const ScheduleRow = z.object({
   id: z.string(), topic: z.string(), fields: z.string(), next_at: z.number().nullable(),
   state: ScheduleState, confirmed_at: z.number(), revision: z.number(),
 });
-const ProposalRow = z.object({
-  id: z.string(), topic: z.string(), fields: z.string(), target: z.string().nullable(), target_revision: z.number().nullable(),
-  created_at: z.number(),
-});
 const RunRow = z.object({
   id: z.string(), schedule: z.string(), revision: z.number(), due_at: z.number(), entry: z.string(),
   result_entry: z.string().nullable(),
@@ -94,6 +90,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
   const findReceipt = connection.prepare("SELECT id, body_hash FROM work_request_receipts WHERE source = ? AND key = ?");
   const sourceLimit = connection.prepare("SELECT 1 FROM work_request_receipts WHERE source = ? AND received_at > ? LIMIT 1 OFFSET ?");
   const insertReceipt = connection.prepare("INSERT INTO work_request_receipts (source, key, id, body_hash, received_at) VALUES (?, ?, ?, ?, ?)");
+  const anySchedule = connection.prepare("SELECT 1 FROM schedules WHERE id = ?");
   const insertSchedule = connection.prepare(`INSERT INTO schedules (id, topic, fields, state, next_at, confirmed_at, confirmed_by)
     VALUES (?, ?, ?, 'active', ?, ?, ?)`);
   const updateSchedule = connection.prepare(`UPDATE schedules SET fields = ?, state = ?, next_at = ?, confirmed_at = ?, confirmed_by = ?, revision = revision + 1
@@ -102,13 +99,6 @@ export function createSchedules({ database, clock, conversations, tickets, chain
   const advance = connection.prepare("UPDATE schedules SET next_at = ? WHERE id = ?");
   const completeOnce = connection.prepare(`UPDATE schedules SET state = 'completed' WHERE id = ? AND revision = ? AND state = 'active'
     AND next_at IS NULL AND json_type(fields, '$.recurrence.at') IS NOT NULL`);
-  const insertProposal = connection.prepare(`INSERT INTO schedule_proposals (id, topic, fields, target, target_revision, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)`);
-  const selectProposals = connection.prepare("SELECT * FROM schedule_proposals ORDER BY created_at DESC, rowid DESC");
-  const selectProposal = connection.prepare("SELECT * FROM schedule_proposals WHERE id = ?");
-  const countProposals = connection.prepare("SELECT count(*) AS pending FROM schedule_proposals");
-  const deleteProposal = connection.prepare("DELETE FROM schedule_proposals WHERE id = ?");
-  const deleteTargetProposal = connection.prepare("DELETE FROM schedule_proposals WHERE target = ?");
   const insertRun = connection.prepare("INSERT INTO schedule_runs (id, schedule, revision, due_at, entry, state) VALUES (?, ?, ?, ?, ?, ?)");
   const runView = `SELECT r.*, e.conversation_id AS topic, e.created_at AS at, t.state AS turn_state,
     (SELECT reply.id FROM conversation_entries reply WHERE reply.turn_id = t.id AND reply.kind = 'text' AND reply.hidden = 0
@@ -133,7 +123,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
   let unsubscribe: (() => void) | undefined;
   let closed = false;
   const listeners = new Set<(pending: number) => void>();
-  const pendingCount = () => z.number().parse(countProposals.get()?.pending);
+  const pendingCount = () => 0;
   const changed = () => {
     const pending = pendingCount();
     for (const listener of listeners) listener(pending);
@@ -153,11 +143,6 @@ export function createSchedules({ database, clock, conversations, tickets, chain
 
   const rowOf = (id: string) => ScheduleRow.optional().parse(selectSchedule.get(id));
   const fieldsOf = (row: { fields: string }): ScheduleFields => ScheduleFields.parse(JSON.parse(row.fields));
-  const proposalOf = (id: string) => {
-    const proposal = ProposalRow.optional().parse(selectProposal.get(id));
-    if (proposal === undefined) throw new ScheduleRefused("This proposal is no longer pending.", "not_found");
-    return proposal;
-  };
   const runOf = (raw: unknown): ScheduleRun => {
     const run = RunRow.parse(raw);
     const related = runTickets.all(run.id).map((item) => {
@@ -182,14 +167,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
 
   const list = (): ScheduleList => ({
     timeZone,
-    proposals: selectProposals.all().map((raw) => {
-      const row = ProposalRow.parse(raw);
-      const topic = conversations.get(row.topic);
-      return {
-        id: row.id, fields: fieldsOf(row), topic: topic?.id ?? row.topic, topicRepository: topic?.repository ?? null,
-        target: row.target, targetRevision: row.target_revision, createdAt: row.created_at,
-      };
-    }),
+    proposals: [],
     schedules: selectAll.all().map((raw) => {
       const row = ScheduleRow.parse(raw);
       const topic = conversations.get(row.topic);
@@ -210,22 +188,21 @@ export function createSchedules({ database, clock, conversations, tickets, chain
     return next;
   };
 
-  const save = (fields: ScheduleFields, topic: string | undefined, target?: string, revision?: number): { id: string; topic: string } => {
-    if (target !== undefined) {
-      const row = rowOf(target);
-      if (row === undefined || (revision !== undefined && row.revision !== revision)) {
-        throw new ScheduleRefused("The schedule changed or was deleted. Read it again.", "conflict");
-      }
-      const next = validate(fields);
-      updateSchedule.run(JSON.stringify(fields), row.state === "paused" ? "paused" : "active", next, clock.now(), owner, target);
-      clearTrigger.run(target);
-      return { id: target, topic: row.topic };
-    }
+  const apply = (id: string, fields: ScheduleFields, topic: string | null): void => {
     const next = validate(fields);
-    const id = randomUUID();
-    const destination = topic === undefined ? storeTopic(database, clock.now(), fields.title, { repository: fields.repository ?? null }) : topic;
+    const row = rowOf(id);
+    if (row !== undefined) {
+      updateSchedule.run(JSON.stringify(fields), row.state === "paused" ? "paused" : "active", next, clock.now(), owner, id);
+      clearTrigger.run(id);
+      return;
+    }
+    if (anySchedule.get(id) !== undefined) {
+      updateSchedule.run(JSON.stringify(fields), "active", next, clock.now(), owner, id);
+      clearTrigger.run(id);
+      return;
+    }
+    const destination = topic ?? storeTopic(database, clock.now(), fields.title, { repository: fields.repository ?? null });
     insertSchedule.run(id, destination, JSON.stringify(fields), next, clock.now(), owner);
-    return { id, topic: destination };
   };
 
   const change = (id: string, action: ScheduleAction): void => {
@@ -362,52 +339,28 @@ export function createSchedules({ database, clock, conversations, tickets, chain
       return result;
     },
     history: (id: string) => rowOf(id) === undefined ? undefined : { runs: recent.all(id, -1).map(runOf) },
-    save: (fields: ScheduleFields, target?: string, revision?: number): string => {
-      const saved = transaction(() => save(fields, undefined, target, revision));
-      if (target === undefined) conversations.announce(saved.topic);
-      changed();
-      return saved.id;
-    },
     change,
     pendingCount,
     subscribe: (listener: (pending: number) => void) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    propose: (fields: ScheduleFields, turn: TicketTurn, target?: string): string => {
-      requireOwner(turn);
-      validate(fields);
-      const id = randomUUID();
-      transaction(() => {
-        const row = target === undefined ? undefined : rowOf(target);
-        if (target !== undefined) {
-          if (row === undefined) throw new ScheduleRefused("This schedule was deleted.");
-          deleteTargetProposal.run(target);
-        }
-        insertProposal.run(id, turn.conversation, JSON.stringify(fields), target ?? null, row?.revision ?? null, clock.now());
-      });
-      changed();
-      return id;
+    apply: (id: string, fields: ScheduleFields, topic: string | null): void => {
+      apply(id, fields, topic);
     },
-    confirm: (id: string, edited?: ScheduleFields): void => {
-      const entry = randomUUID();
-      transaction(() => {
-        const proposal = proposalOf(id);
-        const fields = edited ?? fieldsOf(proposal);
-        const topic = conversations.get(proposal.topic)?.id ?? proposal.topic;
-        const saved = save(fields, topic, proposal.target ?? undefined, proposal.target_revision ?? undefined);
-        const destination = conversations.get(saved.topic)?.id ?? saved.topic;
-        const message = proposal.target === null ? "schedule.notice.confirmed" : "schedule.notice.revised";
-        conversations.writePromptNotice(entry, destination, text(message, { title: fields.title }));
-        deleteProposal.run(id);
-      });
-      conversations.announceEntry(entry);
-      changed();
+    remove: (id: string): void => {
+      if (rowOf(id) === undefined) return;
+      changeState.run("deleted", null, id);
+      clearTrigger.run(id);
     },
-    discard: (id: string): void => {
-      if (deleteProposal.run(id).changes === 0) throw new ScheduleRefused("This proposal is no longer pending.", "not_found");
-      changed();
+    status: (id: string): { readonly state: z.infer<typeof ScheduleState>; readonly nextAt: number | null } | undefined => {
+      const row = rowOf(id);
+      return row === undefined ? undefined : { state: row.state, nextAt: row.state === "active" ? row.next_at : null };
     },
+    exists: (id: string): boolean => rowOf(id) !== undefined,
+    requireOwner,
+    changed,
+    validate: (fields: ScheduleFields): void => { validate(fields); },
     changeFromTurn: (id: string, action: ScheduleAction, turn: TicketTurn): void => {
       requireOwner(turn);
       change(id, action);

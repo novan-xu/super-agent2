@@ -65,7 +65,7 @@ import { TicketError, type TicketService } from "./tickets.js";
 import { type TicketTurn, TicketWriteRefused } from "./ticket-versions.js";
 import { LightTaskRequest, type LightTasks } from "./light-tasks.js";
 import type { LocalProjects } from "./local-projects.js";
-import { applyFlowPatch, FlowDefinition, FlowId, FlowPatch, type FlowProblem, pagePath, ScheduleFields, ScheduleId } from "@super-agent2/protocol";
+import { applyFlowPatch, FlowDefinition, FlowId, FlowPatch, type FlowProblem, type FlowTriggerAction, pagePath, ScheduleFields, ScheduleId, scheduleDefinition } from "@super-agent2/protocol";
 import { FlowRefused, type Flows } from "./flows.js";
 import { ScheduleRefused, type Schedules } from "./schedules.js";
 import type { TaskTickets } from "./task-tickets.js";
@@ -293,6 +293,7 @@ export interface TicketTools {
   readonly light?: LightTasks;
   readonly schedules?: Schedules;
   readonly flows?: Flows;
+  readonly flowAction?: (flow: string, action: FlowTriggerAction) => boolean;
   readonly chains?: ChainArranger;
   readonly defaults?: StartDefaults;
   readonly openaiCost?: () => import("@super-agent2/protocol").OpenAICost;
@@ -780,7 +781,7 @@ function scheduleDefinitions(agentWring: boolean) {
         "Read list_schedules first for existing plans and the hub time zone.",
         "Write the run's scope and limits in English and give the card a short title in the owner's language.",
         "Use a five-field numeric cron in hub time, an epoch timestamp in milliseconds, or a registered service name. Pass schedule to revise a plan.",
-        "The owner confirms the pending card on 定时. Reply briefly in Chinese with the card link and end the turn.",
+        "The plan becomes a flow whose step the brain runs; the owner confirms the pending revision on 流程. Reply briefly in Chinese with the link and end the turn.",
       ].join(" "),
       inputSchema: z.toJSONSchema(ScheduleProposalArguments, { io: "input" }),
     },
@@ -1236,7 +1237,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           return { text: JSON.stringify({ project, flows: flows.list(project) }) };
         }
         const flow = flows.get(id);
-        if (flow === undefined || project === null || flow.project.toLowerCase() !== project.toLowerCase()) {
+        if (flow === undefined || (flow.project?.toLowerCase() ?? null) !== (project?.toLowerCase() ?? null)) {
           return { text: `Flow ${id} is not in this topic's project${project === null ? "" : ` ${project}`}. Only flows of the topic's project can be read or revised here.`, isError: true };
         }
         if (name === "read_flow") {
@@ -1264,16 +1265,48 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         }
       }
       case "list_schedules": {
-        return tools.schedules === undefined ? undefined : { text: JSON.stringify(tools.schedules.list()) };
+        if (tools.schedules === undefined) return undefined;
+        const pending = tools.flows?.list().filter((flow) => flow.pending > 0).map((flow) => ({ flow: flow.id, title: flow.title, latestRevision: flow.latestRevision, scheduled: flow.scheduled })) ?? [];
+        const { proposals: _proposals, ...list } = tools.schedules.list();
+        return { text: JSON.stringify({ ...list, pendingFlowRevisions: pending }) };
       }
       case "propose_schedule": {
-        if (tools.schedules === undefined) return undefined;
+        const flows = tools.flows;
+        if (tools.schedules === undefined || flows === undefined) return undefined;
         const parsed = ScheduleProposalArguments.safeParse(raw);
         if (!parsed.success) return invalid(parsed.error);
         const { schedule, ...fields } = parsed.data;
-        const proposal = tools.schedules.propose(fields, writeTurn(), schedule);
-        const link = pagePath({ view: "schedules", proposal });
-        return { text: `Schedule proposal ${proposal} is pending. Tell the owner briefly in Chinese that the card is ready on [定时](${link}) for their confirmation. End the turn.` };
+        const turn = writeTurn();
+        tools.schedules.requireOwner(turn);
+        tools.schedules.validate(fields);
+        const definition = scheduleDefinition(fields);
+        let id: string;
+        let revision: number;
+        try {
+          if (schedule !== undefined) {
+            if (flows.get(schedule) === undefined) return { text: `There is no schedule ${schedule}. Nothing was proposed.`, isError: true };
+            const proposed = flows.propose(schedule, definition, "brain");
+            id = schedule;
+            revision = proposed.revision;
+          } else {
+            const topic = options.conversations.get(turn.conversation);
+            const project = fields.repository ?? topic?.repository ?? null;
+            let created;
+            try {
+              created = flows.create(project, definition, "brain", turn.conversation);
+            } catch (error) {
+              if (!(error instanceof FlowRefused) || error.code !== "not_found") throw error;
+              created = flows.create(null, definition, "brain", turn.conversation);
+            }
+            id = created.id;
+            revision = created.latestRevision;
+          }
+        } catch (error) {
+          if (!(error instanceof FlowRefused)) throw error;
+          return { text: [error.message, ...(error.problems.length === 0 ? [] : [problemText(error.problems)])].join("\n"), isError: true };
+        }
+        const link = pagePath({ view: "flows", flow: id });
+        return { text: `Schedule proposal for flow ${id} is pending as revision ${revision}. Tell the owner briefly in Chinese that it waits on [流程](${link}) for their confirmation. End the turn.` };
       }
       case "pause_schedule":
       case "resume_schedule":
@@ -1282,7 +1315,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const parsed = ScheduleIdArguments.safeParse(raw);
         if (!parsed.success) return invalid(parsed.error);
         const action = name === "pause_schedule" ? "pause" : name === "resume_schedule" ? "resume" : "delete";
-        tools.schedules.changeFromTurn(parsed.data.schedule, action, writeTurn());
+        tools.schedules.requireOwner(writeTurn());
+        if (tools.flowAction?.(parsed.data.schedule, action) !== true) return { text: `There is no schedule or flow ${parsed.data.schedule}.`, isError: true };
         return { text: `Schedule ${parsed.data.schedule}: ${action} applied.` };
       }
       case "run_scheduled_light_task": {

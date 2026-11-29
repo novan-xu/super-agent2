@@ -184,6 +184,9 @@ function KindFields({ node, update }: { readonly node: FlowNode; readonly update
           update({ ...rest, ...(node.machine === undefined ? {} : { machine: node.machine }), ...(node.separateSession === true ? { separateSession: true } : {}), ...(tools.length === 0 ? {} : { tools }) });
         }} />
         <TextField label={text("flows.field.machine")} value={node.machine ?? ""} commit={(value) => update({ ...rest, ...(node.tools === undefined ? {} : { tools: node.tools }), ...(node.separateSession === true ? { separateSession: true } : {}), ...(value.trim() === "" ? {} : { machine: value.trim() }) })} />
+        <Choice label={text("flows.field.executor")} name="executor" value={node.executor ?? "worker"} options={["worker", "brain"] as const}
+          labelOf={(executor) => text(`flows.executor.${executor}`)}
+          change={(executor) => { const { executor: _executor, ...plain } = node; update(executor === "brain" ? { ...plain, executor } : plain); }} />
         <Toggle label={text("flows.field.separate")} value={node.separateSession === true} change={(separate) => update({ ...rest, ...(node.tools === undefined ? {} : { tools: node.tools }), ...(node.machine === undefined ? {} : { machine: node.machine }), ...(separate ? { separateSession: true } : {}) })} />
       </>;
     }

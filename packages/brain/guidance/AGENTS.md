@@ -100,6 +100,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Prefer a script step for a fixed procedure, and keep agent steps for work that needs judgement.
 - Add a check for anything that must hold, such as a file that must exist or a script that must pass.
 - Propose changes with `propose_flow_revision`, as a patch for small edits; the owner confirms or discards the pending revision on the canvas, and you never can.
+- A schedule is a flow whose one step you run at its trigger; `propose_schedule` writes such a flow, and the schedule tools act on its triggers by the flow's ID.
 
 ## Issues and chains
 
