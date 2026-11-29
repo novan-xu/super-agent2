@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FlowDetail, FlowExport, FlowGraph, FlowProblem, FlowRevision } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { storeTopic } from "./conversations.js";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
+import { attachBrain, requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
 
 let dataDir: string;
@@ -189,5 +191,84 @@ describe("flows API", () => {
     await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {});
     stop();
     expect(seen).toEqual([`local:rhino ${flow.id}`, `local:rhino ${flow.id}`]);
+  });
+});
+
+describe("flow topics and brain tools", () => {
+  const agentStep = { id: "summarize", kind: "agent", title: "Summarize", prompt: "Summarize the model.", inputs: [{ name: "model", kind: "file" }], outputs: [{ name: "summary", kind: "text" }] };
+  const summaryEdge = { from: { node: "design", port: "model" }, to: { node: "summarize", port: "model" } };
+
+  it("gives each flow a topic in its project", async () => {
+    const flow = await create();
+    expect(flow.topic).not.toBeNull();
+    const topic = hub.conversations.get(flow.topic!);
+    expect(topic).toMatchObject({ title: "Massing", repository: "local:rhino" });
+    expect(hub.flows.forTopic(flow.topic!)?.id).toBe(flow.id);
+  });
+
+  it("reads the flow of its own topic and lists the flows of a project topic", async () => {
+    const flow = await create();
+    const brain = attachBrain(hub);
+    const own = await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, flow.topic!));
+    expect(own.isError, own.text).toBe(false);
+    const read = JSON.parse(own.text) as { flow: FlowDetail; latest: FlowRevision; link: string };
+    expect(read.flow.id).toBe(flow.id);
+    expect(read.latest).toMatchObject({ revision: 1, state: "pending" });
+    expect(read.latest.definition.graph).toEqual(graph());
+    expect(read.link).toBe(`/flows?flow=${flow.id}`);
+    const projectTopic = storeTopic(hub.database, clock.now(), "Rhino", { repository: "local:rhino" });
+    const listed = JSON.parse((await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, projectTopic))).text) as { flows: FlowDetail[] };
+    expect(listed.flows.map((item) => item.id)).toEqual([flow.id]);
+  });
+
+  it("refuses flows of another project", async () => {
+    const flow = await create();
+    hub.localProjects.create({ slug: "garden", name: "Garden", path: join(dataDir, "garden") });
+    const brain = attachBrain(hub);
+    const elsewhere = storeTopic(hub.database, clock.now(), "Garden", { repository: "local:garden" });
+    const read = await requestBrainTool(hub, "read_flow", { flow: flow.id }, startToolTurn(brain, elsewhere));
+    expect(read).toMatchObject({ isError: true });
+    expect(read.text).toContain("not in this topic's project local:garden");
+    const daily = hub.conversations.create().id;
+    expect(await requestBrainTool(hub, "read_flow", { flow: flow.id }, startToolTurn(brain, daily))).toMatchObject({ isError: true });
+    const proposed = await requestBrainTool(hub, "propose_flow_revision", { flow: flow.id, basedOn: 1, patch: { addNodes: [agentStep] } }, startToolTurn(brain, elsewhere));
+    expect(proposed.isError).toBe(true);
+    expect(hub.flows.get(flow.id)?.latestRevision).toBe(1);
+  });
+
+  it("proposes a patch as a pending brain revision that only the owner confirms", async () => {
+    const flow = await create();
+    const brain = attachBrain(hub);
+    const result = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: { addNodes: [agentStep], addEdges: [summaryEdge] } }, startToolTurn(brain, flow.topic!));
+    expect(result.isError, result.text).toBe(false);
+    expect(result.text).toContain(`[流程](/flows?flow=${flow.id})`);
+    const detail = hub.flows.get(flow.id)!;
+    expect(detail.revisions[1]).toMatchObject({ revision: 2, origin: "brain", basedOn: 1, state: "pending" });
+    expect(detail.confirmedRevision).toBeNull();
+    expect(hub.flows.revision(flow.id, 2)?.definition.graph.nodes.map((node) => node.id)).toContain("summarize");
+    const tools = await requestBrainTool(hub, "confirm_flow_revision", { flow: flow.id, revision: 2 }, startToolTurn(brain, flow.topic!));
+    expect(tools.isError).toBe(true);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/2/confirm`, {})).status).toBe(200);
+  });
+
+  it("refuses invalid proposals with the failing rule and stale or ambiguous ones", async () => {
+    const flow = await create();
+    const brain = attachBrain(hub);
+    const turn = startToolTurn(brain, flow.topic!);
+    const invalid = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: { addNodes: [agentStep] } }, turn);
+    expect(invalid.isError).toBe(true);
+    expect(invalid.text).toContain("missing-input");
+    const unknown = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: { removeNodes: ["ghost"] } }, turn);
+    expect(unknown).toMatchObject({ isError: true });
+    expect(unknown.text).toContain("ghost");
+    const both = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: {}, definition: { title: "X", graph: graph() } }, turn);
+    expect(both).toMatchObject({ isError: true });
+    const malformed = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, definition: { title: "X", graph: { nodes: [{ id: "a", kind: "branch" }], edges: [] } } }, turn);
+    expect(malformed).toMatchObject({ isError: true });
+    expect((await call("POST", `/api/flows/${flow.id}/revisions`, { definition: { title: "Owner edit", graph: graph() } })).status).toBe(201);
+    const stale = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, definition: { title: "Brain edit", graph: graph() } }, turn);
+    expect(stale.isError).toBe(true);
+    expect(stale.text).toContain("read revision 2");
+    expect(hub.flows.get(flow.id)?.latestRevision).toBe(2);
   });
 });

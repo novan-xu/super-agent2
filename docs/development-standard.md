@@ -43,10 +43,10 @@ The lockfile verifies the Playwright packages, and the browser installer verifie
 When updating Playwright, update the browser download version and checksums in `tools/page-dev/src/chromium.ts` to match the release.
 Run `pnpm check` for all checks or run `pnpm layout` after `pnpm build` to rerun the browser checks alone.
 The check opens the built page in the page development harness with sample data and checks horizontal overflow and key element bounds at 390 × 844 and 1440 × 900 in the light theme.
-Long code blocks, tables and repository tabs may scroll inside their own bounded containers.
+Long code blocks, tables, repository tabs and the flow canvas may scroll inside their own bounded containers.
 
 After `pnpm build`, use `pnpm screenshot --view transfer --width phone --out <dir>` to capture the transfer view with its HTML preview open.
-The view names are `code`, `daily`, `workbench-canvas`, `workbench-conversation`, `repository-menu`, `flows`, `flows-menu`, `flows-new-repository`, `flows-new-local`, `ticket`, `transfer`, `settings`, `appearance`, `machines`, `models`, `repositories`, `memory`, `todos`, `todos-planned`, `todos-lists`, `todo-detail`, `todo-reminders`, `connections`, `schedules`, `history`, `remote` and `remote-conversation`.
+The view names are `code`, `daily`, `workbench-canvas`, `workbench-conversation`, `repository-menu`, `flows`, `flows-canvas`, `flows-menu`, `flows-new-repository`, `flows-new-local`, `ticket`, `transfer`, `settings`, `appearance`, `machines`, `models`, `repositories`, `memory`, `todos`, `todos-planned`, `todos-lists`, `todo-detail`, `todo-reminders`, `connections`, `schedules`, `history`, `remote` and `remote-conversation`.
 Omit `--width` to capture both widths, or use `--width desktop` for the desktop width alone.
 The command writes PNGs named `<view>-<width>.png` to `--out`, then falls back to `SUPERAGENT2_ARTIFACTS_DIR` if set, or the current directory.
 Use `--page-dir <built page dir>` with `pnpm layout` or `pnpm screenshot` to use a compatible build from another revision with the same sample data and viewport.

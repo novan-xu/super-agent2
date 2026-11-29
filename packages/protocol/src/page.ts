@@ -1,5 +1,6 @@
 import { ConversationId, MessageId, type TopicScope } from "./conversations.js";
 import { ProjectName } from "./repositories.js";
+import { FlowId } from "./flows.js";
 import { ScheduleId } from "./schedules.js";
 import { SettingsSection } from "./settings.js";
 import { TodoId, type TodoView } from "./todos.js";
@@ -14,6 +15,7 @@ export type PageRoute =
   | { readonly view: "ticket"; readonly ticket: number }
   | { readonly view: "settings"; readonly section: SettingsSection }
   | { readonly view: "schedules"; readonly proposal: string }
+  | { readonly view: "flows"; readonly flow: string }
   | { readonly view: "todos"; readonly selection: TodoView }
   | { readonly view: "todos"; readonly todo: string }
   | { readonly view: Exclude<PageView, "conversations"> };
@@ -83,6 +85,11 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
     const proposal = ScheduleId.safeParse(new URLSearchParams(search).get("proposal"));
     return { view, ...(proposal.success ? { proposal: proposal.data } : {}) };
   }
+  if (view === "flows") {
+    if (conversation !== undefined) return undefined;
+    const flow = FlowId.safeParse(new URLSearchParams(search).get("flow"));
+    return { view, ...(flow.success ? { flow: flow.data } : {}) };
+  }
   if (view === "todos") {
     if (conversation !== undefined) return undefined;
     const params = new URLSearchParams(search);
@@ -118,6 +125,8 @@ export function pagePath(route: PageRoute): string {
       return "section" in route ? `/settings/${route.section}` : "/settings";
     case "schedules":
       return "proposal" in route ? `/schedules?proposal=${encodeURIComponent(route.proposal)}` : "/schedules";
+    case "flows":
+      return "flow" in route ? `/flows?flow=${encodeURIComponent(route.flow)}` : "/flows";
     case "todos":
       if ("todo" in route) return `/todos?todo=${encodeURIComponent(route.todo)}`;
       if (!("selection" in route) || route.selection === "today") return "/todos";

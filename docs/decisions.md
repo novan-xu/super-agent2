@@ -4289,3 +4289,33 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Report the level in the detail of the existing `prepared` step of the timeline.
 - **Why:** It needs no new event kind, no protocol change and no page change, and the step already lists what the runner prepared.
 - **Other options:** A new work event with its own display on the ticket page.
+
+## 2026-11-29 — Flow canvas and flow conversation (#420)
+
+- **Chosen:** Build the canvas from absolutely placed HTML nodes and an SVG layer for edges in the web package, with no graph library.
+- **Why:** The issue sizes flows at tens of nodes, port positions follow from fixed row heights, and a library would add a dependency for drag and connect alone.
+- **Other options:** A small pinned graph library such as React Flow.
+
+- **Chosen:** Put the node settings and the flow conversation in one side pane with a switch, and open the settings when a node or edge is selected.
+- **Why:** A fourth column would leave the canvas too narrow at 1440 pixels, and the owner edits nodes or talks to the brain, rarely both at once.
+- **Other options:** Settings below the canvas, or a floating panel over it.
+
+- **Chosen:** Offer connections both by dragging from an output handle to an input handle and from a list of compatible outputs for each input in the settings pane.
+- **Why:** Dragging is the natural canvas gesture, and the list works with a keyboard and in tests without pointer geometry.
+- **Other options:** Dragging alone.
+
+- **Chosen:** Let the brain propose either a complete definition or a patch of added, replaced and removed nodes and edges, applied to the revision it names.
+- **Why:** The issue allows both, and a patch keeps small edits short and less error-prone than restating the graph.
+- **Other options:** Complete definitions only.
+
+- **Chosen:** Restrict the brain's flow tools to the flows of the topic's project, defaulting to the flow of a flow's own topic.
+- **Why:** The issue asks for the current flow's project, and a project topic can then also find and revise its flows.
+- **Other options:** Allow only the flow of the current flow topic.
+
+- **Chosen:** Let the canvas board scroll inside its pane, and exempt it from the layout check's viewport rule as code blocks and tables are.
+- **Why:** A flow with several columns is wider than the pane at 1440 pixels, and scrolling the board keeps the page itself free of horizontal overflow.
+- **Other options:** Shrink the nodes to fit, or zoom the canvas.
+
+- **Chosen:** Keep the phone view read-only with the steps in run order and their ports, and hide creating flows there.
+- **Why:** The issue asks for a read-only phone rendering, and editing a graph needs a desktop.
+- **Other options:** Hide flows on phones entirely.

@@ -163,6 +163,13 @@ export function App() {
     if (current !== workRepository) selectWorkRepository(current);
   }, [page.settings, workRepositories, selectWorkRepository, workRepository]);
   const [flowProject, setFlowProject] = useState<string | undefined>(undefined);
+  const [flowTopic, setFlowTopic] = useState<string | null>(null);
+  const flowId = route.view === "flows" && "flow" in route ? route.flow : undefined;
+  const selectFlow = useCallback((flow: string | null) => navigate(flow === null ? { view: "flows" } : { view: "flows", flow }), [navigate]);
+  const selectFlowProject = useCallback((project: string | null | undefined) => {
+    setFlowProject(project ?? undefined);
+    if (flowId !== undefined) navigate({ view: "flows" }, true);
+  }, [flowId, navigate]);
   const [repositoryDialog, setRepositoryDialog] = useState(false);
   const [localDialog, setLocalDialog] = useState(false);
   const flowItems = useMemo<ProjectItem[]>(() => {
@@ -194,7 +201,7 @@ export function App() {
   const workScope = useMemo(() => workbenchScope(workRepository), [workRepository]);
   const inWorkbench = route.view === "workbench";
   const inFlows = route.view === "flows";
-  const conversationId = inWorkbench ? workTopic : route.view === "conversations" ? route.conversation : null;
+  const conversationId = inWorkbench ? workTopic : inFlows ? (flowId === undefined ? null : flowTopic) : route.view === "conversations" ? route.conversation : null;
   const inConversation = route.view === "conversations" || route.view === "home";
   const inTransfer = route.view === "transfer";
   useEffect(() => {
@@ -416,7 +423,7 @@ export function App() {
       collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />}
       headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
         creations={[{ key: "repository", label: text("flows.newRepository"), open: () => setRepositoryDialog(true) }, { key: "local", label: text("flows.newLocal"), open: () => setLocalDialog(true) }]}
-        tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={(project) => setFlowProject(project ?? undefined)}
+        tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={selectFlowProject}
         pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <RepositoryTabs repositories={page.settings?.repositories ?? []} localProjects={page.settings?.localProjects ?? []} tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={(repository) => { selectWorkRepository(repository); setWorkTicket(null); setWorkPane("canvas"); }} pin={(repository, pinned) => controller.setPinned(repository, pinned)} order={(repositories) => controller.setRepositoryOrder(repositories)} /> : undefined}
       actions={<>
         {peer === undefined ? null : <a className="btn btn-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="od-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
@@ -486,7 +493,15 @@ export function App() {
         />
       ) : route.view === "flows" ? (
         <>
-          <FlowsView projects={flowItems} selected={flowProject} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []} />
+          <FlowsView projects={flowItems} selected={flowProject} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
+            flow={flowId} selectFlow={selectFlow} openProject={openProject} topicChanged={setFlowTopic} update={page.flowsChanged}
+            conversation={flowTopic === null ? null : <ConversationView
+              waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
+              compact conversation={conversationId} scope={scope} state={currentTopic} stream={null}
+              list={page.list} status={page.status} linked={linked} model={model}
+              hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
+              send={send} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
+            />} />
           <NewRepositoryDialog open={repositoryDialog} close={() => setRepositoryDialog(false)} actions={projectActions} done={openProject} />
           <NewLocalProjectDialog open={localDialog} close={() => setLocalDialog(false)} actions={projectActions} machines={page.settings?.machines ?? []} projects={page.settings?.localProjects ?? []} done={openProject} />
         </>

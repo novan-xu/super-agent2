@@ -1,0 +1,287 @@
+import { text } from "@super-agent2/catalog";
+import {
+  type FlowDefinition,
+  type FlowInputPort,
+  type FlowInputSource,
+  type FlowNode,
+  type FlowOutputDestination,
+  type FlowOutputPort,
+  type FlowPortKind,
+  type FlowProblem,
+  type FlowTrigger,
+  flowInputs,
+  flowOutputs,
+  flowPortKinds,
+} from "@super-agent2/protocol";
+import { type ReactNode, useEffect, useState } from "react";
+import { compatibleOutputs, type FlowEditAction, type FlowSelection } from "../live/flow-editor.js";
+
+export interface FlowInspectorProps {
+  readonly draft: FlowDefinition;
+  readonly selected: FlowSelection;
+  readonly problems: readonly FlowProblem[];
+  readonly dispatch: (action: FlowEditAction) => void;
+}
+
+function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return <label className="flows-field"><span className="muted">{label}</span>{children}</label>;
+}
+
+function TextField({ label, value, commit, multiline = false, name }: { readonly label: string; readonly value: string; readonly commit: (value: string) => void; readonly multiline?: boolean; readonly name?: string }) {
+  const [current, setCurrent] = useState(value);
+  useEffect(() => setCurrent(value), [value]);
+  const done = () => { if (current !== value) commit(current); };
+  return <Field label={label}>
+    {multiline
+      ? <textarea className="field" name={name} rows={4} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done} />
+      : <input className="field" name={name} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done}
+        onKeyDown={(event) => { if (event.key === "Enter") done(); }} />}
+  </Field>;
+}
+
+function Choice<T extends string>({ label, value, options, labelOf, change, name }: {
+  readonly label: string; readonly value: T; readonly options: readonly T[]; readonly labelOf: (value: T) => string; readonly change: (value: T) => void; readonly name?: string;
+}) {
+  return <Field label={label}>
+    <select className="field" name={name} value={value} onChange={(event) => change(event.target.value as T)}>
+      {options.map((option) => <option key={option} value={option}>{labelOf(option)}</option>)}
+    </select>
+  </Field>;
+}
+
+function Toggle({ label, value, change }: { readonly label: string; readonly value: boolean; readonly change: (value: boolean) => void }) {
+  return <label className="flows-check"><input type="checkbox" checked={value} onChange={(event) => change(event.target.checked)} />{label}</label>;
+}
+
+const portKind = (kind: FlowPortKind) => text(`flows.port.${kind}`);
+
+function parseJson(value: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function localTime(at: number): string {
+  const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);
+  return date.toISOString().slice(0, 16);
+}
+
+function PortList<P extends FlowOutputPort | FlowInputPort>({ title, ports, side, change }: {
+  readonly title: string; readonly ports: readonly P[]; readonly side: "input" | "output"; readonly change: (ports: P[]) => void;
+}) {
+  const update = (index: number, port: P) => change(ports.map((item, at) => at === index ? port : item));
+  const add = () => {
+    let index = ports.length + 1;
+    while (ports.some((port) => port.name === `${side}_${index}`)) index++;
+    change([...ports, { name: `${side}_${index}`, kind: "file" } as P]);
+  };
+  return <fieldset className="flows-ports-edit">
+    <legend>{title}</legend>
+    {ports.length === 0 ? <p className="muted">{text("flows.noPorts")}</p> : null}
+    {ports.map((port, index) => <div className="flows-port-row" key={`${index}-${port.name}`}>
+      <input className="field" aria-label={text("flows.portName")} defaultValue={port.name}
+        onBlur={(event) => { if (event.target.value !== port.name) update(index, { ...port, name: event.target.value.trim() }); }} />
+      <select className="field" aria-label={text("flows.portKind")} value={port.kind}
+        onChange={(event) => {
+          const kind = event.target.value as FlowPortKind;
+          const { schema: _schema, ...rest } = port;
+          update(index, (kind === "json" ? { ...port, kind } : { ...rest, kind }) as P);
+        }}>
+        {flowPortKinds.map((kind) => <option key={kind} value={kind}>{portKind(kind)}</option>)}
+      </select>
+      {side === "input" ? <label className="flows-check" title={text("flows.required")}>
+        <input type="checkbox" checked={(port as FlowInputPort).required !== false}
+          onChange={(event) => {
+            const { required: _required, ...rest } = port as FlowInputPort;
+            update(index, (event.target.checked ? rest : { ...rest, required: false }) as P);
+          }} />{text("flows.required")}
+      </label> : null}
+      <button type="button" className="btn btn-sm" aria-label={text("flows.removePort", { port: port.name })}
+        onClick={() => change(ports.filter((_, at) => at !== index))}>×</button>
+    </div>)}
+    <button type="button" className="btn btn-sm" onClick={add}>{text("flows.addPort")}</button>
+  </fieldset>;
+}
+
+function TriggerFields({ trigger, change }: { readonly trigger: FlowTrigger; readonly change: (trigger: FlowTrigger) => void }) {
+  return <>
+    <Choice label={text("flows.field.triggerType")} name="trigger" value={trigger.type} options={["manual", "cron", "once", "service"] as const}
+      labelOf={(type) => text(`flows.trigger.${type}`)}
+      change={(type) => change(type === "manual" ? { type } : type === "cron" ? { type, cron: "0 9 * * *" } : type === "once" ? { type, at: Date.now() + 86_400_000 } : { type, source: "service" })} />
+    {trigger.type === "cron" ? <TextField label={text("flows.field.cron")} value={trigger.cron} commit={(cron) => change({ type: "cron", cron })} /> : null}
+    {trigger.type === "once" ? <Field label={text("flows.field.at")}>
+      <input className="field" type="datetime-local" value={localTime(trigger.at)} onChange={(event) => {
+        const at = new Date(event.target.value).getTime();
+        if (Number.isFinite(at)) change({ type: "once", at });
+      }} />
+    </Field> : null}
+    {trigger.type === "service" ? <TextField label={text("flows.field.service")} value={trigger.source} commit={(source) => change({ type: "service", source })} /> : null}
+  </>;
+}
+
+function SourceFields({ source, change }: { readonly source: FlowInputSource; readonly change: (source: FlowInputSource) => void }) {
+  return <>
+    <Choice label={text("flows.field.sourceType")} value={source.type} options={["project-path", "parameters", "owner", "live-document"] as const}
+      labelOf={(type) => text(`flows.source.${type}`)}
+      change={(type) => change(type === "project-path" ? { type, path: "inputs/file" } : type === "parameters" ? { type, schema: { type: "object" } }
+        : type === "owner" ? { type, ask: "Provide the material." } : { type, application: "rhino" })} />
+    {source.type === "project-path" ? <TextField label={text("flows.field.path")} value={source.path} commit={(path) => change({ type: "project-path", path })} /> : null}
+    {source.type === "parameters" ? <TextField label={text("flows.field.schema")} multiline value={JSON.stringify(source.schema, null, 2)}
+      commit={(value) => { const schema = parseJson(value); if (schema !== undefined) change({ ...source, schema: schema as never }); }} /> : null}
+    {source.type === "owner" ? <>
+      <TextField label={text("flows.field.ask")} value={source.ask} commit={(ask) => change({ ...source, ask })} />
+      <Toggle label={text("flows.field.attachment")} value={source.attachment === true} change={(attachment) => change({ type: "owner", ask: source.ask, ...(attachment ? { attachment } : {}) })} />
+    </> : null}
+    {source.type === "live-document" ? <TextField label={text("flows.field.application")} value={source.application} commit={(application) => change({ type: "live-document", application })} /> : null}
+  </>;
+}
+
+function DestinationFields({ destination, change }: { readonly destination: FlowOutputDestination; readonly change: (destination: FlowOutputDestination) => void }) {
+  const optional = <K extends string>(key: K, value: string) => value.trim() === "" ? {} : { [key]: value.trim() } as Record<K, string>;
+  return <>
+    <Choice label={text("flows.field.destination")} value={destination.type} options={["project-path", "transfer", "topic", "mail-draft", "issue"] as const}
+      labelOf={(type) => text(`flows.destination.${type}`)}
+      change={(type) => change(type === "project-path" ? { type, path: "deliverables/result" } : { type })} />
+    {destination.type === "project-path" ? <TextField label={text("flows.field.path")} value={destination.path} commit={(path) => change({ type: "project-path", path })} /> : null}
+    {destination.type === "mail-draft" ? <>
+      <TextField label={text("flows.field.to")} value={destination.to ?? ""} commit={(to) => change({ type: "mail-draft", ...optional("subject", destination.subject ?? ""), ...optional("to", to) })} />
+      <TextField label={text("flows.field.subject")} value={destination.subject ?? ""} commit={(subject) => change({ type: "mail-draft", ...optional("to", destination.to ?? ""), ...optional("subject", subject) })} />
+    </> : null}
+    {destination.type === "issue" ? <>
+      <TextField label={text("flows.field.repository")} value={destination.repository ?? ""} commit={(repository) => change({ type: "issue", ...optional("title", destination.title ?? ""), ...optional("repository", repository) })} />
+      <TextField label={text("flows.field.issueTitle")} value={destination.title ?? ""} commit={(title) => change({ type: "issue", ...optional("repository", destination.repository ?? ""), ...optional("title", title) })} />
+    </> : null}
+  </>;
+}
+
+function parametersText(parameters: Readonly<Record<string, string>> | undefined): string {
+  return Object.entries(parameters ?? {}).map(([key, value]) => `${key}=${value}`).join("\n");
+}
+
+function parametersOf(value: string): Record<string, string> | undefined {
+  const entries = value.split("\n").map((line) => line.trim()).filter((line) => line !== "").map((line) => {
+    const at = line.indexOf("=");
+    return at < 0 ? [line, ""] as const : [line.slice(0, at).trim(), line.slice(at + 1)] as const;
+  });
+  return entries.length === 0 ? undefined : Object.fromEntries(entries);
+}
+
+function KindFields({ node, update }: { readonly node: FlowNode; readonly update: (node: FlowNode) => void }) {
+  switch (node.kind) {
+    case "trigger":
+      return <TriggerFields trigger={node.trigger} change={(trigger) => update({ ...node, trigger })} />;
+    case "input":
+      return <SourceFields source={node.source} change={(source) => update({ ...node, source })} />;
+    case "agent": {
+      const { machine: _machine, tools: _tools, separateSession: _separate, ...rest } = node;
+      return <>
+        <TextField label={text("flows.field.prompt")} name="prompt" multiline value={node.prompt} commit={(prompt) => update({ ...node, prompt })} />
+        <TextField label={text("flows.field.tools")} value={(node.tools ?? []).join(", ")} commit={(value) => {
+          const tools = value.split(",").map((item) => item.trim()).filter((item) => item !== "");
+          update({ ...rest, ...(node.machine === undefined ? {} : { machine: node.machine }), ...(node.separateSession === true ? { separateSession: true } : {}), ...(tools.length === 0 ? {} : { tools }) });
+        }} />
+        <TextField label={text("flows.field.machine")} value={node.machine ?? ""} commit={(value) => update({ ...rest, ...(node.tools === undefined ? {} : { tools: node.tools }), ...(node.separateSession === true ? { separateSession: true } : {}), ...(value.trim() === "" ? {} : { machine: value.trim() }) })} />
+        <Toggle label={text("flows.field.separate")} value={node.separateSession === true} change={(separate) => update({ ...rest, ...(node.tools === undefined ? {} : { tools: node.tools }), ...(node.machine === undefined ? {} : { machine: node.machine }), ...(separate ? { separateSession: true } : {}) })} />
+      </>;
+    }
+    case "script": {
+      const { parameters: _parameters, ...rest } = node;
+      return <>
+        <TextField label={text("flows.field.command")} name="command" value={node.command} commit={(command) => update({ ...node, command })} />
+        <TextField label={text("flows.field.parameters")} multiline value={parametersText(node.parameters)} commit={(value) => {
+          const parameters = parametersOf(value);
+          update(parameters === undefined ? rest : { ...rest, parameters });
+        }} />
+      </>;
+    }
+    case "check":
+      return <>
+        <TextField label={text("flows.field.command")} name="command" value={node.command} commit={(command) => update({ ...node, command })} />
+        <TextField label={text("flows.field.exitCode")} value={String(node.pass.exitCode)} commit={(value) => {
+          const exitCode = Number(value);
+          if (Number.isInteger(exitCode)) update({ ...node, pass: { exitCode } });
+        }} />
+      </>;
+    case "approval": {
+      const { images: _images, ...rest } = node;
+      const choices = ["", ...node.inputs.filter((port) => port.kind === "images").map((port) => port.name)];
+      return <>
+        <TextField label={text("flows.field.summary")} name="summary" multiline value={node.summary} commit={(summary) => update({ ...node, summary })} />
+        <Choice label={text("flows.field.images")} value={node.images ?? ""} options={choices} labelOf={(value) => value === "" ? text("flows.field.none") : value}
+          change={(images) => update(images === "" ? rest : { ...rest, images })} />
+      </>;
+    }
+    case "output":
+      return <DestinationFields destination={node.destination} change={(destination) => update({ ...node, destination })} />;
+  }
+}
+
+function withPorts(node: FlowNode, side: "input" | "output", ports: FlowInputPort[] | FlowOutputPort[]): FlowNode {
+  if (side === "input" && "inputs" in node) return { ...node, inputs: ports as FlowInputPort[] } as FlowNode;
+  if (side === "output" && node.kind !== "output") return { ...node, outputs: ports as FlowOutputPort[] } as FlowNode;
+  return node;
+}
+
+function Connections({ draft, node, dispatch }: { readonly draft: FlowDefinition; readonly node: FlowNode; readonly dispatch: (action: FlowEditAction) => void }) {
+  const inputs = flowInputs(node);
+  if (inputs.length === 0) return null;
+  return <fieldset className="flows-ports-edit">
+    <legend>{text("flows.connectFrom")}</legend>
+    {inputs.map((port) => {
+      const index = draft.graph.edges.findIndex((edge) => edge.to.node === node.id && edge.to.port === port.name);
+      const current = index < 0 ? "" : `${draft.graph.edges[index]!.from.node}.${draft.graph.edges[index]!.from.port}`;
+      const options = compatibleOutputs(draft.graph, node.id, port).map((endpoint) => `${endpoint.node}.${endpoint.port}`);
+      return <Field key={port.name} label={port.name}>
+        <select className="field" name={`connect-${port.name}`} value={current} onChange={(event) => {
+          const value = event.target.value;
+          if (value === "") {
+            if (index >= 0) dispatch({ type: "disconnect", edge: index });
+            return;
+          }
+          const [from, output] = value.split(".") as [string, string];
+          dispatch({ type: "connect", from: { node: from, port: output }, to: { node: node.id, port: port.name } });
+        }}>
+          <option value="">{text("flows.unconnected")}</option>
+          {options.includes(current) || current === "" ? null : <option value={current}>{current}</option>}
+          {options.map((option) => <option key={option} value={option}>{option}</option>)}
+        </select>
+      </Field>;
+    })}
+  </fieldset>;
+}
+
+export function FlowInspector({ draft, selected, problems, dispatch }: FlowInspectorProps) {
+  if (selected !== null && "edge" in selected) {
+    const edge = draft.graph.edges[selected.edge];
+    if (edge === undefined) return null;
+    return <div className="flows-inspector">
+      <h3>{text("flows.edge", { from: `${edge.from.node}.${edge.from.port}`, to: `${edge.to.node}.${edge.to.port}` })}</h3>
+      <button type="button" className="btn btn-sm" onClick={() => dispatch({ type: "disconnect", edge: selected.edge })}>{text("flows.deleteEdge")}</button>
+    </div>;
+  }
+  const node = selected === null ? undefined : draft.graph.nodes.find((item) => item.id === selected.node);
+  if (node === undefined) {
+    return <div className="flows-inspector">
+      <h3>{text("flows.flowSettings")}</h3>
+      <TextField label={text("flows.field.title")} name="flow-title" value={draft.title} commit={(title) => dispatch({ type: "describe", title, description: draft.description ?? "" })} />
+      <TextField label={text("flows.field.description")} multiline value={draft.description ?? ""} commit={(description) => dispatch({ type: "describe", title: draft.title, description })} />
+      <p className="muted">{text("flows.select")}</p>
+    </div>;
+  }
+  const update = (value: FlowNode) => dispatch({ type: "update", node: node.id, value });
+  const own = problems.filter((problem) => problem.node === node.id);
+  return <div className="flows-inspector" data-node={node.id}>
+    <h3>{text(`flows.node.${node.kind}`)}</h3>
+    {own.length === 0 ? null : <ul className="flows-problems">{own.map((problem, index) => <li key={index}><strong>{text(`flows.rule.${problem.rule}`)}</strong> {problem.message}</li>)}</ul>}
+    <TextField label={text("flows.field.id")} name="node-id" value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
+    <TextField label={text("flows.field.title")} name="node-title" value={node.title} commit={(title) => update({ ...node, title })} />
+    <KindFields node={node} update={update} />
+    {"inputs" in node ? <PortList title={text("flows.inputs")} side="input" ports={node.inputs} change={(ports) => update(withPorts(node, "input", ports))} /> : null}
+    {node.kind === "output" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
+    <Connections draft={draft} node={node} dispatch={dispatch} />
+    <button type="button" className="btn btn-sm flows-delete" onClick={() => dispatch({ type: "remove", node: node.id })}>{text("flows.deleteNode")}</button>
+  </div>;
+}

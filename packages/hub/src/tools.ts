@@ -65,7 +65,8 @@ import { TicketError, type TicketService } from "./tickets.js";
 import { type TicketTurn, TicketWriteRefused } from "./ticket-versions.js";
 import { LightTaskRequest, type LightTasks } from "./light-tasks.js";
 import type { LocalProjects } from "./local-projects.js";
-import { pagePath, ScheduleFields, ScheduleId } from "@super-agent2/protocol";
+import { applyFlowPatch, FlowDefinition, FlowId, FlowPatch, type FlowProblem, pagePath, ScheduleFields, ScheduleId } from "@super-agent2/protocol";
+import { FlowRefused, type Flows } from "./flows.js";
 import { ScheduleRefused, type Schedules } from "./schedules.js";
 import type { TaskTickets } from "./task-tickets.js";
 import { hubTargetName } from "./targets.js";
@@ -291,6 +292,7 @@ export interface TicketTools {
   readonly tasks?: TaskTickets;
   readonly light?: LightTasks;
   readonly schedules?: Schedules;
+  readonly flows?: Flows;
   readonly chains?: ChainArranger;
   readonly defaults?: StartDefaults;
   readonly openaiCost?: () => import("@super-agent2/protocol").OpenAICost;
@@ -800,6 +802,39 @@ function scheduleDefinitions(agentWring: boolean) {
   ];
 }
 
+const ReadFlowArguments = z.strictObject({ flow: FlowId.optional().describe("The flow; leave it out in a flow's own topic") });
+const ProposeFlowArguments = z.strictObject({
+  flow: FlowId.optional().describe("The flow; leave it out in a flow's own topic"),
+  basedOn: z.number().int().positive().describe("The latest revision number from read_flow"),
+  definition: FlowDefinition.optional().describe("The complete new definition"),
+  patch: FlowPatch.optional().describe("Changes to the based-on revision instead of a complete definition"),
+});
+
+function flowDefinitions() {
+  return [
+    {
+      name: "read_flow",
+      title: "Read a flow",
+      description: "Read a flow of this topic's project with its revisions, its latest definition and validation problems. Without a flow outside a flow topic, list the project's flows.",
+      inputSchema: z.toJSONSchema(ReadFlowArguments, { io: "input" }),
+    },
+    {
+      name: "propose_flow_revision",
+      title: "Propose a flow revision",
+      description: [
+        "Propose a new revision of a flow in this topic's project, as a complete definition or as a patch on the based-on revision.",
+        "The revision appears on the 流程 canvas as pending; only the owner confirms or discards it, and you cannot.",
+        "Reply briefly in Chinese with the link and what changed.",
+      ].join(" "),
+      inputSchema: z.toJSONSchema(ProposeFlowArguments, { io: "input" }),
+    },
+  ];
+}
+
+function problemText(problems: readonly FlowProblem[]): string {
+  return problems.map((problem) => `- ${problem.rule}: ${problem.message}`).join("\n");
+}
+
 function filingText(outcome: FilingOutcome): ToolResult {
   if (!outcome.ok) {
     return {
@@ -974,6 +1009,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       },
       ...(options.tickets === undefined ? [] : ticketDefinitions(agentWring)),
       ...(options.tickets?.schedules === undefined ? [] : scheduleDefinitions(agentWring)),
+      ...(options.tickets?.flows === undefined ? [] : flowDefinitions()),
       ...(options.tickets?.chains === undefined ? [] : chainDefinitions()),
       ...(options.tickets?.chains === undefined || options.tickets.defaults === undefined ? [] : defaultsDefinitions()),
       ...(options.tickets?.verification === undefined ? [] : verificationDefinitions()),
@@ -1182,6 +1218,50 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
               : "The owner starts it with 开始 on its card in 工作台; tell them in Chinese what it is and that it waits for their start.",
           ].join("\n"),
         };
+      }
+      case "read_flow":
+      case "propose_flow_revision": {
+        const flows = tools.flows;
+        if (flows === undefined) return undefined;
+        const turn = name === "read_flow" ? scope : writeTurn();
+        if (turn === undefined) return { text: "Flows can be read only in a topic turn.", isError: true };
+        const topic = options.conversations.get(turn.conversation);
+        const own = flows.forTopic(turn.conversation);
+        const parsed = name === "read_flow" ? ReadFlowArguments.safeParse(raw) : ProposeFlowArguments.safeParse(raw);
+        if (!parsed.success) return invalid(parsed.error);
+        const project = own?.project ?? topic?.repository ?? null;
+        const id = parsed.data.flow ?? own?.id;
+        if (id === undefined) {
+          if (name === "propose_flow_revision" || project === null) return { text: "Name the flow, or use this tool in a flow's own topic or a project topic.", isError: true };
+          return { text: JSON.stringify({ project, flows: flows.list(project) }) };
+        }
+        const flow = flows.get(id);
+        if (flow === undefined || project === null || flow.project.toLowerCase() !== project.toLowerCase()) {
+          return { text: `Flow ${id} is not in this topic's project${project === null ? "" : ` ${project}`}. Only flows of the topic's project can be read or revised here.`, isError: true };
+        }
+        if (name === "read_flow") {
+          const latest = flows.revision(id, flow.latestRevision);
+          return { text: JSON.stringify({ flow, latest, link: pagePath({ view: "flows", flow: id }) }) };
+        }
+        const given = ProposeFlowArguments.parse(raw);
+        if ((given.definition === undefined) === (given.patch === undefined)) return { text: "Give either a complete definition or a patch, not both.", isError: true };
+        let definition: unknown = given.definition;
+        if (given.patch !== undefined) {
+          const base = flows.revision(id, given.basedOn);
+          if (base === undefined) return { text: `Revision ${given.basedOn} of this flow does not exist.`, isError: true };
+          const patched = applyFlowPatch(base.definition, given.patch);
+          if (!patched.ok) return { text: `The patch does not apply; nothing was proposed.\n${problemText(patched.problems)}`, isError: true };
+          definition = patched.definition;
+        }
+        try {
+          const proposed = flows.propose(id, definition, "brain", given.basedOn);
+          const link = pagePath({ view: "flows", flow: id });
+          return { text: `Revision ${proposed.revision} of flow ${id} is pending on the canvas at [流程](${link}). Tell the owner briefly in Chinese what changed and that they confirm or discard it there.` };
+        } catch (error) {
+          if (!(error instanceof FlowRefused)) throw error;
+          const headline = error.code === "invalid" ? "The flow is not valid; nothing was proposed." : error.message;
+          return { text: [headline, ...(error.problems.length === 0 ? [] : [problemText(error.problems)])].join("\n"), isError: true };
+        }
       }
       case "list_schedules": {
         return tools.schedules === undefined ? undefined : { text: JSON.stringify(tools.schedules.list()) };

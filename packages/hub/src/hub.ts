@@ -25,7 +25,7 @@ import { type Chains, createChains } from "./chains.js";
 import { type Clock, type Sleep, systemClock } from "./clock.js";
 import { allowEverything, type CommandGate, type CommandService, createCommandService } from "./commands.js";
 import type { Config } from "./config.js";
-import { type ConversationService, createConversationService } from "./conversations.js";
+import { type ConversationService, createConversationService, storeTopic } from "./conversations.js";
 import { type CredentialSource, environmentCredentials, secretValues } from "./credentials.js";
 import { type HubDatabase, openDatabase } from "./database.js";
 import { lockSettings } from "./irreversible.js";
@@ -257,7 +257,14 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     ? localProjects.active(project)?.id
     : repositories.list().find((row) => row.repository.toLowerCase() === project.toLowerCase())?.repository;
   const flowProjects = createFlowProjects(database, knownProject);
-  const flows = createFlows({ database, clock, owner: ownerEmail, project: knownProject });
+  const flows = createFlows({
+    database, clock, owner: ownerEmail, project: knownProject,
+    topic: (title, project) => {
+      const id = storeTopic(database, clock.now(), title, { repository: project });
+      queueMicrotask(() => conversations?.announce(id));
+      return id;
+    },
+  });
   let settingsChanged = () => undefined as void;
   let tellOwner: (notice: string, prompt: string) => void = () => undefined;
   const admin = createMachineAdmin({
@@ -578,6 +585,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           tasks: taskTickets,
           light: lightTasks,
           schedules,
+          flows,
           filer: createIssueFiler({ host: options.issueHost ?? commandIssueHost({ commands }), tickets, database, clock, accountOf }),
           followUp: createFollowUps({ records: createFollowUpRecords(database), tickets, credentials, accountOf, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase }),
           chains: chains.arranger,
@@ -664,6 +672,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     taskTickets.resume();
     peerUpdates?.resume();
     schedules.resume();
+    flows.ensureTopics();
     if (push !== undefined) todoReminders = createTodoReminders({
       database, clock, push, settings: settings.todoReminders, ticker: options.todoReminderTicker,
       report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),

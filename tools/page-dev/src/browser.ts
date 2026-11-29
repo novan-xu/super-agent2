@@ -33,7 +33,7 @@ const conversation = { ...composer, "conversation tabs": ".conv-tabs", "conversa
 const workbench = { "repository tabs": ".wb-tabs", "repository tab strip": ".wb-tabs-scroll", "open repository": ".wb-add" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
 const flowTabs = { "project tabs": ".wb-tabs", "project tab strip": ".wb-tabs-scroll", "open project": ".wb-add", "active project tab": ".wb-tab.is-active .wb-tab-select" };
-const flowPanes = { "flow list": ".flows-list", "flow list empty state": ".flows-list .empty", "flow header": ".flows-head" };
+const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
 const settingsMenu = { "settings menu": ".set-nav", "settings links": ".set-nav .nav-btn" };
 const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content .todo-quick", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
 
@@ -81,7 +81,7 @@ async function checkRepositoryMenu(page: Page): Promise<void> {
 async function checkFlowPanes(page: Page, width: Width): Promise<void> {
   const problem = await page.evaluate((phone) => {
     const shown = (selector: string) => document.querySelector(selector)?.getClientRects().length !== 0;
-    for (const selector of [".flows-list", ".flows-list .empty"]) if (!shown(selector)) return `${selector} is hidden`;
+    for (const selector of [".flows-list", ".flows-list .flows-item"]) if (!shown(selector)) return `${selector} is hidden`;
     if (phone) {
       for (const selector of [".flows-canvas", ".flows-chat"]) if (document.querySelector(selector) !== null && shown(selector)) return `${selector} is visible on a phone`;
       if (!shown(".flows-readonly")) return "The read-only note is hidden on a phone";
@@ -178,7 +178,7 @@ const views = {
   },
   flows: {
     route: { view: "flows" },
-    ready: ".flows-list .empty",
+    ready: ".flows-list .flows-item",
     targets: { ...flowTabs, ...flowPanes },
     phone: { "read-only note": ".flows-readonly" },
     desktop: { "canvas pane": ".flows-canvas", "canvas empty state": ".flows-canvas .empty", "conversation pane": ".flows-chat", "conversation empty state": ".flows-chat .empty" },
@@ -186,6 +186,23 @@ const views = {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
       await page.locator(".flows-head .chip--mono").waitFor();
+    },
+  },
+  "flows-canvas": {
+    route: { view: "flows" },
+    ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flow-node",
+    targets: { ...flowTabs, "flow header": ".flows-head", "selected flow": ".flows-item[aria-current='true']" },
+    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
+    desktop: {
+      "canvas toolbar": ".flows-toolbar", "node palette": ".flows-add", "canvas actions": ".flows-actions .btn", "revision state": ".flows-status .chip",
+      "trigger node": ".flow-node[data-node='start']", "input nodes": ".flow-node[data-node='logs'], .flow-node[data-node='limits']",
+      "revision history": ".flows-revision", "side switch": ".flows-side button", "flow conversation": ".flows-topic .composer",
+    },
+    prepare: async (page) => {
+      await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
+      await page.locator(".wb-tab-select[aria-label='温室控制']").click();
+      await page.locator(".flows-item", { hasText: "温室巡检周报" }).click();
+      await page.locator(".flows-item[aria-current='true']").waitFor();
     },
   },
   "flows-menu": {
