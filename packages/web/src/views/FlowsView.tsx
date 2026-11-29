@@ -9,6 +9,8 @@ import {
   flowOrder,
   flowOutputs,
   type FlowRevisionSummary,
+  type FlowRun,
+  type FlowApprovalDecision,
   type FlowsUpdate,
   type FlowSummary,
   type LocalProject,
@@ -20,6 +22,7 @@ import { editFlow, editorOf, newNode } from "../live/flow-editor.js";
 import { Icon } from "../parts/icons.js";
 import { FlowCanvas } from "./FlowCanvas.js";
 import { FlowInspector } from "./FlowInspector.js";
+import { FlowRuns } from "./FlowRuns.js";
 import { MachineReach } from "./NewProjectDialogs.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 
@@ -94,6 +97,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [side, setSide] = useState<"inspector" | "conversation">("conversation");
+  const [runs, setRuns] = useState<readonly FlowRun[]>([]);
+  const [selectedRun, setSelectedRun] = useState<number | null>(null);
+  const [runForm, setRunForm] = useState<Record<string, string> | null>(null);
   const loadedFlow = useRef<string | null>(null);
   const [base, setBase] = useState<number | null>(null);
   const importer = useRef<HTMLInputElement>(null);
@@ -136,6 +142,24 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   }, [flowUpdate]);
 
   useEffect(() => { topicChanged?.(detail?.topic ?? null); }, [detail?.topic, topicChanged]);
+
+  const loadRuns = useCallback(async (id: string, choose?: number) => {
+    const answer = await api.runs(id);
+    if (!answer.ok) return;
+    setRuns(answer.value.runs);
+    setSelectedRun((current) => choose ?? (current !== null && answer.value.runs.some((item) => item.ticket === current) ? current : answer.value.runs[0]?.ticket ?? null));
+  }, [api]);
+
+  useEffect(() => {
+    setRuns([]);
+    setSelectedRun(null);
+    setRunForm(null);
+    if (flow !== undefined) void loadRuns(flow);
+  }, [flow, loadRuns]);
+
+  useEffect(() => {
+    if (flowUpdate !== undefined && flow !== undefined) void loadRuns(flow);
+  }, [flowUpdate]);
 
   const problems = useMemo(() => checkFlowDefinition(editor.draft, { runnable: true }).problems, [editor.draft]);
   const latest = detail?.revisions.at(-1);
@@ -184,6 +208,28 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     return answer.ok || answer.error !== "invalid_flow" ? answer : { ok: false, error: answer.error, reason: text("flows.importFailed") };
   });
 
+  const runnable = detail === null || detail.confirmedRevision === null ? undefined : definitions.get(detail.confirmedRevision);
+  const ownerInputs = runnable?.graph.nodes.flatMap((node) => node.kind === "input" && node.source.type === "owner" ? [{ id: node.id, title: node.title, ask: node.source.ask }] : []) ?? [];
+  const startRun = (inputs: Record<string, string>) => detail === null ? undefined : run(async () => {
+    const answer = await api.startRun(detail.id, inputs);
+    if (answer.ok) {
+      setRunForm(null);
+      await loadRuns(detail.id, answer.value.run?.ticket);
+    }
+    return answer;
+  });
+  const decideRun = (target: FlowRun, decision: FlowApprovalDecision) => detail === null || target.approval === null ? undefined : run(async () => {
+    const answer = await api.decide(target.ticket, target.approval!.id, decision);
+    if (answer.ok) await loadRuns(detail.id);
+    return answer;
+  });
+  const resumeRun = (target: FlowRun) => detail === null ? undefined : run(async () => {
+    const answer = await api.resume(target.ticket);
+    if (answer.ok) await loadRuns(detail.id, answer.value.run?.ticket);
+    return answer;
+  });
+  const shownRun = editor.dirty ? undefined : runs.find((item) => item.ticket === selectedRun);
+
   const keys = (event: KeyboardEvent) => {
     if ((event.target as HTMLElement).closest("input, textarea, select") !== null) return;
     const command = event.ctrlKey || event.metaKey;
@@ -221,6 +267,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         </li>)}
       </ul>}
       {shown === undefined ? null : <FlowSteps definition={shown} />}
+      {detail === null ? null : <FlowRuns runs={runs} selected={selectedRun} select={setSelectedRun} busy={busy}
+        decide={(target, decision) => void decideRun(target, decision)} resume={(target) => void resumeRun(target)} />}
       {detail === null ? null : <section className="flows-revisions" aria-label={text("flows.revisions")}>
         <h3>{text("flows.revisions")}</h3>
         <ol>
@@ -253,6 +301,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
               <button type="button" className="btn btn-sm btn-primary flows-confirm" disabled={busy || problems.length > 0} onClick={() => void decide("confirm")}>{text("flows.confirm", { revision: pending.revision })}</button>
               <button type="button" className="btn btn-sm flows-discard" disabled={busy} onClick={() => void decide("discard")}>{text("flows.discard", { revision: pending.revision })}</button>
             </>}
+            <button type="button" className="btn btn-sm btn-primary flows-run-start" disabled={busy || runnable === undefined}
+              title={runnable === undefined ? text("flows.run.needsConfirm") : undefined}
+              onClick={() => { if (ownerInputs.length === 0) void startRun({}); else setRunForm(Object.fromEntries(ownerInputs.map((input) => [input.id, ""]))); }}>{text("flows.run.start")}</button>
             <a className="btn btn-sm" href={api.exportHref(detail.id, detail.latestRevision)} download>{text("flows.export")}</a>
             <button type="button" className="btn btn-sm" disabled={busy} onClick={() => importer.current?.click()}>{text("flows.import")}</button>
             <input ref={importer} type="file" accept="application/json,.json" hidden onChange={(event) => {
@@ -271,6 +322,17 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           {message === null ? null : <span className="chip chip--bad flows-message">{message}</span>}
           {newer ? <button type="button" className="btn btn-sm flows-reload" onClick={() => { if (detail !== null) void load(detail.id, true); }}>{text("flows.newerRevision", { revision: detail.latestRevision })} · {text("flows.reload")}</button> : null}
         </div>
+        {runForm === null ? null : <form className="flows-run-form" onSubmit={(event) => { event.preventDefault(); void startRun(runForm); }}>
+          <strong>{text("flows.run.inputsTitle")}</strong>
+          {ownerInputs.map((input) => <label key={input.id} className="flows-field"><span className="muted">{input.ask}</span>
+            <textarea className="field" rows={2} name={`run-${input.id}`} value={runForm[input.id] ?? ""} onChange={(event) => setRunForm({ ...runForm, [input.id]: event.target.value })} />
+          </label>)}
+          <div className="card-actions">
+            <button type="button" className="btn btn-sm" onClick={() => setRunForm(null)}>{text("flows.run.cancel")}</button>
+            <button type="submit" className="btn btn-sm btn-primary" disabled={busy || ownerInputs.some((input) => (runForm[input.id] ?? "").trim() === "")}>{text("flows.run.submit")}</button>
+          </div>
+        </form>}
+        {shownRun === undefined ? null : <div className="flows-status"><span className="chip">{text("flows.run.showing", { reference: shownRun.reference })}</span></div>}
         {problems.length === 0 ? null : <ul className="flows-problems flows-problems--all">
           {problems.map((problem, index) => <li key={index}>
             <button type="button" className="link" onClick={() => { if (problem.node !== undefined && editor.draft.graph.nodes.some((node) => node.id === problem.node)) dispatch({ type: "select", selected: { node: problem.node } }); }}>
@@ -279,7 +341,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </li>)}
         </ul>}
         <div className="flows-board">
-          <FlowCanvas graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} dispatch={dispatch} />
+          <FlowCanvas graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} runStates={shownRun?.nodes} dispatch={dispatch} />
         </div>
       </>}
     </section>

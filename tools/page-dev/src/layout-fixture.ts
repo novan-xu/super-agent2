@@ -104,6 +104,15 @@ function seedFlows(hub: Hub, project: string): void {
     },
   };
   hub.flows.propose(weekly.id, proposed, "brain", 1);
+  const run = hub.flowRuns.start(weekly.id, {});
+  hub.tickets.change((writes) => writes.move(run.id, "working"));
+  const events = [
+    ...["start", "logs", "limits", "analyze", "render", "verify"].map((node) => ({ kind: "flow.node", node, state: "done" })),
+    { kind: "flow.node", node: "review", state: "waiting" },
+    { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", images: [] },
+  ];
+  const insert = hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
+  events.forEach((event, index) => insert.run(run.id, index + 1, Date.now(), JSON.stringify(event)));
   hub.flows.create(project, {
     title: "苗床浇水提醒",
     graph: {

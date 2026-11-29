@@ -4319,3 +4319,37 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Keep the phone view read-only with the steps in run order and their ports, and hide creating flows there.
 - **Why:** The issue asks for a read-only phone rendering, and editing a graph needs a desktop.
 - **Other options:** Hide flows on phones entirely.
+
+## 2026-11-29 — Flow runs (#421)
+
+- **Chosen:** Run a flow as a light task in the flow's topic, with the engine in the runner's task loop and the run plan in the work assignment.
+- **Why:** Light tasks already start at once, deliver into a topic and to 传输, queue for machines and local project folders, and pause for questions, so a run reuses all of it.
+- **Other options:** A new ticket kind with its own dispatch, or an engine in the hub that drives the runner step by step.
+
+- **Chosen:** Start the worker with a short overview turn and then give each agent step as its own prompt, with a per-step hand-back file under the run's `flow` folder.
+- **Why:** The runner decides the next node only after it has checked the previous one, and a fixed file per step keeps the hand-back deterministic.
+- **Other options:** Give the whole flow in one prompt and check only at the end.
+
+- **Chosen:** Fail the run when a script step fails, and send a failing check or a rejected approval back to the nearest upstream agent step, which runs again with every node after it.
+- **Why:** A fixed script has nobody to fix it during the run, while a check or a rejection judges work an agent step produced.
+- **Other options:** Send script failures to the worker too, or stop the run at every failing check.
+
+- **Chosen:** Carry approval decisions to the worker as recorded owner messages of the form `[flow-approval <id>] approved` or `rejected: <comment>`.
+- **Why:** Worker messages are already stored and redelivered after a reconnect, so a decision is never lost, and no new runner message is needed.
+- **Other options:** A new hub-to-runner message type with its own delivery tracking.
+
+- **Chosen:** Put up to four approval preview images of at most 512 KiB each into the approval event as data URLs.
+- **Why:** The page shows them at once from the stored event without a file transfer, and larger images are left out instead of slowing the run.
+- **Other options:** Fetch preview files from the runner like delivered files.
+
+- **Chosen:** Resume a stopped run as a new run of the same revision and inputs that reuses the steps whose outputs still exist.
+- **Why:** A stopped ticket stays stopped as a record, and checking the outputs keeps a resumed run from trusting artifacts that are gone.
+- **Other options:** Restart the stopped ticket itself, or rerun the whole flow.
+
+- **Chosen:** Run repository flows in the run's scratch folder without a checkout, and deliver project-path outputs and mail-draft and issue outputs as files with the result.
+- **Why:** Light tasks on repository projects have no checkout, as the issue recommended for per-run artifacts, and creating drafts or issues from a run needs its own authorization.
+- **Other options:** Check out the repository for each run, or create mail drafts and issues directly.
+
+- **Chosen:** Ask the owner only for text at run start, and show the runs and the approval card in the flow list pane, which phones also show.
+- **Why:** Text covers the inputs the acceptance needs, and the owner can approve from a push notification on a phone.
+- **Other options:** File uploads at run start, or approvals on the canvas pane only.

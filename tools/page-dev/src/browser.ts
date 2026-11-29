@@ -191,7 +191,7 @@ const views = {
   "flows-canvas": {
     route: { view: "flows" },
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flow-node",
-    targets: { ...flowTabs, "flow header": ".flows-head", "selected flow": ".flows-item[aria-current='true']" },
+    targets: { ...flowTabs, "flow header": ".flows-head", "selected flow": ".flows-item[aria-current='true']", "approval card": ".flows-approval", "approval actions": ".flows-approval .btn", "flow runs": ".flows-run" },
     phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
     desktop: {
       "canvas toolbar": ".flows-toolbar", "node palette": ".flows-add", "canvas actions": ".flows-actions .btn", "revision state": ".flows-status .chip",
