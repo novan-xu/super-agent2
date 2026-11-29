@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  applyFlowPatch,
   checkFlowDefinition,
+  flowDiff,
+  pagePath,
+  pageRoute,
   FlowDefinition,
   FlowExport,
   FlowGraph,
@@ -215,5 +219,50 @@ describe("flow validation rules", () => {
       order: ["start", "brief", "params", "design", "export", "verify", "review", "deliver", "tell"],
       cyclic: [],
     });
+  });
+});
+
+describe("flow patches, diffs and links", () => {
+  const definition = { title: "Massing", graph: sampleGraph() };
+  const extra: FlowNode = { id: "archive", kind: "output", title: "Archive", destination: { type: "transfer" }, inputs: [{ name: "package", kind: "folder" }] };
+  const archiveEdge = { from: { node: "verify", port: "package" }, to: { node: "archive", port: "package" } };
+
+  it("adds, replaces and removes nodes and edges, dropping the edges of removed nodes", () => {
+    const patched = applyFlowPatch(definition, {
+      title: "Massing 2",
+      addNodes: [extra],
+      addEdges: [archiveEdge],
+      replaceNodes: [{ id: "tell", kind: "output", title: "Tell the topic", destination: { type: "topic" }, inputs: [{ name: "report", kind: "text" }] }],
+      removeNodes: ["deliver"],
+    });
+    if (!patched.ok) throw new Error(JSON.stringify(patched.problems));
+    expect(patched.definition.title).toBe("Massing 2");
+    expect(patched.definition.graph.nodes.map((item) => item.id)).toEqual(["start", "brief", "params", "design", "export", "verify", "review", "tell", "archive"]);
+    expect(patched.definition.graph.edges.some((edge) => edge.to.node === "deliver")).toBe(false);
+    expect(flowProblems(patched.definition.graph, { runnable: true })).toEqual([]);
+    expect(flowDiff(definition.graph, patched.definition.graph)).toEqual({
+      added: ["archive"], removed: ["deliver"], changed: ["tell"], addedEdges: [archiveEdge],
+      removedEdges: [{ from: { node: "verify", port: "package" }, to: { node: "deliver", port: "package" } }],
+    });
+  });
+
+  it("refuses a patch that names missing nodes or edges or adds an existing node", () => {
+    const refused = applyFlowPatch(definition, { addNodes: [{ ...extra, id: "tell" }], removeNodes: ["ghost"], replaceNodes: [{ ...extra, id: "nowhere" }], removeEdges: [archiveEdge] });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.problems.map((problem) => problem.rule)).toEqual(["unknown-node", "unknown-node", "duplicate-node", "unknown-node"]);
+  });
+
+  it("treats a moved node as unchanged", () => {
+    const moved = structuredClone(definition.graph);
+    moved.nodes[0] = { ...moved.nodes[0]!, position: { x: 400, y: 20 } };
+    expect(flowDiff(definition.graph, moved)).toEqual({ added: [], removed: [], changed: [], addedEdges: [], removedEdges: [] });
+    expect(flowDiff(undefined, moved).added).toHaveLength(9);
+  });
+
+  it("links to a flow on the 流程 page", () => {
+    const flow = "00000000-0000-4000-8000-000000000000";
+    expect(pagePath({ view: "flows", flow })).toBe(`/flows?flow=${flow}`);
+    expect(pageRoute("/flows", `?flow=${flow}`)).toEqual({ view: "flows", flow });
+    expect(pageRoute("/flows", "?flow=nope")).toEqual({ view: "flows" });
   });
 });

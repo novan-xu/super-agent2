@@ -277,6 +277,7 @@ export const FlowSummary = z.object({
   latestRevision: z.number().int().positive(),
   confirmedRevision: z.number().int().positive().nullable(),
   pending: z.number().int().nonnegative(),
+  topic: z.string().nullable(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });
@@ -293,3 +294,80 @@ export const FlowPropose = z.strictObject({ definition: z.unknown(), basedOn: z.
 
 export const FlowsUpdate = z.object({ type: z.literal("flows.changed"), flow: FlowId, project: ProjectName });
 export type FlowsUpdate = z.infer<typeof FlowsUpdate>;
+
+export const FlowPatch = z.strictObject({
+  title: Title.optional(),
+  description: z.string().trim().max(4000).optional(),
+  addNodes: z.array(FlowNode).max(50).optional(),
+  replaceNodes: z.array(FlowNode).max(50).optional(),
+  removeNodes: z.array(FlowNodeId).max(50).optional(),
+  addEdges: z.array(FlowEdge).max(200).optional(),
+  removeEdges: z.array(FlowEdge).max(200).optional(),
+});
+export type FlowPatch = z.infer<typeof FlowPatch>;
+
+const sameEdge = (a: FlowEdge, b: FlowEdge) => a.from.node === b.from.node && a.from.port === b.from.port && a.to.node === b.to.node && a.to.port === b.to.port;
+
+export function applyFlowPatch(definition: FlowDefinition, patch: FlowPatch): { readonly ok: true; readonly definition: FlowDefinition } | { readonly ok: false; readonly problems: FlowProblem[] } {
+  const problems: FlowProblem[] = [];
+  const removed = new Set(patch.removeNodes ?? []);
+  for (const id of removed) {
+    if (!definition.graph.nodes.some((node) => node.id === id)) problems.push({ rule: "unknown-node", node: id, message: `The patch removes node ${id}, which does not exist.` });
+  }
+  const replacements = new Map((patch.replaceNodes ?? []).map((node) => [node.id, node]));
+  for (const id of replacements.keys()) {
+    if (!definition.graph.nodes.some((node) => node.id === id) || removed.has(id)) problems.push({ rule: "unknown-node", node: id, message: `The patch replaces node ${id}, which does not exist.` });
+  }
+  for (const node of patch.addNodes ?? []) {
+    if (definition.graph.nodes.some((item) => item.id === node.id && !removed.has(item.id))) problems.push({ rule: "duplicate-node", node: node.id, message: `The patch adds node ${node.id}, which already exists; use replaceNodes to change it.` });
+  }
+  (patch.removeEdges ?? []).forEach((edge) => {
+    if (!definition.graph.edges.some((item) => sameEdge(item, edge))) {
+      problems.push({ rule: "unknown-node", node: edge.to.node, message: `The patch removes the edge ${edge.from.node}.${edge.from.port} → ${edge.to.node}.${edge.to.port}, which does not exist.` });
+    }
+  });
+  if (problems.length > 0) return { ok: false, problems };
+  const nodes = [
+    ...definition.graph.nodes.filter((node) => !removed.has(node.id)).map((node) => replacements.get(node.id) ?? node),
+    ...(patch.addNodes ?? []),
+  ];
+  const edges = [
+    ...definition.graph.edges.filter((edge) => !removed.has(edge.from.node) && !removed.has(edge.to.node) && !(patch.removeEdges ?? []).some((item) => sameEdge(item, edge))),
+    ...(patch.addEdges ?? []),
+  ];
+  const description = patch.description ?? definition.description;
+  return {
+    ok: true,
+    definition: { title: patch.title ?? definition.title, ...(description === undefined ? {} : { description }), graph: { nodes, edges } },
+  };
+}
+
+export interface FlowDiff {
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+  readonly changed: readonly string[];
+  readonly addedEdges: readonly FlowEdge[];
+  readonly removedEdges: readonly FlowEdge[];
+}
+
+export function flowEdgeKey(edge: FlowEdge): string {
+  return `${edge.from.node}.${edge.from.port}>${edge.to.node}.${edge.to.port}`;
+}
+
+export function flowDiff(before: FlowGraph | undefined, after: FlowGraph): FlowDiff {
+  const old = new Map((before?.nodes ?? []).map((node) => [node.id, node]));
+  const next = new Map(after.nodes.map((node) => [node.id, node]));
+  const content = (node: FlowNode) => {
+    const { position: _position, ...rest } = node;
+    return JSON.stringify(rest);
+  };
+  const oldEdges = new Set((before?.edges ?? []).map(flowEdgeKey));
+  const nextEdges = new Set(after.edges.map(flowEdgeKey));
+  return {
+    added: after.nodes.filter((node) => !old.has(node.id)).map((node) => node.id),
+    removed: (before?.nodes ?? []).filter((node) => !next.has(node.id)).map((node) => node.id),
+    changed: after.nodes.filter((node) => old.has(node.id) && content(old.get(node.id)!) !== content(node)).map((node) => node.id),
+    addedEdges: after.edges.filter((edge) => !oldEdges.has(flowEdgeKey(edge))),
+    removedEdges: (before?.edges ?? []).filter((edge) => !nextEdges.has(flowEdgeKey(edge))),
+  };
+}

@@ -176,6 +176,8 @@ describe("the brain's ticket tools", () => {
       "resume_schedule",
       "delete_schedule",
       "run_scheduled_light_task",
+      "read_flow",
+      "propose_flow_revision",
       "arrange_chains",
       "report_deployment",
       "proceed_ticket",

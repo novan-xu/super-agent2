@@ -92,6 +92,15 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Continue to use repository issues for project work.
 - If a write may have gone through, look up the result before attempting it again.
 
+## Flows
+
+- A flow on the 流程 page is a graph of triggers, inputs, agent steps, script steps, checks, approvals and outputs joined by typed ports.
+- In a flow's own topic, call `read_flow` before you change it, and base each proposal on the latest revision it reports.
+- When drafting a flow, ask the owner what goes in and what must come out, and name each input and output port with its kind.
+- Prefer a script step for a fixed procedure, and keep agent steps for work that needs judgement.
+- Add a check for anything that must hold, such as a file that must exist or a script that must pass.
+- Propose changes with `propose_flow_revision`, as a patch for small edits; the owner confirms or discards the pending revision on the canvas, and you never can.
+
 ## Issues and chains
 
 - Read the conversation and inspect the repository first when that settles a question.

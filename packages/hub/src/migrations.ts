@@ -1578,6 +1578,13 @@ export const migrations: readonly Migration[] = [
       END;
     `,
   },
+  {
+    version: 85,
+    sql: `
+      ALTER TABLE flows ADD COLUMN topic TEXT;
+      CREATE UNIQUE INDEX flows_by_topic ON flows (topic) WHERE topic IS NOT NULL;
+    `,
+  },
 ];
 
 function ticketVersionTriggers(table: string): string {
