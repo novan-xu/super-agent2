@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,13 +8,14 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { antigravityAdapter, antigravityFailure, antigravityResult } from "./antigravity.js";
 import { claudeAdapter } from "./claude.js";
-import { codexAdapter } from "./codex.js";
+import { codexAdapter, codexBoundaryConfig, codexStdioServers, probeCodexSandbox } from "./codex.js";
 import { dshAdapter, dshPatch } from "./dsh.js";
 import { invocationOf, npmShimTarget } from "./process.js";
 import type { OpenOptions, ProgramHandle } from "./program.js";
 import { extraMcpVariable, type ProgramSettings } from "./settings.js";
 import { EventLog, fakeAntigravitySource, fakeClaudeSource, fakeCodexSource, fakeDshSource, readLog, writeFake } from "./testing/programs.js";
 import { descendantsOf } from "./tree.js";
+import type { WriteBoundary } from "./write-guard.js";
 
 let directory: string;
 let logFile: string;
@@ -101,6 +102,85 @@ describe("programs opened for a worker, without the hub's tools", () => {
     expect(first.env).toEqual({ mode: "danger-full-access", token: null, conversation: null });
     expect(dshPatch(null)).not.toContain("super-agent-hub");
     expect(dshPatch(null)).toContain("session-log-deepseek");
+  });
+});
+
+describe("the write boundary of a local project ticket", () => {
+  const userConfig = [
+    "model = \"gpt-6\"",
+    "[mcp_servers.mcp-rhino]",
+    "command = 'C:\\Tools\\MCP_Rhino.Router.exe'",
+    "[mcp_servers.docs]",
+    "url = \"https://example.com/mcp\"",
+    "[mcp_servers.\"node_repl\"]",
+    "args = []",
+    "command = 'node_repl.exe'",
+    "[mcp_servers.node_repl.env]",
+    "A = \"1\"",
+    "[mcp_servers.\"with.dot\"]",
+    "command = 'x'",
+  ].join("\n");
+
+  it("finds the stdio MCP servers in the user's Codex configuration", () => {
+    expect(codexStdioServers(userConfig)).toEqual(["mcp-rhino", "node_repl"]);
+    expect(codexStdioServers("")).toEqual([]);
+  });
+
+  it("gives each stdio MCP server the write roots, and the sandbox its writable roots only when it enforces", () => {
+    const boundary: WriteBoundary = { projectRoot: "/p", writeRoots: ["/p", "/w"], enforcement: "sandbox" };
+    const separator = process.platform === "win32" ? ";" : ":";
+    expect(codexBoundaryConfig(boundary, userConfig)).toEqual({
+      "mcp_servers.mcp-rhino.env.SUPERAGENT2_WRITE_ROOTS": `/p${separator}/w`,
+      "mcp_servers.mcp-rhino.env.SUPERAGENT2_PROJECT_ROOT": "/p",
+      "mcp_servers.node_repl.env.SUPERAGENT2_WRITE_ROOTS": `/p${separator}/w`,
+      "mcp_servers.node_repl.env.SUPERAGENT2_PROJECT_ROOT": "/p",
+      "sandbox_workspace_write.writable_roots": ["/p", "/w"],
+      "sandbox_workspace_write.network_access": true,
+    });
+    expect(Object.keys(codexBoundaryConfig({ ...boundary, enforcement: "check" }, userConfig)).filter((key) => key.startsWith("sandbox"))).toEqual([]);
+  });
+
+  it("starts Codex in its workspace-write sandbox with the roots on the thread and on every turn", async () => {
+    const codexHome = join(directory, "codex-home");
+    mkdirSync(codexHome);
+    writeFileSync(join(codexHome, "config.toml"), userConfig);
+    const base = settings(writeFake(directory, "codex.mjs", fakeCodexSource), "gpt-6-luna", "low");
+    const adapter = codexAdapter({ ...base, environment: { ...base.environment, CODEX_HOME: codexHome } });
+    const boundary: WriteBoundary = { projectRoot: directory, writeRoots: [directory, join(directory, "task")], enforcement: "sandbox" };
+    const log = new EventLog();
+    track(adapter.open({ ...workerOptions(), boundary }, log.listener)).start("work");
+    await log.ended();
+    const received = readLog(logFile);
+    const thread = received.find((entry) => entry["method"] === "thread/start")?.["params"] as { sandbox: string; config: Record<string, unknown> };
+    expect(thread.sandbox).toBe("workspace-write");
+    expect(thread.config).toMatchObject({ "sandbox_workspace_write.writable_roots": boundary.writeRoots, "mcp_servers.mcp-rhino.env.SUPERAGENT2_PROJECT_ROOT": directory });
+    expect(received.find((entry) => entry["method"] === "turn/start")?.["params"]).toMatchObject({ sandboxPolicy: { type: "workspaceWrite", writableRoots: boundary.writeRoots, networkAccess: true } });
+  });
+
+  it("keeps full access when the sandbox does not enforce, still passing the roots to MCP servers", async () => {
+    const codexHome = join(directory, "codex-home");
+    mkdirSync(codexHome);
+    writeFileSync(join(codexHome, "config.toml"), userConfig);
+    const base = settings(writeFake(directory, "codex.mjs", fakeCodexSource), "gpt-6-luna", "low");
+    const adapter = codexAdapter({ ...base, environment: { ...base.environment, CODEX_HOME: codexHome } });
+    const log = new EventLog();
+    track(adapter.open({ ...workerOptions(), boundary: { projectRoot: directory, writeRoots: [directory], enforcement: "check" } }, log.listener)).start("work");
+    await log.ended();
+    const received = readLog(logFile);
+    const thread = received.find((entry) => entry["method"] === "thread/start")?.["params"] as { sandbox: string; config: Record<string, unknown> };
+    expect(thread.sandbox).toBe("danger-full-access");
+    expect(thread.config["mcp_servers.mcp-rhino.env.SUPERAGENT2_PROJECT_ROOT"]).toBe(directory);
+    expect(received.find((entry) => entry["method"] === "turn/start")?.["params"]).not.toHaveProperty("sandboxPolicy");
+  });
+
+  it("probes whether Codex's sandbox refuses a write outside its writable root", async () => {
+    const program = writeFake(directory, "codex.mjs", fakeCodexSource);
+    const environment = { ...process.env, FAKE_LOG: logFile };
+    expect(await probeCodexSandbox({ program, environment }, join(directory, "probes"))).toBe(true);
+    expect(await probeCodexSandbox({ program, environment: { ...environment, FAKE_SANDBOX: "leaky" } }, join(directory, "probes"))).toBe(false);
+    expect(await probeCodexSandbox({ program: join(directory, "missing.mjs"), environment }, join(directory, "probes"))).toBe(false);
+    const exec = readLog(logFile).find((entry) => entry["method"] === "command/exec")?.["params"] as { sandboxPolicy: { type: string } };
+    expect(exec.sandboxPolicy.type).toBe("workspaceWrite");
   });
 });
 

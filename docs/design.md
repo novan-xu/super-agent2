@@ -812,6 +812,10 @@ This is the complete list.
     The gateway's allowlist includes mail draft tools and the TickTick operations used by the hub's separately authorized sync job.
     This rule covers the app gateway and its brain tools.
     The brain's shell in the hub container can access the shared ChatGPT login and could start a separate app server, so this rule does not constrain arbitrary shell commands.
+11. **The write boundary of local project workers.**
+    The owner explicitly required offline changes of a local project run to stay inside the project folder, enforced by code.
+    The runner runs Codex in its `workspace-write` sandbox when the sandbox passes its probe, gives Claude Code a `PreToolUse` hook that refuses writes outside the allowed roots, and passes the roots to the worker and its MCP servers (see [Write boundary](local-projects.md#write-boundary)).
+    Shell commands are parsed best-effort, and dsh and Antigravity rely on the run check alone.
 
 ## Personal app gateway
 

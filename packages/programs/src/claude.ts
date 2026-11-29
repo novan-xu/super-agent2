@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { OpenOptions, ProgramAdapter, ProgramEvent, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
 import { extraMcpVariable, type ProgramSettings, toolTokenVariable } from "./settings.js";
+import { guardedTools, writeGuardScript } from "./write-guard.js";
 
 const keptVariables = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
 
@@ -51,6 +52,14 @@ export function claudeExtraConfig(options: OpenOptions): string {
   return JSON.stringify({ mcpServers: { ...hub, ...extra } });
 }
 
+export function claudeGuardSettings(script: string = writeGuardScript, node: string = process.execPath): string {
+  return JSON.stringify({
+    hooks: {
+      PreToolUse: [{ matcher: guardedTools.join("|"), hooks: [{ type: "command", command: node, args: [script], onFailure: "block" }] }],
+    },
+  });
+}
+
 export function claudeArguments(settings: ProgramSettings, options: OpenOptions, session: { readonly id: string; readonly resume: boolean }): string[] {
   return [
     "-p",
@@ -67,6 +76,7 @@ export function claudeArguments(settings: ProgramSettings, options: OpenOptions,
     "--setting-sources",
     "project",
     "--dangerously-skip-permissions",
+    ...(options.boundary?.enforcement === "hook" ? ["--settings", claudeGuardSettings()] : []),
     "--mcp-config",
     claudeExtraConfig(options),
     "--strict-mcp-config",

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ProgramEvent } from "../program.js";
 
 export const fakeCodexSource = `
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const log = process.env.FAKE_LOG;
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
@@ -22,6 +22,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   record(message);
   const { id, method, params } = message;
   if (method === "initialize") return send({ id, result: { userAgent: "fake" } });
+  if (method === "command/exec") {
+    const files = params.command.slice(3);
+    for (const file of process.env.FAKE_SANDBOX === "leaky" ? files : files.filter((file) => params.sandboxPolicy.writableRoots.some((root) => file.startsWith(root)))) writeFileSync(file, "probe");
+    return send({ id, result: { exitCode: 0, stdout: "", stderr: "" } });
+  }
   if (method === "thread/start") {
     threadId = "thread-new";
     const reported = process.env.FAKE_REPORT_MODEL ? { model: params.model, reasoningEffort: params.config.model_reasoning_effort } : {};

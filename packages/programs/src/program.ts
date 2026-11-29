@@ -1,4 +1,5 @@
 import type { ExtraMcpServer, Provider } from "@super-agent2/protocol";
+import type { WriteBoundary } from "./write-guard.js";
 
 export type ProgramEvent =
   | { readonly type: "session"; readonly session: string }
@@ -28,6 +29,7 @@ export interface OpenOptions {
   readonly tools: ToolEndpoint | null;
   readonly extraMcp?: readonly ExtraMcpServer[];
   readonly workspace: string;
+  readonly boundary?: WriteBoundary;
 }
 
 export type SteerResult = "steered" | "queued";
