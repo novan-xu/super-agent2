@@ -37,7 +37,7 @@ describe("local project reach on a runner", () => {
     try {
       const file = join(root, "file.txt");
       writeFileSync(file, "x");
-      const probe = systemPathProbe(600_000);
+      const probe = systemPathProbe(0);
       expect(await probe(root)).toBeUndefined();
       expect(await probe(join(root, "missing"))).toBe("not-found");
       expect(await probe(file)).toBe("not-directory");

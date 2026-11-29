@@ -4185,3 +4185,9 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Leave newly added files above `largeFileBytes` out of the snapshot commits and track them through the manifest.
 - **Why:** The structure keeps large files out of Git, and `.gitignore` cannot express a size.
 - **Other options:** Commit them, or refuse a run that adds one.
+
+## 2026-11-29 — Shared-folder probe limit (#417)
+
+- **Chosen:** Make the time limit of the shared-folder probe an option, `probeTimeout`, with 3000 ms as the default and 0 for no limit, and let the runner tests that expect a reachable folder pass 0.
+- **Why:** A test must not fail because a machine under load started the probe process slowly, and the default still protects the runner from a hung network drive.
+- **Other options:** Raise the fixed limit, or fake the probe in those tests.

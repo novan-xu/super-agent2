@@ -32,7 +32,7 @@ it("reads the local defaults from runner.env and applies valid page overrides be
     `RUNNER_TOKEN=${"a".repeat(43)}`, `PROJECTS_DIR="${local}"`, `ARTIFACTS_DIR=${nas}`,
   ].join("\n")));
   if (!config.ok) throw new Error(config.problems.join(", "));
-  const storage = new MachineStorage(root, config.config.storage ?? {});
+  const storage = new MachineStorage(root, config.config.storage ?? {}, process.platform, undefined, 0);
   expect(storage.selection()).toEqual({ projectsDir: local, artifactsDir: nas });
   storage.apply({ projectsDir: chosen });
   expect(storage.selection()).toEqual({ projectsDir: chosen, artifactsDir: nas });
@@ -41,7 +41,7 @@ it("reads the local defaults from runner.env and applies valid page overrides be
     projectsDir: { path: chosen, problem: "not-absolute" },
     artifactsDir: { path: nas, reachable: true, problem: "not-absolute" },
   });
-  const restarted = new MachineStorage(root, config.config.storage ?? {});
+  const restarted = new MachineStorage(root, config.config.storage ?? {}, process.platform, undefined, 0);
   restarted.apply({ projectsDir: join(root, "absent") });
   expect((await restarted.report()).projectsDir).toEqual({ path: chosen, problem: "not-found" });
   restarted.apply({});
@@ -51,16 +51,16 @@ it("reads the local defaults from runner.env and applies valid page overrides be
 
 it("uses a local ticket folder while the shared path is unavailable and uses the NAS when it returns", async () => {
   const nas = join(root, "nas");
-  const storage = new MachineStorage(root, { artifactsDir: nas });
+  const storage = new MachineStorage(root, { artifactsDir: nas }, process.platform, undefined, 0);
   const local = join(root, "artifacts", "repo", "tickets", "t7");
   expect((await storage.report()).artifactsDir).toEqual({ path: join(root, "artifacts"), reachable: false, problem: "unreachable" });
-  expect(await ticketArtifacts(root, storage.selection().artifactsDir, "owner/Repo", 7)).toEqual({ path: local, unavailable: nas });
+  expect(await ticketArtifacts(root, storage.selection().artifactsDir, "owner/Repo", 7, 0)).toEqual({ path: local, unavailable: nas });
   expect(existsSync(nas)).toBe(false);
   writeFileSync(join(local, "build.log"), "local");
   mkdirSync(nas);
   expect((await storage.report()).artifactsDir).toMatchObject({ path: nas, reachable: true });
   const shared = join(nas, "repo", "tickets", "t7");
-  expect(await ticketArtifacts(root, storage.selection().artifactsDir, "owner/Repo", 7)).toEqual({ path: shared, unavailable: null });
+  expect(await ticketArtifacts(root, storage.selection().artifactsDir, "owner/Repo", 7, 0)).toEqual({ path: shared, unavailable: null });
   expect(existsSync(shared)).toBe(true);
   expect(existsSync(join(local, "build.log"))).toBe(true);
 });
