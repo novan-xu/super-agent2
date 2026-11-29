@@ -38,7 +38,7 @@ function fakeApi() {
     const latest = revisions.at(-1)!;
     return {
       id, project: "local:rhino", title: latest.definition.title, description: "", latestRevision: revisions.length, confirmedRevision: confirmed,
-      pending: revisions.filter((revision) => revision.state === "pending").length, topic: "topic-1", createdAt: 1, updatedAt: 1,
+      pending: revisions.filter((revision) => revision.state === "pending").length, topic: "topic-1", scheduled: false, triggers: [], createdAt: 1, updatedAt: 1,
       revisions: revisions.map((revision, index) => ({
         revision: index + 1, title: revision.definition.title, origin: revision.origin, basedOn: revision.basedOn, proposedAt: 1,
         confirmedAt: revision.state === "confirmed" ? 2 : null, confirmedBy: revision.state === "confirmed" ? "owner@example.com" : null, discardedAt: null, state: revision.state,
@@ -48,6 +48,12 @@ function fakeApi() {
   const ok = <T,>(value: T): Promise<Answer<T>> => Promise.resolve({ ok: true, value });
   const api: FlowApi = {
     flows: () => ok({ flows: revisions.length === 0 ? [] : [detail()] }),
+    all: () => ok({ flows: revisions.length === 0 ? [] : [detail()] }),
+    act: (_flow, action) => {
+      calls.push(`act ${action}`);
+      return ok(action === "delete" ? { deleted: true as const } : { flow: detail() });
+    },
+    legacyProposal: () => ok({ flow: id }),
     flow: () => ok({ flow: detail() }),
     revision: (_flow, revision) => {
       const found = revisions[revision - 1]!;
@@ -271,4 +277,32 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   await settle();
   await click(host.querySelector(".flows-resume")!);
   expect(fake.calls.at(-1)).toBe("resume 1");
+});
+
+it("lists every flow on the all tab with its triggers, filters by trigger and pauses and deletes a scheduled flow", async () => {
+  const fake = fakeApi();
+  await fake.api.create("local:rhino", { title: "Weekly", graph: { nodes: [{ id: "when", kind: "trigger", title: "When", trigger: { type: "cron", cron: "0 9 * * 1" } }], edges: [] } });
+  const triggered: FlowDetail = {
+    ...((await fake.api.flow(id)) as { ok: true; value: { flow: FlowDetail } }).value.flow,
+    project: null, scheduled: true, triggers: [{ node: "when", trigger: { type: "cron", cron: "0 9 * * 1" }, state: "active", nextAt: Date.UTC(2026, 10, 30, 9) }],
+  };
+  const plain: FlowDetail = { ...triggered, id: "00000000-0000-4000-8000-000000000002", title: "Manual", scheduled: false, triggers: [] };
+  const api: FlowApi = { ...fake.api, all: () => Promise.resolve({ ok: true, value: { flows: [triggered, plain] } }), flow: () => Promise.resolve({ ok: true, value: { flow: triggered } }) };
+  await act(async () => root.render(<FlowsView projects={projects} selected={undefined} localProjects={[]} machines={[]} flow={id} api={api} selectFlow={() => undefined} />));
+  await settle();
+  const items = [...host.querySelectorAll(".flows-item")];
+  expect(items.map((item) => item.querySelector("strong")?.textContent)).toEqual(["Weekly", "Manual"]);
+  expect(items[0]?.textContent).toContain(text("flows.daily"));
+  expect(items[0]?.textContent).toContain(text("flows.scheduled"));
+  expect(items[0]?.querySelector(".flows-trigger")?.textContent).toContain(text("flows.trigger.label.cron", { cron: "0 9 * * 1" }));
+  await click(host.querySelector(".flows-filter")!);
+  expect([...host.querySelectorAll(".flows-item strong")].map((item) => item.textContent)).toEqual(["Weekly"]);
+  expect(host.querySelector(".flows-run-start")).toBeNull();
+  await click(host.querySelector(".flows-pause")!);
+  expect(fake.calls.at(-1)).toBe("act pause");
+  await click(host.querySelector(".flows-delete-flow")!);
+  expect(fake.calls.at(-1)).toBe("act pause");
+  expect(host.querySelector(".flows-delete-flow")?.textContent).toBe(text("flows.deleteConfirm"));
+  await click(host.querySelector(".flows-delete-flow")!);
+  expect(fake.calls.at(-1)).toBe("act delete");
 });

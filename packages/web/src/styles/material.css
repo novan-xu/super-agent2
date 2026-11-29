@@ -181,7 +181,7 @@
 }
 
 :root :is(.card, .wcard, .wb-card, .question-card, .mcard, .panel, .plan-side,
-  .schedule-card, .schedule-editor--standalone, .ui-screenshots, .accent-preview, .editor) {
+  .ui-screenshots, .accent-preview, .editor) {
   background-color: var(--mat-card);
   background-origin: border-box;
   background-repeat: no-repeat;
@@ -189,12 +189,11 @@
   box-shadow: var(--mat-shadow-card);
 }
 :root :is(.card, .wcard, .wb-card, .mcard, .panel, .plan-side,
-  .schedule-card, .schedule-editor--standalone, .ui-screenshots, .accent-preview,
+  .ui-screenshots, .accent-preview,
   .list, .rows, .mem-list, .allowance-compact, .delivery-text) {
   border-color: var(--mat-card-rim-top) var(--mat-card-rim) var(--mat-card-rim-bottom);
 }
 :root .wb-card--pending { border-style: solid; }
-:root .schedule-card--focused { border-color: var(--accent); }
 :root .wcard--focus,
 :root .wcard--focus:is(.wcard) {
   border-color: var(--accent);
@@ -812,7 +811,7 @@
   box-shadow: var(--mat-local-shadow, var(--mat-shadow-control)), var(--mat-focus) !important;
 }
 :root :is(.tab, .wb-tab-select, .wb-tab-close, .wb-add, .wb-repo-option,
-  .switch, .accent-opt, .inline-link, .back, .schedule-title):focus-visible {
+  .switch, .accent-opt, .inline-link, .back):focus-visible {
   outline: 0;
   box-shadow: var(--mat-focus) !important;
 }

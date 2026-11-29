@@ -9,6 +9,7 @@ import {
   ticketReference,
   type Ticket,
   WorkEvent,
+  isBrainFlow,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -134,6 +135,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message }: Flo
       if (revision === null) throw new FlowRefused("Confirm a revision of the flow before running it.", "conflict");
       const definition = flows.revision(flow, revision)?.definition;
       if (definition === undefined) throw new FlowRefused("The revision to run is missing.", "not_found");
+      if (isBrainFlow(definition.graph)) throw new FlowRefused("A flow whose step the brain runs starts only from its trigger.", "conflict");
       const parsed = FlowRunInputs.safeParse(previous === undefined ? given ?? {} : JSON.parse(previous.inputs));
       if (!parsed.success) throw new FlowRefused("The run's inputs are not valid.", "invalid");
       const missing = definition.graph.nodes.filter((node) => node.kind === "input" && node.source.type === "owner" && (parsed.data[node.id] ?? "").trim() === "");

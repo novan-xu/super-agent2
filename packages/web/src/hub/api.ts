@@ -50,6 +50,7 @@ import {
   FlowRunList,
   type FlowApprovalDecision,
   type FlowRunInputs,
+  type FlowTriggerAction,
   type FlowOrderChange,
   type FlowPinChange,
   type GitHubAccount,
@@ -62,10 +63,6 @@ import {
   type MachineSystem,
   type Provider,
   SettingsSnapshot,
-  ScheduleHistory,
-  ScheduleList,
-  type ScheduleAction,
-  type ScheduleFields,
   StorageSettings,
   Todo,
   type TodoCreate,
@@ -222,9 +219,12 @@ const FlowProposed = z.object({ flow: FlowDetail, revision: z.number().int().pos
 
 export const flowApi = {
   flows: (project: string) => call(`/api/flows?project=${encodeURIComponent(project)}`, FlowList),
+  all: () => call("/api/flows", FlowList),
+  act: (id: string, action: FlowTriggerAction) => call(`${flowPath(id)}/${action}`, z.object({ flow: FlowDetail.optional(), deleted: z.literal(true).optional() }), {}),
+  legacyProposal: (proposal: string) => call(`/api/flows/schedule-proposals/${encodeURIComponent(proposal)}`, z.object({ flow: z.string() })),
   flow: (id: string) => call(flowPath(id), FlowAnswer),
   revision: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}`, z.object({ revision: FlowRevision })),
-  create: (project: string, definition: unknown) => call("/api/flows", FlowAnswer, { project, definition }),
+  create: (project: string | null, definition: unknown) => call("/api/flows", FlowAnswer, { project, definition }),
   propose: (id: string, definition: unknown, basedOn: number) => call(`${flowPath(id)}/revisions`, FlowProposed, { definition, basedOn }),
   confirm: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}/confirm`, FlowAnswer, {}),
   discard: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}/discard`, FlowAnswer, {}),
@@ -236,17 +236,6 @@ export const flowApi = {
   resume: (ticket: number) => call(`/api/flows/runs/${ticket}/resume`, z.object({ run: FlowRun.nullable() }), {}),
 };
 export type FlowApi = typeof flowApi;
-
-export const scheduleApi = {
-  schedules: () => call("/api/schedules", ScheduleList),
-  scheduleHistory: (id: string) => call(`/api/schedules/${encodeURIComponent(id)}`, ScheduleHistory),
-  saveSchedule: (fields: ScheduleFields, id?: string, revision?: number) => id === undefined
-    ? call("/api/schedules", ScheduleList, { fields })
-    : call(`/api/schedules/${encodeURIComponent(id)}`, ScheduleList, { fields, revision }, "PUT"),
-  changeSchedule: (id: string, action: ScheduleAction) => call(`/api/schedules/${encodeURIComponent(id)}/${action}`, ScheduleList, {}),
-  confirmProposal: (id: string, fields?: ScheduleFields) => call(`/api/schedules/proposals/${encodeURIComponent(id)}/confirm`, ScheduleList, { fields }),
-  discardProposal: (id: string) => call(`/api/schedules/proposals/${encodeURIComponent(id)}/discard`, ScheduleList, {}),
-};
 
 const todoResource = (id: string) => `${todosPath}/${encodeURIComponent(id)}`;
 const todoListResource = (id: string) => `${todoListsPath}/${encodeURIComponent(id)}`;
