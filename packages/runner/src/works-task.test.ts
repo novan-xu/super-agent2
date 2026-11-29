@@ -7,6 +7,11 @@ import { antigravityTaskPaths, outputFolder, taskPaths, taskQuestionPath } from 
 import { artifactsVariable } from "./storage.js";
 import { repository, scratch, home, programs, sent, ghCalls, opened, inheritedCredentials, carried, git, start, task, events, kinds, ended, finishTurn, writingTask, writeOutput, summary } from "./testing/works.js";
 
+function prepared(ticket: number): string {
+  const found = events(ticket).find(({ event }) => event.kind === "phase" && event.phase === "prepared")?.event;
+  return found?.kind === "phase" ? found.detail : "";
+}
+
 describe("a task worker on the runner", () => {
   it("applies a new projects root without a restart and records local fallback when the NAS is missing", async () => {
     const root = realpathSync(scratch);
@@ -53,7 +58,7 @@ describe("a task worker on the runner", () => {
   });
 
   it("makes a scratch folder with the material, briefs the program without any repository, and delivers the text and files", async () => {
-    const works = start();
+    const works = start({ environment: { ...process.env, ...inheritedCredentials, SUPERAGENT2_WRITE_ROOTS: "/inherited", SUPERAGENT2_PROJECT_ROOT: "/inherited" } });
     works.receive({ type: "work.task", task: writingTask(20, { ticketReference: "at-2026-11-19" }) });
     const handle = await programs.prompted(1);
     const paths = taskPaths(home, 20);
@@ -65,6 +70,9 @@ describe("a task worker on the runner", () => {
       expect(handle.settings.environment[name], name).toBeUndefined();
     }
     expect(handle.settings.environment[tokenVariable]).toBeUndefined();
+    expect(handle.settings.environment["SUPERAGENT2_WRITE_ROOTS"]).toBeUndefined();
+    expect(handle.settings.environment["SUPERAGENT2_PROJECT_ROOT"]).toBeUndefined();
+    expect(prepared(20)).not.toContain("Write boundary");
     expect(readFileSync(join(paths.worktree, "input", "notice.txt"), "utf8")).toBe("你好，世界。");
     expect(existsSync(join(paths.worktree, "input", "glossary"))).toBe(false);
     expect(existsSync(join(paths.worktree, "output"))).toBe(true);

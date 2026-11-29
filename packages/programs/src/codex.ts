@@ -1,9 +1,12 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { conversationHeader, isNativeImage, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { OpenOptions, ProgramAdapter, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
 import { createRpc, type Rpc } from "./rpc.js";
 import { extraMcpVariable, type ProgramSettings, toolTokenVariable } from "./settings.js";
+import { boundaryEnvironment, type WriteBoundary } from "./write-guard.js";
 
 const ThreadResult = z.looseObject({
   thread: z.looseObject({ id: z.string() }),
@@ -126,6 +129,103 @@ export function codexInput(text: string, images: readonly PromptImage[]): Record
   return [{ type: "text", text, text_elements: [] }, ...images.filter((image) => isNativeImage(image.mediaType)).map((image) => ({ type: "localImage", path: image.path }))];
 }
 
+export function codexStdioServers(text: string): string[] {
+  const servers: string[] = [];
+  let table: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const header = /^\s*\[\s*([^\]]+?)\s*\]\s*(#.*)?$/.exec(line);
+    if (header !== null) {
+      const name = /^mcp_servers\.(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+))$/.exec(header[1] ?? "");
+      table = name === null ? undefined : (name[1] ?? name[2] ?? name[3]);
+      continue;
+    }
+    if (table !== undefined && /^\s*command\s*=/.test(line) && !servers.includes(table)) {
+      servers.push(table);
+    }
+  }
+  return servers;
+}
+
+export function codexConfigFile(environment: Readonly<Record<string, string | undefined>>): string | undefined {
+  const home = environment["CODEX_HOME"];
+  if (home !== undefined && home !== "") {
+    return join(home, "config.toml");
+  }
+  const user = environment["USERPROFILE"] ?? environment["HOME"];
+  return user === undefined || user === "" ? undefined : join(user, ".codex", "config.toml");
+}
+
+function readCodexConfig(environment: Readonly<Record<string, string | undefined>>): string {
+  const file = codexConfigFile(environment);
+  if (file === undefined) {
+    return "";
+  }
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+export function codexSandboxPolicy(boundary: WriteBoundary): Record<string, unknown> {
+  return { type: "workspaceWrite", writableRoots: [...boundary.writeRoots], networkAccess: true };
+}
+
+export function codexBoundaryConfig(boundary: WriteBoundary, userConfig: string): Record<string, unknown> {
+  const variables = Object.entries(boundaryEnvironment(boundary));
+  return {
+    ...Object.fromEntries(codexStdioServers(userConfig).flatMap((server) => variables.map(([name, value]) => [`mcp_servers.${server}.env.${name}`, value]))),
+    ...(boundary.enforcement === "sandbox" ? {
+      "sandbox_workspace_write.writable_roots": [...boundary.writeRoots],
+      "sandbox_workspace_write.network_access": true,
+    } : {}),
+  };
+}
+
+const probeScript = "const fs=require('fs');for(const p of process.argv.slice(1)){try{fs.writeFileSync(p,'probe')}catch{}}";
+
+export async function probeCodexSandbox(settings: Pick<ProgramSettings, "program" | "environment">, folder: string, insideParent: string = folder, timeoutMilliseconds = 120_000): Promise<boolean> {
+  mkdirSync(folder, { recursive: true });
+  const outside = mkdtempSync(join(folder, "codex-sandbox-outside-"));
+  let inside: string;
+  try {
+    inside = mkdtempSync(join(insideParent, ".codex-sandbox-probe-"));
+  } catch {
+    rmSync(outside, { recursive: true, force: true });
+    return false;
+  }
+  let rpc: Rpc | undefined;
+  const child = spawnLines(invocationOf(settings.program, ["app-server"]), {
+    cwd: inside,
+    env: settings.environment,
+    onMessage: (message) => rpc?.handle(message),
+    tree: true,
+  });
+  const client = createRpc({ write: (message) => child.write(message), jsonrpc: false, onNotification: () => undefined, onRequest: () => ({ decision: "decline" }) });
+  rpc = client;
+  void child.exited.then(() => client.failAll("codex exited"));
+  try {
+    await client.request("initialize", { clientInfo: { name: "super-agent2-probe", title: "Super Agent sandbox probe", version: "0.0.0" }, capabilities: { experimentalApi: false, optOutNotificationMethods: [] } }, timeoutMilliseconds);
+    client.notify("initialized");
+    const insideFile = join(inside, "probe.txt");
+    const outsideFile = join(outside, "probe.txt");
+    await client.request("command/exec", {
+      command: [process.execPath, "-e", probeScript, insideFile, outsideFile],
+      cwd: inside,
+      sandboxPolicy: { type: "workspaceWrite", writableRoots: [inside], networkAccess: false },
+    }, timeoutMilliseconds);
+    return existsSync(insideFile) && !existsSync(outsideFile);
+  } catch {
+    return false;
+  } finally {
+    child.end();
+    child.kill();
+    await child.exited;
+    rmSync(inside, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+}
+
 export function codexAdapter(settings: ProgramSettings): ProgramAdapter {
   return {
     provider: "gpt",
@@ -177,7 +277,9 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
       web_search: "disabled",
     } : {}),
     ...Object.fromEntries((options.extraMcp ?? []).map((server, index) => [`mcp_servers.${server.name}`, { url: server.url, bearer_token_env_var: extraMcpVariable(index) }])),
+    ...(options.boundary === undefined ? {} : codexBoundaryConfig(options.boundary, readCodexConfig(settings.environment))),
   };
+  const sandboxed = options.boundary?.enforcement === "sandbox" ? options.boundary : undefined;
 
   const emitEnd = (outcome: "completed" | "interrupted") => {
     running = false;
@@ -300,7 +402,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
       throw new Error("Mail review declines server requests");
     }
     if (method.endsWith("requestApproval")) {
-      return { decision: "accept" };
+      return { decision: sandboxed === undefined ? "accept" : "decline" };
     }
     if (method === "mcpServer/elicitation/request") {
       return { action: "accept", content: {}, _meta: null };
@@ -333,7 +435,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
     });
     client.notify("initialized");
     const common = { model: settings.model, cwd: options.workspace, approvalPolicy: "never",
-      sandbox: options.toolset === "mail" ? "read-only" : "danger-full-access", config };
+      sandbox: options.toolset === "mail" ? "read-only" : sandboxed === undefined ? "danger-full-access" : "workspace-write", config };
     const reportModel = (result: z.infer<typeof ThreadResult>) => {
       if (result.model !== undefined) {
         listener({ type: "model", model: result.model, effort: result.reasoningEffort ?? null });
@@ -366,7 +468,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
       const starting = ready
         .then(async (thread) => {
           const result = TurnResult.parse(
-            await client.request("turn/start", { threadId: thread, input: codexInput(prompt, images), effort: settings.effort, model: settings.model }),
+            await client.request("turn/start", { threadId: thread, input: codexInput(prompt, images), effort: settings.effort, model: settings.model, ...(sandboxed === undefined ? {} : { sandboxPolicy: codexSandboxPolicy(sandboxed) }) }),
           );
           if (!finishedTurns.has(result.turn.id)) {
             activeTurn = result.turn.id;

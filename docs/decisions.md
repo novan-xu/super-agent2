@@ -4260,6 +4260,36 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Why:** The issue asks for import as a proposed revision, and creation already takes a definition.
 - **Other options:** A separate endpoint that creates a flow from a file.
 
+## 2026-11-29 — Write boundary of local project workers (#418)
+
+- **Chosen:** Keep `--dangerously-skip-permissions` for Claude Code on local project tickets and add the write guard as a `PreToolUse` hook through `--settings`, in exec form with `onFailure: block`.
+- **Why:** A hook's refusal applies in every permission mode, a print-mode session has nobody to answer permission prompts, the exec form needs no shell quoting on Windows, and a hook that crashes blocks the call instead of letting it through.
+- **Other options:** A permission mode with allow and deny rules, which cannot express "outside these folders"; `--restricted`, which removes the shell tools.
+
+- **Chosen:** Parse shell commands in the hook best-effort and let through a target the hook cannot resolve.
+- **Why:** Without operating-system isolation a shell cannot be confined completely, the common paths are blocked deterministically, and the run check catches the rest.
+- **Other options:** Refuse every command the hook cannot fully understand, which would stop ordinary work.
+
+- **Chosen:** Run Codex in `workspace-write` with network access on, and probe the sandbox once per Codex version and project volume with `command/exec` on `codex app-server`, writing inside the project's `.superagent2` folder, caching the result in the runner's home folder.
+- **Why:** The probe showed Codex 0.172.0's Windows sandbox refusing a write outside its writable root without a model turn, network access keeps tools that download working as before, and a failed probe falls back to full access with the level `check` in the timeline.
+- **Other options:** Assume the sandbox works on every machine; leave network access off; probe on every ticket.
+
+- **Chosen:** Allow writes in the project folder, the runner's task folder, the ticket's artifacts folder and the machine's temporary folder.
+- **Why:** The worker hands back through the task folder, large outputs belong in the artifacts folder, and scripts and tools commonly write temporary files, which Codex's sandbox also allows by default.
+- **Other options:** Only the project folder and the task folder.
+
+- **Chosen:** Give the roots to Codex's stdio MCP servers through per-server environment overrides for each server with a `command` in the user's `config.toml`.
+- **Why:** Codex passes only chosen variables to MCP servers, and a test against Codex 0.172.0 showed the override reaching the server started for the thread.
+- **Other options:** Asking the owner to add `env_vars` to each server; a full copy of each server's configuration.
+
+- **Chosen:** Rely on the run check alone for dsh and Antigravity.
+- **Why:** Neither is installed where this was built, and neither offers a write restriction the runner could set and verify.
+- **Other options:** A wrapper process around each engine, which cannot see its file tools.
+
+- **Chosen:** Report the level in the detail of the existing `prepared` step of the timeline.
+- **Why:** It needs no new event kind, no protocol change and no page change, and the step already lists what the runner prepared.
+- **Other options:** A new work event with its own display on the ticket page.
+
 ## 2026-11-29 — Flow canvas and flow conversation (#420)
 
 - **Chosen:** Build the canvas from absolutely placed HTML nodes and an SVG layer for edges in the web package, with no graph library.

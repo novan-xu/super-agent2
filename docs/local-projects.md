@@ -123,6 +123,31 @@ Files outside may be read, and copied into the folder and changed there, but are
 A document the owner has open, such as a Rhino model reached through live MCP tools, may be changed live even when its file is outside the folder.
 The worker does not commit or rewrite the project's history itself.
 
+### Write boundary
+
+The runner enforces the offline part of these rules in code before the worker writes, where the engine allows it, and the run check catches what slips through.
+The allowed write roots of a run are the project folder, the runner's task folder of the ticket, the ticket's artifacts folder and the machine's temporary folder.
+The worker, every process it starts and the MCP servers it starts receive them in `SUPERAGENT2_WRITE_ROOTS`, separated by the platform's path separator, with the project folder in `SUPERAGENT2_PROJECT_ROOT`.
+Codex passes only chosen variables to the stdio MCP servers of the user's configuration, so the runner adds both variables to the environment of each of them.
+HTTP MCP servers are not started by the runner and do not receive them.
+Live MCP tools that change a document the owner has open are not restricted, as the owner allows.
+
+| Engine | Level | How |
+| --- | --- | --- |
+| Codex | `sandbox` | The thread and every turn run in Codex's `workspace-write` sandbox with the write roots as writable roots and network access on. |
+| Claude Code | `hook` | A `PreToolUse` hook refuses `Write`, `Edit`, `MultiEdit` and `NotebookEdit` targets outside the roots, and `Bash` and `PowerShell` commands whose obvious write targets resolve outside them. |
+| dsh and Antigravity | `check` | Neither offers a write restriction the runner can set, so the run check is the only enforcement. |
+
+The runner probes Codex's sandbox once per program version and volume, by asking `codex app-server` to run a command that writes in a temporary folder under the project's `.superagent2` folder, as the writable root, and in a folder of the runner outside it, and keeps the result in `write-boundary.json` in its home folder.
+The probe runs on the project's own volume because the Windows sandbox grants writes through access control entries, which a network share may refuse, and it removes both folders before the worker starts.
+When the probe fails, Codex keeps full access and the level is `check`.
+The hook is `packages/programs/src/write-guard.ts`, run by Node without a shell, and Claude Code blocks the tool call when the hook fails.
+It resolves paths from the working folder, follows links and junctions, and compares case-insensitively on Windows and macOS.
+Its shell parsing is best-effort: it finds redirections and the targets of `cp`, `mv`, `rm`, `del`, `copy`, `move`, `mkdir`, `touch`, `tee`, `Copy-Item`, `Move-Item`, `Remove-Item`, `Set-Content`, `Add-Content`, `Out-File`, `New-Item` and similar commands, also inside `cmd /c`, `powershell -Command` and `bash -c`, and lets through a target it cannot resolve, such as one built from a variable.
+A program that writes files itself, such as a script, is not seen by the hook.
+The `prepared` step of the ticket's timeline names the level that applied and the allowed roots.
+Repository and scratch tickets keep full access and receive neither variable.
+
 ## Checks
 
 Local projects have no pull requests, so the repository flow's check command and CI have a local equivalent in two layers.

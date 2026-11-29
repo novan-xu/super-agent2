@@ -11,7 +11,11 @@ import {
   type ProgramHandle,
   type ProgramSettings,
   type PromptImage,
+  boundaryEnvironment,
+  projectRootVariable,
   type WorkerAdapter,
+  writeRootsVariable,
+  type WriteBoundary,
 } from "@super-agent2/programs";
 import {
   type Attachment,
@@ -62,6 +66,7 @@ import { mergeEnvironment } from "./shell.js";
 import { replaceFile } from "./replace-file.js";
 import { screenshotTransferFolder, stageScreenshots } from "./screenshots.js";
 import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./storage.js";
+import { boundaryNote, cachedSandboxProbe, localWriteRoots, type SandboxProbe, writeEnforcement } from "./write-boundary.js";
 import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
 import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
@@ -115,6 +120,7 @@ export interface WorksOptions {
   readonly storage?: () => StorageSelection;
   readonly runCommand?: CommandRunner;
   readonly probeTimeout?: number;
+  readonly probeSandbox?: SandboxProbe;
 }
 
 export interface Works {
@@ -229,6 +235,7 @@ interface Work {
   freshTried: boolean;
   stopping: boolean;
   pid: number | undefined;
+  boundary?: WriteBoundary;
 }
 
 export function createWorks(options: WorksOptions): Works {
@@ -237,6 +244,7 @@ export function createWorks(options: WorksOptions): Works {
   const adapters = options.adapters ?? defaultAdapters;
   const find = options.findProgram ?? ((executable: string) => findExecutable(executable, options.environment, process.platform));
   const run = options.run ?? runProcess;
+  const probeSandbox = options.probeSandbox ?? cachedSandboxProbe(options.home, run);
   const remote = options.remote ?? gitHubRemote;
   const gh = find("gh") ?? "gh";
   const shims = shimFolder(options.home);
@@ -664,6 +672,10 @@ export function createWorks(options: WorksOptions): Works {
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared);
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
+    const boundary = work.record.kind === "task" ? work.boundary : undefined;
+    delete environment[writeRootsVariable];
+    delete environment[projectRootVariable];
+    if (boundary !== undefined) Object.assign(environment, boundaryEnvironment(boundary));
     const program = find(engineExecutables[task.engine]);
     if (program === undefined) {
       throw new Error(`${engineExecutables[task.engine]} is not installed on this machine`);
@@ -678,7 +690,7 @@ export function createWorks(options: WorksOptions): Works {
       codexConfig: workerCodexConfig,
       processTree: true,
     });
-    const handle = adapter.open({ session, tools: null, ...(task.extraMcp === undefined ? {} : { extraMcp: task.extraMcp }), workspace: work.record.kind === "task" && task.engine === "antigravity" && work.record.local === null ? scratchFolder(work.paths) : work.paths.worktree }, (event) => onProgram(work, handle, event));
+    const handle = adapter.open({ session, tools: null, ...(task.extraMcp === undefined ? {} : { extraMcp: task.extraMcp }), ...(boundary === undefined ? {} : { boundary }), workspace: work.record.kind === "task" && task.engine === "antigravity" && work.record.local === null ? scratchFolder(work.paths) : work.paths.worktree }, (event) => onProgram(work, handle, event));
     work.handle = handle;
     const pid = handle.processId?.();
     if (pid !== undefined) {
@@ -929,6 +941,12 @@ ${output}` },
       : `Started the run ${state.run} in ${state.root} from ${state.base}${state.ownerChanges === null ? "" : ` after committing the owner's changes as ${state.ownerChanges}`}`;
   };
 
+  const writeBoundary = async (work: Work, task: TaskAssignment, projectRoot: string): Promise<WriteBoundary> => {
+    const program = task.engine === "codex" ? find(engineExecutables.codex) : undefined;
+    const sandbox = program !== undefined && await probeSandbox(program, mergeEnvironment(clean, {}), projectRoot).catch(() => false);
+    return { projectRoot, writeRoots: localWriteRoots(work.paths), enforcement: writeEnforcement(task.engine, sandbox) };
+  };
+
   const beginTask = async (work: Work, task: TaskAssignment) => {
     const target = task.localProject;
     emit(work, { kind: "phase", phase: "preparing", detail: target === undefined
@@ -944,6 +962,10 @@ ${output}` },
         });
         if (detail === undefined || work.assignment !== task || work.stopping) return;
         details.push(detail);
+        const boundary = await writeBoundary(work, task, target.path);
+        if (work.assignment !== task || work.stopping) return;
+        work.boundary = boundary;
+        details.push(boundaryNote(task.engine, boundary));
       }
       const files = new Map<string, string>();
       for (const material of task.materials) {

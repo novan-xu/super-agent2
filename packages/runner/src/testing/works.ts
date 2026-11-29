@@ -215,6 +215,7 @@ export function start(overrides: Partial<WorksOptions> = {}): Works {
     readClosedIssues: async () => [],
     readBranchPull: async () => null,
     probeTimeout: 0,
+    probeSandbox: async () => true,
     ...overrides,
   });
   opened.push(works);
