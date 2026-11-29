@@ -8,6 +8,8 @@ import { z } from "zod";
 import { isJson, parseJson, readBody } from "./http-json.js";
 import type { Schedules } from "./schedules.js";
 
+export type WorkRequestTarget = Pick<Schedules, "requestWork">;
+
 export const WorkRequest = z.strictObject({
   kind: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/),
   text: z.string().min(1).max(4000).refine((value) => value.trim() !== ""),
@@ -31,7 +33,7 @@ async function authorized(directory: string, source: string, header: string | un
     && timingSafeEqual(Buffer.from(digest, "hex"), createHash("sha256").update(token).digest());
 }
 
-export function createWorkRequestServer(directory: string, schedules: Schedules, report: (line: string) => void) {
+export function createWorkRequestServer(directory: string, schedules: WorkRequestTarget, report: (line: string) => void) {
   const handle = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const source = WorkSourceName.safeParse(/^\/work-requests\/([^/]+)$/.exec(request.url ?? "")?.[1]);
     if (request.method !== "POST" || !source.success) {

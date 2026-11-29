@@ -12,7 +12,7 @@ export type FlowRunInputs = z.infer<typeof FlowRunInputs>;
 export const FlowRunPlan = z.object({
   flow: FlowId,
   revision: z.number().int().positive(),
-  project: ProjectName,
+  project: ProjectName.nullable(),
   definition: FlowDefinition,
   inputs: FlowRunInputs.default({}),
   completed: z.array(FlowNodeId).default([]),

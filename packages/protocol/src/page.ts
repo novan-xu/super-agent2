@@ -16,6 +16,7 @@ export type PageRoute =
   | { readonly view: "settings"; readonly section: SettingsSection }
   | { readonly view: "schedules"; readonly proposal: string }
   | { readonly view: "flows"; readonly flow: string }
+  | { readonly view: "flows"; readonly filter: "triggers" }
   | { readonly view: "todos"; readonly selection: TodoView }
   | { readonly view: "todos"; readonly todo: string }
   | { readonly view: Exclude<PageView, "conversations"> };
@@ -87,8 +88,10 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
   }
   if (view === "flows") {
     if (conversation !== undefined) return undefined;
-    const flow = FlowId.safeParse(new URLSearchParams(search).get("flow"));
-    return { view, ...(flow.success ? { flow: flow.data } : {}) };
+    const params = new URLSearchParams(search);
+    const flow = FlowId.safeParse(params.get("flow"));
+    if (flow.success) return { view, flow: flow.data };
+    return params.get("filter") === "triggers" ? { view, filter: "triggers" } : { view };
   }
   if (view === "todos") {
     if (conversation !== undefined) return undefined;
@@ -126,7 +129,7 @@ export function pagePath(route: PageRoute): string {
     case "schedules":
       return "proposal" in route ? `/schedules?proposal=${encodeURIComponent(route.proposal)}` : "/schedules";
     case "flows":
-      return "flow" in route ? `/flows?flow=${encodeURIComponent(route.flow)}` : "/flows";
+      return "flow" in route ? `/flows?flow=${encodeURIComponent(route.flow)}` : "filter" in route ? "/flows?filter=triggers" : "/flows";
     case "todos":
       if ("todo" in route) return `/todos?todo=${encodeURIComponent(route.todo)}`;
       if (!("selection" in route) || route.selection === "today") return "/todos";

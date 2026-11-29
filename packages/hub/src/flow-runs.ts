@@ -45,6 +45,7 @@ export interface FlowRuns {
   list(flow: string): FlowRun[];
   run(ticket: number): FlowRun | undefined;
   decide(ticket: number, approval: string, decision: FlowApprovalDecision): FlowRun;
+  active(flow: string): boolean;
 }
 
 export function createFlowRuns({ database, clock, flows, tickets, message }: FlowRunOptions): FlowRuns {
@@ -143,7 +144,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message }: Flo
       const topic = detail.topic;
       return tickets.change((writes) => {
         const id = writes.open({
-          form: "task", light: "transfer", repository: null, project: detail.project, issues: [],
+          form: "task", light: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }), issues: [],
           title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
           summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
           kind: "operation", conversation: topic,
@@ -185,6 +186,10 @@ export function createFlowRuns({ database, clock, flows, tickets, message }: Flo
       const row = rowOf(ticket);
       return row === undefined ? undefined : runOf(row);
     },
+    active: (flow) => selectRuns.all(flow).some((raw) => {
+      const state = tickets.get(RunRow.parse(raw).ticket)?.state;
+      return state === "pending" || state === "waiting" || state === "working" || state === "verifying";
+    }),
     decide: (ticket, approval, decision) => {
       const row = rowOf(ticket);
       const run = row === undefined ? undefined : runOf(row);

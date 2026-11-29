@@ -79,6 +79,7 @@ export const FlowNode = z.discriminatedUnion("kind", [
     ...Base, kind: z.literal("agent"), prompt: z.string().trim().min(1).max(20_000), inputs: Inputs, outputs: Outputs,
     tools: z.array(FlowToolGroup).max(20).optional(), machine: z.string().trim().min(1).max(100).optional(),
     requirements: z.array(z.string().trim().min(1).max(100)).max(20).optional(), separateSession: z.boolean().optional(),
+    executor: z.enum(["worker", "brain"]).optional(),
   }),
   z.strictObject({
     ...Base, kind: z.literal("script"), command: Command, parameters: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(4000)).optional(),
@@ -103,7 +104,7 @@ export type FlowDefinition = z.infer<typeof FlowDefinition>;
 
 export const flowRules = [
   "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger",
+  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow",
 ] as const;
 export const FlowRule = z.enum(flowRules);
 export type FlowRule = z.infer<typeof FlowRule>;
@@ -221,7 +222,21 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
   if (options.runnable === true && !graph.nodes.some((node) => node.kind === "trigger")) {
     problems.push({ rule: "no-trigger", message: "A runnable flow needs at least one trigger." });
   }
+  const brain = graph.nodes.find((node) => node.kind === "agent" && node.executor === "brain");
+  if (brain !== undefined) {
+    const agents = graph.nodes.filter((node) => node.kind === "agent");
+    const triggers = graph.nodes.filter((node) => node.kind === "trigger");
+    const others = graph.nodes.filter((node) => node.kind === "input" || node.kind === "script" || node.kind === "check" || node.kind === "approval" || (node.kind === "output" && node.destination.type !== "topic"));
+    const timed = triggers.length === 1 && triggers[0]!.kind === "trigger" && triggers[0]!.trigger.type !== "manual";
+    if (agents.length !== 1 || others.length > 0 || (options.runnable === true && !timed) || triggers.length > 1) {
+      problems.push({ rule: "brain-flow", node: brain.id, message: "A step the brain runs makes a scheduled flow: one cron, one-time or service trigger, that one agent step and outputs to the flow's topic only." });
+    }
+  }
   return problems;
+}
+
+export function isBrainFlow(graph: FlowGraph): boolean {
+  return graph.nodes.some((node) => node.kind === "agent" && node.executor === "brain");
 }
 
 export function checkFlowDefinition(value: unknown, options: { readonly runnable?: boolean } = {}):
@@ -243,7 +258,7 @@ export const FlowExport = z.strictObject({
   format: z.literal(flowExportFormat),
   version: z.literal(1),
   flow: FlowDefinition,
-  source: z.strictObject({ flow: FlowId, revision: z.number().int().positive(), project: ProjectName }).optional(),
+  source: z.strictObject({ flow: FlowId, revision: z.number().int().positive(), project: ProjectName.nullable() }).optional(),
 });
 export type FlowExport = z.infer<typeof FlowExport>;
 
@@ -269,15 +284,29 @@ export type FlowRevisionSummary = z.infer<typeof FlowRevisionSummary>;
 export const FlowRevision = FlowRevisionSummary.extend({ definition: FlowDefinition, problems: z.array(FlowProblem) });
 export type FlowRevision = z.infer<typeof FlowRevision>;
 
+export const flowTriggerStates = ["active", "paused", "completed"] as const;
+export const FlowTriggerState = z.enum(flowTriggerStates);
+export type FlowTriggerState = z.infer<typeof FlowTriggerState>;
+
+export const FlowTriggerInfo = z.object({
+  node: FlowNodeId,
+  trigger: FlowTrigger,
+  state: FlowTriggerState,
+  nextAt: z.number().int().nullable(),
+});
+export type FlowTriggerInfo = z.infer<typeof FlowTriggerInfo>;
+
 export const FlowSummary = z.object({
   id: FlowId,
-  project: ProjectName,
+  project: ProjectName.nullable(),
   title: z.string(),
   description: z.string(),
   latestRevision: z.number().int().positive(),
   confirmedRevision: z.number().int().positive().nullable(),
   pending: z.number().int().nonnegative(),
   topic: z.string().nullable(),
+  scheduled: z.boolean(),
+  triggers: z.array(FlowTriggerInfo),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
 });
@@ -289,10 +318,12 @@ export type FlowDetail = z.infer<typeof FlowDetail>;
 export const FlowList = z.object({ flows: z.array(FlowSummary) });
 export type FlowList = z.infer<typeof FlowList>;
 
-export const FlowCreate = z.strictObject({ project: ProjectName, definition: z.unknown() });
+export const FlowCreate = z.strictObject({ project: ProjectName.nullable(), definition: z.unknown() });
 export const FlowPropose = z.strictObject({ definition: z.unknown(), basedOn: z.number().int().positive().optional() });
 
-export const FlowsUpdate = z.object({ type: z.literal("flows.changed"), flow: FlowId, project: ProjectName });
+export const FlowsUpdate = z.object({ type: z.literal("flows.changed"), flow: FlowId, project: ProjectName.nullable() });
+export const FlowTriggerAction = z.enum(["pause", "resume", "delete"]);
+export type FlowTriggerAction = z.infer<typeof FlowTriggerAction>;
 export type FlowsUpdate = z.infer<typeof FlowsUpdate>;
 
 export const FlowPatch = z.strictObject({

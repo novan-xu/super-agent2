@@ -9,7 +9,7 @@ import { createVoice } from "./voice.js";
 import { codexMailFilter, type MailFilter } from "./mail-filter.js";
 import { extraMcpFromEnvironment } from "./extra-mcp.js";
 import { configuredFeatures } from "./features.js";
-import { hasTransfer, isLocalProjectId, localProjectTargets, pagePath } from "@super-agent2/protocol";
+import { type FlowTriggerAction, hasTransfer, isBrainFlow, isLocalProjectId, localProjectTargets, pagePath, scheduleOfDefinition } from "@super-agent2/protocol";
 import { createModelDiscovery } from "./model-discovery.js";
 import type { AddressInfo } from "node:net";
 import { text } from "@super-agent2/catalog";
@@ -68,6 +68,10 @@ import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { createFlowProjects, type FlowProjects } from "./flow-projects.js";
 import { createFlows, type Flows } from "./flows.js";
 import { createFlowRuns, type FlowRuns } from "./flow-runs.js";
+import { createFlowTriggers, type FlowTriggers } from "./flow-triggers.js";
+import { FlowRefused } from "./flows.js";
+import { ScheduleRefused } from "./schedules.js";
+import { randomUUID as newId } from "node:crypto";
 import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
 import { createLocalProjects, type LocalProjects } from "./local-projects.js";
@@ -156,6 +160,8 @@ export interface Hub {
   readonly flowProjects: FlowProjects;
   readonly flows: Flows;
   readonly flowRuns: FlowRuns;
+  readonly flowTriggers: FlowTriggers;
+  readonly flowAction: (flow: string, action: FlowTriggerAction) => boolean;
   readonly projectRepositories: ProjectRepositories;
   readonly localProjects: LocalProjects;
   readonly settings: Settings;
@@ -259,8 +265,44 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     ? localProjects.active(project)?.id
     : repositories.list().find((row) => row.repository.toLowerCase() === project.toLowerCase())?.repository;
   const flowProjects = createFlowProjects(database, knownProject);
+  let flowTriggers: FlowTriggers | undefined;
   const flows = createFlows({
     database, clock, owner: ownerEmail, project: knownProject,
+    describe: (id, confirmed) => {
+      if (confirmed === undefined || !isBrainFlow(confirmed.graph)) return { scheduled: false, triggers: flowTriggers?.info(id, confirmed) ?? [] };
+      const status = schedules?.status(id);
+      return {
+        scheduled: true,
+        triggers: confirmed.graph.nodes.flatMap((node) => node.kind === "trigger" ? [{ node: node.id, trigger: node.trigger, state: status?.state ?? "paused", nextAt: status?.nextAt ?? null }] : []),
+      };
+    },
+    confirmed: (flow, definition) => {
+      const fields = scheduleOfDefinition(definition, flow.project);
+      if (fields !== undefined) {
+        const existed = schedules.exists(flow.id);
+        try {
+          schedules.apply(flow.id, fields, flow.topic);
+        } catch (error) {
+          if (error instanceof ScheduleRefused) throw new FlowRefused(error.message, "invalid", [{ rule: "brain-flow", message: error.message }]);
+          throw error;
+        }
+        flowTriggers?.clear(flow.id);
+        if (flow.topic !== null) {
+          const notice = newId();
+          conversations.writePromptNotice(notice, flow.topic, text(existed ? "schedule.notice.revised" : "schedule.notice.confirmed", { title: fields.title }));
+          queueMicrotask(() => conversations.publishPromptNotice(notice));
+        }
+      } else {
+        schedules?.remove(flow.id);
+        flowTriggers?.sync(flow.id, definition);
+      }
+      queueMicrotask(() => schedules?.changed());
+    },
+    removed: (id) => {
+      schedules?.remove(id);
+      flowTriggers?.clear(id);
+      queueMicrotask(() => schedules?.changed());
+    },
     topic: (title, project) => {
       const id = storeTopic(database, clock.now(), title, { repository: project });
       queueMicrotask(() => conversations?.announce(id));
@@ -274,6 +316,34 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       return outcome === undefined ? { ok: false, reason: "No worker can be reached." } : outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
     },
   });
+  flowTriggers = createFlowTriggers({
+    database, clock, runs: () => flowRuns, definition: (id) => flows.confirmed(id)?.definition,
+    notice: (flow, notice) => {
+      const found = flows.get(flow);
+      if (found?.topic === null || found === undefined || conversations === undefined) return;
+      const id = newId();
+      conversations.writePromptNotice(id, found.topic, notice.kind === "skipped"
+        ? text("flows.trigger.skipped", { flow: found.title, trigger: notice.trigger })
+        : text("flows.trigger.refused", { flow: found.title, trigger: notice.trigger, reason: notice.reason }));
+      conversations.publishPromptNotice(id);
+    },
+    changed: (flow) => flows.announce(flow),
+    ticker: options.scheduleTicker,
+    report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
+  });
+  const triggers = flowTriggers;
+  const flowAction = (flow: string, action: FlowTriggerAction): boolean => {
+    if (flows.get(flow) === undefined) return false;
+    if (schedules?.exists(flow) === true) {
+      schedules.change(flow, action);
+      if (action === "delete") flows.remove(flow);
+      else flows.announce(flow);
+      return true;
+    }
+    if (action === "delete") return flows.remove(flow);
+    triggers.change(flow, action);
+    return true;
+  };
   let settingsChanged = () => undefined as void;
   let tellOwner: (notice: string, prompt: string) => void = () => undefined;
   const admin = createMachineAdmin({
@@ -612,6 +682,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           light: lightTasks,
           schedules,
           flows,
+          flowAction: (flow, action) => flowAction(flow, action),
           filer: createIssueFiler({ host: options.issueHost ?? commandIssueHost({ commands }), tickets, database, clock, accountOf }),
           followUp: createFollowUps({ records: createFollowUpRecords(database), tickets, credentials, accountOf, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase }),
           chains: chains.arranger,
@@ -643,6 +714,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       flowProjects,
       flows,
       flowRuns,
+      flowAction,
+      legacyProposal: (proposal) => {
+        const row = database.connection.prepare("SELECT flow FROM schedule_proposal_flows WHERE proposal = ?").get(proposal) as { flow?: unknown } | undefined;
+        return typeof row?.flow === "string" ? row.flow : undefined;
+      },
       projectRepositories,
       ...(work === undefined ? {} : { work }),
       chains: chains.starter,
@@ -690,7 +766,14 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     let workRequestAddress: AddressInfo | undefined;
     if (config.workRequests !== undefined) {
       const { port, directory } = config.workRequests;
-      const workRequests = createWorkRequestServer(directory, schedules, options.report ?? ((line) => process.stderr.write(`${line}\n`)));
+      const scheduled = schedules;
+      const workRequests = createWorkRequestServer(directory, {
+        requestWork: (source, key, body) => {
+          const started = triggers.request(source);
+          const result = scheduled.requestWork(source, key, body);
+          return "error" in result && result.error === "no_active_schedule" && started > 0 ? { id: newId() } : result;
+        },
+      }, options.report ?? ((line) => process.stderr.write(`${line}\n`)));
       workRequestAddress = await workRequests.listen(port, host);
       closeWorkRequests = workRequests.close;
     }
@@ -699,6 +782,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     taskTickets.resume();
     peerUpdates?.resume();
     schedules.resume();
+    triggers.resume();
     flows.ensureTopics();
     if (push !== undefined) todoReminders = createTodoReminders({
       database, clock, push, settings: settings.todoReminders, ticker: options.todoReminderTicker,
@@ -758,6 +842,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       flowProjects,
       flows,
       flowRuns,
+      flowTriggers: triggers,
+      flowAction,
       projectRepositories,
       localProjects,
       settings,
@@ -777,6 +863,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         clearInterval(repositoryRefresh);
         clearInterval(repositorySweep);
         schedules.close();
+        triggers.close();
         repositoryDiscovery.close();
         settings.close();
         try {

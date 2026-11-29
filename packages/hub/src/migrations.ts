@@ -1,5 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import type { DatabaseSync } from "node:sqlite";
+import { scheduleDefinition, ScheduleFields } from "@super-agent2/protocol";
 import { codeAt, ticketCodesExhausted, ticketDate, ticketDateFormatter } from "./ticket-codes.js";
 
 export interface Migration {
@@ -1606,7 +1607,67 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 87,
+    sql: `
+      DROP INDEX flows_by_topic;
+      CREATE INDEX flows_by_topic ON flows (topic);
+      CREATE TABLE flow_triggers (
+        flow TEXT NOT NULL REFERENCES flows (id),
+        node TEXT NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('active', 'paused', 'completed')),
+        next_at INTEGER,
+        pending_at INTEGER,
+        PRIMARY KEY (flow, node)
+      ) STRICT;
+      CREATE TABLE schedule_proposal_flows (
+        proposal TEXT PRIMARY KEY,
+        flow TEXT NOT NULL REFERENCES flows (id)
+      ) STRICT;
+    `,
+    backfill: (connection) => migrateSchedulesToFlows(connection),
+  },
 ];
+
+function migrateSchedulesToFlows(connection: DatabaseSync): void {
+  const topicProject = connection.prepare("SELECT repository FROM conversations WHERE id = ?");
+  const projectOf = (fields: ScheduleFields, topic: string): string => {
+    if (fields.repository !== undefined) return fields.repository;
+    const row = topicProject.get(topic) as { repository?: string | null } | undefined;
+    return typeof row?.repository === "string" ? row.repository : "";
+  };
+  const insertFlow = connection.prepare("INSERT INTO flows (id, project, topic, confirmed_revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const insertRevision = connection.prepare(`INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at, confirmed_at, confirmed_by)
+    VALUES (?, (SELECT coalesce(max(revision), 0) + 1 FROM flow_revisions WHERE flow = ?), ?, ?, ?, ?, ?, ?)`);
+  const latest = connection.prepare("SELECT max(revision) AS revision FROM flow_revisions WHERE flow = ?");
+  const mapping = connection.prepare("INSERT INTO schedule_proposal_flows (proposal, flow) VALUES (?, ?)");
+  const schedules = connection.prepare("SELECT id, topic, fields, confirmed_at, confirmed_by FROM schedules WHERE state <> 'deleted' ORDER BY rowid").all() as { id: string; topic: string; fields: string; confirmed_at: number; confirmed_by: string | null }[];
+  const migrated = new Set<string>();
+  for (const schedule of schedules) {
+    const fields = ScheduleFields.safeParse(JSON.parse(schedule.fields));
+    if (!fields.success) continue;
+    insertFlow.run(schedule.id, projectOf(fields.data, schedule.topic), schedule.topic, 1, schedule.confirmed_at, schedule.confirmed_at);
+    insertRevision.run(schedule.id, schedule.id, JSON.stringify(scheduleDefinition(fields.data)), null, "editor", schedule.confirmed_at, schedule.confirmed_at, schedule.confirmed_by ?? "owner");
+    migrated.add(schedule.id);
+  }
+  const proposals = connection.prepare("SELECT id, topic, fields, target, created_at FROM schedule_proposals ORDER BY created_at, rowid").all() as { id: string; topic: string; fields: string; target: string | null; created_at: number }[];
+  for (const proposal of proposals) {
+    const fields = ScheduleFields.safeParse(JSON.parse(proposal.fields));
+    if (!fields.success) continue;
+    const definition = JSON.stringify(scheduleDefinition(fields.data));
+    if (proposal.target !== null && migrated.has(proposal.target)) {
+      const basedOn = (latest.get(proposal.target) as { revision: number | null }).revision;
+      insertRevision.run(proposal.target, proposal.target, definition, basedOn, "brain", proposal.created_at, null, null);
+      mapping.run(proposal.id, proposal.target);
+      continue;
+    }
+    if (proposal.target !== null) continue;
+    insertFlow.run(proposal.id, projectOf(fields.data, proposal.topic), proposal.topic, null, proposal.created_at, proposal.created_at);
+    insertRevision.run(proposal.id, proposal.id, definition, null, "brain", proposal.created_at, null, null);
+    mapping.run(proposal.id, proposal.id);
+  }
+  connection.exec("DELETE FROM schedule_proposals");
+}
 
 function ticketVersionTriggers(table: string): string {
   const keys = table === "ticket_repairs" ? ["ticket_id", "repairs"] : ["ticket_id"];
