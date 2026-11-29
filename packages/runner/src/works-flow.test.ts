@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { flowApprovalText, FlowRunPlan, type FlowGraph } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import type { CommandRunner } from "./local-project-check.js";
+import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { scratchFolder, taskPaths } from "./task.js";
-import { ended, events, finishTurn, home, programs, start, writingTask } from "./testing/works.js";
+import { ended, events, finishTurn, home, programs, scratch, start, writingTask } from "./testing/works.js";
 
 const graph: FlowGraph = {
   nodes: [
@@ -80,5 +81,60 @@ describe("a flow run on the runner", () => {
     ]);
     expect(events(70).some(({ event }) => event.kind === "flow.artifacts")).toBe(true);
     expect(existsSync(join(taskPaths(home, 70).folder, "handback.json"))).toBe(true);
+  });
+});
+
+describe("a flow run in a local project", () => {
+  it("runs agent, script, check, approval and output steps in the project and commits the run after the run check", async () => {
+    const path = join(realpathSync(scratch), "Projects", "rhino");
+    mkdirSync(join(path, ".."), { recursive: true });
+    expect((await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path }, { platform: process.platform, environment: process.env })).state).toBe("created");
+    const local: FlowGraph = {
+      nodes: [
+        { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
+        { id: "draft", kind: "agent", title: "Draft", prompt: "Draft the report.", inputs: [], outputs: [{ name: "report", kind: "text" }] },
+        { id: "pack", kind: "script", title: "Pack", command: "pack", inputs: [{ name: "final", kind: "text" }], outputs: [{ name: "file", kind: "file" }] },
+        { id: "verify", kind: "check", title: "Verify", command: "verify", pass: { exitCode: 0 }, inputs: [{ name: "file", kind: "file" }], outputs: [{ name: "file", kind: "file" }] },
+        { id: "review", kind: "approval", title: "Review", summary: "Read it.", inputs: [{ name: "file", kind: "file" }], outputs: [{ name: "file", kind: "file" }] },
+        { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "deliverables/report.txt" }, inputs: [{ name: "file", kind: "file" }] },
+      ],
+      edges: [
+        { from: { node: "draft", port: "report" }, to: { node: "pack", port: "final" } },
+        { from: { node: "pack", port: "file" }, to: { node: "verify", port: "file" } },
+        { from: { node: "verify", port: "file" }, to: { node: "review", port: "file" } },
+        { from: { node: "review", port: "file" }, to: { node: "deliver", port: "file" } },
+      ],
+    };
+    const plan = FlowRunPlan.parse({ flow: "00000000-0000-4000-8000-000000000002", revision: 1, project: "local:rhino", definition: { title: "Report", graph: local } });
+    const ran: string[] = [];
+    const works = start({ runCommand: async (command, _cwd, env) => {
+      ran.push(command);
+      if (command === "pack") writeFileSync(env.FLOW_OUTPUT_FILE!, `packed: ${readFileSync(env.FLOW_INPUT_FINAL!, "utf8")}`);
+      return { code: 0, output: "" };
+    } });
+    works.receive({ type: "work.task", task: writingTask(71, { light: true, engine: "claude", model: "opus", ticketReference: "aj-2026-11-71", title: "Run the report flow", materials: [], localProject: { id: "local:rhino", path }, flow: plan }) });
+    const handle = await programs.prompted(1);
+    expect(handle.options.workspace).toBe(path);
+    const run = readdirSync(join(path, "runs")).find((name) => name !== ".gitkeep") ?? "";
+    const runFolder = join(path, "runs", run);
+    await finishTurn(works, handle);
+    expect(handle.prompts[1]).toContain(`${join(runFolder, "flow", "draft", "report.txt")}`);
+    mkdirSync(join(runFolder, "flow", "draft"), { recursive: true });
+    writeFileSync(join(runFolder, "flow", "draft", "report.txt"), "The report.");
+    writeFileSync(join(runFolder, "flow", "draft", "handback.json"), JSON.stringify({ report: "Drafted." }));
+    await finishTurn(works, handle);
+    expect(ran.filter((command) => command === "pack" || command === "verify")).toEqual(["pack", "verify"]);
+    const approval = events(71).map(({ event }) => event).find((event) => event.kind === "flow.approval");
+    expect(approval?.kind).toBe("flow.approval");
+    expect(existsSync(join(path, "deliverables", "report.txt"))).toBe(false);
+    works.receive({ type: "work.message", ticket: 71, attempt: 1, id: "approve-71", from: "owner", text: flowApprovalText(approval?.kind === "flow.approval" ? approval.id : "", { approved: true }) });
+    await works.idle();
+    expect(handle.prompts.at(-1)).toContain("Update docs/status.md");
+    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nThe report flow ran.\n");
+    await finishTurn(works, handle);
+    const last = await ended(71);
+    expect(last).toMatchObject({ kind: "delivered", outcome: "done", run: { project: "local:rhino", run } });
+    expect(readFileSync(join(path, "deliverables", "report.txt"), "utf8")).toBe("packed: The report.");
+    expect(JSON.parse(readFileSync(join(runFolder, "expected.json"), "utf8"))).toEqual({ outputs: [{ path: "flow/draft/report.txt" }, { path: "flow/pack/file" }] });
   });
 });

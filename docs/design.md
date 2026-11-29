@@ -1078,6 +1078,7 @@ An approval pauses the run, posts a notice in the flow's topic, sends a push not
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
 A repository project has no project folder in a run, so its project paths resolve in the run's scratch folder and project outputs arrive as files.
+In a local project the worker then gets one last turn to update `docs/status.md`.
 When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `runs/<run>/expected.json`, so the run check from the local project rules verifies them.
 
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.

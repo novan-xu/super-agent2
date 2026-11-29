@@ -688,13 +688,19 @@ export function createWorks(options: WorksOptions): Works {
       await end(work, { kind: "failed", failure: "task-failed", reason: step.reason });
       return;
     }
+    const local = work.record.local;
+    if (local !== null && !advanced.state.wrapped) {
+      work.record = { ...work.record, flow: { ...advanced.state, wrapped: true } };
+      save(work);
+      startTurn(work, "[flow] Every step of the flow is done. Update docs/status.md in the project with the result of this run and where to resume, then end your turn. Do not write a hand-back file; the runner does that.");
+      return;
+    }
     mkdirSync(where.output, { recursive: true });
     let textName: string | null = null;
     if (step.text !== null) {
       textName = "flow-result.txt";
       writeFileSync(join(where.output, textName), step.text, "utf8");
     }
-    const local = work.record.local;
     if (local !== null) {
       const runFolder = scratchFolder(work.paths);
       writeFileSync(join(runFolder, localRunExpectedFile), `${JSON.stringify(flowExpectedOutputs(plan, where, runFolder), null, 2)}\n`, "utf8");
