@@ -15,6 +15,8 @@ import {
   type FlowRunPlan,
   type LocalRunExpected,
   type FlowNodeState,
+  type FlowTriggerPortValue,
+  parseTriggerValue,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { CommandRunner } from "./local-project-check.js";
@@ -151,8 +153,14 @@ export function portProblem(path: string | undefined, port: FlowOutputPort, labe
   }
 }
 
-function inputSourcePath(place: FlowPlace, node: FlowNode, port: FlowOutputPort): string {
+function triggerPort(plan: FlowRunPlan, node: FlowNode, port: string): FlowTriggerPortValue | undefined {
+  return node.kind === "trigger" ? parseTriggerValue(plan.inputs[node.id])?.[port] : undefined;
+}
+
+function inputSourcePath(plan: FlowRunPlan, place: FlowPlace, node: FlowNode, port: FlowOutputPort): string {
   if (node.kind === "input" && node.source.type === "project-path") return join(place.root, ...node.source.path.split(/[\\/]/));
+  const value = triggerPort(plan, node, port.name);
+  if (value !== undefined && "path" in value) return join(place.root, ...value.path.split(/[\\/]/));
   return fixedPath(place, node.id, port);
 }
 
@@ -167,7 +175,7 @@ export function resolveArtifact(plan: FlowRunPlan, place: FlowPlace, node: strin
   }
   const output = flowOutputs(found).find((item) => item.name === port);
   if (output === undefined) return undefined;
-  if (found.kind === "input" || found.kind === "trigger") return inputSourcePath(place, found, output);
+  if (found.kind === "input" || found.kind === "trigger") return inputSourcePath(plan, place, found, output);
   return locate(place, node, output);
 }
 
@@ -192,7 +200,13 @@ function environmentKey(prefix: string, name: string): string {
 function materialize(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): string | undefined {
   if (node.kind !== "input" && node.kind !== "trigger") return undefined;
   for (const port of flowOutputs(node)) {
-    const path = inputSourcePath(place, node, port);
+    const path = inputSourcePath(plan, place, node, port);
+    const value = triggerPort(plan, node, port.name);
+    if (value !== undefined && "path" in value) {
+      const problem = portProblem(path, port, `${node.id}.${port.name}`);
+      if (problem !== undefined) return `The path ${value.path} that trigger ${node.id} gave is not usable: ${problem}`;
+      continue;
+    }
     if (node.kind === "input" && node.source.type === "project-path") {
       const problem = portProblem(path, port, `${node.id}.${port.name}`);
       if (problem !== undefined) return `The project path ${node.source.path} of input ${node.id} is not usable: ${problem}`;
@@ -200,7 +214,7 @@ function materialize(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): strin
     }
     mkdirSync(dirname(path), { recursive: true });
     let content: string;
-    if (node.kind === "trigger") content = port.kind === "json" ? "{}" : node.title;
+    if (node.kind === "trigger") content = value !== undefined && "text" in value ? value.text : value !== undefined && "json" in value ? JSON.stringify(value.json, null, 2) : port.kind === "json" ? "{}" : node.title;
     else if (node.source.type === "parameters") content = JSON.stringify(node.source.value ?? {}, null, 2);
     else if (node.source.type === "flow-history") content = plan.inputs[node.id] ?? "{}";
     else if (node.source.type === "owner") {

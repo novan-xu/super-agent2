@@ -14,6 +14,8 @@ import {
   type RunCheck,
   type FetchAttachment,
   type LocalProjectTarget,
+  type FlowArrival,
+  type FlowWatch,
   type ScaffoldResult,
   type ScaffoldTarget,
   type FilePart,
@@ -54,6 +56,8 @@ export interface Runners {
   report(machine: string): MachineReport | undefined;
   setStorage(machine: string, storage: StorageSettings): boolean;
   setLocalProjects(source: (machine: string) => LocalProjectTarget[]): void;
+  setFlowWatches(source: (machine: string) => FlowWatch[], arrived: (machine: string, arrival: FlowArrival) => void): void;
+  flowWatchesChanged(): void;
   scaffold(machine: string, project: ScaffoldTarget): Promise<ScaffoldResult | undefined>;
   setLoadSettings(settings: MachineLoadSettings): void;
   admit(identity: Identity, token: string | undefined): Machine | undefined;
@@ -96,8 +100,11 @@ export function createRunners(options: RunnersOptions): Runners {
   let checks: ((machine: string, message: CheckReply) => void) | undefined;
   let localProjects: ((machine: string) => LocalProjectTarget[]) | undefined;
   const scaffolds = new Map<string, { name: string; finish: (result?: ScaffoldResult) => void }>();
+  let flowWatches: ((machine: string) => FlowWatch[]) | undefined;
+  let arrivals: ((machine: string, arrival: FlowArrival) => void) | undefined;
   const sendProjects = (link: Link) => {
     if (localProjects !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "projects.set", projects: localProjects(link.machine.name) });
+    if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
   };
   const tellWork = (body: (link: WorkLink) => void) => {
     if (work === undefined) {
@@ -270,6 +277,16 @@ export function createRunners(options: RunnersOptions): Runners {
       localProjects = source;
       for (const link of links.values()) sendProjects(link);
     },
+    setFlowWatches: (source, arrived) => {
+      flowWatches = source;
+      arrivals = arrived;
+      for (const link of links.values()) sendProjects(link);
+    },
+    flowWatchesChanged: () => {
+      for (const link of links.values()) {
+        if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
+      }
+    },
     setStorage: (name, storage) => {
       if (!machines.setStorage(name, storage)) {
         return false;
@@ -344,6 +361,10 @@ export function createRunners(options: RunnersOptions): Runners {
           }
           if (message.type === "check.reply") {
             checks?.(machine.name, message);
+            return;
+          }
+          if (message.type === "flow.arrival") {
+            arrivals?.(machine.name, message);
             return;
           }
           tellWork((bound) => bound.attachment?.(machine.name, message));

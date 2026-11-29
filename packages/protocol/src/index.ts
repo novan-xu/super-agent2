@@ -16,6 +16,7 @@ export * from "./features.js";
 export * from "./flows.js";
 export * from "./flow-runs.js";
 export * from "./flow-schedules.js";
+export * from "./flow-watches.js";
 export * from "./holds.js";
 export * from "./history.js";
 export * from "./local-projects.js";

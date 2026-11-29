@@ -4443,3 +4443,25 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Fix the canvas so that pressing a node keeps it selected in a real browser, where the canvas captures the pointer and receives the click.
 - **Why:** Without it a node could not be selected by clicking in Chrome, so neither a module's parameters nor its upgrade could be reached.
 - **Other options:** Leave selection to the keyboard and the list of problems.
+
+## 2026-11-29 — Folder-event and flow-completion triggers (#425)
+
+- **Chosen:** Have the hub send folder watches to every runner allowed in the project, let each poll every 30 seconds while connected, and record each arrived item once in the hub.
+- **Why:** Network shares do not deliver change notifications reliably, a project can be reached from several machines, and the hub's record keeps each item to one run.
+- **Other options:** Let one chosen machine watch, or rely on file system notifications.
+
+- **Chosen:** Take the items present at a watch's first observation as seen, and forget a watch's state when the watch is no longer sent.
+- **Why:** The runner only learns of a trigger when the hub sends it, so its first look is the closest to the moment of confirmation, and nothing old starts a run after a pause or a change.
+- **Other options:** Compare modification times with the confirmation time, which copies that keep old times would defeat.
+
+- **Chosen:** Record arrivals while a flow is paused as skipped, so resuming starts no runs for them.
+- **Why:** The issue asked that paused flows do not start, and a burst of runs on resume would surprise the owner.
+- **Other options:** Hold such arrivals and start them on resume.
+
+- **Chosen:** Run one item after another when several arrive, each with its own run.
+- **Why:** Only one run of a flow is active at a time, and each item needs its own path as the trigger's value.
+- **Other options:** Merge items that arrive during a run into one run, as service requests do.
+
+- **Chosen:** Detect a source flow's end in the hub's trigger tick from the source's runs since the trigger was armed, and pass its outputs by matching port names to the source's project-path outputs, with the delivered text for text ports and a JSON summary for JSON ports.
+- **Why:** It needs no new event path, survives a hub restart, and a declared output's project path is what a following local flow can read.
+- **Other options:** React to ticket state changes as they happen, or copy the source run's artifacts.

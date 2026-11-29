@@ -47,6 +47,11 @@ export const FlowTrigger = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("cron"), cron: z.string().trim().max(100).regex(/^[0-9*,/-]+(?: +[0-9*,/-]+){4}$/) }),
   z.strictObject({ type: z.literal("once"), at: z.number().int().positive().max(8_640_000_000_000_000) }),
   z.strictObject({ type: z.literal("service"), source: WorkSourceName }),
+  z.strictObject({
+    type: z.literal("folder"), path: FlowProjectPath, pattern: z.string().trim().min(1).max(100).refine((value) => !/[\\/]/.test(value), { message: "matches direct children only" }),
+    items: z.enum(["folders", "files", "both"]),
+  }),
+  z.strictObject({ type: z.literal("flow"), flow: FlowId, on: z.enum(["success", "end"]) }),
 ]);
 export type FlowTrigger = z.infer<typeof FlowTrigger>;
 
@@ -246,7 +251,7 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
     const agents = graph.nodes.filter((node) => node.kind === "agent");
     const triggers = graph.nodes.filter((node) => node.kind === "trigger");
     const others = graph.nodes.filter((node) => node.kind === "input" || node.kind === "script" || node.kind === "check" || node.kind === "approval" || node.kind === "module" || (node.kind === "output" && node.destination.type !== "topic"));
-    const timed = triggers.length === 1 && triggers[0]!.kind === "trigger" && triggers[0]!.trigger.type !== "manual";
+    const timed = triggers.length === 1 && triggers[0]!.kind === "trigger" && ["cron", "once", "service"].includes(triggers[0]!.trigger.type);
     if (agents.length !== 1 || others.length > 0 || (options.runnable === true && !timed) || triggers.length > 1) {
       problems.push({ rule: "brain-flow", node: brain.id, message: "A step the brain runs makes a scheduled flow: one cron, one-time or service trigger, that one agent step and outputs to the flow's topic only." });
     }

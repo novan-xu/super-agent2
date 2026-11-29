@@ -102,6 +102,8 @@ export function triggerLabel(trigger: FlowTriggerInfo["trigger"]): string {
   if (trigger.type === "cron") return text("flows.trigger.label.cron", { cron: trigger.cron });
   if (trigger.type === "once") return text("flows.trigger.label.once", { time: when(trigger.at) });
   if (trigger.type === "service") return text("flows.trigger.label.service", { source: trigger.source });
+  if (trigger.type === "folder") return text("flows.trigger.label.folder", { path: `${trigger.path}/${trigger.pattern}` });
+  if (trigger.type === "flow") return text("flows.trigger.label.flow");
   return text("flows.trigger.manual");
 }
 
@@ -469,7 +471,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           <button type="button" aria-pressed={side === "conversation"} onClick={() => setSide("conversation")}>{text("flows.conversation")}</button>
         </div>
         {side === "inspector"
-          ? <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} />
+          ? <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} flows={flows.filter((item) => item.id !== detail.id).map((item) => ({ id: item.id, title: item.title }))} />
           : <div className="flows-topic">{conversation ?? <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} />}</div>}
       </>}
     </section>

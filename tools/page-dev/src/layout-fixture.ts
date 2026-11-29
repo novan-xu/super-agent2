@@ -126,6 +126,36 @@ function seedFlows(hub: Hub, project: string): void {
   });
   seedProposals(hub, project, weekly.id, insert);
   seedModules(hub, project);
+  seedFolderTriggers(hub, project, weekly.id);
+}
+
+function seedFolderTriggers(hub: Hub, project: string, weekly: string): void {
+  const drawings = hub.flows.create(project, {
+    title: "图纸到达",
+    graph: {
+      nodes: [
+        { id: "arrived", kind: "trigger", title: "新图纸文件夹", trigger: { type: "folder", path: "inputs", pattern: "????-??-??_*", items: "folders" }, outputs: [{ name: "item", kind: "folder" }] },
+        { id: "read", kind: "agent", title: "核对图纸", prompt: "Compare the received drawings with the model.", inputs: [{ name: "drawings", kind: "folder" }], outputs: [{ name: "notes", kind: "text" }] },
+        { id: "tell", kind: "output", title: "发到流程对话", destination: { type: "topic" }, inputs: [{ name: "notes", kind: "text" }] },
+      ],
+      edges: [
+        { from: { node: "arrived", port: "item" }, to: { node: "read", port: "drawings" } },
+        { from: { node: "read", port: "notes" }, to: { node: "tell", port: "notes" } },
+      ],
+    },
+  });
+  hub.flows.confirm(drawings.id, 1);
+  const archive = hub.flows.create(project, {
+    title: "周报后归档",
+    graph: {
+      nodes: [
+        { id: "after", kind: "trigger", title: "周报完成后", trigger: { type: "flow", flow: weekly, on: "success" }, outputs: [{ name: "run", kind: "json" }] },
+        { id: "file", kind: "agent", title: "归档周报", prompt: "File the weekly report.", inputs: [{ name: "run", kind: "json" }], outputs: [] },
+      ],
+      edges: [{ from: { node: "after", port: "run" }, to: { node: "file", port: "run" } }],
+    },
+  });
+  hub.flows.confirm(archive.id, 1);
 }
 
 function seedModules(hub: Hub, project: string): void {
