@@ -1,3 +1,4 @@
+import type { Server } from "node:http";
 import { createPeerQueue, nasPeer, sharedUpdateRepository, type PeerExchange } from "./peer-exchange.js";
 import { createPeerUpdates, type PeerUpdates } from "./peer-updates.js";
 import { receivePrinciple } from "./peer-principles.js";
@@ -158,6 +159,7 @@ export interface Hub {
   readonly settings: Settings;
   readonly attachments: AttachmentStore;
   readonly address: AddressInfo;
+  readonly server: Server;
   readonly workRequestAddress?: AddressInfo;
   close(): Promise<void>;
 }
@@ -724,6 +726,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       settings,
       attachments,
       address,
+      server: server.server,
       ...(workRequestAddress === undefined ? {} : { workRequestAddress }),
       close: async () => {
         const pendingSync = tickTickSync?.close();
