@@ -100,6 +100,7 @@ import {
   RepositoryAccountChange,
   FlowOrderChange,
   FlowPinChange,
+  refusalReasonLength,
   FlowCreate,
   FlowPropose,
   RepositoryPinChange,
@@ -1415,7 +1416,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     const refuse = (error: unknown) => {
       if (!(error instanceof FlowRefused)) throw error;
       const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 422;
-      sendJson(response, status, { error: error.code === "invalid" ? "invalid_flow" : error.code, reason: error.message, problems: [...error.problems] });
+      sendJson(response, status, { error: error.code === "invalid" ? "invalid_flow" : error.code, reason: error.message.slice(0, refusalReasonLength), problems: [...error.problems] });
     };
     if (path === flowsPath && method === "GET") {
       const project = new URL(request.url ?? "/", "http://hub").searchParams.get("project");
