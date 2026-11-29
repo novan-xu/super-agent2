@@ -1085,7 +1085,7 @@ Kept from it:
 - one accent colour, for primary actions, the current item and counts that ask for attention
 - state dots in fixed hues that never take the accent colour
 - a sidebar on wide screens and a tab bar on phones
-- the navigation: 工作台, 对话, 待办, 定时, with 设置 last
+- the navigation: 工作台, 对话, 待办, 流程, 定时, with 设置 last
 - start cards in 工作台: what can start now, and what comes after it
 
 Changed by this design:
@@ -1104,6 +1104,15 @@ Changed by this design:
   Timed items use their due time, and one daily push summarizes due and overdue all-day items at the configured time, initially 09:00.
   A timed push links to its task, and the daily push opens 今天.
   The hub claims each reminder before dispatch and catches up on missed due times for up to three hours while the tasks are still open.
+- 流程 is a tabbed project page for the canvas task editor, and its flows arrive in a later phase.
+  It reuses the workbench tab strip for repository and local projects, with 全部 first and the open projects after it.
+  The 流程 page keeps its own pinned set and order in the hub's `flow_projects` table, shared with no other page.
+  The `+` menu lists the unpinned projects of both kinds and offers 新仓库项目 and 新本地项目.
+  `POST /api/repositories` links an existing repository by `owner/name` or creates a private repository under a chosen GitHub account, with the account's GitHub token.
+  `POST /api/flows/pin` and `POST /api/flows/order` change the pinned set.
+  新本地项目 posts to `/api/local-projects`, optionally with the scaffold, and then lists the machines that report the folder reachable.
+  Each project tab shows a flow list, a canvas and a conversation pane, each with an empty state until flows exist.
+  On a phone the page shows the tabs and the flow list read-only and hides the canvas and the conversation.
 - 定时 uses a canvas of cards with a 待确认 group and persistent cards for active, paused and completed schedules.
   The tab counts pending proposals, and each proposal links to its source topic and shows the changes when it proposes an edit.
   Confirmed cards show the recurrence, next run or triggering service, and latest outcome.

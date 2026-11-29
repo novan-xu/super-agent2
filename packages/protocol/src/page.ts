@@ -4,7 +4,7 @@ import { ScheduleId } from "./schedules.js";
 import { SettingsSection } from "./settings.js";
 import { TodoId, type TodoView } from "./todos.js";
 
-export const pageViews = ["workbench", "conversations", "history", "todos", "schedules", "remote", "settings"] as const;
+export const pageViews = ["workbench", "conversations", "history", "todos", "flows", "schedules", "remote", "settings"] as const;
 export type PageView = (typeof pageViews)[number];
 
 export type PageRoute =

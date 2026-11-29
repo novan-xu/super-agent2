@@ -29,6 +29,15 @@ export const LocalProjectCreate = z.strictObject({
 });
 export type LocalProjectCreate = z.infer<typeof LocalProjectCreate>;
 
+export const LocalProjectCreated = z.object({
+  project: LocalProject,
+  scaffold: z.discriminatedUnion("state", [
+    z.object({ machine: LocalProjectMachine, state: z.literal("created"), commit: z.string() }),
+    z.object({ machine: LocalProjectMachine, state: z.literal("existing") }),
+  ]).optional(),
+});
+export type LocalProjectCreated = z.infer<typeof LocalProjectCreated>;
+
 export const LocalProjectChange = z.strictObject({
   name: LocalProjectName.optional(),
   path: LocalProjectPath.optional(),

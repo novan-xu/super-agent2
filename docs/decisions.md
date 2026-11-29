@@ -4129,3 +4129,33 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Keep empty standard folders in Git with an empty `.gitkeep` file.
 - **Why:** Git does not track empty folders, and the structure should be the same on every clone.
 - **Other options:** Let the check script create missing folders.
+
+## 2026-11-29 — The 流程 page shell (#417)
+
+- **Chosen:** Keep a separate pinned set and order for the 流程 page in a `flow_projects` table, while sharing the project catalog with the workbench.
+- **Why:** The owner can then pin different projects in each page, as the issue recommended, and pinning in one page never closes a tab in the other.
+- **Other options:** Share the workbench's pinned set, or keep the pinned set in the browser alone.
+
+- **Chosen:** Let local projects be pinned, closed and reordered on 流程, while they stay always present on the workbench.
+- **Why:** The 流程 menu must list unpinned projects of both kinds, and the workbench behaviour from the earlier local project work is unchanged.
+- **Other options:** Show every active local project on 流程 without pinning.
+
+- **Chosen:** Create a new GitHub repository through `POST /user/repos` with the chosen account's own token, private, without an initial commit.
+- **Why:** The two accounts are users with their own tokens, and an empty private repository is the safest default.
+- **Other options:** Create it under an organisation, or initialise it with a README.
+
+- **Chosen:** Link an existing repository only when a connected account can see it and it is not archived, and then keep it in the catalog.
+- **Why:** A typo or a repository the hub cannot reach would otherwise add a tab that can never work.
+- **Other options:** Accept any `owner/name` without asking GitHub.
+
+- **Chosen:** Show which machines reach a new local project's folder after it is registered, with live updates, instead of before.
+- **Why:** Runners report reachability only for registered folders, and a pre-check would need a new probe message to every machine.
+- **Other options:** Add a probe message so that the form can check a path before it is saved.
+
+- **Chosen:** On a phone, show the project tabs and the flow list read-only and hide both the canvas and the conversation pane.
+- **Why:** The conversation is for editing flows, and the issue allows a read-only phone page.
+- **Other options:** Keep the conversation pane visible below the flow list.
+
+- **Chosen:** Add `refused` to the owner API's refusal codes, so the form can show why a folder structure was refused.
+- **Why:** The local project endpoint already answered `refused`, but the page treated the answer as a lost connection and dropped the reason.
+- **Other options:** Map the refusal onto `conflict`.

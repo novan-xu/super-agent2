@@ -1,4 +1,4 @@
-import type { MemoryScope } from "@super-agent2/protocol";
+import type { FlowOrderChange, FlowPinChange, LocalProjectCreate, LocalProjectCreated, MemoryScope, RepositoryProject, RepositoryProjectAdded } from "@super-agent2/protocol";
 import {
   type ReviewedStreamDestination,
   type StreamPreviewRequest,
@@ -320,6 +320,26 @@ export class PageController {
 
   setRepositoryOrder(repositories: readonly string[]): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setRepositoryOrder(repositories));
+  }
+
+  setFlowPinned(project: string, pinned: boolean): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setFlowPinned(project as FlowPinChange["project"], pinned));
+  }
+
+  setFlowOrder(projects: readonly string[]): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setFlowOrder(projects as FlowOrderChange["projects"]));
+  }
+
+  async addRepositoryProject(request: RepositoryProject): Promise<Answer<RepositoryProjectAdded>> {
+    const answer = await this.options.api.addRepositoryProject(request);
+    if (answer.ok) this.store.dispatch({ type: "settings", settings: answer.value.settings });
+    return answer;
+  }
+
+  async createLocalProject(request: LocalProjectCreate): Promise<Answer<LocalProjectCreated>> {
+    const answer = await this.options.api.createLocalProject(request);
+    if (answer.ok) void this.loadSettings();
+    return answer;
   }
 
   setPinned(repository: string, pinned: boolean): Promise<boolean> {

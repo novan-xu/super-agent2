@@ -32,6 +32,8 @@ const composer = {
 const conversation = { ...composer, "conversation tabs": ".conv-tabs", "conversation links": ".conv-tabs a", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
 const workbench = { "repository tabs": ".wb-tabs", "repository tab strip": ".wb-tabs-scroll", "open repository": ".wb-add" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
+const flowTabs = { "project tabs": ".wb-tabs", "project tab strip": ".wb-tabs-scroll", "open project": ".wb-add", "active project tab": ".wb-tab.is-active .wb-tab-select" };
+const flowPanes = { "flow list": ".flows-list", "flow list empty state": ".flows-list .empty", "flow header": ".flows-head" };
 const settingsMenu = { "settings menu": ".set-nav", "settings links": ".set-nav .nav-btn" };
 const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content .todo-quick", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
 
@@ -73,6 +75,23 @@ async function checkRepositoryMenu(page: Page): Promise<void> {
     if (list.scrollHeight <= list.clientHeight) return "Repository menu options do not scroll inside their bounded list";
     return "";
   });
+  if (problem !== "") throw new Error(problem);
+}
+
+async function checkFlowPanes(page: Page, width: Width): Promise<void> {
+  const problem = await page.evaluate((phone) => {
+    const shown = (selector: string) => document.querySelector(selector)?.getClientRects().length !== 0;
+    for (const selector of [".flows-list", ".flows-list .empty"]) if (!shown(selector)) return `${selector} is hidden`;
+    if (phone) {
+      for (const selector of [".flows-canvas", ".flows-chat"]) if (document.querySelector(selector) !== null && shown(selector)) return `${selector} is visible on a phone`;
+      if (!shown(".flows-readonly")) return "The read-only note is hidden on a phone";
+      return "";
+    }
+    for (const selector of [".flows-canvas .empty", ".flows-chat .empty"]) if (!shown(selector)) return `${selector} is hidden`;
+    const boxes = [".flows-list", ".flows-canvas", ".flows-chat"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+    if (boxes.some((box, index) => index > 0 && box.left < boxes[index - 1]!.right - 1)) return "The flow panes overlap";
+    return "";
+  }, width === "phone");
   if (problem !== "") throw new Error(problem);
 }
 
@@ -155,6 +174,51 @@ const views = {
     prepare: async (page, width) => {
       await page.locator(".wb-tab-close").first().waitFor({ state: "attached" });
       if (width === "phone") await page.locator(".wb-mobile-tabs button").nth(1).click();
+    },
+  },
+  flows: {
+    route: { view: "flows" },
+    ready: ".flows-list .empty",
+    targets: { ...flowTabs, ...flowPanes },
+    phone: { "read-only note": ".flows-readonly" },
+    desktop: { "canvas pane": ".flows-canvas", "canvas empty state": ".flows-canvas .empty", "conversation pane": ".flows-chat", "conversation empty state": ".flows-chat .empty" },
+    prepare: async (page) => {
+      await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
+      await page.locator(".wb-tab-select[aria-label='温室控制']").click();
+      await page.locator(".flows-head .chip--mono").waitFor();
+    },
+  },
+  "flows-menu": {
+    route: { view: "flows" },
+    ready: ".wb-repo-options .wb-repo-option",
+    targets: { ...flowTabs, "project menu": ".wb-repo-menu", "project filter": ".wb-repo-menu .field", "project options": ".wb-repo-option", "creation entries": ".wb-repo-create" },
+    prepare: async (page) => {
+      await page.locator(".wb-add").click();
+      await page.locator(".wb-repo-options .wb-repo-option").first().waitFor();
+      await page.locator(".wb-repo-create").first().waitFor();
+    },
+  },
+  "flows-new-repository": {
+    route: { view: "flows" },
+    ready: ".flows-dialog[open] .flows-form",
+    targets: { "repository form": ".flows-dialog[open]", "form fields": ".flows-dialog[open] .field", "form actions": ".flows-dialog[open] .card-actions button" },
+    prepare: async (page) => {
+      await page.locator(".wb-add").click();
+      await page.locator(".wb-repo-create").first().click();
+      await page.locator(".flows-dialog[open] .flows-form").waitFor();
+      await page.locator(".flows-dialog[open] .seg button").nth(1).click();
+    },
+  },
+  "flows-new-local": {
+    route: { view: "flows" },
+    ready: ".flows-dialog[open] .flows-form",
+    targets: { "local project form": ".flows-dialog[open]", "form fields": ".flows-dialog[open] .field", "scaffold choice": ".flows-dialog[open] input[type=checkbox]", "form actions": ".flows-dialog[open] .card-actions button" },
+    prepare: async (page) => {
+      await page.locator(".wb-add").click();
+      await page.locator(".wb-repo-create").nth(1).click();
+      await page.locator(".flows-dialog[open] .flows-form").waitFor();
+      await page.locator(".flows-dialog[open] input[name=name]").fill("牡丹园");
+      await page.locator(".flows-dialog[open] input[name=path]").fill("V:/Garden/Peony");
     },
   },
   ticket: {
@@ -380,7 +444,8 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await checkCanvasGraphs(page, fixture.graphs);
       if (phone) await checkPhoneRepositoryTabs(page);
     }
-    if (mode.kind === "check" && name === "repository-menu") await checkRepositoryMenu(page);
+    if (mode.kind === "check" && (name === "repository-menu" || name === "flows-menu")) await checkRepositoryMenu(page);
+    if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
     if (name === "schedules" && (mode.kind === "check" || await page.locator(".schedule-card--proposal").count() > 0)) {
       await page.locator(phone ? ".tab[href='/schedules'] .tab-badge" : ".nav-btn[href='/schedules'] .count").waitFor({ timeout: 5000 });
     }

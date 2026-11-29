@@ -57,6 +57,8 @@ interface IssueState {
 
 export interface GitHubApi {
   repositories(affiliation: string): Promise<GitHubRepository[]>;
+  repository(repository: string): Promise<GitHubRepository | null>;
+  createRepository(name: string): Promise<GitHubRepository>;
   hasAuthoredCommits(repository: string, author: GitHubAccount): Promise<boolean>;
   pullRequest(repository: string, number: number): Promise<PullRequestState>;
   files(repository: string, number: number): Promise<ChangedFile[]>;
@@ -269,6 +271,19 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
           return repositories;
         }
       }
+    },
+    repository: async (repository) => {
+      const path = repo(repository);
+      const response = await send("GET", path);
+      if (response.status === 404) return null;
+      return readResponse(path, response, RepositoryListing);
+    },
+    createRepository: async (name) => {
+      const response = await send("POST", "/user/repos", { name, private: true, auto_init: false });
+      if (!response.ok) throw await failure("POST", "/user/repos", response);
+      const parsed = RepositoryListing.safeParse(await response.json());
+      if (!parsed.success) throw new ForgeError(`GitHub answered POST /user/repos in an unexpected shape: ${parsed.error.message}`, response.status);
+      return parsed.data;
     },
     hasAuthoredCommits: async (repository, author) => {
       const path = `${repo(repository)}/commits?author=${author}&per_page=1`;

@@ -7,6 +7,9 @@ describe("pageRoute", () => {
     expect(pageRoute("/workbench")).toEqual({ view: "workbench" });
     expect(pageRoute("/history")).toEqual({ view: "history" });
     expect(pageRoute("/schedules")).toEqual({ view: "schedules" });
+    expect(pageRoute("/flows")).toEqual({ view: "flows" });
+    expect(pagePath({ view: "flows" })).toBe("/flows");
+    expect(pageRoute("/flows/extra")).toBeUndefined();
     expect(pageRoute("/settings/")).toEqual({ view: "settings" });
     expect(pageRoute("/settings/machines")).toEqual({ view: "settings", section: "machines" });
     expect(pageRoute("/settings/connections/")).toEqual({ view: "settings", section: "connections" });

@@ -98,7 +98,10 @@ import {
   MachineName,
   ProviderOrderChange,
   RepositoryAccountChange,
+  FlowOrderChange,
+  FlowPinChange,
   RepositoryPinChange,
+  RepositoryProject,
   RepositoryAliasChange,
   StorageSettings,
   type SettingsSnapshot,
@@ -138,6 +141,8 @@ import type { ToolServer } from "./tools.js";
 import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
+import type { FlowProjects } from "./flow-projects.js";
+import type { ProjectRepositories } from "./project-repositories.js";
 import { type LocalProjectOutcome, type LocalProjects, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
 import type { Settings } from "./settings.js";
 import { InboxMessage, InboxName, type Inbox } from "./inbox.js";
@@ -171,6 +176,9 @@ export const repositoryOrderPath = "/api/repositories/order";
 export const repositoryPinPath = "/api/repositories/pin";
 export const repositoryAliasPath = "/api/repositories/alias";
 export const repositoryRefreshPath = "/api/repositories/refresh";
+export const repositoryProjectsPath = "/api/repositories";
+export const flowPinPath = "/api/flows/pin";
+export const flowOrderPath = "/api/flows/order";
 export const localProjectsPath = "/api/local-projects";
 const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
 
@@ -265,6 +273,8 @@ export interface HubServerOptions {
   readonly repositories?: RepositoryAccounts;
   readonly localProjects?: LocalProjects;
   readonly refreshRepositories?: () => Promise<void>;
+  readonly flowProjects?: FlowProjects;
+  readonly projectRepositories?: ProjectRepositories;
 }
 
 export interface HubServer {
@@ -777,6 +787,38 @@ export function createHubServer(options: HubServerOptions): HubServer {
       if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return; }
       options.settings.setBudget(given.budget);
       sendJson(response, 200, { budget: options.settings.budget() });
+      return;
+    }
+    if (path === repositoryProjectsPath && method === "POST" && options.projectRepositories !== undefined && options.settings !== undefined) {
+      if (!ownerAction(request, response)) return;
+      const given = parseJson(await readBody(request), RepositoryProject);
+      if (given === undefined) {
+        sendJson(response, 400, { error: "bad_request" });
+        return;
+      }
+      const outcome = await options.projectRepositories.add(given);
+      if (!outcome.ok) {
+        sendJson(response, outcome.status, { error: outcome.error, reason: outcome.reason });
+        return;
+      }
+      options.settings.changed();
+      sendJson(response, outcome.created ? 201 : 200, { repository: outcome.repository, account: outcome.account, created: outcome.created, settings: options.settings.snapshot() });
+      return;
+    }
+    if ((path === flowPinPath || path === flowOrderPath) && method === "POST" && options.flowProjects !== undefined && options.settings !== undefined) {
+      if (!ownerAction(request, response)) return;
+      const body = await readBody(request);
+      if (path === flowPinPath) {
+        const given = parseJson(body, FlowPinChange.strict());
+        if (given === undefined) sendJson(response, 400, { error: "bad_request" });
+        else if (!options.flowProjects.setPinned(given.project, given.pinned)) sendJson(response, 404, { error: "not_found" });
+        else { options.settings.changed(); sendJson(response, 200, options.settings.snapshot()); }
+        return;
+      }
+      const given = parseJson(body, FlowOrderChange.strict());
+      if (given === undefined) sendJson(response, 400, { error: "bad_request" });
+      else if (!options.flowProjects.setOrder(given.projects)) sendJson(response, 409, { error: "pinned_set_changed" });
+      else { options.settings.changed(); sendJson(response, 200, options.settings.snapshot()); }
       return;
     }
     if (((path === brainOrderPath || path === workerOrderPath || path === repositoryAccountPath) && method === "PUT") || ((path === repositoryPinPath || path === repositoryAliasPath || path === repositoryOrderPath) && method === "POST")) {
