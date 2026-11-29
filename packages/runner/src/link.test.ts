@@ -132,6 +132,20 @@ describe("the runner's link", () => {
     await link.close();
   });
 
+  it("hands a scaffold request to the runner", async () => {
+    const hub = fakeHub();
+    const given: unknown[] = [];
+    const link = createRunnerLink({ config, report: () => report, connect: hub.connect, scaffold: (request) => { given.push(request); } });
+    link.start();
+    const socket = await hub.until(() => hub.sockets[0]);
+    socket.events.open();
+    socket.events.message(JSON.stringify({ type: "welcome", protocol: protocolVersion, name: "pc" }));
+    const request = { type: "projects.scaffold", id: "7f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b", project: { id: "local:rhino", name: "Rhino", path: "V:\\Rhino" } };
+    socket.events.message(JSON.stringify(request));
+    expect(given).toEqual([request]);
+    await link.close();
+  });
+
   it("runs no command the hub sends, and ignores a kind of message it does not know without dropping the link", async () => {
     const hub = fakeHub();
     const events: LinkEvent[] = [];

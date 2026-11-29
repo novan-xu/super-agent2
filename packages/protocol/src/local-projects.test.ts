@@ -3,6 +3,13 @@ import {
   ConversationList,
   HubToRunner,
   isLocalProjectId,
+  LocalCheckFile,
+  localCheckFile,
+  localProjectFile,
+  LocalProjectFile,
+  localProjectFileFor,
+  localProjectTemplate,
+  readLocalProjectFile,
   LocalProjectCreate,
   LocalProjectId,
   localProjectMachines,
@@ -89,5 +96,33 @@ describe("local project reach", () => {
     const message = { type: "projects.set", projects: [{ id: "local:rhino", path: "V:\\Rhino" }] };
     expect(HubToRunner.parse(message)).toEqual(message);
     expect(HubToRunner.safeParse({ type: "projects.set", projects: [{ id: "rhino", path: "V:\\Rhino" }] }).success).toBe(false);
+  });
+});
+
+describe("local project files", () => {
+  it("validates the template's project and check declarations", () => {
+    const files = new Map(localProjectTemplate({ id: "local:rhino", name: "Rhino" }).map((file) => [file.path, file.content]));
+    const declared = readLocalProjectFile(files.get(localProjectFile)!);
+    expect(declared).toMatchObject({ schema: 1, id: "local:rhino", name: "Rhino", protected: [], largeFileBytes: 5 * 1024 * 1024 });
+    expect(declared?.binaryPatterns).toEqual(expect.arrayContaining(["*.3dm", "*.dwg", "*.pdf", "*.zip"]));
+    expect(LocalCheckFile.parse(JSON.parse(files.get(localCheckFile)!))).toEqual({ command: "node tools/check.mjs" });
+    expect([...files.values()].every((content) => !content.includes("\r"))).toBe(true);
+    expect([...files.keys()]).toEqual(expect.arrayContaining(["AGENTS.md", "docs/status.md", "docs/decisions.md", "docs/method.md", ".gitattributes", ".gitignore", "tools/check.mjs", "inputs/.gitkeep"]));
+  });
+
+  it("rejects declarations that leave the folder or are not plain patterns", () => {
+    const valid = localProjectFileFor({ id: "local:rhino", name: "Rhino" });
+    expect(LocalProjectFile.safeParse({ ...valid, writable: ["../other/**"] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, writable: ["/etc/**"] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, readOnly: ["C:/inputs/**"] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, readOnly: ["inputs\\**"] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, binaryPatterns: ["!keep.pdf"] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, protected: ["V:\\Shared\\standards.xlsx", "config/layers.json"] }).success).toBe(true);
+    expect(LocalProjectFile.safeParse({ ...valid, extra: true }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, schema: 2 }).success).toBe(false);
+    expect(readLocalProjectFile("not json")).toBeUndefined();
+    expect(LocalCheckFile.safeParse({ command: "node tools/check.mjs", platform: "windows" }).success).toBe(true);
+    expect(LocalCheckFile.safeParse({ command: "", platform: "windows" }).success).toBe(false);
+    expect(LocalCheckFile.safeParse({ command: "node tools/check.mjs", platform: "linux" }).success).toBe(false);
   });
 });

@@ -14,6 +14,8 @@ import {
   type RunCheck,
   type FetchAttachment,
   type LocalProjectTarget,
+  type ScaffoldResult,
+  type ScaffoldTarget,
   type FilePart,
   type RunnerWorkEvent,
   type WorkHeld,
@@ -52,6 +54,7 @@ export interface Runners {
   report(machine: string): MachineReport | undefined;
   setStorage(machine: string, storage: StorageSettings): boolean;
   setLocalProjects(source: (machine: string) => LocalProjectTarget[]): void;
+  scaffold(machine: string, project: ScaffoldTarget): Promise<ScaffoldResult | undefined>;
   setLoadSettings(settings: MachineLoadSettings): void;
   admit(identity: Identity, token: string | undefined): Machine | undefined;
   admitLocal(token: string | undefined): Machine | undefined;
@@ -69,6 +72,7 @@ export interface RunnersOptions {
   readonly version?: string;
   readonly now?: () => number;
   readonly allowanceFallbackMilliseconds?: number;
+  readonly scaffoldMilliseconds?: number;
 }
 
 export const allowanceFallbackDelay = 2 * 60 * 1000;
@@ -91,6 +95,7 @@ export function createRunners(options: RunnersOptions): Runners {
   let work: WorkLink | undefined;
   let checks: ((machine: string, message: CheckReply) => void) | undefined;
   let localProjects: ((machine: string) => LocalProjectTarget[]) | undefined;
+  const scaffolds = new Map<string, { name: string; finish: (result?: ScaffoldResult) => void }>();
   const sendProjects = (link: Link) => {
     if (localProjects !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "projects.set", projects: localProjects(link.machine.name) });
   };
@@ -246,6 +251,21 @@ export function createRunners(options: RunnersOptions): Runners {
       for (const link of links.values()) link.load.reset();
       announce();
     },
+    scaffold: (machine, project) => {
+      const link = links.get(machine);
+      if (link?.report?.localProjectScaffold !== true) return Promise.resolve(undefined);
+      const id = randomUUID();
+      return new Promise<ScaffoldResult | undefined>((resolve) => {
+        const finish = (result?: ScaffoldResult) => {
+          clearTimeout(timer);
+          scaffolds.delete(id);
+          resolve(result);
+        };
+        const timer = setTimeout(() => finish(), options.scaffoldMilliseconds ?? 120_000);
+        scaffolds.set(id, { name: machine, finish });
+        link.connection.send({ type: "projects.scaffold", id, project });
+      });
+    },
     setLocalProjects: (source) => {
       localProjects = source;
       for (const link of links.values()) sendProjects(link);
@@ -317,6 +337,11 @@ export function createRunners(options: RunnersOptions): Runners {
             tellWork((bound) => bound.part(machine.name, message));
             return;
           }
+          if (message.type === "projects.scaffold.reply") {
+            const pending = scaffolds.get(message.id);
+            if (pending?.name === machine.name) pending.finish(message.result);
+            return;
+          }
           if (message.type === "check.reply") {
             checks?.(machine.name, message);
             return;
@@ -329,6 +354,7 @@ export function createRunners(options: RunnersOptions): Runners {
             machines.seen(machine.name);
             tellWork((bound) => bound.closed(machine.name));
             left(link);
+            for (const pending of [...scaffolds.values()]) if (pending.name === machine.name) pending.finish();
           }
           announce();
         },
@@ -352,6 +378,7 @@ export function createRunners(options: RunnersOptions): Runners {
       clearInterval(timer);
       clearTimeout(fallbackTimer);
       for (const refresh of refreshes.values()) refresh.finish();
+      for (const pending of [...scaffolds.values()]) pending.finish();
       listeners.clear();
       for (const link of [...links.values()]) {
         drop(link, runnerCloseCodes.closing, "hub closing");

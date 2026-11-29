@@ -24,6 +24,8 @@
   "devDependencies": {
     "@super-agent2/catalog": "workspace:*",
     "@super-agent2/hub": "workspace:*",
+    "@super-agent2/sentence-lines": "workspace:*",
+    "@super-agent2/zero-comment": "workspace:*",
     "@types/node": "^24.19.2",
     "@types/ws": "8.18.2"
   }

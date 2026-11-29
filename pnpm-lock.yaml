@@ -338,6 +338,12 @@ importers:
       '@super-agent2/hub':
         specifier: workspace:*
         version: link:../hub
+      '@super-agent2/sentence-lines':
+        specifier: workspace:*
+        version: link:../../tools/sentence-lines
+      '@super-agent2/zero-comment':
+        specifier: workspace:*
+        version: link:../../tools/zero-comment
       '@types/node':
         specifier: ^24.19.2
         version: 24.19.2

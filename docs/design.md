@@ -1001,6 +1001,8 @@ When no such machine is online, the work waits as it does for a pinned machine a
 Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`, `arrange_chains`) and task checkouts refuse local projects with a message naming the tools that accept them.
 代码 shows active local projects after the open repositories with a 本地 mark.
 
+The standard folder structure of a local project, its declaration files and the scaffold that creates it are specified in [local-projects.md](local-projects.md).
+
 ## Worker storage
 
 Each machine has a projects folder and an artifacts folder in Settings → Machines.

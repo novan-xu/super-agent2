@@ -138,7 +138,7 @@ import type { ToolServer } from "./tools.js";
 import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
-import type { LocalProjectOutcome, LocalProjects } from "./local-projects.js";
+import { type LocalProjectOutcome, type LocalProjects, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
 import type { Settings } from "./settings.js";
 import { InboxMessage, InboxName, type Inbox } from "./inbox.js";
 import { serveInboxMcp } from "./inbox-mcp.js";
@@ -172,7 +172,7 @@ export const repositoryPinPath = "/api/repositories/pin";
 export const repositoryAliasPath = "/api/repositories/alias";
 export const repositoryRefreshPath = "/api/repositories/refresh";
 export const localProjectsPath = "/api/local-projects";
-const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate)?$/;
+const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
 
 const revokeRoute = /^\/api\/machines\/([^/]{1,63})\/revoke$/;
 const storageRoute = /^\/api\/machines\/([^/]{1,63})\/storage$/;
@@ -1280,6 +1280,15 @@ export function createHubServer(options: HubServerOptions): HubServer {
   };
 
   const serveLocalProjects = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, projects: LocalProjects): Promise<boolean> => {
+    const scaffold = (target: { readonly id: string; readonly name: string; readonly path: string; readonly machines: readonly string[] | null }): Promise<ScaffoldOutcome> => {
+      const runners = options.runners;
+      return runners === undefined
+        ? Promise.resolve({ ok: false, status: 503, reason: "No machine can be reached." })
+        : scaffoldOnMachine(target, runners.statuses(), (machine, project) => runners.scaffold(machine, project));
+    };
+    const sendScaffoldFailure = (outcome: Extract<ScaffoldOutcome, { ok: false }>) => {
+      sendJson(response, outcome.status, { error: outcome.status === 409 ? "refused" : "unavailable", reason: outcome.reason, ...(outcome.machine === undefined ? {} : { machine: outcome.machine }) });
+    };
     const sendProject = (outcome: LocalProjectOutcome, status: number) => {
       if (outcome.ok) sendJson(response, status, { project: outcome.project });
       else sendJson(response, outcome.status, { error: outcome.status === 404 ? "not_found" : "conflict", reason: outcome.reason });
@@ -1291,8 +1300,27 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (path === localProjectsPath && method === "POST") {
       if (!ownerAction(request, response)) return true;
       const given = parseJson(await readBody(request), LocalProjectCreate);
-      if (given === undefined) sendJson(response, 400, { error: "bad_request" });
-      else sendProject(projects.create(given), 201);
+      if (given === undefined) {
+        sendJson(response, 400, { error: "bad_request" });
+        return true;
+      }
+      if (given.scaffold !== true) {
+        sendProject(projects.create(given), 201);
+        return true;
+      }
+      const chosen = projects.idFor(given);
+      if (!chosen.ok) {
+        sendJson(response, chosen.status, { error: "conflict", reason: chosen.reason });
+        return true;
+      }
+      const outcome = await scaffold({ id: chosen.id, name: given.name, path: given.path, machines: given.machines ?? null });
+      if (!outcome.ok) {
+        sendScaffoldFailure(outcome);
+        return true;
+      }
+      const created = projects.create({ ...given, slug: chosen.id.slice("local:".length) });
+      if (created.ok) sendJson(response, 201, { project: created.project, scaffold: { machine: outcome.machine, ...outcome.result } });
+      else sendProject(created, 201);
       return true;
     }
     const match = localProjectRoute.exec(path);
@@ -1311,7 +1339,20 @@ export function createHubServer(options: HubServerOptions): HubServer {
       else sendProject(projects.change(id, given), 200);
       return true;
     }
-    if (match[2] !== undefined && method === "POST") {
+    if (match[2] === "/scaffold" && method === "POST") {
+      if (!ownerAction(request, response)) return true;
+      request.resume();
+      const project = projects.active(id);
+      if (project === undefined) {
+        sendJson(response, 404, { error: "not_found" });
+        return true;
+      }
+      const outcome = await scaffold(project);
+      if (outcome.ok) sendJson(response, 200, { project, scaffold: { machine: outcome.machine, ...outcome.result } });
+      else sendScaffoldFailure(outcome);
+      return true;
+    }
+    if (match[2] === "/deactivate" && method === "POST") {
       if (!ownerAction(request, response)) return true;
       request.resume();
       sendProject(projects.deactivate(id), 200);

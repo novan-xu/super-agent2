@@ -7,6 +7,10 @@ import {
   localProjectMachines,
   localProjectPrefix,
   type LocalProjectReporter,
+  localProjectAllows,
+  type MachineStatus,
+  type ScaffoldResult,
+  type ScaffoldTarget,
   localProjectSlug,
   openTicketStates,
 } from "@super-agent2/protocol";
@@ -22,6 +26,7 @@ export interface LocalProjects {
   list(all?: boolean): LocalProject[];
   get(id: string): LocalProject | undefined;
   active(id: string): LocalProject | undefined;
+  idFor(input: Pick<LocalProjectCreate, "slug" | "name">): { readonly ok: true; readonly id: string } | { readonly ok: false; readonly status: 409; readonly reason: string };
   create(input: LocalProjectCreate): LocalProjectOutcome;
   change(id: string, change: LocalProjectChange): LocalProjectOutcome;
   deactivate(id: string): LocalProjectOutcome;
@@ -92,6 +97,17 @@ export function createLocalProjects(database: HubDatabase, clock: Clock): LocalP
     return saved === undefined ? notFound(project.id) : { ok: true, project: saved };
   };
 
+  const idFor = (input: Pick<LocalProjectCreate, "slug" | "name">): { readonly ok: true; readonly id: string } | { readonly ok: false; readonly status: 409; readonly reason: string } => {
+    const base = input.slug ?? localProjectSlug(input.name);
+    const explicit = input.slug !== undefined;
+    let id = `${localProjectPrefix}${base}`;
+    for (let suffix = 2; get(id) !== undefined; suffix += 1) {
+      if (explicit) return { ok: false, status: 409, reason: `The local project ${id} already exists.` };
+      id = `${localProjectPrefix}${base.slice(0, 56)}-${suffix}`;
+    }
+    return LocalProjectId.safeParse(id).success ? { ok: true, id } : { ok: false, status: 409, reason: `${id} is not a local project identifier.` };
+  };
+
   return {
     list: (all = false) => (all ? selectAll : selectActive).all().flatMap((row) => projectOf(row) ?? []),
     get,
@@ -99,15 +115,11 @@ export function createLocalProjects(database: HubDatabase, clock: Clock): LocalP
       const project = get(id);
       return project?.active === true ? project : undefined;
     },
+    idFor,
     create: (input) => {
-      const base = input.slug ?? localProjectSlug(input.name);
-      const explicit = input.slug !== undefined;
-      let id = `${localProjectPrefix}${base}`;
-      for (let suffix = 2; get(id) !== undefined; suffix += 1) {
-        if (explicit) return { ok: false, status: 409, reason: `The local project ${id} already exists.` };
-        id = `${localProjectPrefix}${base.slice(0, 56)}-${suffix}`;
-      }
-      if (!LocalProjectId.safeParse(id).success) return { ok: false, status: 409, reason: `${id} is not a local project identifier.` };
+      const chosen = idFor(input);
+      if (!chosen.ok) return chosen;
+      const { id } = chosen;
       const now = clock.now();
       insert.run(id, input.name, input.path, machineList(input.machines), now, now);
       changed();
@@ -145,5 +157,48 @@ export function createLocalProjects(database: HubDatabase, clock: Clock): LocalP
         listeners.delete(listener);
       };
     },
+  };
+}
+
+export interface ScaffoldPlace {
+  readonly machine: string;
+  readonly result: ScaffoldResult;
+}
+
+export type ScaffoldOutcome =
+  | { readonly ok: true; readonly machine: string; readonly result: Extract<ScaffoldResult, { state: "created" | "existing" }> }
+  | { readonly ok: false; readonly status: 409 | 503; readonly reason: string; readonly machine?: string };
+
+export async function scaffoldOnMachine(
+  target: ScaffoldTarget & { readonly machines: readonly string[] | null },
+  statuses: readonly MachineStatus[],
+  send: (machine: string, project: ScaffoldTarget) => Promise<ScaffoldResult | undefined>,
+): Promise<ScaffoldOutcome> {
+  const reachOf = (status: MachineStatus) => status.report?.localProjects?.find((reach) => reach.id === target.id && reach.path === target.path);
+  const candidates = statuses
+    .filter((status) => status.online && status.report?.localProjectScaffold === true && localProjectAllows(target, status.name))
+    .filter((status) => reachOf(status)?.problem !== "not-absolute")
+    .sort((a, b) => Number(reachOf(b)?.reachable === true) - Number(reachOf(a)?.reachable === true) || a.name.localeCompare(b.name));
+  const reasons: string[] = [];
+  const project = { id: target.id, name: target.name, path: target.path };
+  for (const status of candidates) {
+    const result = await send(status.name, project);
+    if (result === undefined) {
+      reasons.push(`${status.name} did not answer`);
+      continue;
+    }
+    if (result.state === "created" || result.state === "existing") return { ok: true, machine: status.name, result };
+    if (result.state === "unavailable") {
+      reasons.push(`${status.name}: ${result.reason}`);
+      continue;
+    }
+    return { ok: false, status: 409, reason: result.reason, machine: status.name };
+  }
+  return {
+    ok: false,
+    status: 503,
+    reason: candidates.length === 0
+      ? "No online machine that may work in this project can create its folder structure."
+      : `No machine could reach the folder: ${reasons.join("; ")}.`,
   };
 }

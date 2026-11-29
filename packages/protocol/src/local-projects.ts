@@ -25,6 +25,7 @@ export const LocalProjectCreate = z.strictObject({
   name: LocalProjectName,
   path: LocalProjectPath,
   machines: z.array(LocalProjectMachine).min(1).max(50).optional(),
+  scaffold: z.literal(true).optional(),
 });
 export type LocalProjectCreate = z.infer<typeof LocalProjectCreate>;
 
@@ -55,7 +56,7 @@ export type SetLocalProjects = z.infer<typeof SetLocalProjects>;
 export const LocalProjectList = z.object({ projects: z.array(LocalProject) });
 export type LocalProjectList = z.infer<typeof LocalProjectList>;
 
-export function localProjectAllows(project: Pick<LocalProject, "machines">, machine: string): boolean {
+export function localProjectAllows(project: { readonly machines: readonly string[] | null }, machine: string): boolean {
   return project.machines === null || project.machines.includes(machine);
 }
 
@@ -82,3 +83,23 @@ export function localProjectSlug(name: string): string {
   const slug = name.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48).replace(/-+$/, "");
   return slug === "" ? "project" : slug;
 }
+
+const ScaffoldReason = z.string().min(1).max(2000);
+
+export const ScaffoldResult = z.discriminatedUnion("state", [
+  z.object({ state: z.literal("created"), commit: z.string().regex(/^[0-9a-f]{40,64}$/) }),
+  z.object({ state: z.literal("existing") }),
+  z.object({ state: z.literal("refused"), reason: ScaffoldReason }),
+  z.object({ state: z.literal("unavailable"), reason: ScaffoldReason }),
+  z.object({ state: z.literal("failed"), reason: ScaffoldReason }),
+]);
+export type ScaffoldResult = z.infer<typeof ScaffoldResult>;
+
+export const ScaffoldTarget = LocalProjectTarget.extend({ name: LocalProjectName });
+export type ScaffoldTarget = z.infer<typeof ScaffoldTarget>;
+
+export const ScaffoldLocalProject = z.object({ type: z.literal("projects.scaffold"), id: z.uuid(), project: ScaffoldTarget });
+export type ScaffoldLocalProject = z.infer<typeof ScaffoldLocalProject>;
+
+export const ScaffoldReply = z.object({ type: z.literal("projects.scaffold.reply"), id: z.uuid(), result: ScaffoldResult });
+export type ScaffoldReply = z.infer<typeof ScaffoldReply>;
