@@ -26,6 +26,7 @@ export const FlowRunState = z.object({
   fix: z.object({ node: z.string(), reason: z.string() }).nullable().default(null),
   reports: z.record(z.string(), z.string()).default({}),
   failed: z.string().nullable().default(null),
+  separate: z.object({ node: z.string(), main: z.string().nullable() }).nullable().default(null),
 });
 export type FlowRunState = z.output<typeof FlowRunState>;
 

@@ -17,6 +17,7 @@ import {
   type TaskOutcome,
 } from "@super-agent2/protocol";
 import { z } from "zod";
+import { flowOverview } from "./flow-engine.js";
 import type { Git } from "./git.js";
 import { checkWorktreePath, discardWorktree, prepareRepository, trackingRemote, type RemoteUrl, withClone, type WorkPaths } from "./workplace.js";
 import type { ArtifactFolder } from "./storage.js";
@@ -409,7 +410,7 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
       ? []
       : [`Checkout of ${repository}: ${place.checkout}, at commit ${place.commit ?? "unknown"} (detached; you start there)`]),
     ...deploymentInstructions(task, place),
-    `Hand back by writing the JSON file at: ${place.handback}`,
+    ...(task.flow === undefined ? [`Hand back by writing the JSON file at: ${place.handback}`] : []),
     ...(task.light === true && place.question !== undefined ? [
       `If only the owner can resolve a blocker, ask one short question in Simplified Chinese by writing {"question":"..."} to ${place.question}, then end your turn without a hand-back. The runner sends it to the conversation and resumes you when the owner replies.`,
     ] : []),
@@ -420,6 +421,7 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
     "",
     task.materials.length === 0 ? "There is no material beyond the task text." : "Material, and where each piece comes from:",
     ...task.materials.map(materialLine),
+    ...(task.flow === undefined ? [] : ["", "# Flow", "", flowOverview(task.flow)]),
     ...localProjectLines(place),
     ...(task.agentWringArticle === true ? [
       "",
