@@ -208,7 +208,8 @@ const views = {
   "flows-triggers": {
     route: { view: "schedules" },
     ready: ".flows-filter[aria-pressed='true']",
-    targets: { "project tabs": ".wb-tabs", "flow list": ".flows-list", "flow items": ".flows-item", "trigger chips": ".flows-trigger", "trigger filter": ".flows-filter", "new flow": ".flows-new" },
+    targets: { "project tabs": ".wb-tabs", "flow list": ".flows-list", "flow items": ".flows-item", "trigger chips": ".flows-trigger", "trigger filter": ".flows-filter" },
+    desktop: { "new flow": ".flows-new" },
     prepare: async (page) => {
       await page.waitForURL((url) => url.pathname === "/flows" && url.searchParams.get("filter") === "triggers");
       await page.locator(".flows-item .flows-trigger").first().waitFor();
