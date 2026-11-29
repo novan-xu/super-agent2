@@ -38,6 +38,7 @@ const repositories = [
   "demo/community-notices",
   "demo/a-repository-with-a-long-name-for-layout-testing",
 ] as const;
+const catalog = [...Array.from({ length: 31 }, (_, index) => `demo/catalog-repository-${String(index + 1).padStart(2, "0")}`), "demo/a-catalog-repository-with-a-long-name-for-menu-layout-testing"];
 const paragraph = "这份笔记记录了花园的工作安排、每周的维护计划以及需要在下一次会议上讨论的事项。";
 const previewName = `garden-notes-${"weekly-maintenance-and-work-schedule-".repeat(3)}preview.html`;
 const markdown = [
@@ -206,6 +207,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
+  hub.repositories.replaceDiscovered(["novan-xu"], catalog.map((repository) => ({ repository, account: "novan-xu" as const, archived: false })));
 
   if (deviceTransfer) await seedTransfer(url, icon);
   return { ticket: detail, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };

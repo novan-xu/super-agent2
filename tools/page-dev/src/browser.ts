@@ -64,6 +64,18 @@ async function checkPhoneRepositoryTabs(page: Page): Promise<void> {
   }
 }
 
+async function checkRepositoryMenu(page: Page): Promise<void> {
+  const problem = await page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>(".wb-repo-options")!;
+    const options = [...list.querySelectorAll<HTMLElement>(".wb-repo-option")];
+    if (options.length < 30) return `Repository menu fixture needs 30 options, found ${options.length}`;
+    if (options.some((option) => option.getBoundingClientRect().height < 24)) return "Repository menu options are squashed below their line height";
+    if (list.scrollHeight <= list.clientHeight) return "Repository menu options do not scroll inside their bounded list";
+    return "";
+  });
+  if (problem !== "") throw new Error(problem);
+}
+
 async function checkCanvasColumns(page: Page, width: Width): Promise<void> {
   const problem = await page.evaluate((phone) => {
     const grids = [...document.querySelectorAll<HTMLElement>(".wb-grid")];
@@ -123,6 +135,15 @@ const views = {
     prepare: async (page, width) => {
       await page.locator(".wb-tab-close").first().waitFor({ state: "attached" });
       if (width === "desktop") await page.locator(".wb-panel .msg-text table").first().waitFor();
+    },
+  },
+  "repository-menu": {
+    route: { view: "workbench" },
+    ready: ".wb-repo-option",
+    targets: { ...workbench, "repository menu": ".wb-repo-menu", "repository filter": ".wb-repo-menu .field", "repository options": ".wb-repo-option" },
+    prepare: async (page) => {
+      await page.locator(".wb-add").click();
+      await page.locator(".wb-repo-option").first().waitFor();
     },
   },
   "workbench-conversation": {
@@ -359,6 +380,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await checkCanvasGraphs(page, fixture.graphs);
       if (phone) await checkPhoneRepositoryTabs(page);
     }
+    if (mode.kind === "check" && name === "repository-menu") await checkRepositoryMenu(page);
     if (name === "schedules" && (mode.kind === "check" || await page.locator(".schedule-card--proposal").count() > 0)) {
       await page.locator(phone ? ".tab[href='/schedules'] .tab-badge" : ".nav-btn[href='/schedules'] .count").waitFor({ timeout: 5000 });
     }
