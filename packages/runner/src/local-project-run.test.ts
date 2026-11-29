@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { LocalRunRecord, localRunLockFile, localRunText } from "@super-agent2/protocol";
+import { checkReport, LocalRunRecord, localRunLockFile, type LocalRunSummary, localRunText } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git } from "./git.js";
 import { compareManifests, finishLocalRun, localRunName, type LocalRunState, manifestOf, openLocalRun, readManifest, readRunLock, releaseLocalRun } from "./local-project-run.js";
+import { projectCheck } from "./local-project-check.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
 
@@ -31,8 +32,14 @@ async function opened(ticket: number, title?: string): Promise<LocalRunState> {
   return result.state;
 }
 
-const finish = (state: LocalRunState, outcome: "done" | "failed" = "done") =>
-  projectGit((given) => finishLocalRun(given, { state, reference: "AE-2026-11-29", title: "Export the layers", outcome, now: new Date(2026, 10, 29, 9, 40) }));
+const finished = (state: LocalRunState, outcome: "done" | "failed" = "done") =>
+  projectGit((given) => finishLocalRun(given, { state, reference: "AE-2026-11-29", title: "Export the layers", outcome, now: new Date(2026, 10, 29, 9, 40), checks: options }));
+
+async function finish(state: LocalRunState, outcome: "done" | "failed" = "done"): Promise<LocalRunSummary> {
+  const result = await finished(state, outcome);
+  if (!result.ok) throw new Error(checkReport(result.checks));
+  return result.summary;
+}
 
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "runner-local-run-"));
@@ -86,44 +93,88 @@ describe("local project runs", () => {
     expect(existsSync(join(path, localRunLockFile))).toBe(false);
   });
 
-  it("commits the run once, writes run.json, lists the changes and releases the lock", async () => {
-    writeFileSync(join(path, "inputs", "model.3dm"), "model v1");
-    writeFileSync(join(path, "inputs", "old.pdf"), "old drawing");
+  it("commits the run once after its checks pass, writes run.json, lists the changes and releases the lock", async () => {
+    mkdirSync(join(path, "deliverables", "drawings"));
+    writeFileSync(join(path, "deliverables", "drawings", "model.3dm"), "model v1");
+    writeFileSync(join(path, "deliverables", "old.pdf"), "old drawing");
     writeFileSync(join(path, "inputs", "same.png"), "unchanged");
+    writeFileSync(join(path, "tools", "extra.mjs"), "export {};\n");
     const state = await opened(7);
     const runFolder = join(path, "runs", state.run);
+    const backup = join(path, ".superagent2", "backup", state.run);
     mkdirSync(join(runFolder, "output"), { recursive: true });
+    mkdirSync(join(backup, "deliverables", "drawings"), { recursive: true });
     writeFileSync(join(runFolder, "output", "result.md"), "Done.\n");
     writeFileSync(join(path, "docs", "status.md"), "# Status\n\nThe export ran.\n");
-    rmSync(join(path, "tools", "check.mjs"));
-    writeFileSync(join(path, "inputs", "model.3dm"), "model v2 with more");
-    rmSync(join(path, "inputs", "old.pdf"));
+    rmSync(join(path, "tools", "extra.mjs"));
+    copyFileSync(join(path, "deliverables", "drawings", "model.3dm"), join(backup, "deliverables", "drawings", "model.3dm"));
+    writeFileSync(join(path, "deliverables", "drawings", "model.3dm"), "model v2 with more");
+    copyFileSync(join(path, "deliverables", "old.pdf"), join(backup, "deliverables", "old.pdf"));
+    rmSync(join(path, "deliverables", "old.pdf"));
     writeFileSync(join(runFolder, "output", "plan.pdf"), "new drawing");
     utimesSync(join(path, "inputs", "same.png"), new Date(2027, 0, 1), new Date(2027, 0, 1));
     const summary = await finish(state);
-    expect(git("rev-list", "--count", "HEAD")).toBe("2");
+    expect(git("rev-list", "--count", "HEAD")).toBe("3");
     expect(git("log", "-1", "--format=%s")).toBe(`Run ${state.run}: Export the layers`);
     expect(git("status", "--porcelain")).toBe("");
-    expect(summary).toMatchObject({ project: "local:rhino", run: state.run, owner: state.ownerChanges, base: state.base, commit: git("rev-parse", "HEAD"), omitted: 0 });
+    expect(summary).toMatchObject({ project: "local:rhino", run: state.run, owner: state.ownerChanges, base: state.base, commit: git("rev-parse", "HEAD"), omitted: 0, checks: { passed: true } });
     expect(summary.tracked).toEqual({
       added: [`.superagent2/manifests/${state.run}.json`, `runs/${state.run}/output/result.md`],
       changed: ["docs/status.md"],
-      deleted: ["tools/check.mjs"],
+      deleted: ["tools/extra.mjs"],
     });
-    expect(summary.untracked).toEqual({ added: [`runs/${state.run}/output/plan.pdf`], changed: ["inputs/model.3dm"], deleted: ["inputs/old.pdf"] });
+    expect(summary.untracked).toEqual({
+      added: [`.superagent2/backup/${state.run}/deliverables/drawings/model.3dm`, `.superagent2/backup/${state.run}/deliverables/old.pdf`, `runs/${state.run}/output/plan.pdf`],
+      changed: ["deliverables/drawings/model.3dm"],
+      deleted: ["deliverables/old.pdf"],
+    });
     const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8")));
-    expect(record).toMatchObject({ ticket: 7, reference: "AE-2026-11-29", title: "Export the layers", outcome: "done", commits: { owner: state.ownerChanges, base: state.base }, untracked: summary.untracked });
+    expect(record).toMatchObject({ ticket: 7, reference: "AE-2026-11-29", title: "Export the layers", outcome: "done", commits: { owner: state.ownerChanges, base: state.base }, untracked: summary.untracked, checks: { passed: true } });
+    expect(record.checks?.results.map((result) => result.name)).toEqual([
+      "writable-paths", "protected", "binary-backups", "run-record", "status-updated", "expected-outputs",
+      "structure", "sentences", "tool-comments", "config-schemas", "decisions", "project-command",
+    ]);
     expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`runs/${state.run}/run.json`);
     expect(readRunLock(path)).toBeUndefined();
     expect(localRunText(summary)).toContain(`Commits: ${state.base.slice(0, 12)}..${summary.commit.slice(0, 12)}`);
+    expect(localRunText(summary)).toContain("Checks: all 12 passed");
+  });
+
+  it("makes no commit and keeps the lock when the run check fails", async () => {
+    const state = await opened(7);
+    writeFileSync(join(path, "AGENTS.md"), "# Changed\n");
+    const result = await finished(state);
+    expect(result.ok).toBe(false);
+    expect(result.ok ? "" : checkReport(result.checks)).toContain("AGENTS.md: changed, but it is read-only (AGENTS.md)");
+    expect(result.ok ? "" : checkReport(result.checks)).toContain("docs/status.md: not updated in the run");
+    expect(git("rev-list", "--count", "HEAD")).toBe("1");
+    expect(readRunLock(path)).toMatchObject({ ticket: 7 });
+    expect(LocalRunRecord.parse(JSON.parse(readFileSync(join(path, "runs", state.run, "run.json"), "utf8"))).checks?.passed).toBe(false);
+    writeFileSync(join(path, "AGENTS.md"), git("show", "HEAD:AGENTS.md") + "\n");
+    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nFixed.\n");
+    const again = await opened(7);
+    expect(again).toMatchObject({ run: state.run, base: state.base });
+    expect((await finish(again)).checks?.passed).toBe(true);
+    expect(git("rev-list", "--count", "HEAD")).toBe("2");
   });
 
   it("keeps the run folder when a ticket runs again after handing back", async () => {
     const first = await opened(7);
+    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nIt failed.\n");
     await finish(first, "failed");
     const second = await opened(7, "A different title");
     expect(second.run).toBe(first.run);
     expect(second.base).toBe(git("rev-parse", "HEAD"));
+  });
+
+  it("refuses to start when the project check fails before the run", async () => {
+    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nOne sentence. Two sentences.\n");
+    const refused = await projectGit((given) => openLocalRun(given, {
+      target: { id: "local:rhino", path }, ticket: 7, title: "t", machine: null, now: at, precheck: () => projectCheck(path, options),
+    }));
+    expect(refused.ok ? "" : refused.reason).toContain("docs/status.md:3:");
+    expect(readRunLock(path)).toBeUndefined();
+    expect(git("rev-list", "--count", "HEAD")).toBe("1");
   });
 
   it("refuses a folder that is not a Git repository or belongs to another project", async () => {

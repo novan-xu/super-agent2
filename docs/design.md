@@ -1003,6 +1003,7 @@ Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`
 
 The standard folder structure of a local project, its declaration files and the scaffold that creates it are specified in [local-projects.md](local-projects.md).
 A task of a local project works in the project folder, one at a time per project, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
+A project check runs before each run and a run check after each hand-back, and a failed run check goes back to the worker through the failure loop without a final commit, as described in [its checks section](local-projects.md#checks).
 
 ## Worker storage
 

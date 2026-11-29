@@ -325,6 +325,15 @@ importers:
       '@super-agent2/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@super-agent2/sentence-lines':
+        specifier: workspace:*
+        version: link:../../tools/sentence-lines
+      '@super-agent2/zero-comment':
+        specifier: workspace:*
+        version: link:../../tools/zero-comment
+      ajv:
+        specifier: 8.20.0
+        version: 8.20.0
       ws:
         specifier: 8.23.0
         version: 8.23.0
@@ -338,12 +347,6 @@ importers:
       '@super-agent2/hub':
         specifier: workspace:*
         version: link:../hub
-      '@super-agent2/sentence-lines':
-        specifier: workspace:*
-        version: link:../../tools/sentence-lines
-      '@super-agent2/zero-comment':
-        specifier: workspace:*
-        version: link:../../tools/zero-comment
       '@types/node':
         specifier: ^24.19.2
         version: 24.19.2

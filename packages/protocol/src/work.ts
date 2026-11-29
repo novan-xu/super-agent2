@@ -21,7 +21,7 @@ export const workPhases = ["preparing", "prepared", "started", "resumed", "turn"
 export const WorkPhase = z.enum(workPhases);
 export type WorkPhase = z.infer<typeof WorkPhase>;
 
-export const workFailures = ["prepare", "program", "no-pull-request", "lost", "task-failed"] as const;
+export const workFailures = ["prepare", "program", "no-pull-request", "lost", "task-failed", "run-check"] as const;
 export const WorkFailure = z.enum(workFailures);
 export type WorkFailure = z.infer<typeof WorkFailure>;
 

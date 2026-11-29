@@ -1,13 +1,18 @@
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import {
+  checkReport,
+  checksOf,
+  clipChecks,
   clipRunChanges,
   defaultLargeFileBytes,
   localProjectFile,
   LocalProjectId,
   type LocalProjectTarget,
+  type LocalCheckResult,
   type LocalRunChanges,
+  type LocalRunChecks,
   localRunLockFile,
   localRunManifestFolder,
   LocalRunName,
@@ -18,6 +23,7 @@ import {
   type LocalRunSummary,
   readLocalProjectFile,
 } from "@super-agent2/protocol";
+import { type CheckOptions, readProjectDeclaration, runCheck } from "./local-project-check.js";
 import { z } from "zod";
 import type { Git } from "./git.js";
 
@@ -55,12 +61,22 @@ export const ManifestEntry = z.object({
 });
 export type ManifestEntry = z.infer<typeof ManifestEntry>;
 
+export const ProtectedEntry = z.object({
+  path: z.string().min(1),
+  state: z.enum(["file", "missing", "other"]),
+  size: z.number().int().nonnegative().nullable(),
+  modified: z.number().int().nullable(),
+  hash: z.string().nullable(),
+});
+export type ProtectedEntry = z.infer<typeof ProtectedEntry>;
+
 export const LocalRunManifest = z.object({
   schema: z.literal(localRunSchemaVersion),
   run: LocalRunName,
   base: Commit,
   hashLimit: z.number().int().positive(),
   files: z.array(ManifestEntry),
+  protected: z.array(ProtectedEntry).default([]),
 });
 export type LocalRunManifest = z.infer<typeof LocalRunManifest>;
 
@@ -168,6 +184,46 @@ export async function manifestOf(root: string, paths: readonly string[], known: 
   return entries;
 }
 
+export async function protectedEntries(root: string, paths: readonly string[], known: ReadonlyMap<string, ProtectedEntry> = new Map(), hashLimit = manifestHashLimit): Promise<ProtectedEntry[]> {
+  const entries: ProtectedEntry[] = [];
+  for (const path of paths) {
+    const full = isAbsolute(path) ? path : join(root, ...path.split("/"));
+    let stat;
+    try {
+      stat = lstatSync(full);
+    } catch {
+      entries.push({ path, state: "missing", size: null, modified: null, hash: null });
+      continue;
+    }
+    if (!stat.isFile()) {
+      entries.push({ path, state: "other", size: null, modified: null, hash: null });
+      continue;
+    }
+    const size = stat.size;
+    const modified = Math.trunc(stat.mtimeMs);
+    const previous = known.get(path);
+    const hash = previous !== undefined && previous.state === "file" && previous.size === size && previous.modified === modified
+      ? previous.hash
+      : size <= hashLimit ? await hashFile(full) : null;
+    entries.push({ path, state: "file", size, modified, hash });
+  }
+  return entries;
+}
+
+export function previousManifest(root: string, run: string): LocalRunManifest | undefined {
+  const folder = join(root, ...localRunManifestFolder.split("/"));
+  if (!existsSync(folder)) return undefined;
+  const names = readdirSync(folder).filter((name) => name.endsWith(".json") && name !== `${run}.json`).sort().reverse();
+  for (const name of names) {
+    try {
+      return LocalRunManifest.parse(JSON.parse(readFileSync(join(folder, name), "utf8")));
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 export function compareManifests(before: readonly ManifestEntry[], after: readonly ManifestEntry[]): LocalRunChanges {
   const earlier = new Map(before.map((entry) => [entry.path, entry]));
   const later = new Map(after.map((entry) => [entry.path, entry]));
@@ -213,7 +269,7 @@ async function head(git: Git, root: string): Promise<string> {
 }
 
 async function trackedChanges(git: Git, root: string, base: string): Promise<LocalRunChanges> {
-  const parts = split(await git.must(["diff", "--cached", "--name-status", "--no-renames", "-z", base, "--"], root));
+  const parts = split(await git.must(["diff", "--name-status", "--no-renames", "-z", base, "--"], root));
   const changes: LocalRunChanges = { added: [], changed: [], deleted: [] };
   for (let index = 0; index + 1 < parts.length; index += 2) {
     const status = parts[index]!;
@@ -234,12 +290,29 @@ function largeFileLimitOf(root: string, id: string): number | string {
   return declared.largeFileBytes;
 }
 
+export async function runChanges(git: Git, root: string, manifest: LocalRunManifest): Promise<{ tracked: LocalRunChanges; untracked: LocalRunChanges; after: ManifestEntry[] }> {
+  const recordPath = `${localRunsFolder}/${manifest.run}/${localRunRecordFile}`;
+  const all = await trackedChanges(git, root, manifest.base);
+  const tracked: LocalRunChanges = {
+    added: all.added.filter((path) => path !== recordPath),
+    changed: all.changed.filter((path) => path !== recordPath),
+    deleted: all.deleted.filter((path) => path !== recordPath),
+  };
+  const after = await manifestOf(root, await untrackedFiles(git, root), new Map(manifest.files.map((entry) => [entry.path, entry])), manifest.hashLimit);
+  return { tracked, untracked: compareManifests(manifest.files, after), after };
+}
+
+export function protectedPaths(root: string): string[] {
+  return readProjectDeclaration(root).project?.protected ?? [];
+}
+
 export interface OpenRun {
   readonly target: LocalProjectTarget;
   readonly ticket: number;
   readonly title: string;
   readonly machine: string | null;
   readonly now: Date;
+  readonly precheck?: () => Promise<readonly LocalCheckResult[]>;
 }
 
 export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun> {
@@ -269,6 +342,12 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
   if (held !== undefined && held.base !== null && existsSync(manifestPathOf(root, held.run))) {
     return { ok: true, state: stateOf({ ...held, base: held.base }), resumed: true };
   }
+  if (given.precheck !== undefined) {
+    const checks = checksOf(await given.precheck());
+    if (!checks.passed) {
+      return refuse(`The project check of ${root} fails before the run, so no work started and nothing was changed. Fix the project first:\n${checkReport(clipChecks(checks))}`);
+    }
+  }
   const run = held?.run ?? earlierRun(root, given.ticket) ?? freeRunName(root, localRunName(given.now, given.title));
   const lock: LocalRunLock = { ticket: given.ticket, run, startedAt: held?.startedAt ?? given.now.toISOString(), machine: given.machine, base: null, ownerChanges: null };
   if (held === undefined && !claimRunLock(root, lock)) return refuse(`Another run took ${localRunLockFile} in ${root} just now. Only one task runs in a local project at a time.`);
@@ -280,8 +359,10 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
       ownerChanges = await head(git, root);
     }
     const base = await head(git, root);
-    const files = await manifestOf(root, await untrackedFiles(git, root));
-    const manifest: LocalRunManifest = { schema: localRunSchemaVersion, run, base, hashLimit: manifestHashLimit, files };
+    const cache = previousManifest(root, run);
+    const files = await manifestOf(root, await untrackedFiles(git, root), new Map((cache?.files ?? []).map((entry) => [entry.path, entry])));
+    const guarded = await protectedEntries(root, protectedPaths(root), new Map((cache?.protected ?? []).map((entry) => [entry.path, entry])));
+    const manifest: LocalRunManifest = { schema: localRunSchemaVersion, run, base, hashLimit: manifestHashLimit, files, protected: guarded };
     mkdirSync(join(root, ...localRunManifestFolder.split("/")), { recursive: true });
     writeFileSync(manifestPathOf(root, run), `${JSON.stringify(manifest, null, 2)}\n`);
     const ready = { ...lock, base, ownerChanges };
@@ -316,16 +397,17 @@ export interface FinishRun {
   readonly title: string;
   readonly outcome: "done" | "failed";
   readonly now: Date;
+  readonly checks: CheckOptions;
 }
 
-export async function finishLocalRun(git: Git, given: FinishRun): Promise<LocalRunSummary> {
+export type FinishedRun = { readonly ok: true; readonly summary: LocalRunSummary } | { readonly ok: false; readonly checks: LocalRunChecks };
+
+export async function finishLocalRun(git: Git, given: FinishRun): Promise<FinishedRun> {
   const { state } = given;
   const { root, run, base } = state;
   await stageAll(git, root, state.largeFileBytes);
-  const tracked = await trackedChanges(git, root, base);
-  const before = readManifest(root, run).files;
-  const after = await manifestOf(root, await untrackedFiles(git, root), new Map(before.map((entry) => [entry.path, entry])));
-  const untracked = compareManifests(before, after);
+  const manifest = readManifest(root, run);
+  const { tracked, untracked } = await runChanges(git, root, manifest);
   const title = given.title.replace(/\s+/g, " ").trim().slice(0, 150);
   const record: LocalRunRecord = {
     schema: localRunSchemaVersion,
@@ -343,10 +425,15 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<LocalR
   };
   const folder = runFolderOf(root, run);
   mkdirSync(folder, { recursive: true });
-  writeFileSync(join(folder, localRunRecordFile), `${JSON.stringify(record, null, 2)}\n`);
+  const recordFile = join(folder, localRunRecordFile);
+  writeFileSync(recordFile, `${JSON.stringify(record, null, 2)}\n`);
+  const protectedNow = await protectedEntries(root, manifest.protected.map((entry) => entry.path), new Map(manifest.protected.map((entry) => [entry.path, entry])), manifest.hashLimit);
+  const checks = checksOf(await runCheck({ root, run, manifest, changes: { tracked, untracked }, protectedNow, options: given.checks }));
+  writeFileSync(recordFile, `${JSON.stringify({ ...record, checks }, null, 2)}\n`);
+  if (!checks.passed) return { ok: false, checks };
   await git.must(["add", "--force", "--", `${localRunsFolder}/${run}/${localRunRecordFile}`], root);
   await git.must(["commit", "--quiet", "--no-verify", "-m", `Run ${run}: ${record.title}`], root);
   const commit = await head(git, root);
   releaseLocalRun(root, state.ticket);
-  return { project: state.project, run, owner: state.ownerChanges, base, commit, ...clipRunChanges(tracked, untracked) };
+  return { ok: true, summary: { project: state.project, run, owner: state.ownerChanges, base, commit, ...clipRunChanges(tracked, untracked), checks: clipChecks(checks) } };
 }

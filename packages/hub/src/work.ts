@@ -206,6 +206,10 @@ export function branchFor(ticket: Pick<Ticket, "code" | "codeDate">, suffix: str
 }
 
 function taskWords(ticket: Ticket): string {
+  const project = localProjectOf(ticket);
+  if (project !== undefined) {
+    return `It is a task ticket of the local project ${project}, worked on in the project folder inside its run folder; a run-check failure leaves the run uncommitted and the project held for the next attempt.`;
+  }
   if (ticket.repository === null) {
     return "It is a task ticket, worked on in a scratch folder.";
   }
@@ -218,6 +222,7 @@ const failureWords: Readonly<Record<WorkFailure, string>> = {
   "no-pull-request": "ended without a pull request",
   lost: "was lost",
   "task-failed": "handed back that its task failed",
+  "run-check": "handed back work that failed the run check of its local project, so the run was not committed",
 };
 
 export function createWorkService(options: WorkServiceOptions): WorkService {
