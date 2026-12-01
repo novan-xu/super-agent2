@@ -11,7 +11,7 @@ it("renders a sandboxed HTML document and switches to its original source", asyn
   document.body.append(host);
   const root = createRoot(host);
   try {
-    await act(async () => { root.render(<FileViewer files={[{ name: "page.html", mime: "text/html", size: source.length, url: "/page" }]} index={0} close={() => undefined} />); });
+    await act(async () => { root.render(<FileViewer files={[{ name: "page.html", mime: "text/html", size: source.length, url: "/page" }]} index={0} onSelect={() => undefined} />); });
     const frame = host.querySelector("iframe")!;
     expect(frame.getAttribute("sandbox")).toBe("");
     expect(frame.getAttribute("src")).toBe("/page/render");

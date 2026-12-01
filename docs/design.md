@@ -1278,6 +1278,11 @@ Changed by this design:
   The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.
   Each pane remembers its link setting, and 全部 on 工单 leaves the conversation's project in place.
   A repository selected on 工单 opens the linked conversation's latest active topic or the topic picker if there are no active topics.
+- On desktop, clicking a file opens an active preview tab in a neighboring pane or adds a tab to the current pane in the single-pane layout.
+  Opening a file that already has a tab selects it.
+  The preview toolbar shows the file name and provides download, browser-tab, and group navigation actions.
+  On phones, the preview fills the screen and Back or the close button returns to the source page.
+  Rendered HTML stays inside a sandboxed frame.
 - The conversation header picker shows recent topics first and groups archived topics in a collapsed section.
   Selecting a topic opens its conversation and sends input directly there.
   Topics can be renamed, merged or archived from the picker or the topic view.

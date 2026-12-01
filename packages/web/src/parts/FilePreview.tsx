@@ -1,5 +1,7 @@
-import { createContext, type ReactNode, useCallback, useContext, useEffect, useState } from "react";
-import { FileViewer, type ViewFile } from "./FileViewer.js";
+import { createContext, type ReactNode, useContext } from "react";
+import { type ViewFile } from "../live/file-preview.js";
+import { addressPath, type Address } from "./route.js";
+import { FileViewer } from "./FileViewer.js";
 
 type ShowPreview = (files: readonly ViewFile[], index: number) => void;
 const PreviewContext = createContext<ShowPreview | undefined>(undefined);
@@ -8,23 +10,20 @@ export function useFilePreview(): ShowPreview | undefined {
   return useContext(PreviewContext);
 }
 
-export function FilePreviewProvider({ children, page }: { readonly children: ReactNode; readonly page: string }) {
-  const [preview, setPreview] = useState<{ files: readonly ViewFile[]; index: number; page: string } | null>(null);
-  const open = useCallback<ShowPreview>((files, index) => {
-    window.history.pushState({ ...window.history.state, fileViewer: true }, "");
-    setPreview({ files, index, page });
-  }, [page]);
-  const close = useCallback(() => {
-    setPreview(null);
-    if (window.history.state?.fileViewer === true) window.history.back();
-  }, []);
-  useEffect(() => {
-    const pop = () => setPreview(null);
-    window.addEventListener("popstate", pop);
-    return () => window.removeEventListener("popstate", pop);
-  }, []);
-  return <PreviewContext.Provider value={open}>
-    {children}
-    {preview?.page !== page ? null : <FileViewer files={preview.files} index={preview.index} close={close} />}
-  </PreviewContext.Provider>;
+export function FilePreviewProvider({ children, open }: { readonly children: ReactNode; readonly open: ShowPreview }) {
+  return <PreviewContext.Provider value={open}>{children}</PreviewContext.Provider>;
+}
+
+export function FilePreviewPage({ address, files, open, close }: {
+  readonly address: Address;
+  readonly files?: readonly ViewFile[] | undefined;
+  readonly open: ShowPreview;
+  readonly close?: (() => void) | undefined;
+}) {
+  const preview = address.preview;
+  if (preview === undefined) return null;
+  const index = files?.findIndex(({ url }) => url === preview.file.url) ?? -1;
+  const group = index < 0 ? [preview.file] : files!;
+  const external = preview.standalone ? undefined : addressPath({ ...address, preview: { file: preview.file, standalone: true } });
+  return <FileViewer files={group} index={Math.max(0, index)} onSelect={(selected) => open(group, selected)} close={close} external={external} />;
 }

@@ -21,7 +21,7 @@ interface View {
   readonly phone?: LayoutTargets;
   readonly desktop?: LayoutTargets;
   prepare?(page: Page, width: Width, fixture: LayoutFixture): Promise<void>;
-  after?(page: Page, fixture: LayoutFixture): Promise<void>;
+  after?(page: Page, width: Width, fixture: LayoutFixture): Promise<void>;
 }
 
 const composer = {
@@ -35,6 +35,21 @@ const flowTabs = { "project tabs": ".wb-tabs", "project tab strip": ".wb-tabs-sc
 const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
 const settingsMenu = { "settings menu": ".set-nav", "settings links": ".set-nav .nav-btn" };
 const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content .todo-quick", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
+
+async function showFile(page: Page, width: Width, opener: Locator, kind: "html" | "image" | "text"): Promise<void> {
+  page.setDefaultTimeout(12_000);
+  if (width === "desktop") await page.getByRole("button", { name: "双页", exact: true }).click();
+  await opener.click();
+  if (kind === "html") {
+    const preview = page.frameLocator(".fv-html");
+    await preview.locator("h1").waitFor();
+    await loadImages(preview.locator("img"));
+  } else {
+    const target = page.locator(`.fv-${kind}`);
+    await target.waitFor();
+    if (kind === "image") await loadImages(target);
+  }
+}
 
 async function loadImages(images: Locator): Promise<void> {
   await images.evaluateAll((elements) => Promise.all(elements.map(async (element) => {
@@ -279,18 +294,31 @@ const views = {
     targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "back link": ".dhead .back", "ticket actions": ".panel-actions button", "timeline navigation": ".ticket-jump button" },
     phone: { "ticket panel toggle": ".panel-toggle" },
   },
+  "code-preview": {
+    route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
+    ready: ".msg-files .chip",
+    targets: {},
+    after: (page, width, { deliveredPreview }) => showFile(page, width, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.html }), "html"),
+  },
+  "daily-preview": {
+    route: { view: "daily", conversation: null },
+    ready: ".msg-files .chip",
+    targets: {},
+    after: (page, width, { deliveredPreview }) => showFile(page, width, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.image }), "image"),
+  },
+  "ticket-preview": {
+    route: ({ ticket }) => ({ view: "ticket", ticket }),
+    ready: ".timeline",
+    targets: {},
+    after: (page, width, { deliveredPreview }) => showFile(page, width, page.locator(".timeline .msg-files a[download]").filter({ hasText: deliveredPreview.notes }), "text"),
+  },
   transfer: {
     route: { view: "transfer" },
     ready: ".msg-files .chip",
     targets: { ...composer, "transfer attachment": ".msg-files .chip" },
     phone: { "recent files button": ".conv-pick" },
     desktop: { "recent file links": ".rail .rail-item" },
-    after: async (page, { previewName }) => {
-      await page.locator(".stream").getByText(previewName, { exact: true }).click();
-      const preview = page.frameLocator(".fv-html");
-      await preview.locator("h1").waitFor();
-      await loadImages(preview.locator("img"));
-    },
+    after: (page, width, { previewName }) => showFile(page, width, page.locator(".stream").getByText(previewName, { exact: true }), "html"),
   },
   settings: {
     route: { view: "settings" },
@@ -399,6 +427,7 @@ const views = {
 } as const satisfies Record<string, View>;
 
 type ViewName = keyof typeof views;
+type FileViewName = "code-preview" | "daily-preview" | "ticket-preview" | "transfer";
 type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark" };
 
 async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
@@ -617,6 +646,73 @@ function checkLayout(page: Page, width: Width, targets: LayoutTargets): Promise<
   return page.evaluate(layoutProblems, { width: viewports[width].width, targets });
 }
 
+async function checkFilePreview(page: Page, width: Width, name: FileViewName, fixture: LayoutFixture): Promise<void> {
+  const source = name === "ticket-preview" ? ".timeline" : ".stream";
+  const viewer = page.locator(".fv");
+  if (width === "phone") {
+    const full = await viewer.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      return bounds.top === 0 && bounds.left === 0 && bounds.width === innerWidth && bounds.height === innerHeight
+        && document.documentElement.scrollWidth === innerWidth;
+    });
+    if (!full || await page.locator(".tabbar").isVisible()) throw new Error("Phone preview did not fill the viewport");
+    await viewer.locator(".fv-close").click();
+    await viewer.waitFor({ state: "hidden" });
+    await page.locator(source).waitFor();
+    if (name === "transfer") {
+      await page.goForward();
+      await viewer.waitFor();
+      await page.goBack();
+      await viewer.waitFor({ state: "hidden" });
+    }
+    return;
+  }
+
+  const panes = page.locator(".workspace-pane");
+  const neighbor = panes.nth(1);
+  const previewTabs = neighbor.locator('a[role="tab"][href*="#file="]');
+  await neighbor.locator(".fv").waitFor();
+  if (!await panes.first().locator(source).isVisible() || await panes.first().locator(".fv").count() > 0
+    || await previewTabs.getAttribute("aria-selected") !== "true") throw new Error("Preview did not leave its source visible in the neighboring pane");
+
+  if (name === "code-preview") {
+    const opener = panes.first().locator(source).locator(".msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html });
+    await opener.click();
+    if (await previewTabs.count() !== 1) throw new Error("Opening the same file created another tab");
+    await viewer.locator(".fv-toggle").click();
+    await viewer.locator(".fv-text").filter({ hasText: /<!doctype html>/ }).waitFor();
+    await viewer.locator(".fv-next").click();
+    await viewer.locator(".fv-image").waitFor();
+    await viewer.locator(".fv-next").click();
+    await viewer.locator(".fv-text").filter({ hasText: /本周温室维护记录/ }).waitFor();
+    await page.reload();
+    await viewer.locator(".fv-text").filter({ hasText: /本周温室维护记录/ }).waitFor();
+    await viewer.locator(".fv-prev").click();
+    await viewer.locator(".fv-image").waitFor();
+  }
+  if (name === "transfer") {
+    const initial = await viewer.boundingBox();
+    if (initial === null) throw new Error("Preview has no pane bounds");
+    await page.getByRole("separator").press("ArrowLeft");
+    await page.waitForFunction((before) => (document.querySelector(".fv")?.getBoundingClientRect().width ?? 0) > before, initial.width);
+    const stored = await page.evaluate(() => localStorage.getItem("desktop.workspace"));
+    const [popup] = await Promise.all([page.waitForEvent("popup"), viewer.locator(".fv-external").click()]);
+    try {
+      await popup.locator(".fv--fullscreen .fv-header").waitFor({ timeout: 12_000 });
+      await popup.frameLocator(".fv-html").locator("h1").waitFor({ timeout: 12_000 });
+      if (await popup.locator(".workspace-pane").count() !== 0) throw new Error("New browser tab did not open a standalone preview");
+    } finally {
+      await popup.close();
+    }
+    if (await page.evaluate(() => localStorage.getItem("desktop.workspace")) !== stored) throw new Error("Standalone preview changed the saved workspace");
+    await page.getByRole("button", { name: "单页", exact: true }).click();
+    await page.locator('.workspace-tab:has(a[href*="#file="]) .workspace-tab-close').click();
+    await page.locator(".stream").getByText(fixture.previewName, { exact: true }).click();
+    await panes.first().locator(".fv").waitFor();
+    if (await panes.count() !== 1 || await panes.first().getByRole("tab").count() !== 2) throw new Error("Single-pane preview displaced the source tab");
+  }
+}
+
 async function checkStartActions(page: Page, selector: string): Promise<void> {
   const row = page.locator(selector).first();
   const check = async (labels: readonly string[]) => {
@@ -757,12 +853,13 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && name === "machines" && width === "desktop" && issues.length === 0) await checkLoadSettings(page);
     if (view.after !== undefined && issues.length === 0) {
-      await view.after(page, fixture);
+      await view.after(page, width, fixture);
       if (mode.kind === "check") issues.push(...await checkLayout(page, width, {
-        "HTML preview": ".fv-html",
+        "file preview": ".fv-body",
         "preview filename": ".fv-header strong",
         "preview actions": ".fv-header button, .fv-header a",
       }));
+      if (mode.kind === "check" && issues.length === 0) await checkFilePreview(page, width, name as FileViewName, fixture);
     }
     if (mode.kind === "check" && name === "workbench-canvas" && issues.length === 0) {
       await page.locator(`.wb-slot[data-ticket="${fixture.startCard}"] .wb-card--pending`).click();

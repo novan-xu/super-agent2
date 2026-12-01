@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { storeTopic, type Hub, type HubOptions } from "@super-agent2/hub";
 import { AttachmentUpload, defaultModuleLibrary, type ModuleManifest, moduleNode, distilFlowDefinition, type DistilProposal, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
+import type { WorkEvent } from "@super-agent2/protocol";
 
 export interface LayoutFixture {
   readonly ticket: number;
@@ -11,6 +12,7 @@ export interface LayoutFixture {
   readonly legacyScheduleProposals: readonly string[];
   readonly startCard: number;
   readonly previewName: string;
+  readonly deliveredPreview: { readonly html: string; readonly image: string; readonly notes: string };
   readonly todoDetail: string;
   readonly graphs: readonly (readonly number[])[];
 }
@@ -43,6 +45,7 @@ const repositories = [
 const catalog = [...Array.from({ length: 31 }, (_, index) => `demo/catalog-repository-${String(index + 1).padStart(2, "0")}`), "demo/a-catalog-repository-with-a-long-name-for-menu-layout-testing"];
 const paragraph = "这份笔记记录了花园的工作安排、每周的维护计划以及需要在下一次会议上讨论的事项。";
 const previewName = `garden-notes-${"weekly-maintenance-and-work-schedule-".repeat(3)}preview.html`;
+const deliveredPreview = { html: "greenhouse-schedule.html", image: "greenhouse-cover.png", notes: "greenhouse-notes.txt" };
 const recordId = "GreenhouseMaintenanceRecord".repeat(4);
 const recordUrl = `https://example.com/records/${recordId}`;
 const markdown = [
@@ -57,13 +60,36 @@ const markdown = [
   ].join("\n"),
 ].join("\n\n");
 
+function previewHtml(icon: Buffer): string {
+  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>花园工作计划</title><style>body { font-family: system-ui; margin: 2rem; } img { display: block; max-width: 100%; height: auto; }</style><h1>花园工作计划</h1><p>${paragraph.repeat(4)}</p><img src="data:image/png;base64,${icon.toString("base64")}" width="1600" height="1600" alt="Super Agent"></html>`;
+}
+
+function seedPreviewDelivery(hub: Hub, ticket: number, topics: readonly string[], icon: Buffer, at: number): void {
+  const insert = hub.database.connection.prepare("INSERT INTO ticket_files (ticket_id, name, size, media_type, data) VALUES (?, ?, ?, ?, ?)");
+  const fixtures = [
+    [deliveredPreview.html, "text/html", Buffer.from(previewHtml(icon))],
+    [deliveredPreview.image, "image/png", icon],
+    [deliveredPreview.notes, "text/plain", Buffer.from(`本周温室维护记录\n\n${paragraph}\n`)],
+  ] as const;
+  const files = fixtures.map(([name, mediaType, data]) => {
+    insert.run(ticket, name, data.length, mediaType, data);
+    return { name, size: data.length, mediaType };
+  });
+  const title = { en: "Greenhouse maintenance notes", zh: "温室维护记录" };
+  const notes = "已整理本周温室维护记录。";
+  for (const topic of topics) hub.conversations.writeDelivery(topic, { ticket, title, text: notes, prompt: "", files });
+  const event = { kind: "delivered", text: notes, files, report: title } satisfies WorkEvent;
+  hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, 1, ?, ?)")
+    .run(ticket, at, JSON.stringify(event));
+}
+
 async function seedTransfer(url: string, icon: Buffer): Promise<void> {
   const request = async (path: string, method: string, body: string, type = "application/json") => {
     const response = await fetch(url + path, { method, headers: { origin: url, "content-type": type }, body });
     if (!response.ok) throw new Error(`Seeding ${path} failed with HTTP ${response.status}: ${await response.text()}`);
     return response;
   };
-  const html = `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>花园工作计划</title><style>body { font-family: system-ui; margin: 2rem; } img { display: block; max-width: 100%; height: auto; }</style><h1>花园工作计划</h1><p>${paragraph.repeat(4)}</p><img src="data:image/png;base64,${icon.toString("base64")}" width="1600" height="1600" alt="Super Agent"></html>`;
+  const html = previewHtml(icon);
   const created = await request("/api/transfer/files", "POST", JSON.stringify({ name: previewName, size: Buffer.byteLength(html), mediaType: "text/html" }));
   const { attachment } = AttachmentUpload.parse(await created.json());
   const uploaded = await request(`/api/transfer/files/${attachment.id}/upload?offset=0`, "PUT", html, "application/octet-stream");
@@ -397,6 +423,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
+  seedPreviewDelivery(hub, detail, [code, daily], icon, now);
   hub.repositories.link("demo/empty-project-for-pane-links", "novan-xu");
   const legacyScheduleProposals = seedSchedules(hub, code, now);
   hub.repositories.replaceDiscovered(["novan-xu"], catalog.map((repository) => ({ repository, account: "novan-xu" as const, archived: false })));
@@ -409,5 +436,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   }
 
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, codeTopic: code, legacyScheduleProposals, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }

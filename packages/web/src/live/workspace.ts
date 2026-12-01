@@ -1,6 +1,7 @@
-import { pagePath } from "@super-agent2/protocol";
+import { pagePath, remotePeerPrefix } from "@super-agent2/protocol";
 import { z } from "zod";
 import { newSendId } from "./drafts.js";
+import { type ViewFile, previewFiles, viewFiles } from "./file-preview.js";
 import { addressOf, addressPath, type Address, type TicketOrigin } from "../parts/route.js";
 
 export const layouts = {
@@ -18,6 +19,7 @@ export interface PageTab {
   readonly origin?: TicketOrigin | undefined;
   readonly title?: string | undefined;
   readonly selectedTicket?: number | undefined;
+  readonly previewFiles?: readonly ViewFile[] | undefined;
 }
 
 export interface Pane {
@@ -37,7 +39,8 @@ export interface Workspace {
 const storageKey = "desktop.workspace";
 const emptyPane: Pane = { linked: true, tabs: [], active: null };
 const home: Address = { route: { view: "home" } };
-function keyOf({ route }: Address): string {
+function keyOf({ route, preview }: Address): string {
+  if (preview !== undefined) return preview.file.url;
   if (route.view === "home") return "/code";
   if (route.view === "code" || route.view === "daily") {
     return route.conversation === null ? pagePath(route) : `/${route.view}/${route.conversation}`;
@@ -99,6 +102,25 @@ export function openTab(workspace: Workspace, index: number, address: Address, o
     active: activate ? tab.id : pane.active ?? tab.id,
     tabs: found === undefined ? [...pane.tabs, tab] : pane.tabs.map((item) => item.id === tab.id ? tab : item),
   });
+}
+
+export function openFileTab(workspace: Workspace, source: number, files: readonly ViewFile[], index: number, update?: string): Workspace {
+  const file = files[index];
+  const tab = activeTab(workspace, source);
+  if (file === undefined || tab === undefined || update !== undefined && update !== tab.id) return workspace;
+
+  const destination = workspace.panes.findIndex((pane) => pane.tabs.some(({ address }) => address.preview?.file.url === file.url));
+  const existing = workspace.panes[destination]?.tabs.find(({ address }) => address.preview?.file.url === file.url);
+  if (existing !== undefined) {
+    const next = editTab(workspace, existing.id, (entry) => ({ ...entry, previewFiles: files }));
+    return selectTab(next, destination, existing.id);
+  }
+  const address: Address = { route: tab.address.route, preview: { file } };
+  if (update !== undefined) return editTab(workspace, update, (entry) => ({ ...entry, address, previewFiles: files }));
+  const neighbor = workspace.panes.length === 1 ? source : source < workspace.panes.length - 1 ? source + 1 : source - 1;
+  const next = openTab(workspace, neighbor, address, tab.origin);
+  const opened = activeTab(next, neighbor)!;
+  return editTab(next, opened.id, (entry) => ({ ...entry, previewFiles: files }));
 }
 
 export function editTab(workspace: Workspace, id: string, edit: (tab: PageTab) => PageTab): Workspace {
@@ -187,6 +209,7 @@ const savedTab = z.object({
   origin: z.enum(["tickets", "history", "flows", "workbench", "schedules"]).optional(),
   title: z.string().optional(),
   selectedTicket: z.number().int().positive().optional(),
+  previewFiles: viewFiles.optional(),
 });
 const saved = z.object({
   layout: z.enum(layoutsKeys()),
@@ -207,12 +230,13 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
     if (panes.length !== layouts[layout].count || focused < 0 || focused >= panes.length) return undefined;
     const seen = new Set<string>();
     const restored = panes.map((pane): Pane => {
-      const tabs = pane.tabs.flatMap(({ id, path, origin, title, selectedTicket }) => {
-        const url = new URL(path, "https://workspace.invalid");
+      const tabs = pane.tabs.flatMap(({ id, path, origin, title, selectedTicket, previewFiles: files }) => {
+        const url = new URL(key === "" ? path : remotePeerPrefix(key.slice(1)) + path, "https://workspace.invalid");
         const address = addressOf(url);
         if (address === undefined || url.origin !== "https://workspace.invalid" || seen.has(id)) return [];
         seen.add(id);
-        return [{ id, address, origin: origin === "workbench" ? "tickets" : origin === "schedules" ? "flows" : origin, title, selectedTicket }];
+        return [{ id, address, origin: origin === "workbench" ? "tickets" : origin === "schedules" ? "flows" : origin, title, selectedTicket,
+          previewFiles: address.preview === undefined ? undefined : previewFiles(address.preview.file, files) }];
       });
       const active = tabs.some((tab) => tab.id === pane.active) ? pane.active : tabs[0]?.id ?? null;
       return { linked: pane.linked !== false, tabs, active };

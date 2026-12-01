@@ -18,7 +18,7 @@ import { AllowanceSidebar, AllowanceRings } from "./parts/Allowance.js";
 import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
 import { followLink, pageDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
-import { FilePreviewProvider } from "./parts/FilePreview.js";
+import { FilePreviewPage, FilePreviewProvider } from "./parts/FilePreview.js";
 import { storageOf, useNavigation } from "./parts/useNavigation.js";
 import { activeTab, closeTab, editTab, freshWorkspace, moveTab, switchLayout, type PageTab } from "./live/workspace.js";
 import { ticketTabTitle } from "./live/workspace-links.js";
@@ -120,6 +120,7 @@ function knownTitle(route: PageRoute, page: PageState): string | undefined {
 
 function tabTitle(tab: PageTab, page: PageState): string {
   const { route } = tab.address;
+  if (tab.address.preview !== undefined) return text("viewer.tabTitle", { file: tab.address.preview.file.name, source: viewTitle(viewOf(route)) });
   const known = knownTitle(route, page) ?? tab.title;
   if (known !== undefined) return known;
   if (route.view === "ticket") return text("workspace.ticket", { number: route.ticket });
@@ -174,7 +175,7 @@ export function App() {
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   const controller = usePageController(showFailure, true);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
-  const { desktop, phone, workspace, apply, open, select, toggleLink, clearTopicPicker, openBoardTicket } = useNavigation(page.list);
+  const { desktop, standalone, phone, workspace, apply, open, select, toggleLink, clearTopicPicker, openBoardTicket, openPreview, closePreview } = useNavigation(page.list);
   const peer = remoteName();
   const reportedFeatures = page.settings === null ? emptyFeatures : page.settings.features;
   const features = peer === undefined || reportedFeatures === undefined ? reportedFeatures
@@ -188,14 +189,14 @@ export function App() {
     if (page.status === "open" && pushEnabled) void pushController.start();
   }, [page.status, pushController, pushEnabled]);
   useEffect(() => {
-    if (peer !== undefined || !("serviceWorker" in navigator)) return;
+    if (standalone || peer !== undefined || !("serviceWorker" in navigator)) return;
     const received = (event: MessageEvent) => {
       const destination = destinationOfMessage(event.data, window.location.origin);
       if (destination !== undefined) open({ route: destination.route, card: destination.card ?? undefined }, { origin: "tickets" });
     };
     navigator.serviceWorker.addEventListener("message", received);
     return () => navigator.serviceWorker.removeEventListener("message", received);
-  }, [open, peer]);
+  }, [open, peer, standalone]);
 
   const publish = useCallback<PublishTitle>((id, title) => {
     apply((state) => editTab(state, id, (tab) => ({ ...tab, title })), "none");
@@ -204,16 +205,24 @@ export function App() {
     apply((state) => state.focused === index ? state : { ...state, focused: index }, "replace");
   }, [apply]);
   const primaryTab = activeTab(workspace, 0);
-  const primaryEmpty = desktop && primaryTab === undefined;
+  const primaryIdle = standalone || desktop && (primaryTab === undefined || primaryTab.address.preview !== undefined);
   useEffect(() => {
-    if (!primaryEmpty) return;
+    if (!primaryIdle) return;
     controller.open(null);
     void controller.openTicket(null);
-  }, [controller, primaryEmpty]);
+  }, [controller, primaryIdle]);
+  const previewVisible = standalone || (desktop
+    ? workspace.panes.some((_, pane) => activeTab(workspace, pane)?.address.preview !== undefined)
+    : phone.address.preview !== undefined);
+  useEffect(() => {
+    if (previewVisible && page.settings === null && page.status === "open") void controller.loadSettings();
+  }, [previewVisible, controller, page.settings, page.status]);
 
   const selected = desktop ? activeTab(workspace) : undefined;
-  const address = desktop ? selected?.address ?? { route: { view: "home" } } as const : phone.address;
-  const title = selected === undefined ? text("app.name") : `${tabTitle(selected, page)} · ${text("app.name")}`;
+  const address = desktop && !standalone ? selected?.address ?? { route: { view: "home" } } as const : phone.address;
+  const fullscreenPreview = standalone || !desktop ? phone.address.preview : undefined;
+  const title = fullscreenPreview !== undefined ? `${fullscreenPreview.file.name} · ${text("app.name")}`
+    : selected === undefined ? text("app.name") : `${tabTitle(selected, page)} · ${text("app.name")}`;
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
   const routed = { openAddress: open, openBoardTicket, clearTopicPicker, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast };
@@ -234,21 +243,28 @@ export function App() {
         </div></div>}
         page={(pane, tab) => {
           if (tab === undefined) return null;
+          if (tab.address.preview !== undefined) return <FilePreviewPage address={tab.address} files={tab.previewFiles}
+            open={(files, index) => openPreview(files, index, pane, tab.id)} />;
           const props = { ...routed, address: tab.address, origin: tab.origin, pane, tabId: tab.id, publish,
             requestPicker: workspace.topicPicker === tab.id, selectedTicket: tab.selectedTicket };
-          return pane === 0 ? <RoutedPage {...props} controller={controller} page={page} /> : <SecondaryPage {...props} showFailure={showFailure} />;
+          return <FilePreviewProvider open={(files, index) => openPreview(files, index, pane)}>
+            {pane === 0 ? <RoutedPage {...props} controller={controller} page={page} /> : <SecondaryPage {...props} showFailure={showFailure} />}
+          </FilePreviewProvider>;
         }} />
-    : <RoutedPage {...routed} address={address} origin={phone.origin} controller={controller} page={page} />;
+    : <FilePreviewProvider open={openPreview}>
+        <RoutedPage {...routed} address={address} origin={phone.origin} controller={controller} page={page} />
+      </FilePreviewProvider>;
 
   return <FeatureContext.Provider value={features}>
-    <FilePreviewProvider page={`${selected?.id ?? ""}:${addressPath(address)}`}>
+    {standalone ? null : <div className="shell-host" hidden={fullscreenPreview !== undefined}>
       <Shell route={address.route} ticketFrom={(desktop ? selected?.origin : phone.origin) ?? "tickets"}
         navigate={navigate} destinationOf={destinationOf} hrefOf={hrefOf} fill={false}
         status={page.status} linked={page.brain.linked} model={page.brain.model} toast={toast}
         waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} hasTransfer={canTransfer}
         allowance={<AllowanceSidebar report={page.allowance} now={now} />}
         collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />} content={contents} />
-    </FilePreviewProvider>
+    </div>}
+    {fullscreenPreview === undefined ? null : <FilePreviewPage address={phone.address} files={phone.files} open={openPreview} close={closePreview} />}
   </FeatureContext.Provider>;
 }
 

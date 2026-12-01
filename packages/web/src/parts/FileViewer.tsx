@@ -1,12 +1,12 @@
 import { text } from "@super-agent2/catalog";
 import { useEffect, useRef, useState } from "react";
+import type { ViewFile } from "../live/file-preview.js";
+import { Icon } from "./icons.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
 import { canDrawBytes, decodeText, delimiterOf, kindOf, parseTable, svgImage, type FileKind } from "./filekind.js";
 import { Markdown } from "./Markdown.js";
 import { showPdf } from "./pdf.js";
-
-export interface ViewFile { name: string; size: number; mime: string; url: string }
 
 function PdfView({ url, fail }: { url: string; fail: () => void }) {
   const element = useRef<HTMLDivElement>(null);
@@ -60,43 +60,62 @@ function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; sourc
   return <pre className="fv-text">{data}</pre>;
 }
 
-export function FileViewer({ files, index, close }: { files: readonly ViewFile[]; index: number; close: () => void }) {
-  const [selected, setSelected] = useState(index);
-  const layer = useRef<HTMLDivElement>(null);
-  const file = files[selected]!;
+function PreviewContent({ file, files, index, onSelect, close, external }: {
+  readonly file: ViewFile;
+  readonly files: readonly ViewFile[];
+  readonly index: number;
+  readonly onSelect: (index: number) => void;
+  readonly close: (() => void) | undefined;
+  readonly external: string | undefined;
+}) {
   const [mime, setMime] = useState(file.mime);
   const [source, setSource] = useState(false);
   useEffect(() => {
-    setMime(file.mime);
-    setSource(false);
     if (file.mime) return;
     const abort = new AbortController();
-    void fetch(file.url, { method: "HEAD", signal: abort.signal }).then(response => { setMime(response.ok ? response.headers.get("x-file-media-type") ?? "application/octet-stream" : "application/octet-stream"); }).catch(() => { if (!abort.signal.aborted) setMime("application/octet-stream"); });
+    void fetch(file.url, { method: "HEAD", signal: abort.signal }).then(response => {
+      if (!abort.signal.aborted) setMime(response.ok ? response.headers.get("x-file-media-type") ?? "application/octet-stream" : "application/octet-stream");
+    }).catch(() => { if (!abort.signal.aborted) setMime("application/octet-stream"); });
     return () => abort.abort();
-  }, [file]);
+  }, [file.mime, file.url]);
   const officePreviews = useFeature("officePreviews");
   const detectedKind = kindOf({ name: file.name, mime });
   const kind = detectedKind === "office" && !officePreviews ? "other" : detectedKind;
-  useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
-    layer.current?.focus();
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
-      if (event.key === "Tab" && layer.current) {
-        const stops = Array.from(layer.current.querySelectorAll<HTMLElement>("a[href], button, video, audio"));
-        if (stops.length === 0) return;
-        event.preventDefault();
-        const at = stops.indexOf(document.activeElement as HTMLElement);
-        stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
-      }
-    };
-    window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("keydown", key); if (previous?.isConnected) previous.focus(); };
-  }, [close]);
-  return <div className="fv" ref={layer} tabIndex={-1} role="dialog" aria-modal="true" aria-label={file.name}>
-    <header className="fv-header"><strong>{file.name}</strong><span>{selected + 1} / {files.length}</span>{kind === "html" ? <button className="fv-toggle" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}<a href={file.url} download={file.name}>{text("viewer.download")}</a><button onClick={close} aria-label={text("viewer.close")}>×</button></header>
-    <div className="fv-body">{!mime && kind === "other" ? null : <Content key={file.url} file={file} kind={kind} source={source} />}</div>
-    {selected > 0 ? <button className="fv-prev" onClick={() => setSelected(selected - 1)} aria-label={text("viewer.previous")}>‹</button> : null}
-    {selected < files.length - 1 ? <button className="fv-next" onClick={() => setSelected(selected + 1)} aria-label={text("viewer.next")}>›</button> : null}
-  </div>;
+  return <>
+    <header className="fv-header">
+      {close === undefined ? null : <button className="icon-btn fv-close" type="button" onClick={close} aria-label={text("viewer.close")} title={text("viewer.close")}><Icon name="back" /></button>}
+      <strong title={file.name}>{file.name}</strong>
+      <div className="fv-actions">
+        {files.length <= 1 ? null : <div className="fv-paging">
+          <button className="icon-btn fv-prev" type="button" disabled={index === 0} onClick={() => onSelect(index - 1)} aria-label={text("viewer.previous")} title={text("viewer.previous")}><Icon name="back" size={16} /></button>
+          <span className="num">{index + 1} / {files.length}</span>
+          <button className="icon-btn fv-next" type="button" disabled={index === files.length - 1} onClick={() => onSelect(index + 1)} aria-label={text("viewer.next")} title={text("viewer.next")}><Icon name="chev" size={16} /></button>
+        </div>}
+        {kind === "html" ? <button className="btn btn-sm fv-toggle" type="button" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}
+        <a className="icon-btn fv-download" href={file.url} download={file.name} aria-label={text("viewer.download")} title={text("viewer.download")}><Icon name="download" /></a>
+        {external === undefined ? null : <a className="icon-btn fv-external" href={external} target="_blank" rel="noopener noreferrer" aria-label={text("viewer.openTab")} title={text("viewer.openTab")}><Icon name="ext" size={20} /></a>}
+      </div>
+    </header>
+    <div className="fv-body">{!mime && kind === "other" ? null : <Content file={file} kind={kind} source={source} />}</div>
+  </>;
+}
+
+export function FileViewer({ files, index, onSelect, close, external }: {
+  readonly files: readonly ViewFile[];
+  readonly index: number;
+  readonly onSelect: (index: number) => void;
+  readonly close?: (() => void) | undefined;
+  readonly external?: string | undefined;
+}) {
+  const file = files[index]!;
+  const container = useRef<HTMLElement>(null);
+  const fullscreen = close !== undefined;
+  useEffect(() => { if (fullscreen) container.current?.focus(); }, [fullscreen]);
+  const Host = fullscreen ? "main" : "section";
+  return <Host className={fullscreen ? "fv fv--fullscreen" : "fv"} ref={container} tabIndex={fullscreen ? -1 : undefined}
+    aria-label={file.name} onKeyDown={(event) => {
+      if (event.key === "Escape" && close !== undefined) { event.preventDefault(); close(); }
+    }}>
+    <PreviewContent key={file.url} file={file} files={files} index={index} onSelect={onSelect} close={close} external={external} />
+  </Host>;
 }
