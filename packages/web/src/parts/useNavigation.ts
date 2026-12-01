@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { activeTab, editTab, freshWorkspace, locateTab, openTab, readWorkspace, restoreAddress, writeWorkspace, type Workspace } from "../live/workspace.js";
+import { activeTab, defaultPages, editTab, freshWorkspace, locateTab, openTab, readWorkspace, restoreAddress, writeWorkspace, type Workspace } from "../live/workspace.js";
 import { remoteName } from "./app-path.js";
-import { type Address, type TicketOrigin, addressPath, browserAddress } from "./route.js";
+import { type Address, type TicketOrigin, addressPath, browserAddress, namedPage, workspaceEntry } from "./route.js";
 
 const desktopQuery = "(min-width: 768px)";
 const isDesktop = () => window.matchMedia(desktopQuery).matches;
@@ -48,8 +48,13 @@ export function useNavigation() {
   const [phone, setPhone] = useState<{ address: Address; origin?: TicketOrigin | undefined }>(() => ({ address: browserAddress() }));
   const [workspace, setWorkspace] = useState(() => {
     const stored = readWorkspace(key, storageOf());
-    if (stored === undefined) return freshWorkspace(phone.address);
-    if (!desktop || phone.address.route.view === "home" && browserEntry().tab === undefined) return stored;
+    const entry = workspaceEntry(new URL(window.location.href));
+    if (stored === undefined) return freshWorkspace(entry === undefined ? phone.address : undefined);
+    if (!desktop) return stored;
+    if (browserEntry().tab === undefined) {
+      if (entry === "home") return stored;
+      if (entry === "workbench") return defaultPages(stored);
+    }
     return restoreAddress(stored, phone.address);
   });
   const current = useRef(workspace);
@@ -93,11 +98,12 @@ export function useNavigation() {
 
   const previousDesktop = useRef(desktop);
   useLayoutEffect(() => {
-    if (desktop && !previousDesktop.current) apply((state) => restoreAddress(state, phone.address), "replace");
+    if (desktop && !previousDesktop.current && phone.address.route.view !== "home") apply((state) => restoreAddress(state, phone.address), "replace");
     previousDesktop.current = desktop;
   }, [apply, desktop, phone.address]);
 
-  const open = useCallback((address: Address, options: { pane?: number; replaceTab?: string; replace?: boolean; origin?: TicketOrigin } = {}) => {
+  const open = useCallback((requested: Address, options: { pane?: number; replaceTab?: string; replace?: boolean; origin?: TicketOrigin } = {}) => {
+    const address = { ...requested, route: namedPage(requested.route) };
     if (!desktop) {
       writeAddress(address, options.replace ? "replace" : "push");
       setPhone((previous) => ({ address, origin: options.origin ?? previous.origin }));

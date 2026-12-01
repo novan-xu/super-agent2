@@ -312,7 +312,8 @@ select.field { padding-right: var(--space-8); appearance: none; background-image
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; color: var(--fg); min-width: 0; overflow-wrap: anywhere; }
 
-.conv { display: grid; grid-template-columns: minmax(0, 1fr) var(--rail-w); height: 100%; min-height: 0; }
+.conv { display: grid; grid-template-columns: minmax(0, 1fr); height: 100%; min-height: 0; }
+.conv--transfer { grid-template-columns: minmax(0, 1fr) var(--rail-w); }
 .conv-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; min-width: 0; }
 .conv-bar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4) var(--space-8) 0; }
 .conv-bar .od-fill { color: var(--muted); font-size: var(--text-sm); }
@@ -645,7 +646,6 @@ dialog.dlg.is-leaving { animation: sink var(--motion-exit) var(--ease-in) forwar
 }
 
 .main.is-fill { overflow: hidden; }
-.conv--solo { grid-template-columns: minmax(0, 1fr); }
 .clamp-6 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; overflow-wrap: anywhere; }
 .msg-files { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .brain-chip { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-sm); }

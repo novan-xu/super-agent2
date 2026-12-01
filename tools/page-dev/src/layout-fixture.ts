@@ -8,6 +8,7 @@ import { AttachmentUpload, defaultModuleLibrary, type ModuleManifest, moduleNode
 export interface LayoutFixture {
   readonly ticket: number;
   readonly codeTopic: string;
+  readonly legacyScheduleProposals: readonly string[];
   readonly startCard: number;
   readonly previewName: string;
   readonly todoDetail: string;
@@ -221,7 +222,7 @@ function seedProposals(hub: Hub, project: string, weekly: string, insert: Return
   hub.flowProposals.decide(run.id, 2, false);
 }
 
-function seedSchedules(hub: Hub, topic: string, now: number): void {
+function seedSchedules(hub: Hub, topic: string, now: number): string[] {
   const plan = {
     title: "整理温室巡检记录",
     instruction: "Review the greenhouse logs, summarize unresolved maintenance items and post the report in this topic.",
@@ -244,6 +245,12 @@ function seedSchedules(hub: Hub, topic: string, now: number): void {
   connection.prepare("INSERT INTO schedule_runs (id, schedule, revision, due_at, entry, state) VALUES (?, ?, 1, ?, ?, 'completed')")
     .run(randomUUID(), active, now, entry);
   hub.flows.propose(active, scheduleDefinition({ ...plan, recurrence: { cron: "30 8 * * 1" }, machine: "mac-studio" }), "brain");
+  return ["Desktop", "Phone"].map((device) => {
+    const proposed = hub.flows.create(plan.repository, scheduleDefinition({ ...plan, title: `Legacy proposal for ${device}` }), "brain", topic);
+    const legacyId = randomUUID();
+    connection.prepare("INSERT INTO schedule_proposal_flows (proposal, flow) VALUES (?, ?)").run(legacyId, proposed.id);
+    return legacyId;
+  });
 }
 
 function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number): void {
@@ -389,7 +396,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
-  seedSchedules(hub, code, now);
+  const legacyScheduleProposals = seedSchedules(hub, code, now);
   hub.repositories.replaceDiscovered(["novan-xu"], catalog.map((repository) => ({ repository, account: "novan-xu" as const, archived: false })));
   const greenhouse = hub.localProjects.create({ name: "温室控制", path: "V:\\Greenhouse\\Control" });
   hub.localProjects.create({ name: "苗圃规划", path: "V:\\Nursery\\Planning" });
@@ -400,5 +407,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   }
 
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, codeTopic: code, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, codeTopic: code, legacyScheduleProposals, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }

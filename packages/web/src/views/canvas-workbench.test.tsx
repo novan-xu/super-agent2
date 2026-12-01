@@ -11,10 +11,10 @@ const second = ticket(2, { repository: "org/one", waits: waits(1), waitsFor: [1]
 const third = ticket(3, { repository: null, kind: "writing", form: "task", issues: [] });
 const start = startCard(2, { ticket: second, before: [{ id: 1, zh: "工作 1", state: "working" }] });
 const props: CanvasWorkbenchProps = {
-  tickets: [first, second, third], pinnedRepositories: [{ repository: "org/zzz" }, { repository: "org/empty" }], waiting: { ...initialWaiting, known: true, cards: [start] },
+  tickets: [first, second, third], waiting: { ...initialWaiting, known: true, cards: [start] },
   actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop }, repository: undefined,
-  selectRepository: noop, selected: null, selectTicket: noop, ticketHref: (id) => `/tickets/${id}`,
-  pane: "canvas", setPane: noop, panel: <div>Repository conversation</div>, focus: null, focused: noop, push: "hidden", togglePush: noop, rearrange: async () => true, rearranging: false,
+  openTicket: noop, ticketHref: (id) => `/tickets/${id}`,
+  focus: null, focused: noop, push: "hidden", togglePush: noop, rearrange: async () => true, rearranging: false,
 };
 
 describe("workbench canvas", () => {

@@ -2,7 +2,7 @@ import type { Conversation, OwnerEntry, StreamEntry } from "@super-agent2/protoc
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, workbenchScope } from "../live/topic-scope.js";
-import { ConversationTabs } from "./ConversationTabs.js";
+import { RepositoryFilter, repositoryOptions } from "./RepositoryFilter.js";
 import { ConversationView } from "./ConversationView.js";
 import { TopicActionDialog } from "./TopicActions.js";
 
@@ -88,14 +88,28 @@ describe("the conversation page", () => {
     expect(render({ ...project, mergePending: true, mergedSources: [{ id: "old", title: "Old topic" }] })).not.toContain("撤销合并");
   });
 
-  it("uses a real transfer route and preserves a repository on a direct topic link", () => {
-    const code = renderToStaticMarkup(<ConversationTabs scope={codeScope} transfer={false} repositories={["owner/project"]} navigate={ignore} />);
-    expect(code).toContain('href="/conversations?scope=code" aria-current="page"');
-    expect(code).toContain('href="/transfer"');
+  it("puts pinned repositories first with their aliases and includes other known repositories", () => {
+    const account = { account: "novan-xu", chosen: false } as const;
+    expect(repositoryOptions([
+      { ...account, repository: "org/free", alias: "A free project", pinned: false },
+      { ...account, repository: "org/second", alias: "Second", pinned: true, pinnedOrder: 2 },
+      { ...account, repository: "org/first", alias: "First", pinned: true, pinnedOrder: 1 },
+    ], [], ["ORG/SECOND", "org/new"])).toEqual([
+      { repository: "org/first", label: "First" },
+      { repository: "org/second", label: "Second" },
+      { repository: "org/free", label: "A free project" },
+      { repository: "org/new", label: "org/new" },
+    ]);
+  });
+
+  it("offers repository filters and derives topic scope for direct links", () => {
+    const choices = [{ repository: "owner/project", label: "Project" }];
+    const code = renderToStaticMarkup(<RepositoryFilter projects={choices} value="owner/project" select={ignore} />);
     expect(code).toContain("全部仓库");
-    const transfer = renderToStaticMarkup(<ConversationTabs scope={dailyScope} transfer={true} repositories={[]} navigate={ignore} />);
-    expect(transfer).toContain('href="/transfer" aria-current="page"');
-    expect(transfer).not.toContain("<select");
+    expect(code).toContain('<option value="owner/project" selected="">Project</option>');
+    expect(code).not.toContain('value=":daily"');
+    const tickets = renderToStaticMarkup(<RepositoryFilter projects={choices} value={null} select={ignore} daily />);
+    expect(tickets).toContain('<option value=":daily" selected="">日常</option>');
     expect(scopeOfTopic(project)).toEqual({ kind: "repository", repository: "owner/project" });
     expect(scopeOfTopic(undefined)).toEqual(codeScope);
     expect(scopeOfTopic(project, codeScope)).toBe(codeScope);

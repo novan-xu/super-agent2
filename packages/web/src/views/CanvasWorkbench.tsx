@@ -1,15 +1,14 @@
 import { text } from "@super-agent2/catalog";
 import { chineseOf, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
-import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf, type CanvasChain } from "../live/canvas.js";
 import { graphOf, type GraphRow } from "../live/canvas-graph.js";
 import { canStartCard } from "../live/choice.js";
-import { clampPanelHeight, loadPanelHeight, minPanelHeight, panelHeightMaximum, savePanelHeight } from "../live/panel-height.js";
-import { clampPanelWidth, defaultPanelWidth, loadPanelWidth, minPanelWidth, panelMaximum, savePanelWidth } from "../live/panel-width.js";
 import { offersSwitch, type PushPhase } from "../live/push.js";
 import { kindKey, phaseLooks, ticketPhase, whereOf } from "../live/phase.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
+import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
 import { HoldCard } from "./HoldCard.js";
 import { StartCard } from "./StartCard.js";
@@ -19,20 +18,13 @@ import type { CardActions } from "./WorkbenchView.js";
 
 export interface CanvasWorkbenchProps {
   readonly tickets: readonly Ticket[];
-  readonly pinnedRepositories: readonly { readonly repository: string; readonly alias?: string | null }[];
   readonly waiting: WaitingState;
   readonly actions: CardActions;
   readonly repository: string | null | undefined;
-  readonly selectRepository: (repository: string | null | undefined) => void;
-  readonly selected: number | null;
-  readonly selectTicket: (ticket: number | null) => void;
-  readonly openTicket?: ((ticket: number) => void) | undefined;
+  readonly openTicket: (ticket: number) => void;
   readonly ticketHref: (ticket: number) => string;
-  readonly panel: ReactNode;
-  readonly pane: "canvas" | "panel";
-  readonly setPane: (pane: "canvas" | "panel") => void;
   readonly focus: string | null;
-  readonly focused: () => void;
+  readonly focused: (repository: string | null | undefined, ticket?: number) => void;
   readonly push: PushPhase;
   readonly togglePush: () => void;
   readonly rearrange: () => Promise<boolean>;
@@ -44,45 +36,10 @@ function belongs(repository: string | null | undefined, value: string | null): b
 }
 
 export function CanvasWorkbench(props: CanvasWorkbenchProps) {
-  const { tickets, waiting, repository, actions, pane, setPane } = props;
+  const { tickets, waiting, repository, actions, openTicket, focus, focused } = props;
   const [popup, setPopup] = useState<number | null>(null);
-  const layout = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ pointer: number; position: number; size: number; portrait: boolean } | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [preferredWidth, setPreferredWidth] = useState(loadPanelWidth);
-  const [maximum, setMaximum] = useState(defaultPanelWidth);
-  const [portrait, setPortrait] = useState(false);
-  const [preferredHeight, setPreferredHeight] = useState(loadPanelHeight);
-  const [layoutHeight, setLayoutHeight] = useState(0);
-  const heightMaximum = panelHeightMaximum(layoutHeight);
-  const panelHeight = clampPanelHeight(preferredHeight ?? (layoutHeight - 8) / 2, heightMaximum);
-  const panelWidth = clampPanelWidth(preferredWidth, maximum);
-  useLayoutEffect(() => {
-    const element = layout.current;
-    if (element === null) return;
-    const query = window.matchMedia("(orientation: portrait) and (min-width: 768px)");
-    const measure = () => {
-      setPortrait(query.matches);
-      setLayoutHeight(element.clientHeight);
-      if (!window.matchMedia("(max-width: 767px)").matches) setMaximum(panelMaximum(element.clientWidth));
-    };
-    measure();
-    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
-    observer?.observe(element);
-    window.addEventListener("resize", measure);
-    query.addEventListener?.("change", measure);
-    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); query.removeEventListener?.("change", measure); };
-  }, []);
-  const changeWidth = (width: number) => {
-    const next = clampPanelWidth(width, maximum);
-    setPreferredWidth(next);
-    savePanelWidth(next);
-  };
-  const changeHeight = (height: number) => {
-    const next = clampPanelHeight(height, heightMaximum);
-    setPreferredHeight(next);
-    savePanelHeight(next);
-  };
+  const [highlighted, setHighlighted] = useState<string | null>(null);
+  const canvasElement = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const source = useRef<HTMLElement | null>(null);
   const starts = useMemo(() => new Map(waiting.cards.flatMap((card) => card.kind === "start" ? [[card.ticket.id, card] as const] : [])), [waiting.cards]);
@@ -92,35 +49,35 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     for (const card of waiting.cards) if (card.kind !== "hold") map.set(card.ticket.id, card.ticket);
     return [...map.values()];
   }, [tickets, waiting.cards]);
-  const repositories = props.pinnedRepositories;
   const light = all.filter((ticket) => ticket.light !== undefined && ["pending", "waiting", "working"].includes(ticket.state) && belongs(repository, ticketProject(ticket)));
   const canvas = useMemo(() => canvasOf(all.filter((ticket) => ticket.light === undefined), repository, new Set(stuck.keys()), new Map([...starts].map(([id, card]) => [id, card.before.map((before) => before.id)]))), [all, repository, stuck, starts]);
   useEffect(() => {
-    if (props.focus === null || !waiting.known) return;
-    const scopeFor = (name: string | null | undefined) =>
-      name == null ? name : repositories.find((pinned) => pinned.repository.toLowerCase() === name.toLowerCase())?.repository;
-    const card = waiting.cards.find((entry) => entry.key === props.focus);
+    if (focus === null || !waiting.known) return;
+    const card = waiting.cards.find((entry) => entry.key === focus);
     if (card?.kind === "hold") {
-      props.selectRepository(undefined);
-      window.setTimeout(() => {
-        const element = layout.current?.querySelector(`[id="${CSS.escape(`card-${card.key}`)}"]`) ?? null;
-        if (element !== null) centerIn(element, element.closest<HTMLElement>(".wb-canvas"));
-      }, 0);
-    } else if (card !== undefined) {
-      props.selectRepository(scopeFor(ticketProject(card.ticket)));
-      if (card.kind === "start") setPopup(card.ticket.id);
-      else { props.selectTicket(card.ticket.id); setPane("panel"); }
-    } else if (/^start:[1-9][0-9]*$/.test(props.focus)) {
-      const id = Number(props.focus.slice(6));
+      setHighlighted(card.key);
+      focused(undefined);
+    } else if (card?.kind === "start") {
+      setPopup(card.ticket.id);
+      focused(ticketProject(card.ticket));
+    } else if (card?.kind === "stuck") {
+      focused(ticketProject(card.ticket), card.ticket.id);
+    } else if (/^start:[1-9][0-9]*$/.test(focus)) {
+      const id = Number(focus.slice(6));
       const ticket = tickets.find((entry) => entry.id === id);
-      props.selectRepository(scopeFor(ticket === undefined ? undefined : ticketProject(ticket)));
-      props.selectTicket(id);
-      setPane("panel");
+      focused(ticket === undefined ? repository : ticketProject(ticket), id);
+    } else {
+      focused(repository);
     }
-    const timer = window.setTimeout(props.focused, 1000);
+  }, [focus, focused, repository, tickets, waiting]);
+  useEffect(() => {
+    if (highlighted === null) return;
+    const element = canvasElement.current?.querySelector(`[data-card="${CSS.escape(highlighted)}"]`);
+    if (element instanceof HTMLElement) centerIn(element, canvasElement.current);
+    const timer = window.setTimeout(() => setHighlighted(null), 1000);
     return () => window.clearTimeout(timer);
-  }, [props.focus, props.focused, props.selectRepository, props.selectTicket, repositories, tickets, waiting]);
-  const startable = waiting.cards.filter((card): card is StartData => card.kind === "start" && belongs(repository, card.ticket.repository) && canStartCard(card));
+  }, [highlighted, repository]);
+  const startable = waiting.cards.filter((card): card is StartData => card.kind === "start" && belongs(repository, ticketProject(card.ticket)) && canStartCard(card));
   const holds = waiting.cards.filter((card) => card.kind === "hold");
   const activeStart = popup === null ? undefined : starts.get(popup);
   const close = () => { dialog.current?.close(); setPopup(null); source.current?.focus(); };
@@ -128,63 +85,26 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (popup !== null && !dialog.current?.open) dialog.current?.showModal();
     if (popup !== null && activeStart === undefined) close();
   }, [popup, activeStart]);
-  const select = (id: number) => {
-    if (props.openTicket !== undefined) props.openTicket(id);
-    else { props.selectTicket(id); setPane("panel"); }
-  };
   const openStart = (card: StartData, element: HTMLElement) => { source.current = element; setPopup(card.ticket.id); };
-  return <div ref={layout} onKeyDown={(event) => {
-    if (event.key === "Escape" && popup === null && props.selected !== null) props.selectTicket(null);
-  }} className={`wb-layout${portrait ? " wb-layout--portrait" : ""}${dragging ? " wb-layout--dragging" : ""}`} style={{ "--wb-panel-width": `${panelWidth}px`, "--wb-panel-height": `${panelHeight}px` } as CSSProperties}>
-    <div className="wb-mobile-tabs"><button type="button" aria-pressed={pane === "canvas"} onClick={() => setPane("canvas")}>{text("navigation.workbench")}</button><button type="button" aria-pressed={pane === "panel"} onClick={() => setPane("panel")}>{text("navigation.conversation")}</button></div>
-    <main className={`wb-canvas ${pane === "panel" ? "wb-mobile-hidden" : ""}`} onClick={(event) => { if (!(event.target as HTMLElement).closest("button, a, input, textarea, select, .wcard")) props.selectTicket(null); }}>
-      <div className="wb-toolbar">{startable.length === 0 ? null : <button type="button" className="btn btn-primary" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => actions.start(startable.map((card) => card.key))}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}<button type="button" className="btn" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange().then((opened) => { if (opened) setPane("panel"); })}>{text("workbench.rearrange")}</button>
+  return <section className="wb-canvas" ref={canvasElement}>
+      <div className="wb-toolbar">{startable.length === 0 ? null : <button type="button" className="btn btn-primary" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => actions.start(startable.map((card) => card.key))}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}<button type="button" className="btn" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
       {offersSwitch(props.push) ? <label className="switch-label wb-push"><button className="switch" type="button" role="switch" aria-label={text("push.label")} aria-checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} onClick={props.togglePush} />{text("push.label")}</label> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}</div>
       {props.push === "blocked" ? <p className="push-note">{text("push.blocked")}</p> : null}
-      {holds.length > 0 && (repository === undefined || repository === null) ? <section className="wb-section"><h2>{text("waiting.title")}</h2><div className="wb-holds">{holds.map((card) => <HoldCard key={card.key} card={card} use={useOf(waiting, card.key)} focused={props.focus === card.key} answer={(verdict) => actions.answer(card.key, verdict)} />)}</div></section> : null}
-      {light.length === 0 ? null : <LightTasks tickets={light} ticketHref={props.ticketHref} />}
+      {holds.length > 0 && (repository === undefined || repository === null) ? <section className="wb-section"><h2>{text("waiting.title")}</h2><div className="wb-holds">{holds.map((card) => <HoldCard key={card.key} card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key} answer={(verdict) => actions.answer(card.key, verdict)} />)}</div></section> : null}
+      {light.length === 0 ? null : <LightTasks tickets={light} ticketHref={props.ticketHref} open={openTicket} />}
       {(["waits", "running", "ready", "later"] as const).map((section) => canvas[section].length === 0 ? null : <section key={section} className="wb-section">
         <h2>{text(`workbench.section.${section}`)}</h2>
-        <CanvasGrid chains={repository === null ? canvas[section].flatMap((chain) => chain.map((node) => [node])) : canvas[section]} starts={starts} stuck={stuck} waiting={waiting} actions={actions} selected={props.selected} select={select} openStart={openStart} ticketHref={props.ticketHref} />
+        <CanvasGrid chains={repository === null ? canvas[section].flatMap((chain) => chain.map((node) => [node])) : canvas[section]} starts={starts} stuck={stuck} waiting={waiting} actions={actions} select={openTicket} openStart={openStart} ticketHref={props.ticketHref} />
       </section>)}
-    </main>
-    <div className="wb-splitter" role="separator" aria-label={text("workbench.resizePanel")} aria-orientation={portrait ? "horizontal" : "vertical"}
-      aria-valuemin={portrait ? minPanelHeight : minPanelWidth} aria-valuemax={portrait ? heightMaximum : maximum} aria-valuenow={portrait ? panelHeight : panelWidth} tabIndex={0}
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { pointer: event.pointerId, position: portrait ? event.clientY : event.clientX, size: portrait ? panelHeight : panelWidth, portrait };
-        setDragging(true);
-      }}
-      onPointerMove={(event) => {
-        if (drag.current?.pointer === event.pointerId && drag.current.portrait === portrait) {
-          const size = drag.current.size + (portrait ? drag.current.position - event.clientY : event.clientX - drag.current.position);
-          if (portrait) changeHeight(size); else changeWidth(size);
-        }
-      }}
-      onPointerUp={(event) => { if (drag.current?.pointer === event.pointerId) { drag.current = null; setDragging(false); } }}
-      onLostPointerCapture={() => { drag.current = null; setDragging(false); }}
-      onDoubleClick={() => { if (portrait) { setPreferredHeight(null); savePanelHeight(null); } else changeWidth(defaultPanelWidth); }}
-      onKeyDown={(event) => {
-        const increase = portrait ? "ArrowUp" : "ArrowRight";
-        const decrease = portrait ? "ArrowDown" : "ArrowLeft";
-        if (event.key !== increase && event.key !== decrease) return;
-        event.preventDefault();
-        const delta = event.key === increase ? 24 : -24;
-        if (portrait) changeHeight(panelHeight + delta); else changeWidth(panelWidth + delta);
-      }}
-    />
-    <aside className={`wb-panel ${pane === "canvas" ? "wb-mobile-hidden" : ""}`}>{props.panel}</aside>
     <dialog ref={dialog} className="dlg wb-dialog" aria-label={text("chains.start")} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div className="dlg-in"><button className="icon-btn wb-close" type="button" aria-label={text("conversation.close")} onClick={close}><Icon name="x" /></button>
         {activeStart === undefined ? null : <><h2>{chineseOf(activeStart.ticket.title)}</h2><p>{chineseOf(activeStart.ticket.summary)}</p><StartCard card={activeStart} use={useOf(waiting, activeStart.key)} focused={false} start={() => actions.start([activeStart.key])} choose={(change) => actions.choose(activeStart.key, change)} stop={actions.stop} /></>}
       </div>
     </dialog>
-  </div>;
+  </section>;
 }
 
-function LightTasks({ tickets, ticketHref }: { readonly tickets: readonly Ticket[]; readonly ticketHref: (id: number) => string }) {
+function LightTasks({ tickets, ticketHref, open }: { readonly tickets: readonly Ticket[]; readonly ticketHref: (id: number) => string; readonly open: (id: number) => void }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -195,16 +115,16 @@ function LightTasks({ tickets, ticketHref }: { readonly tickets: readonly Ticket
     const where = whereOf(ticket);
     const minutes = Math.max(0, Math.floor((now - (ticket.work?.startedAt ?? ticket.createdAt)) / 60_000));
     const duration = minutes < 60 ? text("workbench.lightMinutes", { count: minutes }) : text("workbench.lightHours", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
-    return <a className="wb-card wb-light-task" key={ticket.id} href={ticketHref(ticket.id)}>
+    return <a className="wb-card wb-light-task" key={ticket.id} href={ticketHref(ticket.id)} onClick={(event) => followLink(event, () => open(ticket.id))}>
       <span className="wb-card-title"><span className={`dot dot--${phaseLooks[phase].tone}`} />{chineseOf(ticket.title)}</span>
       <span className="wb-card-meta">{[ticketProject(ticket) ?? text("workbench.lightDaily"), where?.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null), text(`ticket.phase.${phase === "pending" || phase === "waiting" ? "queued" : phase}`), ticket.startBlock?.zh ?? (phase === "providerWaiting" || phase === "queued" ? ticket.work?.reason : null), duration].filter(Boolean).join(" · ")}</span>
     </a>;
   })}</div></section>;
 }
 
-function CanvasGrid({ chains, starts, stuck, waiting, actions, selected, select, openStart, ticketHref }: {
+function CanvasGrid({ chains, starts, stuck, waiting, actions, select, openStart, ticketHref }: {
   readonly chains: readonly CanvasChain[]; readonly starts: ReadonlyMap<number, StartData>; readonly stuck: ReadonlyMap<number, Extract<WaitingState["cards"][number], { kind: "stuck" }>>;
-  readonly waiting: WaitingState; readonly actions: CardActions; readonly selected: number | null; readonly select: (id: number) => void;
+  readonly waiting: WaitingState; readonly actions: CardActions; readonly select: (id: number) => void;
   readonly openStart: (card: StartData, element: HTMLElement) => void; readonly ticketHref: (id: number) => string;
 }) {
   const related = new Map(chains.flat().map((node) => [node.ticket.id, node.ticket]));
@@ -219,7 +139,7 @@ function CanvasGrid({ chains, starts, stuck, waiting, actions, selected, select,
       const codeOf = (id: number) => (related.get(id)?.code ?? waits.find((wait) => wait.ticket === id)?.reference?.split("-")[0] ?? "?").toUpperCase();
       return <div className="wb-slot" key={ticket.id} data-ticket={ticket.id}>
         {rows.length > 1 ? <GraphGutter row={row} lanes={lanes} tone={phaseLooks[phase].tone} /> : null}
-        {stopped === undefined || node.reference ? <button type="button" className={`wb-card${start === undefined ? "" : " wb-card--pending"}${node.reference ? " wb-card--reference" : ""}`} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`} aria-pressed={selected === ticket.id} onClick={(event) => start !== undefined && !node.reference ? openStart(start, event.currentTarget) : select(ticket.id)}>
+        {stopped === undefined || node.reference ? <button type="button" className={`wb-card${start === undefined ? "" : " wb-card--pending"}${node.reference ? " wb-card--reference" : ""}`} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`} onClick={(event) => start !== undefined && !node.reference ? openStart(start, event.currentTarget) : select(ticket.id)}>
           <span className="wb-card-title"><span className={`dot dot--${phaseLooks[phase].tone}`} /><TicketCodeLabel code={ticket.code} /><span>{chineseOf(ticket.title)}</span></span>
           {start === undefined ? <span className="wb-phases" aria-hidden="true">{[0, 1, 2, 3].map((step) => <i key={step} className={step <= phaseIndex ? "is-active" : ""} />)}</span> : null}
           <span className="wb-card-meta">{[text(kindKey(ticket)), start === undefined ? text(`workbench.phase.${phaseIndex}`) : null, phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine, engineName(where?.engine ?? ticket.engine)].filter(Boolean).join(" · ")}{ticket.scheduleRun === undefined ? null : <span className="chip schedule-chip">{text("schedule.ticket")}</span>}</span>

@@ -1,6 +1,8 @@
 import { text } from "@super-agent2/catalog";
 import {
   checkFlowDefinition,
+  scheduleOfDefinition,
+  triggerOfRecurrence,
   distilFlowDefinition,
   type FlowDefinition,
   type FlowDetail,
@@ -257,6 +259,12 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (answer.ok) await load(detail.id, true);
     return answer;
   });
+  const reviewable = pending !== undefined && definitions.has(pending.revision) && !editor.dirty && !newer;
+  const schedule = detail === null || !reviewable ? undefined : scheduleOfDefinition(editor.draft, detail.project);
+  const reviewButtons = (confirmClass: string, discardClass: string) => pending === undefined ? null : <>
+    <button type="button" className={`btn btn-sm btn-primary ${confirmClass}`} disabled={busy || problems.length > 0} onClick={() => void decide("confirm")}>{text("flows.confirm", { revision: pending.revision })}</button>
+    <button type="button" className={`btn btn-sm ${discardClass}`} disabled={busy} onClick={() => void decide("discard")}>{text("flows.discard", { revision: pending.revision })}</button>
+  </>;
   const importFile = (file: File) => detail === null ? undefined : run(async () => {
     let value: unknown;
     try {
@@ -374,6 +382,13 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       {detail === null ? null : <FlowRuns runs={runs} selected={selectedRun} select={setSelectedRun} busy={busy}
         decide={(target, decision) => void decideRun(target, decision)} resume={(target) => void resumeRun(target)} />}
       {distilling ? <FlowProposals proposals={proposals} busy={busy} decide={(card, accept) => void decideProposal(card, accept)} /> : null}
+      {schedule === undefined ? null : <div className="flows-schedule-review">
+        <strong>{text("flows.state.pending")}</strong>
+        <span className="muted">{triggerLabel(triggerOfRecurrence(schedule.recurrence))}</span>
+        <p>{schedule.instruction}</p>
+        <div className="flows-actions">{reviewButtons("flows-schedule-confirm", "flows-schedule-discard")}</div>
+        {message === null ? null : <span role="alert">{message}</span>}
+      </div>}
       {shown === undefined ? null : <FlowSteps definition={shown} />}
       {detail === null ? null : <section className="flows-revisions" aria-label={text("flows.revisions")}>
         <h3>{text("flows.revisions")}</h3>
@@ -419,10 +434,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             <button type="button" className="btn btn-sm" disabled={editor.past.length === 0} onClick={() => dispatch({ type: "undo" })}>{text("flows.undo")}</button>
             <button type="button" className="btn btn-sm" disabled={editor.future.length === 0} onClick={() => dispatch({ type: "redo" })}>{text("flows.redo")}</button>
             <button type="button" className="btn btn-sm btn-primary flows-save" disabled={busy || !editor.dirty} onClick={() => void save()}>{text(busy ? "flows.saving" : "flows.save")}</button>
-            {pending === undefined || editor.dirty || newer ? null : <>
-              <button type="button" className="btn btn-sm btn-primary flows-confirm" disabled={busy || problems.length > 0} onClick={() => void decide("confirm")}>{text("flows.confirm", { revision: pending.revision })}</button>
-              <button type="button" className="btn btn-sm flows-discard" disabled={busy} onClick={() => void decide("discard")}>{text("flows.discard", { revision: pending.revision })}</button>
-            </>}
+            {reviewable ? reviewButtons("flows-confirm", "flows-discard") : null}
             {detail.triggers.some((item) => item.state === "active") ? <button type="button" className="btn btn-sm flows-pause" disabled={busy} onClick={() => void act("pause")}>{text("flows.triggers.pause")}</button> : null}
             {detail.triggers.some((item) => item.state === "paused") ? <button type="button" className="btn btn-sm flows-resume-triggers" disabled={busy} onClick={() => void act("resume")}>{text("flows.triggers.resume")}</button> : null}
             <button type="button" className={deleting ? "btn btn-sm btn-danger flows-delete-flow" : "btn btn-sm flows-delete-flow"} disabled={busy}

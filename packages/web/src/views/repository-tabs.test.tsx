@@ -3,16 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { startCard, ticket, workStatus } from "../live/fixtures.js";
 import { initialWaiting } from "../live/waiting.js";
-import { RepositoryTabs } from "./RepositoryTabs.js";
+import { ProjectTabs } from "./ProjectTabs.js";
 
 it("renders fixed tabs, counts and status in persistent opening order", () => {
   const running = ticket(1, { repository: "org/running", state: "working", work: workStatus() });
   const pending = ticket(2, { repository: "org/waiting" });
-  const html = renderToStaticMarkup(<RepositoryTabs repositories={[
-    { repository: "org/waiting", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 2 },
-    { repository: "org/running", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 1, alias: "Running" },
-    { repository: "org/legacy", account: "novan-xu", chosen: false, pinned: true },
-    { repository: "org/closed", account: "novan-xu", chosen: false, pinned: false },
+  const html = renderToStaticMarkup(<ProjectTabs projects={[
+    { id: "org/legacy", label: "org/legacy", pinned: true },
+    { id: "org/running", label: "Running", pinned: true },
+    { id: "org/waiting", label: "org/waiting", pinned: true },
+    { id: "org/closed", label: "org/closed", pinned: false },
   ]} tickets={[running, pending]} topics={[]} waiting={{ ...initialWaiting, cards: [startCard(2, { ticket: pending })] }} selected="org/waiting" select={() => undefined} order={async () => true} pin={async () => true} />);
   expect(html.indexOf(text("workbench.all"))).toBeLessThan(html.indexOf(text("conversation.daily")));
   expect(html.indexOf(text("conversation.daily"))).toBeLessThan(html.indexOf("org/legacy"));
@@ -27,9 +27,10 @@ it("renders fixed tabs, counts and status in persistent opening order", () => {
 
 it("shows active local projects next to the repositories with a local mark", () => {
   const task = ticket(3, { form: "task", repository: null, project: "local:rhino", state: "working", work: workStatus() });
-  const local = { path: "V:\Rhino", machines: null, createdAt: 1, updatedAt: 1 };
-  const html = renderToStaticMarkup(<RepositoryTabs repositories={[{ repository: "org/code", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 1 }]}
-    localProjects={[{ ...local, id: "local:rhino", name: "Rhino flows", active: true }, { ...local, id: "local:old", name: "Old flows", active: false }]}
+  const html = renderToStaticMarkup(<ProjectTabs projects={[
+    { id: "org/code", label: "org/code", pinned: true },
+    { id: "local:rhino", label: "Rhino flows", pinned: true, local: true, fixed: true },
+  ]}
     tickets={[task]} topics={[]} waiting={initialWaiting} selected="local:rhino" select={() => undefined} order={async () => true} pin={async () => true} />);
   expect(html.indexOf("org/code")).toBeLessThan(html.indexOf("Rhino flows"));
   expect(html).toContain(`<span class="wb-tab-local">${text("workbench.local")}</span>`);

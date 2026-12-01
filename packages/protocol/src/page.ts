@@ -5,13 +5,15 @@ import { ScheduleId } from "./schedules.js";
 import { SettingsSection } from "./settings.js";
 import { TodoId, type TodoView } from "./todos.js";
 
-export const pageViews = ["workbench", "conversations", "history", "todos", "flows", "schedules", "remote", "settings"] as const;
+export const pageViews = ["tickets", "code", "daily", "transfer", "workbench", "conversations", "history", "todos", "flows", "schedules", "remote", "settings"] as const;
 export type PageView = (typeof pageViews)[number];
 
 export type PageRoute =
   | { readonly view: "home" }
   | { readonly view: "conversations"; readonly conversation: string | null; readonly scope?: TopicScope | undefined; readonly entry?: string | undefined }
-  | { readonly view: "transfer" }
+  | { readonly view: "code"; readonly conversation: string | null; readonly repository?: string | undefined; readonly entry?: string | undefined }
+  | { readonly view: "daily"; readonly conversation: string | null; readonly entry?: string | undefined }
+  | { readonly view: "tickets"; readonly repository?: string | null | undefined }
   | { readonly view: "ticket"; readonly ticket: number }
   | { readonly view: "settings"; readonly section: SettingsSection }
   | { readonly view: "schedules"; readonly proposal: string }
@@ -19,7 +21,7 @@ export type PageRoute =
   | { readonly view: "flows"; readonly filter: "triggers" }
   | { readonly view: "todos"; readonly selection: TodoView }
   | { readonly view: "todos"; readonly todo: string }
-  | { readonly view: Exclude<PageView, "conversations"> };
+  | { readonly view: Exclude<PageView, "conversations" | "code" | "daily" | "tickets"> };
 
 export const pageAssetsPath = "/assets/";
 
@@ -60,22 +62,31 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
   }
   const parts = trimmed.split("/").slice(1);
   const [view, conversation, ...rest] = parts;
-  if (view === ticketsPathSegment) {
-    return conversation !== undefined && rest.length === 0 && /^[1-9][0-9]{0,15}$/.test(conversation) ? { view: "ticket", ticket: Number(conversation) } : undefined;
-  }
   if (view === undefined || !isView(view) || rest.length > 0) {
     return undefined;
   }
-  if (view === "conversations") {
+  if (view === ticketsPathSegment) {
+    if (conversation !== undefined) {
+      return /^[1-9][0-9]{0,15}$/.test(conversation) ? { view: "ticket", ticket: Number(conversation) } : undefined;
+    }
+    const params = new URLSearchParams(search);
+    const repository = ProjectName.safeParse(params.get("repository"));
+    return { view: "tickets", ...(repository.success ? { repository: repository.data } : params.get("scope") === "daily" ? { repository: null } : {}) };
+  }
+  if (view === "conversations" || view === "code" || view === "daily") {
     if (conversation !== undefined && !ConversationId.safeParse(conversation).success) {
       return undefined;
     }
     const params = new URLSearchParams(search);
     const repository = ProjectName.safeParse(params.get("repository"));
     const entry = MessageId.safeParse(params.get("entry"));
+    const focused = conversation !== undefined && entry.success ? { entry: entry.data } : {};
+    if (view === "daily") return { view, conversation: conversation ?? null, ...focused };
+    if (view === "code") return { view, conversation: conversation ?? null, ...(repository.success ? { repository: repository.data } : {}), ...focused };
+    if (conversation === undefined && params.get("scope") === "transfer") return { view: "transfer" };
     const scope: TopicScope | undefined = repository.success ? { kind: "repository", repository: repository.data }
       : params.get("scope") === "code" ? { kind: "code" } : params.get("scope") === "daily" ? { kind: "daily" } : undefined;
-    return { view, conversation: conversation ?? null, ...(scope === undefined ? {} : { scope }), ...(conversation !== undefined && entry.success ? { entry: entry.data } : {}) };
+    return { view, conversation: conversation ?? null, ...(scope === undefined ? {} : { scope }), ...focused };
   }
   if (view === "settings" && conversation !== undefined) {
     const section = SettingsSection.safeParse(conversation);
@@ -110,6 +121,17 @@ export function pagePath(route: PageRoute): string {
   switch (route.view) {
     case "home":
       return "/";
+    case "tickets":
+      return route.repository === null ? "/tickets?scope=daily"
+        : route.repository === undefined ? "/tickets" : `/tickets?${new URLSearchParams({ repository: route.repository })}`;
+    case "code":
+    case "daily": {
+      const path = route.conversation === null ? `/${route.view}` : `/${route.view}/${route.conversation}`;
+      const params = new URLSearchParams();
+      if (route.view === "code" && route.repository !== undefined) params.set("repository", route.repository);
+      if (route.entry !== undefined && route.conversation !== null) params.set("entry", route.entry);
+      return params.size === 0 ? path : `${path}?${params}`;
+    }
     case "conversations": {
       const path = route.conversation === null ? "/conversations" : `/conversations/${route.conversation}`;
       const scope = route.scope;

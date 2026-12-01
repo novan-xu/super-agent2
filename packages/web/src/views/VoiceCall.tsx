@@ -1,4 +1,5 @@
 import { text } from "@super-agent2/catalog";
+import { conversationPage } from "../parts/route.js";
 import { voiceTranscriptLimit, type TopicScope } from "@super-agent2/protocol";
 import { pagePath } from "../parts/app-path.js";
 import { useEffect, useId, useRef, useState } from "react";
@@ -121,7 +122,7 @@ export function VoiceCall({ scope }: { readonly scope: TopicScope }) {
     try {
       const result = await voiceApi.confirm(id, { proposal: proposal.id, transcript: full });
       if (result.ok || result.reason === "already_sent") {
-        if (result.ok) setSentLink(pagePath({ view: "conversations", conversation: result.value.topic.id, entry: result.value.entry.id, scope }));
+        if (result.ok) setSentLink(pagePath(conversationPage(result.value.topic.id, scope, result.value.entry.id)));
         setPhase("sent");
         call.current?.abort();
       } else {

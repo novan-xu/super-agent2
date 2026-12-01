@@ -1,5 +1,4 @@
 ﻿import { text } from "@super-agent2/catalog";
-import { pagePath } from "@super-agent2/protocol";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -12,9 +11,9 @@ it("persists the sidebar toggle and keeps all navigation labelled", async () => 
   document.body.append(host);
   let root = createRoot(host);
   const props: ShellProps = {
-    route: { view: "workbench" }, navigate: () => undefined,
-    destinationOf: (view) => view === "conversations" ? { view, conversation: null } : { view },
-    hrefOf: (view) => pagePath(view === "conversations" ? { view, conversation: null } : { view }),
+    route: { view: "tickets" }, navigate: () => undefined,
+    destinationOf: (view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: null } : view === "tickets" ? { view } : { view },
+    hrefOf: (view) => `/${view}`,
     status: "open", linked: true, model: "test-model", fill: true, toast: null, waiting: 3,
   };
   await act(async () => root.render(<Shell {...props} />));

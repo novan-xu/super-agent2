@@ -7,10 +7,10 @@ const destinations = /<a class="(?:nav-btn|tab)" href="[^"]*" aria-label="([^"]+
 
 function render(overrides: Partial<ShellProps> = {}): string {
   const props: ShellProps = {
-    route: { view: "conversations", conversation: "c1" },
+    route: { view: "code", conversation: "c1" },
     navigate: () => undefined,
-    destinationOf: (view) => (view === "conversations" ? { view, conversation: "c1" } : { view }),
-    hrefOf: (view) => pagePath(view === "conversations" ? { view, conversation: "c1" } : { view }),
+    destinationOf: (view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: view === "code" ? "c1" : null } : view === "tickets" ? { view } : { view },
+    hrefOf: (view) => view === "code" ? pagePath({ view, conversation: "c1" }) : `/${view}`,
     status: "open",
     linked: true,
     model: "claude-opus-5-5",
@@ -26,11 +26,11 @@ describe("Shell", () => {
   it("offers the main destinations in the sidebar and in the tab bar, in the design's order", () => {
     const html = render();
     const labels = [...html.matchAll(destinations)].map((match) => match[1]);
-    expect(labels).toEqual(["工作台", "对话", "待办", "流程", "设置", "工作台", "对话", "待办", "流程", "设置"]);
+    expect(labels).toEqual(["工单", "代码", "日常", "传输", "待办", "流程", "设置", "工单", "代码", "日常", "传输", "待办", "流程", "设置"]);
     expect(html).not.toContain('href="/schedules"');
     expect(html).toContain('href="/flows"');
-    expect(html).toContain('href="/conversations/c1"');
-    expect(html).toContain('href="/workbench"');
+    expect(html).toContain('href="/code/c1"');
+    expect(html).toContain('href="/tickets"');
   });
 
   it("makes the logo the sidebar toggle", () => {
@@ -53,7 +53,7 @@ describe("Shell", () => {
   it("keeps the destination a ticket was opened from marked while the ticket is shown", () => {
     const marked = (overrides: Partial<ShellProps>) =>
       [...render({ route: { view: "ticket", ticket: 4 }, ...overrides }).matchAll(destinations)].filter((match) => match[2] !== undefined).map((match) => match[1]);
-    expect(marked({})).toEqual(["工作台", "工作台"]);
+    expect(marked({})).toEqual(["工单", "工单"]);
     expect(marked({ ticketFrom: "history" })).toEqual(["设置", "设置"]);
     expect(render({ route: { view: "ticket", ticket: 4 }, ticketFrom: "history" })).toContain("<h1>设置</h1>");
   });
@@ -69,12 +69,12 @@ describe("Shell", () => {
     expect(render({ toast: "没连上 hub，请再试一次" })).toContain('role="status"');
   });
 
-  it("shows how many things wait on 工作台, in the sidebar and in the tab bar, and nowhere else", () => {
+  it("shows how many things wait on 工单, in the sidebar and in the tab bar, and nowhere else", () => {
     const html = render({ waiting: 3 });
     expect(html).toContain('<span class="count count--hot">3</span>');
     expect(html).toContain('<span class="tab-badge">3</span>');
     expect(html.match(/count count--hot/g)).toHaveLength(1);
-    expect(html).toContain('aria-label="工作台 3"');
+    expect(html).toContain('aria-label="工单 3"');
   });
 
   it("shows the pending Settings count in both navigation areas alongside the workbench count", () => {
@@ -82,7 +82,7 @@ describe("Shell", () => {
     expect(html).toContain('<span class="count count--hot">4</span>');
     expect(html).toContain('<span class="tab-badge">4</span>');
     expect([...html.matchAll(destinations)].filter((match) => match[1] === "设置 4")).toHaveLength(2);
-    expect(html).toContain('aria-label="工作台 2"');
+    expect(html).toContain('aria-label="工单 2"');
     expect(html.match(/count count--hot/g)).toHaveLength(2);
   });
 
