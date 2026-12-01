@@ -496,7 +496,7 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 
 @media (max-width: 767px) {
   .top--workbench { flex-wrap: wrap; row-gap: 0; align-content: flex-end; padding-bottom: 0; }
-  .top--workbench .top-title { flex: 1 0 100%; padding-top: 6px; }
+  .top--workbench .top-title { flex: 1 0 100%; padding: 6px var(--space-4) 0; }
   .wb-tabs { flex: 1 1 100%; }
   .wb-tab.is-active { min-width: 192px; }
 }
