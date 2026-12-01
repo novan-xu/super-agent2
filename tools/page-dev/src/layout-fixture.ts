@@ -244,15 +244,15 @@ function seedSchedules(hub: Hub, topic: string, now: number): void {
 
 export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceTransfer: boolean): Promise<LayoutFixture> {
   const now = Date.now();
-  const code = storeTopic(hub.database, now, "温室维护工具", { repository: repositories[0] });
-  const daily = storeTopic(hub.database, now, "花园日常安排");
+  const code = storeTopic(hub.database, now, "温室维护工具和每周工作安排及长期计划", { repository: repositories[0] });
+  const daily = storeTopic(hub.database, now, "花园日常安排和每周工作计划与维护记录");
   const icon = await readFile(join(pageDir, "icons", "icon-512.png"));
   const { attachment } = hub.attachments.create({ name: "garden-notes.png", size: icon.length, mediaType: "image/png" });
   const saved = await hub.attachments.write(attachment.id, 0, Readable.from([icon]));
   if (!saved.ok) throw new Error("Could not seed the layout image");
 
   for (const topic of [code, daily]) {
-    hub.conversations.send(topic, paragraph, [attachment]);
+    hub.conversations.send(topic, `${paragraph} https://example.com/${"long-unbroken-path-".repeat(12)}`, [attachment]);
     hub.conversations.writeConfirmation(topic, randomUUID(), markdown);
   }
   hub.memories.add(paragraph.repeat(4));

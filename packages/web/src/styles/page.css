@@ -559,7 +559,8 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 }
 @media (max-width: 600px) {
   .chat-message .msg-text { max-width: 85%; }
-  .chat-actions { left: 85%; }
+  .chat-meta { min-width: 0; max-width: 100%; }
+  .chat-actions { position: static; order: 1; justify-self: start; }
 }
 
 .conversation-chains { max-width: 100%; min-width: 0; gap: var(--space-2); padding: var(--space-2) var(--space-3); }

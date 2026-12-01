@@ -462,6 +462,35 @@ async function checkStartActions(page: Page, selector: string): Promise<void> {
   await check(["放弃", "开始"]);
 }
 
+async function checkConversationStream(page: Page): Promise<void> {
+  for (const width of [390, 375]) {
+    await page.setViewportSize({ width, height: 844 });
+    const problem = await page.evaluate(() => {
+      const stream = document.querySelector<HTMLElement>(".stream");
+      if (stream === null) return "Conversation stream is missing";
+      if (stream.scrollWidth > stream.clientWidth) return `Conversation stream scrolls horizontally: ${stream.scrollWidth} > ${stream.clientWidth}`;
+      const bounds = stream.getBoundingClientRect();
+      const rows = [...stream.querySelectorAll<HTMLElement>(".chat-meta, .chat-actions, .topic-label")];
+      if (rows.some((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.width > 0 && (rect.left < bounds.left || rect.right > bounds.right);
+      })) return "Conversation metadata extends outside the stream";
+      const buttons = [...stream.querySelectorAll<HTMLElement>(".chat-actions button, .chat-meta button")];
+      if (buttons.length === 0) return "Conversation action buttons are missing";
+      if (buttons.some((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.width === 0 || rect.left < bounds.left || rect.right > bounds.right;
+      })) return "Conversation action buttons extend outside the stream";
+      return "";
+    });
+    if (problem !== "") throw new Error(`${width}px: ${problem}`);
+    for (const button of await page.locator(".stream .chat-actions button, .stream .chat-meta button").all()) {
+      await button.click({ trial: true });
+    }
+  }
+  await page.setViewportSize(viewports.phone);
+}
+
 async function checkLoadSettings(page: Page): Promise<void> {
   const form = page.locator(".load-settings");
   const cpu = form.locator('input[type="number"]').first();
@@ -500,6 +529,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     await page.locator(ready).first().waitFor();
     await loadImages(page.locator(".att-image img"));
     await page.evaluate(async () => { await document.fonts.ready; });
+    if (mode.kind === "check" && phone && (name === "code" || name === "daily" || name === "workbench-conversation")) await checkConversationStream(page);
     if (mode.kind === "check" && name === "workbench-canvas") {
       await checkCanvasColumns(page, width);
       await checkCanvasGraphs(page, fixture.graphs);
