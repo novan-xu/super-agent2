@@ -34,17 +34,18 @@ it("renders pinned projects of both kinds as closable tabs, with no 日常 tab",
   expect(html.match(/wb-tab-close/g)).toHaveLength(2);
 });
 
-it("shows the flow list, the canvas and the conversation with empty states", () => {
+it("shows one empty state without a conversation pane", () => {
   const html = renderToStaticMarkup(<FlowsView projects={projects} selected="org/running" localProjects={[local]} machines={[]} />);
-  for (const key of ["flows.list", "flows.canvas", "flows.conversation"] as const) expect(html).toContain(`aria-label="${text(key)}"`);
-  for (const key of ["flows.listEmpty", "flows.canvasEmpty", "flows.conversationEmpty"] as const) expect(html).toContain(text(key));
+  for (const key of ["flows.list", "flows.canvas"] as const) expect(html).toContain(`aria-label="${text(key)}"`);
+  expect(html).toContain(text("flows.listEmpty"));
+  expect(html).not.toContain(`aria-label="${text("flows.conversation")}"`);
   expect(html).toContain(text("flows.kind.repository"));
   expect(html).not.toContain(text("flows.machines"));
 });
 
 it("explains the all tab and an empty page", () => {
   expect(renderToStaticMarkup(<FlowsView projects={projects} selected={undefined} localProjects={[]} machines={[]} />)).toContain(text("flows.allHint"));
-  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain(text("flows.noPinned"));
+  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain(text("flows.allHint"));
 });
 
 it("lists the machines that reach a local project's folder and why others do not", () => {

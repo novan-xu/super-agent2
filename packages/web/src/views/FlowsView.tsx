@@ -117,7 +117,6 @@ function TriggerChips({ triggers }: { readonly triggers: readonly FlowTriggerInf
 export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, openProject, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
   const project = selected === undefined ? undefined : projects.find((row) => row.id.toLowerCase() === selected.toLowerCase());
   const local = project?.local === true ? localProjects.find((row) => row.id === project.id) : undefined;
-  const pinned = projects.some((row) => row.pinned);
   const [flows, setFlows] = useState<readonly FlowSummary[]>([]);
   const [detail, setDetail] = useState<FlowDetail | null>(null);
   const [definitions, setDefinitions] = useState<ReadonlyMap<number, FlowDefinition>>(new Map());
@@ -334,9 +333,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   useEffect(() => { if (editor.selected !== null) setSide("inspector"); }, [editor.selected]);
 
   const shown = detail === null ? undefined : editor.draft;
-  return <div className="flows" data-project={project?.id}>
+  return <div className={`flows${detail === null ? " flows--unselected" : ""}`} data-project={project?.id}>
     <header className="flows-head">
-      {project === undefined ? <p className="muted">{text(pinned ? "flows.allHint" : "flows.noPinned")}</p> : <>
+      {project === undefined ? <p className="muted">{text("flows.allHint")}</p> : <>
         <h2 className="od-truncate">{project.label}</h2>
         <span className="chip">{text(project.local === true ? "flows.kind.local" : "flows.kind.repository")}</span>
         {local === undefined ? <span className="chip chip--mono od-truncate" title={project.id}>{project.id}</span> : <span className="chip chip--mono od-truncate" title={local.path}><Icon name="folder" />{local.path}</span>}
@@ -347,10 +346,10 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         <h2>{text("flows.listTitle")}</h2>
         <span className="count">{flows.length}</span>
         <button type="button" className="btn btn-sm flows-filter" aria-pressed={triggersOnly} onClick={() => setTriggersOnly(!triggersOnly)}>{text("flows.filter.triggers")}</button>
-        <button type="button" className="btn btn-sm flows-new" disabled={busy} onClick={() => void create()}><Icon name="plus" />{text("flows.new")}</button>
-        {project?.local === true ? <button type="button" className="btn btn-sm flows-new-distil" disabled={busy} onClick={() => void create(distilFlowDefinition())}><Icon name="plus" />{text("flows.newDistil")}</button> : null}
+        <button type="button" className="btn btn-sm flows-new" aria-label={text("flows.new")} title={text("flows.new")} disabled={busy} onClick={() => void create()}><Icon name="plus" /></button>
+        {project?.local === true ? <button type="button" className="btn btn-sm flows-new-distil" aria-label={text("flows.newDistil")} title={text("flows.newDistil")} disabled={busy} onClick={() => void create(distilFlowDefinition())}><Icon name="flow" /></button> : null}
       </div>
-      {listed.length === 0 ? <Empty icon="flow" title={text("flows.listEmpty")} hint={text("flows.listEmptyHint")} /> : <ul className="flows-items">
+      {listed.length === 0 ? null : <ul className="flows-items">
         {listed.map((item) => <li key={item.id}>
           <button type="button" className="flows-item" aria-current={item.id === flow ? "true" : undefined} onClick={() => selectFlow?.(item.id)}>
             <strong className="od-truncate">{item.title}</strong>
@@ -385,7 +384,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       <p className="flows-readonly muted">{text("flows.readOnly")}</p>
     </section>
     <section className="flows-pane flows-canvas" aria-label={text("flows.canvas")} onKeyDown={keys} tabIndex={-1}>
-      {detail === null ? <Empty icon="folder" title={text("flows.canvasEmpty")} hint={text("flows.canvasEmptyHint")} /> : <>
+      {detail === null ? <div className="flows-canvas-empty"><Icon name="flow" /><strong>{text(flows.length === 0 ? "flows.listEmpty" : "flows.canvasEmpty")}</strong>{flows.length === 0 ? <button type="button" className="btn btn-primary flows-empty-new" disabled={busy} onClick={() => void create()}>{text("flows.new")}</button> : null}{message === null ? null : <span role="alert">{message}</span>}</div> : <>
         <div className="flows-toolbar" role="toolbar" aria-label={text("flows.toolbar")}>
           <div className="flows-palette" role="group" aria-label={text("flows.palette")}>
             {flowPaletteKinds.map((kind) => <button key={kind} type="button" className={`btn btn-sm flows-add flows-add--${kind}`} onClick={() => dispatch({ type: "add", kind, title: text(`flows.node.${kind}`) })}>
@@ -464,8 +463,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         </div>
       </>}
     </section>
-    <section className="flows-pane flows-chat" aria-label={text("flows.conversation")}>
-      {detail === null ? <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} /> : <>
+    {detail === null ? null : <section className="flows-pane flows-chat" aria-label={text("flows.conversation")}>
+      <>
         <div className="seg flows-side" role="group" aria-label={text("flows.inspector")}>
           <button type="button" aria-pressed={side === "inspector"} onClick={() => setSide("inspector")}>{text("flows.inspector")}</button>
           <button type="button" aria-pressed={side === "conversation"} onClick={() => setSide("conversation")}>{text("flows.conversation")}</button>
@@ -473,7 +472,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         {side === "inspector"
           ? <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} flows={flows.filter((item) => item.id !== detail.id).map((item) => ({ id: item.id, title: item.title }))} />
           : <div className="flows-topic">{conversation ?? <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} />}</div>}
-      </>}
-    </section>
+      </>
+    </section>}
   </div>;
 }

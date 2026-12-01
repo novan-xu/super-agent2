@@ -151,17 +151,33 @@ const choose = async (select: HTMLSelectElement, value: string) => {
 const problems = () => host.querySelector(".flows-status .chip--bad, .flows-status .chip--accent:last-of-type")?.textContent;
 const selectNode = (node: string) => click(host.querySelector(`.flow-node[data-node='${node}'] .flow-node-head`)!);
 
+it("shows the all-projects hint and one creation state when there are no flows", async () => {
+  const fake = fakeApi();
+  await act(async () => root.render(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} api={fake.api} />));
+  await settle();
+  expect(host.querySelector(".flows-head")?.textContent).toBe(text("flows.allHint"));
+  expect(host.textContent).not.toContain(text("flows.noPinned"));
+  expect(host.querySelectorAll(".flows-canvas-empty")).toHaveLength(1);
+  expect(host.querySelector(".flows-list .empty")).toBeNull();
+  expect(host.querySelector(".flows-chat")).toBeNull();
+  await click(host.querySelector(".flows-empty-new")!);
+  expect(fake.calls).toContain("create null");
+});
+
 it("builds a flow with every kind of node, shows and fixes its problems, saves and confirms it", async () => {
   const fake = fakeApi();
   const topics: (string | null)[] = [];
   await act(async () => root.render(<Page api={fake.api} topics={(topic) => topics.push(topic)} />));
   await settle();
   expect(host.textContent).toContain(text("flows.listEmpty"));
+  expect(host.querySelectorAll(".flows-canvas-empty")).toHaveLength(1);
+  expect(host.querySelector(".flows-chat")).toBeNull();
 
   await click(button(text("flows.new")));
   expect(fake.calls).toEqual(["create local:rhino"]);
   expect(host.querySelector(".flows-item[aria-current='true']")?.textContent).toContain(text("flows.newTitle"));
   expect(topics.at(-1)).toBe("topic-1");
+  expect(host.querySelector(".flows-chat")).not.toBeNull();
   expect(host.querySelector(".flow-node[data-node='trigger-1']")).not.toBeNull();
 
   for (const kind of flowPaletteKinds) await click(host.querySelector(`.flows-add--${kind}`)!);
@@ -335,7 +351,7 @@ it("adds the consolidation flow to a local project and lets the owner accept or 
   const fake = fakeApi();
   await act(async () => root.render(<Page api={fake.api} topics={() => undefined} />));
   await settle();
-  await click(button(text("flows.newDistil")));
+  await click(host.querySelector(".flows-new-distil")!);
   expect(fake.calls).toEqual(["create local:rhino"]);
   expect(fake.revisions[0]?.definition).toEqual(distilFlowDefinition());
   expect(host.querySelector(".flows-proposals")?.textContent).toContain(text("flows.proposals.none"));
