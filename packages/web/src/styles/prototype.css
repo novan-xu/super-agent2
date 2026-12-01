@@ -693,17 +693,13 @@ dialog.dlg.is-leaving { animation: sink var(--motion-exit) var(--ease-in) forwar
 .side-allowance-full { min-height: 0; display: flex; flex-direction: column; }
 .side-allowance-rings { display: none; }
 @media (min-width: 768px) {
-  .app { --side-col: 48px; --side-nav-inset: calc((var(--side-col) - 18px) / 2); --side-lamp-inset: calc(var(--side-col) / 2 - 4px - 1px); }
+  .app { --side-col: 48px; --side-nav-inset: calc((var(--side-col) - 18px) / 2); }
   .side .nav-btn { padding-inline-start: var(--side-nav-inset); }
-  .side .hub-card { padding-inline-start: var(--side-lamp-inset); }
   .app--collapsed { --side-w: calc(var(--space-3) + var(--side-col) + var(--space-3) + 1px); }
   .app--collapsed .brand span, .app--collapsed .side .nav-label, .app--collapsed .side-allowance-full { display: none; }
   .app--collapsed .side .nav-btn { position: relative; }
   .app--collapsed .side .nav-btn .count { position: absolute; top: 3px; left: calc(var(--side-nav-inset) + 18px - 8px); min-width: 18px; padding: 0 5px; line-height: 16px; font-size: 10px; }
   .app--collapsed .side-allowance-rings { display: block; min-height: 0; padding-inline-start: calc(var(--side-col) / 2 - 20px); }
-  .app--collapsed .hub-card { overflow: hidden; }
-  .app--collapsed .hub-line { white-space: nowrap; }
-  .app--collapsed .hub-line > :not(.dot) { visibility: hidden; }
 }
 
 .remote-list { display: grid; gap: var(--space-3); list-style: none; padding: 0; margin: 0; max-width: 36rem; }

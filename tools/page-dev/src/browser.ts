@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pagePath, type PageRoute, settingsSections } from "@super-agent2/protocol";
-import { chromium, type Browser, type Locator, type Page } from "playwright";
+import { chromium, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import type { LayoutFixture } from "./layout-fixture.js";
@@ -37,9 +37,9 @@ const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "fl
 const settingsMenu = { "settings menu": ".set-nav", "settings links": ".set-nav .nav-btn" };
 const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content .todo-quick", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
 
-async function showFile(page: Page, width: Width, opener: Locator, kind: "html" | "image" | "text"): Promise<void> {
+async function showFile(page: Page, width: Width, opener: Locator, kind: "html" | "image" | "text", layout = "双页"): Promise<void> {
   page.setDefaultTimeout(12_000);
-  if (width === "desktop") await page.getByRole("button", { name: "双页", exact: true }).click();
+  if (width === "desktop" && !await page.locator(".ticket-popup[open]").isVisible()) await page.getByRole("button", { name: layout, exact: true }).click();
   await opener.click();
   if (kind === "html") {
     const preview = page.frameLocator(".fv-html");
@@ -141,25 +141,24 @@ const views = {
   },
   "pane-layout": {
     route: (fixture) => ({ view: "conversations", conversation: fixture.codeTopic }),
-    ready: (width) => width === "desktop" ? ".workspace-pane:nth-child(2) .timeline" : ".conv-main .msg-text table",
+    ready: ".conv-main .msg-text table",
     targets: composer,
-    desktop: { "layout controls": ".workspace-mode", "panes": ".workspace-pane", "pane tabs": ".workspace-tab", "split divider": ".workspace-divider" },
-    prepare: async (page, width, fixture) => {
+    desktop: { "layout controls": ".workspace-mode", "panes": ".workspace-pane", "pane tabs": ".workspace-tab", "split divider": ".workspace-divider", "connection status": ".workspace-tools .workspace-status" },
+    prepare: async (page, width) => {
       if (width === "phone") return;
       await page.getByRole("button", { name: "双页", exact: true }).click();
-      await page.locator(".workspace-pane").nth(1).locator(".workspace-tabs").click();
-      await page.waitForURL("**/");
-      await page.goto(new URL(pagePath({ view: "ticket", ticket: fixture.ticket }), page.url()).href);
-      await page.locator(".workspace-pane").nth(0).locator(".msg-text table").first().waitFor();
+      await page.locator('.side a[href="/todos"]').click();
+      await page.locator('.side a[href="/tickets"]').click();
+      await page.locator(".wb-card").first().waitFor();
     },
   },
   "linked-panes": {
     route: { view: "home" },
-    ready: (width) => width === "desktop" ? ".wb-card[data-selected=true]" : ".timeline",
+    ready: (width) => width === "desktop" ? ".ticket-popup[open] .timeline" : ".timeline",
     targets: {},
     phone: { "ticket timeline": ".timeline", "ticket back": ".dhead a.back" },
     desktop: { "project links": ".workspace-link", "linked conversation": ".workspace-pane:first-child .conv", "linked title": ".conv-title",
-      "selected card": ".wb-card[data-selected=true]", "ticket detail tab": '.workspace-tab a[href^="/tickets/"]' },
+      "selected card": ".wb-card[data-selected=true]", "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close" },
     prepare: async (page, width, fixture) => {
       if (width === "phone") await page.goto(new URL("/tickets", page.url()).href);
       await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).click();
@@ -292,8 +291,9 @@ const views = {
   ticket: {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
     ready: ".timeline",
-    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "back link": ".dhead .back", "ticket actions": ".panel-actions button", "timeline navigation": ".ticket-jump button" },
-    phone: { "ticket panel toggle": ".panel-toggle" },
+    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button", "timeline navigation": ".ticket-jump button" },
+    phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
+    desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close" },
   },
   "code-preview": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
@@ -319,7 +319,7 @@ const views = {
     targets: { ...composer, "transfer attachment": ".msg-files .chip" },
     phone: { "recent files button": ".conv-pick" },
     desktop: { "recent file links": ".rail .rail-item" },
-    after: (page, width, { previewName }) => showFile(page, width, page.locator(".stream").getByText(previewName, { exact: true }), "html"),
+    after: (page, width, { previewName }) => showFile(page, width, page.locator(".stream").getByText(previewName, { exact: true }), "html", "三页"),
   },
   settings: {
     route: { view: "settings" },
@@ -524,35 +524,73 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
     const actual = await tabPaths(index);
     if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Expected pane ${index + 1} tabs ${expected.join(", ")}, got ${actual.join(", ")}`);
   };
-  const issueTab = tabs(1).first();
-  const issueCode = await panes.nth(1).locator(".dhead .chip--mono").first().textContent();
-  const issueTitle = await panes.nth(1).locator(".dhead h2").textContent();
-  await page.waitForFunction(([code, title]) => document.title.includes(`${code} ${title}`), [issueCode, issueTitle]);
-  const codePath = pagePath({ view: "code", conversation: fixture.codeTopic });
-  await panes.nth(0).locator(`.stream a[href="${ticketPath}"]`).first().click();
-  await page.waitForURL(`**${ticketPath}`);
-  await expectPaths(0, [codePath, ticketPath]);
-  await expectPaths(1, [ticketPath]);
-  await panes.nth(0).locator(".workspace-tab").last().getByRole("button").click();
-  await issueTab.click();
-  await nav("/settings").click();
-  await nav("/todos").click();
-  await nav("/settings").click();
-  await expectPaths(1, [ticketPath, "/settings", "/todos"]);
-  await page.goBack();
-  await page.waitForURL("**/todos");
+  page.setDefaultTimeout(12_000);
+  const initialCode = (await tabs(0).first().getAttribute("href"))!;
+  const boardPath = (await panes.nth(1).locator('[role="tab"][aria-selected="true"]').getAttribute("href"))!;
+  const popup = page.locator(".ticket-popup[open]");
+  const openTicket = async () => {
+    await panes.nth(0).locator(`.stream a[href="${ticketPath}"]`).first().click();
+    await page.waitForURL(`**${ticketPath}`);
+    await popup.locator(".timeline").waitFor();
+    await expectPaths(0, [initialCode]);
+    await expectPaths(1, ["/tickets", "/todos"]);
+  };
+  await openTicket();
+  const popupBounds = await popup.boundingBox();
+  const paneBounds = await panes.first().boundingBox();
+  if (popupBounds === null || paneBounds === null || popupBounds.width <= paneBounds.width) throw new Error("Ticket popup is constrained to its source pane");
+  await page.reload();
+  await popup.locator(".timeline").waitFor();
+  await popup.getByRole("button", { name: "关闭工单详情" }).click();
+  await popup.waitFor({ state: "hidden" });
   await page.goForward();
-  await page.waitForURL("**/settings");
+  await popup.locator(".timeline").waitFor();
+  await page.keyboard.press("Escape");
+  await popup.waitFor({ state: "hidden" });
+  await openTicket();
+  await page.mouse.click(8, 8);
+  await popup.waitFor({ state: "hidden" });
+  await openTicket();
+  await page.goBack();
+  await popup.waitFor({ state: "hidden" });
+  await expectPaths(0, [initialCode]);
+  await expectPaths(1, ["/tickets", "/todos"]);
+
+  await nav("/settings").click();
+  await page.locator(".settings").waitFor();
+  if (await panes.first().isVisible() || await mode("双页").isVisible()) throw new Error("Settings is inside the workspace");
+  await page.goBack();
+  await panes.first().waitFor();
+  await nav("/settings").click();
+  await page.getByRole("link", { name: "返回工作区" }).click();
+  await expectPaths(0, [initialCode]);
+  await expectPaths(1, ["/tickets", "/todos"]);
+
+  await nav("/daily").click();
+  await nav("/code").click();
+  await expectPaths(0, [initialCode, "/daily"]);
+  await nav("/tickets").click();
+  await page.waitForURL(`**${boardPath}`);
 
   for (const [label, count, direction] of [
-    ["三页", 3, "vertical"], ["上下双", 2, "horizontal"], ["上下三", 3, "horizontal"], ["双页", 2, "vertical"],
+    ["单页", 1, "vertical"], ["三页", 3, "vertical"], ["上下双", 2, "horizontal"], ["上下三", 3, "horizontal"], ["双页", 2, "vertical"],
   ] as const) {
     await mode(label).click();
-    if (await panes.count() !== count || await page.getByRole("separator", { name: "调整分栏大小" }).count() !== count - 1
-        || await page.getByRole("separator", { name: "调整分栏大小" }).first().getAttribute("aria-orientation") !== direction) {
+    const dividers = page.getByRole("separator", { name: "调整分栏大小" });
+    if (await panes.count() !== count || await dividers.count() !== count - 1
+      || count > 1 && await dividers.first().getAttribute("aria-orientation") !== direction) {
       throw new Error(`Wrong pane count or divider direction for ${label}`);
     }
-    await expectPaths(1, [ticketPath, "/settings", "/todos"]);
+    if (count === 1) await expectPaths(0, [initialCode, "/daily", "/tickets", "/todos"]);
+    else {
+      await expectPaths(0, [initialCode, "/daily"]);
+      await expectPaths(1, count === 2 ? ["/tickets", "/todos"] : ["/tickets"]);
+      if (count === 3) await expectPaths(2, ["/todos"]);
+    }
+    if (direction === "horizontal") {
+      const positions = await panes.evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().top));
+      if (positions.some((top, index) => index > 0 && positions[index - 1]! <= top)) throw new Error("Row panes are not ordered from bottom to top");
+    }
   }
 
   const divider = page.getByRole("separator", { name: "调整分栏大小", exact: true });
@@ -567,8 +605,8 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   const ratio = Number(await divider.getAttribute("aria-valuenow"));
   if (!(ratio < 47 && ratio > 0)) throw new Error(`Workspace divider did not resize, now ${ratio}%`);
   await page.reload();
-  await issueTab.waitFor();
-  await expectPaths(1, [ticketPath, "/settings", "/todos"]);
+  await tabs(1).first().waitFor();
+  await expectPaths(1, ["/tickets", "/todos"]);
   await page.waitForFunction((value) => document.querySelector(".workspace-divider")?.getAttribute("aria-valuenow") === value, String(ratio));
   await divider.dblclick();
   if (await divider.getAttribute("aria-valuenow") !== "50") throw new Error("Double-click did not reset pane sizes");
@@ -586,20 +624,81 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
     }
   };
   await dragBefore(tabWrappers(1).last(), tabWrappers(1).first());
-  await expectPaths(1, ["/todos", ticketPath, "/settings"]);
+  await expectPaths(1, ["/todos", "/tickets"]);
   await dragBefore(tabWrappers(1).first(), tabWrappers(0).first());
-  await expectPaths(0, ["/todos", codePath]);
-  await expectPaths(1, [ticketPath, "/settings"]);
+  await expectPaths(0, ["/todos", initialCode, "/daily"]);
+  await page.reload();
+  await nav("/tickets").click();
+  await nav("/todos").click();
+  await expectPaths(0, ["/todos", initialCode, "/daily"]);
   await mode("单页").click();
-  await expectPaths(0, ["/todos", codePath, ticketPath, "/settings"]);
-  if (await panes.count() !== 1) throw new Error("Single page layout did not combine the tabs");
-  await panes.nth(0).locator(".workspace-tab").first().getByRole("button").click();
-  await expectPaths(0, [codePath, ticketPath, "/settings"]);
+  await mode("三页").click();
+  await expectPaths(0, [initialCode, "/daily"]);
+  await expectPaths(1, ["/tickets"]);
+  await expectPaths(2, ["/todos"]);
+  await tabWrappers(2).first().getByRole("button").click();
+  const launcher = panes.nth(2).locator(".workspace-launcher");
+  await launcher.waitFor();
+  if (await launcher.locator('a[href="/settings"], a[href="/remote"]').count() !== 0) throw new Error("The launcher offers pages outside the workspace");
   await page.getByLabel("布局选项", { exact: true }).click();
   await page.getByRole("button", { name: "恢复默认布局", exact: true }).click();
   await expectPaths(0, ["/code"]);
   await expectPaths(1, ["/tickets"]);
   await page.waitForURL("**/code");
+  await checkWorkspaceAppearance(page);
+}
+
+async function checkWorkspaceAppearance(page: Page): Promise<void> {
+  const nav = (path: string) => page.locator(`.side a[href="${path}"]`);
+  await nav("/daily").click();
+  await nav("/code").click();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction((theme) => document.documentElement.dataset["theme"] === theme, colorScheme);
+    for (const width of [1440, 1024, 768]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const label of ["单页", "双页", "上下双", "三页"]) {
+        await page.getByRole("button", { name: label, exact: true }).click();
+        const problems = await page.evaluate(() => {
+          const issues: string[] = [];
+          const status = document.querySelector(".workspace-tools .workspace-status")?.getBoundingClientRect();
+          const mode = document.querySelector(".workspace-mode")!.getBoundingClientRect();
+          if (status === undefined || status.width === 0 || status.right > mode.left || mode.right > innerWidth
+            || document.querySelector(".side .hub-card, .conv-toolbar .brain-chip")) issues.push("Workspace status overlaps controls or is duplicated");
+          for (const pane of document.querySelectorAll(".workspace-pane:has(.workspace-tab)")) {
+            const tab = pane.querySelector(".workspace-tab.is-active")!;
+            const sheet = pane.querySelector(".workspace-content")!;
+            if (getComputedStyle(tab).backgroundColor !== getComputedStyle(sheet).backgroundColor
+              || Math.abs(tab.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top) > 1
+              || getComputedStyle(tab, "::after").content === "none"
+              || pane.querySelector(".workspace-tab .dot")) issues.push("Active tab does not join its pane as a folder tab");
+          }
+          if (document.documentElement.scrollWidth > innerWidth) issues.push("Workspace overflows narrow desktop");
+          return issues;
+        });
+        if (problems.length !== 0) throw new Error(problems.join("\n"));
+      }
+    }
+  }
+}
+
+async function checkWorkspaceStatus(browser: Browser, url: string): Promise<void> {
+  const page = await browser.newPage({ viewport: viewports.desktop });
+  try {
+    let socket: WebSocketRoute | undefined;
+    await page.routeWebSocket("**/ws", (route) => { socket = route; });
+    await page.goto(url + "/code");
+    const status = page.locator(".workspace-tools .workspace-status");
+    await status.locator('[title="hub 在线"] .dot--ok').waitFor();
+    socket!.send(JSON.stringify({ type: "brain", brain: { linked: true, model: "layout-check-model" } }));
+    await status.locator('[title="大脑 layout-check-model"] .dot--ok').waitFor();
+    socket!.send(JSON.stringify({ type: "brain", brain: { linked: false, model: null } }));
+    await status.locator('[title="大脑 未连接"] .dot--bad').waitFor();
+    await socket!.close();
+    await status.locator('[title="hub 正在重新连接"] .dot--warn').waitFor();
+  } finally {
+    await page.close();
+  }
 }
 
 async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
@@ -633,7 +732,10 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   await path(code, gardenTopic);
   await path(board, "/tickets");
   const links = await code.getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("href")));
-  if (links.join("|") !== ["/code", gardenTopic, wantedTicket].join("|")) throw new Error("Ticket details replaced a neighboring tab");
+  if (links.join("|") !== gardenTopic) throw new Error("Ticket details created a tab or replaced the linked page");
+  await page.waitForURL(`**${wantedTicket}`);
+  await page.keyboard.press("Escape");
+  await page.locator(".ticket-popup").waitFor({ state: "hidden" });
   if (await boardLink.getAttribute("aria-pressed") !== "true" || await codeLink.getAttribute("aria-pressed") !== "true") throw new Error("Default pane links are off");
 
   await select(boardFilter, plants);
@@ -681,10 +783,12 @@ async function checkLegacyScheduleProposals(browser: Browser, url: string, fixtu
       await confirm.waitFor();
       const layout = await checkLayout(page, width, { "confirm scheduled proposal": selector });
       if (layout.length > 0) throw new Error(layout.join("\n"));
-      const response = page.waitForResponse((answer) => answer.request().method() === "POST"
-        && new URL(answer.url()).pathname === `/api/flows/${flow}/revisions/1/confirm`);
-      await confirm.click();
-      if (!(await response).ok()) throw new Error(`Could not confirm migrated schedule on ${width}`);
+      const [response] = await Promise.all([
+        page.waitForResponse((answer) => answer.request().method() === "POST"
+          && new URL(answer.url()).pathname === `/api/flows/${flow}/revisions/1/confirm`),
+        confirm.click(),
+      ]);
+      if (!response.ok()) throw new Error(`Could not confirm migrated schedule on ${width}`);
       await confirm.waitFor({ state: "hidden" });
     } finally {
       await page.close();
@@ -732,12 +836,20 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
   }
 
   const panes = page.locator(".workspace-pane");
-  const neighbor = panes.nth(1);
-  const previewTabs = neighbor.locator('a[role="tab"][href*="#file="]');
-  await neighbor.locator(".fv").waitFor();
-  if (!await panes.first().locator(source).isVisible() || await panes.first().locator(".fv").count() > 0
+  const previewPane = panes.nth(name === "transfer" ? 2 : 1);
+  const sourcePane = panes.nth(name === "transfer" ? 1 : 0);
+  const previewTabs = previewPane.locator('a[role="tab"][href*="#file="]');
+  await previewPane.locator(".fv").waitFor();
+  if ((name !== "ticket-preview" && !await sourcePane.locator(source).isVisible()) || await sourcePane.locator(".fv").count() > 0
     || await previewTabs.getAttribute("aria-selected") !== "true") throw new Error("Preview did not leave its source visible in the neighboring pane");
 
+  if (name === "ticket-preview") {
+    if (await page.locator(".ticket-popup").isVisible()) throw new Error("Ticket popup covers its file preview");
+    await page.goBack();
+    await page.locator(".ticket-popup[open] .timeline").waitFor();
+    await page.goForward();
+    await viewer.locator(".fv-text").waitFor();
+  }
   if (name === "code-preview") {
     const opener = panes.first().locator(source).locator(".msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html });
     await opener.click();
@@ -756,7 +868,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
   if (name === "transfer") {
     const initial = await viewer.boundingBox();
     if (initial === null) throw new Error("Preview has no pane bounds");
-    await page.getByRole("separator").press("ArrowLeft");
+    await page.getByRole("separator").last().press("ArrowLeft");
     await page.waitForFunction((before) => (document.querySelector(".fv")?.getBoundingClientRect().width ?? 0) > before, initial.width);
     const stored = await page.evaluate(() => localStorage.getItem("desktop.workspace"));
     const [popup] = await Promise.all([page.waitForEvent("popup"), viewer.locator(".fv-external").click()]);
@@ -954,7 +1066,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "appearance") await page.locator("#accent-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "ticket" && phone) await page.locator(".panel-toggle").click();
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
-      if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout" || name === "linked-panes" && !phone) {
+      if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();
         await delivery.evaluate((entry) => entry.scrollIntoView({ block: "center", inline: "nearest" }));
       }
@@ -992,7 +1104,10 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
   try {
     const { url, fixture } = await Promise.race([ready, stopped]);
     browser = await chromium.launch({ executablePath, timeout: 0 });
-    if (mode.kind === "check") await checkMobileShell(browser, url, fixture);
+    if (mode.kind === "check") {
+      await checkMobileShell(browser, url, fixture);
+      await checkWorkspaceStatus(browser, url);
+    }
     const failures: string[] = [];
     for (const name of names) {
       for (const width of widths) {

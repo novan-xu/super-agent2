@@ -1,12 +1,12 @@
 import { chineseOf, type Conversation, type PageRoute, type Ticket, ticketProject, topicInScope } from "@super-agent2/protocol";
 import { conversationPage, type Address } from "../parts/route.js";
-import { activeTab, editTab, openTab, selectTab, withPane, type PageTab, type Workspace } from "./workspace.js";
+import { activeTab, editTab, findTab, locateTab, openTab, withPane, type Workspace } from "./workspace.js";
 import { scopeOfTopic, workbenchScope } from "./topic-scope.js";
 
 type Project = string | null;
 export type CanvasTicket = Pick<Ticket, "id" | "conversation" | "repository" | "project"> & Partial<Pick<Ticket, "code" | "title">>;
 
-export function ticketTabTitle(ticket: Pick<CanvasTicket, "code" | "title">): string | undefined {
+export function ticketTitle(ticket: Pick<CanvasTicket, "code" | "title">): string | undefined {
   return ticket.code === undefined || ticket.title === undefined ? undefined : `${ticket.code.toUpperCase()} ${chineseOf(ticket.title)}`;
 }
 
@@ -36,21 +36,16 @@ function recentTopic(topics: readonly Conversation[], scope: ReturnType<typeof w
       && topicInScope(topic, scope) && (latest === undefined || topic.updatedAt > latest.updatedAt) ? topic : latest, undefined);
 }
 
-function followConversation(workspace: Workspace, index: number, tab: PageTab, project: Project, topics: readonly Conversation[]): Workspace {
+function followConversation(workspace: Workspace, index: number, project: Project, topics: readonly Conversation[]): Workspace {
   const scope = workbenchScope(project);
   const topic = recentTopic(topics, scope);
-  const route = conversationPage(topic?.id ?? null, scope);
-  const address: Address = { route };
-  const existing = workspace.panes[index]?.tabs.find(({ address: entry }) => entry.preview === undefined &&
-    ((route.view === "daily" && entry.route.view === "daily")
-    || (entry.route.view === "code" && route.view === "code" && entry.route.conversation === route.conversation
-      && sameProject(projectOf(entry.route, topics), project))));
-  const samePage = tab.address.route.view === route.view || tab.address.route.view === "home" && route.view === "code";
-  const next = existing !== undefined ? selectTab(workspace, index, existing.id)
-    : samePage ? editTab(workspace, tab.id, (previous) => ({ ...previous, address, title: undefined }))
-    : openTab(workspace, index, address);
+  const address: Address = { route: conversationPage(topic?.id ?? null, scope) };
+  const existing = findTab(workspace, address);
+  if ((existing === undefined ? 0 : locateTab(workspace, existing.id)) !== index) return workspace;
+  const next = openTab(workspace, existing !== undefined && sameProject(projectOf(existing.address.route, topics), project)
+    ? existing.address : address);
   return topic === undefined && project !== null && next.topicPicker === undefined
-    ? { ...next, topicPicker: activeTab(next, index)?.id } : next;
+    ? { ...next, topicPicker: activeTab(next)?.id } : next;
 }
 
 function followProject(workspace: Workspace, source: number, project: Project, topics: readonly Conversation[]): Workspace {
@@ -61,7 +56,7 @@ function followProject(workspace: Workspace, source: number, project: Project, t
     if (tab.address.route.view === "tickets") {
       next = editTab(next, tab.id, (previous) => ({ ...previous, address: { route: { view: "tickets", repository: project } }, selectedTicket: undefined }));
     } else if (conversationRoute(tab.address.route)) {
-      next = followConversation(next, index, tab, project, topics);
+      next = followConversation(next, index, project, topics);
     }
   }
   return next.focused === workspace.focused ? next : { ...next, focused: workspace.focused };
@@ -96,16 +91,14 @@ export function openCanvasTicket(workspace: Workspace, source: number, board: st
     const topic = topics.find(({ id }) => id === ticket.conversation);
     const scope = topic === undefined ? workbenchScope(ticketProject(ticket)) : scopeOfTopic(topic);
     const route = conversationPage(ticket.conversation, scope);
-    next = openTab(next, linkedConversation, { route });
-    const project = projectOf(route, topics);
-    if (project !== undefined) next = followProject(next, source, project, topics);
-    next = { ...next, focused: workspace.focused };
+    const existing = findTab(next, { route });
+    const destination = existing === undefined ? 0 : locateTab(next, existing.id);
+    if (destination === linkedConversation) {
+      next = openTab(next, { route });
+      const project = projectOf(route, topics);
+      if (project !== undefined) next = followProject(next, source, project, topics);
+      next = { ...next, focused: workspace.focused };
+    }
   }
-  if (!detail) return next;
-  const adjacent = neighbors.filter((index) => Math.abs(index - source) === 1);
-  const destination = adjacent.find((index) => index !== linkedConversation) ?? adjacent[0] ?? source;
-  const tabbed = openTab(next, destination, { route: { view: "ticket", ticket: ticket.id } }, "tickets", destination !== linkedConversation);
-  const tab = tabbed.panes[destination]?.tabs.find(({ address: { route } }) => route.view === "ticket" && route.ticket === ticket.id);
-  const title = ticketTabTitle(ticket);
-  return tab === undefined || title === undefined ? tabbed : editTab(tabbed, tab.id, (previous) => ({ ...previous, title }));
+  return detail ? { ...next, ticket: { address: { route: { view: "ticket", ticket: ticket.id } }, origin: "tickets" } } : next;
 }

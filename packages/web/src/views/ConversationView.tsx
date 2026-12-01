@@ -282,6 +282,7 @@ export interface ConversationViewProps {
   readonly stream: TopicStreamState | null;
   readonly list: readonly Conversation[];
   readonly status: SocketStatus;
+  readonly showBrainStatus?: boolean;
   readonly linked: boolean;
   readonly model: string | null;
   readonly hrefOf: (conversation: string) => string;
@@ -379,7 +380,7 @@ export function ConversationView(props: ConversationViewProps) {
               </div>
             )}
             <span className="od-fill" />
-            <span className="brain-chip">
+            {props.showBrainStatus !== false && <span className="brain-chip">
             <span className={`dot ${!online ? "dot--warn" : props.linked ? "dot--ok" : "dot--bad"}`} />
             {online ? <span>{text("brain.name")}</span> : null}
             {!online ? (
@@ -389,7 +390,7 @@ export function ConversationView(props: ConversationViewProps) {
             ) : (
               <span>{text("brain.offline")}</span>
             )}
-            </span>
+            </span>}
           </div>
         </div>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry}

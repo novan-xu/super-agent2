@@ -1,7 +1,7 @@
 import { pagePath } from "@super-agent2/protocol";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Shell, type ShellProps } from "./Shell.js";
+import { HubStatus, Shell, type ShellProps } from "./Shell.js";
 
 const destinations = /<a class="(?:nav-btn|tab)" href="[^"]*" aria-label="([^"]+)"( aria-current="page")?/g;
 
@@ -11,9 +11,6 @@ function render(overrides: Partial<ShellProps> = {}): string {
     navigate: () => undefined,
     destinationOf: (view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: view === "code" ? "c1" : null } : view === "tickets" ? { view } : { view },
     hrefOf: (view) => view === "code" ? pagePath({ view, conversation: "c1" }) : `/${view}`,
-    status: "open",
-    linked: true,
-    model: "claude-opus-5-5",
     fill: true,
     toast: null,
     waiting: 0,
@@ -60,11 +57,15 @@ describe("Shell", () => {
     expect(render({ route: { view: "ticket", ticket: 4 }, ticketFrom: "history" })).toContain("<h1>设置</h1>");
   });
 
-  it("shows whether the hub and the brain are reachable", () => {
-    expect(render()).toContain("在线");
-    expect(render()).toContain("claude-opus-5-5");
-    expect(render({ status: "closed" })).toContain("正在重新连接");
-    expect(render({ linked: false })).toContain("未连接");
+  it("exposes both connection states in the compact status", () => {
+    const status = (online: boolean, linked: boolean) => renderToString(<HubStatus compact
+      status={online ? "open" : "closed"} linked={linked} model="claude-opus-5-5" />);
+    expect(status(true, true)).toContain('title="hub 在线"');
+    expect(status(true, true)).toContain('title="大脑 claude-opus-5-5"');
+    expect(status(false, true)).toContain('title="hub 正在重新连接"');
+    expect(status(false, true)).toContain('title="大脑 未连接"');
+    expect(status(true, false)).toContain('title="大脑 未连接"');
+    expect(render()).not.toContain("hub-card");
   });
 
   it("announces a failure", () => {

@@ -1,6 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import type { PageRoute, PageView } from "@super-agent2/protocol";
-import { remotePeerPrefix, type PeerStatus } from "@super-agent2/protocol";
+import { remotePeerPrefix, type PageRoute, type PageView, type PeerStatus } from "@super-agent2/protocol";
 import { type MouseEvent, type ReactNode, useId, useState } from "react";
 import type { SocketStatus } from "../hub/socket.js";
 import { Icon, type IconName, Logo } from "./icons.js";
@@ -32,8 +31,8 @@ function mainDestinations(hasPeers: boolean, hasTransfer: boolean): readonly Des
   return hasPeers ? [...available, remote] : available;
 }
 
-export function pageDestinations(hasPeers: boolean, hasTransfer: boolean): readonly Destination[] {
-  return [...mainDestinations(hasPeers, hasTransfer), ...foot];
+export function workspaceDestinations(hasTransfer: boolean): readonly Destination[] {
+  return mainDestinations(false, hasTransfer);
 }
 
 export function viewOf(route: PageRoute, ticketFrom: PageView = "tickets"): PageView {
@@ -70,7 +69,7 @@ interface PageFrameProps {
 
 export function PageFrame({ view, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
   const id = useId();
-  const hideTitle = headerTabs !== undefined && back === undefined || (desktop && subtitle == null);
+  const hideTitle = back === undefined && (headerTabs !== undefined || desktop && subtitle == null);
   const headerClass = headerTabs !== undefined ? "top top--workbench" : desktop && hideTitle && actions === undefined ? "top sr-only" : "top";
   return <div className="body" onClick={onClick}>
     <header className={headerClass}>
@@ -94,9 +93,6 @@ export interface ShellProps {
   readonly navigate: Navigate;
   readonly destinationOf: (view: PageView) => PageRoute;
   readonly hrefOf: (view: PageView) => string;
-  readonly status: SocketStatus;
-  readonly linked: boolean;
-  readonly model: string | null;
   readonly actions?: ReactNode;
   readonly headerTabs?: ReactNode;
   readonly fill: boolean;
@@ -117,18 +113,35 @@ export function countOf(view: PageView, waiting: number, settingsCount = 0): num
   return view === "tickets" ? waiting : view === "settings" || view === "more" ? settingsCount : 0;
 }
 
-export function HubStatus({ status, linked, model, collapsed = false }: Pick<ShellProps, "status" | "linked" | "model"> & { readonly collapsed?: boolean }) {
+export function HubStatus({ status, linked, model, compact = false }: {
+  readonly status: SocketStatus;
+  readonly linked: boolean;
+  readonly model: string | null;
+  readonly compact?: boolean;
+}) {
   const online = status === "open";
-  const lamp = (label: string) => (collapsed ? { tabIndex: 0, role: "img", "aria-label": label, title: label } : {});
+  if (compact) {
+    const brainOnline = online && linked;
+    const hubDetail = online ? text("hub.online") : text("hub.reconnecting");
+    const brainDetail = brainOnline ? model ?? text("hub.online") : text("brain.offline");
+    return <div className="workspace-status">
+      <span title={`${text("hub.name")} ${hubDetail}`}><i className={`dot ${online ? "dot--ok" : "dot--warn"}`} aria-hidden="true" />
+        <span>{text("hub.name")}</span><span className="sr-only">{hubDetail}</span>
+      </span>
+      <span title={`${text("brain.name")} ${brainDetail}`}><i className={`dot ${brainOnline ? "dot--ok" : "dot--bad"}`} aria-hidden="true" />
+        <span>{text("brain.name")}</span><span className="mono od-truncate">{brainDetail}</span>
+      </span>
+    </div>;
+  }
   return (
     <div className="hub-card">
       <div className="hub-line">
-        <span className={`dot ${online ? "dot--ok" : "dot--warn"}`} {...lamp(`${text("hub.name")} ${online ? text("hub.online") : text("hub.reconnecting")}`)} />
+        <span className={`dot ${online ? "dot--ok" : "dot--warn"}`} />
         <span>{text("hub.name")}</span>
         <span className="od-fill">{online ? text("hub.online") : text("hub.reconnecting")}</span>
       </div>
       <div className="hub-line">
-        <span className={`dot ${online && linked ? "dot--ok" : "dot--bad"}`} {...lamp(`${text("brain.name")} ${online && linked ? (model ?? text("hub.online")) : text("brain.offline")}`)} />
+        <span className={`dot ${online && linked ? "dot--ok" : "dot--bad"}`} />
         <span>{text("brain.name")}</span>
         <span className="od-fill mono od-truncate">{linked ? (model ?? "") : text("brain.offline")}</span>
       </div>
@@ -200,7 +213,6 @@ export function Shell(props: ShellProps) {
           <div className="side-allowance-full">{props.allowance}</div>
           <div className="side-allowance-rings">{props.collapsedAllowance}</div>
           <div className="side-foot">
-            <HubStatus status={props.status} linked={props.linked} model={props.model} collapsed={collapsed} />
             <ul className="nav">{foot.map(navItem)}</ul>
           </div>
         </nav>

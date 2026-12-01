@@ -30,7 +30,7 @@ describe("workspace links", () => {
 
   it("preserves a saved daily conversation and requests a picker for an empty repository", () => {
     const initial = freshWorkspace();
-    const daily = openTab(initial, 0, { route: { view: "daily", conversation: "personal" } });
+    const daily = openTab(initial, { route: { view: "daily", conversation: "personal" } });
     const code = selectTab(daily, 0, activeTab(initial, 0)!.id);
     const personal = change(code, 1, { view: "tickets", repository: null });
     expect(activeTab(personal, 0)?.id).toBe(activeTab(daily, 0)?.id);
@@ -51,30 +51,22 @@ describe("workspace links", () => {
     expect(routes(independent)).toMatchObject([{ view: "code", repository }, { view: "tickets", repository: null }]);
   });
 
-  it("shares the project between two conversation panes", () => {
-    const initial = openTab(freshWorkspace(), 1, { route: { view: "code", conversation: "second", repository: second } });
-    const linked = change(initial, 0, { view: "code", conversation: "first" });
-    expect(routes(linked)).toMatchObject([{ view: "code", conversation: "first" }, { view: "code", conversation: "latest", repository }]);
-    expect(routes(change(linked, 1, { view: "daily", conversation: "personal" }))).toMatchObject([
-      { view: "daily", conversation: "personal" }, { view: "daily", conversation: "personal" },
-    ]);
-  });
-
-  it("keeps a linked conversation visible and adds ticket details in its neighboring pane", () => {
+  it("updates the existing conversation when a linked board opens a ticket", () => {
     const initial = freshWorkspace();
     const board = activeTab(initial, 1)!;
-    const ticket = { id: 7, repository, conversation: "first", code: "aa", title: { en: "Review", zh: "复核" } };
+    const code = activeTab(initial, 0)!;
+    const ticket = { id: 7, repository, conversation: "first" };
     const selected = openCanvasTicket(initial, 1, board.id, ticket, topics, true);
     expect(routes(selected)).toMatchObject([{ view: "code", repository, conversation: "first" }, { view: "tickets" }]);
     expect(activeTab(selected, 1)?.selectedTicket).toBe(7);
-    expect(selected.panes[0]?.tabs).toContain(activeTab(initial, 0));
-    expect(selected.panes[0]?.tabs).toContainEqual(expect.objectContaining({ title: "AA 复核", address: { route: { view: "ticket", ticket: 7 } } }));
-    expect(openCanvasTicket(selected, 1, board.id, ticket, topics, true).panes[0]?.tabs).toHaveLength(3);
+    expect(selected.panes[0]?.tabs.map(({ id }) => id)).toEqual([code.id]);
+    expect(selected.ticket).toEqual({ origin: "tickets", address: { route: { view: "ticket", ticket: 7 } } });
+    expect(selected.panes[1]?.tabs.map(({ id }) => id)).toEqual([board.id]);
 
     const single = selectTab(switchLayout(initial, "single"), 0, board.id);
-    expect(routes(openCanvasTicket(single, 0, board.id, ticket, topics, true))).toEqual([{ view: "ticket", ticket: 7 }]);
     const pending = openCanvasTicket(single, 0, board.id, ticket, topics, false);
     expect(routes(pending)).toEqual([{ view: "tickets" }]);
     expect(activeTab(pending, 0)?.selectedTicket).toBe(7);
+    expect(pending.ticket).toBeUndefined();
   });
 });

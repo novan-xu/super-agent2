@@ -7,6 +7,8 @@ import { followLink } from "./Shell.js";
 
 interface WorkspaceProps {
   readonly workspace: Workspace;
+  readonly status: ReactNode;
+  readonly hidden: boolean;
   readonly title: (tab: PageTab) => string;
   readonly layout: (mode: Layout) => void;
   readonly reset: () => void;
@@ -16,7 +18,7 @@ interface WorkspaceProps {
   readonly select: (pane: number, tab: string) => void;
   readonly close: (pane: number, tab: string) => void;
   readonly move: (tab: string, pane: number, before?: string) => void;
-  readonly launcher: (pane: number) => ReactNode;
+  readonly launcher: ReactNode;
   readonly page: (pane: number, tab: PageTab | undefined) => ReactNode;
 }
 
@@ -51,7 +53,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
   const available = Math.max(0, length - (count - 1) * dividerSize);
   const min = available === 0 ? 0 : paneMinimum(axis, available, count) / available;
   const sizes = fitSizes(workspace.sizes[layout] ?? equalSizes(count), min);
-  const tracks = sizes.map((size) => `minmax(0, ${size}fr)`).join(` ${dividerSize}px `);
+  const tracks = (horizontal ? sizes : sizes.toReversed()).map((size) => `minmax(0, ${size}fr)`).join(` ${dividerSize}px `);
   const style: CSSProperties = horizontal ? { gridTemplateColumns: tracks } : { gridTemplateRows: tracks };
   useLayoutEffect(() => {
     const element = grid.current;
@@ -94,8 +96,9 @@ export function DesktopWorkspace(props: WorkspaceProps) {
     draggedTab.current = null;
     setDrop(null);
   };
-  return <div className="desktop-workspace">
+  return <div className="desktop-workspace" hidden={props.hidden}>
     <div className="workspace-tools">
+      {props.status}
       {(Object.keys(layouts) as Layout[]).map((mode) => <button type="button" className="icon-btn workspace-mode"
         key={mode} aria-label={text(`workspace.layout.${mode}`)} title={text(`workspace.layout.${mode}`)}
         aria-pressed={layout === mode} onClick={() => { drag.current = null; props.layout(mode); }}><LayoutIcon mode={mode} /></button>)}
@@ -108,7 +111,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
     </div>
     <div className="workspace-grid" ref={grid} style={style} data-layout={layout}>
       {panes.map((pane, index) => {
-        const position = horizontal ? { gridColumn: index * 2 + 1, gridRow: 1 } : { gridColumn: 1, gridRow: index * 2 + 1 };
+        const position = horizontal ? { gridColumn: index * 2 + 1, gridRow: 1 } : { gridColumn: 1, gridRow: (count - index) * 2 - 1 };
         const active = activeTab(workspace, index);
         const label = text("workspace.pane", { number: index + 1 });
         const panelId = `${id}-pane-${index}`;
@@ -124,7 +127,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
                   const bounds = event.currentTarget.getBoundingClientRect();
                   return event.clientX < (bounds.left + bounds.right) / 2 ? tab.id : pane.tabs[at + 1]?.id;
                 };
-                return <div className="workspace-tab" key={tab.id} data-active={selected} data-drop={drop?.pane === index && drop.before === tab.id} draggable
+                return <div className={selected ? "workspace-tab is-active" : "workspace-tab"} key={tab.id} data-active={selected} data-drop={drop?.pane === index && drop.before === tab.id} draggable
                   onDragStart={(event) => {
                     event.dataTransfer.setData(tabType, tab.id);
                     event.dataTransfer.effectAllowed = "move";
@@ -164,18 +167,18 @@ export function DesktopWorkspace(props: WorkspaceProps) {
             aria-labelledby={active === undefined ? undefined : `${id}-tab-${active.id}`} tabIndex={-1}
             onPointerDownCapture={() => props.focus(index)} onFocusCapture={() => props.focus(index)}>
             {props.page(index, active)}
-            {active === undefined ? props.launcher(index) : null}
+            {active === undefined ? props.launcher : null}
           </div>
         </section>;
       })}
       {Array.from({ length: count - 1 }, (_, index) => {
-        const position = horizontal ? { gridColumn: index * 2 + 2, gridRow: 1 } : { gridColumn: 1, gridRow: index * 2 + 2 };
-        const previous = sizes.slice(0, index).reduce((sum, size) => sum + size, 0);
+        const position = horizontal ? { gridColumn: index * 2 + 2, gridRow: 1 } : { gridColumn: 1, gridRow: (count - index - 1) * 2 };
+        const previous = (horizontal ? sizes.slice(0, index) : sizes.slice(index + 2)).reduce((sum, size) => sum + size, 0);
         const pair = sizes[index]! + sizes[index + 1]!;
         return <div className={`workspace-divider workspace-divider--${axis}`} key={`${layout}-${index}`} style={position} tabIndex={0} role="separator"
           aria-label={text("workspace.resize")} aria-orientation={horizontal ? "vertical" : "horizontal"} aria-controls={`${id}-pane-${index}`}
           aria-valuemin={Math.round(100 * (previous + min))} aria-valuemax={Math.round(100 * (previous + pair - min))}
-          aria-valuenow={Math.round(100 * (previous + sizes[index]!))}
+          aria-valuenow={Math.round(100 * (previous + sizes[horizontal ? index : index + 1]!))}
           onDoubleClick={() => props.resize(layout, equalSizes(count))}
           onPointerDown={(event) => {
             if (event.button !== 0) return;
@@ -185,7 +188,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
           }}
           onPointerMove={(event) => {
             const current = drag.current;
-            if (current?.index === index && current.pointer === event.pointerId) resize(index, (horizontal ? event.clientX : event.clientY) - current.start, current.sizes);
+            if (current?.index === index && current.pointer === event.pointerId) resize(index, horizontal ? event.clientX - current.start : current.start - event.clientY, current.sizes);
           }}
           onLostPointerCapture={() => { drag.current = null; }}
           onKeyDown={(event) => {
@@ -193,7 +196,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
               : event.key === "Home" ? -available : event.key === "End" ? available : 0;
             if (step === 0) return;
             event.preventDefault();
-            resize(index, step);
+            resize(index, horizontal ? step : -step);
           }} />;
       })}
     </div>

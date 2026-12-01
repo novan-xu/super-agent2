@@ -1273,7 +1273,15 @@ Changed by this design:
   Each brain answer and each owner message has a small topic label that opens the topic view.
   The label also shows the repository when reading all of 代码.
 - The default desktop layout puts 代码 on the left and 工单 on the right.
-  代码, 日常 and 传输 have their own addresses and navigation entries.
+  The workspace has at most one tab each for 代码, 日常, 工单, 待办, 流程 and 传输.
+  Opening a topic or repository changes the filter on its existing page.
+  Tabs fill the selected layout left to right in columns and bottom to top in rows.
+  代码 and 日常 share the first pane, followed by 工单, 待办, 流程, 传输 and individual file previews.
+  Extra tabs stack in the last pane.
+  A dragged tab keeps its assigned pane through reloads until the owner moves it back, switches layouts or restores the default layout.
+  设置 and 远程控制 open outside the workspace.
+  The live hub and brain indicators sit in the top bar immediately before the layout buttons.
+  Desktop ticket details open in a dialog over the workspace and can be shared by URL.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
   The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.
   Each pane remembers its link setting, and 全部 on 工单 leaves the conversation's project in place.
@@ -1282,7 +1290,7 @@ Changed by this design:
   其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.
   A settings section, the remote page and the flow page have a back link to 其他.
   Back from a ticket restores the source page and its repository filter when opened from 工单.
-- On desktop, clicking a file opens an active preview tab in a neighboring pane or adds a tab to the current pane in the single-pane layout.
+- On desktop, clicking a file opens an active preview tab at the lowest priority in the current workspace layout.
   Opening a file that already has a tab selects it.
   The preview toolbar shows the file name and provides download, browser-tab, and group navigation actions.
   On phones, the preview fills the screen and Back or the close button returns to the source page.

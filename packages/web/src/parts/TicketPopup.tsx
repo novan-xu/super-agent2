@@ -1,0 +1,27 @@
+import { text } from "@super-agent2/catalog";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { Icon } from "./icons.js";
+
+export function TicketPopup({ close, children }: { readonly close: () => void; readonly children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  return <dialog className="ticket-popup" ref={dialog} aria-label={text("ticket.popup")}
+    onCancel={(event) => {
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      close();
+    }}
+    onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <div className="ticket-popup-content workspace-content">
+      <button type="button" className="icon-btn ticket-popup-close" aria-label={text("ticket.popupClose")} title={text("ticket.popupClose")} onClick={close}>
+        <Icon name="x" />
+      </button>
+      {children}
+    </div>
+  </dialog>;
+}
