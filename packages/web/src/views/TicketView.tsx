@@ -34,6 +34,7 @@ export interface TicketViewProps {
   readonly actions: TicketActions;
   readonly origin: TicketOrigin;
   readonly backHref: string;
+  readonly backLabel?: string | undefined;
   readonly back: () => void;
   readonly ticketHref: (ticket: number) => string;
   readonly openTicket: (ticket: number) => void;
@@ -673,7 +674,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
   );
 }
 
-export function TicketView({ detail, known, actions, origin, backHref, back, ticketHref, openTicket, now }: TicketViewProps) {
+export function TicketView({ detail, known, actions, origin, backHref, backLabel, back, ticketHref, openTicket, now }: TicketViewProps) {
   const entries = useMemo(() => (detail === null ? [] : timeline(detail)), [detail]);
   const following = useRef(false);
   const [ends, setEnds] = useState({ top: true, bottom: true });
@@ -746,7 +747,7 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
   const backLink = (
     <a className="back" href={backHref} onClick={(event) => followLink(event, back)}>
       <Icon name="back" />
-      {text(`navigation.${origin}`)}
+      {backLabel ?? text(`navigation.${origin}`)}
     </a>
   );
 

@@ -1,7 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import type { AllowanceReport } from "@super-agent2/protocol";
-import { useContext, useRef } from "react";
-import { compactValue, providersOf, usageTone, type ProviderView } from "../live/allowance.js";
+import { useContext } from "react";
+import { providersOf, usageTone, type ProviderView } from "../live/allowance.js";
 import { FeatureContext, programForProvider } from "../live/features.js";
 import { Icon } from "./icons.js";
 
@@ -34,9 +34,6 @@ function useProviders(report: AllowanceReport | null, now: number): ProviderView
       : [];
   });
 }
-function Panel({ providers, refresh }: { readonly providers: readonly ProviderView[]; readonly refresh: () => void }) {
-  return <div className="allowance-panel"><div className="allowance-heading"><strong>{text("allowance.title")}</strong><button className="icon-btn" type="button" aria-label={text("allowance.refresh")} title={text("allowance.refresh")} onClick={refresh}><Icon name="history" /></button></div>{providers.map((provider) => <Provider key={provider.id} provider={provider} />)}</div>;
-}
 export function AllowanceSidebar({ report, now }: { readonly report: AllowanceReport | null; readonly now: number }) {
   const providers = useProviders(report, now);
   return providers.length === 0 ? null : <div className="allowance-sidebar"><div className="allowance-panel">{providers.map((provider) => <Provider key={provider.id} provider={provider} />)}</div></div>;
@@ -59,8 +56,15 @@ export function AllowanceRings({ report, now }: { readonly report: AllowanceRepo
     </div>;
   })}</div>;
 }
-export function AllowanceCompact(props: { readonly report: AllowanceReport | null; readonly now: number; readonly refresh: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const providers = useProviders(props.report, props.now);
-  return providers.length === 0 ? null : <div className="allowance-mobile"><button className="allowance-compact" type="button" aria-label={text("allowance.open")} onClick={() => dialog.current?.showModal()}>{providers.map((provider) => <span className={`allowance-text--${provider.tone}`} key={provider.id}>{provider.compactName} {provider.unavailableUntil !== undefined ? text("allowance.unavailable") : compactValue(provider) ?? text("allowance.unknown")}</span>)}</button><dialog className="dlg allowance-dialog" ref={dialog} aria-label={text("allowance.title")}><button className="icon-btn allowance-close" type="button" aria-label={text("allowance.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button><Panel providers={providers} refresh={props.refresh} /></dialog></div>;
+export function AllowanceDetails({ report, now, refresh }: { readonly report: AllowanceReport | null; readonly now: number; readonly refresh: () => void }) {
+  const providers = useProviders(report, now);
+  return <details className="more-allowance">
+    <summary className="nav-btn"><Icon name="hub" /><span className="nav-label">{text("allowance.title")}</span><Icon name="down" /></summary>
+    <div className="allowance-panel">
+      <div className="allowance-heading">
+        <button className="icon-btn" type="button" aria-label={text("allowance.refresh")} title={text("allowance.refresh")} onClick={refresh}><Icon name="history" /></button>
+      </div>
+      {providers.length === 0 ? <p className="muted">{text("allowance.unknown")}</p> : providers.map((provider) => <Provider key={provider.id} provider={provider} />)}
+    </div>
+  </details>;
 }

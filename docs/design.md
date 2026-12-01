@@ -1278,6 +1278,10 @@ Changed by this design:
   The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.
   Each pane remembers its link setting, and 全部 on 工单 leaves the conversation's project in place.
   A repository selected on 工单 opens the linked conversation's latest active topic or the topic picker if there are no active topics.
+- On phones the bottom navigation shows 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
+  其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.
+  A settings section, the remote page and the flow page have a back link to 其他.
+  Back from a ticket restores the source page and its repository filter when opened from 工单.
 - On desktop, clicking a file opens an active preview tab in a neighboring pane or adds a tab to the current pane in the single-pane layout.
   Opening a file that already has a tab selects it.
   The preview toolbar shows the file name and provides download, browser-tab, and group navigation actions.

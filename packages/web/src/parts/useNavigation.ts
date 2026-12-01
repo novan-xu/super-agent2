@@ -1,4 +1,4 @@
-import type { Conversation } from "@super-agent2/protocol";
+import type { Conversation, PageRoute } from "@super-agent2/protocol";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { activeTab, defaultPages, editTab, freshWorkspace, locateTab, openFileTab, openTab, readWorkspace, restoreAddress, selectTab, writeWorkspace, type Workspace } from "../live/workspace.js";
 import { type CanvasTicket, openCanvasTicket, syncFromPane, togglePaneLink } from "../live/workspace-links.js";
@@ -29,6 +29,8 @@ interface BrowserEntry {
   readonly pane: number;
   readonly files?: readonly ViewFile[] | undefined;
   readonly fromPage?: true;
+  readonly from?: string | undefined;
+  readonly origin?: TicketOrigin | undefined;
 }
 interface PhonePage {
   readonly address: Address;
@@ -57,8 +59,9 @@ function writeDesktopAddress(workspace: Workspace, mode: HistoryMode): void {
   writeAddress(tab?.address ?? home, mode, { tab: tab?.id ?? null, pane: workspace.focused, files: tab?.previewFiles });
 }
 
-function phonePage(address: Address, origin?: TicketOrigin): PhonePage {
-  return { address, origin, files: address.preview === undefined ? undefined : previewFiles(address.preview.file, browserEntry().files) };
+function phonePage(address: Address): PhonePage {
+  const entry = browserEntry();
+  return { address, origin: entry.origin, files: address.preview === undefined ? undefined : previewFiles(address.preview.file, entry.files) };
 }
 
 export function useNavigation(topics: readonly Conversation[]) {
@@ -99,7 +102,7 @@ export function useNavigation(topics: readonly Conversation[]) {
     const changed = () => {
       const address = browserAddress();
       if (!desktop) {
-        setPhone((previous) => addressPath(previous.address) === addressPath(address) ? previous : phonePage(address, previous.origin));
+        setPhone((previous) => addressPath(previous.address) === addressPath(address) ? previous : phonePage(address));
         if (addressPath(address) !== location.pathname + location.search + location.hash) writeAddress(address, "replace");
         return;
       }
@@ -133,8 +136,13 @@ export function useNavigation(topics: readonly Conversation[]) {
   const open = useCallback((requested: Address, options: { pane?: number; replaceTab?: string; replace?: boolean; origin?: TicketOrigin } = {}) => {
     const address = { ...requested, route: namedPage(requested.route) };
     if (!desktop) {
-      writeAddress(address, options.replace ? "replace" : "push");
-      setPhone((previous) => ({ address, origin: options.origin ?? previous.origin }));
+      const previous = browserAddress();
+      const entry = browserEntry();
+      const from = options.replace ? entry.from : addressPath(previous);
+      const origin = address.route.view === "ticket" ? options.origin ?? (previous.route.view === "ticket" ? entry.origin : undefined) : undefined;
+      if (addressPath(address) === addressPath(previous) && origin === entry.origin) return;
+      writeAddress(address, options.replace ? "replace" : "push", { tab: null, pane: 0, from, origin });
+      setPhone({ address, origin });
       return;
     }
     apply((state) => {
@@ -147,6 +155,11 @@ export function useNavigation(topics: readonly Conversation[]) {
       return options.replace ? next : syncFromPane(next, index, liveTopics.current);
     }, options.replace ? "replace" : "push");
   }, [apply, desktop]);
+  const backOnPhone = useCallback((fallback: PageRoute, returnToSource = false) => {
+    const from = browserEntry().from;
+    if (from !== undefined && (returnToSource || from === addressPath({ route: fallback }))) history.back();
+    else open({ route: fallback }, { replace: true });
+  }, [open]);
   const select = useCallback((pane: number, id: string) => {
     apply((state) => syncFromPane(selectTab(state, pane, id), pane, liveTopics.current));
   }, [apply]);
@@ -173,7 +186,7 @@ export function useNavigation(topics: readonly Conversation[]) {
     const address: Address = { ...phone.address, preview: { file, ...(standalone ? { standalone: true } : {}) } };
     const paging = phone.address.preview !== undefined;
     const fromPage = !standalone && (!paging || browserEntry().fromPage) ? true : undefined;
-    writeAddress(address, paging ? "replace" : "push", { tab: null, pane: 0, files, ...(fromPage === undefined ? {} : { fromPage }) });
+    writeAddress(address, paging ? "replace" : "push", { tab: null, pane: 0, files, origin: phone.origin, ...(fromPage === undefined ? {} : { fromPage }) });
     setPhone({ address, files, origin: phone.origin });
   }, [apply, desktop, phone, standalone]);
   const closePreview = useCallback(() => {
@@ -182,5 +195,5 @@ export function useNavigation(topics: readonly Conversation[]) {
     else if (browserEntry().fromPage) history.back();
     else open(address, { replace: true });
   }, [open, phone.address, standalone]);
-  return { desktop, standalone, phone, workspace, apply, open, select, toggleLink, clearTopicPicker, openBoardTicket, openPreview, closePreview };
+  return { desktop, standalone, phone, workspace, apply, open, select, toggleLink, clearTopicPicker, openBoardTicket, openPreview, closePreview, backOnPhone };
 }

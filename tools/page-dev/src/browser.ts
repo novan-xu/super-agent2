@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { pagePath, type PageRoute } from "@super-agent2/protocol";
+import { pagePath, type PageRoute, settingsSections } from "@super-agent2/protocol";
 import { chromium, type Browser, type Locator, type Page } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
@@ -13,6 +13,7 @@ import type { LayoutFixture } from "./layout-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof viewports;
+const phoneTabs = ["/todos", "/tickets", "/code", "/daily", "/transfer", "/more"];
 
 interface View {
   readonly route: PageRoute | ((fixture: LayoutFixture) => PageRoute);
@@ -322,9 +323,15 @@ const views = {
   },
   settings: {
     route: { view: "settings" },
-    ready: (width) => width === "phone" ? ".set-nav" : ".load-fields",
-    targets: settingsMenu,
-    desktop: { "machine load settings": ".load-fields input" },
+    ready: (width) => width === "phone" ? ".more-nav" : ".load-fields",
+    targets: {},
+    phone: { "other menu": ".more-nav" },
+    desktop: { ...settingsMenu, "machine load settings": ".load-fields input" },
+  },
+  more: {
+    route: { view: "more" },
+    ready: ".more-nav",
+    targets: { "other menu": ".more-nav", "navigation links": ".more-nav .nav-btn", "status and quota": ".more-status" },
   },
   repositories: {
     route: { view: "settings", section: "repositories" },
@@ -436,6 +443,8 @@ async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFi
     try {
       await page.goto(url + pagePath({ view: "ticket", ticket: fixture.ticket }));
       await page.locator(".timeline").waitFor();
+      const nav = await page.locator(".tabbar a").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+      if (nav.join("|") !== phoneTabs.join("|")) throw new Error(`Unexpected phone navigation at ${viewport.width}px: ${nav.join(", ")}`);
       const result = await page.evaluate(() => {
         const pane = document.querySelector<HTMLElement>(".main")!;
         const target = document.querySelector<HTMLElement>(".timeline")!;
@@ -448,6 +457,60 @@ async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFi
       await page.close();
     }
   }
+}
+
+async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise<void> {
+  page.setDefaultTimeout(12_000);
+  const tabs = page.locator(".tabbar a");
+  const labels = await tabs.locator(":scope > span:nth-child(2)").allTextContents();
+  if (labels.join("|") !== "待办|工单|代码|日常|传输|其他" || await page.locator(".workspace-pane, .workspace-mode").count() !== 0) {
+    throw new Error("Phone navigation does not show the six tabs by themselves");
+  }
+  const paths = await page.locator(".more-nav a").evaluateAll((links) => links.map((link) => link.getAttribute("href")).sort());
+  const expected = ["/flows", "/remote", ...settingsSections.map((section) => `/settings/${section}`)].sort();
+  if (paths.join("|") !== expected.join("|")) throw new Error("The Other page is missing settings or secondary destinations");
+  await page.locator(".more-allowance summary").click();
+  await page.locator(".more-allowance .allowance-panel").waitFor();
+  await page.locator(".more-status .hub-card").waitFor();
+
+  for (const path of phoneTabs) {
+    await page.locator(`.tabbar a[href="${path}"]`).click();
+    await page.waitForURL((url) => url.pathname === path);
+    await page.locator(`.tabbar a[href="${path}"][aria-current="page"]`).waitFor();
+    const problems = await checkLayout(page, "phone", { "bottom navigation": ".tabbar" });
+    if (problems.length > 0) throw new Error(`${path}: ${problems.join(", ")}`);
+  }
+
+  for (const path of expected) {
+    await page.locator(`.more-nav a[href="${path}"]`).click();
+    await page.waitForURL((url) => url.pathname === path);
+    await page.locator('.tabbar a[href="/more"][aria-current="page"]').waitFor();
+    const problems = await checkLayout(page, "phone", { "back to Other": ".top-back" });
+    if (problems.length > 0) throw new Error(`${path}: ${problems.join(", ")}`);
+    await page.locator(".top-back").click();
+    await page.waitForURL((url) => url.pathname === "/more");
+  }
+
+  await page.locator('.tabbar a[href="/tickets"]').click();
+  const canvas = page.locator(".wb-canvas");
+  const filter = page.locator(".top .repository-filter");
+  await filter.selectOption("demo/garden-notes");
+  const filtered = pagePath({ view: "tickets", repository: "demo/garden-notes" });
+  await page.waitForURL(`**${filtered}`);
+  const ticket = canvas.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`);
+  await ticket.click();
+  await page.waitForURL(`**/tickets/${fixture.ticket}`);
+  await page.locator(".dhead .back").click();
+  await page.waitForURL(`**${filtered}`);
+  if (await filter.inputValue() !== "demo/garden-notes") throw new Error("Returning from a ticket lost the board filter");
+  await page.goForward();
+  await page.waitForURL(`**/tickets/${fixture.ticket}`);
+  await page.goBack();
+  await page.waitForURL(`**${filtered}`);
+
+  await page.goto(new URL("/settings/appearance", page.url()).href);
+  await page.locator(".set-back").click();
+  await page.waitForURL((url) => url.pathname === "/more");
 }
 
 async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
@@ -851,6 +914,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (phone && await page.locator(".workspace-link").count() !== 0) issues.push("Pane links are visible on phone");
       if (!phone) await checkLinkedWorkspace(page, fixture);
     }
+    if (mode.kind === "check" && phone && name === "more" && issues.length === 0) await checkPhoneNavigation(page, fixture);
     if (mode.kind === "check" && name === "machines" && width === "desktop" && issues.length === 0) await checkLoadSettings(page);
     if (view.after !== undefined && issues.length === 0) {
       await view.after(page, width, fixture);

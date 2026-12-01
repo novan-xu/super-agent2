@@ -14,9 +14,9 @@ import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, topicSco
 import { initialPushFacts, pushPhase } from "./live/push.js";
 import type { Verdict } from "./live/waiting.js";
 import { Icon } from "./parts/icons.js";
-import { AllowanceSidebar, AllowanceRings } from "./parts/Allowance.js";
+import { AllowanceDetails, AllowanceSidebar, AllowanceRings } from "./parts/Allowance.js";
 import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
-import { followLink, pageDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
+import { followLink, HubStatus, pageDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
 import { FilePreviewPage, FilePreviewProvider } from "./parts/FilePreview.js";
 import { storageOf, useNavigation } from "./parts/useNavigation.js";
@@ -36,6 +36,7 @@ import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDi
 import { CanvasWorkbench } from "./views/CanvasWorkbench.js";
 import { type SettingsActions, settingsSectionEnabled, SettingsView } from "./views/SettingsView.js";
 import { RemoteView } from "./views/RemoteView.js";
+import { MoreView } from "./views/MoreView.js";
 import { TodosView } from "./views/TodosView.js";
 import { type Appearance, appearanceEvent, readAppearance, writeAppearance, themeKey, accentKey } from "./live/appearance.js";
 
@@ -139,6 +140,7 @@ interface RoutedPageProps {
   readonly page: PageState;
   readonly openAddress: OpenAddress;
   readonly openBoardTicket: OpenBoardTicket;
+  readonly backOnPhone: ReturnType<typeof useNavigation>["backOnPhone"];
   readonly clearTopicPicker: (tab: string) => void;
   readonly requestPicker?: boolean | undefined;
   readonly selectedTicket?: number | undefined;
@@ -175,7 +177,7 @@ export function App() {
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   const controller = usePageController(showFailure, true);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
-  const { desktop, standalone, phone, workspace, apply, open, select, toggleLink, clearTopicPicker, openBoardTicket, openPreview, closePreview } = useNavigation(page.list);
+  const { desktop, standalone, phone, workspace, apply, open, select, toggleLink, clearTopicPicker, openBoardTicket, openPreview, closePreview, backOnPhone } = useNavigation(page.list);
   const peer = remoteName();
   const reportedFeatures = page.settings === null ? emptyFeatures : page.settings.features;
   const features = peer === undefined || reportedFeatures === undefined ? reportedFeatures
@@ -225,7 +227,7 @@ export function App() {
     : selected === undefined ? text("app.name") : `${tabTitle(selected, page)} · ${text("app.name")}`;
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { openAddress: open, openBoardTicket, clearTopicPicker, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast };
+  const routed = { openAddress: open, openBoardTicket, backOnPhone, clearTopicPicker, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast };
   const navigate: Navigate = (route, replace) => open({ route }, { replace });
   const contents = desktop
     ? <DesktopWorkspace workspace={workspace} title={(tab) => tabTitle(tab, page)}
@@ -268,7 +270,7 @@ export function App() {
   </FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, openAddress, openBoardTicket, clearTopicPicker, requestPicker, selectedTicket, pane, tabId, publish, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, clearTopicPicker, requestPicker, selectedTicket, pane, tabId, publish, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast }: RoutedPageProps) {
   const { route } = address;
   const desktop = pane !== undefined;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { pane, replace, replaceTab: replace ? tabId : undefined }), [openAddress, pane, tabId]);
@@ -289,7 +291,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, c
     const url = new URL(link.href, window.location.href);
     if (url.origin !== window.location.origin || remotePeerRoute(url.pathname)?.name !== remoteName()) return;
     const target = addressOf(url);
-    if (target !== undefined) followLink(event, () => openAddress(target, { pane }));
+    if (target === undefined || (!desktop && (target.route.view !== "ticket" || link.target === "_blank"))) return;
+    followLink(event, () => openAddress(target, { pane, origin: !desktop && inFlows ? "flows" : undefined }));
   };
 
   const inWorkbench = route.view === "tickets";
@@ -349,8 +352,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, c
   const inTransfer = route.view === "transfer";
   const conversationId = inFlows && flowId !== undefined ? flowTopic : isTopic ? route.conversation : null;
   useEffect(() => {
-    if (inTransfer && transferAvailable === false) navigate({ view: "code", conversation: null }, true);
-  }, [inTransfer, navigate, transferAvailable]);
+    if (desktop && inTransfer && transferAvailable === false) navigate({ view: "code", conversation: null }, true);
+  }, [desktop, inTransfer, navigate, transferAvailable]);
   const inStream = inConversation && conversationId === null;
   const currentTopic = page.current?.id === conversationId ? page.current : null;
   const selectedTopic = currentTopic?.conversation ?? page.list.find((topic) => topic.id === conversationId);
@@ -390,18 +393,22 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, c
   }, []);
 
   useEffect(() => {
-    if ((route.view === "settings" || route.view === "tickets" || route.view === "code" || route.view === "home" || route.view === "flows") && page.settings === null && page.status === "open") {
+    if ((route.view === "more" || route.view === "settings" || route.view === "tickets" || route.view === "code" || route.view === "home" || route.view === "flows"
+      || (!desktop && inTransfer)) && page.settings === null && page.status === "open") {
       void controller.loadSettings();
     }
-  }, [controller, route.view, page.settings, page.status]);
+  }, [controller, desktop, inTransfer, route.view, page.settings, page.status]);
 
   const inRepositories = route.view === "settings" && "section" in route && route.section === "repositories";
   const section = route.view === "settings" && "section" in route ? route.section : null;
+  const phoneSettingsIndex = !desktop && route.view === "settings" && section === null;
+  const inMore = route.view === "more" || phoneSettingsIndex;
   useEffect(() => {
-    if (page.settings !== null && section !== null && !settingsSectionEnabled(section, page.settings)) {
+    if (phoneSettingsIndex) navigate({ view: "more" }, true);
+    if (desktop && page.settings !== null && section !== null && !settingsSectionEnabled(section, page.settings)) {
       navigate({ view: "settings" }, true);
     }
-  }, [navigate, page.settings, section]);
+  }, [desktop, navigate, page.settings, phoneSettingsIndex, section]);
   useEffect(() => {
     if (inRepositories && page.status === "open") void hubApi.refreshRepositories();
   }, [inRepositories, page.status]);
@@ -493,7 +500,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, c
     return () => { active = false; };
   }, [legacySchedules, navigate]);
   const backRoute: PageRoute = origin === "history" ? { view: "settings", section: "history" } : destinationOf(origin);
-  const backFromTicket = useCallback(() => navigate(backRoute), [navigate, origin]);
+  const backFromTicket = () => desktop ? navigate(backRoute) : backOnPhone(backRoute, true);
   const searchHistory = useCallback((query: string) => void controller.searchHistory(query), [controller]);
   const moreHistory = useCallback(() => void controller.moreHistory(), [controller]);
   const retryHistory = useCallback(() => void controller.loadHistory(), [controller]);
@@ -547,14 +554,21 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, c
   const known = useMemo(() => new Map(page.tickets.open.map((ticket) => [ticket.id, ticket])), [page.tickets.open]);
 
   const { linked, model } = page.brain;
+  const backToMore = !desktop && (section !== null || inFlows || route.view === "remote") ? (
+    <a className={section === null ? "icon-btn top-back" : "icon-btn top-back set-back"} href={pagePath({ view: "more" })}
+      aria-label={text("navigation.backToMore")} title={text("navigation.backToMore")}
+      onClick={(event) => followLink(event, () => backOnPhone({ view: "more" }))}><Icon name="back" /></a>
+  ) : undefined;
 
   return (
     <PageFrame
-      view={viewOf(route, origin)}
+      view={inMore ? "more" : viewOf(route, origin)}
       desktop={desktop}
-      onClick={desktop ? linkedClick : undefined}
+      onClick={linkedClick}
       fill={inConversation || inTransfer || inWorkbench || inFlows}
-      subtitle={section === null ? null : text(`settings.section.${section}`)}
+      back={backToMore}
+      heading={!desktop && section !== null ? text(`settings.section.${section}`) : undefined}
+      subtitle={desktop && section !== null ? text(`settings.section.${section}`) : null}
       headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
         creations={[{ key: "repository", label: text("flows.newRepository"), open: () => setRepositoryDialog(true) }, { key: "local", label: text("flows.newLocal"), open: () => setLocalDialog(true) }]}
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={selectFlowProject}
@@ -596,7 +610,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, c
           now={now}
         />
       ) : inTransfer ? (
-        transferAvailable ? <TransferView /> : null
+        transferAvailable ? <TransferView /> : !desktop && transferAvailable === false ? <div className="page"><p className="empty">{text("transfer.unavailable")}</p></div> : null
       ) : inWorkbench ? (
         <CanvasWorkbench
           tickets={page.tickets.open}
@@ -633,9 +647,15 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, c
         <TodosView selection={"selection" in route ? route.selection : "today"} focused={"todo" in route ? route.todo : undefined}
           navigate={navigate} topicRoute={topicRoute} online={page.status === "open"} update={page.todosChanged} now={now} />
       ) : route.view === "ticket" ? (
-        <TicketView detail={detail} known={known} actions={ticketActions} origin={origin} backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} now={now} />
+        <TicketView detail={detail} known={known} actions={ticketActions} origin={origin} backLabel={desktop ? undefined : text("navigation.back")}
+          backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} now={now} />
+      ) : inMore ? (
+        <MoreView navigate={navigate} settings={page.settings} memoryCount={settingsCounts.memory}
+          allowance={<AllowanceDetails report={page.allowance} now={now} refresh={() => void controller.refreshAllowance()} />}
+          status={<HubStatus status={page.status} linked={linked} model={model} />} />
       ) : route.view === "settings" ? (
         <SettingsView
+          phone={!desktop}
           history={<HistoryView
           history={page.history}
           ticketHref={ticketHref}

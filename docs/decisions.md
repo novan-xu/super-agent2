@@ -4514,3 +4514,20 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Why:** The viewer can display the same safe formats in a separate tab and restore the group's current file in the workspace.
   The fragment keeps preview details in the browser when it loads the source page.
 - **Other options:** Open the raw file endpoint in the browser, or add a separate server route for previews.
+
+## 2026-12-01 — Phone navigation (#462)
+
+- **Chosen:** Keep all six phone destinations and all settings links visible even when an optional integration is disabled.
+  Show an unavailable state on the affected page, and let the remote page show its existing empty state when there are no peers.
+- **Why:** The phone navigation has a stable order across deployments, and each destination explains what is available there.
+- **Other options:** Hide links for unavailable features or redirect them to another page.
+
+- **Chosen:** Put live connection status and an expandable allowance panel on the Other page.
+  Show the number of online machines alongside the Machines entry, and keep the existing desktop settings and status surfaces.
+- **Why:** Status is reachable from the phone's main navigation, and the allowance panel can expand in place.
+- **Other options:** Add a separate status page or display allowances above every phone page.
+
+- **Chosen:** Give Other its own address and redirect the old Settings index there on phones.
+  Keep direct links to individual settings sections and use Other as their parent page on phones.
+- **Why:** Existing links to settings still open the same controls, and a deep link has a consistent destination for its back button.
+- **Other options:** Reuse the Settings index address for both menus or add mobile-specific routes for the settings sections.

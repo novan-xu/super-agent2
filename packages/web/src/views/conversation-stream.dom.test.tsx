@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { ClientMessage, type Conversation, EngineTableBody, type ServerMessage, type StreamEntry } from "@super-agent2/protocol";
+import { ClientMessage, type Conversation, EngineTableBody, type ServerMessage, settingsSections, type StreamEntry } from "@super-agent2/protocol";
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -470,7 +470,7 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   const memoryLink = () => host.querySelector<HTMLAnchorElement>('.set-nav a[href="/settings/memory"]')!;
   const badges = () => [
     host.querySelector('.side a[href="/settings"] .count--hot'),
-    host.querySelector('.tabbar a[href="/settings"] .tab-badge'),
+    host.querySelector('.tabbar a[href="/more"] .tab-badge'),
     memoryLink().querySelector(".count--hot"),
   ].map((badge) => badge?.textContent ?? null);
   expect(badges()).toEqual(["2", "2", "2"]);
@@ -491,6 +491,36 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   await decide(2, text("memory.decline"));
   expect(fetcher).toHaveBeenCalledWith("/api/memories/suggestions/2/decline", expect.anything());
   expect(badges()).toEqual([null, null, null]);
+});
+
+it("uses the six phone destinations and keeps optional pages reachable", async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = matchMedia(query);
+    if (query === "(min-width: 768px)") Object.defineProperty(media, "matches", { value: false });
+    return media;
+  });
+  localStorage.setItem("desktop.workspace", "desktop-layout");
+  await open("/settings");
+  expect(location.pathname).toBe("/more");
+  expect(host.querySelector(".workspace-pane")).toBeNull();
+  const tabs = [...host.querySelectorAll<HTMLAnchorElement>(".tabbar a")];
+  expect(tabs.map((link) => link.getAttribute("href"))).toEqual(["/todos", "/tickets", "/code", "/daily", "/transfer", "/more"]);
+  const entries = [...host.querySelectorAll<HTMLAnchorElement>(".more-nav a")];
+  expect(entries.map((link) => link.getAttribute("href")).sort()).toEqual([
+    "/flows", "/remote", ...settingsSections.map((section) => `/settings/${section}`),
+  ].sort());
+  await act(async () => TestSocket.current.deliver({ type: "settings", settings: settingsSnapshot({
+    features: { enabled: [], workerPrograms: [], brainProviders: [], extraMcp: [] },
+  }) }));
+  await act(async () => entries.find((link) => link.getAttribute("href") === "/settings/models")!.click());
+  expect(location.pathname).toBe("/settings/models");
+  expect(host.querySelector(".set-body")?.textContent).toContain(text("settings.sectionUnavailable"));
+  expect(tabs.at(-1)?.getAttribute("aria-current")).toBe("page");
+  await act(async () => tabs.find((link) => link.getAttribute("href") === "/transfer")!.click());
+  expect(location.pathname).toBe("/transfer");
+  expect(host.querySelector(".main")?.textContent).toContain(text("transfer.unavailable"));
+  expect(localStorage.getItem("desktop.workspace")).toBe("desktop-layout");
 });
 
 it("opens an unscoped old daily topic link and keeps its entry anchor", async () => {

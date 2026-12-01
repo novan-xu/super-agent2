@@ -74,6 +74,7 @@ export interface SettingsActions {
 }
 
 export interface SettingsViewProps {
+  readonly phone?: boolean;
   readonly history?: ReactNode;
   readonly memory: ReactNode;
   readonly sectionCounts: Readonly<Partial<Record<SettingsSection, number>>>;
@@ -86,7 +87,7 @@ export interface SettingsViewProps {
   readonly now: number;
 }
 
-const sectionIcons: Readonly<Record<SettingsSection, IconName>> = {
+export const sectionIcons: Readonly<Record<SettingsSection, IconName>> = {
   machines: "machine",
   models: "hub",
   repositories: "repo",
@@ -1032,7 +1033,7 @@ export function settingsSectionEnabled(section: SettingsSection, settings: Setti
   return true;
 }
 
-export function SettingsView({ section, settings, tickets, appearance, actions, navigate, now, history, memory, sectionCounts }: SettingsViewProps) {
+export function SettingsView({ section, settings, tickets, appearance, actions, navigate, now, history, memory, sectionCounts, phone = false }: SettingsViewProps) {
   const groups = settingsGroups.map((group) => ({ ...group, sections: group.sections.filter((item) => settingsSectionEnabled(item, settings)) })).filter((group) => group.sections.length > 0);
   const active = section ?? firstSection;
   const link = (target: SettingsSection | null) => {
@@ -1040,6 +1041,9 @@ export function SettingsView({ section, settings, tickets, appearance, actions, 
     return { href: pagePath(route), onClick: (event: React.MouseEvent) => followLink(event, () => navigate(route)) };
   };
   const body = () => {
+    if (phone && settings !== null && !settingsSectionEnabled(active, settings)) {
+      return <div className="empty"><strong>{text("settings.sectionUnavailable")}</strong></div>;
+    }
     if (active === "history") return history;
     if (active === "memory") return memory;
     if (active === "usage") return <UsageSection budget={settings === null || !featureEnabled(settings.features, "openaiCosts") ? undefined : settings.openaiBudget ?? null} />;
@@ -1069,7 +1073,7 @@ export function SettingsView({ section, settings, tickets, appearance, actions, 
   return (
     <div className="page">
       <div className={section === null ? "settings" : "settings is-section"}>
-        <nav className="set-nav" aria-label={text("settings.sections")}>
+        {phone ? null : <nav className="set-nav" aria-label={text("settings.sections")}>
           {groups.map((group) => (
             <div className="set-group" key={group.group}>
               <p className="set-group-title">{text(`settings.group.${group.group}`)}</p>
@@ -1090,15 +1094,15 @@ export function SettingsView({ section, settings, tickets, appearance, actions, 
               </ul>
             </div>
           ))}
-        </nav>
+        </nav>}
         <div className="set-body">
-          <div className="od-row">
+          {phone ? null : <><div className="od-row">
             <a className="back set-back" {...link(null)}>
               <Icon name="back" />
               {text("navigation.settings")}
             </a>
           </div>
-          <h2 className="set-title">{text(`settings.section.${active}`)}</h2>
+          <h2 className="set-title">{text(`settings.section.${active}`)}</h2></>}
           {body()}
         </div>
       </div>

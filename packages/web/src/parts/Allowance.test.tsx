@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { emptyFeatures, FeatureContext } from "../live/features.js";
-import { AllowanceCompact, AllowanceRings, AllowanceSidebar } from "./Allowance.js";
+import { AllowanceDetails, AllowanceRings, AllowanceSidebar } from "./Allowance.js";
 
 it("only shows allowances for providers or cost reporting enabled by the hub", () => {
   const render = (features: typeof emptyFeatures, report: Parameters<typeof AllowanceSidebar>[0]["report"] = null) => renderToStaticMarkup(
@@ -23,15 +23,13 @@ it("only shows allowances for providers or cost reporting enabled by the hub", (
 });
 
 describe("allowance components", () => {
-  it("renders an unknown compact line and the expandable full panel", () => {
+  it("renders provider allowances in an expandable panel", () => {
     const props = { report: null, now: 0, refresh: () => undefined };
-    const compact = renderToStaticMarkup(<AllowanceCompact {...props} />);
-    expect(compact).toContain("GPT 未知");
-    expect(compact).toContain("Claude 未知");
-    expect(compact).toContain("Gemini 未知");
-    expect(compact).toContain("DS 未知");
-    expect(compact).toContain("<dialog");
-    expect(compact).toContain("刷新额度");
+    const details = renderToStaticMarkup(<AllowanceDetails {...props} />);
+    expect(details).toContain("<details");
+    expect(details).toContain("供应商额度");
+    expect(details).toContain("刷新额度");
+    for (const provider of ["GPT", "Claude", "Antigravity", "DeepSeek"]) expect(details).toContain(`<strong>${provider}</strong>`);
     const sidebar = renderToStaticMarkup(<AllowanceSidebar {...props} />);
     expect(sidebar).not.toContain("allowance-heading");
     expect(sidebar).not.toContain("刷新额度");
@@ -75,8 +73,8 @@ describe("allowance components", () => {
     expect(sidebar).toContain("¥371.76");
     expect(sidebar).not.toContain("mini");
     expect(sidebar).not.toContain("读取");
-    const compact = renderToStaticMarkup(<AllowanceCompact {...props} />);
-    expect(compact).toMatch(/GPT 23%.*Claude 90%.*Gemini 82%.*DS ¥371\.76/);
+    const details = renderToStaticMarkup(<AllowanceDetails {...props} />);
+    for (const quota of ["23%", "90%", "82%", "¥371.76"]) expect(details).toContain(quota);
   });
 
 });

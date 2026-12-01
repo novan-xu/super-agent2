@@ -12,14 +12,16 @@ interface Destination {
 }
 
 const transfer: Destination = { view: "transfer", icon: "clip", label: text("conversation.transfer") };
+const tickets: Destination = { view: "tickets", icon: "inbox", label: text("navigation.tickets") };
+const code: Destination = { view: "code", icon: "chat", label: text("conversation.code") };
+const daily: Destination = { view: "daily", icon: "calendar", label: text("conversation.daily") };
+const todos: Destination = { view: "todos", icon: "todos", label: text("navigation.todos") };
+const more: Destination = { view: "more", icon: "more", label: text("navigation.more") };
 const main: readonly Destination[] = [
-  { view: "tickets", icon: "inbox", label: text("navigation.tickets") },
-  { view: "code", icon: "chat", label: text("conversation.code") },
-  { view: "daily", icon: "calendar", label: text("conversation.daily") },
-  transfer,
-  { view: "todos", icon: "todos", label: text("navigation.todos") },
+  tickets, code, daily, transfer, todos,
   { view: "flows", icon: "flow", label: text("navigation.flows") },
 ];
+const phoneDestinations = [todos, tickets, code, daily, transfer, more];
 
 const remote: Destination = { view: "remote", icon: "screen", label: text("navigation.remote") };
 const foot: readonly Destination[] = [{ view: "settings", icon: "gear", label: text("navigation.settings") }];
@@ -41,7 +43,7 @@ export function viewOf(route: PageRoute, ticketFrom: PageView = "tickets"): Page
 }
 
 export function titleOf(view: PageView): string {
-  return (view === "remote" ? remote : [...main, ...foot].find((destination) => destination.view === view))?.label ?? "";
+  return (view === "remote" ? remote : view === "more" ? more : [...main, ...foot].find((destination) => destination.view === view))?.label ?? "";
 }
 
 export function followLink(event: MouseEvent, go: () => void): void {
@@ -55,6 +57,8 @@ export function followLink(event: MouseEvent, go: () => void): void {
 interface PageFrameProps {
   readonly view: PageView;
   readonly subtitle?: string | null | undefined;
+  readonly heading?: string | undefined;
+  readonly back?: ReactNode;
   readonly fill: boolean;
   readonly actions?: ReactNode;
   readonly headerTabs?: ReactNode;
@@ -63,14 +67,15 @@ interface PageFrameProps {
   readonly desktop?: boolean;
 }
 
-export function PageFrame({ view, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
+export function PageFrame({ view, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
   const id = useId();
-  const hideTitle = headerTabs !== undefined || (desktop && subtitle == null);
+  const hideTitle = headerTabs !== undefined && back === undefined || (desktop && subtitle == null);
   const headerClass = headerTabs !== undefined ? "top top--workbench" : desktop && hideTitle && actions === undefined ? "top sr-only" : "top";
   return <div className="body" onClick={onClick}>
     <header className={headerClass}>
       <div className={hideTitle ? "sr-only" : "top-title"}>
-        <h1>{titleOf(view)}</h1>
+        {back}
+        <h1>{heading ?? titleOf(view)}</h1>
         {subtitle == null ? null : <><span className="muted">/</span><span className="muted top-sub">{subtitle}</span></>}
       </div>
       {headerTabs}
@@ -107,7 +112,26 @@ export interface ShellProps {
 }
 
 export function countOf(view: PageView, waiting: number, settingsCount = 0): number {
-  return view === "tickets" ? waiting : view === "settings" ? settingsCount : 0;
+  return view === "tickets" ? waiting : view === "settings" || view === "more" ? settingsCount : 0;
+}
+
+export function HubStatus({ status, linked, model, collapsed = false }: Pick<ShellProps, "status" | "linked" | "model"> & { readonly collapsed?: boolean }) {
+  const online = status === "open";
+  const lamp = (label: string) => (collapsed ? { tabIndex: 0, role: "img", "aria-label": label, title: label } : {});
+  return (
+    <div className="hub-card">
+      <div className="hub-line">
+        <span className={`dot ${online ? "dot--ok" : "dot--warn"}`} {...lamp(`${text("hub.name")} ${online ? text("hub.online") : text("hub.reconnecting")}`)} />
+        <span>{text("hub.name")}</span>
+        <span className="od-fill">{online ? text("hub.online") : text("hub.reconnecting")}</span>
+      </div>
+      <div className="hub-line">
+        <span className={`dot ${online && linked ? "dot--ok" : "dot--bad"}`} {...lamp(`${text("brain.name")} ${online && linked ? (model ?? text("hub.online")) : text("brain.offline")}`)} />
+        <span>{text("brain.name")}</span>
+        <span className="od-fill mono od-truncate">{linked ? (model ?? "") : text("brain.offline")}</span>
+      </div>
+    </div>
+  );
 }
 
 const sidebarKey = "sidebar.collapsed";
@@ -125,14 +149,15 @@ export function Shell(props: ShellProps) {
   };
   const destinations = mainDestinations(props.hasPeers === true, props.hasTransfer !== false);
   const current = viewOf(props.route, props.ticketFrom);
+  const phoneCurrent = phoneDestinations.some(({ view }) => view === current) ? current : "more";
   const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount);
-  const link = (destination: Destination, className: string, inner: ReactNode) => (
+  const link = (destination: Destination, className: string, inner: ReactNode, active = current) => (
     <a
       key={destination.view}
       className={className}
       href={props.hrefOf(destination.view)}
       aria-label={count(destination.view) > 0 ? `${destination.label} ${count(destination.view)}` : destination.label}
-      aria-current={current === destination.view ? "page" : undefined}
+      aria-current={active === destination.view ? "page" : undefined}
       title={destination.label}
       onClick={(event) => followLink(event, () => props.navigate(props.destinationOf(destination.view)))}
     >
@@ -152,8 +177,6 @@ export function Shell(props: ShellProps) {
       )}
     </li>
   );
-  const online = props.status === "open";
-  const lamp = (label: string) => (collapsed ? { tabIndex: 0, role: "img", "aria-label": label, title: label } : {});
   return (
     <>
       <div className={collapsed ? "app app--collapsed" : "app"}>
@@ -166,18 +189,7 @@ export function Shell(props: ShellProps) {
           <div className="side-allowance-full">{props.allowance}</div>
           <div className="side-allowance-rings">{props.collapsedAllowance}</div>
           <div className="side-foot">
-            <div className="hub-card">
-              <div className="hub-line">
-                <span className={`dot ${online ? "dot--ok" : "dot--warn"}`} {...lamp(`${text("hub.name")} ${online ? text("hub.online") : text("hub.reconnecting")}`)} />
-                <span>{text("hub.name")}</span>
-                <span className="od-fill">{online ? text("hub.online") : text("hub.reconnecting")}</span>
-              </div>
-              <div className="hub-line">
-                <span className={`dot ${online && props.linked ? "dot--ok" : "dot--bad"}`} {...lamp(`${text("brain.name")} ${online && props.linked ? (props.model ?? text("hub.online")) : text("brain.offline")}`)} />
-                <span>{text("brain.name")}</span>
-                <span className="od-fill mono od-truncate">{props.linked ? (props.model ?? "") : text("brain.offline")}</span>
-              </div>
-            </div>
+            <HubStatus status={props.status} linked={props.linked} model={props.model} collapsed={collapsed} />
             <ul className="nav">{foot.map(navItem)}</ul>
           </div>
         </nav>
@@ -185,7 +197,7 @@ export function Shell(props: ShellProps) {
           {props.children}
         </PageFrame>}
         <nav className="tabbar" aria-label={text("navigation.main")}>
-          {[...destinations, ...foot].map((destination) =>
+          {phoneDestinations.map((destination) =>
             link(
               destination,
               "tab",
@@ -194,8 +206,9 @@ export function Shell(props: ShellProps) {
                   <Icon name={destination.icon} />
                 </span>
                 <span>{destination.label}</span>
-                {count(destination.view) > 0 ? <span className="tab-badge">{count(destination.view)}</span> : null}
+                {count(destination.view) > 0 ? <span className="tab-badge">{Math.min(count(destination.view), 99)}{count(destination.view) > 99 ? "+" : null}</span> : null}
               </>,
+              phoneCurrent,
             ),
           )}
         </nav>
