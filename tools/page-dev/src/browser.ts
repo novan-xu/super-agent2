@@ -586,7 +586,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         "preview actions": ".fv-header button, .fv-header a",
       }));
     }
-    if (name === "workbench-canvas" && issues.length === 0) {
+    if (mode.kind === "check" && name === "workbench-canvas" && issues.length === 0) {
       await page.locator(`.wb-slot[data-ticket="${fixture.startCard}"] .wb-card--pending`).click();
       const dialog = page.locator(".wb-dialog[open]");
       await dialog.locator(".wcard-where").waitFor();
