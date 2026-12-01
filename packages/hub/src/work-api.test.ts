@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type DeliverInput, type HubToRunner, type MachineReport, protocolVersion, ServerMessage, type Ticket, TicketDetail, TicketResponse, uiConfigFile, type WorkEvent, WorkEventList } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { callBrainTool } from "./testing/brain-tools.js";
+import { attachBrain, callBrainTool, requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
 import WebSocket from "ws";
 import { type Hub, type HubOptions, scheduleWorkDrain } from "./hub.js";
 import type { RunnerLink } from "./runners.js";
@@ -258,6 +258,29 @@ describe("a ticket's worker for the page and the brain", () => {
     expect(read.text).toContain("Worker: attempt 1 on pc with claude claude-haiku-5-5 low is preparing");
     expect(read.text).toContain(`Last worker activity: ${received}.`);
     expect(read.text).toContain("Looking at greet.ts");
+  });
+
+  it("accepts messages during output and preserves stale-write protection", async () => {
+    const { running, ticket, runner, sent } = await start();
+    const brain = attachBrain(running);
+    const scope = startToolTurn(brain, running.conversations.create().id);
+    const message = () => requestBrainTool(running, "message_worker", { ticket: ticket.code, text: "Continue" }, scope);
+    expect(await message()).toMatchObject({ isError: true, text: expect.stringContaining("Read ticket") });
+    await requestBrainTool(running, "read_ticket", { ticket: ticket.code }, scope);
+    const version = () => running.database.connection.prepare("SELECT version FROM tickets WHERE id = ?").get(ticket.id)?.["version"];
+    const before = version();
+    const drained = new Promise<void>((resolve) => running.work!.subscribe((stored) => { if (stored.seq === 20) resolve(); }));
+    for (let seq = 1; seq <= 20; seq += 1) event(runner, ticket.id, seq, { kind: "text", block: "b", delta: `line ${seq}` });
+    await drained;
+    expect(version()).toBe(before);
+    expect(await message()).toMatchObject({ isError: false });
+    running.database.connection.prepare("UPDATE tickets SET branch = ? WHERE id = ?").run("changed", ticket.id);
+    expect(await message()).toMatchObject({ isError: false });
+    expect(sent.filter((entry) => entry.type === "work.message")).toHaveLength(2);
+    const stop = () => requestBrainTool(running, "stop_ticket", { ticket: ticket.code, reason: { en: "Stop", zh: "停止" } }, scope);
+    expect(await stop()).toMatchObject({ isError: true, text: expect.stringContaining("changed since") });
+    await requestBrainTool(running, "read_ticket", { ticket: ticket.code }, scope);
+    expect(await stop()).toMatchObject({ isError: false });
   });
 
   it("sends a silent code worker's notice privately to the brain in its topic", async () => {

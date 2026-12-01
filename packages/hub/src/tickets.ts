@@ -271,7 +271,7 @@ export interface TicketService {
   reviews(): TicketReviewCount[];
   move(id: number, to: TicketState, reason?: GeneratedText): MoveResult;
   stop(id: number, reason: GeneratedText, turn?: TicketTurn): MoveResult;
-  change<T>(body: (writes: TicketWrites) => T, turn?: TicketTurn): T;
+  change<T>(body: (writes: TicketWrites) => T, turn?: TicketTurn, appendMessageTo?: number): T;
   subscribe(listener: TicketListener): () => void;
 }
 
@@ -1014,7 +1014,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     });
   };
 
-  const change = <T>(body: (writes: TicketWrites) => T, turn?: TicketTurn): T => {
+  const change = <T>(body: (writes: TicketWrites) => T, turn?: TicketTurn, appendMessageTo?: number): T => {
     if (inside) {
       throw new Error("Ticket changes do not nest");
     }
@@ -1584,7 +1584,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         }
         result = body(writes);
         if (turn !== undefined) {
-          versions.finish(turn);
+          versions.finish(turn, appendMessageTo);
         }
         connection.exec("COMMIT");
       } catch (error) {
