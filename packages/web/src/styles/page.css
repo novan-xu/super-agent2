@@ -347,15 +347,16 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .allowance-text--warn { color: var(--warn); }
 .allowance-text--bad { color: var(--danger); }
 .allowance-text--unknown { color: var(--muted); }
-.allowance-mobile { display: none; }
-.allowance-dialog { padding: var(--space-5); }
-.allowance-dialog .allowance-panel { gap: var(--space-5); }
-.allowance-close { float: right; margin-left: var(--space-3); }
-.allowance-compact { display: flex; flex-wrap: wrap; gap: var(--space-2); width: 100%; padding: var(--space-3); border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font-size: var(--text-xs); text-align: left; }
-.allowance-compact span + span::before { content: "·"; color: var(--muted); margin-right: var(--space-2); }
-@media (max-width: 1023px) {
-  .allowance-mobile { display: block; margin-bottom: var(--space-5); }
-}
+.more-page { display: grid; gap: var(--space-3); max-width: 640px; }
+.more-nav, .more-status { display: grid; gap: var(--space-3); min-width: 0; }
+.more-group, .more-allowance { border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--surface); }
+.more-group li + li { border-top: 1px solid var(--border-soft); }
+.more-page .nav-btn { min-height: 44px; }
+.more-allowance summary { cursor: pointer; list-style: none; }
+.more-allowance summary::-webkit-details-marker { display: none; }
+.more-allowance[open] summary > .od-icon:last-child { rotate: 180deg; }
+.more-allowance .allowance-panel { border-top: 1px solid var(--border-soft); padding: var(--space-3); }
+.more-allowance .allowance-heading { justify-content: flex-end; }
 
 .top--workbench { position: relative; z-index: 1; background: var(--side-bg); border-bottom: 0; padding: 0; align-items: end; min-width: 0; }
 .wb-tabs { display: flex; align-items: end; min-width: 0; flex: 1; }
@@ -495,7 +496,7 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 
 @media (max-width: 767px) {
   .top--workbench { flex-wrap: wrap; row-gap: 0; align-content: flex-end; padding-bottom: 0; }
-  .top--workbench .top-title { flex: 1 0 100%; padding-top: 6px; }
+  .top--workbench .top-title { flex: 1 0 100%; padding: 6px var(--space-4) 0; }
   .wb-tabs { flex: 1 1 100%; }
   .wb-tab.is-active { min-width: 192px; }
 }

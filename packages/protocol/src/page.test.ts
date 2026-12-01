@@ -11,6 +11,8 @@ describe("pageRoute", () => {
     expect(pagePath({ view: "flows" })).toBe("/flows");
     expect(pageRoute("/flows/extra")).toBeUndefined();
     expect(pageRoute("/settings/")).toEqual({ view: "settings" });
+    expect(pageRoute("/more")).toEqual({ view: "more" });
+    expect(pagePath({ view: "more" })).toBe("/more");
     expect(pageRoute("/settings/machines")).toEqual({ view: "settings", section: "machines" });
     expect(pageRoute("/settings/connections/")).toEqual({ view: "settings", section: "connections" });
     expect(pageRoute("/conversations")).toEqual({ view: "conversations", conversation: null });
