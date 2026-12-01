@@ -402,6 +402,7 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .wb-rail-dot.dot--mute { background: var(--bg); }
 .wb-slot { min-width: 0; position: relative; z-index: 1; }
 .wb-card { display: flex; flex-direction: column; gap: 9px; width: 100%; min-height: 104px; padding: 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--surface); color: var(--fg); text-align: left; cursor: pointer; }
+.wb-card[data-selected="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .wb-card--pending { border-style: dashed; }
 .wb-card--reference { min-height: 68px; padding: 8px; opacity: .7; }
 .wb-card-title { display: flex; gap: 8px; align-items: baseline; font-weight: 700; overflow-wrap: anywhere; }

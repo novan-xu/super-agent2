@@ -128,6 +128,7 @@ it("uses separate watches, drafts and send destinations for two visible conversa
   const right = TestSocket.current;
   expect(TestSocket.active).toEqual(new Set([left, right]));
   await act(async () => right.open());
+  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".workspace-link")!.click());
   await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".conv-pick")!.click());
   await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('dialog[open] a[href^="/code/topic-2"]')!.click());
   expect(left.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1" }));
@@ -261,7 +262,7 @@ describe("switching conversation streams", () => {
     const board = boardPane!.querySelector<HTMLSelectElement>(".repository-filter")!;
     await act(async () => { board.focus(); board.value = "owner/one"; board.dispatchEvent(new Event("change", { bubbles: true })); });
     expect(location.pathname + location.search).toBe("/tickets?repository=owner%2Fone");
-    expect(codePane?.querySelector('[role="tab"]')?.getAttribute("href")).toBe("/code");
+    expect(codePane?.querySelector('[role="tab"]')?.getAttribute("href")).toBe("/code/topic-1?repository=owner%2Fone");
   });
 });
 

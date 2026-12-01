@@ -289,6 +289,8 @@ export interface ConversationViewProps {
   readonly streamHref: string;
   readonly openStream: () => void;
   readonly repositoryFilter?: ReactNode;
+  readonly requestPicker?: boolean | undefined;
+  readonly pickerOpened?: (() => void) | undefined;
   readonly topicActions: TopicActions;
   readonly send: ComposerSend;
   readonly previewStream?: PreviewStream;
@@ -302,6 +304,11 @@ export function ConversationView(props: ConversationViewProps) {
   const { state, stream, now, conversation, scope, list, hrefOf, open } = props;
   const following = useRef(true);
   const picker = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!props.requestPicker || picker.current === null) return;
+    if (!picker.current.open) picker.current.showModal();
+    props.pickerOpened?.();
+  }, [props.requestPicker, props.pickerOpened]);
   const [edit, setEdit] = useState<TopicEdit | null>(null);
   const draftKey = conversation === null ? `scope:${topicScopeKey(scope)}` : `topic:${conversation}`;
   const openEdit = (selection: TopicEdit) => {
@@ -403,6 +410,7 @@ export function ConversationView(props: ConversationViewProps) {
             </button>
           </div>
           <div className="topic-picker-list">
+            {filtered.length === 0 ? <p className="rail-empty">{text("conversation.picker.empty")}</p> : null}
             <TopicList list={active} current={conversation} hrefOf={hrefOf} open={pick} now={now} showRepository={showRepository} edit={openEdit} />
             {archived.length === 0 ? null : <details className="topic-picker-archived">
               <summary>{text("conversation.archived")}</summary>

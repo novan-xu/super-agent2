@@ -21,7 +21,8 @@ export interface CanvasWorkbenchProps {
   readonly waiting: WaitingState;
   readonly actions: CardActions;
   readonly repository: string | null | undefined;
-  readonly openTicket: (ticket: number) => void;
+  readonly openTicket: (ticket: Ticket, detail: boolean) => void;
+  readonly selected?: number | undefined;
   readonly ticketHref: (ticket: number) => string;
   readonly focus: string | null;
   readonly focused: (repository: string | null | undefined, ticket?: number) => void;
@@ -36,7 +37,7 @@ function belongs(repository: string | null | undefined, value: string | null): b
 }
 
 export function CanvasWorkbench(props: CanvasWorkbenchProps) {
-  const { tickets, waiting, repository, actions, openTicket, focus, focused } = props;
+  const { tickets, waiting, repository, actions, openTicket, selected, focus, focused } = props;
   const [popup, setPopup] = useState<number | null>(null);
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const canvasElement = useRef<HTMLElement>(null);
@@ -85,16 +86,20 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (popup !== null && !dialog.current?.open) dialog.current?.showModal();
     if (popup !== null && activeStart === undefined) close();
   }, [popup, activeStart]);
-  const openStart = (card: StartData, element: HTMLElement) => { source.current = element; setPopup(card.ticket.id); };
+  const openStart = (card: StartData, element: HTMLElement) => {
+    source.current = element;
+    openTicket(card.ticket, false);
+    setPopup(card.ticket.id);
+  };
   return <section className="wb-canvas" ref={canvasElement}>
       <div className="wb-toolbar">{startable.length === 0 ? null : <button type="button" className="btn btn-primary" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => actions.start(startable.map((card) => card.key))}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}<button type="button" className="btn" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
       {offersSwitch(props.push) ? <label className="switch-label wb-push"><button className="switch" type="button" role="switch" aria-label={text("push.label")} aria-checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} onClick={props.togglePush} />{text("push.label")}</label> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}</div>
       {props.push === "blocked" ? <p className="push-note">{text("push.blocked")}</p> : null}
       {holds.length > 0 && (repository === undefined || repository === null) ? <section className="wb-section"><h2>{text("waiting.title")}</h2><div className="wb-holds">{holds.map((card) => <HoldCard key={card.key} card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key} answer={(verdict) => actions.answer(card.key, verdict)} />)}</div></section> : null}
-      {light.length === 0 ? null : <LightTasks tickets={light} ticketHref={props.ticketHref} open={openTicket} />}
+      {light.length === 0 ? null : <LightTasks tickets={light} ticketHref={props.ticketHref} selected={selected} open={(ticket) => openTicket(ticket, true)} />}
       {(["waits", "running", "ready", "later"] as const).map((section) => canvas[section].length === 0 ? null : <section key={section} className="wb-section">
         <h2>{text(`workbench.section.${section}`)}</h2>
-        <CanvasGrid chains={repository === null ? canvas[section].flatMap((chain) => chain.map((node) => [node])) : canvas[section]} starts={starts} stuck={stuck} waiting={waiting} actions={actions} select={openTicket} openStart={openStart} ticketHref={props.ticketHref} />
+        <CanvasGrid chains={repository === null ? canvas[section].flatMap((chain) => chain.map((node) => [node])) : canvas[section]} starts={starts} stuck={stuck} waiting={waiting} actions={actions} selected={selected} select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} />
       </section>)}
     <dialog ref={dialog} className="dlg wb-dialog" aria-label={text("chains.start")} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div className="dlg-in"><button className="icon-btn wb-close" type="button" aria-label={text("conversation.close")} onClick={close}><Icon name="x" /></button>
@@ -104,7 +109,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   </section>;
 }
 
-function LightTasks({ tickets, ticketHref, open }: { readonly tickets: readonly Ticket[]; readonly ticketHref: (id: number) => string; readonly open: (id: number) => void }) {
+function LightTasks({ tickets, ticketHref, selected, open }: { readonly tickets: readonly Ticket[]; readonly ticketHref: (id: number) => string; readonly selected: number | undefined; readonly open: (ticket: Ticket) => void }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -115,16 +120,16 @@ function LightTasks({ tickets, ticketHref, open }: { readonly tickets: readonly 
     const where = whereOf(ticket);
     const minutes = Math.max(0, Math.floor((now - (ticket.work?.startedAt ?? ticket.createdAt)) / 60_000));
     const duration = minutes < 60 ? text("workbench.lightMinutes", { count: minutes }) : text("workbench.lightHours", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
-    return <a className="wb-card wb-light-task" key={ticket.id} href={ticketHref(ticket.id)} onClick={(event) => followLink(event, () => open(ticket.id))}>
+    return <a className="wb-card wb-light-task" data-selected={selected === ticket.id} key={ticket.id} href={ticketHref(ticket.id)} onClick={(event) => followLink(event, () => open(ticket))}>
       <span className="wb-card-title"><span className={`dot dot--${phaseLooks[phase].tone}`} />{chineseOf(ticket.title)}</span>
       <span className="wb-card-meta">{[ticketProject(ticket) ?? text("workbench.lightDaily"), where?.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null), text(`ticket.phase.${phase === "pending" || phase === "waiting" ? "queued" : phase}`), ticket.startBlock?.zh ?? (phase === "providerWaiting" || phase === "queued" ? ticket.work?.reason : null), duration].filter(Boolean).join(" · ")}</span>
     </a>;
   })}</div></section>;
 }
 
-function CanvasGrid({ chains, starts, stuck, waiting, actions, select, openStart, ticketHref }: {
+function CanvasGrid({ chains, starts, stuck, waiting, actions, selected, select, openStart, ticketHref }: {
   readonly chains: readonly CanvasChain[]; readonly starts: ReadonlyMap<number, StartData>; readonly stuck: ReadonlyMap<number, Extract<WaitingState["cards"][number], { kind: "stuck" }>>;
-  readonly waiting: WaitingState; readonly actions: CardActions; readonly select: (id: number) => void;
+  readonly waiting: WaitingState; readonly actions: CardActions; readonly selected: number | undefined; readonly select: (ticket: Ticket) => void;
   readonly openStart: (card: StartData, element: HTMLElement) => void; readonly ticketHref: (id: number) => string;
 }) {
   const related = new Map(chains.flat().map((node) => [node.ticket.id, node.ticket]));
@@ -139,11 +144,11 @@ function CanvasGrid({ chains, starts, stuck, waiting, actions, select, openStart
       const codeOf = (id: number) => (related.get(id)?.code ?? waits.find((wait) => wait.ticket === id)?.reference?.split("-")[0] ?? "?").toUpperCase();
       return <div className="wb-slot" key={ticket.id} data-ticket={ticket.id}>
         {rows.length > 1 ? <GraphGutter row={row} lanes={lanes} tone={phaseLooks[phase].tone} /> : null}
-        {stopped === undefined || node.reference ? <button type="button" className={`wb-card${start === undefined ? "" : " wb-card--pending"}${node.reference ? " wb-card--reference" : ""}`} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`} onClick={(event) => start !== undefined && !node.reference ? openStart(start, event.currentTarget) : select(ticket.id)}>
+        {stopped === undefined || node.reference ? <button type="button" className={`wb-card${start === undefined ? "" : " wb-card--pending"}${node.reference ? " wb-card--reference" : ""}`} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`} data-selected={selected === ticket.id} aria-pressed={selected === ticket.id} onClick={(event) => start !== undefined && !node.reference ? openStart(start, event.currentTarget) : select(ticket)}>
           <span className="wb-card-title"><span className={`dot dot--${phaseLooks[phase].tone}`} /><TicketCodeLabel code={ticket.code} /><span>{chineseOf(ticket.title)}</span></span>
           {start === undefined ? <span className="wb-phases" aria-hidden="true">{[0, 1, 2, 3].map((step) => <i key={step} className={step <= phaseIndex ? "is-active" : ""} />)}</span> : null}
           <span className="wb-card-meta">{[text(kindKey(ticket)), start === undefined ? text(`workbench.phase.${phaseIndex}`) : null, phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine, engineName(where?.engine ?? ticket.engine)].filter(Boolean).join(" · ")}{ticket.scheduleRun === undefined ? null : <span className="chip schedule-chip">{text("schedule.ticket")}</span>}</span>
-        </button> : <div className="wb-card"><StuckCard card={stopped} use={useOf(waiting, stopped.key)} focused={false} href={ticketHref(ticket.id)} open={() => select(ticket.id)} answer={(answer, words) => actions.answerStuck(stopped.key, answer, words)} /></div>}
+        </button> : <div className="wb-card" data-selected={selected === ticket.id}><StuckCard card={stopped} use={useOf(waiting, stopped.key)} focused={false} href={ticketHref(ticket.id)} open={() => select(ticket)} answer={(answer, words) => actions.answerStuck(stopped.key, answer, words)} /></div>}
         {node.after.length === 0 ? null : <span className="sr-only">{text("workbench.follows", { tickets: node.after.map((id) => `${codeOf(id)} ${(related.get(id)?.title.zh ?? "")}`.trim()).join("、") })}</span>}
         {ticket.state !== "waiting" || waits.length === 0 ? null : <p className="wb-after">{waits.map((wait) => text(wait.deployment ? "workbench.waitDeployment" : related.get(wait.ticket)?.form === "task" ? "workbench.waitTicket" : "workbench.waitMerge", { ticket: codeOf(wait.ticket) })).join("、")}</p>}
         {ticket.startBlock?.pinned ? <p className="wb-after">{ticket.startBlock.zh}</p> : null}
