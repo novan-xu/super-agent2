@@ -26,11 +26,12 @@ describe("Shell", () => {
   it("offers the main destinations in the sidebar and in the tab bar, in the design's order", () => {
     const html = render();
     const labels = [...html.matchAll(destinations)].map((match) => match[1]);
-    expect(labels).toEqual(["工单", "代码", "日常", "传输", "待办", "流程", "设置", "工单", "代码", "日常", "传输", "待办", "流程", "设置"]);
+    expect(labels).toEqual(["工单", "代码", "日常", "传输", "待办", "流程", "设置", "待办", "工单", "代码", "日常", "传输", "其他"]);
     expect(html).not.toContain('href="/schedules"');
     expect(html).toContain('href="/flows"');
     expect(html).toContain('href="/code/c1"');
     expect(html).toContain('href="/tickets"');
+    expect(html).toContain('href="/more"');
   });
 
   it("makes the logo the sidebar toggle", () => {
@@ -47,14 +48,15 @@ describe("Shell", () => {
 
   it("marks the current destination", () => {
     const current = [...render({ route: { view: "settings", section: "memory" } }).matchAll(destinations)].filter((match) => match[2] !== undefined).map((match) => match[1]);
-    expect(current).toEqual(["设置", "设置"]);
+    expect(current).toEqual(["设置", "其他"]);
   });
 
   it("keeps the destination a ticket was opened from marked while the ticket is shown", () => {
     const marked = (overrides: Partial<ShellProps>) =>
       [...render({ route: { view: "ticket", ticket: 4 }, ...overrides }).matchAll(destinations)].filter((match) => match[2] !== undefined).map((match) => match[1]);
     expect(marked({})).toEqual(["工单", "工单"]);
-    expect(marked({ ticketFrom: "history" })).toEqual(["设置", "设置"]);
+    expect(marked({ ticketFrom: "history" })).toEqual(["设置", "其他"]);
+    expect(marked({ ticketFrom: "flows" })).toEqual(["流程", "其他"]);
     expect(render({ route: { view: "ticket", ticket: 4 }, ticketFrom: "history" })).toContain("<h1>设置</h1>");
   });
 
@@ -77,11 +79,11 @@ describe("Shell", () => {
     expect(html).toContain('aria-label="工单 3"');
   });
 
-  it("shows the pending Settings count in both navigation areas alongside the workbench count", () => {
+  it("shows the pending Settings count on the sidebar and the Other tab", () => {
     const html = render({ waiting: 2, settingsCount: 4 });
     expect(html).toContain('<span class="count count--hot">4</span>');
     expect(html).toContain('<span class="tab-badge">4</span>');
-    expect([...html.matchAll(destinations)].filter((match) => match[1] === "设置 4")).toHaveLength(2);
+    expect([...html.matchAll(destinations)].map((match) => match[1])).toEqual(expect.arrayContaining(["设置 4", "其他 4"]));
     expect(html).toContain('aria-label="工单 2"');
     expect(html.match(/count count--hot/g)).toHaveLength(2);
   });
