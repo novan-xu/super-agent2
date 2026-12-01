@@ -466,7 +466,7 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   const tabPaths = (index: number) => tabs(index).evaluateAll((elements) => elements.map((element) => element.getAttribute("href")));
   const expectPaths = async (index: number, expected: readonly string[]) => {
     const actual = await tabPaths(index);
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Unexpected pane ${index + 1} tabs: ${actual.join(", ")}`);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Expected pane ${index + 1} tabs ${expected.join(", ")}, got ${actual.join(", ")}`);
   };
   const issueTab = tabs(1).first();
   const issueCode = await panes.nth(1).locator(".dhead .chip--mono").first().textContent();
@@ -519,17 +519,15 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
 
   const tabWrappers = (index: number) => panes.nth(index).locator(".workspace-tab");
   const dragBefore = async (source: Locator, target: Locator) => {
-    const from = await source.boundingBox();
-    const to = await target.boundingBox();
-    if (from === null || to === null) throw new Error("Both tabs must be visible to drag");
-    const center = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
-    const before = { x: to.x + 4, y: to.y + to.height / 2 };
-    await page.mouse.move(center.x, center.y);
-    await page.mouse.down();
-    await page.mouse.move(center.x, center.y + 12, { steps: 3 });
-    await page.mouse.move(before.x, before.y, { steps: 8 });
-    await page.mouse.move(before.x + 1, before.y);
-    await page.mouse.up();
+    const data = await page.evaluateHandle(() => new DataTransfer());
+    try {
+      const clientX = await target.evaluate((tab) => tab.getBoundingClientRect().left + 4);
+      await source.getByRole("tab").dispatchEvent("dragstart", { dataTransfer: data });
+      await target.dispatchEvent("dragover", { dataTransfer: data, clientX });
+      await target.locator("a").dispatchEvent("drop", { dataTransfer: data, clientX });
+    } finally {
+      await data.dispose();
+    }
   };
   await dragBefore(tabWrappers(1).last(), tabWrappers(1).first());
   await expectPaths(1, ["/todos", ticketPath, "/settings"]);
