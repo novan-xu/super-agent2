@@ -380,7 +380,7 @@
 }
 :root .accent-custom[data-on="true"] { --mat-local-shadow: var(--mat-shadow-pressed); }
 
-:root :is(.seg, .conv-tabs) {
+:root .seg {
   background-color: var(--mat-track);
   background-origin: border-box;
   background-repeat: no-repeat;
@@ -389,14 +389,13 @@
   border-color: var(--mat-well-rim-top) var(--mat-well-rim) var(--mat-well-rim-bottom);
   box-shadow: var(--mat-sink);
 }
-:root :is(.seg button, .conv-tabs a) {
+:root .seg button {
   --mat-local-shadow: inset 0 0 0 0 transparent;
   background-color: transparent;
   background-image: none;
   box-shadow: var(--mat-local-shadow);
 }
-:root :is(.seg button[aria-pressed="true"], .seg button[aria-selected="true"],
-  .conv-tabs a[aria-current="page"]) {
+:root :is(.seg button[aria-pressed="true"], .seg button[aria-selected="true"]) {
   --mat-local-shadow: var(--mat-shadow-ring-sm);
   background-color: var(--mat-raised);
   background-origin: border-box;
@@ -404,8 +403,6 @@
   background-image: var(--mat-gradient-control);
   box-shadow: var(--mat-local-shadow);
 }
-
-:root .conv-tabs a { border-radius: calc(var(--radius-md) - 3px); }
 
 :root :is(.nav-btn[aria-current="page"], .rail-item[aria-current="page"]) {
   --mat-local-shadow: var(--mat-shadow-ring);
@@ -425,22 +422,6 @@
   background-image: var(--mat-gradient-control);
   box-shadow: var(--mat-shadow-ring-sm);
   color: var(--meta);
-}
-
-:root .wb-mobile-tabs {
-  border-color: var(--mat-well-rim-top) var(--mat-well-rim) var(--mat-well-rim-bottom);
-  background-color: var(--mat-track);
-  background-origin: border-box;
-  background-repeat: no-repeat;
-  background-image: var(--mat-gradient-well);
-  box-shadow: var(--mat-sink);
-}
-:root .wb-mobile-tabs button[aria-pressed="true"] {
-  background-color: var(--mat-raised);
-  background-origin: border-box;
-  background-repeat: no-repeat;
-  background-image: var(--mat-gradient-control);
-  box-shadow: var(--mat-shadow-ring-sm);
 }
 
 :root .top--workbench {
@@ -564,7 +545,7 @@
   box-shadow: var(--mat-drop-card), var(--mat-focus-field);
 }
 
-:root :is(.field, .conv-repository, .tray-input textarea) {
+:root :is(.field, .tray-input textarea) {
   background-color: var(--mat-well);
   background-clip: border-box;
   border-color: var(--mat-well-rim-top) var(--mat-well-rim) var(--mat-well-rim-bottom);
@@ -590,7 +571,7 @@
   box-shadow: var(--mat-shadow-control), var(--mat-focus);
 }
 :root :is(.field--owner, select.field--owner) { border-color: var(--accent); }
-:root :is(.field, .conv-repository, .tray-input textarea):focus {
+:root :is(.field, .tray-input textarea):focus {
   border-color: var(--mat-focus-ink);
   box-shadow: var(--mat-shadow-well), var(--mat-focus-field);
 }
@@ -603,7 +584,7 @@
 :root[data-theme="light"] .field[aria-invalid="true"]:focus {
   box-shadow: var(--mat-shadow-well), 0 0 0 1px var(--danger);
 }
-:root :is(.field, .conv-repository, .tray-input textarea):disabled {
+:root :is(.field, .tray-input textarea):disabled {
   background-color: var(--mat-disabled);
   border-color: var(--mat-well-rim);
   box-shadow: var(--mat-shadow-disabled);
@@ -713,12 +694,11 @@
     --mat-local-shadow: var(--mat-button-shadow-hover, var(--mat-hi), var(--mat-drop-control));
   }
   :root .tray-icon:hover { background-color: var(--mat-hover); }
-  :root :is(.seg button, .conv-tabs a, .wb-mobile-tabs button):hover:not(:disabled):not([aria-disabled="true"]):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-current="page"]) {
+  :root :is(.seg button):hover:not(:disabled):not([aria-disabled="true"]):not([aria-pressed="true"]):not([aria-selected="true"]):not([aria-current="page"]) {
     background-color: var(--mat-well-hover);
     color: var(--fg);
   }
-  :root :is(.seg button[aria-pressed="true"], .seg button[aria-selected="true"],
-    .conv-tabs a[aria-current="page"], .wb-mobile-tabs button[aria-pressed="true"]):hover:not(:disabled):not([aria-disabled="true"]) {
+  :root :is(.seg button[aria-pressed="true"], .seg button[aria-selected="true"]):hover:not(:disabled):not([aria-disabled="true"]) {
     --mat-local-shadow: var(--mat-shadow-ring);
     background-color: var(--mat-hover);
     box-shadow: var(--mat-local-shadow);
@@ -749,7 +729,7 @@
     --mat-local-shadow: var(--mat-shadow-pressed);
     border-color: var(--mat-well-rim-top) var(--mat-well-rim) var(--mat-well-rim-bottom);
   }
-  :root :is(.field, .conv-repository, .tray-input textarea):hover:not(.composer-destination):not(:disabled):not([aria-invalid="true"]):not(:focus):not(.field--owner) {
+  :root :is(.field, .tray-input textarea):hover:not(.composer-destination):not(:disabled):not([aria-invalid="true"]):not(:focus):not(.field--owner) {
     background-color: var(--mat-well-hover);
     border-color: var(--mat-well-rim-top) var(--mat-well-rim) var(--mat-well-rim-bottom);
   }
@@ -787,8 +767,8 @@
   border-color: var(--mat-accent-rim-bottom) var(--mat-accent-rim) var(--mat-accent-rim-top);
   box-shadow: inset 0 1px 2px -1px color-mix(in srgb, var(--meta) 24%, transparent);
 }
-:root :is(.tray-icon, .seg button, .conv-tabs a, .nav-btn, .rail-item,
-  .wb-mobile-tabs button, .wb-tab-close, .wb-add, .wb-repo-option, a.tab):active:not(:disabled):not([aria-disabled="true"]) {
+:root :is(.tray-icon, .seg button, .nav-btn, .rail-item,
+  .wb-tab-close, .wb-add, .wb-repo-option, a.tab):active:not(:disabled):not([aria-disabled="true"]) {
   --mat-local-shadow: var(--mat-shadow-pressed-ring);
   background-color: var(--mat-well-hover);
   background-origin: border-box;
@@ -805,8 +785,8 @@
 :root .accent-opt:active:not(:disabled) i { box-shadow: var(--mat-shadow-pressed); }
 
 :root :is(.btn, .icon-btn, .conv-pick, .trow, .mini, .allowance-compact,
-  .tray-icon, .accent-custom, .seg button, .conv-tabs a, .nav-btn,
-  .rail-item, .wb-mobile-tabs button, .wb-card, .theme-opt, .qc-opt):focus-visible {
+  .tray-icon, .accent-custom, .seg button, .nav-btn,
+  .rail-item, .wb-card, .theme-opt, .qc-opt):focus-visible {
   outline: 0;
   box-shadow: var(--mat-local-shadow, var(--mat-shadow-control)), var(--mat-focus) !important;
 }
@@ -824,7 +804,7 @@
 :root .hub-card .dot:focus-visible { outline: 2px solid var(--mat-focus-ink); outline-offset: 2px; }
 
 :root :is(.btn, .icon-btn, .conv-pick, .trow, .mini, .allowance-compact,
-  .tray-icon, .seg button, .wb-mobile-tabs button, .wb-card, .theme-opt,
+  .tray-icon, .seg button, .wb-card, .theme-opt,
   .qc-opt):is(:disabled, [aria-disabled="true"]) {
   --mat-local-shadow: var(--mat-shadow-disabled);
   background-color: var(--mat-disabled);
@@ -833,7 +813,7 @@
   box-shadow: var(--mat-local-shadow);
   color: var(--muted);
 }
-:root :is(.seg button, .wb-mobile-tabs button):is(:disabled, [aria-disabled="true"]) {
+:root :is(.seg button):is(:disabled, [aria-disabled="true"]) {
   background-color: transparent;
 }
 :root :is(.radio, .question-option):has(input:disabled) {

@@ -1,8 +1,8 @@
-import { cardParameter, type PageRoute, pagePath as protocolPath, pageRoute, remotePeerRoute } from "@super-agent2/protocol";
+import { cardParameter, type PageRoute, type TopicScope, pagePath as protocolPath, pageRoute, remotePeerRoute } from "@super-agent2/protocol";
 import { appPath } from "./app-path.js";
 
 export type Navigate = (route: PageRoute, replace?: boolean) => void;
-export type TicketOrigin = "workbench" | "history" | "schedules";
+export type TicketOrigin = "tickets" | "history" | "flows";
 
 export interface Address {
   readonly route: PageRoute;
@@ -10,11 +10,29 @@ export interface Address {
   readonly hash?: string | undefined;
 }
 
+export function conversationPage(conversation: string | null, scope?: TopicScope, entry?: string): PageRoute {
+  return scope?.kind === "daily" ? { view: "daily", conversation, entry }
+    : { view: "code", conversation, repository: scope?.kind === "repository" ? scope.repository : undefined, entry };
+}
+
+export function namedPage(route: PageRoute): PageRoute {
+  if (route.view === "history") return { view: "settings", section: "history" };
+  if (route.view === "workbench") return { view: "tickets" };
+  if (route.view === "conversations") return conversationPage(route.conversation, route.scope, route.entry);
+  if (route.view === "schedules" && !("proposal" in route)) return { view: "flows", filter: "triggers" };
+  return route;
+}
+
+export function workspaceEntry(url: URL): "home" | "workbench" | undefined {
+  const path = (remotePeerRoute(url.pathname)?.path ?? url.pathname).replace(/\/$/, "");
+  return path === "" ? "home" : path === "/workbench" && !url.searchParams.has(cardParameter) ? "workbench" : undefined;
+}
+
 export function addressOf(url: URL): Address | undefined {
   const pathname = remotePeerRoute(url.pathname)?.path ?? url.pathname;
   const parsed = pageRoute(pathname, url.search);
   if (parsed === undefined) return undefined;
-  const route: PageRoute = parsed.view === "history" ? { view: "settings", section: "history" } : parsed;
+  const route = namedPage(parsed);
   return { route, card: url.searchParams.get(cardParameter) || undefined, hash: url.hash || undefined };
 }
 

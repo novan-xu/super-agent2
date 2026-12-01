@@ -164,7 +164,7 @@ function Notice({ entry, topic, action }: { readonly entry: NoticeEntry; readonl
   return (<>
     <div className={`sysline sysline--note${entry.ticket !== undefined && entry.start !== true ? " sysline--progress" : ""}`}>
       <Icon name="swap" />
-      {entry.destination === undefined ? <span>{entry.text}</span> : <a href={pagePath({ view: "conversations", conversation: entry.destination, scope: { kind: "daily" } })}>{entry.text}</a>}
+      {entry.destination === undefined ? <span>{entry.text}</span> : <a href={pagePath({ view: "daily", conversation: entry.destination })}>{entry.text}</a>}
       {entry.ticket === undefined || entry.start !== true ? null : <a href={ticketAddress(entry.ticket)}>{text("notice.taskOpen")}</a>}
       {entry.ticket === undefined || entry.start !== true ? null : <a href={cardAddress(`start:${entry.ticket}`)}>{text("notice.taskStart")}</a>}
       {entry.text.startsWith(text("notice.newModelsPrefix")) ? <a href={pagePath({ view: "settings", section: "models" })}>{text("notice.newModelsLink")}</a> : null}

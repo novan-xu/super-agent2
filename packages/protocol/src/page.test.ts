@@ -26,6 +26,22 @@ describe("pageRoute", () => {
     expect(pageRoute("/tickets/12")).toEqual({ view: "ticket", ticket: 12 });
   });
 
+  it("round trips canonical pane pages with scope and entry links", () => {
+    const pages = [
+      ["/tickets", { view: "tickets" }],
+      ["/tickets?scope=daily", { view: "tickets", repository: null }],
+      ["/tickets?repository=owner%2Fproject", { view: "tickets", repository: "owner/project" }],
+      ["/code/topic?repository=owner%2Fproject&entry=entry-id", { view: "code", conversation: "topic", repository: "owner/project", entry: "entry-id" }],
+      ["/daily/topic?entry=entry-id", { view: "daily", conversation: "topic", entry: "entry-id" }],
+    ] as const;
+    for (const [path, expected] of pages) {
+      const url = new URL(path, "https://example.test");
+      expect(pageRoute(url.pathname, url.search)).toEqual(expected);
+      expect(pagePath(expected)).toBe(path);
+    }
+    expect(pageRoute("/conversations", "?scope=transfer")).toEqual({ view: "transfer" });
+  });
+
   it("reads the legacy Memory URL as the Memory settings section", () => {
     for (const path of ["/memory", "/memory/"]) {
       const route = pageRoute(path);
@@ -59,7 +75,7 @@ describe("pageRoute", () => {
   });
 
   it("refuses paths the page does not have", () => {
-    for (const path of ["", "/api", "/assets/index.js", "/ws", "/health", "/conversations/a/b", "/memory/x", "/conversations/a.b", "/Workbench", "/tickets", "/tickets/0", "/tickets/012", "/tickets/x", "/tickets/1/2", "/tickets/12345678901234567", "/settings/rules", "/settings/machines/x", "/settings/Machines"]) {
+    for (const path of ["", "/api", "/assets/index.js", "/ws", "/health", "/conversations/a/b", "/memory/x", "/conversations/a.b", "/Workbench", "/tickets/0", "/tickets/012", "/tickets/x", "/tickets/1/2", "/tickets/12345678901234567", "/settings/rules", "/settings/machines/x", "/settings/Machines"]) {
       expect(pageRoute(path)).toBeUndefined();
     }
   });

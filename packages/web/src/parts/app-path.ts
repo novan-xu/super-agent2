@@ -1,4 +1,4 @@
-import { cardAddress as protocolCard, pagePath as protocolPath, remotePeerPrefix, remotePeerRoute, ticketAddress as protocolTicket, type PageRoute } from "@super-agent2/protocol";
+import { cardParameter, pagePath as protocolPath, remotePeerPrefix, remotePeerRoute, ticketAddress as protocolTicket, type PageRoute } from "@super-agent2/protocol";
 
 export function remoteName(): string | undefined {
   return typeof window === "undefined" ? undefined : remotePeerRoute(window.location.pathname)?.name;
@@ -18,5 +18,5 @@ export function ticketAddress(ticket: number): string {
 }
 
 export function cardAddress(key: string): string {
-  return appPath(protocolCard(key));
+  return `${pagePath({ view: "tickets" })}?${cardParameter}=${encodeURIComponent(key)}`;
 }

@@ -84,24 +84,26 @@ async function open(path: string) {
   window.history.replaceState(null, "", path);
   await act(async () => root.render(<StrictMode><App /></StrictMode>));
   await act(async () => {
-    TestSocket.current.open();
-    TestSocket.current.deliver({ type: "settings", settings: settingsSnapshot({
-      repositories: repositories.map((repository) => ({ repository, account: "novan-xu", chosen: false, pinned: true })),
-    }) });
+    for (const socket of TestSocket.active) {
+      socket.open();
+      socket.deliver({ type: "settings", settings: settingsSnapshot({
+        repositories: repositories.map((repository) => ({ repository, account: "novan-xu", chosen: false, pinned: true })),
+      }) });
+    }
   });
 }
 
-it("shows the global brain model on the workbench and updates it live", async () => {
+it("shows the global brain model alongside the default workbench and updates it live", async () => {
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/conversations?all=1"
     ? Response.json({ conversations: topics, repositories, brain: { linked: true, model: "gpt-current" } })
     : Response.json({}, { status: 404 })));
   await open("/workbench");
   const brainLine = () => host.querySelector(".hub-card .hub-line:last-child .od-truncate")?.textContent;
   expect(brainLine()).toBe("gpt-current");
-  await act(async () => TestSocket.current.deliver({ type: "brain", brain: { linked: true, model: "claude-current" } }));
+  await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "brain", brain: { linked: true, model: "claude-current" } }); });
   expect(brainLine()).toBe("claude-current");
   expect(host.querySelector(".brain-chip")?.textContent).toContain("claude-current");
-  await act(async () => TestSocket.current.deliver({ type: "brain", brain: { linked: false, model: null } }));
+  await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "brain", brain: { linked: false, model: null } }); });
   expect(brainLine()).toBe(text("brain.offline"));
 });
 
@@ -122,11 +124,12 @@ it("uses separate watches, drafts and send destinations for two visible conversa
   const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
   await act(async () => button(text("workspace.layout.columnsTwo")).click());
   const panes = () => [...host.querySelectorAll<HTMLElement>(".workspace-pane")];
-  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('.workspace-launcher a[href="/conversations"]')!.click());
+  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('.workspace-launcher a[href="/code"]')!.click());
   const right = TestSocket.current;
   expect(TestSocket.active).toEqual(new Set([left, right]));
   await act(async () => right.open());
-  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('a.rail-item[href^="/conversations/topic-2"]')!.click());
+  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".conv-pick")!.click());
+  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('dialog[open] a[href^="/code/topic-2"]')!.click());
   expect(left.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1" }));
   expect(right.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-2" }));
   await act(async () => {
@@ -147,7 +150,7 @@ it("uses separate watches, drafts and send destinations for two visible conversa
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
-  expect(location.pathname).toBe("/conversations/topic-2");
+  expect(location.pathname).toBe("/code/topic-2");
   expect(document.title).toContain("Topic 2");
   expect(input(0).value).toBe("Left draft");
   await act(async () => {
@@ -181,13 +184,13 @@ function replies() {
 }
 
 async function selectTab(label: string) {
-  const link = [...host.querySelectorAll<HTMLAnchorElement>(".conv-tabs a")].find((link) => link.textContent === label)!;
+  const link = [...host.querySelectorAll<HTMLAnchorElement>(".side .nav-btn")].find((link) => link.textContent === label)!;
   await act(async () => link.click());
 }
 
 async function selectRepository(repository: string) {
   await act(async () => {
-    const picker = host.querySelector<HTMLSelectElement>(".conv-repository")!;
+    const picker = host.querySelector<HTMLSelectElement>(".conv .repository-filter")!;
     picker.value = repository;
     picker.dispatchEvent(new Event("change", { bubbles: true }));
   });
@@ -247,39 +250,22 @@ describe("switching conversation streams", () => {
     expect(errors).not.toHaveBeenCalled();
   });
 
-  it("keeps one scroll element in the compact workbench conversation", async () => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  it("loads the default code and ticket pages separately from the old workbench URL", async () => {
     await open("/workbench");
-    const code = lastWatch();
-    await act(async () => showPage(code.subscription, [first, second]));
-    const scroller = log().parentElement;
-
-    const select = async (label: string) => {
-      const button = [...host.querySelectorAll<HTMLButtonElement>(".wb-tab-select")].find((button) => button.querySelector(".od-truncate")?.textContent === label)!;
-      await act(async () => button.click());
-    };
-    await select(text("conversation.daily"));
-    const personal = lastWatch();
-    await act(async () => {
-      showPage(code.subscription, [first, second], { resumed: true });
-      showPage(personal.subscription, [daily]);
-    });
-    expect(replies()).toEqual(["Daily reply"]);
-    expect(log().parentElement).toBe(scroller);
-
-    for (const [index, repository] of repositories.entries()) {
-      await select(repository);
-      const watch = lastWatch();
-      expect(watch.scope).toEqual({ kind: "repository", repository });
-      await act(async () => showPage(watch.subscription, [index === 0 ? first : second]));
-      expect(replies()).toEqual([index === 0 ? "First repository reply" : "Second repository reply"]);
-      expect(log().parentElement).toBe(scroller);
-    }
-    expect(errors).not.toHaveBeenCalled();
+    const [codePane, boardPane] = host.querySelectorAll(".workspace-pane");
+    expect(codePane?.querySelector('[role="tab"]')?.textContent).toBe(text("conversation.code"));
+    expect(codePane?.querySelector(".conv .repository-filter")).not.toBeNull();
+    expect(boardPane?.querySelector('[role="tab"]')?.textContent).toBe(text("navigation.tickets"));
+    expect(boardPane?.querySelector(".wb-canvas")).not.toBeNull();
+    expect(boardPane?.querySelector(".conv")).toBeNull();
+    const board = boardPane!.querySelector<HTMLSelectElement>(".repository-filter")!;
+    await act(async () => { board.focus(); board.value = "owner/one"; board.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(location.pathname + location.search).toBe("/tickets?repository=owner%2Fone");
+    expect(codePane?.querySelector('[role="tab"]')?.getAttribute("href")).toBe("/code");
   });
 });
 
-it("groups repositories and updates settings and workbench tabs", async () => {
+it("groups repositories and updates settings and the ticket repository filter", async () => {
   const archived = "owner/empty";
   let snapshot = settingsSnapshot({
     repositories: [
@@ -318,7 +304,7 @@ it("groups repositories and updates settings and workbench tabs", async () => {
   const visit = async (path: string) => act(async () => host.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)!.click());
   const toggle = async (label: string) => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label} ${archived}"]`)!.click());
   const titles = () => [...host.querySelectorAll(".repository-path")].map((row) => row.textContent);
-  const rail = () => [...host.querySelectorAll(".wb-tabs .od-truncate")].map((row) => row.textContent);
+  const options = () => [...host.querySelectorAll(".repository-filter option")].map((row) => row.textContent);
   const archive = () => host.querySelector<HTMLButtonElement>(".repository-group-toggle")!;
   expect(fetcher).toHaveBeenCalledWith("/api/repositories/refresh", expect.objectContaining({ method: "POST" }));
   expect(archive().getAttribute("aria-expanded")).toBe("false");
@@ -348,15 +334,15 @@ it("groups repositories and updates settings and workbench tabs", async () => {
   expect(snapshot.repositories[1]?.alias).toBe("Short name");
   await toggle("置顶");
   expect(titles()).toEqual(["owner/one", archived]);
-  await visit("/workbench");
-  expect(rail()).toContain("Short name");
+  await visit("/tickets");
+  expect(options()).toContain("Short name");
   await visit("/settings");
   await visit("/settings/repositories");
   expect(archive().getAttribute("aria-expanded")).toBe("false");
   await toggle("取消置顶");
   expect(titles()).toEqual(["owner/one"]);
-  await visit("/workbench");
-  expect(rail()).not.toContain("Short name");
+  await visit("/tickets");
+  expect(options()).toContain("Short name");
 });
 
 it("edits and saves Antigravity's model order on the Models page", async () => {
@@ -474,44 +460,25 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   expect(badges()).toEqual([null, null, null]);
 });
 
-it("opens and closes repository tabs through the shared pin API", async () => {
-  let snapshot = settingsSnapshot({ repositories: [
-    { repository: "owner/one", account: "novan-xu", chosen: false, pinned: true },
-    { repository: "owner/two", account: "novan-xu", chosen: false, pinned: false, alias: "Second" },
-  ] });
-  let fail = false;
-  vi.stubGlobal("fetch", vi.fn(async (path: string, init?: RequestInit) => {
-    if (path === "/api/repositories/pin") {
-      if (fail) return Response.json({}, { status: 500 });
-      const { repository, pinned } = JSON.parse(String(init?.body));
-      snapshot = { ...snapshot, repositories: snapshot.repositories.map((row) => row.repository === repository ? { ...row, pinned } : row) };
-      return Response.json(snapshot);
-    }
-    if (path === "/api/settings") return Response.json(snapshot);
-    return Response.json({}, { status: 404 });
-  }));
-  await act(async () => root.render(<App />));
-  await act(async () => { TestSocket.current.open(); TestSocket.current.deliver({ type: "settings", settings: snapshot }); });
-  await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/workbench"]')!.click());
-  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>(".wb-tab-select")];
-  expect(tabs().slice(0, 2).map((tab) => tab.textContent)).toEqual([text("workbench.all"), text("conversation.daily")]);
-  expect(host.querySelectorAll(".wb-tab-close")).toHaveLength(1);
-  await act(async () => host.querySelector<HTMLButtonElement>(".wb-add")!.click());
-  expect(host.querySelector(".wb-repo-option")?.textContent).toBe("Second");
-  const filter = host.querySelector<HTMLInputElement>(`input[aria-label="${text("workbench.filterRepositories")}"]`)!;
-  expect(document.activeElement).toBe(filter);
-  await act(async () => filter.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })));
-  expect(document.activeElement).toBe(host.querySelector(".wb-repo-option"));
-  await act(async () => host.querySelector<HTMLButtonElement>(".wb-repo-option")!.click());
-  expect(snapshot.repositories[1]?.pinned).toBe(true);
-  expect(tabs().find((tab) => tab.title === "owner/two")?.getAttribute("aria-pressed")).toBe("true");
-  fail = true;
-  await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${text("workbench.closeRepository", { repository: "owner/two" })}"]`)!.click());
-  expect(snapshot.repositories[1]?.pinned).toBe(true);
-  expect(tabs().find((tab) => tab.title === "owner/two")?.getAttribute("aria-pressed")).toBe("true");
-  fail = false;
-  await act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${text("workbench.closeRepository", { repository: "owner/two" })}"]`)!.click());
-  expect(snapshot.repositories[1]?.pinned).toBe(false);
-  expect(tabs()[0]?.getAttribute("aria-pressed")).toBe("true");
-  expect(tabs().some((tab) => tab.title === "owner/two")).toBe(false);
+it("opens an unscoped old daily topic link and keeps its entry anchor", async () => {
+  await open("/conversations/topic-0?entry=topic-0-reply");
+  expect(location.pathname + location.search).toBe("/daily/topic-0?entry=topic-0-reply");
+  expect(host.querySelector(".conv .repository-filter")).toBeNull();
+});
+
+it("sorts the topic picker by recency and collapses archived topics", async () => {
+  const older = { ...topics[1]!, updatedAt: at - 1 };
+  const newer = topics[2]!;
+  const archived = { ...older, id: "archived", title: "Archived", topicState: "archived" };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/conversations?all=1"
+    ? Response.json({ conversations: [older, archived, newer], repositories, brain: { linked: true } })
+    : Response.json({}, { status: 404 })));
+  await open("/conversations?scope=code");
+  expect(location.pathname).toBe("/code");
+  expect(host.querySelector(".conv > .rail")).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>(".conv-pick")!.click());
+  const picker = host.querySelector("dialog[open] .topic-picker-list")!;
+  expect([...picker.querySelectorAll(":scope > ul .ri-title")].map((label) => label.textContent)).toEqual([newer.title, older.title]);
+  expect(picker.querySelector("details")?.hasAttribute("open")).toBe(false);
+  expect(picker.querySelector("details a")?.textContent).toContain("Archived");
 });

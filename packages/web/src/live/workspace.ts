@@ -35,10 +35,11 @@ const storageKey = "desktop.workspace";
 const emptyPane: Pane = { tabs: [], active: null };
 const home: Address = { route: { view: "home" } };
 function keyOf({ route }: Address): string {
-  if (route.view === "home") return "/conversations";
-  if (route.view !== "conversations") return pagePath(route);
-  const { conversation, scope } = route;
-  return pagePath({ view: "conversations", conversation, scope: conversation === null && scope?.kind !== "code" ? scope : undefined });
+  if (route.view === "home") return "/code";
+  if (route.view === "code" || route.view === "daily") {
+    return route.conversation === null ? pagePath(route) : `/${route.view}/${route.conversation}`;
+  }
+  return pagePath(route);
 }
 
 export function activeTab(workspace: Workspace, index = workspace.focused): PageTab | undefined {
@@ -46,9 +47,16 @@ export function activeTab(workspace: Workspace, index = workspace.focused): Page
   return pane?.tabs.find(({ id }) => id === pane.active);
 }
 
-export function freshWorkspace(address = home): Workspace {
+export function freshWorkspace(address?: Address): Workspace {
+  if (address === undefined) return defaultPages({ layout: "single", focused: 0, panes: [emptyPane], sizes: {} });
   const tab = { id: newSendId(), address };
   return { layout: "single", focused: 0, panes: [{ active: tab.id, tabs: [tab] }], sizes: {} };
+}
+
+export function defaultPages(workspace: Workspace): Workspace {
+  const columns = switchLayout(workspace, "columnsTwo");
+  const code = openTab(columns, 0, { route: { view: "code", conversation: null } });
+  return { ...openTab(code, 1, { route: { view: "tickets" } }), focused: 0 };
 }
 
 export function switchLayout(workspace: Workspace, layout: Layout): Workspace {
@@ -171,7 +179,7 @@ export function resizePanes(sizes: readonly number[], index: number, delta: numb
 const savedTab = z.object({
   id: z.string().min(1),
   path: z.string().startsWith("/"),
-  origin: z.enum(["workbench", "history", "schedules"]).optional(),
+  origin: z.enum(["tickets", "history", "flows", "workbench", "schedules"]).optional(),
   title: z.string().optional(),
 });
 const saved = z.object({
@@ -198,7 +206,7 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
         const address = addressOf(url);
         if (address === undefined || url.origin !== "https://workspace.invalid" || seen.has(id)) return [];
         seen.add(id);
-        return [{ id, address, origin, title }];
+        return [{ id, address, origin: origin === "workbench" ? "tickets" : origin === "schedules" ? "flows" : origin, title }];
       });
       const active = tabs.some((tab) => tab.id === pane.active) ? pane.active : tabs[0]?.id ?? null;
       return { tabs, active };

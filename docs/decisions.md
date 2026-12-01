@@ -4475,3 +4475,17 @@ Other options were to keep separate hand-written preset styles or attempt to upd
   A controller per pane bounds the number of connections to the visible panes, and the shared dialog gives file previews one owner for browser history.
 - **Other options:** Keep a live controller for every open tab or extend the hub protocol to multiplex the subscriptions.
   Keep the preview dialogs in each page and synchronize their history entries across panes.
+
+## 2026-12-01 — Standalone ticket and conversation pages (#459)
+
+- **Chosen:** The default desktop workspace opens 代码 and 工单 in two columns.
+  Direct page links open their requested page in one pane on a new device, and existing saved layouts remain available.
+  Legacy workbench launch links restore the default arrangement while retaining open tabs.
+- **Why:** The default entry shows both sides of the owner's workflow, and a direct link stays focused on its destination.
+- **Other options:** Start all direct links with both default panes, or remove existing tabs when following a legacy workbench launch link.
+
+- **Chosen:** Store the repository filter in each page's address and edit the current tab when it changes.
+  编排 opens its result as a conversation tab in the source pane.
+  Pending schedule revisions can be confirmed in 流程 at desktop and phone widths.
+- **Why:** Filters survive reload and can be shared, and the existing revision actions let the owner review schedules on either device.
+- **Other options:** Keep the filter as component state, open an extra tab on each filter change, or require the desktop flow editor to confirm a schedule.

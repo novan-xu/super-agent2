@@ -1272,18 +1272,15 @@ Changed by this design:
   Its messages are labelled with the source, available in topic history, and never start a brain turn or enter routing.
   Each brain answer and each owner message has a small topic label that opens the topic view.
   The label also shows the repository when reading all of 代码.
-- 对话 opens in 代码 at the root and at the unqualified conversation list.
-  日常, repository selections and all of 代码 have shareable addresses.
-  The repository chooser uses repositories the hub knows from tickets and topics.
-- The topic list shows automatically recognised topics.
-  Selecting a topic filters the view and sends input directly there.
-  Topics can be renamed, merged or archived from the list or the topic view.
-- 工作台 shows repositories on the left, the selected repository's chains in the centre and its conversation on the right.
+- The default desktop layout puts 代码 on the left and 工单 on the right.
+  代码, 日常 and 传输 have their own addresses and navigation entries.
+  代码 filters by repository, including repositories the hub knows from tickets and topics.
+- The conversation header picker shows recent topics first and groups archived topics in a collapsed section.
+  Selecting a topic opens its conversation and sends input directly there.
+  Topics can be renamed, merged or archived from the picker or the topic view.
+- 工单 shows chains, waiting cards and light tasks with a filter for all projects, daily work or a repository.
   Visible task tickets appear with the repository they concern, including operations in scratch.
-  The conversation panel uses the same stream, topic list and composer scoped to that repository.
-  全部 uses the combined code stream, and 日常 uses the daily stream.
-  A selected ticket replaces the conversation in the panel; a pending ticket opens its start controls in a dialog.
-  On phones, tabs switch between canvas and panel.
+  A selected ticket opens its own page, and a pending ticket opens its start controls in a dialog.
   The canvas groups connected tickets by their dependencies and recomputes a snake layout and arrows on resize.
   The phase bar maps waiting to 等待, working to 执行, verifying to 验证, and merged to 合并.
   Started tickets waiting for predecessors remain in their chain and show their queue; cross-repository predecessors are references in a repository view and full cards in 全部.

@@ -51,7 +51,7 @@ export function RecentFiles({ items, open }: { readonly items: readonly Item[]; 
   </li>)}</ul>;
 }
 
-export function TransferView({ navigation }: { readonly navigation: ReactNode }) {
+export function TransferView() {
   const deviceTransfer = useFeature("deviceTransfer");
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
@@ -108,7 +108,7 @@ export function TransferView({ navigation }: { readonly navigation: ReactNode })
     if (!window.confirm(t("transfer.deleteConfirm"))) return;
     try { const response = await fetch(appPath(`/api/transfer/${seq}`), { method: "DELETE" }); if (!response.ok) throw new Error(); await load(); } catch { setError(t("transfer.deleteFailed")); }
   };
-  return <div className="conv"><div className="conv-main"><div className="conv-bar">{navigation}
+  return <div className="conv conv--transfer"><div className="conv-main"><div className="conv-bar">
     <div className="conv-toolbar"><button className="conv-pick" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>{t("transfer.recentFiles")}<Icon name="down" size={16} /></button></div>
   </div>
     <div className="stream" ref={scroller} onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>

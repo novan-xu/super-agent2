@@ -29,8 +29,7 @@ const composer = {
   "message field": ".composer textarea",
   "send button": ".composer button[type=submit]",
 };
-const conversation = { ...composer, "conversation tabs": ".conv-tabs", "conversation links": ".conv-tabs a", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
-const workbench = { "repository tabs": ".wb-tabs", "repository tab strip": ".wb-tabs-scroll", "open repository": ".wb-add" };
+const conversation = { ...composer, "topic picker": ".conv-pick", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
 const flowTabs = { "project tabs": ".wb-tabs", "project tab strip": ".wb-tabs-scroll", "open project": ".wb-add", "active project tab": ".wb-tab.is-active .wb-tab-select" };
 const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
@@ -43,27 +42,6 @@ async function loadImages(images: Locator): Promise<void> {
     element.loading = "eager";
     await element.decode();
   })));
-}
-
-async function checkPhoneRepositoryTabs(page: Page): Promise<void> {
-  const buttons = page.locator(".wb-tab-select");
-  if (await buttons.count() < 7) throw new Error("Repository tab fixture needs at least five pinned repositories");
-  for (const index of [6, 1, 0]) {
-    await buttons.nth(index).evaluate((button: HTMLButtonElement) => button.click());
-    await page.waitForFunction((selected) => document.querySelectorAll('.wb-tab-select')[selected]?.getAttribute('aria-pressed') === 'true', index);
-    const problem = await page.evaluate(() => {
-      const strip = document.querySelector<HTMLElement>(".wb-tabs-scroll")!;
-      const active = strip.querySelector<HTMLElement>(".wb-tab.is-active")!;
-      const label = active.querySelector<HTMLElement>(".od-truncate")!;
-      const bounds = strip.getBoundingClientRect();
-      const tab = active.getBoundingClientRect();
-      if (tab.left < bounds.left - 1 || tab.right > bounds.right + 1) return "Active repository tab is outside the strip";
-      if (label.clientWidth < 80 || getComputedStyle(label).display === "none") return "Active repository label is too narrow";
-      if ([...strip.querySelectorAll(".wb-tab")].some((item) => item.querySelector(".dot") === null)) return "Repository tab is missing its state dot";
-      return "";
-    });
-    if (problem !== "") throw new Error(problem);
-  }
 }
 
 async function checkRepositoryMenu(page: Page): Promise<void> {
@@ -135,11 +113,10 @@ async function checkCanvasGraphs(page: Page, graphs: LayoutFixture["graphs"]): P
 
 const views = {
   code: {
-    route: { view: "conversations", conversation: null, scope: { kind: "code" } },
+    route: { view: "home" },
     ready: ".msg-text table",
-    targets: conversation,
-    phone: { "topic list button": ".conv-pick" },
-    desktop: { "repository selector": ".conv-repository", "topic list links": ".rail .rail-item" },
+    targets: { ...conversation, "code repository selector": ".conv .repository-filter" },
+    desktop: { "default ticket board": ".workspace-pane:nth-child(2) .wb-canvas" },
   },
   daily: {
     route: { view: "conversations", conversation: null, scope: { kind: "daily" } },
@@ -161,35 +138,9 @@ const views = {
     },
   },
   "workbench-canvas": {
-    route: { view: "workbench" },
+    route: { view: "tickets" },
     ready: ".wb-card",
-    targets: { ...workbench, ...canvas, "graph gutters": ".wb-gutter" },
-    phone: { "workbench pane tabs": ".wb-mobile-tabs button" },
-    desktop: composer,
-    prepare: async (page, width) => {
-      await page.locator(".wb-tab-close").first().waitFor({ state: "attached" });
-      if (width === "desktop") await page.locator(".wb-panel .msg-text table").first().waitFor();
-    },
-  },
-  "repository-menu": {
-    route: { view: "workbench" },
-    ready: ".wb-repo-option",
-    targets: { ...workbench, "repository menu": ".wb-repo-menu", "repository filter": ".wb-repo-menu .field", "repository options": ".wb-repo-option" },
-    prepare: async (page) => {
-      await page.locator(".wb-add").click();
-      await page.locator(".wb-repo-option").first().waitFor();
-    },
-  },
-  "workbench-conversation": {
-    route: { view: "workbench" },
-    ready: ".wb-panel .msg-text table",
-    targets: { ...workbench, ...composer, "workbench conversation": ".wb-panel", "code block": ".wb-panel .msg-text pre", table: ".wb-panel .msg-text table" },
-    phone: { "workbench pane tabs": ".wb-mobile-tabs button" },
-    desktop: canvas,
-    prepare: async (page, width) => {
-      await page.locator(".wb-tab-close").first().waitFor({ state: "attached" });
-      if (width === "phone") await page.locator(".wb-mobile-tabs button").nth(1).click();
-    },
+    targets: { ...canvas, "ticket repository selector": ".top .repository-filter", "graph gutters": ".wb-gutter" },
   },
   flows: {
     route: { view: "flows" },
@@ -318,7 +269,7 @@ const views = {
   transfer: {
     route: { view: "transfer" },
     ready: ".msg-files .chip",
-    targets: { ...composer, "conversation tabs": ".conv-tabs", "transfer attachment": ".msg-files .chip" },
+    targets: { ...composer, "transfer attachment": ".msg-files .chip" },
     phone: { "recent files button": ".conv-pick" },
     desktop: { "recent file links": ".rail .rail-item" },
     after: async (page, { previewName }) => {
@@ -472,7 +423,7 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   const issueCode = await panes.nth(1).locator(".dhead .chip--mono").first().textContent();
   const issueTitle = await panes.nth(1).locator(".dhead h2").textContent();
   await page.waitForFunction(([code, title]) => document.title.includes(`${code} ${title}`), [issueCode, issueTitle]);
-  const codePath = pagePath({ view: "conversations", conversation: fixture.codeTopic });
+  const codePath = pagePath({ view: "code", conversation: fixture.codeTopic });
   await panes.nth(0).locator(`.stream a[href="${ticketPath}"]`).first().click();
   await page.waitForURL(`**${ticketPath}`);
   await expectPaths(0, [codePath, ticketPath]);
@@ -541,8 +492,46 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   await expectPaths(0, [codePath, ticketPath, "/settings"]);
   await page.getByLabel("布局选项", { exact: true }).click();
   await page.getByRole("button", { name: "恢复默认布局", exact: true }).click();
-  await expectPaths(0, ["/"]);
-  await page.waitForURL("**/");
+  await expectPaths(0, ["/code"]);
+  await expectPaths(1, ["/tickets"]);
+  await page.waitForURL("**/code");
+}
+
+async function checkLegacyScheduleProposals(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  for (const [index, width] of (["desktop", "phone"] as const).entries()) {
+    const page = await browser.newPage({ viewport: viewports[width], serviceWorkers: "block", isMobile: width === "phone", hasTouch: width === "phone" });
+    try {
+      const path = pagePath({ view: "schedules", proposal: fixture.legacyScheduleProposals[index]! });
+      await page.goto(url + path);
+      await page.waitForURL((address) => address.pathname === "/flows" && address.searchParams.has("flow"));
+      const selector = width === "phone" ? ".flows-schedule-confirm" : ".flows-confirm";
+      const confirm = page.locator(selector);
+      const flow = new URL(page.url()).searchParams.get("flow");
+      await confirm.waitFor();
+      const layout = await checkLayout(page, width, { "confirm scheduled proposal": selector });
+      if (layout.length > 0) throw new Error(layout.join("\n"));
+      const response = page.waitForResponse((answer) => answer.request().method() === "POST"
+        && new URL(answer.url()).pathname === `/api/flows/${flow}/revisions/1/confirm`);
+      await confirm.click();
+      if (!(await response).ok()) throw new Error(`Could not confirm migrated schedule on ${width}`);
+      await confirm.waitFor({ state: "hidden" });
+    } finally {
+      await page.close();
+    }
+  }
+}
+
+async function checkTicketFilter(page: Page, fixture: LayoutFixture): Promise<void> {
+  const filter = page.locator(".top .repository-filter");
+  await filter.selectOption("demo/garden-notes");
+  await page.waitForURL((url) => url.pathname === "/tickets" && url.searchParams.get("repository") === "demo/garden-notes");
+  await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).waitFor();
+  if (await page.locator(`.wb-slot[data-ticket="${fixture.graphs[1]![0]}"] .wb-card`).count() !== 0) throw new Error("Ticket filter retained another repository");
+  await filter.selectOption(":daily");
+  await page.waitForURL("**/tickets?scope=daily");
+  if (await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).count() !== 0) throw new Error("Daily retained a repository ticket");
+  await filter.selectOption("");
+  await page.waitForURL("**/tickets");
 }
 
 function checkLayout(page: Page, width: Width, targets: LayoutTargets): Promise<string[]> {
@@ -669,13 +658,13 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     await page.locator(ready).first().waitFor();
     await loadImages(page.locator(".att-image img"));
     await page.evaluate(async () => { await document.fonts.ready; });
-    if (mode.kind === "check" && phone && (name === "code" || name === "daily" || name === "workbench-conversation")) await checkConversationStream(page);
+    if (mode.kind === "check" && phone && (name === "code" || name === "daily")) await checkConversationStream(page);
     if (mode.kind === "check" && name === "workbench-canvas") {
       await checkCanvasColumns(page, width);
       await checkCanvasGraphs(page, fixture.graphs);
-      if (phone) await checkPhoneRepositoryTabs(page);
+      await checkTicketFilter(page, fixture);
     }
-    if (mode.kind === "check" && (name === "repository-menu" || name === "flows-menu")) await checkRepositoryMenu(page);
+    if (mode.kind === "check" && name === "flows-menu") await checkRepositoryMenu(page);
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
     const targets = { [phone ? "bottom navigation" : "sidebar"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
@@ -709,7 +698,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         }));
       }
     }
-    if (mode.kind === "check" && name === "workbench-conversation") {
+    if (mode.kind === "check" && name === "code") {
       const chain = page.locator(".conversation-chains").first();
       await chain.scrollIntoViewIfNeeded();
       await checkStartActions(page, ".conversation-chains .conversation-chain-row .start-actions");
@@ -721,7 +710,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "appearance") await page.locator("#accent-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "ticket" && phone) await page.locator(".panel-toggle").click();
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
-      if (name === "daily" || name === "code" || name === "workbench-conversation" || name === "remote-conversation" || name === "pane-layout") {
+      if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();
         await delivery.evaluate((entry) => entry.scrollIntoView({ block: "center", inline: "nearest" }));
       }
@@ -770,6 +759,10 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
           failures.push(error instanceof Error ? error.message : String(error));
         }
       }
+    }
+    if (mode.kind === "check") {
+      await checkLegacyScheduleProposals(browser, url, fixture);
+      process.stdout.write("Legacy schedule proposals confirmed at both widths\n");
     }
     if (failures.length > 0) throw new Error(failures.join("\n\n"));
   } finally {

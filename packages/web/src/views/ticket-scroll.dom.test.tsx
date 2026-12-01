@@ -49,11 +49,11 @@ function detail(id: number, seq = 1) {
 }
 
 async function render(origin: TicketOrigin, id = 1, seq = 1) {
-  scroller.className = origin === "workbench" ? "wb-panel" : "";
+  scroller.className = "main";
   await act(async () => root.render(<TicketView detail={detail(id, seq)} known={new Map()} actions={actions} origin={origin} backHref="/" back={() => undefined} ticketHref={() => "/"} openTicket={() => undefined} now={0} />));
 }
 
-for (const origin of ["history", "workbench"] as const) {
+for (const origin of ["history", "tickets"] as const) {
   describe(`ticket scrolling from ${origin}`, () => {
     it("opens at the latest entry, follows growth, and lets the owner jump between ends", async () => {
       await render(origin);

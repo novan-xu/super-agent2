@@ -1,7 +1,7 @@
 import { text } from "@super-agent2/catalog";
-import { chineseOf, remotePeerRoute, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
+import { chineseOf, remotePeerRoute, ticketProject, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
-import { type MouseEvent, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, flowApi, hubApi } from "./hub/api.js";
 import { PageController } from "./hub/controller.js";
 import { browserPush } from "./hub/browser-push.js";
@@ -10,12 +10,12 @@ import { browserSocket } from "./hub/socket.js";
 import { destinationOfMessage } from "./live/address.js";
 import { emptyFeatures, FeatureContext, featureEnabled, transferEnabled } from "./live/features.js";
 import { initialPage, type PageState } from "./live/page.js";
-import { conversationRepositories, scopeOfTopic, topicScopeKey, workbenchScope } from "./live/topic-scope.js";
+import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, topicScopeKey, workbenchScope } from "./live/topic-scope.js";
 import { initialPushFacts, pushPhase } from "./live/push.js";
 import type { Verdict } from "./live/waiting.js";
 import { Icon } from "./parts/icons.js";
 import { AllowanceSidebar, AllowanceRings } from "./parts/Allowance.js";
-import { addressOf, addressPath, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
+import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
 import { followLink, pageDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
 import { FilePreviewProvider } from "./parts/FilePreview.js";
@@ -24,12 +24,11 @@ import { activeTab, closeTab, editTab, freshWorkspace, moveTab, selectTab, switc
 import { failureText } from "./views/HoldCard.js";
 import { ConversationView } from "./views/ConversationView.js";
 import { TransferView } from "./views/TransferView.js";
-import { ConversationTabs } from "./views/ConversationTabs.js";
 import { type TopicActions, titleOf as topicTitle } from "./views/TopicActions.js";
 import { HistoryView } from "./views/HistoryView.js";
 import { type MemoryActions, MemoryView } from "./views/MemoryView.js";
 import { type TicketActions, TicketView } from "./views/TicketView.js";
-import { RepositoryTabs } from "./views/RepositoryTabs.js";
+import { RepositoryFilter, repositoryOptions } from "./views/RepositoryFilter.js";
 import { type ProjectItem, ProjectTabs } from "./views/ProjectTabs.js";
 import { FlowsView } from "./views/FlowsView.js";
 import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDialogs.js";
@@ -98,7 +97,11 @@ function usePageController(showFailure: (failure: Failure) => void, notifyTransf
   return controller;
 }
 
-const destinationOf = (view: PageView): PageRoute => view === "conversations" ? { view, conversation: null } : { view };
+function destinationOf(view: PageView): PageRoute {
+  if (view === "code" || view === "daily" || view === "conversations") return { view, conversation: null };
+  if (view === "tickets") return { view };
+  return { view };
+}
 const hrefOf = (view: PageView) => pagePath(destinationOf(view));
 
 function knownTitle(route: PageRoute, page: PageState): string | undefined {
@@ -107,7 +110,7 @@ function knownTitle(route: PageRoute, page: PageState): string | undefined {
       : page.tickets.open.find(({ id }) => id === route.ticket) ?? page.history.tickets.find(({ id }) => id === route.ticket);
     if (ticket !== undefined) return `${ticket.code.toUpperCase()} ${chineseOf(ticket.title)}`;
   }
-  if (route.view === "conversations" && route.conversation !== null) {
+  if ((route.view === "code" || route.view === "daily") && route.conversation !== null) {
     const topic = page.list.find(({ id }) => id === route.conversation);
     if (topic !== undefined) return topicTitle(topic);
   }
@@ -120,8 +123,6 @@ function tabTitle(tab: PageTab, page: PageState): string {
   if (known !== undefined) return known;
   if (route.view === "ticket") return text("workspace.ticket", { number: route.ticket });
   if (route.view === "settings" && "section" in route) return text(`settings.section.${route.section}`);
-  if (route.view === "transfer") return text("conversation.transfer");
-  if (route.view === "conversations" && route.scope?.kind === "daily") return text("conversation.daily");
   if (route.view === "schedules") return text("navigation.flows");
   return viewTitle(viewOf(route, tab.origin));
 }
@@ -140,6 +141,7 @@ interface RoutedPageProps {
   readonly publish?: PublishTitle | undefined;
   readonly now: number;
   readonly pushEnabled: boolean;
+  readonly transferAvailable: boolean | undefined;
   readonly push: ReturnType<typeof pushPhase>;
   readonly togglePush: () => void;
   readonly showToast: (message: string) => void;
@@ -172,6 +174,7 @@ export function App() {
   const features = peer === undefined || reportedFeatures === undefined ? reportedFeatures
     : { ...reportedFeatures, enabled: reportedFeatures.enabled.filter((feature) => feature !== "push") };
   const pushEnabled = featureEnabled(features, "push");
+  const canTransfer = transferEnabled(features);
   const [pushController] = useState(() => new PushController({ api: hubApi, browser: browserPush(), onFailure: showFailure }));
   const pushFacts = useSyncExternalStore(pushController.store.subscribe, pushController.store.getState, () => initialPushFacts);
   const togglePush = useCallback(() => void pushController.toggle(), [pushController]);
@@ -182,7 +185,7 @@ export function App() {
     if (peer !== undefined || !("serviceWorker" in navigator)) return;
     const received = (event: MessageEvent) => {
       const destination = destinationOfMessage(event.data, window.location.origin);
-      if (destination !== undefined) open({ route: destination.route, card: destination.card ?? undefined }, { origin: "workbench" });
+      if (destination !== undefined) open({ route: destination.route, card: destination.card ?? undefined }, { origin: "tickets" });
     };
     navigator.serviceWorker.addEventListener("message", received);
     return () => navigator.serviceWorker.removeEventListener("message", received);
@@ -207,7 +210,7 @@ export function App() {
   const title = selected === undefined ? text("app.name") : `${tabTitle(selected, page)} · ${text("app.name")}`;
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { openAddress: open, now, pushEnabled, push: pushPhase(pushFacts), togglePush, showToast };
+  const routed = { openAddress: open, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast };
   const navigate: Navigate = (route, replace) => open({ route }, { replace });
   const contents = desktop
     ? <DesktopWorkspace workspace={workspace} title={(tab) => tabTitle(tab, page)}
@@ -219,7 +222,7 @@ export function App() {
         close={(pane, id) => apply((state) => closeTab(state, pane, id), "replace")}
         move={(id, pane, before) => apply((state) => moveTab(state, id, pane, before), "replace")}
         launcher={(pane) => <div className="workspace-launcher"><span>{text("workspace.launcher")}</span><div>
-          {pageDestinations(hasPeers).map(({ view, label, icon }) => <a className="btn btn-sm" href={hrefOf(view)} key={view}
+          {pageDestinations(hasPeers, canTransfer).map(({ view, label, icon }) => <a className="btn btn-sm" href={hrefOf(view)} key={view}
             onClick={(event) => followLink(event, () => open({ route: destinationOf(view) }, { pane }))}><Icon name={icon} size={15} />{label}</a>)}
         </div></div>}
         page={(pane, tab) => {
@@ -231,31 +234,28 @@ export function App() {
 
   return <FeatureContext.Provider value={features}>
     <FilePreviewProvider page={`${selected?.id ?? ""}:${addressPath(address)}`}>
-      <Shell route={address.route} ticketFrom={(desktop ? selected?.origin : phone.origin) ?? "workbench"}
+      <Shell route={address.route} ticketFrom={(desktop ? selected?.origin : phone.origin) ?? "tickets"}
         navigate={navigate} destinationOf={destinationOf} hrefOf={hrefOf} fill={false}
         status={page.status} linked={page.brain.linked} model={page.brain.model} toast={toast}
-        waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers}
+        waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} hasTransfer={canTransfer}
         allowance={<AllowanceSidebar report={page.allowance} now={now} />}
         collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />} content={contents} />
     </FilePreviewProvider>
   </FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, openAddress, pane, tabId, publish, origin = "workbench", now, pushEnabled, push, togglePush, showToast }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, openAddress, pane, tabId, publish, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast }: RoutedPageProps) {
   const { route } = address;
   const desktop = pane !== undefined;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { pane, replace, replaceTab: replace ? tabId : undefined }), [openAddress, pane, tabId]);
+  const changePage = useCallback((next: PageRoute) => openAddress({ route: next }, { pane, replaceTab: tabId }), [openAddress, pane, tabId]);
   const historyScroll = useRef(0);
   const [appearance, setAppearance] = useState<Appearance>(() => readAppearance(storageOf()));
   const detected = tabId === undefined ? undefined : knownTitle(route, page);
   useEffect(() => {
     if (tabId !== undefined && detected !== undefined) publish?.(tabId, detected);
   }, [detected, publish, tabId]);
-  const canTransfer = transferEnabled(useContext(FeatureContext));
   const peer = remoteName();
-  const [focus, setFocus] = useState<string | null>(address.card ?? null);
-  useEffect(() => { setFocus(address.card ?? null); }, [address.card, tabId]);
-  const clearFocus = useCallback(() => setFocus(null), []);
 
   const linkedClick = (event: MouseEvent) => {
     if (event.defaultPrevented || !(event.target instanceof Element)) return;
@@ -267,20 +267,15 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
     if (target !== undefined) followLink(event, () => openAddress(target, { pane }));
   };
 
-  const [workRepository, setWorkRepository] = useState<string | null | undefined>(undefined);
-  const [workTopic, setWorkTopic] = useState<string | null>(null);
+  const inWorkbench = route.view === "tickets";
+  const workRepository = inWorkbench ? route.repository : undefined;
   const [rearranging, setRearranging] = useState(false);
   const rearrangeInFlight = useRef(false);
-  const [workPane, setWorkPane] = useState<"canvas" | "panel">("canvas");
-  const [workTicket, setWorkTicket] = useState<number | null>(null);
-  const pinnedRepositories = useMemo(() => page.settings?.repositories.filter((row) => row.pinned).map(({ repository, alias }) => ({ repository, alias })) ?? [], [page.settings?.repositories]);
-  const workRepositories = useMemo(() => [...pinnedRepositories, ...(page.settings?.localProjects ?? []).filter((project) => project.active).map((project) => ({ repository: project.id, alias: project.name }))], [pinnedRepositories, page.settings?.localProjects]);
-  const selectWorkRepository = useCallback((repository: string | null | undefined) => { setWorkRepository(repository); setWorkTopic(null); }, []);
-  useEffect(() => {
-    if (typeof workRepository !== "string" || page.settings === null) return;
-    const current = workRepositories.find((row) => row.repository.toLowerCase() === workRepository.toLowerCase())?.repository;
-    if (current !== workRepository) selectWorkRepository(current);
-  }, [page.settings, workRepositories, selectWorkRepository, workRepository]);
+  const selectWorkRepository = useCallback((repository: string | null | undefined) => changePage({ view: "tickets", repository }), [changePage]);
+  const focusCard = useCallback((repository: string | null | undefined, ticket?: number) => {
+    openAddress({ route: { view: "tickets", repository }, hash: address.hash }, { pane, replace: true, replaceTab: tabId });
+    if (ticket !== undefined) openAddress({ route: { view: "ticket", ticket } }, { pane, origin: "tickets" });
+  }, [address.hash, openAddress, pane, tabId]);
   const [flowProject, setFlowProject] = useState<string | undefined>(undefined);
   const [flowTopic, setFlowTopic] = useState<string | null>(null);
   const flowId = route.view === "flows" && "flow" in route ? route.flow : undefined;
@@ -317,32 +312,38 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
   const openProject = useCallback((project: string) => {
     void controller.setFlowPinned(project, true).then((pinned) => { if (pinned) setFlowProject(project); });
   }, [controller]);
-  const workScope = useMemo(() => workbenchScope(workRepository), [workRepository]);
-  const inWorkbench = route.view === "workbench";
   const inFlows = route.view === "flows";
-  const conversationId = inWorkbench ? workTopic : inFlows ? (flowId === undefined ? null : flowTopic) : route.view === "conversations" ? route.conversation : null;
-  const inConversation = route.view === "conversations" || route.view === "home";
+  const isTopic = route.view === "code" || route.view === "daily";
+  const codeRepository = route.view === "code" ? route.repository : undefined;
+  const inConversation = isTopic || route.view === "home";
+  const codePage = route.view === "code" || route.view === "home";
   const inTransfer = route.view === "transfer";
+  const conversationId = inFlows && flowId !== undefined ? flowTopic : isTopic ? route.conversation : null;
   useEffect(() => {
-    if (inTransfer && page.settings !== null && !canTransfer) {
-      navigate({ view: "conversations", conversation: null }, true);
-    }
-  }, [inTransfer, page.settings, canTransfer, navigate]);
-  const inStream = (inConversation || inWorkbench) && conversationId === null;
+    if (inTransfer && transferAvailable === false) navigate({ view: "code", conversation: null }, true);
+  }, [inTransfer, navigate, transferAvailable]);
+  const inStream = inConversation && conversationId === null;
   const currentTopic = page.current?.id === conversationId ? page.current : null;
   const selectedTopic = currentTopic?.conversation ?? page.list.find((topic) => topic.id === conversationId);
-  const preferredScope = inWorkbench ? workScope : route.view === "conversations" ? route.scope : undefined;
+  const preferredScope = useMemo(() => route.view === "daily" ? dailyScope
+    : codeRepository === undefined ? (codePage ? codeScope : undefined) : { kind: "repository" as const, repository: codeRepository },
+    [route.view, codePage, codeRepository]);
   const scope = useMemo(() => scopeOfTopic(selectedTopic, preferredScope), [selectedTopic, preferredScope]);
-  const streamRoute = useMemo<PageRoute>(() => ({ view: "conversations", conversation: null, scope }), [scope]);
-  const repositories = useMemo(
-    () => conversationRepositories(page.repositories, [...page.tickets.open, ...page.list], scope),
-    [page.repositories, page.tickets.open, page.list, scope],
-  );
-  const projectLabels = useMemo(
-    () => new Map((page.settings?.localProjects ?? []).map((project) => [project.id.toLowerCase(), text("workbench.localProject", { name: project.name })] as const)),
-    [page.settings?.localProjects],
-  );
-  const ticketId = inWorkbench ? workTicket : route.view === "ticket" ? route.ticket : null;
+  useEffect(() => {
+    if (!isTopic || conversationId === null || selectedTopic === undefined || preferredScope === scope) return;
+    navigate(conversationPage(conversationId, scope, route.entry), true);
+  }, [conversationId, isTopic, navigate, preferredScope, route, scope, selectedTopic]);
+  const streamRoute = useMemo(() => conversationPage(null, scope), [scope]);
+  const repositories = useMemo(() => {
+    const workProjects = page.tickets.open.map((ticket) => ({ repository: ticketProject(ticket) }));
+    for (const card of page.waiting.cards) if (card.kind !== "hold") workProjects.push({ repository: ticketProject(card.ticket) });
+    const known = conversationRepositories(page.repositories, [...workProjects, ...page.list],
+      typeof workRepository === "string" ? workbenchScope(workRepository) : scope);
+    return repositoryOptions(page.settings?.repositories ?? [], page.settings?.localProjects ?? [], known);
+  }, [page.list, page.repositories, page.settings, page.tickets.open, page.waiting.cards, scope, workRepository]);
+  const selectCodeRepository = useCallback((repository: string | null | undefined) =>
+    changePage(conversationPage(null, workbenchScope(repository ?? undefined))), [changePage]);
+  const ticketId = route.view === "ticket" ? route.ticket : null;
   const detail = page.detail?.id === ticketId ? page.detail : null;
 
   useEffect(() => {
@@ -360,7 +361,7 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
   }, []);
 
   useEffect(() => {
-    if ((route.view === "settings" || route.view === "workbench" || route.view === "flows") && page.settings === null && page.status === "open") {
+    if ((route.view === "settings" || route.view === "tickets" || route.view === "code" || route.view === "home" || route.view === "flows") && page.settings === null && page.status === "open") {
       void controller.loadSettings();
     }
   }, [controller, route.view, page.settings, page.status]);
@@ -388,10 +389,9 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
   useEffect(() => {
     const redirect = page.topicRedirect;
     if (redirect !== null && redirect.from === conversationId) {
-      if (inWorkbench) setWorkTopic(redirect.to.id);
-      else navigate({ view: "conversations", conversation: redirect.to.id, scope: scopeOfTopic(redirect.to, preferredScope) }, true);
+      navigate(conversationPage(redirect.to.id, scopeOfTopic(redirect.to, preferredScope)), true);
     }
-  }, [conversationId, inWorkbench, navigate, page.topicRedirect, preferredScope]);
+  }, [conversationId, navigate, page.topicRedirect, preferredScope]);
 
   const topicActions = useMemo<TopicActions>(() => ({
     rename: (source: string, title: string) => controller.renameTopic(source, title),
@@ -401,12 +401,11 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
     move: (source, message, destination) => controller.moveMessage(source, message, destination),
   }), [controller]);
 
-  const topicRoute = useCallback((conversation: string): PageRoute => ({
-    view: "conversations", conversation, scope: scopeOfTopic(page.list.find((topic) => topic.id === conversation), scope),
-  }), [page.list, scope]);
+  const topicRoute = useCallback((conversation: string): PageRoute =>
+    conversationPage(conversation, scopeOfTopic(page.list.find((topic) => topic.id === conversation), scope)), [page.list, scope]);
   const conversationHref = useCallback((conversation: string) => pagePath(topicRoute(conversation)), [topicRoute]);
-  const openConversation = useCallback((conversation: string) => { if (inWorkbench && !desktop) setWorkTopic(conversation); else navigate(topicRoute(conversation)); }, [desktop, inWorkbench, navigate, topicRoute]);
-  const openStream = useCallback(() => { if (inWorkbench) setWorkTopic(null); else navigate(streamRoute); }, [inWorkbench, navigate, streamRoute]);
+  const openConversation = useCallback((conversation: string) => navigate(topicRoute(conversation)), [navigate, topicRoute]);
+  const openStream = useCallback(() => navigate(streamRoute), [navigate, streamRoute]);
   const send = useCallback(
     (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) =>
       controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id),
@@ -434,15 +433,14 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
         showToast(text("workbench.rearrangeFailed"));
         return false;
       }
-      setWorkRepository(workRepository);
-      setWorkTicket(null);
-      setWorkTopic(result.value.conversation.id);
+      const topic = result.value.conversation;
+      navigate(conversationPage(topic.id, scopeOfTopic(topic, workbenchScope(workRepository))));
       return true;
     } finally {
       rearrangeInFlight.current = false;
       setRearranging(false);
     }
-  }, [showToast, workRepository]);
+  }, [navigate, showToast, workRepository]);
   const ticketHref = useCallback((ticket: number) => pagePath({ view: "ticket", ticket }), []);
   const openFromHistory = useCallback(
     (ticket: number) => {
@@ -450,7 +448,8 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
     },
     [openAddress, pane],
   );
-  const openLinked = useCallback((ticket: number) => navigate({ view: "ticket", ticket }), [navigate]);
+  const openLinked = useCallback((ticket: number) =>
+    openAddress({ route: { view: "ticket", ticket } }, { pane, origin: inWorkbench ? "tickets" : origin }), [inWorkbench, openAddress, origin, pane]);
   const legacySchedules = route.view === "schedules" ? ("proposal" in route ? route.proposal : "") : undefined;
   useEffect(() => {
     if (legacySchedules === undefined) return;
@@ -464,7 +463,7 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
     });
     return () => { active = false; };
   }, [legacySchedules, navigate]);
-  const backRoute: PageRoute = origin === "history" ? { view: "settings", section: "history" } : { view: origin };
+  const backRoute: PageRoute = origin === "history" ? { view: "settings", section: "history" } : destinationOf(origin);
   const backFromTicket = useCallback(() => navigate(backRoute), [navigate, origin]);
   const searchHistory = useCallback((query: string) => void controller.searchHistory(query), [controller]);
   const moreHistory = useCallback(() => void controller.moreHistory(), [controller]);
@@ -519,7 +518,6 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
   const known = useMemo(() => new Map(page.tickets.open.map((ticket) => [ticket.id, ticket])), [page.tickets.open]);
 
   const { linked, model } = page.brain;
-  const conversationTabs = <ConversationTabs scope={scope} transfer={inTransfer} repositories={repositories} labels={projectLabels} navigate={navigate} />;
 
   return (
     <PageFrame
@@ -531,8 +529,9 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
       headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
         creations={[{ key: "repository", label: text("flows.newRepository"), open: () => setRepositoryDialog(true) }, { key: "local", label: text("flows.newLocal"), open: () => setLocalDialog(true) }]}
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={selectFlowProject}
-        pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <RepositoryTabs repositories={page.settings?.repositories ?? []} localProjects={page.settings?.localProjects ?? []} tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={(repository) => { selectWorkRepository(repository); setWorkTicket(null); setWorkPane("canvas"); }} pin={(repository, pinned) => controller.setPinned(repository, pinned)} order={(repositories) => controller.setRepositoryOrder(repositories)} /> : undefined}
-      actions={section !== "memory" && peer === undefined ? undefined : <>
+        pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : undefined}
+      actions={!inWorkbench && section !== "memory" && peer === undefined ? undefined : <>
+        {inWorkbench ? <RepositoryFilter projects={repositories} value={workRepository} select={selectWorkRepository} daily /> : null}
         {peer === undefined ? null : <a className="btn btn-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="od-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
         {section === "memory" ? (
           <button className="btn btn-sm" type="button" onClick={openAdding}>
@@ -546,7 +545,7 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
         <ConversationView
           waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
           conversation={conversationId}
-          focusEntry={route.view === "conversations" ? route.entry : undefined}
+          focusEntry={isTopic ? route.entry : undefined}
           scope={scope}
           state={currentTopic}
           stream={inStream && page.streamKey === topicScopeKey(scope) ? page.stream : null}
@@ -558,7 +557,7 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
           open={openConversation}
           streamHref={pagePath(streamRoute)}
           openStream={openStream}
-          navigation={conversationTabs}
+          repositoryFilter={codePage ? <RepositoryFilter projects={repositories} value={codeRepository} select={selectCodeRepository} /> : undefined}
           send={send}
           previewStream={previewStream}
           stop={stop}
@@ -567,37 +566,21 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
           now={now}
         />
       ) : inTransfer ? (
-        canTransfer ? <TransferView navigation={conversationTabs} /> : null
-      ) : route.view === "workbench" ? (
+        transferAvailable ? <TransferView /> : null
+      ) : inWorkbench ? (
         <CanvasWorkbench
           tickets={page.tickets.open}
-          pane={workPane}
-          setPane={setWorkPane}
-          pinnedRepositories={workRepositories}
           waiting={page.waiting}
           actions={cardActions}
           repository={workRepository}
-          selectRepository={selectWorkRepository}
-          selected={workTicket}
-          selectTicket={setWorkTicket}
-          openTicket={desktop ? openLinked : undefined}
+          openTicket={openLinked}
           ticketHref={ticketHref}
-          focus={focus}
-          focused={clearFocus}
+          focus={address.card ?? null}
+          focused={focusCard}
           push={pushEnabled ? push : "hidden"}
           togglePush={togglePush}
           rearrange={rearrange}
           rearranging={rearranging}
-          panel={workTicket === null ? <ConversationView
-            waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
-            compact conversation={conversationId} scope={scope} state={currentTopic}
-            stream={inStream && page.streamKey === topicScopeKey(scope) ? page.stream : null}
-            list={page.list} status={page.status} linked={linked} model={model}
-            hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
-            send={send} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
-          /> : <TicketView detail={detail} known={known} actions={ticketActions} origin="workbench"
-            backHref={pagePath({ view: "workbench" })} back={() => setWorkTicket(null)} ticketHref={ticketHref}
-            openTicket={desktop ? openLinked : setWorkTicket} now={now} />}
         />
       ) : route.view === "flows" ? (
         <>
@@ -605,7 +588,7 @@ function RoutedPage({ address, controller, page, openAddress, pane, tabId, publi
             flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} openProject={openProject} topicChanged={setFlowTopic} update={page.flowsChanged}
             conversation={flowTopic === null ? null : <ConversationView
               waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
-              compact conversation={conversationId} scope={scope} state={currentTopic} stream={null}
+              conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} linked={linked} model={model}
               hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
               send={send} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}

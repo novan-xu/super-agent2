@@ -679,7 +679,7 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
   const [ends, setEnds] = useState({ top: true, bottom: true });
   const list = useRef<HTMLOListElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  const scroller = () => page.current?.closest<HTMLElement>(".wb-panel, .main, #main") ?? null;
+  const scroller = () => page.current?.closest<HTMLElement>(".main, #main") ?? null;
   const ticket = detail?.ticket ?? null;
   const id = detail?.id ?? null;
 

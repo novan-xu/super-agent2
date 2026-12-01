@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { initialWaiting } from "../live/waiting.js";
-import { RepositoryTabs } from "./RepositoryTabs.js";
+import { ProjectTabs } from "./ProjectTabs.js";
 
 const chrome = [process.env.CHROME_BIN, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((path): path is string => path !== undefined && existsSync(path));
 
@@ -14,8 +14,8 @@ it.skipIf(chrome === undefined)("shrinks tabs within the header and scrolls only
   const profiles = mkdtempSync(join(tmpdir(), "tabs-chrome-"));
   try {
     const css = ["prototype.css", "page.css"].map((name) => readFileSync(new URL(`../styles/${name}`, import.meta.url), "utf8")).join("\n");
-    const repositories = Array.from({ length: 18 }, (_, index) => ({ repository: `org/repository-${index}`, account: "novan-xu" as const, chosen: false, pinned: true, pinnedOrder: index }));
-    const tabs = renderToStaticMarkup(<RepositoryTabs repositories={repositories} tickets={[]} topics={[]} waiting={initialWaiting} selected="org/repository-0" select={() => undefined} pin={async () => true} order={async () => true} />);
+    const projects = Array.from({ length: 18 }, (_, index) => ({ id: `org/repository-${index}`, label: `org/repository-${index}`, pinned: true }));
+    const tabs = renderToStaticMarkup(<ProjectTabs projects={projects} tickets={[]} topics={[]} waiting={initialWaiting} selected="org/repository-0" select={() => undefined} pin={async () => true} order={async () => true} />);
     const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="app"><div class="app"><nav class="side">Super Agent</nav><div class="body"><header class="top top--workbench">${tabs}<div class="od-row"></div></header><main class="main is-fill"><div class="wb-layout"></div></main></div></div></div><script>
       const tabs = [...document.querySelectorAll('.wb-tab')];
       const header = document.querySelector('.top--workbench');

@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { initialWaiting } from "../live/waiting.js";
-import { RepositoryTabs } from "./RepositoryTabs.js";
+import { ProjectTabs } from "./ProjectTabs.js";
 
 it("distinguishes clicks from drags and keeps fixed tabs first", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -11,10 +11,7 @@ it("distinguishes clicks from drags and keeps fixed tabs first", async () => {
   const root = createRoot(host);
   const select = vi.fn();
   const order = vi.fn(async () => true);
-  await act(async () => root.render(<RepositoryTabs repositories={[
-    { repository: "org/one", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 1 },
-    { repository: "org/two", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 2 },
-  ]} tickets={[]} topics={[]} waiting={initialWaiting} selected={undefined} select={select} pin={async () => true} order={order} />));
+  await act(async () => root.render(<ProjectTabs projects={[{ id: "org/one", label: "org/one", pinned: true }, { id: "org/two", label: "org/two", pinned: true }]} tickets={[]} topics={[]} waiting={initialWaiting} selected={undefined} select={select} pin={async () => true} order={order} />));
   const buttons = [...host.querySelectorAll<HTMLButtonElement>(".wb-tab-select")];
   buttons[2]!.setPointerCapture = vi.fn();
   await act(async () => {
@@ -53,10 +50,7 @@ it("starts touch reordering only after a long press", async () => {
   document.body.append(host);
   const root = createRoot(host);
   const order = vi.fn(async () => true);
-  await act(async () => root.render(<RepositoryTabs repositories={[
-    { repository: "org/one", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 1 },
-    { repository: "org/two", account: "novan-xu", chosen: false, pinned: true, pinnedOrder: 2 },
-  ]} tickets={[]} topics={[]} waiting={initialWaiting} selected={undefined} select={() => undefined} pin={async () => true} order={order} />));
+  await act(async () => root.render(<ProjectTabs projects={[{ id: "org/one", label: "org/one", pinned: true }, { id: "org/two", label: "org/two", pinned: true }]} tickets={[]} topics={[]} waiting={initialWaiting} selected={undefined} select={() => undefined} pin={async () => true} order={order} />));
   const button = host.querySelectorAll<HTMLButtonElement>(".wb-tab-select")[2]!;
   button.setPointerCapture = vi.fn();
   await act(async () => {

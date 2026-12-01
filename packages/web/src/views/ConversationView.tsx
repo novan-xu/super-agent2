@@ -288,9 +288,8 @@ export interface ConversationViewProps {
   readonly open: (conversation: string) => void;
   readonly streamHref: string;
   readonly openStream: () => void;
-  readonly navigation?: ReactNode;
+  readonly repositoryFilter?: ReactNode;
   readonly topicActions: TopicActions;
-  readonly compact?: boolean;
   readonly send: ComposerSend;
   readonly previewStream?: PreviewStream;
   readonly stop: () => void;
@@ -317,8 +316,10 @@ export function ConversationView(props: ConversationViewProps) {
   }, [draftKey]);
   const working = state !== null && isWorking(state);
   const showRepository = scope.kind === "code";
-  const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope)).sort((a, b) =>
-    Number(a.topicState === "archived") - Number(b.topicState === "archived")), [list, scope]);
+  const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
+    .sort((a, b) => b.updatedAt - a.updatedAt), [list, scope]);
+  const active = filtered.filter((topic) => topic.topicState !== "archived");
+  const archived = filtered.filter((topic) => topic.topicState === "archived");
   const clearQuote = useCallback((id: string) => {
     setQuotes((all) => {
       if (all[draftKey]?.id !== id) return all;
@@ -350,11 +351,15 @@ export function ConversationView(props: ConversationViewProps) {
   const online = props.status === "open";
 
   return (
-    <div className={props.compact === true ? "conv conv--solo conv--compact" : "conv"}>
+    <div className="conv">
       <div className="conv-main">
         <div className="conv-bar">
-          {props.navigation}
           <div className="conv-toolbar">
+            {props.repositoryFilter}
+            <button className="conv-pick" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
+              {text("conversation.picker")}
+              <Icon name="down" size={16} />
+            </button>
             {conversation === null ? null : (
               <div className="conv-current">
                 <a className="icon-btn" aria-label={text("conversation.backToStream")} href={props.streamHref}
@@ -366,10 +371,6 @@ export function ConversationView(props: ConversationViewProps) {
                 </span> : null}
               </div>
             )}
-            <button className="conv-pick" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
-              {text("conversation.list")}
-              <Icon name="down" size={16} />
-            </button>
             <span className="od-fill" />
             <span className="brain-chip">
             <span className={`dot ${!online ? "dot--warn" : props.linked ? "dot--ok" : "dot--bad"}`} />
@@ -393,11 +394,6 @@ export function ConversationView(props: ConversationViewProps) {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />
       </div>
-      {props.compact === true ? null : (
-        <aside className="rail" aria-label={text("conversation.list")}>
-          <TopicList list={filtered} current={conversation} hrefOf={hrefOf} open={open} now={now} showRepository={showRepository} edit={openEdit} />
-        </aside>
-      )}
       <dialog className="dlg" ref={picker} aria-label={text("conversation.list")}>
         <div className="dlg-in">
           <div className="dlg-head">
@@ -406,7 +402,13 @@ export function ConversationView(props: ConversationViewProps) {
               <Icon name="x" />
             </button>
           </div>
-          <TopicList list={filtered} current={conversation} hrefOf={hrefOf} open={pick} now={now} showRepository={showRepository} edit={openEdit} />
+          <div className="topic-picker-list">
+            <TopicList list={active} current={conversation} hrefOf={hrefOf} open={pick} now={now} showRepository={showRepository} edit={openEdit} />
+            {archived.length === 0 ? null : <details className="topic-picker-archived">
+              <summary>{text("conversation.archived")}</summary>
+              <TopicList list={archived} current={conversation} hrefOf={hrefOf} open={pick} now={now} showRepository={showRepository} edit={openEdit} />
+            </details>}
+          </div>
         </div>
       </dialog>
       {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)} />}

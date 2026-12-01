@@ -11,9 +11,12 @@ interface Destination {
   readonly label: string;
 }
 
+const transfer: Destination = { view: "transfer", icon: "clip", label: text("conversation.transfer") };
 const main: readonly Destination[] = [
-  { view: "workbench", icon: "inbox", label: text("navigation.workbench") },
-  { view: "conversations", icon: "chat", label: text("navigation.conversation") },
+  { view: "tickets", icon: "inbox", label: text("navigation.tickets") },
+  { view: "code", icon: "chat", label: text("conversation.code") },
+  { view: "daily", icon: "calendar", label: text("conversation.daily") },
+  transfer,
   { view: "todos", icon: "todos", label: text("navigation.todos") },
   { view: "flows", icon: "flow", label: text("navigation.flows") },
 ];
@@ -21,14 +24,19 @@ const main: readonly Destination[] = [
 const remote: Destination = { view: "remote", icon: "screen", label: text("navigation.remote") };
 const foot: readonly Destination[] = [{ view: "settings", icon: "gear", label: text("navigation.settings") }];
 
-export function pageDestinations(hasPeers: boolean): readonly Destination[] {
-  return [...main, ...(hasPeers ? [remote] : []), ...foot];
+function mainDestinations(hasPeers: boolean, hasTransfer: boolean): readonly Destination[] {
+  const available = hasTransfer ? main : main.filter(({ view }) => view !== "transfer");
+  return hasPeers ? [...available, remote] : available;
 }
 
-export function viewOf(route: PageRoute, ticketFrom: PageView = "workbench"): PageView {
-  if (route.view === "home" || route.view === "transfer") {
-    return "conversations";
-  }
+export function pageDestinations(hasPeers: boolean, hasTransfer: boolean): readonly Destination[] {
+  return [...mainDestinations(hasPeers, hasTransfer), ...foot];
+}
+
+export function viewOf(route: PageRoute, ticketFrom: PageView = "tickets"): PageView {
+  if (route.view === "home") return "code";
+  if (route.view === "conversations") return route.scope?.kind === "daily" ? "daily" : "code";
+  if (route.view === "workbench") return "tickets";
   return route.view === "ticket" ? (ticketFrom === "history" ? "settings" : ticketFrom) : route.view;
 }
 
@@ -91,6 +99,7 @@ export interface ShellProps {
   readonly waiting: number;
   readonly settingsCount?: number;
   readonly hasPeers?: boolean;
+  readonly hasTransfer?: boolean;
   readonly allowance?: ReactNode;
   readonly collapsedAllowance?: ReactNode;
   readonly children?: ReactNode;
@@ -98,7 +107,7 @@ export interface ShellProps {
 }
 
 export function countOf(view: PageView, waiting: number, settingsCount = 0): number {
-  return view === "workbench" ? waiting : view === "settings" ? settingsCount : 0;
+  return view === "tickets" ? waiting : view === "settings" ? settingsCount : 0;
 }
 
 const sidebarKey = "sidebar.collapsed";
@@ -114,7 +123,7 @@ export function Shell(props: ShellProps) {
     setCollapsed(next);
     try { localStorage.setItem(sidebarKey, String(next)); } catch {}
   };
-  const destinations = props.hasPeers ? [...main, remote] : main;
+  const destinations = mainDestinations(props.hasPeers === true, props.hasTransfer !== false);
   const current = viewOf(props.route, props.ticketFrom);
   const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount);
   const link = (destination: Destination, className: string, inner: ReactNode) => (

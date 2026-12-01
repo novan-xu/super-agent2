@@ -33,7 +33,6 @@
 @container workspace-pane (max-width: 900px) {
   .workspace-content .conv { grid-template-columns: minmax(0, 1fr); }
   .workspace-content .conv .conv-pick { display: inline-flex; }
-  .workspace-content .conv-toolbar { flex-wrap: wrap; }
   .workspace-content .brain-chip { flex: none; white-space: nowrap; }
   .workspace-content .rail { display: none; }
   .workspace-content .detail, .workspace-content .plan-grid { grid-template-columns: minmax(0, 1fr); }
@@ -49,13 +48,6 @@
   .workspace-content :is(.top:not(.top--workbench), .page, .conv-bar, .stream-inner, .composer-wrap) { padding-inline: var(--space-3); }
   .workspace-content .top-title h1, .workspace-content .top-sub { font-size: var(--text-md); }
   .workspace-content .conv-toolbar .brain-chip .mono { display: none; }
-  .workspace-content .conv-repository { min-height: 34px; }
-  .workspace-content .wb-layout { display: flex; flex-direction: column; min-width: 0; }
-  .workspace-content .wb-mobile-tabs { display: flex; flex: none; gap: 2px; margin: var(--space-2) var(--space-3) 0; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); }
-  .workspace-content .wb-mobile-tabs button { flex: 1; min-height: 32px; border: 0; background: transparent; color: var(--muted); }
-  .workspace-content .wb-mobile-tabs button[aria-pressed="true"] { color: var(--fg); font-weight: 700; }
-  .workspace-content .wb-splitter, .workspace-content .wb-mobile-hidden { display: none; }
-  .workspace-content :is(.wb-canvas, .wb-panel) { flex: 1; min-height: 0; }
   .workspace-content .srow { flex-wrap: wrap; }
 }
 .workspace-content .body > .main { grid-row: 2; min-width: 0; overflow-x: hidden; }
@@ -64,10 +56,8 @@
   .workspace-content :is(.flows-canvas, .flows-chat) { min-height: 230px; }
   .workspace-content .flows-list { border: 0; }
   .workspace-content .todo-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
-  .workspace-content .conv-tabs { max-width: 100%; }
-  .workspace-content .conv-tabs a { min-width: 0; min-height: 32px; padding-inline: var(--space-2); }
 }
 @container workspace-pane (max-height: 240px) {
   .workspace-content .main.is-fill { overflow-y: auto; }
-  .workspace-content .main.is-fill > :is(.conv, .wb-layout, .flows) { min-height: 210px; }
+  .workspace-content .main.is-fill > :is(.conv, .flows) { min-height: 210px; }
 }
