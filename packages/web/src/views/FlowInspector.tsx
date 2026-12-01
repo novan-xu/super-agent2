@@ -23,6 +23,7 @@ import {
   upgradeModuleNode,
 } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useState } from "react";
+import { describeCron } from "../live/flow-trigger.js";
 import { compatibleOutputs, type FlowEditAction, type FlowSelection } from "../live/flow-editor.js";
 
 export interface FlowModuleTools {
@@ -214,7 +215,7 @@ function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigg
       <Choice label={text("flows.field.on")} name="trigger-on" value={trigger.on} options={["success", "end"] as const}
         labelOf={(on) => text(`flows.on.${on}`)} change={(on) => change({ ...trigger, on })} />
     </> : null}
-    {trigger.type === "cron" ? <TextField label={text("flows.field.cron")} value={trigger.cron} commit={(cron) => change({ type: "cron", cron })} /> : null}
+    {trigger.type === "cron" ? <><TextField label={text("flows.field.cron")} name="trigger-cron" value={trigger.cron} commit={(cron) => change({ type: "cron", cron })} /><p className="muted flows-cron-preview">{describeCron(trigger.cron)}</p></> : null}
     {trigger.type === "once" ? <Field label={text("flows.field.at")}>
       <input className="field" type="datetime-local" value={localTime(trigger.at)} onChange={(event) => {
         const at = new Date(event.target.value).getTime();
@@ -385,12 +386,12 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules, fl
   return <div className="flows-inspector" data-node={node.id}>
     <h3>{text(`flows.node.${node.kind}`)}</h3>
     {own.length === 0 ? null : <ul className="flows-problems">{own.map((problem, index) => <li key={index}><strong>{text(`flows.rule.${problem.rule}`)}</strong> {problem.message}</li>)}</ul>}
-    <TextField label={text("flows.field.id")} name="node-id" value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
-    <TextField label={text("flows.field.title")} name="node-title" value={node.title} commit={(title) => update({ ...node, title })} />
+    {node.kind === "trigger" ? null : <><TextField label={text("flows.field.id")} name="node-id" value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
+    <TextField label={text("flows.field.title")} name="node-title" value={node.title} commit={(title) => update({ ...node, title })} /></>}
     {node.kind === "module" ? <ModuleFields node={node} update={update} tools={modules} /> : <KindFields node={node} update={update} flows={flows} />}
     {modules !== undefined && isPromotable(node) ? <Promotion node={node} update={update} tools={modules} /> : null}
     {"inputs" in node && node.kind !== "module" ? <PortList title={text("flows.inputs")} side="input" ports={node.inputs} change={(ports) => update(withPorts(node, "input", ports))} /> : null}
-    {node.kind === "output" || node.kind === "module" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
+    {node.kind === "output" || node.kind === "module" || node.kind === "trigger" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
     <Connections draft={draft} node={node} dispatch={dispatch} />
     <button type="button" className="btn btn-sm flows-delete" onClick={() => dispatch({ type: "remove", node: node.id })}>{text("flows.deleteNode")}</button>
   </div>;

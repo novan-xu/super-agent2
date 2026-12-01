@@ -477,6 +477,23 @@ it("edits folder and flow-completion triggers in the inspector", async () => {
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
   await settle();
   await selectNode("start");
+  expect(host.querySelector(".flows-inspector input[name='node-id']")).toBeNull();
+  expect(host.querySelector(".flows-inspector input[name='node-title']")).toBeNull();
+  expect(host.querySelector(".flows-inspector .flows-ports-edit")).toBeNull();
+  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "cron");
+  await settle();
+  const cron = host.querySelector<HTMLInputElement>(".flows-inspector input[name='trigger-cron']")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cron, "30 17 * * *");
+    cron.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { cron.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+  await settle();
+  expect(host.querySelector(".flows-cron-preview")?.textContent).toBe("每天 17:30");
+  expect(host.querySelector(".flow-node[data-node='start'] .flow-trigger-label")?.textContent).toBe("定时触发每天 17:30");
+  await click(button(text("flows.save")));
+  expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ trigger: { type: "cron", cron: "30 17 * * *" } });
+  await selectNode("start");
   await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "folder");
   await settle();
   expect(host.querySelector<HTMLInputElement>(".flows-inspector input[name='trigger-pattern']")?.value).toBe("????-??-??_*");

@@ -40,7 +40,7 @@ export type FlowEditAction =
   | { readonly type: "redo" };
 
 export const nodeWidth = 208;
-export const headerHeight = 40;
+export const headerHeight = (node: FlowNode) => node.kind === "trigger" ? 56 : 40;
 export const portHeight = 24;
 const columnGap = 72;
 const rowGap = 32;
@@ -51,7 +51,7 @@ export function editorOf(definition: FlowDefinition): FlowEditor {
 }
 
 export function nodeHeight(node: FlowNode): number {
-  return headerHeight + Math.max(flowInputs(node).length, flowOutputs(node).length, 1) * portHeight + 8;
+  return headerHeight(node) + Math.max(flowInputs(node).length, flowOutputs(node).length, 1) * portHeight + 8;
 }
 
 export function layoutOf(graph: FlowGraph): ReadonlyMap<string, FlowPosition> {
@@ -81,7 +81,7 @@ export function portPoint(node: FlowNode, position: FlowPosition, side: "input" 
   const ports: readonly { readonly name: string }[] = side === "input" ? flowInputs(node) : flowOutputs(node);
   const index = ports.findIndex((item) => item.name === port);
   if (index < 0) return undefined;
-  return { x: position.x + (side === "input" ? 0 : nodeWidth), y: position.y + headerHeight + index * portHeight + portHeight / 2 };
+  return { x: position.x + (side === "input" ? 0 : nodeWidth), y: position.y + headerHeight(node) + index * portHeight + portHeight / 2 };
 }
 
 function uniqueId(graph: FlowGraph, kind: FlowNodeKind): string {

@@ -460,7 +460,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </li>)}
         </ul>}
         <div className="flows-board">
-          <FlowCanvas saveLayout={(node, position) => { if (detail !== null) { const id = detail.id; layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); }); } }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} runStates={shownRun?.nodes} dispatch={dispatch} />
+          <FlowCanvas flows={flows} saveLayout={(node, position) => { if (detail !== null) { const id = detail.id; layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); }); } }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} runStates={shownRun?.nodes} dispatch={dispatch} />
         </div>
       </>}
     </section>
