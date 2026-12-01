@@ -424,7 +424,7 @@
   color: var(--meta);
 }
 
-:root .top--workbench {
+:root :is(.top--workbench, .workspace-pane-bar) {
   --mat-tab-foot: 6px;
   --mat-folder-rest: color-mix(in srgb, white 4.5%, var(--side-bg));
   --mat-folder-hover: color-mix(in srgb, white 8%, var(--side-bg));
@@ -432,21 +432,21 @@
   --mat-folder-sheen: linear-gradient(180deg, rgb(255 255 255 / 0.035), transparent 60%);
   --mat-folder: var(--mat-folder-rest);
 }
-:root[data-theme="light"] .top--workbench {
+:root[data-theme="light"] :is(.top--workbench, .workspace-pane-bar) {
   --mat-folder-rest: color-mix(in srgb, rgb(var(--mat-ink)) 5%, var(--side-bg));
   --mat-folder-hover: color-mix(in srgb, rgb(var(--mat-ink)) 8.5%, var(--side-bg));
   --mat-folder-edge: rgb(var(--mat-ink) / 0.10);
   --mat-folder-sheen: none;
 }
-:root .wb-tab.is-active { filter: drop-shadow(0 -1px 2px rgb(var(--mat-ink) / 0.35)); }
-:root[data-theme="light"] .wb-tab.is-active { filter: none; }
-:root .wb-tab.is-active::before,
-:root .wb-tab.is-active::after {
+:root :is(.wb-tab, .workspace-tab).is-active { filter: drop-shadow(0 -1px 2px rgb(var(--mat-ink) / 0.35)); }
+:root[data-theme="light"] :is(.wb-tab, .workspace-tab).is-active { filter: none; }
+:root :is(.wb-tab, .workspace-tab).is-active::before,
+:root :is(.wb-tab, .workspace-tab).is-active::after {
   content: "";
   position: absolute;
   pointer-events: none;
 }
-:root .wb-tab.is-active::before {
+:root :is(.wb-tab, .workspace-tab).is-active::before {
   inset: auto calc(-1 * var(--mat-tab-foot)) 0;
   height: var(--mat-tab-foot);
   background:
@@ -459,13 +459,13 @@
       var(--mat-sheet-edge-solid) calc(var(--mat-tab-foot) - 0.25px),
       var(--bg) calc(var(--mat-tab-foot) + 0.25px)) right bottom / var(--mat-tab-foot) var(--mat-tab-foot) no-repeat;
 }
-:root .wb-tab.is-active::after {
+:root :is(.wb-tab, .workspace-tab).is-active::after {
   inset: -1px -1px var(--mat-tab-foot);
   border: 1px solid var(--mat-sheet-edge-solid);
   border-bottom: 0;
   border-radius: 11px 11px 0 0;
 }
-:root .wb-tab.is-active:first-child::before {
+:root :is(.wb-tab, .workspace-tab).is-active:first-child::before {
   inset-inline-start: -1px;
   background:
     linear-gradient(var(--mat-sheet-edge-solid), var(--mat-sheet-edge-solid)) left bottom / 1px 100% no-repeat,
@@ -475,9 +475,9 @@
       var(--bg) calc(var(--mat-tab-foot) + 0.25px)) right bottom / var(--mat-tab-foot) var(--mat-tab-foot) no-repeat;
 }
 :root .top--workbench:has(.wb-tab:first-child.is-active) + .main { border-start-start-radius: 0; }
-:root .wb-tab:not(.is-active) { isolation: isolate; }
-:root .wb-tab:not(.is-active):hover { --mat-folder: var(--mat-folder-hover); }
-:root .wb-tab:not(.is-active)::before {
+:root :is(.wb-tab, .workspace-tab):not(.is-active) { isolation: isolate; }
+:root :is(.wb-tab, .workspace-tab):not(.is-active):hover { --mat-folder: var(--mat-folder-hover); }
+:root :is(.wb-tab, .workspace-tab):not(.is-active)::before {
   content: "";
   position: absolute;
   inset: var(--mat-folder-drop) 0 1px;
@@ -488,12 +488,12 @@
   box-shadow: inset 0 1px 0 var(--mat-folder-edge), inset 1px 0 0 var(--mat-folder-edge);
 }
 
-:root .wb-tab:last-child:not(.is-active)::before {
+:root :is(.wb-tab, .workspace-tab):last-child:not(.is-active)::before {
   box-shadow: inset 0 1px 0 var(--mat-folder-edge), inset 1px 0 0 var(--mat-folder-edge),
     inset -1px 0 0 var(--mat-folder-edge);
 }
 
-:root .wb-tab:first-child:not(.is-active)::before { inset-inline-start: -1px; }
+:root :is(.wb-tab, .workspace-tab):first-child:not(.is-active)::before { inset-inline-start: -1px; }
 
 :root .top--workbench::before {
   content: "";
@@ -511,14 +511,14 @@
 }
 :root .top--workbench:has(.wb-tab:first-child:not(.is-active))::before { display: block; }
 :root .top--workbench:has(.wb-tab:first-child:not(.is-active):hover)::before { --mat-folder: var(--mat-folder-hover); }
-:root .wb-tab:not(.is-active) .wb-tab-select { color: var(--fg-2); }
-:root .wb-tab:not(.is-active):hover .wb-tab-select { color: var(--fg); }
+:root :is(.wb-tab, .workspace-tab):not(.is-active) > :is(.wb-tab-select, a[role="tab"]) { color: var(--fg-2); }
+:root :is(.wb-tab, .workspace-tab):not(.is-active):hover > :is(.wb-tab-select, a[role="tab"]) { color: var(--fg); }
 
-:root .wb-tab:not(.is-active):has(> .wb-tab-select:focus-visible) { z-index: 1; }
-:root .wb-tab:not(.is-active):has(> .wb-tab-select:focus-visible)::before {
+:root :is(.wb-tab, .workspace-tab):not(.is-active):has(> :is(.wb-tab-select, a[role="tab"]):focus-visible) { z-index: 1; }
+:root :is(.wb-tab, .workspace-tab):not(.is-active):has(> :is(.wb-tab-select, a[role="tab"]):focus-visible)::before {
   box-shadow: inset 0 0 0 2px var(--mat-focus-ink);
 }
-:root .wb-tab:not(.is-active) > .wb-tab-select:focus-visible { box-shadow: none !important; }
+:root :is(.wb-tab, .workspace-tab):not(.is-active) > :is(.wb-tab-select, a[role="tab"]):focus-visible { box-shadow: none !important; }
 :root .conv-main .stream, :root .wb-canvas {
   --mat-stream-fade: min(var(--space-4), 4%);
   mask-image: linear-gradient(to bottom,
@@ -528,7 +528,7 @@
 :root .conv-main .stream { border-radius: var(--radius-md); }
 @media (forced-colors: active) {
   :root .conv-main .stream, :root .wb-canvas { mask-image: none; }
-  :root .wb-tab.is-active { outline: 1px solid Highlight; outline-offset: -1px; }
+  :root :is(.wb-tab, .workspace-tab).is-active { outline: 1px solid Highlight; outline-offset: -1px; }
 }
 
 
@@ -790,7 +790,7 @@
   outline: 0;
   box-shadow: var(--mat-local-shadow, var(--mat-shadow-control)), var(--mat-focus) !important;
 }
-:root :is(.tab, .wb-tab-select, .wb-tab-close, .wb-add, .wb-repo-option,
+:root :is(.tab, .wb-tab-select, .wb-tab-close, .workspace-tab > a, .workspace-tab-close, .wb-add, .wb-repo-option,
   .switch, .accent-opt, .inline-link, .back):focus-visible {
   outline: 0;
   box-shadow: var(--mat-focus) !important;
@@ -801,7 +801,6 @@
 :root .switch:focus-visible {
   box-shadow: var(--mat-shadow-well-ring), var(--mat-focus) !important;
 }
-:root .hub-card .dot:focus-visible { outline: 2px solid var(--mat-focus-ink); outline-offset: 2px; }
 
 :root :is(.btn, .icon-btn, .conv-pick, .trow, .mini, .allowance-compact,
   .tray-icon, .seg button, .wb-card, .theme-opt,

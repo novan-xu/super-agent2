@@ -4531,3 +4531,13 @@ Other options were to keep separate hand-written preset styles or attempt to upd
   Keep direct links to individual settings sections and use Other as their parent page on phones.
 - **Why:** Existing links to settings still open the same controls, and a deep link has a consistent destination for its back button.
 - **Other options:** Reuse the Settings index address for both menus or add mobile-specific routes for the settings sections.
+
+## 2026-12-01 — Workspace migration and file links in ticket dialogs (#468, #469)
+
+- **Chosen:** When several legacy tabs share a page type, keep the focused active copy first, then an active copy in another pane, then the last saved copy.
+- **Why:** The old workspace stores pane selection and tab order, which provide a fallback for choosing a topic or filter.
+- **Other options:** Keep the first saved copy or choose a topic by its server timestamp.
+
+- **Chosen:** Opening a file from the ticket dialog reveals its workspace preview tab, and browser Back reopens the ticket.
+- **Why:** The preview stays in the resizable workspace and the ticket remains reachable in history.
+- **Other options:** Open a second modal or open a separate browser tab automatically.
