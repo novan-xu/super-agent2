@@ -56,7 +56,7 @@ async function owner(running: Hub, path: string): Promise<Response> {
   return fetch(`${base(running)}${path}`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
 }
 
-async function pageSocket(running: Hub): Promise<ServerMessage[]> {
+async function pageSocket(running: Hub): Promise<ServerMessage[] & { socket: WebSocket }> {
   const socket = new WebSocket(`ws://127.0.0.1:${running.address.port}/ws`, {
     headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) },
   });
@@ -301,6 +301,19 @@ describe("the brain's tool for task tickets", () => {
 });
 
 describe("tickets for the page", () => {
+  it("lists active light tasks and sends their changes without exposing them in history", async () => {
+    const running = await start();
+    const page = await pageSocket(running);
+    const title = { en: "Draft a note", zh: "起草便条" };
+    const light = running.tickets.open({ form: "task", light: "transfer", kind: "writing", repository: null, issues: [], title, summary: title, conversation: running.conversations.create().id, task: { task: title.en, materials: [] } });
+    await until(page.socket, () => page.some((message) => message.type === "ticket" && message.ticket.id === light.id));
+    expect(TicketList.parse(await (await owner(running, "/api/tickets")).json()).tickets.map((ticket) => ticket.id)).toContain(light.id);
+    expect(TicketList.parse(await (await owner(running, "/api/tickets?scope=all")).json()).tickets).toEqual([]);
+    running.tickets.stop(light.id, { en: "Stopped", zh: "已停止" });
+    await until(page.socket, () => page.some((message) => message.type === "ticket" && message.ticket.id === light.id && message.ticket.state === "stopped"));
+    expect(TicketList.parse(await (await owner(running, "/api/tickets")).json()).tickets).toEqual([]);
+  });
+
   it("lists the open tickets, or all, and reads one with its history", async () => {
     const running = await start();
     await callBrainTool(running, "file_issue", fileArguments);

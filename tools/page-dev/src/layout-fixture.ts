@@ -374,6 +374,9 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   ]);
   hub.tickets.move(forkThenMerge[0]!, "verifying");
   hub.tickets.move(forkThenMerge[1]!, "waiting");
+  const lightTitle = { en: "Review the daily garden notes", zh: "整理每日花园记录" };
+  const light = hub.tickets.open({ form: "task", light: "transfer", kind: "writing", repository: null, project: repositories[0], issues: [], title: lightTitle, summary: lightTitle, conversation: daily, task: { task: lightTitle.en, materials: [] } });
+  hub.tickets.move(light.id, "waiting");
   const startCard = open(repositories[0], { en: "Review the greenhouse checklist", zh: "复核温室巡检表" });
   pin(startCard, number);
   const card = hub.chains.cards().find((entry) => entry.ticket.id === startCard);

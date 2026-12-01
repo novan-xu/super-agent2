@@ -92,7 +92,8 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     return [...map.values()];
   }, [tickets, waiting.cards]);
   const repositories = props.pinnedRepositories;
-  const canvas = useMemo(() => canvasOf(all, repository, new Set(stuck.keys()), new Map([...starts].map(([id, card]) => [id, card.before.map((before) => before.id)]))), [all, repository, stuck, starts]);
+  const light = all.filter((ticket) => ticket.light !== undefined && ["pending", "waiting", "working"].includes(ticket.state) && belongs(repository, ticketProject(ticket)));
+  const canvas = useMemo(() => canvasOf(all.filter((ticket) => ticket.light === undefined), repository, new Set(stuck.keys()), new Map([...starts].map(([id, card]) => [id, card.before.map((before) => before.id)]))), [all, repository, stuck, starts]);
   useEffect(() => {
     if (props.focus === null || !waiting.known) return;
     const scopeFor = (name: string | null | undefined) =>
@@ -142,6 +143,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       {offersSwitch(props.push) ? <label className="switch-label wb-push"><button className="switch" type="button" role="switch" aria-label={text("push.label")} aria-checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} onClick={props.togglePush} />{text("push.label")}</label> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}</div>
       {props.push === "blocked" ? <p className="push-note">{text("push.blocked")}</p> : null}
       {holds.length > 0 && (repository === undefined || repository === null) ? <section className="wb-section"><h2>{text("waiting.title")}</h2><div className="wb-holds">{holds.map((card) => <HoldCard key={card.key} card={card} use={useOf(waiting, card.key)} focused={props.focus === card.key} answer={(verdict) => actions.answer(card.key, verdict)} />)}</div></section> : null}
+      {light.length === 0 ? null : <LightTasks tickets={light} ticketHref={props.ticketHref} />}
       {(["waits", "running", "ready", "later"] as const).map((section) => canvas[section].length === 0 ? null : <section key={section} className="wb-section">
         <h2>{text(`workbench.section.${section}`)}</h2>
         <CanvasGrid chains={repository === null ? canvas[section].flatMap((chain) => chain.map((node) => [node])) : canvas[section]} starts={starts} stuck={stuck} waiting={waiting} actions={actions} selected={props.selected} select={select} openStart={openStart} ticketHref={props.ticketHref} />
@@ -181,6 +183,24 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       </div>
     </dialog>
   </div>;
+}
+
+function LightTasks({ tickets, ticketHref }: { readonly tickets: readonly Ticket[]; readonly ticketHref: (id: number) => string }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <section className="wb-section"><h2>{text("workbench.lightTasks")}</h2><div className="wb-light-tasks">{tickets.map((ticket) => {
+    const phase = ticketPhase(ticket);
+    const where = whereOf(ticket);
+    const minutes = Math.max(0, Math.floor((now - (ticket.work?.startedAt ?? ticket.createdAt)) / 60_000));
+    const duration = minutes < 60 ? text("workbench.lightMinutes", { count: minutes }) : text("workbench.lightHours", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
+    return <a className="wb-card wb-light-task" key={ticket.id} href={ticketHref(ticket.id)}>
+      <span className="wb-card-title"><span className={`dot dot--${phaseLooks[phase].tone}`} />{chineseOf(ticket.title)}</span>
+      <span className="wb-card-meta">{[ticketProject(ticket) ?? text("workbench.lightDaily"), where?.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null), text(`ticket.phase.${phase === "pending" || phase === "waiting" ? "queued" : phase}`), ticket.startBlock?.zh ?? (phase === "providerWaiting" || phase === "queued" ? ticket.work?.reason : null), duration].filter(Boolean).join(" · ")}</span>
+    </a>;
+  })}</div></section>;
 }
 
 function CanvasGrid({ chains, starts, stuck, waiting, actions, selected, select, openStart, ticketHref }: {

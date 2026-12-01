@@ -108,6 +108,7 @@ export function canLoadMore(state: HistoryState): boolean {
 }
 
 export function receiveEnded(state: HistoryState, ticket: Ticket): HistoryState {
+  if (ticket.light !== undefined) return state;
   if (state.status === "idle" || state.stale || !isInHistory(ticket)) {
     return state;
   }

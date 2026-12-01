@@ -400,6 +400,8 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .wb-panel .conv { height: 100%; }
 .wb-panel .page { padding: 16px; }
 .wb-section + .wb-section { margin-top: 28px; }
+.wb-light-tasks { display: grid; gap: 8px; }
+.wb-light-task { min-height: 0; gap: 4px; text-decoration: none; }
 .wb-section h2 { font-size: var(--text-md); margin: 0 0 12px; }
 .wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 32px 20px; align-items: start; }
 .wb-chain { --wb-row-gap: 20px; min-width: 0; display: grid; gap: var(--wb-row-gap); }

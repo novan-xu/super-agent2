@@ -20,7 +20,7 @@ function ordered(tickets: readonly Ticket[]): Ticket[] {
 }
 
 export function toReview(ticket: Ticket): number {
-  return isInHistory(ticket) ? unsettledDecisions(ticket.decisions).length : 0;
+  return ticket.light === undefined && isInHistory(ticket) ? unsettledDecisions(ticket.decisions).length : 0;
 }
 
 function withReview(reviews: readonly TicketReviewCount[], ticket: Ticket): readonly TicketReviewCount[] {

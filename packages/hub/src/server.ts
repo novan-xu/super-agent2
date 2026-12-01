@@ -2243,7 +2243,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       }) ?? (() => undefined);
     const unsubscribeWaiting =
       options.waiting?.subscribe((cards) => send({ type: "waiting", cards: [...cards] })) ?? (() => undefined);
-    const unsubscribeTickets = options.tickets?.subscribe((ticket) => { if (ticket.light === undefined) send({ type: "ticket", ticket }); }) ?? (() => undefined);
+    const unsubscribeTickets = options.tickets?.subscribe((ticket) => { send({ type: "ticket", ticket }); }) ?? (() => undefined);
     const unsubscribeMemories = options.memories?.subscribe((list) => send({ type: "memories", ...list })) ?? (() => undefined);
     const unsubscribeAllowance = options.defaults?.subscribe(() => send({ type: "allowance", allowance: allowanceSnapshot(options.defaults!) })) ?? (() => undefined);
     const unsubscribeSettings = options.settings?.subscribe((settings) => send({ type: "settings", settings })) ?? (() => undefined);
