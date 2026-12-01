@@ -118,6 +118,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const project = selected === undefined ? undefined : projects.find((row) => row.id.toLowerCase() === selected.toLowerCase());
   const local = project?.local === true ? localProjects.find((row) => row.id === project.id) : undefined;
   const [flows, setFlows] = useState<readonly FlowSummary[]>([]);
+  const [allFlows, setAllFlows] = useState<readonly FlowSummary[]>([]);
   const [detail, setDetail] = useState<FlowDetail | null>(null);
   const [definitions, setDefinitions] = useState<ReadonlyMap<number, FlowDefinition>>(new Map());
   const [editor, dispatch] = useReducer(editFlow, emptyDefinition, editorOf);
@@ -146,6 +147,12 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     void (project === undefined ? api.all() : api.flows(project.id)).then((answer) => { if (live && answer.ok) setFlows(answer.value.flows); });
     return () => { live = false; };
   }, [api, project?.id, projectUpdate]);
+
+  useEffect(() => {
+    let live = true;
+    void api.all().then((answer) => { if (live && answer.ok) setAllFlows(answer.value.flows); });
+    return () => { live = false; };
+  }, [api, update]);
 
   const load = useCallback(async (id: string, force: boolean) => {
     const answer = await api.flow(id);
@@ -460,7 +467,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </li>)}
         </ul>}
         <div className="flows-board">
-          <FlowCanvas saveLayout={(node, position) => { if (detail !== null) { const id = detail.id; layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); }); } }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} runStates={shownRun?.nodes} dispatch={dispatch} />
+          <FlowCanvas flows={allFlows} saveLayout={(node, position) => { if (detail !== null) { const id = detail.id; layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); }); } }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} runStates={shownRun?.nodes} dispatch={dispatch} />
         </div>
       </>}
     </section>
@@ -471,7 +478,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           <button type="button" aria-pressed={side === "conversation"} onClick={() => setSide("conversation")}>{text("flows.conversation")}</button>
         </div>
         {side === "inspector"
-          ? <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} flows={flows.filter((item) => item.id !== detail.id).map((item) => ({ id: item.id, title: item.title }))} />
+          ? <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} flows={allFlows.filter((item) => item.id !== detail.id).map((item) => ({ id: item.id, title: item.title }))} />
           : <div className="flows-topic">{conversation ?? <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} />}</div>}
       </>
     </section>}

@@ -477,6 +477,23 @@ it("edits folder and flow-completion triggers in the inspector", async () => {
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
   await settle();
   await selectNode("start");
+  expect(host.querySelector(".flows-inspector input[name='node-id']")).toBeNull();
+  expect(host.querySelector(".flows-inspector input[name='node-title']")).toBeNull();
+  expect(host.querySelector(".flows-inspector .flows-ports-edit")).toBeNull();
+  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "cron");
+  await settle();
+  const cron = host.querySelector<HTMLInputElement>(".flows-inspector input[name='trigger-cron']")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cron, "30 17 * * *");
+    cron.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { cron.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+  await settle();
+  expect(host.querySelector(".flows-cron-preview")?.textContent).toBe("每天 17:30");
+  expect(host.querySelector(".flow-node[data-node='start'] .flow-trigger-label")?.textContent).toBe("定时触发每天 17:30");
+  await click(button(text("flows.save")));
+  expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ trigger: { type: "cron", cron: "30 17 * * *" } });
+  await selectNode("start");
   await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "folder");
   await settle();
   expect(host.querySelector<HTMLInputElement>(".flows-inspector input[name='trigger-pattern']")?.value).toBe("????-??-??_*");
@@ -489,4 +506,20 @@ it("edits folder and flow-completion triggers in the inspector", async () => {
   expect(host.querySelector(".flows-inspector select[name='trigger-flow']")).not.toBeNull();
   await click(button(text("flows.save")));
   expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ trigger: { type: "flow", on: "success" }, outputs: [{ name: "item", kind: "folder" }] });
+});
+
+
+it("shows the title of a source flow in another project", async () => {
+  const fake = fakeApi();
+  const source = "00000000-0000-4000-8000-000000000002";
+  await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "flow", flow: source, on: "end" } }], edges: [] } });
+  const current = await fake.api.flow(id);
+  if (!current.ok) throw new Error("Missing flow");
+  const other = { ...current.value.flow, id: source, project: "local:other", title: "Source flow" };
+  const api: FlowApi = { ...fake.api, all: () => Promise.resolve({ ok: true, value: { flows: [current.value.flow, other] } }) };
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={api} />));
+  await settle();
+  expect(host.querySelector(".flow-trigger-label")?.textContent).toContain("「Source flow」结束后");
+  await selectNode("start");
+  expect(host.querySelector<HTMLSelectElement>("select[name='trigger-flow']")?.selectedOptions[0]?.textContent).toBe("Source flow");
 });
