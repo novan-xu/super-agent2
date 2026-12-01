@@ -1,8 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import type { ScreenshotFile, ScreenshotReport } from "@super-agent2/protocol";
-import { useCallback, useState } from "react";
 import { ticketFilePath } from "../hub/api.js";
-import { FileViewer, type ViewFile } from "../parts/FileViewer.js";
+import { useFilePreview } from "../parts/FilePreview.js";
 
 function pairs(images: readonly ScreenshotFile[]) {
   const groups = new Map<string, { view: string; width: ScreenshotFile["width"]; before?: ScreenshotFile; after?: ScreenshotFile }>();
@@ -16,8 +15,7 @@ function pairs(images: readonly ScreenshotFile[]) {
 }
 
 export function UiScreenshots({ reports }: { readonly reports: readonly ScreenshotReport[] }) {
-  const [selected, select] = useState<ViewFile | null>(null);
-  const close = useCallback(() => select(null), []);
+  const preview = useFilePreview();
   return <>
     {reports.map(({ ticket, pullRequest, images }) => <section className="ui-screenshots" key={`${ticket}-${pullRequest}`} aria-label={text("screenshots.title", { number: pullRequest })}>
       <h3>{text("screenshots.title", { number: pullRequest })}</h3>
@@ -31,9 +29,9 @@ export function UiScreenshots({ reports }: { readonly reports: readonly Screensh
             const name = text("screenshots.image", { view, width: text(`screenshots.${width}`), phase });
             return <figure key={image.phase}>
               <a href={url} onClick={(event) => {
+                if (preview === undefined) return;
                 event.preventDefault();
-                history.pushState({ ...history.state, fileViewer: true }, "");
-                select({ name, url, size: image.size, mime: image.mediaType });
+                preview([{ name, url, size: image.size, mime: image.mediaType }], 0);
               }}><img src={url} alt={name} loading="lazy" /></a>
               <figcaption>{phase}</figcaption>
             </figure>;
@@ -41,6 +39,5 @@ export function UiScreenshots({ reports }: { readonly reports: readonly Screensh
         </div>
       </div>)}
     </section>)}
-    {selected === null ? null : <FileViewer files={[selected]} index={0} close={close} />}
   </>;
 }

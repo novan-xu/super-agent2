@@ -1,10 +1,10 @@
 import { QuestionCard } from "./QuestionCard.js";
 import { UiScreenshots } from "./UiScreenshots.js";
-import { FileViewer } from "../parts/FileViewer.js";
+import { useFilePreview } from "../parts/FilePreview.js";
 import { text } from "@super-agent2/catalog";
 import { type ConversationEntry, type DeliveryEntry, type NoticeEntry, type OwnerEntry, type TextEntry, type Turn } from "@super-agent2/protocol";
 import { cardAddress, pagePath, ticketAddress } from "../parts/app-path.js";
-import { memo, useCallback, useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 import { ticketFilePath } from "../hub/api.js";
 import { sizeOf } from "../live/size.js";
 import type { Day, StreamItem } from "../live/stream.js";
@@ -116,8 +116,7 @@ export interface DeliveryBodyProps {
 }
 
 export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, at, text: body, report = null, files, topic, action }: DeliveryBodyProps) {
-  const [selected, setSelected] = useState<number | null>(null);
-  const close = useCallback(() => setSelected(null), []);
+  const preview = useFilePreview();
   const viewFiles = files.map(file => ({ ...file, mime: "", url: ticketFilePath(ticket, file.name) }));
   return (
     <div className={light === true ? "msg msg--brain" : "msg delivery"}>
@@ -133,7 +132,7 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
       {files.length === 0 ? null : (
         <div className="msg-files">
           {files.map((file, index) => (
-            <a onClick={event => { event.preventDefault(); history.pushState({ ...history.state, fileViewer: true }, ""); setSelected(index); }} key={file.name} className="chip" href={ticketFilePath(ticket, file.name)} download={file.name}>
+            <a onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, index); }} key={file.name} className="chip" href={ticketFilePath(ticket, file.name)} download={file.name}>
               <Icon name="clip" />
               {file.name}
               <span className="num">{sizeOf(file.size)}</span>
@@ -141,7 +140,6 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
           ))}
         </div>
       )}
-      {selected === null ? null : <FileViewer files={viewFiles} index={selected} close={close} />}
     </div>
   );
 });

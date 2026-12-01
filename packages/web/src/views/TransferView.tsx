@@ -5,7 +5,7 @@ import { z } from "zod";
 import { Attachment, AttachmentUpload, Refusal } from "@super-agent2/protocol";
 import { useAttachments, AttachButton, PendingList, SentAttachments } from "../parts/Attachments.js";
 import type { Answer } from "../hub/api.js";
-import { FileViewer, type ViewFile } from "../parts/FileViewer.js";
+import { useFilePreview } from "../parts/FilePreview.js";
 import { Icon } from "../parts/icons.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
@@ -63,12 +63,10 @@ export function TransferView({ navigation }: { readonly navigation: ReactNode })
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const older = useRef<{ height: number; top: number } | null>(null);
-  const [viewFile, setViewFile] = useState<ViewFile | null>(null);
-  const closeViewer = useCallback(() => setViewFile(null), []);
+  const preview = useFilePreview();
   const openFile = (file: Attachment) => {
     picker.current?.close();
-    history.pushState({ ...history.state, fileViewer: true }, "");
-    setViewFile({ name: file.name, size: file.size, mime: file.mediaType, url: filePath(file.id) });
+    preview?.([{ name: file.name, size: file.size, mime: file.mediaType, url: filePath(file.id) }], 0);
   };
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -135,6 +133,5 @@ export function TransferView({ navigation }: { readonly navigation: ReactNode })
   </div>
   <aside className="rail" aria-label={t("transfer.recentFiles")}><RecentFiles items={items} open={openFile} /></aside>
   <dialog className="dlg" ref={picker} aria-label={t("transfer.recentFiles")}><div className="dlg-in"><div className="dlg-head"><h2>{t("transfer.recentFiles")}</h2><button className="icon-btn" type="button" aria-label={t("conversation.close")} onClick={() => picker.current?.close()}><Icon name="x" /></button></div><RecentFiles items={items} open={openFile} /></div></dialog>
-  {viewFile === null ? null : <FileViewer files={[viewFile]} index={0} close={closeViewer} />}
   </div>;
 }

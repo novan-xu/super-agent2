@@ -146,6 +146,20 @@ const views = {
     ready: ".msg-text table",
     targets: conversation,
   },
+  "pane-layout": {
+    route: (fixture) => ({ view: "conversations", conversation: fixture.codeTopic }),
+    ready: (width) => width === "desktop" ? ".workspace-pane:nth-child(2) .timeline" : ".conv-main .msg-text table",
+    targets: composer,
+    desktop: { "layout controls": ".workspace-mode", "panes": ".workspace-pane", "pane tabs": ".workspace-tab", "split divider": ".workspace-divider" },
+    prepare: async (page, width, fixture) => {
+      if (width === "phone") return;
+      await page.getByRole("button", { name: "双页", exact: true }).click();
+      await page.locator(".workspace-pane").nth(1).locator(".workspace-tabs").click();
+      await page.waitForURL("**/");
+      await page.goto(new URL(pagePath({ view: "ticket", ticket: fixture.ticket }), page.url()).href);
+      await page.locator(".workspace-pane").nth(0).locator(".msg-text table").first().waitFor();
+    },
+  },
   "workbench-canvas": {
     route: { view: "workbench" },
     ready: ".wb-card",
@@ -443,6 +457,94 @@ async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFi
   }
 }
 
+async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
+  const panes = page.locator(".workspace-pane");
+  const tabs = (index: number) => panes.nth(index).getByRole("tab");
+  const mode = (label: string) => page.getByRole("button", { name: label, exact: true });
+  const nav = (link: string) => page.locator(`.side a[href="${link}"]`);
+  const ticketPath = pagePath({ view: "ticket", ticket: fixture.ticket });
+  const tabPaths = (index: number) => tabs(index).evaluateAll((elements) => elements.map((element) => element.getAttribute("href")));
+  const expectPaths = async (index: number, expected: readonly string[]) => {
+    const actual = await tabPaths(index);
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error(`Expected pane ${index + 1} tabs ${expected.join(", ")}, got ${actual.join(", ")}`);
+  };
+  const issueTab = tabs(1).first();
+  const issueCode = await panes.nth(1).locator(".dhead .chip--mono").first().textContent();
+  const issueTitle = await panes.nth(1).locator(".dhead h2").textContent();
+  await page.waitForFunction(([code, title]) => document.title.includes(`${code} ${title}`), [issueCode, issueTitle]);
+  const codePath = pagePath({ view: "conversations", conversation: fixture.codeTopic });
+  await panes.nth(0).locator(`.stream a[href="${ticketPath}"]`).first().click();
+  await page.waitForURL(`**${ticketPath}`);
+  await expectPaths(0, [codePath, ticketPath]);
+  await expectPaths(1, [ticketPath]);
+  await panes.nth(0).locator(".workspace-tab").last().getByRole("button").click();
+  await issueTab.click();
+  await nav("/settings").click();
+  await nav("/todos").click();
+  await nav("/settings").click();
+  await expectPaths(1, [ticketPath, "/settings", "/todos"]);
+  await page.goBack();
+  await page.waitForURL("**/todos");
+  await page.goForward();
+  await page.waitForURL("**/settings");
+
+  for (const [label, count, direction] of [
+    ["三页", 3, "vertical"], ["上下双", 2, "horizontal"], ["上下三", 3, "horizontal"], ["双页", 2, "vertical"],
+  ] as const) {
+    await mode(label).click();
+    if (await panes.count() !== count || await page.getByRole("separator", { name: "调整分栏大小" }).count() !== count - 1
+        || await page.getByRole("separator", { name: "调整分栏大小" }).first().getAttribute("aria-orientation") !== direction) {
+      throw new Error(`Wrong pane count or divider direction for ${label}`);
+    }
+    await expectPaths(1, [ticketPath, "/settings", "/todos"]);
+  }
+
+  const divider = page.getByRole("separator", { name: "调整分栏大小", exact: true });
+  const bounds = await divider.boundingBox();
+  if (bounds === null) throw new Error("Workspace divider is hidden");
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 96, y, { steps: 3 });
+  await page.mouse.up();
+  const ratio = Number(await divider.getAttribute("aria-valuenow"));
+  if (!(ratio < 47 && ratio > 0)) throw new Error(`Workspace divider did not resize, now ${ratio}%`);
+  await page.reload();
+  await issueTab.waitFor();
+  await expectPaths(1, [ticketPath, "/settings", "/todos"]);
+  await page.waitForFunction((value) => document.querySelector(".workspace-divider")?.getAttribute("aria-valuenow") === value, String(ratio));
+  await divider.dblclick();
+  if (await divider.getAttribute("aria-valuenow") !== "50") throw new Error("Double-click did not reset pane sizes");
+
+  const tabWrappers = (index: number) => panes.nth(index).locator(".workspace-tab");
+  const dragBefore = async (source: Locator, target: Locator) => {
+    const data = await page.evaluateHandle(() => new DataTransfer());
+    try {
+      const clientX = await target.evaluate((tab) => tab.getBoundingClientRect().left + 4);
+      await source.getByRole("tab").dispatchEvent("dragstart", { dataTransfer: data });
+      await target.dispatchEvent("dragover", { dataTransfer: data, clientX });
+      await target.locator("a").dispatchEvent("drop", { dataTransfer: data, clientX });
+    } finally {
+      await data.dispose();
+    }
+  };
+  await dragBefore(tabWrappers(1).last(), tabWrappers(1).first());
+  await expectPaths(1, ["/todos", ticketPath, "/settings"]);
+  await dragBefore(tabWrappers(1).first(), tabWrappers(0).first());
+  await expectPaths(0, ["/todos", codePath]);
+  await expectPaths(1, [ticketPath, "/settings"]);
+  await mode("单页").click();
+  await expectPaths(0, ["/todos", codePath, ticketPath, "/settings"]);
+  if (await panes.count() !== 1) throw new Error("Single page layout did not combine the tabs");
+  await panes.nth(0).locator(".workspace-tab").first().getByRole("button").click();
+  await expectPaths(0, [codePath, ticketPath, "/settings"]);
+  await page.getByLabel("布局选项", { exact: true }).click();
+  await page.getByRole("button", { name: "恢复默认布局", exact: true }).click();
+  await expectPaths(0, ["/"]);
+  await page.waitForURL("**/");
+}
+
 function checkLayout(page: Page, width: Width, targets: LayoutTargets): Promise<string[]> {
   return page.evaluate(layoutProblems, { width: viewports[width].width, targets });
 }
@@ -577,6 +679,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
     const targets = { [phone ? "bottom navigation" : "sidebar"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
+    if (mode.kind === "check" && name === "pane-layout" && issues.length === 0) {
+      if (phone && await page.locator(".workspace-pane, .workspace-mode").count() !== 0) issues.push("Desktop panes or layout controls exist on phone");
+      if (!phone) await checkDesktopWorkspace(page, fixture);
+    }
     if (mode.kind === "check" && name === "machines" && width === "desktop" && issues.length === 0) await checkLoadSettings(page);
     if (view.after !== undefined && issues.length === 0) {
       await view.after(page, fixture);
@@ -615,7 +721,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "appearance") await page.locator("#accent-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "ticket" && phone) await page.locator(".panel-toggle").click();
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
-      if (name === "daily" || name === "code" || name === "workbench-conversation" || name === "remote-conversation") {
+      if (name === "daily" || name === "code" || name === "workbench-conversation" || name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();
         await delivery.evaluate((entry) => entry.scrollIntoView({ block: "center", inline: "nearest" }));
       }

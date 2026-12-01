@@ -7,6 +7,7 @@ import { AttachmentUpload, defaultModuleLibrary, type ModuleManifest, moduleNode
 
 export interface LayoutFixture {
   readonly ticket: number;
+  readonly codeTopic: string;
   readonly startCard: number;
   readonly previewName: string;
   readonly todoDetail: string;
@@ -399,5 +400,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   }
 
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, codeTopic: code, startCard, previewName, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }

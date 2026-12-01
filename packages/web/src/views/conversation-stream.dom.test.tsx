@@ -28,6 +28,7 @@ const second = record(topics[2]!, 3, "Second repository reply");
 class TestSocket {
   static readonly OPEN = 1;
   static current: TestSocket;
+  static active = new Set<TestSocket>();
   readyState = 0;
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
@@ -35,6 +36,7 @@ class TestSocket {
 
   constructor() {
     TestSocket.current = this;
+    TestSocket.active.add(this);
   }
 
   open() {
@@ -44,6 +46,7 @@ class TestSocket {
 
   close() {
     this.readyState = 3;
+    TestSocket.active.delete(this);
   }
 
   send(data: string) {
@@ -100,6 +103,64 @@ it("shows the global brain model on the workbench and updates it live", async ()
   expect(host.querySelector(".brain-chip")?.textContent).toContain("claude-current");
   await act(async () => TestSocket.current.deliver({ type: "brain", brain: { linked: false, model: null } }));
   expect(brainLine()).toBe(text("brain.offline"));
+});
+
+it("uses separate watches, drafts and send destinations for two visible conversation tabs", async () => {
+  const sent: [string, string][] = [];
+  const fetchTopic = async (path: string, request?: RequestInit) => {
+    if (path === "/api/conversations?all=1") return Response.json({ conversations: topics, repositories, brain: { linked: true } });
+    const topic = topics.find(({ id }) => path === `/api/conversations/${id}` || path === `/api/conversations/${id}/messages`);
+    if (topic === undefined) return Response.json({}, { status: 404 });
+    if (!path.endsWith("/messages")) return Response.json({ conversation: topic, entries: [], turns: [] });
+    const { id, text: message } = JSON.parse(String(request?.body));
+    sent.push([topic.id, message]);
+    return Response.json({ entry: { id, at, seq: 2, conversation: topic.id, kind: "owner", text: message, attachments: [] } });
+  };
+  vi.stubGlobal("fetch", vi.fn(fetchTopic));
+  await open("/conversations/topic-1");
+  const left = TestSocket.current;
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  await act(async () => button(text("workspace.layout.columnsTwo")).click());
+  const panes = () => [...host.querySelectorAll<HTMLElement>(".workspace-pane")];
+  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('.workspace-launcher a[href="/conversations"]')!.click());
+  const right = TestSocket.current;
+  expect(TestSocket.active).toEqual(new Set([left, right]));
+  await act(async () => right.open());
+  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('a.rail-item[href^="/conversations/topic-2"]')!.click());
+  expect(left.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1" }));
+  expect(right.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-2" }));
+  await act(async () => {
+    left.deliver({ type: "topic.detail", requested: first.topic.id, conversation: topics[1]!, entries: [first.entry], turns: [] });
+    right.deliver({ type: "topic.detail", requested: second.topic.id, conversation: topics[2]!, entries: [second.entry], turns: [] });
+  });
+  const logs = () => panes().map((pane) => pane.querySelector('[role="log"]')?.textContent);
+  expect(logs()).toEqual([expect.stringContaining("First repository reply"), expect.stringContaining("Second repository reply")]);
+  expect(logs()[0]).not.toContain("Second repository reply");
+  expect(logs()[1]).not.toContain("First repository reply");
+
+  const input = (pane: number) => panes()[pane]!.querySelector("textarea")!;
+  for (const [pane, draft] of ["Left draft", "Right draft"].entries()) {
+    const field = input(pane);
+    await act(async () => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, draft);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+  expect(location.pathname).toBe("/conversations/topic-2");
+  expect(document.title).toContain("Topic 2");
+  expect(input(0).value).toBe("Left draft");
+  await act(async () => {
+    left.deliver({ type: "delta", conversation: first.topic.id, entry: first.entry.id, field: "text", text: " left live" });
+    right.deliver({ type: "delta", conversation: second.topic.id, entry: second.entry.id, field: "text", text: " right live" });
+  });
+  expect(logs()).toEqual([expect.stringContaining("reply left live"), expect.stringContaining("reply right live")]);
+  const send = (pane: number) => panes()[pane]!.querySelector<HTMLButtonElement>('.composer button[type="submit"]')!.click();
+  await act(async () => send(0));
+  expect(sent).toEqual([["topic-1", "Left draft"]]);
+  expect(input(1).value).toBe("Right draft");
+  await act(async () => send(1));
+  expect(sent).toEqual([["topic-1", "Left draft"], ["topic-2", "Right draft"]]);
 });
 
 function lastWatch() {

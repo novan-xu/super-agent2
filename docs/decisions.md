@@ -4465,3 +4465,13 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Detect a source flow's end in the hub's trigger tick from the source's runs since the trigger was armed, and pass its outputs by matching port names to the source's project-path outputs, with the delivered text for text ports and a JSON summary for JSON ports.
 - **Why:** It needs no new event path, survives a hub restart, and a declared output's project path is what a following local flow can read.
 - **Other options:** React to ticket state changes as they happen, or copy the source run's artifacts.
+
+## 2026-12-01 — Desktop pane sessions and browser navigation (#458)
+
+- **Chosen:** Use one live page controller per occupied pane and keep inactive tabs as routes.
+  Desktop history entries identify their tab so Back and Forward can return to that pane, and the device remembers each layout's divider sizes.
+  The existing preview dialog lives at the shell while the pane preview design is pending.
+- **Why:** Each visible pane needs an independent stream and ticket subscription with the current hub protocol.
+  A controller per pane bounds the number of connections to the visible panes, and the shared dialog gives file previews one owner for browser history.
+- **Other options:** Keep a live controller for every open tab or extend the hub protocol to multiplex the subscriptions.
+  Keep the preview dialogs in each page and synchronize their history entries across panes.

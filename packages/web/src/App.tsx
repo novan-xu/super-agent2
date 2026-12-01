@@ -1,7 +1,7 @@
 import { text } from "@super-agent2/catalog";
-import { cardParameter, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
+import { chineseOf, remotePeerRoute, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type MouseEvent, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, flowApi, hubApi } from "./hub/api.js";
 import { PageController } from "./hub/controller.js";
 import { browserPush } from "./hub/browser-push.js";
@@ -9,22 +9,26 @@ import { PushController } from "./hub/push.js";
 import { browserSocket } from "./hub/socket.js";
 import { destinationOfMessage } from "./live/address.js";
 import { emptyFeatures, FeatureContext, featureEnabled, transferEnabled } from "./live/features.js";
-import { initialPage } from "./live/page.js";
+import { initialPage, type PageState } from "./live/page.js";
 import { conversationRepositories, scopeOfTopic, topicScopeKey, workbenchScope } from "./live/topic-scope.js";
 import { initialPushFacts, pushPhase } from "./live/push.js";
 import type { Verdict } from "./live/waiting.js";
 import { Icon } from "./parts/icons.js";
 import { AllowanceSidebar, AllowanceRings } from "./parts/Allowance.js";
-import { useRoute } from "./parts/route.js";
-import { Shell } from "./parts/Shell.js";
+import { addressOf, addressPath, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
+import { followLink, pageDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
+import { DesktopWorkspace } from "./parts/Workspace.js";
+import { FilePreviewProvider } from "./parts/FilePreview.js";
+import { storageOf, useNavigation } from "./parts/useNavigation.js";
+import { activeTab, closeTab, editTab, freshWorkspace, moveTab, selectTab, switchLayout, type PageTab } from "./live/workspace.js";
 import { failureText } from "./views/HoldCard.js";
 import { ConversationView } from "./views/ConversationView.js";
 import { TransferView } from "./views/TransferView.js";
 import { ConversationTabs } from "./views/ConversationTabs.js";
-import type { TopicActions } from "./views/TopicActions.js";
+import { type TopicActions, titleOf as topicTitle } from "./views/TopicActions.js";
 import { HistoryView } from "./views/HistoryView.js";
 import { type MemoryActions, MemoryView } from "./views/MemoryView.js";
-import { type TicketActions, type TicketOrigin, TicketView } from "./views/TicketView.js";
+import { type TicketActions, TicketView } from "./views/TicketView.js";
 import { RepositoryTabs } from "./views/RepositoryTabs.js";
 import { type ProjectItem, ProjectTabs } from "./views/ProjectTabs.js";
 import { FlowsView } from "./views/FlowsView.js";
@@ -53,29 +57,7 @@ function useNow(): number {
   return now;
 }
 
-function storageOf(): Storage | undefined {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-export function App() {
-  const [route, navigate] = useRoute();
-  const [toast, setToast] = useState<string | null>(null);
-  const now = useNow();
-  const toastTimer = useRef<number | undefined>(undefined);
-  const historyScroll = useRef(0);
-  const [origin, setOrigin] = useState<TicketOrigin>("workbench");
-  const [appearance, setAppearance] = useState<Appearance>(() => readAppearance(storageOf()));
-
-  const showFailure = useCallback((failure: Failure) => {
-    setToast(failureText(failure));
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
-  }, []);
-
+function usePageController(showFailure: (failure: Failure) => void, notifyTransfers: boolean): PageController {
   const [controller] = useState(
     () =>
       new PageController({
@@ -88,47 +70,13 @@ export function App() {
             return () => window.clearTimeout(timer);
           },
         },
-        onFailure: (failure) => showFailure(failure),
+        onFailure: showFailure,
+        notifyTransfers,
         frame: (run) => {
           window.setTimeout(run, workFlushDelay);
         },
       }),
   );
-
-  const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
-  const peer = remoteName();
-  const reportedFeatures = page.settings === null ? emptyFeatures : page.settings.features;
-  const features = peer === undefined || reportedFeatures === undefined ? reportedFeatures
-    : { ...reportedFeatures, enabled: reportedFeatures.enabled.filter((feature) => feature !== "push") };
-  const pushEnabled = featureEnabled(features, "push");
-  const canTransfer = transferEnabled(features);
-
-  const [pushController] = useState(() => new PushController({ api: hubApi, browser: browserPush(), onFailure: (failure) => showFailure(failure) }));
-  const pushFacts = useSyncExternalStore(pushController.store.subscribe, pushController.store.getState, () => initialPushFacts);
-  const [focus, setFocus] = useState<string | null>(() => new URLSearchParams(window.location.search).get(cardParameter));
-  const clearFocus = useCallback(() => setFocus(null), []);
-
-  useEffect(() => {
-    if (page.status === "open" && pushEnabled) {
-      void pushController.start();
-    }
-  }, [page.status, pushController, pushEnabled]);
-
-  useEffect(() => {
-    if (peer !== undefined || !("serviceWorker" in navigator)) {
-      return;
-    }
-    const received = (event: MessageEvent) => {
-      const destination = destinationOfMessage(event.data, window.location.origin);
-      if (destination !== undefined) {
-        setOrigin("workbench");
-        navigate(destination.route);
-        setFocus(destination.card);
-      }
-    };
-    navigator.serviceWorker.addEventListener("message", received);
-    return () => navigator.serviceWorker.removeEventListener("message", received);
-  }, [navigate, peer]);
 
   useEffect(() => {
     controller.start();
@@ -146,6 +94,178 @@ export function App() {
       controller.stop();
     };
   }, [controller]);
+
+  return controller;
+}
+
+const destinationOf = (view: PageView): PageRoute => view === "conversations" ? { view, conversation: null } : { view };
+const hrefOf = (view: PageView) => pagePath(destinationOf(view));
+
+function knownTitle(route: PageRoute, page: PageState): string | undefined {
+  if (route.view === "ticket") {
+    const ticket = page.detail?.ticket?.id === route.ticket ? page.detail.ticket
+      : page.tickets.open.find(({ id }) => id === route.ticket) ?? page.history.tickets.find(({ id }) => id === route.ticket);
+    if (ticket !== undefined) return `${ticket.code.toUpperCase()} ${chineseOf(ticket.title)}`;
+  }
+  if (route.view === "conversations" && route.conversation !== null) {
+    const topic = page.list.find(({ id }) => id === route.conversation);
+    if (topic !== undefined) return topicTitle(topic);
+  }
+  return undefined;
+}
+
+function tabTitle(tab: PageTab, page: PageState): string {
+  const { route } = tab.address;
+  const known = knownTitle(route, page) ?? tab.title;
+  if (known !== undefined) return known;
+  if (route.view === "ticket") return text("workspace.ticket", { number: route.ticket });
+  if (route.view === "settings" && "section" in route) return text(`settings.section.${route.section}`);
+  if (route.view === "transfer") return text("conversation.transfer");
+  if (route.view === "conversations" && route.scope?.kind === "daily") return text("conversation.daily");
+  if (route.view === "schedules") return text("navigation.flows");
+  return viewTitle(viewOf(route, tab.origin));
+}
+
+type OpenAddress = ReturnType<typeof useNavigation>["open"];
+type PublishTitle = (id: string, title: string) => void;
+
+interface RoutedPageProps {
+  readonly address: Address;
+  readonly controller: PageController;
+  readonly page: PageState;
+  readonly openAddress: OpenAddress;
+  readonly pane?: number | undefined;
+  readonly tabId?: string | undefined;
+  readonly origin?: TicketOrigin | undefined;
+  readonly publish?: PublishTitle | undefined;
+  readonly now: number;
+  readonly pushEnabled: boolean;
+  readonly push: ReturnType<typeof pushPhase>;
+  readonly togglePush: () => void;
+  readonly showToast: (message: string) => void;
+}
+
+type SecondaryProps = Omit<RoutedPageProps, "controller" | "page"> & { readonly showFailure: (failure: Failure) => void };
+
+function SecondaryPage({ showFailure, ...props }: SecondaryProps) {
+  const controller = usePageController(showFailure, false);
+  const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
+  return <RoutedPage {...props} controller={controller} page={page} />;
+}
+
+export function App() {
+  const { desktop, phone, workspace, apply, open } = useNavigation();
+  const now = useNow();
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
+  }, []);
+  const showFailure = useCallback((failure: Failure) => showToast(failureText(failure)), [showToast]);
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
+  const controller = usePageController(showFailure, true);
+  const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
+  const peer = remoteName();
+  const reportedFeatures = page.settings === null ? emptyFeatures : page.settings.features;
+  const features = peer === undefined || reportedFeatures === undefined ? reportedFeatures
+    : { ...reportedFeatures, enabled: reportedFeatures.enabled.filter((feature) => feature !== "push") };
+  const pushEnabled = featureEnabled(features, "push");
+  const [pushController] = useState(() => new PushController({ api: hubApi, browser: browserPush(), onFailure: showFailure }));
+  const pushFacts = useSyncExternalStore(pushController.store.subscribe, pushController.store.getState, () => initialPushFacts);
+  const togglePush = useCallback(() => void pushController.toggle(), [pushController]);
+  useEffect(() => {
+    if (page.status === "open" && pushEnabled) void pushController.start();
+  }, [page.status, pushController, pushEnabled]);
+  useEffect(() => {
+    if (peer !== undefined || !("serviceWorker" in navigator)) return;
+    const received = (event: MessageEvent) => {
+      const destination = destinationOfMessage(event.data, window.location.origin);
+      if (destination !== undefined) open({ route: destination.route, card: destination.card ?? undefined }, { origin: "workbench" });
+    };
+    navigator.serviceWorker.addEventListener("message", received);
+    return () => navigator.serviceWorker.removeEventListener("message", received);
+  }, [open, peer]);
+
+  const publish = useCallback<PublishTitle>((id, title) => {
+    apply((state) => editTab(state, id, (tab) => ({ ...tab, title })), "none");
+  }, [apply]);
+  const focus = useCallback((index: number) => {
+    apply((state) => state.focused === index ? state : { ...state, focused: index }, "replace");
+  }, [apply]);
+  const primaryTab = activeTab(workspace, 0);
+  const primaryEmpty = desktop && primaryTab === undefined;
+  useEffect(() => {
+    if (!primaryEmpty) return;
+    controller.open(null);
+    void controller.openTicket(null);
+  }, [controller, primaryEmpty]);
+
+  const selected = desktop ? activeTab(workspace) : undefined;
+  const address = desktop ? selected?.address ?? { route: { view: "home" } } as const : phone.address;
+  const title = selected === undefined ? text("app.name") : `${tabTitle(selected, page)} · ${text("app.name")}`;
+  useEffect(() => { document.title = title; }, [title]);
+  const hasPeers = Boolean(page.peers?.length);
+  const routed = { openAddress: open, now, pushEnabled, push: pushPhase(pushFacts), togglePush, showToast };
+  const navigate: Navigate = (route, replace) => open({ route }, { replace });
+  const contents = desktop
+    ? <DesktopWorkspace workspace={workspace} title={(tab) => tabTitle(tab, page)}
+        layout={(mode) => apply((state) => switchLayout(state, mode), "replace")}
+        reset={() => apply(() => freshWorkspace())}
+        resize={(mode, sizes) => apply((state) => ({ ...state, sizes: { ...state.sizes, [mode]: sizes } }), "none")}
+        focus={focus}
+        select={(pane, id) => apply((state) => selectTab(state, pane, id))}
+        close={(pane, id) => apply((state) => closeTab(state, pane, id), "replace")}
+        move={(id, pane, before) => apply((state) => moveTab(state, id, pane, before), "replace")}
+        launcher={(pane) => <div className="workspace-launcher"><span>{text("workspace.launcher")}</span><div>
+          {pageDestinations(hasPeers).map(({ view, label, icon }) => <a className="btn btn-sm" href={hrefOf(view)} key={view}
+            onClick={(event) => followLink(event, () => open({ route: destinationOf(view) }, { pane }))}><Icon name={icon} size={15} />{label}</a>)}
+        </div></div>}
+        page={(pane, tab) => {
+          if (tab === undefined) return null;
+          const props = { ...routed, address: tab.address, origin: tab.origin, pane, tabId: tab.id, publish };
+          return pane === 0 ? <RoutedPage {...props} controller={controller} page={page} /> : <SecondaryPage {...props} showFailure={showFailure} />;
+        }} />
+    : <RoutedPage {...routed} address={address} origin={phone.origin} controller={controller} page={page} />;
+
+  return <FeatureContext.Provider value={features}>
+    <FilePreviewProvider page={`${selected?.id ?? ""}:${addressPath(address)}`}>
+      <Shell route={address.route} ticketFrom={(desktop ? selected?.origin : phone.origin) ?? "workbench"}
+        navigate={navigate} destinationOf={destinationOf} hrefOf={hrefOf} fill={false}
+        status={page.status} linked={page.brain.linked} model={page.brain.model} toast={toast}
+        waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers}
+        allowance={<AllowanceSidebar report={page.allowance} now={now} />}
+        collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />} content={contents} />
+    </FilePreviewProvider>
+  </FeatureContext.Provider>;
+}
+
+function RoutedPage({ address, controller, page, openAddress, pane, tabId, publish, origin = "workbench", now, pushEnabled, push, togglePush, showToast }: RoutedPageProps) {
+  const { route } = address;
+  const desktop = pane !== undefined;
+  const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { pane, replace, replaceTab: replace ? tabId : undefined }), [openAddress, pane, tabId]);
+  const historyScroll = useRef(0);
+  const [appearance, setAppearance] = useState<Appearance>(() => readAppearance(storageOf()));
+  const detected = tabId === undefined ? undefined : knownTitle(route, page);
+  useEffect(() => {
+    if (tabId !== undefined && detected !== undefined) publish?.(tabId, detected);
+  }, [detected, publish, tabId]);
+  const canTransfer = transferEnabled(useContext(FeatureContext));
+  const peer = remoteName();
+  const [focus, setFocus] = useState<string | null>(address.card ?? null);
+  useEffect(() => { setFocus(address.card ?? null); }, [address.card, tabId]);
+  const clearFocus = useCallback(() => setFocus(null), []);
+
+  const linkedClick = (event: MouseEvent) => {
+    if (event.defaultPrevented || !(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>("a[href]");
+    if (link === null || link.hasAttribute("download") || !["", "_self", "_blank"].includes(link.target) || link.getAttribute("href")?.startsWith("#")) return;
+    const url = new URL(link.href, window.location.href);
+    if (url.origin !== window.location.origin || remotePeerRoute(url.pathname)?.name !== remoteName()) return;
+    const target = addressOf(url);
+    if (target !== undefined) followLink(event, () => openAddress(target, { pane }));
+  };
 
   const [workRepository, setWorkRepository] = useState<string | null | undefined>(undefined);
   const [workTopic, setWorkTopic] = useState<string | null>(null);
@@ -223,6 +343,7 @@ export function App() {
     [page.settings?.localProjects],
   );
   const ticketId = inWorkbench ? workTicket : route.view === "ticket" ? route.ticket : null;
+  const detail = page.detail?.id === ticketId ? page.detail : null;
 
   useEffect(() => {
     void controller.openTicket(ticketId);
@@ -280,16 +401,11 @@ export function App() {
     move: (source, message, destination) => controller.moveMessage(source, message, destination),
   }), [controller]);
 
-  const destinationOf = useCallback(
-    (view: PageView): PageRoute => (view === "conversations" ? { view, conversation: null } : { view }),
-    [],
-  );
-  const hrefOf = useCallback((view: PageView) => pagePath(destinationOf(view)), [destinationOf]);
   const topicRoute = useCallback((conversation: string): PageRoute => ({
     view: "conversations", conversation, scope: scopeOfTopic(page.list.find((topic) => topic.id === conversation), scope),
   }), [page.list, scope]);
   const conversationHref = useCallback((conversation: string) => pagePath(topicRoute(conversation)), [topicRoute]);
-  const openConversation = useCallback((conversation: string) => { if (inWorkbench) setWorkTopic(conversation); else navigate(topicRoute(conversation)); }, [inWorkbench, navigate, topicRoute]);
+  const openConversation = useCallback((conversation: string) => { if (inWorkbench && !desktop) setWorkTopic(conversation); else navigate(topicRoute(conversation)); }, [desktop, inWorkbench, navigate, topicRoute]);
   const openStream = useCallback(() => { if (inWorkbench) setWorkTopic(null); else navigate(streamRoute); }, [inWorkbench, navigate, streamRoute]);
   const send = useCallback(
     (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) =>
@@ -315,9 +431,7 @@ export function App() {
     try {
       const result = await hubApi.rearrange(workRepository);
       if (!result.ok) {
-        setToast(text("workbench.rearrangeFailed"));
-        window.clearTimeout(toastTimer.current);
-        toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
+        showToast(text("workbench.rearrangeFailed"));
         return false;
       }
       setWorkRepository(workRepository);
@@ -328,15 +442,13 @@ export function App() {
       rearrangeInFlight.current = false;
       setRearranging(false);
     }
-  }, [workRepository]);
-  const togglePush = useCallback(() => void pushController.toggle(), [pushController]);
+  }, [showToast, workRepository]);
   const ticketHref = useCallback((ticket: number) => pagePath({ view: "ticket", ticket }), []);
   const openFromHistory = useCallback(
     (ticket: number) => {
-      setOrigin("history");
-      navigate({ view: "ticket", ticket });
+      openAddress({ route: { view: "ticket", ticket } }, { pane, origin: "history" });
     },
-    [navigate],
+    [openAddress, pane],
   );
   const openLinked = useCallback((ticket: number) => navigate({ view: "ticket", ticket }), [navigate]);
   const legacySchedules = route.view === "schedules" ? ("proposal" in route ? route.proposal : "") : undefined;
@@ -346,9 +458,11 @@ export function App() {
       navigate({ view: "flows", filter: "triggers" }, true);
       return;
     }
+    let active = true;
     void flowApi.legacyProposal(legacySchedules).then((answer) => {
-      navigate(answer.ok ? { view: "flows", flow: answer.value.flow } : { view: "flows", filter: "triggers" }, true);
+      if (active) navigate(answer.ok ? { view: "flows", flow: answer.value.flow } : { view: "flows", filter: "triggers" }, true);
     });
+    return () => { active = false; };
   }, [legacySchedules, navigate]);
   const backRoute: PageRoute = origin === "history" ? { view: "settings", section: "history" } : { view: origin };
   const backFromTicket = useCallback(() => navigate(backRoute), [navigate, origin]);
@@ -408,29 +522,17 @@ export function App() {
   const conversationTabs = <ConversationTabs scope={scope} transfer={inTransfer} repositories={repositories} labels={projectLabels} navigate={navigate} />;
 
   return (
-    <FeatureContext.Provider value={features}>
-    <Shell
-      route={route}
-      ticketFrom={origin}
-      navigate={navigate}
-      destinationOf={destinationOf}
-      hrefOf={hrefOf}
-      status={page.status}
-      linked={linked}
-      model={model}
+    <PageFrame
+      view={viewOf(route, origin)}
+      desktop={desktop}
+      onClick={desktop ? linkedClick : undefined}
       fill={inConversation || inTransfer || inWorkbench || inFlows}
       subtitle={section === null ? null : text(`settings.section.${section}`)}
-      toast={toast}
-      waiting={page.waiting.cards.length}
-      settingsCount={Object.values(settingsCounts).reduce((sum, count) => sum + count, 0)}
-      hasPeers={Boolean(page.peers?.length)}
-      allowance={<AllowanceSidebar report={page.allowance} now={now} />}
-      collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />}
       headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
         creations={[{ key: "repository", label: text("flows.newRepository"), open: () => setRepositoryDialog(true) }, { key: "local", label: text("flows.newLocal"), open: () => setLocalDialog(true) }]}
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={selectFlowProject}
         pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <RepositoryTabs repositories={page.settings?.repositories ?? []} localProjects={page.settings?.localProjects ?? []} tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={(repository) => { selectWorkRepository(repository); setWorkTicket(null); setWorkPane("canvas"); }} pin={(repository, pinned) => controller.setPinned(repository, pinned)} order={(repositories) => controller.setRepositoryOrder(repositories)} /> : undefined}
-      actions={<>
+      actions={section !== "memory" && peer === undefined ? undefined : <>
         {peer === undefined ? null : <a className="btn btn-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="od-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
         {section === "memory" ? (
           <button className="btn btn-sm" type="button" onClick={openAdding}>
@@ -478,10 +580,11 @@ export function App() {
           selectRepository={selectWorkRepository}
           selected={workTicket}
           selectTicket={setWorkTicket}
+          openTicket={desktop ? openLinked : undefined}
           ticketHref={ticketHref}
           focus={focus}
           focused={clearFocus}
-          push={pushEnabled ? pushPhase(pushFacts) : "hidden"}
+          push={pushEnabled ? push : "hidden"}
           togglePush={togglePush}
           rearrange={rearrange}
           rearranging={rearranging}
@@ -492,9 +595,9 @@ export function App() {
             list={page.list} status={page.status} linked={linked} model={model}
             hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
             send={send} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
-          /> : <TicketView detail={page.detail} known={known} actions={ticketActions} origin="workbench"
+          /> : <TicketView detail={detail} known={known} actions={ticketActions} origin="workbench"
             backHref={pagePath({ view: "workbench" })} back={() => setWorkTicket(null)} ticketHref={ticketHref}
-            openTicket={setWorkTicket} now={now} />}
+            openTicket={desktop ? openLinked : setWorkTicket} now={now} />}
         />
       ) : route.view === "flows" ? (
         <>
@@ -516,7 +619,7 @@ export function App() {
         <TodosView selection={"selection" in route ? route.selection : "today"} focused={"todo" in route ? route.todo : undefined}
           navigate={navigate} topicRoute={topicRoute} online={page.status === "open"} update={page.todosChanged} now={now} />
       ) : route.view === "ticket" ? (
-        <TicketView detail={page.detail} known={known} actions={ticketActions} origin={origin} backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} now={now} />
+        <TicketView detail={detail} known={known} actions={ticketActions} origin={origin} backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} now={now} />
       ) : route.view === "settings" ? (
         <SettingsView
           history={<HistoryView
@@ -543,7 +646,6 @@ export function App() {
       ) : (
         <div className="page" />
       )}
-    </Shell>
-    </FeatureContext.Provider>
+    </PageFrame>
   );
 }

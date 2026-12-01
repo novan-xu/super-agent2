@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import type { PageRoute, PageView } from "@super-agent2/protocol";
-import { type MouseEvent, type ReactNode, useState } from "react";
+import { type MouseEvent, type ReactNode, useId, useState } from "react";
 import type { SocketStatus } from "../hub/socket.js";
 import { Icon, type IconName, Logo } from "./icons.js";
 import type { Navigate } from "./route.js";
@@ -21,6 +21,10 @@ const main: readonly Destination[] = [
 const remote: Destination = { view: "remote", icon: "screen", label: text("navigation.remote") };
 const foot: readonly Destination[] = [{ view: "settings", icon: "gear", label: text("navigation.settings") }];
 
+export function pageDestinations(hasPeers: boolean): readonly Destination[] {
+  return [...main, ...(hasPeers ? [remote] : []), ...foot];
+}
+
 export function viewOf(route: PageRoute, ticketFrom: PageView = "workbench"): PageView {
   if (route.view === "home" || route.view === "transfer") {
     return "conversations";
@@ -40,6 +44,36 @@ export function followLink(event: MouseEvent, go: () => void): void {
   go();
 }
 
+interface PageFrameProps {
+  readonly view: PageView;
+  readonly subtitle?: string | null | undefined;
+  readonly fill: boolean;
+  readonly actions?: ReactNode;
+  readonly headerTabs?: ReactNode;
+  readonly children?: ReactNode;
+  readonly onClick?: ((event: MouseEvent) => void) | undefined;
+  readonly desktop?: boolean;
+}
+
+export function PageFrame({ view, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
+  const id = useId();
+  const hideTitle = headerTabs !== undefined || (desktop && subtitle == null);
+  const headerClass = headerTabs !== undefined ? "top top--workbench" : desktop && hideTitle && actions === undefined ? "top sr-only" : "top";
+  return <div className="body" onClick={onClick}>
+    <header className={headerClass}>
+      <div className={hideTitle ? "sr-only" : "top-title"}>
+        <h1>{titleOf(view)}</h1>
+        {subtitle == null ? null : <><span className="muted">/</span><span className="muted top-sub">{subtitle}</span></>}
+      </div>
+      {headerTabs}
+      {actions === undefined ? null : <div className="od-row">{actions}</div>}
+    </header>
+    {desktop
+      ? <div className={fill ? "main is-fill" : "main"} id={id} tabIndex={-1}>{children}</div>
+      : <main className={fill ? "main is-fill" : "main"} id="main" tabIndex={-1}>{children}</main>}
+  </div>;
+}
+
 export interface ShellProps {
   readonly route: PageRoute;
   readonly ticketFrom?: PageView;
@@ -52,7 +86,7 @@ export interface ShellProps {
   readonly actions?: ReactNode;
   readonly headerTabs?: ReactNode;
   readonly fill: boolean;
-  readonly subtitle?: string | null;
+  readonly subtitle?: string | null | undefined;
   readonly toast: string | null;
   readonly waiting: number;
   readonly settingsCount?: number;
@@ -60,6 +94,7 @@ export interface ShellProps {
   readonly allowance?: ReactNode;
   readonly collapsedAllowance?: ReactNode;
   readonly children?: ReactNode;
+  readonly content?: ReactNode;
 }
 
 export function countOf(view: PageView, waiting: number, settingsCount = 0): number {
@@ -137,24 +172,9 @@ export function Shell(props: ShellProps) {
             <ul className="nav">{foot.map(navItem)}</ul>
           </div>
         </nav>
-        <div className="body">
-          <header className={props.headerTabs === undefined ? "top" : "top top--workbench"}>
-            <div className={props.headerTabs === undefined ? "top-title" : "sr-only"}>
-              <h1>{titleOf(current)}</h1>
-              {props.subtitle === undefined || props.subtitle === null ? null : (
-                <>
-                  <span className="muted">/</span>
-                  <span className="muted top-sub">{props.subtitle}</span>
-                </>
-              )}
-            </div>
-            {props.headerTabs}
-            <div className="od-row">{props.actions}</div>
-          </header>
-          <main className={props.fill ? "main is-fill" : "main"} id="main" tabIndex={-1}>
-            {props.children}
-          </main>
-        </div>
+        {props.content ?? <PageFrame view={current} subtitle={props.subtitle} fill={props.fill} actions={props.actions} headerTabs={props.headerTabs}>
+          {props.children}
+        </PageFrame>}
         <nav className="tabbar" aria-label={text("navigation.main")}>
           {[...destinations, ...foot].map((destination) =>
             link(

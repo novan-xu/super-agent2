@@ -53,10 +53,10 @@ describe("question cards", () => {
     const item: StreamEntry = { position: 1, entry: card, topic: { id: card.conversation, title: "Topic", repository: "owner/repo" } };
     await act(async () => root.render(<TopicStream streamKey="code" state={null} stream={{ ...initialTopicStream, entries: [item] }} scope={{ kind: "code" }} list={[]} online now={card.at}
       following={{ current: true }} hrefOf={() => "#"} open={() => undefined} loadOlder={() => undefined} selectQuote={() => undefined} move={async () => false} openEdit={() => undefined} />));
-    expect(host.querySelector("#entry-card .topic-label")?.textContent).toContain("Topic");
+    expect(host.querySelector("[data-entry=card] .topic-label")?.textContent).toContain("Topic");
     await submit();
     expect(answer).toHaveBeenCalledWith(card.conversation, card.id, [{ question: "first", options: ["a"], text: "" }, { question: "second", options: [], text: "" }]);
-    expect(host.querySelector("#entry-card")).toBeNull();
+    expect(host.querySelector("[data-entry=card]")).toBeNull();
     expect(host.querySelector(".day")).toBeNull();
   });
 
