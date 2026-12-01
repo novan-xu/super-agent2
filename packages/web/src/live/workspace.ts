@@ -74,7 +74,8 @@ export function findTab(workspace: Workspace, address: Address): PageTab | undef
 export function freshWorkspace(address?: Address): Workspace {
   const empty: Workspace = { layout: "single", focused: 0, panes: [emptyPane], sizes: {}, placements: {} };
   if (address === undefined) return defaultPages(empty);
-  return restoreAddress(isWorkspacePage(address) ? empty : defaultPages(empty), address);
+  const single = isWorkspacePage(address) || address.route.view === "schedules";
+  return restoreAddress(single ? empty : defaultPages(empty), address);
 }
 
 export function defaultPages(workspace: Workspace): Workspace {

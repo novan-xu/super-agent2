@@ -98,11 +98,11 @@ it("shows the global brain model alongside the default workbench and updates it 
     ? Response.json({ conversations: topics, repositories, brain: { linked: true, model: "gpt-current" } })
     : Response.json({}, { status: 404 })));
   await open("/workbench");
-  const brainLine = () => host.querySelector(".hub-card .hub-line:last-child .od-truncate")?.textContent;
+  const brainLine = () => host.querySelector(".workspace-tools .workspace-status .mono")?.textContent;
   expect(brainLine()).toBe("gpt-current");
   await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "brain", brain: { linked: true, model: "claude-current" } }); });
   expect(brainLine()).toBe("claude-current");
-  expect(host.querySelector(".brain-chip")?.textContent).toContain("claude-current");
+  expect(host.querySelector(".brain-chip, .side .hub-card")).toBeNull();
   await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "brain", brain: { linked: false, model: null } }); });
   expect(brainLine()).toBe(text("brain.offline"));
 });
@@ -139,7 +139,7 @@ it("opens conversation attachments in another pane and reuses an open file tab",
   expect(panes[1]?.querySelectorAll('[role="tab"]')).toHaveLength(1);
 });
 
-it("uses separate watches, drafts and send destinations for two visible conversation tabs", async () => {
+it("uses separate watches, drafts and send destinations for Code and Daily in different panes", async () => {
   const sent: [string, string][] = [];
   const fetchTopic = async (path: string, request?: RequestInit) => {
     if (path === "/api/conversations?all=1") return Response.json({ conversations: topics, repositories, brain: { linked: true } });
@@ -151,27 +151,28 @@ it("uses separate watches, drafts and send destinations for two visible conversa
     return Response.json({ entry: { id, at, seq: 2, conversation: topic.id, kind: "owner", text: message, attachments: [] } });
   };
   vi.stubGlobal("fetch", vi.fn(fetchTopic));
+  localStorage.setItem("desktop.workspace", JSON.stringify({
+    layout: "columnsTwo", focused: 0, sizes: {}, placements: { daily: 1 },
+    panes: [
+      { linked: false, active: "code", tabs: [{ id: "code", path: "/code/topic-1" }] },
+      { linked: false, active: "daily", tabs: [{ id: "daily", path: "/daily/topic-0" }] },
+    ],
+  }));
   await open("/conversations/topic-1");
-  const left = TestSocket.current;
-  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
-  await act(async () => button(text("workspace.layout.columnsTwo")).click());
+  const watch = (id: string) => expect.objectContaining({ type: "watch", conversation: id });
+  const left = [...TestSocket.active].find((socket) => socket.messages.some((message) => message.type === "watch" && message.conversation === first.topic.id))!;
+  const right = [...TestSocket.active].find((socket) => socket.messages.some((message) => message.type === "watch" && message.conversation === daily.topic.id))!;
+  expect(left.messages).toContainEqual(watch("topic-1"));
+  expect(right.messages).toContainEqual(watch("topic-0"));
+  expect(left).not.toBe(right);
   const panes = () => [...host.querySelectorAll<HTMLElement>(".workspace-pane")];
-  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('.workspace-launcher a[href="/code"]')!.click());
-  const right = TestSocket.current;
-  expect(TestSocket.active).toEqual(new Set([left, right]));
-  await act(async () => right.open());
-  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".workspace-link")!.click());
-  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".conv-pick")!.click());
-  await act(async () => panes()[1]!.querySelector<HTMLAnchorElement>('dialog[open] a[href^="/code/topic-2"]')!.click());
-  expect(left.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1" }));
-  expect(right.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-2" }));
   await act(async () => {
     left.deliver({ type: "topic.detail", requested: first.topic.id, conversation: topics[1]!, entries: [first.entry], turns: [] });
-    right.deliver({ type: "topic.detail", requested: second.topic.id, conversation: topics[2]!, entries: [second.entry], turns: [] });
+    right.deliver({ type: "topic.detail", requested: daily.topic.id, conversation: topics[0]!, entries: [daily.entry], turns: [] });
   });
   const logs = () => panes().map((pane) => pane.querySelector('[role="log"]')?.textContent);
-  expect(logs()).toEqual([expect.stringContaining("First repository reply"), expect.stringContaining("Second repository reply")]);
-  expect(logs()[0]).not.toContain("Second repository reply");
+  expect(logs()).toEqual([expect.stringContaining("First repository reply"), expect.stringContaining("Daily reply")]);
+  expect(logs()[0]).not.toContain("Daily reply");
   expect(logs()[1]).not.toContain("First repository reply");
 
   const input = (pane: number) => panes()[pane]!.querySelector("textarea")!;
@@ -183,12 +184,12 @@ it("uses separate watches, drafts and send destinations for two visible conversa
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
   }
-  expect(location.pathname).toBe("/code/topic-2");
-  expect(document.title).toContain("Topic 2");
+  expect(location.pathname).toBe("/daily/topic-0");
+  expect(document.title).toContain("Topic 0");
   expect(input(0).value).toBe("Left draft");
   await act(async () => {
     left.deliver({ type: "delta", conversation: first.topic.id, entry: first.entry.id, field: "text", text: " left live" });
-    right.deliver({ type: "delta", conversation: second.topic.id, entry: second.entry.id, field: "text", text: " right live" });
+    right.deliver({ type: "delta", conversation: daily.topic.id, entry: daily.entry.id, field: "text", text: " right live" });
   });
   expect(logs()).toEqual([expect.stringContaining("reply left live"), expect.stringContaining("reply right live")]);
   const send = (pane: number) => panes()[pane]!.querySelector<HTMLButtonElement>('.composer button[type="submit"]')!.click();
@@ -196,7 +197,7 @@ it("uses separate watches, drafts and send destinations for two visible conversa
   expect(sent).toEqual([["topic-1", "Left draft"]]);
   expect(input(1).value).toBe("Right draft");
   await act(async () => send(1));
-  expect(sent).toEqual([["topic-1", "Left draft"], ["topic-2", "Right draft"]]);
+  expect(sent).toEqual([["topic-1", "Left draft"], ["topic-0", "Right draft"]]);
 });
 
 function lastWatch() {
@@ -310,16 +311,19 @@ it("groups repositories and updates settings and the ticket repository filter", 
     if (path === "/api/repositories/alias") {
       const { repository, alias } = JSON.parse(String(init?.body));
       snapshot = { ...snapshot, repositories: snapshot.repositories.map((row) => row.repository === repository ? { ...row, alias } : row) };
+      for (const socket of TestSocket.active) socket.deliver({ type: "settings", settings: snapshot });
       return Response.json(snapshot);
     }
     if (path === "/api/repositories/account") {
       const { repository, account } = JSON.parse(String(init?.body));
       snapshot = { ...snapshot, repositories: snapshot.repositories.map((row) => row.repository === repository ? { ...row, account } : row) };
+      for (const socket of TestSocket.active) socket.deliver({ type: "settings", settings: snapshot });
       return Response.json(snapshot);
     }
     if (path === "/api/repositories/pin") {
       const { repository, pinned } = JSON.parse(String(init?.body));
       snapshot = { ...snapshot, repositories: snapshot.repositories.map((row) => row.repository === repository ? { ...row, pinned } : row) };
+      for (const socket of TestSocket.active) socket.deliver({ type: "settings", settings: snapshot });
       return Response.json(snapshot);
     }
     if (path === "/api/settings") return Response.json(snapshot);
@@ -330,14 +334,19 @@ it("groups repositories and updates settings and the ticket repository filter", 
   window.history.replaceState(null, "", "/settings/repositories");
   await act(async () => root.render(<App />));
   await act(async () => {
-    TestSocket.current.open();
-    TestSocket.current.deliver({ type: "settings", settings: snapshot });
+    for (const socket of TestSocket.active) {
+      socket.open();
+      socket.deliver({ type: "settings", settings: snapshot });
+    }
   });
 
-  const visit = async (path: string) => act(async () => host.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)!.click());
+  const visit = async (path: string) => {
+    await act(async () => host.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)!.click());
+    await act(async () => { for (const socket of TestSocket.active) if (socket.readyState === 0) socket.open(); });
+  };
   const toggle = async (label: string) => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label} ${archived}"]`)!.click());
   const titles = () => [...host.querySelectorAll(".repository-path")].map((row) => row.textContent);
-  const options = () => [...host.querySelectorAll(".repository-filter option")].map((row) => row.textContent);
+  const options = () => [...host.querySelectorAll(".top .repository-filter option")].map((row) => row.textContent);
   const archive = () => host.querySelector<HTMLButtonElement>(".repository-group-toggle")!;
   expect(fetcher).toHaveBeenCalledWith("/api/repositories/refresh", expect.objectContaining({ method: "POST" }));
   expect(archive().getAttribute("aria-expanded")).toBe("false");
@@ -403,8 +412,10 @@ it("edits and saves Antigravity's model order on the Models page", async () => {
   window.history.replaceState(null, "", "/settings/models");
   await act(async () => root.render(<App />));
   await act(async () => {
-    TestSocket.current.open();
-    TestSocket.current.deliver({ type: "settings", settings: snapshot });
+    for (const socket of TestSocket.active) {
+      socket.open();
+      socket.deliver({ type: "settings", settings: snapshot });
+    }
   });
 
   const section = [...host.querySelectorAll("section")].find((item) => item.querySelector("h2")?.textContent === "Antigravity")!;
@@ -460,13 +471,13 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
     const decision = /^\/api\/memories\/suggestions\/([12])\/(confirm|decline)$/.exec(path);
     if (decision === null) return Response.json({}, { status: 404 });
     suggestions = suggestions.filter(({ id }) => id !== Number(decision[1]));
-    TestSocket.current.deliver({ type: "memories", memories: [], suggestions });
+    for (const socket of TestSocket.active) socket.deliver({ type: "memories", memories: [], suggestions });
     return Response.json({ memories: [], suggestions });
   });
   vi.stubGlobal("fetch", fetcher);
   await open("/memory");
   expect(window.location.pathname).toBe("/settings/memory");
-  await act(async () => TestSocket.current.deliver({ type: "memories", memories: [], suggestions }));
+  await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "memories", memories: [], suggestions }); });
   const memoryLink = () => host.querySelector<HTMLAnchorElement>('.set-nav a[href="/settings/memory"]')!;
   const badges = () => [
     host.querySelector('.side a[href="/settings"] .count--hot'),

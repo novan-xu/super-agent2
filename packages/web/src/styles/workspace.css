@@ -51,6 +51,9 @@
   .workspace-content .panel, .workspace-content .plan-side { position: static; order: -1; }
   .workspace-content .panel-toggle { display: flex; }
   .workspace-content .panel.is-collapsed .panel-sec:not(.panel-sec--summary) { display: none; }
+  .workspace-content .flows { display: block; overflow: auto; }
+  .workspace-content :is(.flows-canvas, .flows-chat) { min-height: 230px; }
+  .workspace-content .flows-list { border: 0; }
 }
 @container workspace-pane (max-width: 570px) {
   .workspace-content :is(.top:not(.top--workbench), .page, .conv-bar, .stream-inner, .composer-wrap) { padding-inline: var(--space-3); }
@@ -59,9 +62,6 @@
 }
 .workspace-content .body > .main { grid-row: 2; min-width: 0; overflow-x: hidden; }
 @container workspace-pane (max-width: 580px) {
-  .workspace-content .flows { display: block; overflow: auto; }
-  .workspace-content :is(.flows-canvas, .flows-chat) { min-height: 230px; }
-  .workspace-content .flows-list { border: 0; }
   .workspace-content .todo-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 }
 @container workspace-pane (max-height: 240px) {

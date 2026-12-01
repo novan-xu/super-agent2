@@ -121,7 +121,7 @@ function knownTitle(route: PageRoute, page: PageState): string | undefined {
 }
 
 function tabTitle(tab: PageTab): string {
-  if (tab.address.preview !== undefined) return tab.address.preview.file.name;
+  if (tab.address.preview !== undefined) return `${tab.address.preview.file.name} · ${viewTitle(viewOf(tab.address.route))}`;
   return viewTitle(viewOf(tab.address.route));
 }
 

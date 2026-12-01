@@ -783,10 +783,12 @@ async function checkLegacyScheduleProposals(browser: Browser, url: string, fixtu
       await confirm.waitFor();
       const layout = await checkLayout(page, width, { "confirm scheduled proposal": selector });
       if (layout.length > 0) throw new Error(layout.join("\n"));
-      const response = page.waitForResponse((answer) => answer.request().method() === "POST"
-        && new URL(answer.url()).pathname === `/api/flows/${flow}/revisions/1/confirm`);
-      await confirm.click();
-      if (!(await response).ok()) throw new Error(`Could not confirm migrated schedule on ${width}`);
+      const [response] = await Promise.all([
+        page.waitForResponse((answer) => answer.request().method() === "POST"
+          && new URL(answer.url()).pathname === `/api/flows/${flow}/revisions/1/confirm`),
+        confirm.click(),
+      ]);
+      if (!response.ok()) throw new Error(`Could not confirm migrated schedule on ${width}`);
       await confirm.waitFor({ state: "hidden" });
     } finally {
       await page.close();
