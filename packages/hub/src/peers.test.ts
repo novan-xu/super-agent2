@@ -258,7 +258,7 @@ it("relays owner actions, live updates and streamed files without retaining lapt
     if (!nasStopped) await nas.close();
     rmSync(directory, { recursive: true, force: true });
   }
-}, 20_000);
+});
 
 it("exchanges only approved general memories and principles with durable receipts", async () => {
   const directory = mkdtempSync(join(tmpdir(), "hub-peer-shared-"));
