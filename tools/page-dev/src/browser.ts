@@ -83,12 +83,13 @@ async function checkFlowPanes(page: Page, width: Width): Promise<void> {
     const shown = (selector: string) => document.querySelector(selector)?.getClientRects().length !== 0;
     for (const selector of [".flows-list", ".flows-list .flows-item"]) if (!shown(selector)) return `${selector} is hidden`;
     if (phone) {
-      for (const selector of [".flows-canvas", ".flows-chat"]) if (document.querySelector(selector) !== null && shown(selector)) return `${selector} is visible on a phone`;
+      if (document.querySelector(".flows-chat") !== null) return "The conversation pane is present without a selected flow";
       if (!shown(".flows-readonly")) return "The read-only note is hidden on a phone";
       return "";
     }
-    for (const selector of [".flows-canvas .empty", ".flows-chat .empty"]) if (!shown(selector)) return `${selector} is hidden`;
-    const boxes = [".flows-list", ".flows-canvas", ".flows-chat"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+    if (!shown(".flows-canvas-empty")) return "The canvas empty state is hidden";
+    if (document.querySelector(".flows-chat") !== null) return "The conversation pane is present without a selected flow";
+    const boxes = [".flows-list", ".flows-canvas"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
     if (boxes.some((box, index) => index > 0 && box.left < boxes[index - 1]!.right - 1)) return "The flow panes overlap";
     return "";
   }, width === "phone");
@@ -181,12 +182,17 @@ const views = {
     ready: ".flows-list .flows-item",
     targets: { ...flowTabs, ...flowPanes },
     phone: { "read-only note": ".flows-readonly" },
-    desktop: { "canvas pane": ".flows-canvas", "canvas empty state": ".flows-canvas .empty", "conversation pane": ".flows-chat", "conversation empty state": ".flows-chat .empty" },
+    desktop: { "canvas pane": ".flows-canvas", "canvas empty state": ".flows-canvas-empty" },
     prepare: async (page) => {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
       await page.locator(".flows-head .chip--mono").waitFor();
     },
+  },
+  "flows-empty": {
+    route: { view: "flows" },
+    ready: ".flows-canvas-empty, .flows-list .empty",
+    targets: { ...flowTabs, "flow list": ".flows-list" },
   },
   "flows-canvas": {
     route: { view: "flows" },
@@ -491,6 +497,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     page.on("crash", () => reject(new Error("Chromium page crashed")));
   });
   const openView = async () => {
+    if (name === "flows-empty") await page.route("**/api/flows", async (route) => {
+      if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });
+      else await route.continue();
+    });
     const view: View = views[name];
     const route = typeof view.route === "function" ? view.route(fixture) : view.route;
     const response = await page.goto(url + pagePath(route), { waitUntil: "domcontentloaded" });

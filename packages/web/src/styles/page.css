@@ -608,9 +608,12 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 .flows-field .field { width: 100%; min-width: 0; }
 .flows-check { display: flex; align-items: center; gap: 8px; }
 .flows { grid-template-columns: minmax(220px, 260px) minmax(0, 1fr) minmax(320px, 400px); }
-.flows-list .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.flows--unselected { grid-template-columns: minmax(220px, 260px) minmax(0, 1fr); }
+.flows-list .section-head { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
 .flows-list .section-head h2 { margin: 0; white-space: nowrap; }
 .flows-new { margin-inline-start: auto; }
+.flows-new, .flows-new-distil { flex: none; padding-inline: 6px; }
+.flows-filter { padding-inline: 4px; white-space: nowrap; }
 .flows-items, .flows-revisions ol, .flows-problems, .flows-steps { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .flows-item { display: grid; gap: 4px; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: 8px; background: var(--surface); color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .flows-item[aria-current="true"] { border-color: var(--accent); background: var(--accent-soft); }
@@ -623,6 +626,8 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 .flows-step p { margin: 0; overflow-wrap: anywhere; font-size: var(--text-sm); }
 .flows-step-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .flows-canvas { grid-template-rows: auto auto auto minmax(0, 1fr); padding: 0; overflow: hidden; outline: none; }
+.flows-canvas:has(.flows-canvas-empty) { display: grid; grid-template-rows: minmax(0, 1fr); align-content: stretch; }
+.flows-canvas-empty { display: grid; align-content: center; justify-items: center; gap: var(--space-3); padding: var(--space-4); color: var(--muted); text-align: center; }
 .flows-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 10px 12px 0; }
 .flows-palette, .flows-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .flows-status { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 12px; }
@@ -705,10 +710,11 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
   .flows { display: block; overflow-y: auto; }
   .flows-head { padding: 10px 14px; }
   .flows-canvas, .flows-chat { display: none; }
+  .flows--unselected .flows-canvas { display: grid; min-height: 240px; }
   .flows-list { border: 0; overflow-y: visible; }
   .flows-readonly { display: block; }
   .flows-steps { display: grid; }
-  .flows-revisions, .flows-new, .flows-new-distil { display: none; }
+  .flows-revisions { display: none; }
   .flows-dialog.dlg { width: 100%; max-width: 100%; max-height: 88dvh; margin: auto 0 0; border-radius: var(--radius-md) var(--radius-md) 0 0; }
 }
 .flows-module-pin { margin: 0; overflow-wrap: anywhere; }
