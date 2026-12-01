@@ -10,14 +10,15 @@ import { AttachButton, PendingList, SentAttachments, useAttachments } from "../p
 import { Icon } from "../parts/icons.js";
 import { sendsOnEnter } from "../parts/keys.js";
 import { followLink } from "../parts/Shell.js";
+import type { TicketOrigin } from "../parts/route.js";
 import { Decisions } from "./Decisions.js";
 import { UiScreenshots } from "./UiScreenshots.js";
 import { clockOf, DeliveryBody, LiveStatus, TextBody } from "./Entries.js";
 import { engineName, momentOf, PhaseStatus, problemLines, problemTone, pullRequestTones, RepairChip } from "./TicketParts.js";
 
-const nearBottom = 48;
+export type { TicketOrigin } from "../parts/route.js";
 
-export type TicketOrigin = "workbench" | "history" | "schedules";
+const nearBottom = 48;
 
 export interface TicketActions {
   stop(ticket: number): Promise<boolean>;
@@ -677,12 +678,14 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
   const following = useRef(false);
   const [ends, setEnds] = useState({ top: true, bottom: true });
   const list = useRef<HTMLOListElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const scroller = () => page.current?.closest<HTMLElement>(".wb-panel, .main, #main") ?? null;
   const ticket = detail?.ticket ?? null;
   const id = detail?.id ?? null;
 
   useLayoutEffect(() => {
     following.current = true;
-    const main = (origin === "workbench" ? document.querySelector<HTMLElement>(".wb-panel") : null) ?? document.getElementById("main");
+    const main = scroller();
     if (main === null) {
       return;
     }
@@ -698,7 +701,7 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
   }, [id, origin]);
 
   useLayoutEffect(() => {
-    const main = (origin === "workbench" ? document.querySelector<HTMLElement>(".wb-panel") : null) ?? document.getElementById("main");
+    const main = scroller();
     if (main !== null && following.current) {
       main.scrollTop = main.scrollHeight;
       setEnds({ top: main.scrollTop <= 1, bottom: main.scrollHeight - main.scrollTop - main.clientHeight <= 1 });
@@ -707,7 +710,7 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
 
   useEffect(() => {
     const element = list.current;
-    const main = (origin === "workbench" ? document.querySelector<HTMLElement>(".wb-panel") : null) ?? document.getElementById("main");
+    const main = scroller();
     if (element === null || main === null || typeof ResizeObserver === "undefined") {
       return;
     }
@@ -722,7 +725,7 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
   }, [ticket !== null, origin]);
 
   const jump = (end: "top" | "bottom") => {
-    const main = (origin === "workbench" ? document.querySelector<HTMLElement>(".wb-panel") : null) ?? document.getElementById("main");
+    const main = scroller();
     if (main === null || ends[end]) return;
     following.current = end === "bottom";
     main.scrollTop = end === "top" ? 0 : main.scrollHeight;
@@ -749,7 +752,7 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
 
   if (detail === null || ticket === null) {
     return (
-      <div className="page">
+      <div className="page" ref={page}>
         <div className="dhead">{backLink}</div>
         {detail?.missing === true ? (
           <div className="empty">
@@ -764,7 +767,7 @@ export function TicketView({ detail, known, actions, origin, backHref, back, tic
   const repository = ticketProject(ticket);
 
   return (
-    <div className="page">
+    <div className="page" ref={page}>
       <div className="dhead">
         {backLink}
         <div className="meta-row">

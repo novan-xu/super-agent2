@@ -9,14 +9,15 @@ import { showPdf } from "./pdf.js";
 export interface ViewFile { name: string; size: number; mime: string; url: string }
 
 function PdfView({ url, fail }: { url: string; fail: () => void }) {
+  const element = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const host = document.getElementById("file-viewer-pdf");
+    const host = element.current;
     let active = true;
     let stop: (() => void) | undefined;
     if (host) void showPdf(host, url, () => active).then(release => { if (active) stop = release; else release(); }).catch(() => { if (active) fail(); });
     return () => { active = false; stop?.(); };
   }, [url, fail]);
-  return <div id="file-viewer-pdf" className="fv-pdf-host" />;
+  return <div ref={element} className="fv-pdf-host" />;
 }
 
 function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; source: boolean }) {
@@ -79,9 +80,8 @@ export function FileViewer({ files, index, close }: { files: readonly ViewFile[]
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     layer.current?.focus();
-    const pop = () => close();
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); history.back(); }
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
       if (event.key === "Tab" && layer.current) {
         const stops = Array.from(layer.current.querySelectorAll<HTMLElement>("a[href], button, video, audio"));
         if (stops.length === 0) return;
@@ -90,12 +90,11 @@ export function FileViewer({ files, index, close }: { files: readonly ViewFile[]
         stops[(at + (event.shiftKey ? -1 : 1) + stops.length) % stops.length]?.focus();
       }
     };
-    window.addEventListener("popstate", pop);
     window.addEventListener("keydown", key);
-    return () => { window.removeEventListener("popstate", pop); window.removeEventListener("keydown", key); previous?.focus(); };
+    return () => { window.removeEventListener("keydown", key); if (previous?.isConnected) previous.focus(); };
   }, [close]);
   return <div className="fv" ref={layer} tabIndex={-1} role="dialog" aria-modal="true" aria-label={file.name}>
-    <header className="fv-header"><strong>{file.name}</strong><span>{selected + 1} / {files.length}</span>{kind === "html" ? <button className="fv-toggle" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}<a href={file.url} download={file.name}>{text("viewer.download")}</a><button onClick={() => history.back()} aria-label={text("viewer.close")}>×</button></header>
+    <header className="fv-header"><strong>{file.name}</strong><span>{selected + 1} / {files.length}</span>{kind === "html" ? <button className="fv-toggle" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}<a href={file.url} download={file.name}>{text("viewer.download")}</a><button onClick={close} aria-label={text("viewer.close")}>×</button></header>
     <div className="fv-body">{!mime && kind === "other" ? null : <Content key={file.url} file={file} kind={kind} source={source} />}</div>
     {selected > 0 ? <button className="fv-prev" onClick={() => setSelected(selected - 1)} aria-label={text("viewer.previous")}>‹</button> : null}
     {selected < files.length - 1 ? <button className="fv-next" onClick={() => setSelected(selected + 1)} aria-label={text("viewer.next")}>›</button> : null}

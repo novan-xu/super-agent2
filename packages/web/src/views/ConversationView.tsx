@@ -508,8 +508,8 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
 
   useLayoutEffect(() => {
     if (focusEntry === undefined || focused.current === focusEntry) return;
-    const entry = document.getElementById(`entry-${focusEntry}`);
-    if (entry === null || !scroller.current?.contains(entry)) return;
+    const entry = scroller.current?.querySelector(`[data-entry="${CSS.escape(focusEntry)}"]`);
+    if (!(entry instanceof HTMLElement)) return;
     following.current = false;
     focused.current = focusEntry;
     centerIn(entry, scroller.current);
@@ -564,7 +564,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
           const match = entry?.kind === "owner" ? entry.possibleMatch : undefined;
           const source = entry?.kind === "owner" && entry.quotedMessage !== undefined ? previews.get(entry.quotedMessage) : undefined;
           if (entry?.kind === "chains" && waiting !== undefined && startChains !== undefined) return <div key={item.key} className="stream-item"><ConversationChains entry={entry} waiting={waiting} tickets={tickets ?? []} start={startChains} stop={stopTicket} /></div>;
-          return <div key={item.key} id={entry === undefined ? undefined : `entry-${entry.id}`} className="stream-item"><StreamEntry item={item} thisYear={thisYear} topic={id === undefined ? undefined : topicLabel(id)}
+          return <div key={item.key} data-entry={entry?.id} className="stream-item"><StreamEntry item={item} thisYear={thisYear} topic={id === undefined ? undefined : topicLabel(id)}
             onQuestionSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))}
             quote={entry === undefined || entry.kind === "question" || entry.kind === "chains" ? undefined : () => selectQuote(entry)}
             move={entry?.kind !== "owner" ? undefined : () => openEdit({ source: entry.conversation, message: entry.id })}

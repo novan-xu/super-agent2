@@ -6,6 +6,7 @@ import "./styles/prototype.css";
 import "./styles/page.css";
 import "./styles/todos.css";
 import "./styles/material.css";
+import "./styles/workspace.css";
 
 document.title = text("app.name");
 

@@ -65,13 +65,14 @@ const HistoryRow = memo(function HistoryRow({ ticket, query, href, open, now }: 
   );
 });
 
-function useScroll(scroll: number, scrolled: (top: number) => void, applied: string): void {
+function useScroll(scroll: number, scrolled: (top: number) => void, applied: string) {
+  const page = useRef<HTMLDivElement>(null);
   const before = useRef(applied);
   const initial = useRef(scroll);
   const report = useRef(scrolled);
   report.current = scrolled;
   useLayoutEffect(() => {
-    const main = document.getElementById("main");
+    const main = page.current?.closest<HTMLElement>(".main") ?? null;
     if (main === null) {
       return;
     }
@@ -85,17 +86,18 @@ function useScroll(scroll: number, scrolled: (top: number) => void, applied: str
       return;
     }
     before.current = applied;
-    const main = document.getElementById("main");
+    const main = page.current?.closest<HTMLElement>(".main") ?? null;
     if (main !== null) {
       main.scrollTop = 0;
     }
   }, [applied]);
+  return page;
 }
 
 export function HistoryView({ history, ticketHref, openTicket, search, more, retry, scroll, scrolled, now }: HistoryViewProps) {
   const [draft, setDraft] = useState(history.query);
   const composing = useRef(false);
-  useScroll(scroll, scrolled, history.applied);
+  const container = useScroll(scroll, scrolled, history.applied);
   const ready = history.status === "ready" && !history.stale;
   const empty = ready && history.tickets.length === 0;
   const commit = (query: string) => {
@@ -103,7 +105,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
     search(query);
   };
   return (
-    <div className="page">
+    <div className="page" ref={container}>
       <div className="toolbar">
         <div className="search">
           <Icon name="search" />

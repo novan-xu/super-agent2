@@ -42,6 +42,7 @@ export interface ControllerOptions {
   readonly onFailure: (failure: Failure) => void;
   readonly frame?: (run: () => void) => void;
   readonly sendLimit?: number;
+  readonly notifyTransfers?: boolean;
 }
 
 export const defaultSendLimit = 20_000;
@@ -71,7 +72,7 @@ export class PageController {
       },
       onMessage: (message) => {
         if (message.type === "transfer.changed") {
-          if (typeof window !== "undefined") window.dispatchEvent(new Event("transfer.changed"));
+          if (options.notifyTransfers !== false && typeof window !== "undefined") window.dispatchEvent(new Event("transfer.changed"));
           return;
         }
         if (message.type === "work") {
@@ -96,7 +97,7 @@ export class PageController {
       },
       onStatus: (status) => this.store.dispatch({ type: "status", status }),
       onOpen: () => {
-        if (typeof window !== "undefined") window.dispatchEvent(new Event("transfer.changed"));
+        if (options.notifyTransfers !== false && typeof window !== "undefined") window.dispatchEvent(new Event("transfer.changed"));
         void this.refresh();
       },
     });

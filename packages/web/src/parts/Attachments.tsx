@@ -1,4 +1,4 @@
-import { FileViewer } from "./FileViewer.js";
+import { useFilePreview } from "./FilePreview.js";
 import { text } from "@super-agent2/catalog";
 import { type Attachment, isNativeImage } from "@super-agent2/protocol";
 import { type ClipboardEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -226,8 +226,7 @@ export function PendingList({ attaching }: { readonly attaching: Attaching }) {
 }
 
 export function SentAttachments({ attachments, path = attachmentPath }: { readonly attachments: readonly Attachment[]; readonly path?: (id: string) => string }) {
-  const [selected, setSelected] = useState<number | null>(null);
-  const close = useCallback(() => setSelected(null), []);
+  const preview = useFilePreview();
   if (attachments.length === 0) {
     return null;
   }
@@ -238,18 +237,17 @@ export function SentAttachments({ attachments, path = attachmentPath }: { readon
   return (
     <div className="msg-files msg-attachments">
       {images.map((attachment) => (
-        <a key={attachment.id} className="att-image" href={path(attachment.id)} download={attachment.name} title={attachment.name} onClick={event => { event.preventDefault(); history.pushState({ ...history.state, fileViewer: true }, ""); setSelected(ordered.indexOf(attachment)); }}>
+        <a key={attachment.id} className="att-image" href={path(attachment.id)} download={attachment.name} title={attachment.name} onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, ordered.indexOf(attachment)); }}>
           <img src={path(attachment.id)} alt={attachment.name} loading="lazy" />
         </a>
       ))}
       {files.map((attachment) => (
-        <a key={attachment.id} className="chip" href={path(attachment.id)} download={attachment.name} onClick={event => { event.preventDefault(); history.pushState({ ...history.state, fileViewer: true }, ""); setSelected(ordered.indexOf(attachment)); }}>
+        <a key={attachment.id} className="chip" href={path(attachment.id)} download={attachment.name} onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, ordered.indexOf(attachment)); }}>
           <Icon name="clip" />
           <span className="od-truncate att-name">{attachment.name}</span>
           <span className="num">{sizeOf(attachment.size)}</span>
         </a>
       ))}
-      {selected === null ? null : <FileViewer files={viewFiles} index={selected} close={close} />}
     </div>
   );
 }

@@ -26,6 +26,7 @@ export interface CanvasWorkbenchProps {
   readonly selectRepository: (repository: string | null | undefined) => void;
   readonly selected: number | null;
   readonly selectTicket: (ticket: number | null) => void;
+  readonly openTicket?: ((ticket: number) => void) | undefined;
   readonly ticketHref: (ticket: number) => string;
   readonly panel: ReactNode;
   readonly pane: "canvas" | "panel";
@@ -102,7 +103,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (card?.kind === "hold") {
       props.selectRepository(undefined);
       window.setTimeout(() => {
-        const element = document.getElementById(`card-${card.key}`);
+        const element = layout.current?.querySelector(`[id="${CSS.escape(`card-${card.key}`)}"]`) ?? null;
         if (element !== null) centerIn(element, element.closest<HTMLElement>(".wb-canvas"));
       }, 0);
     } else if (card !== undefined) {
@@ -127,16 +128,14 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (popup !== null && !dialog.current?.open) dialog.current?.showModal();
     if (popup !== null && activeStart === undefined) close();
   }, [popup, activeStart]);
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && popup === null && props.selected !== null) props.selectTicket(null);
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [popup, props.selected, props.selectTicket]);
-  const select = (id: number) => { props.selectTicket(id); setPane("panel"); };
+  const select = (id: number) => {
+    if (props.openTicket !== undefined) props.openTicket(id);
+    else { props.selectTicket(id); setPane("panel"); }
+  };
   const openStart = (card: StartData, element: HTMLElement) => { source.current = element; setPopup(card.ticket.id); };
-  return <div ref={layout} className={`wb-layout${portrait ? " wb-layout--portrait" : ""}${dragging ? " wb-layout--dragging" : ""}`} style={{ "--wb-panel-width": `${panelWidth}px`, "--wb-panel-height": `${panelHeight}px` } as CSSProperties}>
+  return <div ref={layout} onKeyDown={(event) => {
+    if (event.key === "Escape" && popup === null && props.selected !== null) props.selectTicket(null);
+  }} className={`wb-layout${portrait ? " wb-layout--portrait" : ""}${dragging ? " wb-layout--dragging" : ""}`} style={{ "--wb-panel-width": `${panelWidth}px`, "--wb-panel-height": `${panelHeight}px` } as CSSProperties}>
     <div className="wb-mobile-tabs"><button type="button" aria-pressed={pane === "canvas"} onClick={() => setPane("canvas")}>{text("navigation.workbench")}</button><button type="button" aria-pressed={pane === "panel"} onClick={() => setPane("panel")}>{text("navigation.conversation")}</button></div>
     <main className={`wb-canvas ${pane === "panel" ? "wb-mobile-hidden" : ""}`} onClick={(event) => { if (!(event.target as HTMLElement).closest("button, a, input, textarea, select, .wcard")) props.selectTicket(null); }}>
       <div className="wb-toolbar">{startable.length === 0 ? null : <button type="button" className="btn btn-primary" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => actions.start(startable.map((card) => card.key))}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}<button type="button" className="btn" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange().then((opened) => { if (opened) setPane("panel"); })}>{text("workbench.rearrange")}</button>
