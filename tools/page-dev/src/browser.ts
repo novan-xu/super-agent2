@@ -501,6 +501,17 @@ async function checkConversationStream(page: Page): Promise<void> {
       for (const selector of required) {
         if (!stream.querySelector(selector)) issues.push(`Stream fixture is missing ${selector}`);
       }
+      const row = document.createElement("div");
+      row.style.width = "200%";
+      row.textContent = "Oversized conversation item";
+      stream.querySelector(".stream-inner")!.append(row);
+      try {
+        stream.scrollLeft = 100;
+        if (stream.scrollWidth > stream.clientWidth || stream.scrollLeft !== 0) issues.push("An oversized row can widen the conversation stream");
+      } finally {
+        row.remove();
+        stream.scrollLeft = 0;
+      }
       return issues;
     });
     problems.push(...issues.map((issue) => `${width}px: ${issue}`));

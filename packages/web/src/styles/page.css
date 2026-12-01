@@ -55,7 +55,7 @@ dialog.dlg .conv-list { max-height: 60dvh; overflow-y: auto; margin: 0 calc(var(
 .msg-plain { white-space: pre-wrap; }
 .msg--more { margin-top: calc(var(--space-3) * -1); }
 .msg-who .dot { width: 7px; height: 7px; }
-.conv-main > .stream { overflow-x: clip; }
+.conv-main > .stream, .conv-main > .stream > .stream-inner { overflow-x: clip; }
 .stream--combined { overflow-anchor: none; }
 .stream-older { align-self: center; }
 .topic-label { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; max-width: min(100%, 23rem); padding: 2px 6px; border-radius: var(--radius-sm); color: var(--fg-2); background: color-mix(in oklab, var(--topic-tone, var(--muted)) 12%, var(--surface)); font-size: var(--text-xs); text-decoration: none; }
