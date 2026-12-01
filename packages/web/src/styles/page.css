@@ -55,6 +55,7 @@ dialog.dlg .conv-list { max-height: 60dvh; overflow-y: auto; margin: 0 calc(var(
 .msg-plain { white-space: pre-wrap; }
 .msg--more { margin-top: calc(var(--space-3) * -1); }
 .msg-who .dot { width: 7px; height: 7px; }
+.conv-main > .stream, .conv-main > .stream > .stream-inner { overflow-x: clip; }
 .stream--combined { overflow-anchor: none; }
 .stream-older { align-self: center; }
 .topic-label { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; max-width: min(100%, 23rem); padding: 2px 6px; border-radius: var(--radius-sm); color: var(--fg-2); background: color-mix(in oklab, var(--topic-tone, var(--muted)) 12%, var(--surface)); font-size: var(--text-xs); text-decoration: none; }
@@ -110,6 +111,7 @@ select.field.composer-destination { flex: 0 1 16rem; width: 0; min-width: 0; min
 .sysline--bad .od-icon { color: var(--danger); }
 .sysline-reason { min-width: 0; overflow-wrap: anywhere; }
 .sysline { align-items: flex-start; }
+.stream .sysline, .stream .msg-who, .stream .source-line { flex-wrap: wrap; overflow-wrap: anywhere; }
 .sysline .od-icon { margin-top: 4px; }
 
 .wcard-kind { flex-wrap: wrap; }
@@ -315,7 +317,8 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .att-item--uploading .att-thumb { opacity: .6; }
 .att-thumb { width: 20px; height: 20px; flex: none; border-radius: 4px; object-fit: cover; }
 .att-name { min-width: 0; }
-.msg-files .chip { max-width: 100%; }
+.msg-files .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.msg-files .chip .num { white-space: nowrap; }
 .msg-attachments { align-items: flex-end; }
 .msg--me .msg-attachments { justify-content: flex-end; max-width: 86%; }
 .att-image { display: block; border-radius: var(--radius-md); overflow: hidden; border: 1px solid var(--border-soft); background: var(--sunk); line-height: 0; }
@@ -463,7 +466,7 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .fv-pdf-host { width: 100%; } .fv-pdf { display: flex; flex-direction: column; align-items: center; gap: 1rem; }
 .fv-page { width: 95%; background: white; } .fv-page canvas { width: 100%; height: auto; }
 .wb-panel .detail { grid-template-columns: minmax(0, 1fr); }
-.question-card { display: grid; gap: 16px; padding: 16px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--surface); }
+.question-card { display: grid; overflow-wrap: anywhere; gap: 16px; padding: 16px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--surface); }
 .question-card fieldset { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 0; }
 .question-card legend { font-weight: 700; margin-bottom: 8px; }
 .question-options { display: grid; gap: 6px; }

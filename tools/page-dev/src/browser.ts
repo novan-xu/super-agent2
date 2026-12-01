@@ -469,31 +469,59 @@ async function checkStartActions(page: Page, selector: string): Promise<void> {
 }
 
 async function checkConversationStream(page: Page): Promise<void> {
+  const problems: string[] = [];
   for (const width of [390, 375]) {
     await page.setViewportSize({ width, height: 844 });
-    const problem = await page.evaluate(() => {
-      const stream = document.querySelector<HTMLElement>(".stream");
-      if (stream === null) return "Conversation stream is missing";
-      if (stream.scrollWidth > stream.clientWidth) return `Conversation stream scrolls horizontally: ${stream.scrollWidth} > ${stream.clientWidth}`;
-      const bounds = stream.getBoundingClientRect();
-      const rows = [...stream.querySelectorAll<HTMLElement>(".chat-meta, .chat-actions, .topic-label")];
-      if (rows.some((row) => {
-        const rect = row.getBoundingClientRect();
-        return rect.width > 0 && (rect.left < bounds.left || rect.right > bounds.right);
-      })) return "Conversation metadata extends outside the stream";
-      const buttons = [...stream.querySelectorAll<HTMLElement>(".chat-actions button, .chat-meta button")];
-      if (buttons.length === 0) return "Conversation action buttons are missing";
-      if (buttons.some((button) => {
-        const rect = button.getBoundingClientRect();
-        return rect.width === 0 || rect.left < bounds.left || rect.right > bounds.right;
-      })) return "Conversation action buttons extend outside the stream";
-      return "";
+    const issues = await page.locator(".stream").evaluate((stream) => {
+      const issues: string[] = [];
+      const left = stream.getBoundingClientRect().left + stream.clientLeft;
+      const right = left + stream.clientWidth;
+      if (stream.scrollWidth > stream.clientWidth) issues.push(`.stream scrollWidth ${stream.scrollWidth} > clientWidth ${stream.clientWidth}`);
+      for (const element of stream.querySelectorAll("*")) {
+        const box = element.getBoundingClientRect();
+        if (box.width === 0 || (box.left >= left - 0.5 && box.right <= right + 0.5)) continue;
+        const localScroller = element.parentElement?.closest(".msg-text pre, .msg-text table");
+        if (localScroller && ["auto", "scroll"].includes(getComputedStyle(localScroller).overflowX)
+          && !element.closest('[popover], dialog[open]') && ["static", "relative"].includes(getComputedStyle(element).position)) continue;
+        const path = [];
+        for (let node: Element | null = element; node && node !== stream; node = node.parentElement) {
+          path.unshift(node.localName + [...node.classList].map((name) => `.${CSS.escape(name)}`).join(""));
+          if (node.id) {
+            path[0] = `#${CSS.escape(node.id)}`;
+            break;
+          }
+        }
+        issues.push(`${path.join(" > ")} spans ${box.left.toFixed(1)}..${box.right.toFixed(1)} outside .stream ${left}..${right}`);
+      }
+      const required = [
+        ".day", ".msg--me .topic-label", ".sent-quote", ".chat-meta button[aria-haspopup]", ".chat-actions button", ".att-image img",
+        ".msg-text pre", ".msg-text table", ".msg-text li code", ".msg-text li a", ".sysline--note", ".delivery .msg-files",
+        ".msg--brain .msg-who a.message-quote", ".conversation-chains .start-actions", ".question-card", ".brain-status", ".sysline-reason",
+      ];
+      for (const selector of required) {
+        if (!stream.querySelector(selector)) issues.push(`Stream fixture is missing ${selector}`);
+      }
+      const row = document.createElement("div");
+      row.style.width = "200%";
+      row.textContent = "Oversized conversation item";
+      stream.querySelector(".stream-inner")!.append(row);
+      try {
+        stream.scrollLeft = 100;
+        if (stream.scrollWidth > stream.clientWidth || stream.scrollLeft !== 0) issues.push("An oversized row can widen the conversation stream");
+      } finally {
+        row.remove();
+        stream.scrollLeft = 0;
+      }
+      return issues;
     });
-    if (problem !== "") throw new Error(`${width}px: ${problem}`);
-    for (const button of await page.locator(".stream .chat-actions button, .stream .chat-meta button").all()) {
-      await button.click({ trial: true });
+    problems.push(...issues.map((issue) => `${width}px: ${issue}`));
+    if (!issues.length) {
+      for (const button of await page.locator(".stream .chat-actions button, .stream .chat-meta button").all()) {
+        await button.click({ trial: true });
+      }
     }
   }
+  if (problems.length) throw new Error(problems.join("\n"));
   await page.setViewportSize(viewports.phone);
 }
 
@@ -587,10 +615,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "appearance") await page.locator("#accent-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "ticket" && phone) await page.locator(".panel-toggle").click();
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
-      if (name === "daily" || name === "code" || name === "workbench-conversation") {
-        const chain = page.locator(".conversation-chains").first();
-        await chain.waitFor();
-        await chain.evaluate((card) => card.scrollIntoView({ block: "end" }));
+      if (name === "daily" || name === "code" || name === "workbench-conversation" || name === "remote-conversation") {
+        const delivery = page.locator(".stream .delivery").first();
+        await delivery.evaluate((entry) => entry.scrollIntoView({ block: "center", inline: "nearest" }));
       }
       const file = join(mode.out, `${name}-${width}.png`);
       await page.screenshot({ path: file, animations: "disabled" });
