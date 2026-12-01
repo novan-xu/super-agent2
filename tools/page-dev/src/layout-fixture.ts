@@ -41,9 +41,12 @@ const repositories = [
 const catalog = [...Array.from({ length: 31 }, (_, index) => `demo/catalog-repository-${String(index + 1).padStart(2, "0")}`), "demo/a-catalog-repository-with-a-long-name-for-menu-layout-testing"];
 const paragraph = "这份笔记记录了花园的工作安排、每周的维护计划以及需要在下一次会议上讨论的事项。";
 const previewName = `garden-notes-${"weekly-maintenance-and-work-schedule-".repeat(3)}preview.html`;
+const recordId = "GreenhouseMaintenanceRecord".repeat(4);
+const recordUrl = `https://example.com/records/${recordId}`;
 const markdown = [
   "## 本周维护计划",
   paragraph.repeat(3),
+  `- **Record:** \`${recordId}\`\n- **Link:** ${recordUrl}`,
   ["```text", `garden schedule --section ${"greenhouse-north-".repeat(9)}`, "```"].join("\n"),
   [
     "| 工作 | 负责区域 | 当周进度 | 下周计划 | 参考文档 |",
@@ -242,6 +245,30 @@ function seedSchedules(hub: Hub, topic: string, now: number): void {
   hub.flows.propose(active, scheduleDefinition({ ...plan, recurrence: { cron: "30 8 * * 1" }, machine: "mac-studio" }), "brain");
 }
 
+function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number): void {
+  const insertTurn = hub.database.connection.prepare(`INSERT INTO turns
+    (id, conversation_id, provider, model, state, started_at, ended_at, reason) VALUES (?, ?, 'gpt', 'layout', ?, ?, ?, ?)`);
+  const failed = randomUUID();
+  insertTurn.run(failed, topic, "failed", now - 2000, now - 1000, `Report generation stopped at ${recordUrl}`);
+  const reply = hub.conversations.writeConfirmation(topic, failed, markdown);
+  hub.conversations.send(topic, "请核对这份记录。", [], reply);
+  hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
+  hub.conversations.writePromptNotice(randomUUID(), topic, "巡检资料已到达。", undefined, "资料收件箱");
+  hub.conversations.writeLightQuestion(topic, randomUUID(), "正在核对巡检记录。");
+  const delivery = {
+    ticket, title: { en: "Inspection results", zh: "巡检结果" }, text: "本周记录已整理。", prompt: "",
+    files: [{ name: `inspection_${recordId}.pdf`, size: 82130 }],
+  };
+  hub.conversations.writeDelivery(topic, delivery);
+  hub.conversations.writeDelivery(topic, { ...delivery, light: true, files: [{ name: "摘要.txt", size: 246 }] });
+  const running = randomUUID();
+  insertTurn.run(running, topic, "running", now, null, null);
+  hub.conversations.askOwner(topic, running, [{
+    id: "report", prompt: "下一步核对哪份记录？", required: true, multiple: false,
+    options: [{ id: "latest", label: "本周记录", detail: recordId }, { id: "archive", label: "归档记录" }],
+  }]);
+}
+
 export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceTransfer: boolean): Promise<LayoutFixture> {
   const now = Date.now();
   const code = storeTopic(hub.database, now, "温室维护工具和每周工作安排及长期计划", { repository: repositories[0] });
@@ -253,7 +280,6 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
 
   for (const topic of [code, daily]) {
     hub.conversations.send(topic, `${paragraph} https://example.com/${"long-unbroken-path-".repeat(12)}`, [attachment]);
-    hub.conversations.writeConfirmation(topic, randomUUID(), markdown);
   }
   hub.memories.add(paragraph.repeat(4));
   const garden = hub.todos.addList("花园维护");
@@ -353,6 +379,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const card = hub.chains.cards().find((entry) => entry.ticket.id === startCard);
   if (card === undefined) throw new Error("Could not seed the conversation chain");
   for (const topic of [code, daily]) {
+    seedStreamDetails(hub, topic, detail, now);
     hub.database.connection.prepare(`INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, created_at, stream_seq)
       VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM conversation_entries WHERE conversation_id = ?), 'chains', ?, ?, ?, (SELECT COALESCE(MAX(stream_seq), 0) + 1 FROM conversation_entries))`)
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
