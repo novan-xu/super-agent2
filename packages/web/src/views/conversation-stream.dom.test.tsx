@@ -107,6 +107,25 @@ it("shows the global brain model alongside the default workbench and updates it 
   expect(brainLine()).toBe(text("brain.offline"));
 });
 
+it("keeps remote navigation in the sidebar as the paired installations change", async () => {
+  await open("/code");
+  const remote = () => host.querySelector<HTMLAnchorElement>(`.side a[title="${text("navigation.remote")}"]`);
+  const peer = { name: "studio-laptop", online: true };
+  expect(remote()).toBeNull();
+
+  await act(async () => TestSocket.current.deliver({ type: "peers", peers: [peer] }));
+  expect(remote()?.getAttribute("href")).toBe("/remote/studio-laptop/");
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("workspace.layout.columnsTwo")}"]`)!.click());
+  expect(host.querySelector(".workspace-launcher")).not.toBeNull();
+  expect(host.querySelector('.workspace-launcher a[href^="/remote"]')).toBeNull();
+
+  await act(async () => TestSocket.current.deliver({ type: "peers", peers: [{ ...peer, online: false }] }));
+  expect(remote()?.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => TestSocket.current.deliver({ type: "peers", peers: [peer, { name: "travel-laptop", online: false }] }));
+  expect(remote()?.getAttribute("href")).toBe("/remote");
+  expect(remote()?.hasAttribute("aria-disabled")).toBe(false);
+});
+
 it("opens conversation attachments in another pane and reuses an open file tab", async () => {
   const image = { id: "a".repeat(32), name: "garden.png", size: 42, mediaType: "image/png" };
   const notes = { id: "b".repeat(32), name: "garden-notes.txt", size: 16, mediaType: "text/plain" };
@@ -521,6 +540,8 @@ it("uses the six phone destinations and keeps optional pages reachable", async (
   expect(entries.map((link) => link.getAttribute("href")).sort()).toEqual([
     "/flows", "/remote", ...settingsSections.map((section) => `/settings/${section}`),
   ].sort());
+  await act(async () => TestSocket.current.deliver({ type: "peers", peers: [{ name: "studio-laptop", online: true }] }));
+  expect(host.querySelector('.more-nav a[href="/remote/studio-laptop/"]')).not.toBeNull();
   await act(async () => TestSocket.current.deliver({ type: "settings", settings: settingsSnapshot({
     features: { enabled: [], workerPrograms: [], brainProviders: [], extraMcp: [] },
   }) }));

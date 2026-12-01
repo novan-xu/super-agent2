@@ -274,7 +274,7 @@ export function App() {
       <Shell route={address.route} ticketFrom={phone.origin ?? "tickets"}
         navigate={navigate} destinationOf={destinationOf} hrefOf={hrefOf} fill={false}
         toast={toast}
-        waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} hasTransfer={canTransfer}
+        waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []} hasTransfer={canTransfer}
         allowance={<AllowanceSidebar report={page.allowance} now={now} />}
         collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />} content={contents} />
     </div>}
@@ -663,7 +663,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
         <TicketView detail={detail} known={known} actions={ticketActions} origin={origin} popup={popup} backLabel={desktop ? undefined : text("navigation.back")}
           backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} now={now} />
       ) : inMore ? (
-        <MoreView navigate={navigate} settings={page.settings} memoryCount={settingsCounts.memory}
+        <MoreView navigate={navigate} settings={page.settings} memoryCount={settingsCounts.memory} peers={page.peers ?? []}
           allowance={<AllowanceDetails report={page.allowance} now={now} refresh={() => void controller.refreshAllowance()} />}
           status={<HubStatus status={page.status} linked={linked} model={model} />} />
       ) : route.view === "settings" ? (

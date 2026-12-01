@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import type { PageRoute, PageView } from "@super-agent2/protocol";
+import { remotePeerPrefix, type PageRoute, type PageView, type PeerStatus } from "@super-agent2/protocol";
 import { type MouseEvent, type ReactNode, useId, useState } from "react";
 import type { SocketStatus } from "../hub/socket.js";
 import { Icon, type IconName, Logo } from "./icons.js";
@@ -101,6 +101,7 @@ export interface ShellProps {
   readonly waiting: number;
   readonly settingsCount?: number;
   readonly hasPeers?: boolean;
+  readonly peers?: readonly PeerStatus[];
   readonly hasTransfer?: boolean;
   readonly allowance?: ReactNode;
   readonly collapsedAllowance?: ReactNode;
@@ -162,22 +163,31 @@ export function Shell(props: ShellProps) {
     try { localStorage.setItem(sidebarKey, String(next)); } catch {}
   };
   const destinations = mainDestinations(props.hasPeers === true, props.hasTransfer !== false);
+  const solePeer = props.peers?.length === 1 ? props.peers[0] : undefined;
   const current = viewOf(props.route, props.ticketFrom);
   const phoneCurrent = phoneDestinations.some(({ view }) => view === current) ? current : "more";
   const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount);
-  const link = (destination: Destination, className: string, inner: ReactNode, active = current) => (
+  const link = (destination: Destination, className: string, inner: ReactNode, active = current) => {
+    const offline = destination.view === "remote" && solePeer !== undefined && !solePeer.online;
+    const label = offline ? `${destination.label} · ${text("remote.offline")}` : destination.label;
+    return (
     <a
       key={destination.view}
       className={className}
-      href={props.hrefOf(destination.view)}
-      aria-label={count(destination.view) > 0 ? `${destination.label} ${count(destination.view)}` : destination.label}
+      href={destination.view === "remote" && solePeer?.online ? `${remotePeerPrefix(solePeer.name)}/` : props.hrefOf(destination.view)}
+      aria-disabled={offline || undefined}
+      aria-label={count(destination.view) > 0 ? `${label} ${count(destination.view)}` : label}
       aria-current={active === destination.view ? "page" : undefined}
       title={destination.label}
-      onClick={(event) => followLink(event, () => props.navigate(props.destinationOf(destination.view)))}
+      onClick={destination.view === "remote" && solePeer?.online ? undefined : event => {
+        if (offline) event.preventDefault();
+        else followLink(event, () => props.navigate(props.destinationOf(destination.view)));
+      }}
     >
       {inner}
     </a>
-  );
+    );
+  };
   const navItem = (destination: Destination) => (
     <li key={destination.view}>
       {link(
@@ -185,7 +195,7 @@ export function Shell(props: ShellProps) {
         "nav-btn",
         <>
           <Icon name={destination.icon} />
-          <span className="nav-label">{destination.label}</span>
+          <span className="nav-label">{destination.label}{destination.view === "remote" && solePeer !== undefined && !solePeer.online ? ` · ${text("remote.offline")}` : ""}</span>
           {count(destination.view) > 0 ? <span className="count count--hot">{count(destination.view)}</span> : null}
         </>,
       )}
@@ -218,7 +228,7 @@ export function Shell(props: ShellProps) {
                 <span>
                   <Icon name={destination.icon} />
                 </span>
-                <span>{destination.label}</span>
+                <span>{destination.label}{destination.view === "remote" && solePeer !== undefined && !solePeer.online ? ` · ${text("remote.offline")}` : ""}</span>
                 {count(destination.view) > 0 ? <span className="tab-badge">{Math.min(count(destination.view), 99)}{count(destination.view) > 99 ? "+" : null}</span> : null}
               </>,
               phoneCurrent,
