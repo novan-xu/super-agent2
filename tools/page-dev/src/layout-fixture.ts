@@ -397,7 +397,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
-  hub.repositories.setPinned("demo/empty-project-for-pane-links", true);
+  hub.repositories.link("demo/empty-project-for-pane-links", "novan-xu");
   const legacyScheduleProposals = seedSchedules(hub, code, now);
   hub.repositories.replaceDiscovered(["novan-xu"], catalog.map((repository) => ({ repository, account: "novan-xu" as const, archived: false })));
   const greenhouse = hub.localProjects.create({ name: "温室控制", path: "V:\\Greenhouse\\Control" });

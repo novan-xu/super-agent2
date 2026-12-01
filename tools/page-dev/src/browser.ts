@@ -511,6 +511,7 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
 }
 
 async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
+  page.setDefaultTimeout(10_000);
   const code = page.locator(".workspace-pane").nth(0);
   const board = page.locator(".workspace-pane").nth(1);
   const codeFilter = code.locator(".repository-filter");
@@ -531,10 +532,10 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const codeTopic = async (repository: string) => {
     const href = await active(code).getAttribute("href");
     const route = new URL(href ?? "/", page.url());
-    if (!route.pathname.startsWith("/code/") || route.searchParams.get("repository") !== repository) {
+    if (href === null || !route.pathname.startsWith("/code/") || route.searchParams.get("repository") !== repository) {
       throw new Error(`Expected a topic for ${repository}, got ${href}`);
     }
-    return href!;
+    return href;
   };
   const boardProject = (repository: string | null) => path(board, pagePath({ view: "tickets", repository }));
   await path(code, gardenTopic);
