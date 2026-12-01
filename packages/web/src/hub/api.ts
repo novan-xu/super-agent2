@@ -230,6 +230,7 @@ export const flowApi = {
   flow: (id: string) => call(flowPath(id), FlowAnswer),
   revision: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}`, z.object({ revision: FlowRevision })),
   create: (project: string | null, definition: unknown) => call("/api/flows", FlowAnswer, { project, definition }),
+  layout: (id: string, node: string, position: { x: number; y: number }) => call(`${flowPath(id)}/layout`, z.object({}), { node, position }),
   propose: (id: string, definition: unknown, basedOn: number) => call(`${flowPath(id)}/revisions`, FlowProposed, { definition, basedOn }),
   confirm: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}/confirm`, FlowAnswer, {}),
   discard: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}/discard`, FlowAnswer, {}),

@@ -132,6 +132,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const [selectedRun, setSelectedRun] = useState<number | null>(null);
   const [runForm, setRunForm] = useState<Record<string, string> | null>(null);
   const loadedFlow = useRef<string | null>(null);
+  const layoutWrites = useRef(Promise.resolve());
   const [base, setBase] = useState<number | null>(null);
   const importer = useRef<HTMLInputElement>(null);
   const [triggersOnly, setTriggersOnly] = useState(initialFilter);
@@ -459,7 +460,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </li>)}
         </ul>}
         <div className="flows-board">
-          <FlowCanvas graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} runStates={shownRun?.nodes} dispatch={dispatch} />
+          <FlowCanvas saveLayout={(node, position) => { if (detail !== null) { const id = detail.id; layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); }); } }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} runStates={shownRun?.nodes} dispatch={dispatch} />
         </div>
       </>}
     </section>

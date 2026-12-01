@@ -1729,6 +1729,18 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX flow_trigger_items_queued ON flow_trigger_items (state, created_at);
     `,
   },
+  {
+    version: 91,
+    sql: `
+      CREATE TABLE flow_layouts (
+        flow TEXT NOT NULL REFERENCES flows (id),
+        node TEXT NOT NULL,
+        x REAL NOT NULL,
+        y REAL NOT NULL,
+        PRIMARY KEY (flow, node)
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

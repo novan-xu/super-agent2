@@ -9,6 +9,7 @@ export interface FlowCanvasProps {
   readonly problems: readonly FlowProblem[];
   readonly diff: FlowDiff | null;
   readonly runStates?: Readonly<Record<string, FlowNodeState>> | undefined;
+  readonly saveLayout: (node: string, position: { x: number; y: number }) => void;
   readonly dispatch: (action: FlowEditAction) => void;
 }
 
@@ -33,7 +34,7 @@ function Ports({ node, side }: { readonly node: FlowNode; readonly side: "input"
   </ul>;
 }
 
-export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatch }: FlowCanvasProps) {
+export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatch, saveLayout }: FlowCanvasProps) {
   const surface = useRef<HTMLDivElement>(null);
   const drag = useRef<{ readonly node: string; readonly dx: number; readonly dy: number; readonly pointer: number } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -61,7 +62,6 @@ export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatc
     const position = positions.get(node.id) ?? { x: 0, y: 0 };
     const point = local(event);
     drag.current = { node: node.id, dx: point.x - position.x, dy: point.y - position.y, pointer: event.pointerId };
-    dispatch({ type: "begin" });
     surface.current?.setPointerCapture?.(event.pointerId);
   };
 
@@ -84,6 +84,14 @@ export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatc
   };
 
   const finish = (event: ReactPointerEvent) => {
+    if (drag.current !== null) {
+      const point = local(event);
+      const position = { x: Math.round(Math.max(0, point.x - drag.current.dx)), y: Math.round(Math.max(0, point.y - drag.current.dy)) };
+      if (event.type === "pointerup") {
+        dispatch({ type: "drag", node: drag.current.node, position });
+        saveLayout(drag.current.node, position);
+      }
+    }
     drag.current = null;
     if (pending === null) return;
     const target = document.elementFromPoint?.(event.clientX, event.clientY)?.closest<HTMLElement>(".flow-handle");

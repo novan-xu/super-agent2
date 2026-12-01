@@ -103,6 +103,7 @@ import {
   refusalReasonLength,
   FlowCreate,
   FlowPropose,
+  FlowPosition,
   FlowApprovalDecision,
   FlowProposalDecision,
   ModuleLibraryChange,
@@ -194,7 +195,7 @@ export const flowPinPath = "/api/flows/pin";
 export const flowOrderPath = "/api/flows/order";
 export const flowsPath = "/api/flows";
 export const modulesPath = "/api/modules";
-const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs|proposals|pause|resume|delete))?$/;
+const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs|proposals|pause|resume|delete|layout))?$/;
 const legacyProposalRoute = /^\/api\/flows\/schedule-proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 const flowRunRoute = /^\/api\/flows\/runs\/([1-9][0-9]{0,15})\/(resume|approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|proposals\/(0|[1-9][0-9]?))$/;
 export const localProjectsPath = "/api/local-projects";
@@ -1553,12 +1554,17 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return true;
     }
     if (method !== "POST") return false;
-    const writes = (revision === undefined && (action === "revisions" || action === "import")) || (revision !== undefined && (action === "confirm" || action === "discard"));
+    const writes = (revision === undefined && (action === "revisions" || action === "import" || action === "layout")) || (revision !== undefined && (action === "confirm" || action === "discard"));
     if (!writes) return false;
     if (!ownerAction(request, response)) return true;
     const body = await readBody(request);
     try {
-      if (action === "revisions") {
+      if (action === "layout") {
+        const given = parseJson(body, z.strictObject({ node: z.string().min(1).max(200), position: FlowPosition }));
+        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
+        flows.layout(id, given.node, given.position);
+        sendJson(response, 200, {});
+      } else if (action === "revisions") {
         const given = parseJson(body, FlowPropose);
         if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
         const result = flows.propose(id, given.definition, "editor", given.basedOn);
