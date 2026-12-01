@@ -18,6 +18,39 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
+  it("upgrades existing ticket version triggers without counting worker progress", () => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 91) });
+    prior.connection.exec(`
+      INSERT INTO tickets (id, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
+        VALUES (1, 'fix', 'Title', '标题', 'Summary', '摘要', 'working', 0, 0, 'aa', '2026-12-01');
+      INSERT INTO ticket_attempts (ticket_id, attempt, machine, engine, model, effort, state, created_at)
+        VALUES (1, 1, 'pc', 'codex', 'model', 'low', 'running', 0);
+      INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (1, 1, 1, 0, '{}');
+    `);
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      const db = upgraded.connection;
+      const version = () => Number(db.prepare("SELECT version FROM tickets WHERE id = 1").get()?.["version"]);
+      const before = version();
+      db.exec(`
+        INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (1, 1, 2, 0, '{}');
+        UPDATE ticket_work_events SET event = '{"kind":"text"}' WHERE seq = 2;
+        DELETE FROM ticket_work_events WHERE seq = 2;
+        UPDATE ticket_attempts SET last_seq = 2 WHERE ticket_id = 1;
+      `);
+      expect(version()).toBe(before);
+      db.exec("UPDATE ticket_attempts SET state = 'finished', last_seq = 3 WHERE ticket_id = 1");
+      expect(version()).toBeGreaterThan(before);
+      const afterAttempt = version();
+      db.exec("UPDATE tickets SET state = 'verifying' WHERE id = 1");
+      expect(version()).toBeGreaterThan(afterAttempt);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it("creates the file and applies every migration", () => {
     const database = openDatabase({ dataDir: join(dataDir, "nested"), clock: new TestClock() });
     expect(database.appliedVersions()).toEqual(migrations.map((migration) => migration.version));

@@ -1741,6 +1741,25 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 92,
+    sql: `
+      DROP TRIGGER version_ticket_work_events_insert;
+      DROP TRIGGER version_ticket_work_events_update;
+      DROP TRIGGER version_ticket_work_events_delete;
+      DROP TRIGGER version_ticket_attempts_update;
+      CREATE TRIGGER version_ticket_attempts_update AFTER UPDATE ON ticket_attempts
+      WHEN NEW.ticket_id IS NOT OLD.ticket_id OR NEW.attempt IS NOT OLD.attempt OR NEW.machine IS NOT OLD.machine
+        OR NEW.engine IS NOT OLD.engine OR NEW.model IS NOT OLD.model OR NEW.effort IS NOT OLD.effort
+        OR NEW.state IS NOT OLD.state OR NEW.session IS NOT OLD.session OR NEW.resume_session IS NOT OLD.resume_session
+        OR NEW.note IS NOT OLD.note OR NEW.handover IS NOT OLD.handover OR NEW.failure IS NOT OLD.failure
+        OR NEW.reason IS NOT OLD.reason OR NEW.unreachable_since IS NOT OLD.unreachable_since
+        OR NEW.created_at IS NOT OLD.created_at OR NEW.started_at IS NOT OLD.started_at
+        OR NEW.ended_at IS NOT OLD.ended_at OR NEW.takeover IS NOT OLD.takeover BEGIN
+        UPDATE tickets SET version = version + 1 WHERE id IN (OLD.ticket_id, NEW.ticket_id);
+      END;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

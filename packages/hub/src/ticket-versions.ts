@@ -64,9 +64,10 @@ export function createTicketVersions({ connection }: HubDatabase) {
       requireActive(turn);
       connection.exec("INSERT INTO capture_ticket_changes VALUES (1)");
     },
-    finish: (turn: TicketTurn) => {
+    finish: (turn: TicketTurn, appendMessageTo?: number) => {
       requireActive(turn);
       const changed = changes.all().map((row) => Changed.parse(row));
+      const stale = new Set<number>();
       for (const { ticket_id: id, before } of changed) {
         const row = holderOf.get(id);
         if (row !== undefined) {
@@ -84,12 +85,15 @@ export function createTicketVersions({ connection }: HubDatabase) {
           throw new TicketWriteRefused(`Read ticket ${references.get(id) ?? "(unavailable)"} with read_ticket before changing it.`);
         }
         if (seen["version"] !== before) {
-          throw new TicketWriteRefused(`Ticket ${references.get(id) ?? "(unavailable)"} changed since this topic last read or wrote it. Read it again with read_ticket before retrying.`);
+          if (id !== appendMessageTo) {
+            throw new TicketWriteRefused(`Ticket ${references.get(id) ?? "(unavailable)"} changed since this topic last read or wrote it. Read it again with read_ticket before retrying.`);
+          }
+          stale.add(id);
         }
       }
       for (const { ticket_id: id } of changed) {
         lock.run(id, turn.id);
-        remember.run(turn.conversation, id);
+        if (!stale.has(id)) remember.run(turn.conversation, id);
       }
       connection.exec("DELETE FROM changed_tickets; DELETE FROM capture_ticket_changes;");
     },

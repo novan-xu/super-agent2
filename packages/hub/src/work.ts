@@ -1968,7 +1968,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       options.attachments?.grant(id, attachments);
       messages.add(message);
       record?.();
-    }, turn);
+    }, turn, from === "brain" ? id : undefined);
     return { ok: true, id: message.id, delivered: active && send(latest.machine, message) };
   };
 
