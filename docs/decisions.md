@@ -4489,3 +4489,15 @@ Other options were to keep separate hand-written preset styles or attempt to upd
   Pending schedule revisions can be confirmed in 流程 at desktop and phone widths.
 - **Why:** Filters survive reload and can be shared, and the existing revision actions let the owner review schedules on either device.
 - **Other options:** Keep the filter as component state, open an extra tab on each filter change, or require the desktop flow editor to confirm a schedule.
+
+## 2026-12-01 — Project links between panes (#460)
+
+- **Chosen:** When a linked pane follows 日常, activate its existing 日常 tab or open one alongside its other tabs.
+  Re-enabling the link publishes the pane's current project when it has one.
+- **Why:** The pane keeps its existing topics and tabs, and the pane with the toggle gives the action a clear source.
+- **Other options:** Change the 代码 tab into 日常, or make the re-enabled pane always follow another pane's selection.
+
+- **Chosen:** Keep the board's current filter when a card is selected, and keep its associated topic visible when the neighboring pane also holds the detail tab.
+  A pending card keeps its start dialog and can still open the associated topic.
+- **Why:** The selected card and its conversation can be seen together, and starting a pending ticket still uses its existing confirmation.
+- **Other options:** Switch the board to the card's project, immediately activate every detail tab, or bypass the pending ticket's start dialog.

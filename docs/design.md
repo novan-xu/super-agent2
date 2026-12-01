@@ -1275,12 +1275,17 @@ Changed by this design:
 - The default desktop layout puts 代码 on the left and 工单 on the right.
   代码, 日常 and 传输 have their own addresses and navigation entries.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
+  The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.
+  Each pane remembers its link setting, and 全部 on 工单 leaves the conversation's project in place.
+  A repository selected on 工单 opens the linked conversation's latest active topic or the topic picker if there are no active topics.
 - The conversation header picker shows recent topics first and groups archived topics in a collapsed section.
   Selecting a topic opens its conversation and sends input directly there.
   Topics can be renamed, merged or archived from the picker or the topic view.
 - 工单 shows chains, waiting cards and light tasks with a filter for all projects, daily work or a repository.
   Visible task tickets appear with the repository they concern, including operations in scratch.
-  A selected ticket opens its own page, and a pending ticket opens its start controls in a dialog.
+  Selecting a ticket highlights its card and opens its associated topic in a linked conversation pane when available.
+  Its detail opens as a tab in the neighboring pane, or in 工单's pane in a single-pane layout.
+  A pending ticket opens its start controls in a dialog.
   The canvas groups connected tickets by their dependencies and recomputes a snake layout and arrows on resize.
   The phase bar maps waiting to 等待, working to 执行, verifying to 验证, and merged to 合并.
   Started tickets waiting for predecessors remain in their chain and show their queue; cross-repository predecessors are references in a repository view and full cards in 全部.

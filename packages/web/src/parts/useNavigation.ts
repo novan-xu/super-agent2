@@ -1,5 +1,7 @@
+import type { Conversation } from "@super-agent2/protocol";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { activeTab, defaultPages, editTab, freshWorkspace, locateTab, openTab, readWorkspace, restoreAddress, writeWorkspace, type Workspace } from "../live/workspace.js";
+import { activeTab, defaultPages, editTab, freshWorkspace, locateTab, openTab, readWorkspace, restoreAddress, selectTab, writeWorkspace, type Workspace } from "../live/workspace.js";
+import { type CanvasTicket, openCanvasTicket, syncFromPane, togglePaneLink } from "../live/workspace-links.js";
 import { remoteName } from "./app-path.js";
 import { type Address, type TicketOrigin, addressPath, browserAddress, namedPage, workspaceEntry } from "./route.js";
 
@@ -42,7 +44,9 @@ function writeAddress(address: Address, mode: HistoryMode, entry?: BrowserEntry)
   else history.pushState({ superAgentPane: entry }, "", path);
 }
 
-export function useNavigation() {
+export function useNavigation(topics: readonly Conversation[]) {
+  const liveTopics = useRef(topics);
+  liveTopics.current = topics;
   const desktop = useSyncExternalStore(listenSize, isDesktop, () => false);
   const [key] = useState(() => remoteName() === undefined ? "" : `:${remoteName()}`);
   const [phone, setPhone] = useState<{ address: Address; origin?: TicketOrigin | undefined }>(() => ({ address: browserAddress() }));
@@ -86,7 +90,8 @@ export function useNavigation() {
         if (entry.tab === null && typeof entry.pane === "number" && workspace.panes[entry.pane]?.active === null) {
           return { ...workspace, focused: entry.pane };
         }
-        return restoreAddress(workspace, address, entry.tab);
+        const next = restoreAddress(workspace, address, entry.tab);
+        return syncFromPane(next, next.focused, liveTopics.current);
       }, "none");
       const active = activeTab(current.current);
       writeAddress(active?.address ?? home, "replace", { tab: active?.id ?? null, pane: current.current.focused });
@@ -110,12 +115,30 @@ export function useNavigation() {
       return;
     }
     apply((state) => {
-      if (options.replaceTab !== undefined) {
-        if (locateTab(state, options.replaceTab) < 0) return state;
-        return editTab(state, options.replaceTab, (tab) => ({ ...tab, address, title: undefined }));
-      }
-      return openTab(state, options.pane ?? state.focused, address, options.origin);
+      const index = options.replaceTab === undefined ? options.pane ?? state.focused : locateTab(state, options.replaceTab);
+      if (index < 0) return state;
+      const next = options.replaceTab === undefined ? openTab(state, index, address, options.origin)
+        : editTab(state, options.replaceTab, (tab) => ({
+          ...tab, address, title: undefined, selectedTicket: addressPath(tab.address) === addressPath(address) ? tab.selectedTicket : undefined,
+        }));
+      return options.replace ? next : syncFromPane(next, index, liveTopics.current);
     }, options.replace ? "replace" : "push");
   }, [apply, desktop]);
-  return { desktop, phone, workspace, apply, open };
+  const select = useCallback((pane: number, id: string) => {
+    apply((state) => syncFromPane(selectTab(state, pane, id), pane, liveTopics.current));
+  }, [apply]);
+  const toggleLink = useCallback((pane: number) => {
+    apply((state) => togglePaneLink(state, pane, liveTopics.current), "replace");
+  }, [apply]);
+  const clearTopicPicker = useCallback((tab: string) => {
+    apply((state) => state.topicPicker === tab ? { ...state, topicPicker: undefined } : state, "none");
+  }, [apply]);
+  const openBoardTicket = useCallback((pane: number | undefined, tab: string | undefined, ticket: CanvasTicket, detail: boolean) => {
+    if (pane === undefined || tab === undefined) {
+      if (detail) open({ route: { view: "ticket", ticket: ticket.id } }, { origin: "tickets" });
+      return;
+    }
+    apply((state) => openCanvasTicket(state, pane, tab, ticket, liveTopics.current, detail));
+  }, [apply, open]);
+  return { desktop, phone, workspace, apply, open, select, toggleLink, clearTopicPicker, openBoardTicket };
 }

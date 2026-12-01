@@ -137,6 +137,19 @@ const views = {
       await page.locator(".workspace-pane").nth(0).locator(".msg-text table").first().waitFor();
     },
   },
+  "linked-panes": {
+    route: { view: "home" },
+    ready: (width) => width === "desktop" ? ".wb-card[data-selected=true]" : ".timeline",
+    targets: {},
+    phone: { "ticket timeline": ".timeline", "ticket back": ".dhead a.back" },
+    desktop: { "project links": ".workspace-link", "linked conversation": ".workspace-pane:first-child .conv", "linked title": ".conv-title",
+      "selected card": ".wb-card[data-selected=true]", "ticket detail tab": '.workspace-tab a[href^="/tickets/"]' },
+    prepare: async (page, width, fixture) => {
+      if (width === "phone") await page.goto(new URL("/tickets", page.url()).href);
+      await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).click();
+      if (width === "desktop") await page.locator(".workspace-pane").nth(0).locator(".msg-text table").first().waitFor();
+    },
+  },
   "workbench-canvas": {
     route: { view: "tickets" },
     ready: ".wb-card",
@@ -497,6 +510,71 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   await page.waitForURL("**/code");
 }
 
+async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
+  const code = page.locator(".workspace-pane").nth(0);
+  const board = page.locator(".workspace-pane").nth(1);
+  const codeFilter = code.locator(".repository-filter");
+  const boardFilter = board.locator(".repository-filter");
+  const codeLink = code.locator(".workspace-link");
+  const boardLink = board.locator(".workspace-link");
+  const active = (pane: Locator) => pane.locator('[role="tab"][aria-selected="true"]');
+  const select = async (filter: Locator, value: string) => { await filter.focus(); await filter.selectOption(value); };
+  const garden = "demo/garden-notes";
+  const plants = "demo/plant-log";
+  const other = "demo/empty-project-for-pane-links";
+  const gardenTopic = pagePath({ view: "code", repository: garden, conversation: fixture.codeTopic });
+  const wantedTicket = pagePath({ view: "ticket", ticket: fixture.ticket });
+  const path = async (pane: Locator, expected: string) => {
+    const actual = await active(pane).getAttribute("href");
+    if (actual !== expected) throw new Error(`Expected linked page ${expected}, got ${actual}`);
+  };
+  const codeTopic = async (repository: string) => {
+    const href = await active(code).getAttribute("href");
+    const route = new URL(href ?? "/", page.url());
+    if (!route.pathname.startsWith("/code/") || route.searchParams.get("repository") !== repository) {
+      throw new Error(`Expected a topic for ${repository}, got ${href}`);
+    }
+    return href!;
+  };
+  const boardProject = (repository: string | null) => path(board, pagePath({ view: "tickets", repository }));
+  await path(code, gardenTopic);
+  await path(board, "/tickets");
+  const links = await code.getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("href")));
+  if (links.join("|") !== ["/code", gardenTopic, wantedTicket].join("|")) throw new Error("Ticket details replaced a neighboring tab");
+  if (await boardLink.getAttribute("aria-pressed") !== "true" || await codeLink.getAttribute("aria-pressed") !== "true") throw new Error("Default pane links are off");
+
+  await select(boardFilter, plants);
+  const plantsTopic = await codeTopic(plants);
+  await select(boardFilter, "");
+  await path(code, plantsTopic);
+  await select(codeFilter, garden);
+  await boardProject(garden);
+  await boardLink.click();
+  await select(codeFilter, plants);
+  await boardProject(garden);
+  await boardLink.click();
+  const restoredTopic = await codeTopic(garden);
+
+  await codeLink.click();
+  await select(boardFilter, ":daily");
+  await path(code, restoredTopic);
+  await page.reload();
+  await boardFilter.waitFor();
+  await boardProject(null);
+  await path(code, restoredTopic);
+  if (await codeLink.getAttribute("aria-pressed") !== "false" || await boardLink.getAttribute("aria-pressed") !== "true") throw new Error("Pane links did not survive reload");
+
+  await codeLink.click();
+  await boardProject(garden);
+  await select(boardFilter, ":daily");
+  if (!(await active(code).getAttribute("href"))?.match(/^\/daily(?:\/|$)/)) throw new Error("Linked conversation did not follow Daily");
+  await select(boardFilter, other);
+  const picker = code.locator("dialog[open]:has(.topic-picker-list)");
+  await picker.waitFor();
+  await path(code, pagePath({ view: "code", repository: other, conversation: null }));
+  await picker.locator(".icon-btn").first().click();
+}
+
 async function checkLegacyScheduleProposals(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
   for (const [index, width] of (["desktop", "phone"] as const).entries()) {
     const page = await browser.newPage({ viewport: viewports[width], serviceWorkers: "block", isMobile: width === "phone", hasTouch: width === "phone" });
@@ -672,6 +750,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (phone && await page.locator(".workspace-pane, .workspace-mode").count() !== 0) issues.push("Desktop panes or layout controls exist on phone");
       if (!phone) await checkDesktopWorkspace(page, fixture);
     }
+    if (mode.kind === "check" && name === "linked-panes" && issues.length === 0) {
+      if (phone && await page.locator(".workspace-link").count() !== 0) issues.push("Pane links are visible on phone");
+      if (!phone) await checkLinkedWorkspace(page, fixture);
+    }
     if (mode.kind === "check" && name === "machines" && width === "desktop" && issues.length === 0) await checkLoadSettings(page);
     if (view.after !== undefined && issues.length === 0) {
       await view.after(page, fixture);
@@ -710,7 +792,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "appearance") await page.locator("#accent-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "ticket" && phone) await page.locator(".panel-toggle").click();
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
-      if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
+      if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout" || name === "linked-panes" && !phone) {
         const delivery = page.locator(".stream .delivery").first();
         await delivery.evaluate((entry) => entry.scrollIntoView({ block: "center", inline: "nearest" }));
       }

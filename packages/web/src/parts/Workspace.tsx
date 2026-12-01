@@ -12,6 +12,7 @@ interface WorkspaceProps {
   readonly reset: () => void;
   readonly resize: (mode: Layout, sizes: readonly number[]) => void;
   readonly focus: (pane: number) => void;
+  readonly toggleLink: (pane: number) => void;
   readonly select: (pane: number, tab: string) => void;
   readonly close: (pane: number, tab: string) => void;
   readonly move: (tab: string, pane: number, before?: string) => void;
@@ -113,47 +114,51 @@ export function DesktopWorkspace(props: WorkspaceProps) {
         const panelId = `${id}-pane-${index}`;
         return <section className="workspace-pane" key={index} style={position} aria-label={label} data-focused={index === workspace.focused}
           onDragOver={(event) => dropTarget(event, index)} onDrop={(event) => move(event, index)}>
-          <div className="workspace-tabs" role="tablist" aria-label={label} onClick={(event) => { if (event.target === event.currentTarget) props.focus(index); }}>
-            {pane.tabs.map((tab, at) => {
-              const title = props.title(tab);
-              const selected = pane.active === tab.id;
-              const tabId = `${id}-tab-${tab.id}`;
-              const before = (event: DragEvent) => {
-                const bounds = event.currentTarget.getBoundingClientRect();
-                return event.clientX < (bounds.left + bounds.right) / 2 ? tab.id : pane.tabs[at + 1]?.id;
-              };
-              return <div className="workspace-tab" key={tab.id} data-active={selected} data-drop={drop?.pane === index && drop.before === tab.id} draggable
-                onDragStart={(event) => {
-                  event.dataTransfer.setData(tabType, tab.id);
-                  event.dataTransfer.effectAllowed = "move";
-                  draggedTab.current = tab.id;
-                }}
-                onDragEnd={() => { draggedTab.current = null; setDrop(null); }}
-                onDragOver={(event) => dropTarget(event, index, before(event))}
-                onDrop={(event) => move(event, index, before(event))}>
-                <a role="tab" id={tabId} href={addressPath(tab.address)} draggable aria-selected={selected} aria-controls={panelId}
-                  tabIndex={selected ? 0 : -1} title={title} onClick={(event) => followLink(event, () => props.select(index, tab.id))}
-                  onKeyDown={(event) => {
-                    const next = event.key === "ArrowLeft" ? (at + pane.tabs.length - 1) % pane.tabs.length
-                      : event.key === "ArrowRight" ? (at + 1) % pane.tabs.length
-                      : event.key === "Home" ? 0 : event.key === "End" ? pane.tabs.length - 1 : undefined;
-                    if (next === undefined) return;
-                    event.preventDefault();
-                    const target = pane.tabs[next]!;
-                    props.select(index, target.id);
-                    document.getElementById(`${id}-tab-${target.id}`)?.focus();
-                  }}><span className="od-truncate">{title}</span></a>
-                <button type="button" className="workspace-tab-close" aria-label={text("workspace.closeTab", { title })}
-                  onClick={(event) => {
-                    const keyboard = event.detail === 0;
-                    props.close(index, tab.id);
-                    if (keyboard) {
-                      const target = selected ? pane.tabs[at + 1] ?? pane.tabs[at - 1] : active;
-                      document.getElementById(target === undefined ? panelId : `${id}-tab-${target.id}`)?.focus();
-                    }
-                  }}><Icon name="x" size={12} /></button>
-              </div>;
-            })}
+          <div className="workspace-pane-bar">
+            <div className="workspace-tabs" role="tablist" aria-label={label} onClick={(event) => { if (event.target === event.currentTarget) props.focus(index); }}>
+              {pane.tabs.map((tab, at) => {
+                const title = props.title(tab);
+                const selected = pane.active === tab.id;
+                const tabId = `${id}-tab-${tab.id}`;
+                const before = (event: DragEvent) => {
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  return event.clientX < (bounds.left + bounds.right) / 2 ? tab.id : pane.tabs[at + 1]?.id;
+                };
+                return <div className="workspace-tab" key={tab.id} data-active={selected} data-drop={drop?.pane === index && drop.before === tab.id} draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(tabType, tab.id);
+                    event.dataTransfer.effectAllowed = "move";
+                    draggedTab.current = tab.id;
+                  }}
+                  onDragEnd={() => { draggedTab.current = null; setDrop(null); }}
+                  onDragOver={(event) => dropTarget(event, index, before(event))}
+                  onDrop={(event) => move(event, index, before(event))}>
+                  <a role="tab" id={tabId} href={addressPath(tab.address)} draggable aria-selected={selected} aria-controls={panelId}
+                    tabIndex={selected ? 0 : -1} title={title} onClick={(event) => followLink(event, () => props.select(index, tab.id))}
+                    onKeyDown={(event) => {
+                      const next = event.key === "ArrowLeft" ? (at + pane.tabs.length - 1) % pane.tabs.length
+                        : event.key === "ArrowRight" ? (at + 1) % pane.tabs.length
+                        : event.key === "Home" ? 0 : event.key === "End" ? pane.tabs.length - 1 : undefined;
+                      if (next === undefined) return;
+                      event.preventDefault();
+                      const target = pane.tabs[next]!;
+                      props.select(index, target.id);
+                      document.getElementById(`${id}-tab-${target.id}`)?.focus();
+                    }}><span className="od-truncate">{title}</span></a>
+                  <button type="button" className="workspace-tab-close" aria-label={text("workspace.closeTab", { title })}
+                    onClick={(event) => {
+                      const keyboard = event.detail === 0;
+                      props.close(index, tab.id);
+                      if (keyboard) {
+                        const target = selected ? pane.tabs[at + 1] ?? pane.tabs[at - 1] : active;
+                        document.getElementById(target === undefined ? panelId : `${id}-tab-${target.id}`)?.focus();
+                      }
+                    }}><Icon name="x" size={12} /></button>
+                </div>;
+              })}
+            </div>
+            <button type="button" className="icon-btn workspace-link" aria-label={text("workspace.link")} title={text("workspace.link")}
+              aria-pressed={pane.linked} onClick={() => props.toggleLink(index)}><Icon name="link" size={15} /></button>
           </div>
           <div className="workspace-content" id={panelId} role={active === undefined ? undefined : "tabpanel"}
             aria-labelledby={active === undefined ? undefined : `${id}-tab-${active.id}`} tabIndex={-1}

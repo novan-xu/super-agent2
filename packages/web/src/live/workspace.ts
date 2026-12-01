@@ -17,9 +17,11 @@ export interface PageTab {
   readonly address: Address;
   readonly origin?: TicketOrigin | undefined;
   readonly title?: string | undefined;
+  readonly selectedTicket?: number | undefined;
 }
 
 export interface Pane {
+  readonly linked: boolean;
   readonly active: string | null;
   readonly tabs: readonly PageTab[];
 }
@@ -29,10 +31,11 @@ export interface Workspace {
   readonly focused: number;
   readonly panes: readonly Pane[];
   readonly sizes: Readonly<Partial<Record<Layout, readonly number[]>>>;
+  readonly topicPicker?: string | undefined;
 }
 
 const storageKey = "desktop.workspace";
-const emptyPane: Pane = { tabs: [], active: null };
+const emptyPane: Pane = { linked: true, tabs: [], active: null };
 const home: Address = { route: { view: "home" } };
 function keyOf({ route }: Address): string {
   if (route.view === "home") return "/code";
@@ -50,7 +53,7 @@ export function activeTab(workspace: Workspace, index = workspace.focused): Page
 export function freshWorkspace(address?: Address): Workspace {
   if (address === undefined) return defaultPages({ layout: "single", focused: 0, panes: [emptyPane], sizes: {} });
   const tab = { id: newSendId(), address };
-  return { layout: "single", focused: 0, panes: [{ active: tab.id, tabs: [tab] }], sizes: {} };
+  return { layout: "single", focused: 0, panes: [{ ...emptyPane, active: tab.id, tabs: [tab] }], sizes: {} };
 }
 
 export function defaultPages(workspace: Workspace): Workspace {
@@ -68,6 +71,7 @@ export function switchLayout(workspace: Workspace, layout: Layout): Workspace {
   const removed = workspace.panes.slice(count);
   if (removed.length > 0) {
     panes[count - 1] = {
+      ...last,
       tabs: [...last.tabs, ...removed.flatMap(({ tabs }) => tabs)],
       active: workspace.focused >= count
         ? activeTab(workspace)?.id ?? last.active ?? removed.find(({ active }) => active !== null)?.active ?? null
@@ -77,7 +81,7 @@ export function switchLayout(workspace: Workspace, layout: Layout): Workspace {
   return { ...workspace, layout, focused, panes };
 }
 
-function withPane(workspace: Workspace, index: number, next: Pane): Workspace {
+export function withPane(workspace: Workspace, index: number, next: Pane): Workspace {
   return { ...workspace, panes: workspace.panes.map((pane, at) => at === index ? next : pane) };
 }
 
@@ -85,13 +89,14 @@ export function locateTab(workspace: Workspace, id: string): number {
   return workspace.panes.findIndex((pane) => pane.tabs.some((tab) => tab.id === id));
 }
 
-export function openTab(workspace: Workspace, index: number, address: Address, origin?: TicketOrigin): Workspace {
+export function openTab(workspace: Workspace, index: number, address: Address, origin?: TicketOrigin, activate = true): Workspace {
   const pane = workspace.panes[index];
   if (pane === undefined) return workspace;
   const found = pane.tabs.find((tab) => keyOf(tab.address) === keyOf(address));
   const tab = found === undefined ? { id: newSendId(), address, origin } : { ...found, address, origin: origin ?? found.origin };
-  return withPane({ ...workspace, focused: index }, index, {
-    active: tab.id,
+  return withPane(activate ? { ...workspace, focused: index } : workspace, index, {
+    ...pane,
+    active: activate ? tab.id : pane.active ?? tab.id,
     tabs: found === undefined ? [...pane.tabs, tab] : pane.tabs.map((item) => item.id === tab.id ? tab : item),
   });
 }
@@ -112,7 +117,7 @@ export function selectTab(workspace: Workspace, index: number, id: string): Work
 function withoutTab(pane: Pane, id: string): Pane {
   const position = pane.tabs.findIndex((tab) => tab.id === id);
   const tabs = pane.tabs.filter((tab) => tab.id !== id);
-  return { tabs, active: pane.active === id ? (tabs[position] ?? tabs[position - 1])?.id ?? null : pane.active };
+  return { ...pane, tabs, active: pane.active === id ? (tabs[position] ?? tabs[position - 1])?.id ?? null : pane.active };
 }
 
 export function closeTab(workspace: Workspace, index: number, id: string): Workspace {
@@ -130,7 +135,7 @@ export function moveTab(workspace: Workspace, id: string, target: number, before
   const at = before === undefined ? -1 : destination.tabs.findIndex((item) => item.id === before);
   const tabs = [...destination.tabs];
   tabs.splice(at < 0 ? tabs.length : at, 0, tab);
-  return withPane({ ...next, focused: target }, target, { tabs, active: id });
+  return withPane({ ...next, focused: target }, target, { ...destination, tabs, active: id });
 }
 
 export function restoreAddress(workspace: Workspace, address: Address, target?: string | null): Workspace {
@@ -181,11 +186,12 @@ const savedTab = z.object({
   path: z.string().startsWith("/"),
   origin: z.enum(["tickets", "history", "flows", "workbench", "schedules"]).optional(),
   title: z.string().optional(),
+  selectedTicket: z.number().int().positive().optional(),
 });
 const saved = z.object({
   layout: z.enum(layoutsKeys()),
   focused: z.number().int(),
-  panes: z.array(z.object({ active: z.string().nullable(), tabs: z.array(savedTab) })),
+  panes: z.array(z.object({ linked: z.boolean().optional(), active: z.string().nullable(), tabs: z.array(savedTab) })),
   sizes: z.record(z.string(), z.array(z.number().nonnegative())),
 });
 
@@ -201,15 +207,15 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
     if (panes.length !== layouts[layout].count || focused < 0 || focused >= panes.length) return undefined;
     const seen = new Set<string>();
     const restored = panes.map((pane): Pane => {
-      const tabs = pane.tabs.flatMap(({ id, path, origin, title }) => {
+      const tabs = pane.tabs.flatMap(({ id, path, origin, title, selectedTicket }) => {
         const url = new URL(path, "https://workspace.invalid");
         const address = addressOf(url);
         if (address === undefined || url.origin !== "https://workspace.invalid" || seen.has(id)) return [];
         seen.add(id);
-        return [{ id, address, origin: origin === "workbench" ? "tickets" : origin === "schedules" ? "flows" : origin, title }];
+        return [{ id, address, origin: origin === "workbench" ? "tickets" : origin === "schedules" ? "flows" : origin, title, selectedTicket }];
       });
       const active = tabs.some((tab) => tab.id === pane.active) ? pane.active : tabs[0]?.id ?? null;
-      return { tabs, active };
+      return { linked: pane.linked !== false, tabs, active };
     });
     const validSizes: Partial<Record<Layout, readonly number[]>> = {};
     for (const mode of layoutsKeys()) {
@@ -224,9 +230,10 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
 
 export function writeWorkspace(key: string, workspace: Workspace, storage: Storage | undefined): void {
   try {
-    const panes = workspace.panes.map((pane) => ({ active: pane.active, tabs: pane.tabs.map(({ address, ...tab }) => ({
+    const { topicPicker: _topicPicker, ...savedWorkspace } = workspace;
+    const panes = workspace.panes.map((pane) => ({ active: pane.active, linked: pane.linked, tabs: pane.tabs.map(({ address, ...tab }) => ({
       ...tab, path: addressPath(address, false),
     })) }));
-    storage?.setItem(storageKey + key, JSON.stringify({ ...workspace, panes }));
+    storage?.setItem(storageKey + key, JSON.stringify({ ...savedWorkspace, panes }));
   } catch {}
 }

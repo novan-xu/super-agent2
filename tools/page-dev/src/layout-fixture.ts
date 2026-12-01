@@ -316,6 +316,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       title,
       summary,
       waitsFor,
+      ...(number === 1 ? { conversation: code } : {}),
     }).id;
   };
   hub.machines.add({ name: "mac-mini", accessClientId: "layout.access", system: "macos" });
@@ -396,6 +397,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
+  hub.repositories.setPinned("demo/empty-project-for-pane-links", true);
   const legacyScheduleProposals = seedSchedules(hub, code, now);
   hub.repositories.replaceDiscovered(["novan-xu"], catalog.map((repository) => ({ repository, account: "novan-xu" as const, archived: false })));
   const greenhouse = hub.localProjects.create({ name: "温室控制", path: "V:\\Greenhouse\\Control" });
