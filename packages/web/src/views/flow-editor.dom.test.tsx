@@ -507,3 +507,19 @@ it("edits folder and flow-completion triggers in the inspector", async () => {
   await click(button(text("flows.save")));
   expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ trigger: { type: "flow", on: "success" }, outputs: [{ name: "item", kind: "folder" }] });
 });
+
+
+it("shows the title of a source flow in another project", async () => {
+  const fake = fakeApi();
+  const source = "00000000-0000-4000-8000-000000000002";
+  await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "flow", flow: source, on: "end" } }], edges: [] } });
+  const current = await fake.api.flow(id);
+  if (!current.ok) throw new Error("Missing flow");
+  const other = { ...current.value.flow, id: source, project: "local:other", title: "Source flow" };
+  const api: FlowApi = { ...fake.api, all: () => Promise.resolve({ ok: true, value: { flows: [current.value.flow, other] } }) };
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={api} />));
+  await settle();
+  expect(host.querySelector(".flow-trigger-label")?.textContent).toContain("「Source flow」结束后");
+  await selectNode("start");
+  expect(host.querySelector<HTMLSelectElement>("select[name='trigger-flow']")?.selectedOptions[0]?.textContent).toBe("Source flow");
+});
