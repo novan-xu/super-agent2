@@ -322,7 +322,7 @@ describe("light tasks", () => {
     const started = calls[0];
     if (started === undefined) throw new Error("The worker was not started");
     const ticket = started.task.ticket;
-    expect(await (await get("/api/tickets?scope=open")).json()).toEqual({ tickets: [] });
+    expect(await (await get("/api/tickets?scope=open")).json()).toMatchObject({ tickets: [{ id: ticket, light: "transfer", state: "working" }] });
     expect(hub.waiting.cards()).toEqual([]);
     run.show(ticket, 1, { kind: "phase", phase: "started", detail: "The worker started" });
     run.show(ticket, 1, { kind: "text", block: "progress", delta: "Internal worker output" });
