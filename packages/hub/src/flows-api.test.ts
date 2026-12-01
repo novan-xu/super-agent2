@@ -67,6 +67,22 @@ async function create(definition: unknown = { title: "Massing", description: "Si
 }
 
 describe("flows API", () => {
+  it("persists layout separately and ignores position-only proposals", async () => {
+    const flow = await create();
+    expect((await call("POST", `/api/flows/${flow.id}/layout`, { node: "start", position: { x: 120, y: 80 } })).status).toBe(200);
+    expect(hub.flows.revision(flow.id, 1)?.definition.graph.nodes[0]?.position).toEqual({ x: 120, y: 80 });
+    expect((await call("POST", `/api/flows/${flow.id}/layout`, { node: "start", position: { x: "invalid", y: 0 } })).status).toBe(400);
+    const moved = { title: "Massing", description: "Site to model", graph: graph() };
+    moved.graph.nodes[0] = { ...moved.graph.nodes[0]!, position: { x: 200, y: 100 } };
+    const response = await call("POST", `/api/flows/${flow.id}/revisions`, { definition: moved, basedOn: 1 });
+    expect((await response.json() as { revision: number }).revision).toBe(1);
+    expect(hub.flows.get(flow.id)?.revisions).toHaveLength(1);
+    expect(hub.flows.revision(flow.id, 1)?.definition.graph.nodes[0]?.position).toEqual({ x: 200, y: 100 });
+    const changed = await call("POST", `/api/flows/${flow.id}/revisions`, { definition: { ...moved, title: "Changed" }, basedOn: 1 });
+    expect((await changed.json() as { revision: number }).revision).toBe(2);
+    expect(hub.flows.revision(flow.id, 2)?.definition.graph.nodes[0]?.position).toEqual({ x: 200, y: 100 });
+  });
+
   it("creates a flow as a pending first revision that is not yet runnable", async () => {
     const flow = await create();
     expect(flow).toMatchObject({ project: "local:rhino", title: "Massing", description: "Site to model", latestRevision: 1, confirmedRevision: null, pending: 1 });

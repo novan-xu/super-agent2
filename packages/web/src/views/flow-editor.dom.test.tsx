@@ -58,6 +58,7 @@ function fakeApi() {
     },
     legacyProposal: () => ok({ flow: id }),
     flow: () => ok({ flow: detail() }),
+    layout: (_flow, node, position) => { calls.push(`layout ${node} ${position.x} ${position.y}`); return ok({}); },
     revision: (_flow, revision) => {
       const found = revisions[revision - 1]!;
       return ok({ revision: { ...detail().revisions[revision - 1]!, definition: found.definition, problems: checkFlowDefinition(found.definition, { runnable: true }).problems } });
@@ -162,6 +163,25 @@ it("shows the all-projects hint and one creation state when there are no flows",
   expect(host.querySelector(".flows-chat")).toBeNull();
   await click(host.querySelector(".flows-empty-new")!);
   expect(fake.calls).toContain("create null");
+});
+
+it("saves a node drag without making a revision", async () => {
+  const fake = fakeApi();
+  await act(async () => root.render(<Page api={fake.api} topics={() => undefined} />));
+  await settle();
+  await click(button(text("flows.new")));
+  const node = host.querySelector(".flow-node[data-node='trigger-1']")!;
+  const surface = host.querySelector(".flow-surface")!;
+  await act(async () => {
+    node.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 24, clientY: 32 }));
+    surface.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 150, clientY: 160 }));
+    surface.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: 150, clientY: 160 }));
+  });
+  await settle();
+  expect(fake.calls).toContain("layout trigger-1 150 152");
+  expect(fake.revisions).toHaveLength(1);
+  expect(host.textContent).not.toContain(text("flows.unsaved"));
+  expect(button(text("flows.save")).disabled).toBe(true);
 });
 
 it("builds a flow with every kind of node, shows and fixes its problems, saves and confirms it", async () => {

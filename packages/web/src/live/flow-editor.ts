@@ -28,7 +28,6 @@ export type FlowEditAction =
   | { readonly type: "load"; readonly definition: FlowDefinition }
   | { readonly type: "add"; readonly kind: FlowPaletteKind; readonly title: string; readonly position?: FlowPosition }
   | { readonly type: "insert"; readonly node: (id: string, position: FlowPosition) => FlowNode }
-  | { readonly type: "begin" }
   | { readonly type: "drag"; readonly node: string; readonly position: FlowPosition }
   | { readonly type: "update"; readonly node: string; readonly value: FlowNode }
   | { readonly type: "remove"; readonly node: string }
@@ -152,11 +151,9 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       const node = action.node(id, { x: 24, y: lowest + rowGap });
       return change(state, { nodes: [...graph.nodes, node], edges: graph.edges }, { node: node.id });
     }
-    case "begin":
-      return { ...state, past: [...state.past, state.draft].slice(-historyLimit), future: [] };
     case "drag": {
-      const nodes = graph.nodes.map((node) => node.id === action.node ? { ...node, position: { x: Math.round(action.position.x), y: Math.round(action.position.y) } } : node);
-      return { ...state, draft: { ...state.draft, graph: { nodes, edges: graph.edges } }, dirty: true };
+      const move = (definition: FlowDefinition): FlowDefinition => ({ ...definition, graph: { ...definition.graph, nodes: definition.graph.nodes.map((node) => node.id === action.node ? { ...node, position: { x: Math.round(action.position.x), y: Math.round(action.position.y) } } : node) } });
+      return { ...state, draft: move(state.draft), past: state.past.map(move), future: state.future.map(move) };
     }
     case "update": {
       if (!graph.nodes.some((node) => node.id === action.node)) return state;

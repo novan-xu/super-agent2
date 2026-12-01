@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   checkFlowDefinition,
   FlowDefinition,
   FlowExport,
   flowExportFormat,
+  type FlowPosition,
   type FlowDetail,
   FlowOrigin,
   type FlowProblem,
@@ -51,6 +53,7 @@ export interface Flows {
   create(project: string | null, definition: unknown, origin?: FlowOrigin, topic?: string): FlowDetail;
   remove(id: string): boolean;
   propose(id: string, definition: unknown, origin: FlowOrigin, basedOn?: number): { readonly flow: FlowDetail; readonly revision: number };
+  layout(id: string, node: string, position: FlowPosition): void;
   confirm(id: string, revision: number): FlowDetail;
   discard(id: string, revision: number): FlowDetail;
   exportRevision(id: string, revision: number): FlowExport | undefined;
@@ -79,6 +82,8 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
   const setTopic = connection.prepare("UPDATE flows SET topic = ? WHERE id = ? AND topic IS NULL");
   const touch = connection.prepare("UPDATE flows SET updated_at = ? WHERE id = ?");
   const setConfirmed = connection.prepare("UPDATE flows SET confirmed_revision = ?, updated_at = ? WHERE id = ?");
+  const selectLayout = connection.prepare("SELECT node, x, y FROM flow_layouts WHERE flow = ?");
+  const saveLayout = connection.prepare("INSERT INTO flow_layouts (flow, node, x, y) VALUES (?, ?, ?, ?) ON CONFLICT (flow, node) DO UPDATE SET x = excluded.x, y = excluded.y");
   const listeners = new Set<(flow: string, project: string | null) => void>();
 
   const transaction = <T>(write: () => T): T => {
@@ -97,6 +102,11 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
   };
 
   const definitionOf = (row: RevisionRow): FlowDefinition => FlowDefinition.parse(JSON.parse(row.definition));
+  const withLayout = (id: string, definition: FlowDefinition): FlowDefinition => {
+    const rows = z.array(z.object({ node: z.string(), x: z.number(), y: z.number() })).parse(selectLayout.all(id));
+    const positions = new Map(rows.map(({ node, x, y }) => [node, { x, y }]));
+    return { ...definition, graph: { ...definition.graph, nodes: definition.graph.nodes.map((node) => positions.has(node.id) ? { ...node, position: positions.get(node.id)! } : node) } };
+  };
   const stateOf = (row: RevisionRow, confirmed: number | null): FlowRevisionSummary["state"] => {
     if (row.confirmed_at !== null) return "confirmed";
     if (row.discarded_at !== null) return "discarded";
@@ -164,8 +174,15 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     const definition = valid(value);
     const result = transaction(() => {
       const row = flowRow(id);
-      const latest = revisionsOf(id).at(-1)!.revision;
+      const last = revisionsOf(id).at(-1)!;
+      const latest = last.revision;
       if (basedOn !== undefined && basedOn !== latest) throw new FlowRefused(`The flow changed since revision ${basedOn}; read revision ${latest} and propose again.`, "conflict");
+      const before = definitionOf(last);
+      const withoutPositions = (item: FlowDefinition) => ({ ...item, graph: { ...item.graph, nodes: item.graph.nodes.map(({ position: _position, ...node }) => node) } });
+      if (isDeepStrictEqual(withoutPositions(before), withoutPositions(definition))) {
+        for (const node of definition.graph.nodes) if (node.position !== undefined) saveLayout.run(id, node.id, node.position.x, node.position.y);
+        return { project: row.project, revision: latest };
+      }
       const revision = addRevision(id, definition, origin, basedOn ?? latest);
       touch.run(clock.now(), id);
       return { project: row.project, revision };
@@ -194,7 +211,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       const row = FlowRow.optional().parse(selectFlow.get(id));
       const found = row === undefined ? undefined : RevisionRow.optional().parse(selectRevision.get(id, revision));
       if (row === undefined || found === undefined) return undefined;
-      const definition = definitionOf(found);
+      const definition = withLayout(id, definitionOf(found));
       return { ...summaryOf(found, row.confirmed_revision), definition, problems: [...checkFlowDefinition(definition, { runnable: true }).problems, ...(problemsOf?.(definition) ?? [])] };
     },
     confirmed: (id) => {
@@ -220,6 +237,10 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       return detail(id);
     },
     propose,
+    layout: (id, node, position) => {
+      flowRow(id);
+      saveLayout.run(id, node, position.x, position.y);
+    },
     confirm: (id, revision) => {
       const name = transaction(() => {
         const row = flowRow(id);

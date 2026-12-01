@@ -55,20 +55,29 @@ describe("the flow editor", () => {
     expect(removed.selected).toBeNull();
   });
 
-  it("undoes and redoes changes, keeping a drag as one step", () => {
+  it("undoes content changes without undoing a drag", () => {
     let state = run(editorOf(empty), { type: "add", kind: "trigger", title: "Start" }, { type: "describe", title: "Renamed", description: "About" });
-    state = run(state, { type: "begin" }, { type: "drag", node: "trigger-1", position: { x: 50.4, y: 60 } }, { type: "drag", node: "trigger-1", position: { x: 300.6, y: 90 } });
+    state = run(state, { type: "drag", node: "trigger-1", position: { x: 50.4, y: 60 } }, { type: "drag", node: "trigger-1", position: { x: 300.6, y: 90 } });
     expect(state.draft.graph.nodes[0]?.position).toEqual({ x: 301, y: 90 });
     expect(state.draft.description).toBe("About");
     const undone = run(state, { type: "undo" });
-    expect(undone.draft.graph.nodes[0]?.position).toEqual({ x: 24, y: 32 });
-    expect(undone.draft.title).toBe("Renamed");
-    const twice = run(undone, { type: "undo" }, { type: "undo" });
+    expect(undone.draft.graph.nodes[0]?.position).toEqual({ x: 301, y: 90 });
+    expect(undone.draft.title).toBe(empty.title);
+    const twice = run(undone, { type: "undo" });
     expect(twice.draft).toEqual(empty);
     expect(run(twice, { type: "undo" })).toBe(twice);
-    const redone = run(twice, { type: "redo" }, { type: "redo" }, { type: "redo" });
+    const redone = run(twice, { type: "redo" }, { type: "redo" });
     expect(redone.draft).toEqual(state.draft);
     expect(run(redone, { type: "add", kind: "input", title: "In" }).future).toEqual([]);
+  });
+
+  it("keeps a layout-only drag clean and out of history", () => {
+    const initial = run(editorOf(empty), { type: "add", kind: "trigger", title: "Start" });
+    const clean = editorOf(initial.draft);
+    const moved = run(clean, { type: "drag", node: "trigger-1", position: { x: 200, y: 100 } });
+    expect(moved.dirty).toBe(false);
+    expect(moved.past).toEqual([]);
+    expect(moved.draft.graph.nodes[0]?.position).toEqual({ x: 200, y: 100 });
   });
 
   it("loads a definition as a clean editor", () => {
