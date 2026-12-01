@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import type { PageRoute, SettingsSnapshot } from "@super-agent2/protocol";
+import { remotePeerPrefix, type PageRoute, type PeerStatus, type SettingsSnapshot } from "@super-agent2/protocol";
 import type { ReactNode } from "react";
 import { onlineCount, settingsGroups } from "../live/settings.js";
 import { pagePath, remoteName } from "../parts/app-path.js";
@@ -14,15 +14,22 @@ interface MoreViewProps {
   readonly memoryCount: number;
   readonly allowance: ReactNode;
   readonly status: ReactNode;
+  readonly peers: readonly PeerStatus[];
 }
 
-export function MoreView({ navigate, settings, memoryCount, allowance, status }: MoreViewProps) {
+export function MoreView({ navigate, settings, memoryCount, allowance, status, peers }: MoreViewProps) {
   const machines = settings?.machines ?? [];
   const entry = (route: PageRoute, label: string, icon: IconName, badge?: ReactNode) => {
     const localRemote = route.view === "remote" && remoteName() !== undefined;
-    return <a className="nav-btn" href={localRemote ? "/remote" : pagePath(route)}
-      onClick={localRemote ? undefined : (event) => followLink(event, () => navigate(route))}>
-      <Icon name={icon} /><span className="nav-label">{label}</span>{badge}<Icon name="chev" size={16} />
+    const solePeer = route.view === "remote" && peers.length === 1 ? peers[0] : undefined;
+    const offline = solePeer !== undefined && !solePeer.online;
+    const href = localRemote ? "/remote" : route.view === "remote" && solePeer?.online ? `${remotePeerPrefix(solePeer.name)}/` : pagePath(route);
+    return <a className="nav-btn" href={href} aria-disabled={offline || undefined}
+      onClick={localRemote || solePeer?.online ? undefined : (event) => {
+        if (offline) event.preventDefault();
+        else followLink(event, () => navigate(route));
+      }}>
+      <Icon name={icon} /><span className="nav-label">{label}{offline ? ` · ${text("remote.offline")}` : ""}</span>{badge}<Icon name="chev" size={16} />
     </a>;
   };
   return <div className="page more-page">
