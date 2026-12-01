@@ -41,10 +41,10 @@ function followConversation(workspace: Workspace, index: number, tab: PageTab, p
   const topic = recentTopic(topics, scope);
   const route = conversationPage(topic?.id ?? null, scope);
   const address: Address = { route };
-  const existing = workspace.panes[index]?.tabs.find(({ address: entry }) =>
-    (route.view === "daily" && entry.route.view === "daily")
+  const existing = workspace.panes[index]?.tabs.find(({ address: entry }) => entry.preview === undefined &&
+    ((route.view === "daily" && entry.route.view === "daily")
     || (entry.route.view === "code" && route.view === "code" && entry.route.conversation === route.conversation
-      && sameProject(projectOf(entry.route, topics), project)));
+      && sameProject(projectOf(entry.route, topics), project))));
   const samePage = tab.address.route.view === route.view || tab.address.route.view === "home" && route.view === "code";
   const next = existing !== undefined ? selectTab(workspace, index, existing.id)
     : samePage ? editTab(workspace, tab.id, (previous) => ({ ...previous, address, title: undefined }))
@@ -57,7 +57,7 @@ function followProject(workspace: Workspace, source: number, project: Project, t
   let next = workspace;
   for (const index of byDistance(workspace, source)) {
     const tab = activeTab(next, index);
-    if (!next.panes[index]?.linked || tab === undefined || sameProject(projectOf(tab.address.route, topics), project)) continue;
+    if (!next.panes[index]?.linked || tab === undefined || tab.address.preview !== undefined || sameProject(projectOf(tab.address.route, topics), project)) continue;
     if (tab.address.route.view === "tickets") {
       next = editTab(next, tab.id, (previous) => ({ ...previous, address: { route: { view: "tickets", repository: project } }, selectedTicket: undefined }));
     } else if (conversationRoute(tab.address.route)) {
@@ -69,7 +69,7 @@ function followProject(workspace: Workspace, source: number, project: Project, t
 
 export function syncFromPane(workspace: Workspace, source: number, topics: readonly Conversation[]): Workspace {
   const tab = activeTab(workspace, source);
-  if (!workspace.panes[source]?.linked || tab === undefined) return workspace;
+  if (!workspace.panes[source]?.linked || tab === undefined || tab.address.preview !== undefined) return workspace;
   const project = projectOf(tab.address.route, topics);
   return project === undefined ? workspace : followProject(workspace, source, project, topics);
 }
@@ -83,12 +83,12 @@ export function togglePaneLink(workspace: Workspace, index: number, topics: read
 
 export function openCanvasTicket(workspace: Workspace, source: number, board: string, ticket: CanvasTicket, topics: readonly Conversation[], detail: boolean): Workspace {
   const boardTab = activeTab(workspace, source);
-  if (boardTab?.id !== board || boardTab.address.route.view !== "tickets") return workspace;
+  if (boardTab?.id !== board || boardTab.address.preview !== undefined || boardTab.address.route.view !== "tickets") return workspace;
   const neighbors = byDistance(workspace, source);
   const linkedConversation = workspace.panes[source]?.linked && ticket.conversation !== null
     ? neighbors.find((index) => {
       const tab = activeTab(workspace, index);
-      return workspace.panes[index]?.linked && tab !== undefined && conversationRoute(tab.address.route);
+      return workspace.panes[index]?.linked && tab !== undefined && tab.address.preview === undefined && conversationRoute(tab.address.route);
     })
     : undefined;
   let next = editTab(workspace, board, (tab) => ({ ...tab, selectedTicket: ticket.id }));

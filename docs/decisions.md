@@ -4501,3 +4501,16 @@ Other options were to keep separate hand-written preset styles or attempt to upd
   A pending card keeps its start dialog and can still open the associated topic.
 - **Why:** The selected card and its conversation can be seen together, and starting a pending ticket still uses its existing confirmation.
 - **Other options:** Switch the board to the card's project, immediately activate every detail tab, or bypass the pending ticket's start dialog.
+
+## 2026-12-01 — File previews in panes (#461)
+
+- **Chosen:** Prefer the next pane in layout order for a new file preview, fall back to the previous pane at the end, and reuse an open tab for the same file anywhere in the workspace.
+  Selecting another file in a group updates the current preview tab unless that file already has its own tab.
+- **Why:** A consistent placement rule keeps the source visible and uses the current divider, while file groups can be browsed from one tab.
+- **Other options:** Keep a dedicated preview pane, or create one tab for each file visited in a group.
+
+- **Chosen:** Open the new-browser-tab action in a standalone in-app viewer, using the current file in the address fragment.
+  Save the other files in the group with the workspace on desktop and the preview's history entry on phones.
+- **Why:** The viewer can display the same safe formats in a separate tab and restore the group's current file in the workspace.
+  The fragment keeps preview details in the browser when it loads the source page.
+- **Other options:** Open the raw file endpoint in the browser, or add a separate server route for previews.

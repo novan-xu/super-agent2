@@ -73,6 +73,7 @@ const shapes = {
   ),
   back: <path d="M15 5l-7 7 7 7" />,
   ext: <path d="M8 16L16 8M9.5 8H16v6.5" />,
+  download: <path d="M12 3.5v11m-4-4 4 4 4-4M5 16v4h14v-4" />,
   machine: (
     <>
       <rect x="3" y="4.5" width="18" height="12" rx="1.5" />

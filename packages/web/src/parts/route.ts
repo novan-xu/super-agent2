@@ -1,4 +1,5 @@
 import { cardParameter, type PageRoute, type TopicScope, pagePath as protocolPath, pageRoute, remotePeerRoute } from "@super-agent2/protocol";
+import { type PreviewPage, previewFromHash, previewHash } from "../live/file-preview.js";
 import { appPath } from "./app-path.js";
 
 export type Navigate = (route: PageRoute, replace?: boolean) => void;
@@ -8,6 +9,7 @@ export interface Address {
   readonly route: PageRoute;
   readonly card?: string | undefined;
   readonly hash?: string | undefined;
+  readonly preview?: PreviewPage | undefined;
 }
 
 export function conversationPage(conversation: string | null, scope?: TopicScope, entry?: string): PageRoute {
@@ -33,13 +35,15 @@ export function addressOf(url: URL): Address | undefined {
   const parsed = pageRoute(pathname, url.search);
   if (parsed === undefined) return undefined;
   const route = namedPage(parsed);
-  return { route, card: url.searchParams.get(cardParameter) || undefined, hash: url.hash || undefined };
+  const preview = previewFromHash(url);
+  return { route, card: url.searchParams.get(cardParameter) || undefined, hash: preview === undefined ? url.hash || undefined : undefined,
+    ...(preview === undefined ? {} : { preview }) };
 }
 
-export function addressPath({ route, card, hash }: Address, prefix = true): string {
+export function addressPath({ route, card, hash, preview }: Address, prefix = true): string {
   const path = protocolPath(route);
   const query = card === undefined ? "" : (path.includes("?") ? "&" : "?") + cardParameter + "=" + encodeURIComponent(card);
-  const result = path + query + (hash ?? "");
+  const result = path + query + (preview === undefined ? hash ?? "" : previewHash(preview));
   return prefix ? appPath(result) : result;
 }
 

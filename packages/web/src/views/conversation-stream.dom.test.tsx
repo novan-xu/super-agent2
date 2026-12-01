@@ -107,6 +107,38 @@ it("shows the global brain model alongside the default workbench and updates it 
   expect(brainLine()).toBe(text("brain.offline"));
 });
 
+it("opens conversation attachments in another pane and reuses an open file tab", async () => {
+  const image = { id: "a".repeat(32), name: "garden.png", size: 42, mediaType: "image/png" };
+  const notes = { id: "b".repeat(32), name: "garden-notes.txt", size: 16, mediaType: "text/plain" };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === `/api/attachments/${notes.id}` ? new Response("Greenhouse notes")
+    : path === "/api/conversations?all=1" ? Response.json({ conversations: topics, repositories, brain: { linked: true } })
+    : Response.json({}, { status: 404 })));
+  await open("/code");
+  const conversation = topics[1]!;
+  await act(async () => {
+    const watch = lastWatch();
+    if (watch.type !== "watch.stream") throw new Error("Missing conversation stream");
+    showPage(watch.subscription, [{
+      position: 1, topic: { id: conversation.id, title: conversation.title, repository: conversation.repository },
+      entry: { id: "files", kind: "owner", conversation: conversation.id, seq: 1, at, text: "Attachments", taken: true, attachments: [image, notes] },
+    }]);
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("workspace.layout.columnsTwo")}"]`)!.click());
+  const panes = [...host.querySelectorAll(".workspace-pane")];
+  const opener = panes[0]!.querySelector<HTMLAnchorElement>(".att-image")!;
+  await act(async () => opener.click());
+  expect(panes[0]?.querySelector(".conv .fv")).toBeNull();
+  expect(panes[0]?.querySelector(".conv")).not.toBeNull();
+  expect(panes[1]?.querySelector(".fv-image")?.getAttribute("alt")).toBe(image.name);
+  expect(panes[1]?.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain("garden.png · 代码");
+  await act(async () => opener.click());
+  expect(panes[1]?.querySelectorAll('[role="tab"]')).toHaveLength(1);
+  await act(async () => panes[1]!.querySelector<HTMLButtonElement>(".fv-next")!.click());
+  expect(panes[1]?.querySelector(".fv-header strong")?.textContent).toBe(notes.name);
+  expect(panes[1]?.querySelector(".fv-text")?.textContent).toBe("Greenhouse notes");
+  expect(panes[1]?.querySelectorAll('[role="tab"]')).toHaveLength(1);
+});
+
 it("uses separate watches, drafts and send destinations for two visible conversation tabs", async () => {
   const sent: [string, string][] = [];
   const fetchTopic = async (path: string, request?: RequestInit) => {
