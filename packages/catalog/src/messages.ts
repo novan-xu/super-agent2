@@ -654,7 +654,6 @@ export const messages = {
   "viewer.rendered": "渲染",
   "viewer.download": "下载",
   "viewer.openTab": "在新标签页打开",
-  "viewer.tabTitle": "{file} · {source}",
   "viewer.close": "关闭",
   "viewer.previous": "上一个",
   "viewer.next": "下一个",

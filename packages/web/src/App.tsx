@@ -120,7 +120,7 @@ function knownTitle(route: PageRoute, page: PageState): string | undefined {
 
 function tabTitle(tab: PageTab, page: PageState): string {
   const { route } = tab.address;
-  if (tab.address.preview !== undefined) return text("viewer.tabTitle", { file: tab.address.preview.file.name, source: viewTitle(viewOf(route)) });
+  if (tab.address.preview !== undefined) return `${tab.address.preview.file.name} · ${viewTitle(viewOf(route))}`;
   const known = knownTitle(route, page) ?? tab.title;
   if (known !== undefined) return known;
   if (route.view === "ticket") return text("workspace.ticket", { number: route.ticket });
