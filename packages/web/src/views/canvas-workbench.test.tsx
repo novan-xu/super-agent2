@@ -18,6 +18,25 @@ const props: CanvasWorkbenchProps = {
 };
 
 describe("workbench canvas", () => {
+  it("shows active light tasks separately in the matching scope", () => {
+    const daily = ticket(8, { light: "transfer", repository: null, state: "waiting", startBlock: { en: "Waiting for a machine", zh: "等待机器" } });
+    const project = ticket(9, { light: "agent_wring", repository: null, project: "Org/One", state: "working", work: workStatus() });
+    const finished = ticket(10, { light: "transfer", state: "delivered" });
+    const tickets = [daily, project, finished];
+    const all = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} waiting={{ ...initialWaiting, known: true }} />);
+    expect(all).toContain("正在跑的轻任务");
+    expect(all).toContain("等待机器");
+    expect(all).toContain('href="/tickets/9"');
+    expect(all).not.toContain("工作 10");
+    expect(all).not.toContain("wb-chain");
+    const scoped = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} repository="org/one" waiting={{ ...initialWaiting, known: true }} />);
+    expect(scoped).toContain("工作 9");
+    expect(scoped).not.toContain("工作 8");
+    const dailyView = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} repository={null} waiting={{ ...initialWaiting, known: true }} />);
+    expect(dailyView).toContain("工作 8");
+    expect(dailyView).not.toContain("工作 9");
+  });
+
   it("scopes work to a repository or daily tickets", () => {
     const related = ticket(4, { project: "Org/One", repository: null, form: "task", kind: "operation", issues: [] });
     const tickets = [...props.tickets, related];

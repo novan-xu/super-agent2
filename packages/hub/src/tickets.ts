@@ -698,7 +698,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const selectLastSeq = connection.prepare("SELECT MAX(seq) AS seq FROM ticket_moves WHERE ticket_id = ?");
   const selectAll = connection.prepare("SELECT * FROM tickets WHERE (? OR light IS NULL) ORDER BY created_at DESC, id DESC LIMIT ?");
   const selectOpen = connection.prepare(
-    `SELECT * FROM tickets WHERE state IN (${openTicketStates.map(() => "?").join(", ")}) AND (? OR light IS NULL) ORDER BY created_at DESC, id DESC LIMIT ?`,
+    `SELECT * FROM tickets WHERE state IN (${openTicketStates.map(() => "?").join(", ")}) AND (? OR light IS NULL OR state IN ('pending', 'waiting', 'working')) ORDER BY created_at DESC, id DESC LIMIT ?`,
   );
   const selectByIssue = connection.prepare("SELECT DISTINCT ticket_id FROM ticket_issues WHERE repository = ? AND number = ? ORDER BY ticket_id");
   const selectWaitingFor = connection.prepare("SELECT ticket_id FROM ticket_waits WHERE waits_for = ? ORDER BY ticket_id");
