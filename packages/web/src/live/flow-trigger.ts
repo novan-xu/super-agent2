@@ -12,7 +12,7 @@ export function describeCron(cron: string): string {
   const time = `${hour.padStart(2, "0")}:${minutes}`;
   if (weekday === "*") return text("flows.condition.daily", { time });
   if (weekday === "1-5") return text("flows.condition.weekdays", { time });
-  if (/^[0-7]$/.test(weekday)) return text("flows.condition.weekly", { day: text(`flows.condition.weekday.${Number(weekday) % 7}`), time });
+  if (/^[0-7]$/.test(weekday)) return text("flows.condition.weekly", { day: [text("flows.condition.weekday.0"), text("flows.condition.weekday.1"), text("flows.condition.weekday.2"), text("flows.condition.weekday.3"), text("flows.condition.weekday.4"), text("flows.condition.weekday.5"), text("flows.condition.weekday.6")][Number(weekday) % 7]!, time });
   return cron;
 }
 
