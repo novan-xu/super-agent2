@@ -447,9 +447,9 @@ const views = {
   ticket: {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
     ready: ".timeline",
-    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button", "timeline navigation": ".ticket-jump button" },
+    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button" },
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
-    desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close" },
+    desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
   },
   "code-preview": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),

@@ -158,7 +158,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
           </div>
         <div className="todo-topic">
           {todo.topic === null
-            ? <button className="ui-button ui-button-variant-ghost ui-button-size-sm" type="button" disabled={busy} onClick={() => void openTopic()}><Icon name="hub" size={15} />{text("todo.handoff")}</button>
+            ? done ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-sm" type="button" disabled={busy} onClick={() => void openTopic()}><Icon name="hub" size={15} />{text("todo.handoff")}</button>
             : <a className="ui-button ui-button-variant-ghost ui-button-size-sm" href={pagePath(topicRoute(todo.topic))} onClick={(event) => followLink(event, () => navigate(topicRoute(todo.topic!)))}><Icon name="chat" size={15} />{text("todo.openTopic")}</a>}
           {todo.sourceTopic == null ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-sm todo-source-topic" href={pagePath(topicRoute(todo.sourceTopic))}
             onClick={(event) => followLink(event, () => navigate(topicRoute(todo.sourceTopic!)))}><Icon name="chat" size={15} />{text("todo.sourceTopic")}</a>}

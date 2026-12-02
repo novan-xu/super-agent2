@@ -79,9 +79,11 @@ function seedPreviewDelivery(hub: Hub, ticket: number, topics: readonly string[]
   const title = { en: "Greenhouse maintenance notes", zh: "温室维护记录" };
   const notes = "已整理本周温室维护记录。";
   for (const topic of topics) hub.conversations.writeDelivery(topic, { ticket, title, text: notes, prompt: "", files });
-  const event = { kind: "delivered", text: notes, files, report: title } satisfies WorkEvent;
-  hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, 1, ?, ?)")
-    .run(ticket, at, JSON.stringify(event));
+  const progress = ["北区苗床", "南区苗床", "温室灌溉", "工具房"].map((area, index) =>
+    ({ kind: "text", block: `progress-${index}`, delta: `已核对${area}的维护记录。${paragraph}` }) satisfies WorkEvent);
+  const events = [...progress, { kind: "delivered", text: notes, files, report: title } satisfies WorkEvent];
+  const record = hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
+  events.forEach((event, index) => record.run(ticket, index + 1, at, JSON.stringify(event)));
 }
 
 async function seedTransfer(url: string, icon: Buffer): Promise<void> {
