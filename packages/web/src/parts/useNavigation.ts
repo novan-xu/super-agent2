@@ -1,6 +1,6 @@
 import type { Conversation, PageRoute } from "@super-agent2/protocol";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { activeTab, closeTab, defaultPages, editTab, findTab, freshWorkspace, isWorkspacePage, locateTab, openFileTab, openTab, readWorkspace, restoreAddress, selectTab, tabKey, writeWorkspace, type Workspace } from "../live/workspace.js";
+import { activeTab, closeTab, defaultPages, editTab, findTab, freshWorkspace, isWorkspacePage, locateTab, openFileTab, openTab, readWorkspace, restoreAddress, selectTab, switchLayout, tabKey, writeWorkspace, type Workspace } from "../live/workspace.js";
 import { type CanvasTicket, openCanvasTicket, syncFromPane, togglePaneLink } from "../live/workspace-links.js";
 import { type ViewFile, previewFiles } from "../live/file-preview.js";
 import { remoteName } from "./app-path.js";
@@ -8,6 +8,10 @@ import { type Address, type TicketOrigin, addressPath, browserAddress, namedPage
 
 const desktopQuery = "(min-width: 768px)";
 const isDesktop = () => window.matchMedia(desktopQuery).matches;
+export const defaultWorkspace = () => {
+  const workspace = freshWorkspace();
+  return window.matchMedia("(orientation: portrait)").matches ? switchLayout(workspace, "rowsTwo") : workspace;
+};
 function listenSize(change: () => void) {
   const query = window.matchMedia(desktopQuery);
   query.addEventListener?.("change", change);
@@ -106,7 +110,7 @@ export function useNavigation(topics: readonly Conversation[]) {
     const stored = readWorkspace(key, storageOf());
     const entry = workspaceEntry(new URL(window.location.href));
     if (!desktop) return stored ?? freshWorkspace();
-    if (stored === undefined && entry !== undefined) return freshWorkspace();
+    if (stored === undefined && entry !== undefined) return defaultWorkspace();
     if (stored === undefined) return restoreEntry(freshWorkspace(phone.address), phone.address, browserEntry());
     if (browserEntry().tab === undefined) {
       if (entry === "home") return stored;

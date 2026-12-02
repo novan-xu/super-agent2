@@ -21,6 +21,7 @@ export interface ProjectCreation {
 interface ProjectTabsProps {
   readonly projects: readonly ProjectItem[];
   readonly daily?: boolean;
+  readonly compact?: boolean;
   readonly label?: string;
   readonly addLabel?: string;
   readonly filterLabel?: string;
@@ -39,7 +40,7 @@ function belongs(scope: string | null | undefined, value: string | null): boolea
   return scope === undefined || (scope?.toLowerCase() ?? null) === (value?.toLowerCase() ?? null);
 }
 
-export function ProjectTabs({ projects, daily = true, label: tabsLabel, addLabel, filterLabel, closeLabel, creations = [], tickets, topics, waiting, selected, select, pin, order }: ProjectTabsProps) {
+export function ProjectTabs({ projects, daily = true, compact = false, label: tabsLabel, addLabel, filterLabel, closeLabel, creations = [], tickets, topics, waiting, selected, select, pin, order }: ProjectTabsProps) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
@@ -67,7 +68,7 @@ export function ProjectTabs({ projects, daily = true, label: tabsLabel, addLabel
   useLayoutEffect(() => {
     const container = strip.current;
     const active = container?.querySelector<HTMLElement>(".wb-tab.is-active");
-    if (container === null || container === undefined || active === null || active === undefined || !window.matchMedia("(max-width: 767px)").matches) return;
+    if (container === null || container === undefined || active === null || active === undefined) return;
     const bounds = container.getBoundingClientRect();
     const tabBounds = active.getBoundingClientRect();
     if (tabBounds.left < bounds.left) container.scrollLeft += tabBounds.left - bounds.left;
@@ -110,9 +111,9 @@ export function ProjectTabs({ projects, daily = true, label: tabsLabel, addLabel
   };
   const tab = (value: string | null | undefined, label: string, local = false, fixedTab = false) => {
     const matching = all.filter((ticket) => belongs(value, ticketProject(ticket)));
-    const waits = matching.some((ticket) => waiting.cards.some((card) => card.kind !== "hold" && card.ticket.id === ticket.id)) || (value == null && waiting.cards.some((card) => card.kind === "hold"));
+    const waits = daily && topics.some((topic) => belongs(value, topic.repository) && (topic.pendingQuestions?.length ?? 0) > 0 && (value !== null || topic.needsRepository !== true)) || matching.some((ticket) => waiting.cards.some((card) => card.kind !== "hold" && card.ticket.id === ticket.id)) || (value == null && waiting.cards.some((card) => card.kind === "hold"));
     const running = matching.some((ticket) => ticket.state !== "pending") || topics.some((topic) => belongs(value, topic.repository) && topic.state === "working");
-    const active = selected === value;
+    const active = selected === value || (typeof selected === "string" && typeof value === "string" && selected.toLowerCase() === value.toLowerCase());
     return <div data-repository={typeof value === "string" ? value : undefined} key={value === undefined ? "all" : value === null ? "daily" : value} className={`wb-tab${active ? " is-active" : ""}${preview !== null && preview.name === value ? " is-dragging" : ""}`}
       style={preview !== null && preview.name === value ? { transform: `translateX(${preview.offset}px)` } : undefined}>
       <button type="button" className="wb-tab-select" title={typeof value === "string" ? value : label} aria-label={label} aria-pressed={active} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } select(value); }}
@@ -157,12 +158,12 @@ export function ProjectTabs({ projects, daily = true, label: tabsLabel, addLabel
         onPointerCancel={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}
         onLostPointerCapture={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}>
         <span className={`dot dot--${waits ? "warn" : running ? "ok" : "mute"}`} role="img" aria-label={text(waits ? "workbench.mark.waits" : running ? "workbench.mark.runs" : "workbench.mark.idle")} />
-        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{matching.length > 0 ? <span className="count">{matching.length}</span> : null}
+        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{!compact && matching.length > 0 ? <span className="count">{matching.length}</span> : null}
       </button>
       {typeof value === "string" && !fixedTab ? <button type="button" className="wb-tab-close" aria-label={closeLabel === undefined ? text("workbench.closeRepository", { repository: value }) : closeLabel(value)} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
     </div>;
   };
-  return <div className="wb-tabs" aria-label={tabsLabel ?? text("conversation.repository")}>
+  return <div className={compact ? "wb-tabs wb-tabs--compact" : "wb-tabs"} aria-label={tabsLabel ?? text("conversation.repository")}>
     <div className="wb-tabs-scroll" ref={strip}>{tab(undefined, text("workbench.all"))}{daily ? tab(null, text("conversation.daily")) : null}{displayed.map((row) => tab(row.id, row.label, row.local === true))}{fixed.map((row) => tab(row.id, row.label, row.local === true, true))}</div>
     <div className="wb-add-wrap" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
       <button type="button" className="wb-add" aria-label={addLabel ?? text("workbench.openRepository")} aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}><Icon name="plus" /></button>

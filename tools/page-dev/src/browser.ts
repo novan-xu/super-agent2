@@ -134,6 +134,19 @@ async function checkCanvasGraphs(page: Page, graphs: LayoutFixture["graphs"]): P
   if (problem !== "") throw new Error(problem);
 }
 
+async function showLinkedWorkbench(page: Page): Promise<void> {
+  await page.locator(".wb-toolbar .repository-filter, .top .repository-filter").selectOption("demo/garden-notes");
+  await page.locator(".conv .composer").waitFor();
+  const collapse = page.locator(".conv").getByRole("button", { name: "收起话题列表" });
+  if (await collapse.isVisible()) await collapse.click();
+}
+
+async function showBoardCard(page: Page, selector: string): Promise<void> {
+  const card = page.locator(selector).first();
+  await card.waitFor();
+  await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
+}
+
 const views = {
   code: {
     route: { view: "home" },
@@ -186,7 +199,51 @@ const views = {
   "workbench-canvas": {
     route: { view: "tickets" },
     ready: ".wb-card",
-    targets: { ...canvas, "ticket repository selector": ".top .repository-filter", "graph gutters": ".wb-gutter" },
+    targets: { ...canvas, "project tabs": ".wb-tabs", "ticket repository selector": ".wb-toolbar .repository-filter", "graph gutters": ".wb-gutter" },
+  },
+  "workbench-portrait": {
+    route: { view: "home" },
+    ready: ".wb-card",
+    targets: canvas,
+    desktop: { "portrait panes": ".workspace-grid[data-layout=rowsTwo]", "linked conversation": ".conv", "pane divider": ".workspace-divider--rows" },
+    prepare: async (page, width) => {
+      if (width === "phone") {
+        await page.locator('.tabbar a[href="/tickets"]').click();
+        return;
+      }
+      await page.getByRole("button", { name: "上下双", exact: true }).click();
+      const canvas = page.locator(".wb-canvas");
+      const conversation = page.locator(".conv");
+      await showLinkedWorkbench(page);
+      const [board, chat] = await Promise.all([canvas.boundingBox(), conversation.boundingBox()]);
+      if (board === null || chat === null || board.y >= chat.y) throw new Error("Portrait workbench must precede the linked conversation");
+    },
+  },
+  "workbench-start": {
+    route: { view: "tickets" },
+    ready: ".wb-dialog[open] .wcard-where",
+    targets: { "start dialog": ".wb-dialog[open]", "start options": ".wb-dialog select", "start actions": ".wb-dialog .card-actions button" },
+    prepare: async (page, _width, fixture) => {
+      await page.locator(`.wb-slot[data-ticket="${fixture.startCard}"] .wb-card--pending`).click();
+    },
+  },
+  "workbench-hold": {
+    route: { view: "tickets" },
+    ready: '[data-card^="hold:"]',
+    targets: { "held command": '[data-card^="hold:"]', "hold actions": '[data-card^="hold:"] .card-actions' },
+    prepare: (page) => showBoardCard(page, '[data-card^="hold:"]'),
+  },
+  "workbench-stuck": {
+    route: { view: "tickets" },
+    ready: '.wb-holds [data-card^="stuck:"]',
+    targets: { "stuck card": '.wb-holds [data-card^="stuck:"]', "guidance input": '.wb-holds [data-card^="stuck:"] textarea' },
+    prepare: (page) => showBoardCard(page, '.wb-holds [data-card^="stuck:"]'),
+  },
+  "workbench-question": {
+    route: { view: "tickets", repository: "demo/garden-notes" },
+    ready: ".wb-question .question-card",
+    targets: { "waiting question": ".wb-question .question-card", "question options": ".wb-question .question-option" },
+    prepare: (page) => showBoardCard(page, ".wb-question"),
   },
   flows: {
     route: { view: "flows" },
@@ -514,7 +571,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
 
   await page.locator('.tabbar a[href="/tickets"]').click();
   const canvas = page.locator(".wb-canvas");
-  const filter = page.locator(".top .repository-filter");
+  const filter = page.locator(".wb-toolbar .repository-filter");
   await filter.selectOption("demo/garden-notes");
   const filtered = pagePath({ view: "tickets", repository: "demo/garden-notes" });
   await page.waitForURL(`**${filtered}`);
@@ -884,8 +941,22 @@ async function checkLegacyScheduleProposals(browser: Browser, url: string, fixtu
   }
 }
 
+async function checkWorkbenchPins(page: Page): Promise<void> {
+  const tabs = page.locator(".wb-tabs");
+  const repository = "demo/catalog-repository-01";
+  await tabs.locator(".wb-add").click();
+  await tabs.locator(".wb-repo-menu input").fill(repository);
+  await tabs.getByRole("button", { name: "catalog-repository-01", exact: true }).click();
+  await page.waitForURL(`**/tickets?repository=${encodeURIComponent(repository)}`);
+  const selected = tabs.locator(`[data-repository="${repository}"] .wb-tab-select`);
+  if (await selected.getAttribute("aria-pressed") !== "true") throw new Error("Pinning did not select the project");
+  await tabs.getByRole("button", { name: `取消置顶 ${repository}` }).click();
+  await page.waitForURL("**/tickets");
+  await selected.waitFor({ state: "detached" });
+}
+
 async function checkTicketFilter(page: Page, fixture: LayoutFixture): Promise<void> {
-  const filter = page.locator(".top .repository-filter");
+  const filter = page.locator(".wb-toolbar .repository-filter");
   await filter.selectOption("demo/garden-notes");
   await page.waitForURL((url) => url.pathname === "/tickets" && url.searchParams.get("repository") === "demo/garden-notes");
   await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).waitFor();
@@ -1073,13 +1144,14 @@ async function checkLoadSettings(page: Page): Promise<void> {
 
 async function visit(browser: Browser, url: string, fixture: LayoutFixture, name: ViewName, width: Width, mode: Mode): Promise<void> {
   const phone = width === "phone";
-  const viewport = mode.kind === "screenshot" && !phone && mode.desktopWidth !== undefined
-    ? { ...viewports.desktop, width: mode.desktopWidth } : viewports[width];
+  const viewport = mode.kind !== "screenshot" || phone ? viewports[width]
+    : name === "workbench-portrait" ? { width: mode.desktopWidth ?? 900, height: 1180 }
+      : { ...viewports.desktop, width: mode.desktopWidth ?? viewports.desktop.width };
   const page = await browser.newPage({
     viewport, colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
-  page.setDefaultTimeout(0);
+  page.setDefaultTimeout(name.startsWith("workbench-") ? 20_000 : 0);
   const pageError = new Promise<never>((_, reject) => {
     page.on("pageerror", reject);
     page.on("crash", () => reject(new Error("Chromium page crashed")));
@@ -1090,9 +1162,11 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       else await route.continue();
     });
     const view: View = views[name];
-    const route = typeof view.route === "function" ? view.route(fixture) : view.route;
+    const linkedWorkbench = mode.kind === "screenshot" && !phone && name === "workbench-canvas";
+    const route = linkedWorkbench ? { view: "home" } as const : typeof view.route === "function" ? view.route(fixture) : view.route;
     const response = await page.goto(url + pagePath(route), { waitUntil: "domcontentloaded" });
     if (response?.ok() !== true) throw new Error(`Could not load ${pagePath(route)} (HTTP ${response?.status() ?? "unknown"})`);
+    if (linkedWorkbench) await showLinkedWorkbench(page);
     await view.prepare?.(page, width, fixture);
     const ready = typeof view.ready === "function" ? view.ready(width) : view.ready;
     await page.locator(ready).first().waitFor();
@@ -1130,6 +1204,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await checkCanvasColumns(page, width);
       await checkCanvasGraphs(page, fixture.graphs);
       await checkTicketFilter(page, fixture);
+      if (!phone) await checkWorkbenchPins(page);
     }
     if (mode.kind === "check" && name === "flows-menu") await checkRepositoryMenu(page);
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
@@ -1193,22 +1268,30 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       }));
       if (mode.kind === "check" && issues.length === 0) await checkFilePreview(page, width, name as FileViewName, fixture);
     }
-    if (mode.kind === "check" && name === "workbench-canvas" && issues.length === 0) {
-      await page.locator(`.wb-slot[data-ticket="${fixture.startCard}"] .wb-card--pending`).click();
-      const dialog = page.locator(".wb-dialog[open]");
-      await dialog.locator(".wcard-where").waitFor();
-      if (mode.kind === "check") {
-        await checkStartActions(page, ".wb-dialog[open] .start-actions");
-        const options = await dialog.locator("select option:checked").allTextContents();
-        if (!options.includes("指定 mac-mini") || !options.includes("指定 Claude Code")) {
-          issues.push("Start card is missing the pinned machine or engine label");
-        }
-        issues.push(...await checkLayout(page, width, {
-          "start card": ".wb-dialog[open]",
-          "start choices": ".wb-dialog select",
-          "start button": ".wb-dialog .card-actions button",
-        }));
+    if (mode.kind === "check" && name === "workbench-hold" && issues.length === 0) {
+      const command = page.locator('[data-card^="hold:"]');
+      if (!(await command.textContent())?.includes("触发依据")) issues.push("Hold card is missing the evidence");
+      if (!phone) {
+        await command.getByRole("button", { name: "拒绝", exact: true }).click();
+        await command.waitFor({ state: "detached" });
       }
+    }
+    if (mode.kind === "check" && name === "workbench-start" && issues.length === 0) {
+      await checkStartActions(page, ".wb-dialog[open] .start-actions");
+      const dialog = page.locator(".wb-dialog[open]");
+      const options = await dialog.locator("select option:checked").allTextContents();
+      if (!options.includes("指定 mac-mini") || !options.includes("指定 Claude Code")) {
+        issues.push("Start card is missing the pinned machine or engine label");
+      }
+      if (!(await dialog.locator(".wb-start-plan").textContent())?.includes("发布复核后的巡检记录")) {
+        issues.push("Start card is missing a later dependent ticket");
+      }
+    }
+    if (mode.kind === "check" && name === "workbench-question" && issues.length === 0 && !phone) {
+      const question = page.locator(".wb-question");
+      await question.getByRole("radio", { name: "归档记录" }).check();
+      await question.getByRole("button", { name: "提交" }).click();
+      await page.locator(".question-card--replied").getByText("已回答").waitFor();
     }
     if (mode.kind === "check" && name === "code") {
       const chain = page.locator(".conversation-chains").first();
@@ -1220,7 +1303,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       process.stdout.write(`Layout passed for ${name} at ${width} (${viewports[width].width}px)\n`);
     } else {
       if (name === "appearance") await page.locator("#chat-font-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
-      if (name === "ticket" && phone) await page.locator(".panel-toggle").click();
+      if (name === "ticket") await page.locator(".dhead").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
       if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();

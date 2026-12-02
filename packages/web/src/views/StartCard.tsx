@@ -25,6 +25,7 @@ export interface StartCardProps {
   readonly card: Card;
   readonly use: CardUse;
   readonly focused: boolean;
+  readonly inDialog?: boolean;
   readonly start: () => void;
   readonly choose: (change: ChoiceChange) => void;
   readonly stop?: (ticket: number) => Promise<boolean>;
@@ -136,7 +137,7 @@ export function MissingChoices({ card }: { readonly card: Card }) {
   );
 }
 
-export function StartCard({ card, use, focused, start, choose, stop }: StartCardProps) {
+export function StartCard({ card, use, focused, start, choose, stop, inDialog = false }: StartCardProps) {
   const { ticket } = card;
   const repository = ticketProject(ticket);
   const sending = use.step === "sending";
@@ -155,7 +156,7 @@ export function StartCard({ card, use, focused, start, choose, stop }: StartCard
         {ticket.difficulty === null ? null : <span className="chip">{text(`ticket.difficulty.${ticket.difficulty}`)}</span>}
         {ticket.platform === null ? null : <span className="chip">{text(`ticket.platform.${ticket.platform}`)}</span>}
       </div>
-      {ticket.issues.length > 0 ? null : (
+      {inDialog || ticket.issues.length > 0 ? null : (
         <>
           <p className="card-title"><TicketCodeLabel code={ticket.code} /> {chineseOf(ticket.title)}</p>
           <p className="chain-reason">{chineseOf(ticket.summary)}</p>

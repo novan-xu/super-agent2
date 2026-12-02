@@ -133,7 +133,7 @@ export function Decisions({ ticket, review }: { readonly ticket: Ticket; readonl
         <h2 id={id}>{text("decision.list")}</h2>
         {open === 0 ? null : <span className="count count--hot">{open}</span>}
       </div>
-      <div className="mem-list" role="list" aria-labelledby={id}>
+      <div className="decision-list" role="list" aria-labelledby={id}>
         {ticket.decisions.map((decision) => (
           <DecisionRow key={decision.id} ticket={ticket.id} repository={ticketProject(ticket)} decision={decision} review={review} />
         ))}

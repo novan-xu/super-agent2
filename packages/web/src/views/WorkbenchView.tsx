@@ -17,7 +17,7 @@ import { ChainNumbers, engineName, momentOf, PhaseStatus, problemLines, problemT
 export interface CardActions {
   stop(ticket: number): Promise<boolean>;
   answer(key: string, verdict: Verdict): void;
-  start(keys: readonly string[]): void;
+  start(keys: readonly string[], fingerprints?: Readonly<Record<string, string>>): void;
   choose(key: string, change: ChoiceChange): void;
   answerStuck(key: string, answer: StuckAnswer, words: string): void;
 }

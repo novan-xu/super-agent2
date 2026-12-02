@@ -686,12 +686,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
   const id = detail?.id ?? null;
 
   useLayoutEffect(() => {
-    following.current = true;
+    following.current = !ticket?.decisions.some((decision) => decision.verdict === null);
     const main = scroller();
     if (main === null) {
       return;
     }
-    main.scrollTop = main.scrollHeight;
+    main.scrollTop = following.current ? main.scrollHeight : 0;
     const scrolled = () => {
       const distance = main.scrollHeight - main.scrollTop - main.clientHeight;
       following.current = distance < nearBottom;
@@ -754,7 +754,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
 
   if (detail === null || ticket === null) {
     return (
-      <div className="page" ref={page}>
+      <div className="page ticket-page" ref={page}>
         <div className="dhead">{backLink}</div>
         {detail?.missing === true ? (
           <div className="empty">
@@ -769,7 +769,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
   const repository = ticketProject(ticket);
 
   return (
-    <div className="page" ref={page}>
+    <div className="page ticket-page" ref={page}>
       <div className="dhead">
         {backLink}
         <div className="meta-row">

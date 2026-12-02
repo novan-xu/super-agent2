@@ -24,19 +24,23 @@ export function HoldCard({ card, use, focused, answer }: HoldCardProps) {
   return (
     <article className={focused ? "wcard wcard--focus" : "wcard"} id={`card-${card.key}`} data-card={card.key} aria-labelledby={`card-${card.key}-form`}>
       <div className="wcard-kind">
-        <span className="chip chip--warn" id={`card-${card.key}-form`}>
+        <h3 id={`card-${card.key}-form`}>
           {hold.description}
-        </span>
-        <span className="chip chip--mono" title={text("hold.target")} aria-label={text("hold.target")} role="img">
+        </h3>
+        <span className="chip chip--mono" title={text("hold.target")}>
           <Icon name="terminal" />
-          <span aria-hidden="true">{command.target}</span>
+          <span><span className="sr-only">{text("hold.target")} </span>{command.target}</span>
         </span>
-        <span className="chip chip--mono" title={text("hold.account")} aria-label={text("hold.account")} role="img">
+        <span className="chip chip--mono" title={text("hold.account")}>
           <Icon name="user" />
-          <span aria-hidden="true">{command.account}</span>
+          <span><span className="sr-only">{text("hold.account")} </span>{command.account}</span>
         </span>
         <span className="od-fill num">{clockOf(card.at)}</span>
       </div>
+      {hold.evidence === "" || hold.evidence === command.command ? null : <p className="hold-evidence"><strong>{text("hold.evidence")}</strong>
+        <code>{rawSegments(hold.evidence).map((segment, index) => segment.hidden
+          ? <mark key={index} className="raw-hidden" title={text("hold.hidden")}>{segment.text}</mark> : segment.text)}</code>
+      </p>}
       <pre className="raw" tabIndex={0} aria-label={text("hold.command")}>
         {rawSegments(command.command).map((segment, index) =>
           segment.hidden ? (

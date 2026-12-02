@@ -36,6 +36,16 @@ export function topicInScope(topic: { readonly repository: string | null; readon
 export const ConversationState = z.enum(["idle", "working"]);
 export type ConversationState = z.infer<typeof ConversationState>;
 
+const entryBase = {
+  id: z.string().min(1),
+  conversation: ConversationId,
+  seq: z.number().int().positive(),
+  at: z.number().int(),
+};
+
+export const QuestionEntry = z.object({ ...entryBase, kind: z.literal("question"), turn: z.string(), questions: Questions, answer: z.union([z.object({ kind: z.literal("card"), answers: QuestionAnswers }), z.object({ kind: z.literal("message"), text: z.string() })]).nullable() });
+export type QuestionEntry = z.infer<typeof QuestionEntry>;
+
 export const Conversation = z.object({
   id: ConversationId,
   title: z.string(),
@@ -50,6 +60,7 @@ export const Conversation = z.object({
   provider: Provider.nullable(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
+  pendingQuestions: z.array(QuestionEntry).optional(),
   preview: z.object({
     text: z.string(),
     at: z.number().int().optional(),
@@ -78,13 +89,6 @@ export type Turn = z.infer<typeof Turn>;
 
 export const ToolState = z.enum(["running", "done", "failed"]);
 export type ToolState = z.infer<typeof ToolState>;
-
-const entryBase = {
-  id: z.string().min(1),
-  conversation: ConversationId,
-  seq: z.number().int().positive(),
-  at: z.number().int(),
-};
 
 export const OwnerEntry = z.object({
   ...entryBase,
@@ -133,9 +137,6 @@ export const ToolEntry = z.object({
   state: ToolState,
 });
 export type ToolEntry = z.infer<typeof ToolEntry>;
-
-export const QuestionEntry = z.object({ ...entryBase, kind: z.literal("question"), turn: z.string(), questions: Questions, answer: z.union([z.object({ kind: z.literal("card"), answers: QuestionAnswers }), z.object({ kind: z.literal("message"), text: z.string() })]).nullable() });
-export type QuestionEntry = z.infer<typeof QuestionEntry>;
 
 export const ChainsEntry = z.object({ ...entryBase, kind: z.literal("chains"), turn: z.string(), chains: z.array(z.object({ ticket: z.number().int().positive(), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) })) });
 export type ChainsEntry = z.infer<typeof ChainsEntry>;

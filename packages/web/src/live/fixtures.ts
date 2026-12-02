@@ -172,7 +172,7 @@ export function startCard(
     readonly choice?: Partial<StartChoice>;
     readonly machines?: readonly MachineChoice[];
   } = {},
-): WaitingCard {
+): Extract<WaitingCard, { kind: "start" }> {
   return {
     kind: "start",
     key: `start:${id}`,

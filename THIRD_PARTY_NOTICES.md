@@ -17,3 +17,6 @@ Required Notice: For a commercial license, contact licenses@openbot.run.
 | `src/renderer/src/styles/app-shell.css`, `packages/ui/src/features/sidebar/SidebarAgentRow.tsx`, `sidebar-tabs.css`, `sidebar-filter.css`, `sidebar-threads.css` | `packages/web/src/views/TopicBrowser.tsx`, `packages/web/src/styles/topics.css` |
 | `packages/ui/src/features/conversation/threads/ThreadTabs.tsx`, `styles/agent-threads.css`, `styles/composer.css` | `packages/web/src/views/ConversationView.tsx`, `packages/web/src/styles/topics.css` |
 | `packages/ui/src/features/conversation/styles/messages.css`, `file-preview.css` | `packages/web/src/styles/topics.css` |
+| `packages/ui/src/features/workflows/workflows.css`, `packages/ui/src/features/workflows/workflow-nodes.css` | `packages/web/src/styles/page.css` (workbench canvas, nodes and connectors) |
+| `packages/ui/src/features/conversation/styles/chat-action-card.css`, `packages/ui/src/features/conversation/styles/interaction-cards.css`, `packages/ui/src/features/conversation/styles/open-waits.css` | `packages/web/src/styles/page.css` (waiting cards and decision review) |
+| `packages/ui/src/features/conversation/styles/timeline.css`, `packages/ui/src/styles/primitives.css` | `packages/web/src/styles/page.css`, `packages/web/src/styles/workspace.css` (ticket detail, timeline and dialogs) |
