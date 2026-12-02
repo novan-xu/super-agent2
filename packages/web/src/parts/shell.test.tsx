@@ -31,6 +31,16 @@ describe("Shell", () => {
     expect(html).toContain('href="/more"');
   });
 
+  it("places remote control immediately above Settings in the sidebar when peers exist", () => {
+    const html = render({ hasPeers: true });
+    const sidebar = html.match(/<nav class="side"[\s\S]*?<nav class="tabbar"/)?.[0] ?? "";
+    const labels = [...sidebar.matchAll(/<a class="nav-btn"[^>]*aria-label="([^\"]+)"/g)].map((match) => match[1]);
+    expect(labels).toEqual(["工单", "代码", "日常", "传输", "待办", "流程", "远程控制", "设置"]);
+    expect(sidebar.indexOf('aria-label="远程控制"')).toBeLessThan(sidebar.indexOf('aria-label="设置"'));
+    const withoutPeers = render().match(/<div class="side-foot">([\s\S]*?)<\/div>/)?.[1] ?? "";
+    expect(withoutPeers).not.toContain("远程控制");
+  });
+
   it("makes the logo the sidebar toggle", () => {
     expect(render()).toMatch(/<button class="side-toggle brand-toggle"[^>]*aria-expanded="true"[^>]*><svg class="logo" width="48" height="48"/);
   });
