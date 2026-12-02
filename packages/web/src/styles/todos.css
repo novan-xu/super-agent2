@@ -70,7 +70,7 @@
 }
 
 .todo-popup.ticket-popup { width: min(540px, calc(100vw - 48px)); height: auto; max-height: calc(100dvh - 72px); overflow: auto; }
-.todo-popup .ticket-popup-content { display: block; height: auto; }
+.todo-popup .ticket-popup-content { display: block; container: none; height: auto; overflow: visible; }
 .todo-popup .ticket-popup-close { display: block; margin-left: auto; }
 .todo-popup-body { display: grid; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); }
 .todo-popup-body h2 { font-size: var(--title-section); }
