@@ -672,7 +672,11 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
             if (getComputedStyle(tab).backgroundColor !== getComputedStyle(sheet).backgroundColor
               || Math.abs(tab.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top) > 1
               || getComputedStyle(tab, "::after").content === "none"
-              || pane.querySelector(".workspace-tab .dot")) issues.push("Active tab does not join its pane as a folder tab");
+              || pane.querySelector(".workspace-tab .dot")) issues.push("Active tab does not join its pane");
+            for (const inactive of pane.querySelectorAll(".workspace-tab:not(.is-active)")) {
+              const style = getComputedStyle(inactive);
+              if (style.backgroundColor !== "rgba(0, 0, 0, 0)" || getComputedStyle(inactive, "::before").width !== "1px") issues.push("Inactive tab must be transparent with a divider");
+            }
           }
           if (document.documentElement.scrollWidth > innerWidth) issues.push("Workspace overflows narrow desktop");
           return issues;

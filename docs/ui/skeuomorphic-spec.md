@@ -105,8 +105,8 @@ Composites: `--mat-shadow-control` = hi + drop; `--mat-shadow-sm` = hi + drop-sm
 | Segment, `.conv-tabs a`, `.wb-mobile-tabs button` | transparent, `--fg-2` | `--mat-well-hover` | well ring + sink | raised piece: `--mat-raised`, `--mat-shadow-ring-sm`, `--fg`; radius = track radius − 3 px | transparent | `--mat-focus` |
 | `.nav-btn`, `.rail-item` | transparent | raised face at 45%, no shadow | well ring + sink-press | raised piece, `--mat-shadow-ring`; collapsed sidebar: the same piece, 48 px wide | — | `--mat-focus` |
 | Phone `.tabbar` | `--mat-track` with a top well edge | — | well ring + sink | current `.tab`: raised piece, `--mat-shadow-ring-sm`, radius 12, `--meta` text | — | `--mat-focus` |
-| Workbench tab, active | `--bg` fill, concave 6 px feet over the neighbours' bottom corners, `--mat-sheet-edge-solid` contour one pixel outside its top and sides, z 2; dark lifts it with `drop-shadow(0 -1px 2px` black 35%`)`, light has no shadow; first tab: no left foot, left side on the sheet edge's column, sheet corner square | — | — | — | — | `--mat-focus` |
-| Workbench tab, inactive (folder tab) | face from `--mat-folder-drop` below the tab top to 1 px above its bottom, 8 px top radius, filling its own box edge to edge with its neighbours; light `--side-bg` + 5% ink, dark `--side-bg` + 4.5% white with a 3.5% top sheen; one edge on the top and the left side (light ink 10%, dark white 6%), the last tab also on its right; `--fg-2` text | light + 8.5% ink, dark + 8% white, `--fg` text; the corner piece follows | — | — | — | a 2 px `--mat-focus-ink` line inside its face |
+| Workbench tab, active | `--bg` fill, concave 6 px feet over the neighbours' bottom corners, `--mat-sheet-edge-solid` contour one pixel outside its top and sides, z 2; desktop has no tab shadow, phone dark uses `drop-shadow(0 -1px 2px` black 35%`)`; first tab: no left foot, left side on the sheet edge's column, sheet corner square | — | — | — | — | `--mat-focus` |
+| Workbench tab, inactive | Transparent on desktop, with a short divider between adjacent inactive tabs and `--fg-2` text | Rounded `--surface-warm` background and `--fg` text, with adjacent dividers hidden | ? | ? | ? | A 2 px `--mat-focus-ink` outline |
 | Cards (`.wcard`, `.wb-card`, `.mcard`, `.panel`, lists) | card fill, card gradient, card edge, card drop | `.wb-card`: card drop + hover drop | `.wb-card`: recessed | `.wb-card[aria-pressed]`: recessed, accent 15% tint; `.wcard--focus`: accent border | — | `--mat-focus` |
 | Choices (`.theme-opt`, `.qc-opt`, `.radio`) | raised | hover drop | recessed | recessed, accent 15% tint | flat | `--mat-focus` |
 | `.switch` | track + well ring + sink, raised thumb | — | thumb sinks | accent track, accent edge, `--accent-on` thumb | flat | well ring + `--mat-focus` |
@@ -166,17 +166,13 @@ That is the workbench's arrangement, where the tab strip is the header, applied 
 - `.wb-tabs-scroll` is a horizontal scroll container, which clips at its padding edge, so from 768 px it starts one pixel further left (margin −1 px, padding +1 px): the first tab's left side can then be painted on the sheet edge's own pixel column, and no tab moves.
 - On phones the sheet's edge column is outside the window, so the strip starts at the window's edge and stays inside it.
 - Its end padding is `--radius-lg` + 10 px, before the `+` button.
-- Tabs stand edge to edge, with no gap and no overlap, and two neighbours share one hairline.
-- The tab boxes are the same for every selection, so tab positions do not change when the selection changes on desktop.
-- **Active tab**: cut from the sheet, with the `--bg` fill, 6 px concave feet (`--mat-tab-foot`) over the bottom corners of its neighbours, and a contour in `--mat-sheet-edge-solid` one pixel outside its top and sides that runs down into the feet and lands on the sheet edge's row.
-- **Inactive tabs**: a face of their own filling their own box, 4 px (`--mat-folder-drop`) lower than the active tab, with an 8 px top radius, flat on the sheet's top edge, which stays visible as their baseline.
-- In light their face is a little darker than the ground; in dark it is a little lighter, with a faint top sheen.
-- Hover deepens the face.
-- **First tab active**: the sheet's top-left corner is square, and the tab's left side runs straight down into the sheet's left edge.
-- **First tab inactive**: the sheet's corner is rounded, and the tab's face continues below the strip into the 17 × 17 px square cut by the corner, up to the sheet's curved edge (an inverse fillet drawn by `.top--workbench::before`).
-- In both states the left side of tab and sheet is the same straight line, and only the fill changes.
-- When the strip is scrolled sideways the corner follows the first tab's state, not the tab under the corner.
-- With the `+` button at the strip's right end, the last tab is not flush with the sheet's right edge and has its normal right foot.
+- Desktop tabs retain their positions across selection changes and scroll horizontally when needed.
+- The active tab has the sheet fill, a one-pixel outline and concave 6 px joins into the sheet edge.
+- Inactive desktop tabs have no fill or border at rest, and short vertical dividers separate adjacent inactive tabs.
+- Hover adds a rounded control background and hides the adjacent dividers.
+- The first active tab joins the square sheet corner; otherwise the sheet corner remains rounded against the strip ground.
+- Close and add controls remain available, and keyboard focus has a visible outline.
+- Phone tabs retain their existing folder treatment.
 - On phones the header's rows sit at its bottom (`row-gap: 0`, `align-content: flex-end`), so the tabs end exactly on the sheet's top edge.
 - On phones the active tab is at least 192 px wide so it can show its label, which moves later tabs when the selection changes.
 - The workbench's phone switch (`.wb-mobile-tabs`) is a padded track with an 8 px 12 px 0 margin, and its current item is a raised piece.
