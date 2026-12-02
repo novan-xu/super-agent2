@@ -394,7 +394,8 @@ const views = {
   "todo-detail": {
     route: ({ todoDetail }) => ({ view: "todos", todo: todoDetail }),
     ready: ".todo-row",
-    targets: { "to-do detail": ".todo-content", "to-do row": ".todo-row", "to-do actions": ".todo-topic .btn, .todo-check", "source topic": ".todo-source-topic" },
+    targets: { "to-do popup": ".todo-popup[open]", "to-do title": ".todo-popup input[name=title]", "to-do actions": ".todo-editor-actions button" },
+    prepare: async (page) => { await page.locator(".todo-title").click(); },
   },
   "todo-reminders": {
     route: { view: "settings", section: "todo-reminders" },
@@ -1018,6 +1019,33 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
     const targets = { [phone ? "bottom navigation" : "sidebar"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
+    if (mode.kind === "check" && name === "todo-detail" && issues.length === 0) {
+      const popup = page.locator(".todo-popup[open]");
+      const title = page.locator(".todo-title");
+      const input = popup.locator("input[name=title]");
+      const original = await input.inputValue();
+      if (await page.locator(".todo-row .todo-editor").count() !== 0) throw new Error("To-do editor expanded inside the row");
+      await input.fill("Unsaved change");
+      await page.keyboard.press("Escape");
+      await popup.waitFor({ state: "hidden" });
+      if (!await title.evaluate((element) => element === document.activeElement)) throw new Error("Focus did not return to the to-do");
+      await title.click();
+      if (await input.inputValue() !== original) throw new Error("Escape saved the change");
+      await popup.locator(".ticket-popup-close").click();
+      await popup.waitFor({ state: "hidden" });
+      await title.click();
+      await popup.click({ position: { x: 1, y: 1 }, force: true });
+      await popup.waitFor({ state: "hidden" });
+      await title.click();
+      await input.fill(original + " updated");
+      await popup.locator("button[type=submit]").click();
+      await popup.waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: original + " updated", exact: true }).waitFor();
+      await title.click();
+      await input.fill(original);
+      await popup.locator("button[type=submit]").click();
+      await popup.waitFor({ state: "hidden" });
+    }
     if (mode.kind === "check" && name === "pane-layout" && issues.length === 0) {
       if (phone && await page.locator(".workspace-pane, .workspace-mode").count() !== 0) issues.push("Desktop panes or layout controls exist on phone");
       if (!phone) await checkDesktopWorkspace(page, fixture);

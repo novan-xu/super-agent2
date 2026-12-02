@@ -2,7 +2,7 @@ import { text } from "@super-agent2/catalog";
 import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { Icon } from "./icons.js";
 
-export function TicketPopup({ close, children }: { readonly close: () => void; readonly children: ReactNode }) {
+export function TicketPopup({ close, children, label, className }: { readonly close: () => void; readonly children: ReactNode; readonly label?: string; readonly className?: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const element = dialog.current!;
@@ -10,7 +10,7 @@ export function TicketPopup({ close, children }: { readonly close: () => void; r
     return () => element.close();
   }, []);
 
-  return <dialog className="ticket-popup" ref={dialog} aria-label={text("ticket.popup")}
+  return <dialog className={`ticket-popup ${className ?? ""}`} ref={dialog} aria-label={label ?? text("ticket.popup")}
     onCancel={(event) => {
       if (event.target !== event.currentTarget) return;
       event.preventDefault();

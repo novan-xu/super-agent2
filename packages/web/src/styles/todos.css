@@ -36,7 +36,7 @@
 .todo-list-label { display: inline-flex; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; min-width: 0; }
 .todo-topic { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .todo-topic .btn { white-space: nowrap; }
-.todo-editor { grid-column: 1 / -1; display: grid; gap: var(--space-3); min-width: 0; border-top: 1px solid var(--border-soft); padding-top: var(--space-3); }
+.todo-editor { display: grid; gap: var(--space-3); min-width: 0; }
 .todo-editor label { display: grid; gap: var(--space-1); color: var(--fg-2); font-size: var(--text-sm); min-width: 0; }
 .todo-editor .field { min-width: 0; width: 100%; }
 .todo-editor textarea { resize: vertical; }
@@ -67,4 +67,13 @@
   .todo-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3); }
   .todo-topic { margin-inline-start: calc(var(--ctl-h) + var(--space-3)); }
   .todo-dialog.dlg { width: 100%; max-height: 88dvh; }
+}
+
+.todo-popup.ticket-popup { width: min(540px, calc(100vw - 48px)); height: auto; max-height: calc(100dvh - 72px); overflow: auto; }
+.todo-popup .ticket-popup-content { display: block; height: auto; }
+.todo-popup .ticket-popup-close { display: block; margin-left: auto; }
+.todo-popup-body { display: grid; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); }
+.todo-popup-body h2 { font-size: var(--title-section); }
+@media (max-width: 767px) {
+  .todo-popup.ticket-popup { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
 }

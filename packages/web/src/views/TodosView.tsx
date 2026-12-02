@@ -7,6 +7,7 @@ import { pagePath } from "../parts/app-path.js";
 import { Icon, type IconName } from "../parts/icons.js";
 import type { Navigate } from "../parts/route.js";
 import { followLink } from "../parts/Shell.js";
+import { TicketPopup } from "../parts/TicketPopup.js";
 
 const viewIcons: Readonly<Record<typeof todoViews[number], IconName>> = {
   today: "sun",
@@ -97,13 +98,12 @@ function TodoEditor({ todo, lists, today, busy, save, cancel, remove, before, af
   </form>;
 }
 
-function TodoRows({ rows, lists, today, groupDate, busy, editing, setEditing, apply, navigate, topicRoute }: {
+function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navigate, topicRoute }: {
   readonly rows: readonly Todo[];
   readonly lists: readonly TodoList[];
   readonly today: string;
   readonly groupDate: string | null;
   readonly busy: boolean;
-  readonly editing: string | null;
   readonly setEditing: (id: string | null) => void;
   readonly apply: Apply;
   readonly navigate: Navigate;
@@ -126,7 +126,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, editing, setEditing, ap
     setDrop(null);
   };
   return <ul className="todo-rows mem-list" ref={group}>
-    {rows.map((todo, index) => {
+    {rows.map((todo) => {
       const done = todo.doneAt !== null;
       const list = lists.find(({ id }) => id === todo.list);
       const openTopic = async () => {
@@ -140,7 +140,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, editing, setEditing, ap
             <span className="icon-btn todo-check-mark" aria-hidden="true">{done ? <Icon name="check" size={16} /> : null}</span>
           </button>
           <div className="todo-copy">
-            <button className="todo-title" type="button" aria-expanded={editing === todo.id} title={text("todo.edit")} onClick={() => setEditing(editing === todo.id ? null : todo.id)}>{todo.title}</button>
+            <button className="todo-title" type="button" aria-haspopup="dialog" title={text("todo.edit")} onClick={() => setEditing(todo.id)}>{todo.title}</button>
             {todo.notes === "" ? null : <p className="todo-preview">{todo.notes}</p>}
             <div className="todo-meta">
               {!done && todo.date !== null && todo.date < today ? <span className="chip chip--warn">{text("todo.overdue")}</span> : null}
@@ -177,12 +177,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, editing, setEditing, ap
           {todo.sourceTopic == null ? null : <a className="btn btn-sm todo-source-topic" href={pagePath(topicRoute(todo.sourceTopic))}
             onClick={(event) => followLink(event, () => navigate(topicRoute(todo.sourceTopic!)))}><Icon name="chat" size={15} />{text("todo.sourceTopic")}</a>}
         </div>
-        {editing !== todo.id ? null : <TodoEditor todo={todo} lists={lists} today={today} busy={busy}
-          before={done ? undefined : rows[index - 1]?.id} after={done ? undefined : rows[index + 1]?.id}
-          move={(placement) => move(todo.id, placement)}
-          save={(patch) => { void apply(() => todoApi.edit(todo.id, patch)).then((saved) => { if (saved !== undefined) setEditing(null); }); }}
-          cancel={() => setEditing(null)}
-          remove={() => { void apply(() => todoApi.remove(todo.id)).then((removed) => { if (removed !== undefined) setEditing(null); }); }} />}
+
       </li>;
     })}
   </ul>;
@@ -307,6 +302,9 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
   const selected = focused === undefined ? undefined : data?.selected?.id === focused ? data.selected : data?.todos.find(({ id }) => id === focused);
   const groups = selected !== undefined ? [{ date: null, todos: [selected] }]
     : data === null || focused !== undefined ? [] : todosFor(data.todos, selection, today);
+  const editingGroup = groups.find(({ todos }) => todos.some(({ id }) => id === editing));
+  const editingIndex = editingGroup?.todos.findIndex(({ id }) => id === editing) ?? -1;
+  const editingTodo = editingGroup?.todos[editingIndex];
   const loading = data === null || (focused !== undefined && selected === undefined && loadedFocus !== focused);
   const available = typeof selection === "string" || selectedList !== undefined;
   const choose = (view: TodoView) => {
@@ -367,18 +365,31 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
           <button className="btn btn-primary" type="submit" aria-label={text("todo.quickAdd")} title={text("todo.quickAdd")} disabled={busy}><Icon name="plus" /></button>
         </form> : null}
         {loadFailed ? <div className="todo-error" role="alert">{text("todo.loadFailed")} <button className="btn btn-sm" type="button" onClick={refresh}>{text("todo.retry")}</button></div> : null}
-        {error === null || managing ? null : <p className="todo-error" role="alert">{error}</p>}
+        {error === null || managing || editingTodo !== undefined ? null : <p className="todo-error" role="alert">{error}</p>}
         {loading ? (loadFailed ? null : <div className="empty" role="status">{text("todo.loading")}</div>)
           : focused !== undefined && selected === undefined ? <div className="empty">{text("todo.unavailable")}</div>
           : !available ? <div className="empty">{text("todo.listUnavailable")}</div>
           : groups.every(({ todos }) => todos.length === 0) ? <div className="empty todo-empty"><Icon name={typeof selection === "string" ? viewIcons[selection] : "folder"} />{text("todo.empty")}</div>
           : groups.map(({ date, todos }) => <div className="todo-group" key={date ?? "open"}>
             {date === null ? null : <h3>{dateLabel(date)}</h3>}
-            <TodoRows rows={todos} lists={lists} today={today} groupDate={date} busy={busy} editing={editing}
+            <TodoRows rows={todos} lists={lists} today={today} groupDate={date} busy={busy}
               setEditing={setEditing} apply={apply} navigate={navigate} topicRoute={topicRoute} />
           </div>)}
       </section>
     </div>
+    {editingTodo === undefined ? null : <TicketPopup className="todo-popup" label={text("todo.details")} close={() => { setEditing(null); setError(null); }}>
+      <div className="todo-popup-body">
+        <h2>{text("todo.details")}</h2>
+        {error === null ? null : <p className="todo-error" role="alert">{error}</p>}
+        <TodoEditor key={editingTodo.id} todo={editingTodo} lists={lists} today={today} busy={busy}
+          before={editingTodo.doneAt !== null ? undefined : editingGroup?.todos[editingIndex - 1]?.id}
+          after={editingTodo.doneAt !== null ? undefined : editingGroup?.todos[editingIndex + 1]?.id}
+          move={(placement) => { void apply(() => todoApi.reorder(editingTodo.id, placement)); }}
+          save={(patch) => { void apply(() => todoApi.edit(editingTodo.id, patch)).then((saved) => { if (saved !== undefined) setEditing(null); }); }}
+          cancel={() => { setEditing(null); setError(null); }}
+          remove={() => { void apply(() => todoApi.remove(editingTodo.id)).then((removed) => { if (removed !== undefined) setEditing(null); }); }} />
+      </div>
+    </TicketPopup>}
     <ListManager lists={lists} busy={busy} error={error} apply={apply} dialogRef={dialog} close={() => { setManaging(false); setError(null); }} />
   </div>;
 }
