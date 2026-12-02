@@ -15,7 +15,7 @@ it.skipIf(chrome === undefined)("shrinks tabs within the header and scrolls only
   try {
     const css = ["material.css", "prototype.css", "page.css", "shell.css"].map((name) => readFileSync(new URL(`../styles/${name}`, import.meta.url), "utf8")).join("\n");
     const projects = Array.from({ length: 18 }, (_, index) => ({ id: `org/repository-${index}`, label: `org/repository-${index}`, pinned: true }));
-    const tabs = renderToStaticMarkup(<ProjectTabs projects={projects} tickets={[]} topics={[]} waiting={initialWaiting} selected="org/repository-0" select={() => undefined} pin={async () => true} order={async () => true} />);
+    const tabs = renderToStaticMarkup(<ProjectTabs compact projects={projects} tickets={[]} topics={[]} waiting={initialWaiting} selected="org/repository-0" select={() => undefined} pin={async () => true} order={async () => true} />);
     const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="app"><div class="app"><nav class="side">Super Agent</nav><div class="body"><header class="top top--workbench">${tabs}<div class="od-row"></div></header><main class="main is-fill"><div class="wb-layout"></div></main></div></div></div><script>
       const tabs = [...document.querySelectorAll('.wb-tab')];
       const header = document.querySelector('.top--workbench');

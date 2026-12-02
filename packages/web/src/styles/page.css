@@ -368,8 +368,8 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .wb-tabs-scroll { display: flex; align-items: center; gap: var(--space-1); flex: 1 1 auto; min-width: 0; padding: 1px; overflow-x: auto; scrollbar-width: none; }
 .wb-tabs-scroll::-webkit-scrollbar { display: none; }
 .wb-tab { display: flex; position: relative; align-items: center; flex: 0 1 140px; min-width: 96px; height: var(--control-sm); }
-.wb-tabs--daily .wb-tab[data-repository] { min-width: 132px; }
-.wb-tabs--daily .wb-tab:not([data-repository]) { flex: 0 0 auto; min-width: 0; }
+.wb-tabs--compact .wb-tab[data-repository] { min-width: 132px; }
+.wb-tabs--compact .wb-tab:not([data-repository]) { flex: 0 0 auto; min-width: 0; }
 .wb-tab.is-dragging { z-index: 3; opacity: .9; transition: none; }
 .wb-tab-select { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; flex: 1; height: 100%; padding: 0 var(--space-2); border: 0; border-radius: inherit; background: transparent; color: inherit; font-size: inherit; cursor: pointer; }
 .wb-tab-select .od-truncate { flex: 1; text-align: left; }
@@ -464,7 +464,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .wb-toolbar .repository-filter { margin-inline-end: auto; width: min(150px, 100%); }
 @media (max-width: 767px) {
   .wb-grid { grid-template-columns: minmax(0, 1fr); }
-  dialog.wb-dialog { border-radius: var(--radius-card) var(--radius-card) 0 0; }
+  dialog.wb-dialog { position: fixed; width: 100%; max-width: 100%; border-radius: var(--radius-card) var(--radius-card) 0 0; }
 }
 .shell-host:not([hidden]) { display: contents; }
 .fv { display: flex; flex-direction: column; height: 100%; min-width: 0; background: var(--bg); }

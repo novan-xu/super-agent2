@@ -611,7 +611,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
         creations={projectCreations}
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={selectFlowProject}
-        pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <ProjectTabs projects={workProjects} creations={projectCreations} closeLabel={(repository) => text("repositories.unpinLabel", { repository })}
+        pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <ProjectTabs compact projects={workProjects} creations={projectCreations} closeLabel={(repository) => text("repositories.unpinLabel", { repository })}
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={selectWorkRepository}
         pin={(project, pinned) => controller.setPinned(project, pinned)} order={(projects) => controller.setRepositoryOrder(projects)} /> : undefined}
       actions={section !== "memory" && peer === undefined ? undefined : <>

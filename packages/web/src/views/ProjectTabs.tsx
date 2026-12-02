@@ -21,6 +21,7 @@ export interface ProjectCreation {
 interface ProjectTabsProps {
   readonly projects: readonly ProjectItem[];
   readonly daily?: boolean;
+  readonly compact?: boolean;
   readonly label?: string;
   readonly addLabel?: string;
   readonly filterLabel?: string;
@@ -39,7 +40,7 @@ function belongs(scope: string | null | undefined, value: string | null): boolea
   return scope === undefined || (scope?.toLowerCase() ?? null) === (value?.toLowerCase() ?? null);
 }
 
-export function ProjectTabs({ projects, daily = true, label: tabsLabel, addLabel, filterLabel, closeLabel, creations = [], tickets, topics, waiting, selected, select, pin, order }: ProjectTabsProps) {
+export function ProjectTabs({ projects, daily = true, compact = false, label: tabsLabel, addLabel, filterLabel, closeLabel, creations = [], tickets, topics, waiting, selected, select, pin, order }: ProjectTabsProps) {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
@@ -157,12 +158,12 @@ export function ProjectTabs({ projects, daily = true, label: tabsLabel, addLabel
         onPointerCancel={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}
         onLostPointerCapture={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}>
         <span className={`dot dot--${waits ? "warn" : running ? "ok" : "mute"}`} role="img" aria-label={text(waits ? "workbench.mark.waits" : running ? "workbench.mark.runs" : "workbench.mark.idle")} />
-        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{!daily && matching.length > 0 ? <span className="count">{matching.length}</span> : null}
+        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{!compact && matching.length > 0 ? <span className="count">{matching.length}</span> : null}
       </button>
       {typeof value === "string" && !fixedTab ? <button type="button" className="wb-tab-close" aria-label={closeLabel === undefined ? text("workbench.closeRepository", { repository: value }) : closeLabel(value)} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
     </div>;
   };
-  return <div className={daily ? "wb-tabs wb-tabs--daily" : "wb-tabs"} aria-label={tabsLabel ?? text("conversation.repository")}>
+  return <div className={compact ? "wb-tabs wb-tabs--compact" : "wb-tabs"} aria-label={tabsLabel ?? text("conversation.repository")}>
     <div className="wb-tabs-scroll" ref={strip}>{tab(undefined, text("workbench.all"))}{daily ? tab(null, text("conversation.daily")) : null}{displayed.map((row) => tab(row.id, row.label, row.local === true))}{fixed.map((row) => tab(row.id, row.label, row.local === true, true))}</div>
     <div className="wb-add-wrap" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
       <button type="button" className="wb-add" aria-label={addLabel ?? text("workbench.openRepository")} aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}><Icon name="plus" /></button>
