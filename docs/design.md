@@ -1228,6 +1228,12 @@ The web page uses OpenBot's class names (`ui-button`, `z-badge`, `ui-input`, `ui
 Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent and conversation font size.
 OpenBot bot characters and their animations are not used.
 The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
+Every pane opens with its tab row, and the row below it follows OpenBot's 38 px header with one bottom border in the topic list, the conversation, 工单, 传输 and file previews.
+Pane tabs carry their page icon, OpenBot's tab widths and separators, and the sliding pill as the pane's page switcher.
+Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
+The conversation header uses OpenBot's thread tabs with their minimum widths, edge fades, overflow menu, compact switcher and tab shape.
+The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
+It is OpenBot's single-row pill until it holds attachments, a quote or the 全部消息 destination picker, and it takes the card's corners once the draft wraps.
 The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
 The 其他 page groups flows, remote access, settings and system status.
 Flows open as a canvas on desktop and as a read-only sequence on phones, with schedules available from the trigger filter.
@@ -1263,7 +1269,8 @@ A changed arrangement cannot be started from its older card.
 - 流程 took over 定时: the 全部 tab lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
   `/schedules` opens 流程 with that filter, and an old proposal link opens the flow it became.
   The canvas pauses, resumes and deletes a flow's triggers, and the workbench marks tickets that came from schedules.
-- The desktop topic browser puts 代码, 日常 and 传输 below the list with the repository selector in the same footer.
+- On desktop the rail is the only switch between 代码, 日常 and 传输.
+  The topic list's top row opens 全部消息, and its filter menu holds the waiting and archived filters, the repository and the order.
   On phones 代码 and 日常 open their topic lists, and 全部消息 opens the aggregate stream at the same scope.
   代码 shows all repository topics or the topics in one selected repository.
   日常 shows daily topics, including System.
@@ -1296,7 +1303,7 @@ A changed arrangement cannot be started from its older card.
   The preview toolbar shows the file name and provides download, browser-tab, and group navigation actions.
   On phones, the preview fills the screen and Back or the close button returns to the source page.
   Rendered HTML stays inside a sandboxed frame.
-- The topic browser shows recent topics first, with a preview of the latest visible message and a filter for unread or waiting topics.
+- The topic browser shows recent topics first, with a preview of the latest visible message, 全部 and 未读 tabs, and a filter menu for waiting or archived topics.
   Archived topics are grouped in a collapsed section.
   Read positions are stored in the current browser for each installation.
   Selecting a topic opens its conversation and sends input directly there.

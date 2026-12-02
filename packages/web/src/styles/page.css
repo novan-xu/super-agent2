@@ -362,7 +362,8 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .more-allowance .allowance-panel { border-top: 1px solid var(--border-soft); padding: var(--space-3); }
 .more-allowance .allowance-heading { justify-content: flex-end; }
 
-.top--workbench { position: relative; z-index: 1; background: var(--canvas); border-bottom: 0; padding: var(--space-1); align-items: center; min-width: 0; }
+.top--workbench { position: relative; z-index: 1; background: var(--canvas); border-bottom: 1px solid var(--openbot-border); padding: var(--space-1); align-items: center; min-width: 0; }
+.workspace-content .top--workbench { height: var(--shell-header); min-height: var(--shell-header); padding-block: 0; }
 .wb-tabs { display: flex; align-items: center; gap: var(--space-1); min-width: 0; flex: 1; }
 .wb-tabs-scroll { display: flex; align-items: center; gap: var(--space-1); flex: 1 1 auto; min-width: 0; padding: 1px; overflow-x: auto; scrollbar-width: none; }
 .wb-tabs-scroll::-webkit-scrollbar { display: none; }

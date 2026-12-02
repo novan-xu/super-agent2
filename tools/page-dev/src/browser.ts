@@ -31,7 +31,7 @@ const composer = {
   "message field": ".composer textarea",
   "send button": ".composer button[type=submit]",
 };
-const conversation = { ...composer, "conversation toolbar": ".conv-toolbar", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
+const conversation = { ...composer, "conversation toolbar": ".conv-toolbar, .conversation-header", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
 const flowTabs = { "project tabs": ".wb-tabs", "project tab strip": ".wb-tabs-scroll", "open project": ".wb-add", "active project tab": ".wb-tab.is-active .wb-tab-select" };
 const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
@@ -207,7 +207,7 @@ const views = {
     route: { view: "home" },
     ready: ".msg-text table",
     targets: conversation,
-    desktop: { "default ticket board": ".workspace-pane:nth-child(2) .wb-canvas", "code repository selector": ".conv .repository-filter" },
+    desktop: { "default ticket board": ".workspace-pane:nth-child(2) .wb-canvas", "topic filters": ".topic-browser .sidebar-filter-button" },
     prepare: openAggregateOnPhone,
   },
   daily: {
@@ -219,7 +219,7 @@ const views = {
   topics: {
     route: { view: "code", conversation: null },
     ready: ".topic-row-link, .topic-picker-list .rail-item",
-    targets: { "topic search": ".topic-search input", "topic row": ".topic-row-link", "topic list tabs": ".topic-list-tabs button", "repository scope": ".topic-browser-footer .repository-filter" },
+    targets: { "topic search": ".topic-search input", "topic row": ".topic-row-link", "topic list tabs": '.topic-list-tabs [role="tab"]', "topic filters": ".topic-browser .sidebar-filter-button", "all messages": ".topic-stream-link" },
     prepare: async (page) => {
       await page.locator(".topic-browser:visible, .conv-pick:visible").first().waitFor();
       if (!await page.locator(".topic-browser").isVisible()) await page.locator(".conv-pick").click();
@@ -243,7 +243,7 @@ const views = {
     ready: (width) => width === "desktop" ? ".ticket-popup[open] .timeline" : ".timeline",
     targets: {},
     phone: { "ticket timeline": ".timeline", "ticket back": ".dhead a.back" },
-    desktop: { "project links": ".workspace-link", "linked conversation": ".workspace-pane:first-child .conv", "linked title": ".conv-title",
+    desktop: { "project links": ".workspace-link", "linked conversation": ".workspace-pane:first-child .conv", "linked title": '.conversation-header .agent-threads-tab[aria-selected="true"]',
       "selected card": ".wb-card[data-selected=true]", "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close" },
     prepare: async (page, width, fixture) => {
       if (width === "phone") await page.goto(new URL("/tickets", page.url()).href);
@@ -820,6 +820,7 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
       await page.setViewportSize({ width, height: 900 });
       for (const label of ["单页", "双页", "上下双", "三页"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const problems = await page.evaluate(() => {
           const issues: string[] = [];
           const rail = document.querySelector(".side")!.getBoundingClientRect();
@@ -836,11 +837,14 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
             }
           }
           for (const pane of document.querySelectorAll(".workspace-pane:has(.workspace-tab)")) {
-            const tab = pane.querySelector(".workspace-tab.is-active")!;
+            const tab = pane.querySelector(".workspace-tab.is-active")!.getBoundingClientRect();
             const sheet = pane.querySelector(".workspace-content")!;
-            if (getComputedStyle(tab).backgroundColor === "rgba(0, 0, 0, 0)"
-              || getComputedStyle(tab).borderRadius !== "8px"
-              || tab.getBoundingClientRect().bottom >= sheet.getBoundingClientRect().top
+            const pill = pane.querySelector(".workspace-tabs-fill");
+            const fill = pill?.getBoundingClientRect();
+            if (pill === null || fill === undefined || getComputedStyle(pill).backgroundColor === "rgba(0, 0, 0, 0)"
+              || getComputedStyle(pill).borderRadius !== "8px"
+              || [fill.left - tab.left, fill.right - tab.right, fill.top - tab.top, fill.bottom - tab.bottom].some((gap) => Math.abs(gap) > 1)
+              || tab.bottom >= sheet.getBoundingClientRect().top
               || pane.querySelector(".workspace-tab .dot")) issues.push("Active tab is missing its rounded selection above the sheet");
             for (const inactive of pane.querySelectorAll(".workspace-tab:not(.is-active)")) {
               if (inactive.matches(":hover, :focus-within")) continue;
@@ -917,24 +921,30 @@ async function checkTopicBrowser(page: Page, width: Width, fixture: LayoutFixtur
   }
   if (await field.inputValue() !== "温室维护工具") throw new Error("Opening a topic lost the list search");
   await row.locator(".topic-unread").waitFor({ state: "detached" });
-  await list.getByRole("button", { name: /^未读/ }).click();
+  await list.getByRole("tab", { name: /^未读/ }).click();
   await row.waitFor({ state: "detached" });
-  await list.getByRole("button", { name: "全部", exact: true }).click();
+  await list.getByRole("tab", { name: "全部", exact: true }).click();
   await row.waitFor();
   await list.getByRole("button", { name: "新话题", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "新话题", exact: true });
   await dialog.getByRole("textbox").fill("查看苗圃记录");
   await dialog.getByRole("button", { name: "新话题", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  await page.locator(".conv-title").filter({ hasText: "查看苗圃记录" }).waitFor();
+  await page.locator('.conv-title, .conversation-header .agent-threads-tab[aria-selected="true"]').filter({ hasText: "查看苗圃记录" }).waitFor();
 }
 
 async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
   page.setDefaultTimeout(10_000);
   const code = page.locator(".workspace-pane").nth(0);
   const board = page.locator(".workspace-pane").nth(1);
-  const codeFilter = code.locator(".repository-filter");
   const boardFilter = board.locator(".repository-filter");
+  const pickCode = async (repository: string) => {
+    await code.locator(".topic-browser .sidebar-filter-button").click();
+    await page.getByRole("menuitem", { name: "仓库", exact: true }).click();
+    const menu = page.getByRole("menu", { name: "仓库", exact: true });
+    await menu.locator(`[role="menuitemradio"][data-value="${repository}"]`).click();
+    await menu.waitFor({ state: "detached" });
+  };
   const codeLink = code.locator(".workspace-link");
   const boardLink = board.locator(".workspace-link");
   const active = (pane: Locator) => pane.locator('.workspace-tabs [role="tab"][aria-selected="true"]');
@@ -969,11 +979,11 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   await select(boardFilter, plants);
   await codeTopic(plants);
   await select(boardFilter, "");
-  if (await codeFilter.inputValue() !== "") throw new Error("The linked conversation did not follow All");
-  await select(codeFilter, garden);
+  if (await code.locator(".topic-browser .sidebar-filter-button-active").count() !== 0) throw new Error("The linked conversation did not follow All");
+  await pickCode(garden);
   await boardProject(garden);
   await boardLink.click();
-  await select(codeFilter, plants);
+  await pickCode(plants);
   await boardProject(garden);
   await boardLink.click();
   const restoredTopic = await codeTopic(garden);
@@ -1394,7 +1404,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
       if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();
-        await delivery.evaluate((entry) => entry.scrollIntoView({ block: "center", inline: "nearest" }));
+        await delivery.evaluate((entry) => {
+          const stream = entry.closest(".stream")!;
+          const box = entry.getBoundingClientRect();
+          const view = stream.getBoundingClientRect();
+          stream.scrollTop += box.top + box.height / 2 - (view.top + view.height / 2);
+        });
       }
       const file = join(mode.out, `${name}-${width}.png`);
       await page.screenshot({ path: file, animations: "disabled" });
@@ -1408,6 +1423,178 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
   } finally {
     await page.context().close();
   }
+}
+
+function markWorking(message: string, topic: string): string {
+  if (!message.includes(topic)) return message;
+  let data: unknown;
+  try {
+    data = JSON.parse(message);
+  } catch {
+    return message;
+  }
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+      return;
+    }
+    if (value === null || typeof value !== "object") return;
+    const record = value as Record<string, unknown>;
+    if (record["id"] === topic && (record["state"] === "idle" || record["state"] === "working")) record["state"] = "working";
+    Object.values(record).forEach(visit);
+  };
+  visit(data);
+  return JSON.stringify(data);
+}
+
+function headerRowProblems(): string[] {
+  const visible = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const edges = (box: DOMRect) => `${box.top.toFixed(1)}–${box.bottom.toFixed(1)}`;
+  const problems: string[] = [];
+  const panes = [...document.querySelectorAll(".workspace-pane")].filter(visible);
+  const bars = panes.map((pane) => pane.querySelector(".workspace-pane-bar")!.getBoundingClientRect());
+  bars.forEach((bar, index) => {
+    if (Math.abs(bar.top - bars[0]!.top) > 0.5 || Math.abs(bar.bottom - bars[0]!.bottom) > 0.5) problems.push(`pane ${index + 1} tab row spans ${edges(bar)}, pane 1 spans ${edges(bars[0]!)}`);
+  });
+  const headers = ".sidebar-topbar, .conversation-header, .top--workbench, .conv--transfer .conv-bar, .fv-header";
+  const rows = panes.flatMap((pane, index) => {
+    const found = [...pane.querySelectorAll(`.workspace-content :is(${headers})`)].filter(visible);
+    if (found.length === 0) problems.push(`pane ${index + 1} has no header row`);
+    return found.map((element) => ({ pane: index + 1, name: element.classList[0] ?? element.tagName, box: element.getBoundingClientRect() }));
+  });
+  const first = rows[0];
+  for (const row of rows) {
+    if (first === undefined) break;
+    if (Math.abs(row.box.top - first.box.top) > 0.5 || Math.abs(row.box.bottom - first.box.bottom) > 0.5) {
+      problems.push(`pane ${row.pane} ${row.name} spans ${edges(row.box)}, pane ${first.pane} ${first.name} spans ${edges(first.box)}`);
+    }
+  }
+  return problems;
+}
+
+function topicRowProblems(): string[] {
+  const visible = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const problems: string[] = [];
+  const parts = [".agent-row-avatar", ".agent-row-name strong", ".agent-role-badge", ".agent-row-time", ".agent-row-wait-chip", ".agent-row-preview"];
+  for (const list of document.querySelectorAll(".topic-browser-scroll")) {
+    if (!visible(list)) continue;
+    const view = list.getBoundingClientRect();
+    for (const item of list.querySelectorAll(".topic-row")) {
+      const row = item.querySelector(".agent-row")!.getBoundingClientRect();
+      if (row.bottom <= view.top || row.top >= view.bottom) continue;
+      const title = item.querySelector("strong")?.textContent ?? "";
+      const boxes = parts.flatMap((selector) => [...item.querySelectorAll(selector)].filter((element) => visible(element) && (selector !== ".agent-row-preview" || element.textContent !== "")).map((element) => ({ selector, element, box: element.getBoundingClientRect() })));
+      for (const { selector, box } of boxes) {
+        if (box.width <= 0 || box.height <= 0 || box.left < row.left - 0.5 || box.right > row.right + 0.5 || box.top < row.top - 0.5 || box.bottom > row.bottom + 0.5) problems.push(`${title}: ${selector} (${box.left.toFixed(1)}–${box.right.toFixed(1)} × ${box.top.toFixed(1)}–${box.bottom.toFixed(1)}) is clipped by its row (${row.left.toFixed(1)}–${row.right.toFixed(1)} × ${row.top.toFixed(1)}–${row.bottom.toFixed(1)})`);
+      }
+      boxes.forEach((a, index) => boxes.slice(index + 1).forEach((b) => {
+        const overlapX = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+        const overlapY = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+        if (overlapX > 0.5 && overlapY > 0.5 && !a.element.contains(b.element) && !b.element.contains(a.element)) problems.push(`${title}: ${a.selector} overlaps ${b.selector}`);
+      }));
+      const preview = item.querySelector<HTMLElement>(".agent-row-preview");
+      const copy = item.querySelector(".agent-row-copy")?.getBoundingClientRect();
+      if (preview !== null && copy !== undefined && (preview.scrollLeft !== 0 || preview.getBoundingClientRect().left < copy.left - 0.5 || preview.firstElementChild !== null)) problems.push(`${title}: the preview does not start at the start of its line`);
+    }
+  }
+  return problems;
+}
+
+function composerProblems(): string[] {
+  const visible = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const problems: string[] = [];
+  for (const composer of document.querySelectorAll(".workspace-pane .composer")) {
+    if (!visible(composer)) continue;
+    const box = composer.getBoundingClientRect();
+    for (const control of composer.querySelectorAll("button, label, select, textarea, .att-item")) {
+      if (!visible(control) || control.closest(".sr-only") !== null) continue;
+      const part = control.getBoundingClientRect();
+      if (part.width === 0) continue;
+      if (part.left < box.left - 0.5 || part.right > box.right + 0.5 || part.top < box.top - 0.5 || part.bottom > box.bottom + 0.5) {
+        problems.push(`${control.getAttribute("aria-label") ?? control.textContent?.trim() ?? control.tagName} leaves the composer (${part.left.toFixed(1)}–${part.right.toFixed(1)} in ${box.left.toFixed(1)}–${box.right.toFixed(1)})`);
+      }
+    }
+  }
+  return problems;
+}
+
+const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
+async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC", deviceScaleFactor: 1, serviceWorkers: "block" });
+  page.setDefaultTimeout(15_000);
+  const topic = fixture.codeTopic;
+  await page.routeWebSocket("**/ws", (route) => {
+    const server = route.connectToServer();
+    route.onMessage((message) => server.send(message));
+    server.onMessage((message) => route.send(typeof message === "string" ? markWorking(message, topic) : message));
+  });
+  await page.route("**/api/**", async (route) => {
+    const response = await route.fetch();
+    const type = response.headers()["content-type"] ?? "";
+    if (!type.includes("json")) return route.fulfill({ response });
+    return route.fulfill({ response, body: markWorking(await response.text(), topic) });
+  });
+  const problems: string[] = [];
+  const panes = page.locator(".workspace-pane");
+  const layout = (label: string) => page.getByRole("button", { name: label, exact: true }).click();
+  const launch = async (index: number, label: string, ready: string) => {
+    const pane = panes.nth(index);
+    const launcher = pane.locator(".workspace-launcher");
+    if (await launcher.isVisible()) await launcher.getByRole("button", { name: label, exact: true }).or(launcher.getByRole("link", { name: label, exact: true })).click();
+    await pane.locator(ready).first().waitFor();
+  };
+  try {
+    await page.goto(url + pagePath({ view: "conversations", conversation: topic }));
+    await page.locator(".conv-main .composer").first().waitFor();
+    await layout("三页");
+    await launch(1, "工单", ".top--workbench");
+    await launch(2, "传输", ".conv--transfer .conv-bar");
+    for (const width of [1280, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const label of ["三页", "双页", "单页"]) {
+        await layout(label);
+        if (label === "单页") await panes.first().locator('.workspace-tab [role="tab"]', { hasText: "代码" }).click();
+        await panes.first().locator(".conversation-header").waitFor();
+        await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+        problems.push(...(await page.evaluate(headerRowProblems)).map((problem) => `${width}px ${label}: ${problem}`));
+        problems.push(...(await page.evaluate(topicRowProblems)).map((problem) => `${width}px ${label}: ${problem}`));
+        const switchers = await page.evaluate(() => [...document.querySelectorAll("nav, [role=tablist], .workspace-content div")].filter((element) => element.getClientRects().length > 0
+          && ["代码", "日常"].every((label) => [...element.querySelectorAll(":scope > a, :scope > button, :scope > [role=tab]")].some((item) => item.textContent?.trim() === label))).length);
+        if (switchers > 0) problems.push(`${width}px ${label}: a second 代码/日常 switcher is visible`);
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await layout("双页");
+    const divider = page.locator(".workspace-divider").first();
+    const handle = (await divider.boundingBox())!;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(0, handle.y + handle.height / 2, { steps: 8 });
+    await page.mouse.up();
+    const code = panes.first();
+    const paneWidth = (await code.boundingBox())!.width;
+    if (paneWidth > 245) problems.push(`The narrowest split pane is ${paneWidth.toFixed(1)}px wide`);
+    const composer = code.locator(".conv-main .composer");
+    await composer.locator(".composer-stop").waitFor();
+    problems.push(...(await page.evaluate(composerProblems)).map((problem) => `${paneWidth.toFixed(0)}px pane, stop shown: ${problem}`));
+    await composer.locator('input[type="file"]').setInputFiles([
+      { name: "greenhouse-north.png", mimeType: "image/png", buffer: tinyPng },
+      { name: "greenhouse-south.png", mimeType: "image/png", buffer: tinyPng },
+    ]);
+    await composer.locator(".att-item").nth(1).waitFor();
+    await composer.locator(".composer-send").waitFor();
+    problems.push(...(await page.evaluate(composerProblems)).map((problem) => `${paneWidth.toFixed(0)}px pane, two attachments: ${problem}`));
+    const header = code.locator(".conversation-header");
+    const headerBox = (await header.boundingBox())!;
+    for (const part of await header.locator(".agent-threads-header > *, .conversation-header-actions > *").all()) {
+      const box = await part.boundingBox();
+      if (box !== null && box.x + box.width > headerBox.x + headerBox.width + 0.5) problems.push(`A header control leaves the ${paneWidth.toFixed(0)}px conversation header`);
+    }
+  } finally {
+    await page.close();
+  }
+  if (problems.length > 0) throw new Error(`Shell rows:\n${problems.join("\n")}`);
 }
 
 async function run(names: readonly ViewName[], widths: readonly Width[], mode: Mode, pageDir?: string, minimalIntegrations = false, remoteFixture = false): Promise<void> {
@@ -1448,6 +1635,8 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
     if (mode.kind === "check") {
       await checkLegacyScheduleProposals(browser, url, fixture);
       process.stdout.write("Legacy schedule proposals confirmed at both widths\n");
+      await checkShellRows(browser, url, fixture);
+      process.stdout.write("Header rows, topic rows and the narrow composer passed at 1280px and 1920px\n");
     }
     if (failures.length > 0) throw new Error(failures.join("\n\n"));
   } finally {
@@ -1468,7 +1657,7 @@ const { positionals, values } = parseArgs({
 const names = Object.keys(views) as ViewName[];
 const widths = Object.keys(viewports) as Width[];
 const usage = [
-  "pnpm layout [--page-dir <built page dir>]",
+  "pnpm layout [--view <name>] [--page-dir <built page dir>]",
   `pnpm screenshot --view <${names.join("|")}> [--width phone|desktop] [--desktop-width <pixels>] [--desktop-height <pixels>] [--out <dir>] [--theme light|dark] [--page-dir <built page dir>] [--minimal-integrations] [--remote-fixture]`,
 ].join("\n");
 const [command] = positionals;
@@ -1476,8 +1665,8 @@ const desktopWidth = values["desktop-width"] === undefined ? undefined : Number(
 const desktopHeight = values["desktop-height"] === undefined ? undefined : Number(values["desktop-height"]);
 if (values.help) {
   process.stdout.write(`${usage}\n`);
-} else if (command === "check" && positionals.length === 1 && Object.keys(values).every((option) => option === "page-dir")) {
-  await run(names, widths, { kind: "check" }, values["page-dir"]);
+} else if (command === "check" && positionals.length === 1 && Object.keys(values).every((option) => option === "page-dir" || option === "view") && (values.view ?? []).every((view) => names.includes(view as ViewName))) {
+  await run(values.view === undefined ? names : values.view as ViewName[], widths, { kind: "check" }, values["page-dir"]);
 } else if (command === "screenshot" && positionals.length === 1 && values.view !== undefined && values.view.every((view) => names.includes(view as ViewName)) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark") && (desktopWidth === undefined || Number.isSafeInteger(desktopWidth) && desktopWidth >= 768) && (desktopHeight === undefined || Number.isSafeInteger(desktopHeight) && desktopHeight > 0)) {
   const out = resolve(values.out || process.env.SUPERAGENT2_ARTIFACTS_DIR || ".");
   await mkdir(out, { recursive: true });

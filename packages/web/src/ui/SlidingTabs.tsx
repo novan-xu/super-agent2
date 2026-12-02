@@ -58,7 +58,10 @@ function List({ className, indicatorClassName, children, listRef, onKeyDown, ...
     const element = list.current;
     if (element === null) return;
     const selected = triggersOf(element).find((tab) => tab.getAttribute("aria-selected") === "true");
-    if (selected === undefined) return;
+    if (selected === undefined) {
+      setStyle((old) => old.width === "0px" ? old : { ...old, width: "0px" });
+      return;
+    }
     setStyle((old) => {
       const transform = `translateX(${selected.offsetLeft}px)`;
       const width = `${selected.offsetWidth}px`;

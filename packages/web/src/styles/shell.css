@@ -1,6 +1,7 @@
 .app {
   --page-rail-width: 52px;
   --shell-header: 38px;
+  --left-header-height: var(--shell-header);
   display: grid;
   grid-template-columns: var(--page-rail-width) minmax(0, 1fr);
   height: 100%;
@@ -114,13 +115,13 @@
   .rail-popover-content { transition: none; }
 }
 
-:is(.workspace-tab, .wb-tab) {
+.wb-tab {
   border-radius: var(--radius-md);
   color: var(--fg-2);
   font-size: var(--text-sm);
   transition: color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
 }
-:is(.workspace-tab, .wb-tab) + :is(.workspace-tab, .wb-tab)::before {
+.wb-tab + .wb-tab::before {
   position: absolute;
   top: 50%;
   inset-inline-start: calc(var(--space-1) / -2 - .5px);
@@ -132,14 +133,14 @@
   transition: opacity var(--motion-fast) var(--ease-standard);
   pointer-events: none;
 }
-:is(.workspace-tab, .wb-tab):is(.is-active, :hover, :focus-within)::before,
-:is(.workspace-tab, .wb-tab):is(.is-active, :hover, :focus-within) + :is(.workspace-tab, .wb-tab)::before { opacity: 0; }
-:is(.workspace-tab, .wb-tab):is(:hover, :focus-within) { color: var(--fg); background: var(--control-hover); }
-:is(.workspace-tab, .wb-tab).is-active { color: var(--fg); background: var(--control-active); }
-:is(.workspace-tab, .wb-tab) > :focus-visible { box-shadow: inset var(--focus-ring); }
+.wb-tab:is(.is-active, :hover, :focus-within)::before,
+.wb-tab:is(.is-active, :hover, :focus-within) + .wb-tab::before { opacity: 0; }
+.wb-tab:is(:hover, :focus-within) { color: var(--fg); background: var(--control-hover); }
+.wb-tab.is-active { color: var(--fg); background: var(--control-active); }
+.wb-tab > :focus-visible { box-shadow: inset var(--focus-ring); }
 @media (hover: hover) and (pointer: fine) {
-  :is(.workspace-tab, .wb-tab):not(:is(:hover, :focus-within)) > :is(.workspace-tab-close, .wb-tab-close) { opacity: 0; }
+  .wb-tab:not(:is(:hover, :focus-within)) > .wb-tab-close { opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.workspace-tab, .wb-tab), :is(.workspace-tab, .wb-tab)::before { transition: none; }
+  .wb-tab, .wb-tab::before { transition: none; }
 }

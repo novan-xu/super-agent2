@@ -4593,3 +4593,37 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Why:** OpenBot's primitives declare medium text for fields, and Super Agent pages already lay out around that size.
 - **Other options:** Leave the page's base size unset so fields grow to the browser default as they do in Storybook.
 
+
+## 2026-12-02 — OpenBot header rows, topic list, thread tabs and composer (#505)
+
+- **Chosen:** Keep the desktop rail as the only switch between 代码, 日常 and 传输, put 全部消息 in the topic list's top row, and move the repository filter into the topic list's filter menu next to the waiting, archived and order choices.
+- **Why:** OpenBot's sidebar has one top bar and one filter menu, and the rail already reaches every page, so the old footer only repeated it.
+- **Other options:** Keep the footer switcher, or keep a repository select above the list.
+
+- **Chosen:** Treat the pane tab strip as the page switcher, with OpenBot's thread-tab widths, separators and the sliding pill, and use the tab shape only in the conversation header.
+- **Why:** The pane row already sits on the frame, while the conversation header is the canvas band that OpenBot joins to the sheet with its tab shape.
+- **Other options:** Draw the tab shape under pane tabs too, which would join them to a sheet they do not sit on.
+
+- **Chosen:** Give the second row of every pane (topic list top bar, conversation header, 工单, 传输 and file previews) OpenBot's 38 px header height and one bottom border, and keep the conversation header on the canvas colour with its tab shape filled with the sheet colour.
+- **Why:** The rows then share their top and bottom edges in every layout, which `pnpm layout` checks at 1280 px and 1920 px in one, two and three panes.
+- **Other options:** Let each page keep its own toolbar height.
+
+- **Chosen:** Use OpenBot's single send control: 停止 replaces 发送 while the brain is working and the draft is empty, and 发送 shows a spinner while a message is being sent.
+- **Why:** That is OpenBot's composer behaviour, and it leaves room for the attach and call buttons inside the composer at a 240 px pane.
+- **Other options:** Show 停止 and 发送 side by side as before.
+
+- **Chosen:** Show each topic's scope icon in OpenBot's round avatar, with OpenBot's felt badges for unread, working and waiting.
+- **Why:** OpenBot's agent row is built around an avatar, and its bot characters are excluded, so the scope icon gives the same shape without them.
+- **Other options:** Drop the avatar column, or show initials.
+
+- **Chosen:** The avatar badge shows the unread count first, then the working dots, then the waiting mark, while the wait chip in the row heading always shows waiting.
+- **Why:** OpenBot shows a single state with waiting first, which would hide the unread count of a waiting topic that the list showed before.
+- **Other options:** Follow OpenBot's order and leave the unread count to the 未读 tab.
+
+- **Chosen:** Keep the composer as OpenBot's single-row pill only while it holds no attachments, quote or 全部消息 destination picker, and show the card with its toolbar row otherwise.
+- **Why:** OpenBot drops the pill when the composer gains a row of its own, and the destination picker in 全部消息 needs that toolbar row from the start so the composer does not change shape while the owner types.
+- **Other options:** Switch to the card only when the picker first appears, or squeeze the picker into the pill.
+
+- **Chosen:** Keep Super Agent's message column width and composer padding around OpenBot's composer box.
+- **Why:** The conversation font-size setting and the reading width already depend on them, and the controls inside the box follow OpenBot.
+- **Other options:** Take OpenBot's full-width composer, which would not line up with the message column.

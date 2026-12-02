@@ -16,7 +16,7 @@ import type { Verdict } from "./live/waiting.js";
 import { Icon } from "./parts/icons.js";
 import { AllowanceDetails, AllowanceRings } from "./parts/Allowance.js";
 import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
-import { followLink, HubStatus, workspaceDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
+import { followLink, HubStatus, iconOf, workspaceDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
 import { TicketPopup } from "./parts/TicketPopup.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
 import { FilePreviewPage, FilePreviewProvider } from "./parts/FilePreview.js";
@@ -230,7 +230,7 @@ export function App() {
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
-      <DesktopWorkspace workspace={workspace} title={tabTitle} hidden={workspace.outside !== undefined}
+      <DesktopWorkspace workspace={workspace} title={tabTitle} icon={(tab) => iconOf(viewOf(tab.address.route))} hidden={workspace.outside !== undefined}
         layout={(mode) => apply((state) => switchLayout(state, mode), "replace")}
         reset={() => apply(defaultWorkspace)}
         resize={(mode, sizes) => apply((state) => ({ ...state, sizes: { ...state.sizes, [mode]: sizes } }), "none")}
@@ -642,14 +642,9 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           streamHref={pagePath(streamRoute)}
           openStream={openStream}
           requestPicker={requestPicker} pickerOpened={pickerOpened}
-          repositoryFilter={codePage ? <RepositoryFilter projects={repositories} value={codeRepository} select={selectCodeRepository} /> : undefined}
           browser={{ phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
             repositoryLabel: (repository) => repositories.find((project) => project.repository === repository)?.label.split("/").at(-1) ?? repository.split("/").at(-1) ?? repository,
-            scopeNavigation: desktop ? <nav className="topic-scope" aria-label={text("conversation.destination")}>
-              {(["code", "daily", ...(transferAvailable ? ["transfer"] as const : [])] as const).map((destination) => <a key={destination}
-                href={hrefOf(destination)} aria-current={destination === (codePage ? "code" : "daily") ? "page" : undefined}
-                onClick={(event) => followLink(event, () => navigate(destinationOf(destination)))}>{text(`conversation.${destination}`)}</a>)}
-            </nav> : undefined }}
+            repositories: codePage ? { options: repositories, value: codeRepository, select: selectCodeRepository } : undefined }}
           send={send}
           previewStream={previewStream}
           stop={stop}

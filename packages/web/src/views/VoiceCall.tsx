@@ -139,11 +139,11 @@ export function VoiceCall({ scope }: { readonly scope: TopicScope }) {
   return (
     <>
       <span className="voice-control">
-        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={availability !== "enabled"} onClick={() => start(false)}
-          title={hint} aria-label={text("voice.call")} aria-describedby={hint === undefined ? undefined : hintId}>
-          <Icon name="phone" /><span className="voice-label">{text("voice.call")}</span>
+        <button className="composer-button voice-call-button" type="button" disabled={availability !== "enabled"} onClick={() => start(false)}
+          title={hint ?? text("voice.call")} aria-label={text("voice.call")} aria-describedby={hint === undefined ? undefined : hintId}>
+          <Icon name="phone" />
         </button>
-        {hint === undefined ? null : <span id={hintId} className="voice-hint">{hint}</span>}
+        {hint === undefined ? null : <span id={hintId} className="voice-hint sr-only">{hint}</span>}
       </span>
       <dialog className="ui-dialog-content ui-confirm-dialog voice-dialog" ref={dialog} aria-labelledby={titleId} onCancel={(event) => {
         event.preventDefault();

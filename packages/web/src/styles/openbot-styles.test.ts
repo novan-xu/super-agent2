@@ -89,4 +89,13 @@ describe("the OpenBot style layer", () => {
     for (const [name, value] of [["hover", "0ms"], ["fast", "120ms"], ["dialog", "100ms"], ["normal", "160ms"], ["slow", "200ms"], ["overlay", "240ms"]] as const) expect(tokens).toContain(`--openbot-duration-${name}: ${value};`);
     expect(tokens).toContain("--openbot-ease-out: cubic-bezier(0.23, 1, 0.32, 1);");
   });
+
+  it("closes every rule in every sheet so no selector runs into the next imported sheet", () => {
+    for (const path of css) {
+      const text = readFileSync(path, "utf8");
+      expect([...text].filter((character) => character === "{").length, path).toBe([...text].filter((character) => character === "}").length);
+      expect(text.trimEnd().endsWith("}"), path).toBe(true);
+      expect(text, path).not.toMatch(/,\s*\n\s*(\n|$)/);
+    }
+  });
 });

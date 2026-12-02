@@ -55,10 +55,7 @@
 .cursor::after { content: "▍"; color: var(--accent); animation: blink 1s infinite; }
 .composer-wrap { padding: 0 var(--space-8) var(--space-5); }
 .conv-main > .composer-wrap { overflow: hidden; scrollbar-gutter: stable; margin-block-start: -2px; padding-block-start: 2px; }
-.composer { max-width: var(--stream-max); margin: 0 auto; display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard); }
-.composer:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
-.composer textarea { width: 100%; min-height: 28px; max-height: 200px; padding: var(--space-1) var(--space-2); border: 0; background: transparent; resize: none; line-height: 1.6; font-size: calc(var(--text-base) * var(--chat-font-scale, 1)); }
-.composer textarea:focus { outline: none; box-shadow: none; }
+.composer { max-width: var(--stream-max); }
 .composer-foot { display: flex; align-items: center; gap: var(--space-2); }
 .composer-foot .spacer { color: var(--muted); font-size: var(--text-xs); }
 .att { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -87,8 +84,7 @@
   .msg-text { font-size: calc(var(--text-md) * var(--chat-font-scale, 1)); line-height: 1.6; }
   .msg--me .msg-text { padding: var(--space-2) var(--space-3); }
   .composer-wrap { padding: 0 var(--space-3) var(--space-2); }
-  .composer { gap: var(--space-1); padding: var(--space-2); }
-  .composer textarea { padding-block: 0; }
+  .composer { padding: var(--space-2); }
   .composer-foot .ui-icon-button { width: 36px; height: 36px; }
   .composer-foot .ui-button { min-height: 36px; }
 }
