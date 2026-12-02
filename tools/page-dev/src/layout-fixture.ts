@@ -5,6 +5,7 @@ import { Readable } from "node:stream";
 import { storeTopic, type Hub, type HubOptions } from "@super-agent2/hub";
 import { AttachmentUpload, defaultModuleLibrary, type ModuleManifest, moduleNode, distilFlowDefinition, type DistilProposal, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
 import type { WorkEvent } from "@super-agent2/protocol";
+import { demoTargetName } from "./harness.js";
 
 export interface LayoutFixture {
   readonly ticket: number;
@@ -303,6 +304,21 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number)
   }]);
 }
 
+function seedOwnerActions(hub: Hub, ticket: number, stuck: number): void {
+  hub.commands.start({ target: demoTargetName, command: "git push --force origin main # layout preview", cwd: "/srv/demo/garden-notes" });
+  hub.tickets.change((writes) => {
+    const failure = { kind: "workflow" as const, detail: "Inspection fixture missing" };
+    writes.startRound(stuck, { failure, guidance: { en: "Use the latest greenhouse records to fill the gap.", zh: "用最新的温室记录补充缺少的样本。" }, attempt: 1 });
+    writes.stick(stuck, failure);
+    writes.describeStuck(stuck, { en: "The inspection run has no comparison sample.", zh: "巡检流程缺少可用于比较的样本。" });
+    writes.recordDecisions(ticket, "brain", [{
+      chosen: { en: "Keep one combined weekly checklist.", zh: "每周沿用一份合并的巡检表。" },
+      why: { en: "Irrigation and temperature checks use the same inspection records.", zh: "灌溉和温度检查使用同一份巡检记录。" },
+      otherOptions: { en: "Create separate checklists by inspection area.", zh: "按巡检区域分成多张表。" },
+    }]);
+  });
+}
+
 export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceTransfer: boolean): Promise<LayoutFixture> {
   const now = Date.now();
   const code = storeTopic(hub.database, now, "温室维护工具和每周工作安排及长期计划", { repository: repositories[0] });
@@ -332,9 +348,9 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   let detail = 0;
   let stopped = 0;
   let number = 0;
-  const open = (repository: string, title: { en: string; zh: string }, waitsFor: readonly number[] = []) => {
+  const open = (repository: string, title: { en: string; zh: string }, waitsFor: readonly number[] = [], shortSummary = false) => {
     number++;
-    const summary = { en: "Prepare the maintenance schedule and review the records at the next meeting.", zh: paragraph.repeat(3) };
+    const summary = { en: "Prepare the maintenance schedule and review the records at the next meeting.", zh: shortSummary ? paragraph : paragraph.repeat(3) };
     return hub.tickets.open({
       kind: "feature",
       repository,
@@ -412,8 +428,13 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const lightTitle = { en: "Review the daily garden notes", zh: "整理每日花园记录" };
   const light = hub.tickets.open({ form: "task", light: "transfer", kind: "writing", repository: null, project: repositories[0], issues: [], title: lightTitle, summary: lightTitle, conversation: daily, task: { task: lightTitle.en, materials: [] } });
   hub.tickets.move(light.id, "waiting");
-  const startCard = open(repositories[0], { en: "Review the greenhouse checklist", zh: "复核温室巡检表" });
+  const startCard = open(repositories[0], { en: "Review the greenhouse checklist", zh: "复核温室巡检表" }, [], true);
   pin(startCard, number);
+  const publish = open(repositories[0], { en: "Publish the verified records", zh: "发布复核后的巡检记录" }, [startCard], true);
+  pin(publish, number);
+  const inspection = open(repositories[0], { en: "Compare the inspection records", zh: "比对温室巡检记录" }, [], true);
+  hub.tickets.move(inspection, "working");
+  seedOwnerActions(hub, detail, inspection);
   const card = hub.chains.cards().find((entry) => entry.ticket.id === startCard);
   if (card === undefined) throw new Error("Could not seed the conversation chain");
   for (const topic of [code, daily]) {

@@ -365,7 +365,7 @@ it("groups repositories and updates settings and the ticket repository filter", 
   };
   const toggle = async (label: string) => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label} ${archived}"]`)!.click());
   const titles = () => [...host.querySelectorAll(".repository-path")].map((row) => row.textContent);
-  const options = () => [...host.querySelectorAll(".top .repository-filter option")].map((row) => row.textContent);
+  const options = () => [...host.querySelectorAll(".wb-toolbar .repository-filter option")].map((row) => row.textContent);
   const archive = () => host.querySelector<HTMLButtonElement>(".repository-group-toggle")!;
   expect(fetcher).toHaveBeenCalledWith("/api/repositories/refresh", expect.objectContaining({ method: "POST" }));
   expect(archive().getAttribute("aria-expanded")).toBe("false");
@@ -397,6 +397,7 @@ it("groups repositories and updates settings and the ticket repository filter", 
   expect(titles()).toEqual(["owner/one", archived]);
   await visit("/tickets");
   expect(options()).toContain("Short name");
+  expect(host.querySelector(".wb-tab-select[aria-label=\"Short name\"]")).not.toBeNull();
   await visit("/settings");
   await visit("/settings/repositories");
   expect(archive().getAttribute("aria-expanded")).toBe("false");
@@ -404,6 +405,7 @@ it("groups repositories and updates settings and the ticket repository filter", 
   expect(titles()).toEqual(["owner/one"]);
   await visit("/tickets");
   expect(options()).toContain("Short name");
+  expect(host.querySelector(".wb-tab-select[aria-label=\"Short name\"]")).toBeNull();
 });
 
 it("edits and saves Antigravity's model order on the Models page", async () => {

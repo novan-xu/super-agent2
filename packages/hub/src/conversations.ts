@@ -474,6 +474,9 @@ export function createConversationService(options: ConversationServiceOptions): 
   const assignmentTurn = connection.prepare("SELECT 1 FROM turns WHERE id = ? AND conversation_id = ? AND state = 'running' AND ticket_writes_revoked = 0");
   const changeTopicHistory = connection.prepare("UPDATE topic_history_revision SET revision = revision + 1");
   const selectConversations = connection.prepare("SELECT * FROM conversations WHERE merged_into IS NULL ORDER BY updated_at DESC, rowid DESC LIMIT ?");
+  const selectUnanswered = connection.prepare(
+    "SELECT * FROM conversation_entries WHERE conversation_id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL ORDER BY seq DESC",
+  );
   const selectTopicPreview = connection.prepare(`
     WITH latest AS (
       SELECT body, created_at FROM conversation_entries
@@ -652,8 +655,12 @@ export function createConversationService(options: ConversationServiceOptions): 
     const topic = toConversation(row);
     const sources = topic.mergedInto === undefined ? corrections.mergedSources(topic.id) : [];
     const preview = selectTopicPreview.get(topic.id) as { text: string; message_at: number | null; incoming: number; awaiting_answer: number };
+    const pendingQuestions = preview.awaiting_answer === 1 && !topic.system && topic.mergedInto === undefined
+      ? selectUnanswered.all(topic.id).map((entry) => toEntry(EntryRow.parse(entry)))
+      : [];
     return {
       ...topic,
+      ...(pendingQuestions.length === 0 ? {} : { pendingQuestions: pendingQuestions.filter((entry) => entry.kind === "question") }),
       ...(preview.text !== "" || preview.incoming > 0 ? {
         preview: { text: preview.text.replace(/\s+/gu, " ").trim(), at: preview.message_at ?? undefined, incoming: preview.incoming, awaitingAnswer: preview.awaiting_answer === 1 },
       } : {}),

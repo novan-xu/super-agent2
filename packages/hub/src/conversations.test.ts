@@ -1918,9 +1918,12 @@ describe("question cards", () => {
     brain.receive({ type: "turn.started", conversation: topic.id, turn: "t", provider: "gpt", model: "test", inputs: [] });
     const first = running.conversations.askOwner(topic.id, "t", questions)!;
     const second = running.conversations.askOwner(topic.id, "t", questions)!;
+    expect(running.conversations.get(topic.id)?.pendingQuestions?.map((entry) => entry.id)).toEqual([second, first]);
     expect(running.conversations.answerQuestions(topic.id, second, [{ question: "scope", options: ["a"], text: "" }])).toMatchObject({ text: "选择范围：甲\n选择附加项：未作答" });
     expect(running.conversations.entries(topic.id).find((entry) => entry.id === first)).toMatchObject({ answer: null });
+    expect(running.conversations.get(topic.id)?.pendingQuestions?.map((entry) => entry.id)).toEqual([first]);
     running.conversations.send(topic.id, "回复第一张");
+    expect(running.conversations.get(topic.id)?.pendingQuestions).toBeUndefined();
     expect(running.conversations.entries(topic.id).find((entry) => entry.id === first)).toMatchObject({ answer: { kind: "message", text: "回复第一张" } });
   });
 

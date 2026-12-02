@@ -11,7 +11,7 @@ import {
   type RepositoryProject,
   type RepositoryProjectAdded,
 } from "@super-agent2/protocol";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Answer } from "../hub/api.js";
 import { Icon } from "../parts/icons.js";
 
@@ -31,7 +31,8 @@ function failureLine(failure: Failed): string {
   return text("flows.form.failedUnavailable") + reason;
 }
 
-function Modal({ open, close, title, id, children }: { readonly open: boolean; readonly close: () => void; readonly title: string; readonly id: string; readonly children: ReactNode }) {
+function Modal({ open, close, title, children }: { readonly open: boolean; readonly close: () => void; readonly title: string; readonly children: ReactNode }) {
+  const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -84,7 +85,7 @@ export function NewRepositoryDialog({ open, close, actions, done }: {
     }
   };
   const dismiss = () => { setError(null); close(); };
-  return <Modal open={open} close={dismiss} title={text("flows.form.repoTitle")} id="flows-repository-title">
+  return <Modal open={open} close={dismiss} title={text("flows.form.repoTitle")}>
     <form className="flows-form" onSubmit={(event) => void submit(event)}>
       <div className="seg" role="group" aria-label={text("flows.form.repoTitle")}>
         <button type="button" aria-pressed={mode === "link"} onClick={() => setMode("link")}>{text("flows.form.repoLink")}</button>
@@ -181,7 +182,7 @@ export function NewLocalProjectDialog({ open, close, actions, machines, projects
     }
   };
   const project = created === null ? undefined : (projects.find((row) => row.id === created.project.id) ?? created.project);
-  return <Modal open={open} close={finish} title={text("flows.form.localTitle")} id="flows-local-title">
+  return <Modal open={open} close={finish} title={text("flows.form.localTitle")}>
     {project === undefined || created === null ? <form className="flows-form" onSubmit={(event) => void submit(event)}>
       <label className="flows-field">
         <span>{text("flows.form.localName")}</span>

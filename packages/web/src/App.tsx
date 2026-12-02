@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { remotePeerRoute, ticketProject, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
+import { isLocalProjectId, remotePeerRoute, ticketProject, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, flowApi, hubApi } from "./hub/api.js";
@@ -20,8 +20,8 @@ import { followLink, HubStatus, workspaceDestinations, PageFrame, Shell, titleOf
 import { TicketPopup } from "./parts/TicketPopup.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
 import { FilePreviewPage, FilePreviewProvider } from "./parts/FilePreview.js";
-import { storageOf, useNavigation } from "./parts/useNavigation.js";
-import { activeTab, closeTab, freshWorkspace, moveTab, switchLayout, type PageTab } from "./live/workspace.js";
+import { defaultWorkspace, storageOf, useNavigation } from "./parts/useNavigation.js";
+import { activeTab, closeTab, moveTab, switchLayout, type PageTab } from "./live/workspace.js";
 import { ticketTitle } from "./live/workspace-links.js";
 import { failureText } from "./views/HoldCard.js";
 import { ConversationView } from "./views/ConversationView.js";
@@ -232,7 +232,7 @@ export function App() {
     ? <>
       <DesktopWorkspace workspace={workspace} title={tabTitle} hidden={workspace.outside !== undefined}
         layout={(mode) => apply((state) => switchLayout(state, mode), "replace")}
-        reset={() => apply(() => freshWorkspace())}
+        reset={() => apply(defaultWorkspace)}
         resize={(mode, sizes) => apply((state) => ({ ...state, sizes: { ...state.sizes, [mode]: sizes } }), "none")}
         focus={focus}
         select={select}
@@ -272,7 +272,7 @@ export function App() {
       <Shell route={address.route} ticketFrom={phone.origin ?? "tickets"}
         navigate={navigate} destinationOf={destinationOf} hrefOf={hrefOf} fill={false}
         toast={toast}
-        waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []} hasTransfer={canTransfer}
+        waiting={page.waiting.cards.length + page.list.reduce((count, topic) => count + (topic.pendingQuestions?.length ?? 0), 0)} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []} hasTransfer={canTransfer}
         allowance={<AllowanceRings report={page.allowance} now={now} />}
         status={<HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} rail />} content={contents} />
     </div>}
@@ -385,6 +385,22 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       typeof workRepository === "string" ? workbenchScope(workRepository) : scope);
     return repositoryOptions(page.settings?.repositories ?? [], page.settings?.localProjects ?? [], known);
   }, [page.list, page.repositories, page.settings, page.tickets.open, page.waiting.cards, scope, workRepository]);
+  const workProjects = useMemo<ProjectItem[]>(() => {
+    const configured = new Map(page.settings?.repositories.map((row) => [row.repository.toLowerCase(), row.pinned]));
+    const locals = new Set(page.settings?.localProjects?.filter((project) => project.active).map((project) => project.id.toLowerCase()));
+    return repositories.map(({ repository, label }) => {
+      const key = repository.toLowerCase();
+      return { id: repository, label: label === repository ? repository.split("/").at(-1) ?? repository : label, pinned: configured.get(key) === true, local: locals.has(key), fixed: locals.has(key) };
+    });
+  }, [page.settings, repositories]);
+  const openWorkProject = useCallback((project: string) => {
+    selectWorkRepository(project);
+    if (!isLocalProjectId(project)) void controller.setPinned(project, true);
+  }, [controller, selectWorkRepository]);
+  const projectCreations = [
+    { key: "repository", label: text("flows.newRepository"), open: () => setRepositoryDialog(true) },
+    { key: "local", label: text("flows.newLocal"), open: () => setLocalDialog(true) },
+  ];
   const selectCodeRepository = useCallback((repository: string | null | undefined) =>
     changePage(conversationPage(null, workbenchScope(repository ?? undefined))), [changePage]);
   const ticketId = route.view === "ticket" ? route.ticket : null;
@@ -476,7 +492,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     () => ({
       stop: (ticket: number) => controller.stopTicket(ticket),
       answer: (key: string, verdict: Verdict) => void controller.answer(key, verdict),
-      start: (keys: readonly string[]) => void controller.startChains(keys),
+      start: (keys: readonly string[], fingerprints?: Readonly<Record<string, string>>) => void controller.startChains(keys, fingerprints),
       choose: (key: string, change: ChoiceChange) => void controller.chooseChain(key, change),
       answerStuck: (key: string, verdict: StuckAnswer, words: string) => void controller.answerStuck(key, verdict, words),
     }),
@@ -593,11 +609,12 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       heading={!desktop && section !== null ? text(`settings.section.${section}`) : undefined}
       subtitle={desktop && section !== null ? text(`settings.section.${section}`) : null}
       headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
-        creations={[{ key: "repository", label: text("flows.newRepository"), open: () => setRepositoryDialog(true) }, { key: "local", label: text("flows.newLocal"), open: () => setLocalDialog(true) }]}
+        creations={projectCreations}
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={selectFlowProject}
-        pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : undefined}
-      actions={!inWorkbench && section !== "memory" && peer === undefined ? undefined : <>
-        {inWorkbench ? <RepositoryFilter projects={repositories} value={workRepository} select={selectWorkRepository} daily /> : null}
+        pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <ProjectTabs projects={workProjects} creations={projectCreations} closeLabel={(repository) => text("repositories.unpinLabel", { repository })}
+        tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={selectWorkRepository}
+        pin={(project, pinned) => controller.setPinned(project, pinned)} order={(projects) => controller.setRepositoryOrder(projects)} /> : undefined}
+      actions={section !== "memory" && peer === undefined ? undefined : <>
         {peer === undefined ? null : <a className="btn btn-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="od-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
         {section === "memory" ? (
           <button className="btn btn-sm" type="button" onClick={openAdding}>
@@ -643,21 +660,30 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       ) : inTransfer ? (
         transferAvailable ? <TransferView /> : !desktop && transferAvailable === false ? <div className="page"><p className="empty">{text("transfer.unavailable")}</p></div> : null
       ) : inWorkbench ? (
-        <CanvasWorkbench
-          tickets={page.tickets.open}
-          waiting={page.waiting}
-          actions={cardActions}
-          repository={workRepository}
-          selected={selectedTicket}
-          openTicket={(ticket, detail) => openBoardTicket(pane, tabId, ticket, detail)}
-          ticketHref={ticketHref}
-          focus={address.card ?? null}
-          focused={focusCard}
-          push={pushEnabled ? push : "hidden"}
-          togglePush={togglePush}
-          rearrange={rearrange}
-          rearranging={rearranging}
-        />
+        <>
+          <CanvasWorkbench
+            tickets={page.tickets.open}
+            waiting={page.waiting}
+            actions={cardActions}
+            repository={workRepository}
+            repositoryFilter={<RepositoryFilter projects={repositories} value={workRepository} select={selectWorkRepository} daily />}
+            topics={page.list}
+            topicHref={conversationHref}
+            openTopic={openConversation}
+            selected={selectedTicket}
+            openTicket={(ticket, detail) => openBoardTicket(pane, tabId, ticket, detail)}
+            ticketHref={ticketHref}
+            openLinked={openLinked}
+            focus={address.card ?? null}
+            focused={focusCard}
+            push={pushEnabled ? push : "hidden"}
+            togglePush={togglePush}
+            rearrange={rearrange}
+            rearranging={rearranging}
+          />
+          <NewRepositoryDialog open={repositoryDialog} close={() => setRepositoryDialog(false)} actions={projectActions} done={openWorkProject} />
+          <NewLocalProjectDialog open={localDialog} close={() => setLocalDialog(false)} actions={projectActions} machines={page.settings?.machines ?? []} projects={page.settings?.localProjects ?? []} done={openWorkProject} />
+        </>
       ) : route.view === "flows" ? (
         <>
           <FlowsView projects={flowItems} selected={flowProject} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}

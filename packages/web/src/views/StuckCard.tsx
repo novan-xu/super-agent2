@@ -43,14 +43,9 @@ export function StuckCard({ card, use, focused, href, open, answer }: StuckCardP
       <a className="card-title" href={href} onClick={(event) => followLink(event, open)}>
         <TicketCodeLabel code={ticket.code} /> {chineseOf(ticket.title)}
       </a>
-      {stuck.where !== null ? (
-        <p className="chain-reason">{chineseOf(stuck.where)}</p>
-      ) : (
-        <>
-          {guidance === null ? null : <p className="chain-reason">{chineseOf(guidance)}</p>}
-          {stuck.failure.detail === "" ? null : <span className="reason-raw">{stuck.failure.detail}</span>}
-        </>
-      )}
+      {stuck.where === null ? null : <p className="chain-reason">{chineseOf(stuck.where)}</p>}
+      {guidance === null || chineseOf(guidance) === stuck.where?.zh ? null : <p className="chain-reason">{chineseOf(guidance)}</p>}
+      {stuck.where !== null || stuck.failure.detail === "" ? null : <span className="reason-raw">{stuck.failure.detail}</span>}
       <textarea
         className="field"
         rows={2}

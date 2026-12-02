@@ -42,14 +42,14 @@ describe("chain canvas actions", () => {
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} />));
     expect(button()?.textContent).toContain("3");
     await act(async () => button()!.click());
-    expect(start).toHaveBeenLastCalledWith(["start:1", "start:2", "start:3"]);
+    expect(start).toHaveBeenLastCalledWith(["start:1", "start:2", "start:3"], { "start:1": cards[0]!.fingerprint, "start:2": cards[1]!.fingerprint, "start:3": cards[2]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} repository="ORG/ONE" />));
     expect(button()?.textContent).toContain("1");
     await act(async () => button()!.click());
-    expect(start).toHaveBeenLastCalledWith(["start:1"]);
+    expect(start).toHaveBeenLastCalledWith(["start:1"], { "start:1": cards[0]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} repository={null} />));
     await act(async () => button()!.click());
-    expect(start).toHaveBeenLastCalledWith(["start:3"]);
+    expect(start).toHaveBeenLastCalledWith(["start:3"], { "start:3": cards[2]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={{ ...waiting, use: { "start:1": { step: "sending", verdict: null, failure: null } } }} actions={actions} />));
     expect(button()?.disabled).toBe(true);
   });
