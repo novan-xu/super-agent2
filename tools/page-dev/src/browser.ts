@@ -1404,7 +1404,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
       if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();
-        await delivery.evaluate((entry) => entry.scrollIntoView({ block: "center", inline: "nearest" }));
+        await delivery.evaluate((entry) => {
+          const stream = entry.closest(".stream")!;
+          const box = entry.getBoundingClientRect();
+          const view = stream.getBoundingClientRect();
+          stream.scrollTop += box.top + box.height / 2 - (view.top + view.height / 2);
+        });
       }
       const file = join(mode.out, `${name}-${width}.png`);
       await page.screenshot({ path: file, animations: "disabled" });
