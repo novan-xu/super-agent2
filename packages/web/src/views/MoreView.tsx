@@ -24,27 +24,34 @@ export function MoreView({ navigate, settings, memoryCount, allowance, status, p
     const solePeer = route.view === "remote" && peers.length === 1 ? peers[0] : undefined;
     const offline = solePeer !== undefined && !solePeer.online;
     const href = localRemote ? "/remote" : route.view === "remote" && solePeer?.online ? `${remotePeerPrefix(solePeer.name)}/` : pagePath(route);
-    return <a className="nav-btn" href={href} aria-disabled={offline || undefined}
+    return <a className="settings-link" href={href} aria-disabled={offline || undefined}
       onClick={localRemote || solePeer?.online ? undefined : (event) => {
         if (offline) event.preventDefault();
         else followLink(event, () => navigate(route));
       }}>
-      <Icon name={icon} /><span className="nav-label">{label}{offline ? ` · ${text("remote.offline")}` : ""}</span>{badge}<Icon name="chev" size={16} />
+      <span className="settings-link-label">
+        <span className="settings-link-icon"><Icon name={icon} /></span>
+        <span className="settings-link-text">{label}{offline ? ` · ${text("remote.offline")}` : ""}</span>
+      </span>
+      <span className="settings-link-value">{badge}<Icon name="chev" size={16} /></span>
     </a>;
   };
   return <div className="page more-page">
     <nav className="more-nav" aria-label={text("navigation.more")}>
-      <ul className="more-group">
+      <ul className="settings-link-group settings-link-group-inset">
         <li>{entry({ view: "remote" }, text("navigation.remote"), "screen")}</li>
         <li>{entry({ view: "flows" }, text("navigation.flows"), "flow")}</li>
       </ul>
-      {settingsGroups.map(({ group, sections }) => <ul className="more-group" key={group}>
-        {sections.map((section) => <li key={section}>
-          {entry({ view: "settings", section }, text(`settings.section.${section}`), sectionIcons[section],
-            section === "machines" && machines.length > 0 ? <span className="count">{onlineCount(machines)}/{machines.length}</span>
-              : section === "memory" && memoryCount > 0 ? <span className="count count--hot">{memoryCount}</span> : undefined)}
-        </li>)}
-      </ul>)}
+      {settingsGroups.map(({ group, sections }) => <section className="settings-link-section" key={group} aria-labelledby={`more-${group}`}>
+        <h2 className="settings-link-section-title" id={`more-${group}`}>{text(`settings.group.${group}`)}</h2>
+        <ul className="settings-link-group settings-link-group-inset">
+          {sections.map((section) => <li key={section}>
+            {entry({ view: "settings", section }, text(`settings.section.${section}`), sectionIcons[section],
+              section === "machines" && machines.length > 0 ? <span>{onlineCount(machines)}/{machines.length}</span>
+                : section === "memory" && memoryCount > 0 ? <span className="settings-nav-count is-hot">{memoryCount}</span> : undefined)}
+          </li>)}
+        </ul>
+      </section>)}
     </nav>
     <div className="more-status">{allowance}{status}</div>
   </div>;

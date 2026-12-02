@@ -109,7 +109,6 @@
 @container workspace-pane (max-width: 570px) {
   .workspace-content :is(.top:not(.top--workbench), .page, .conv-bar, .stream-inner, .composer-wrap) { padding-inline: var(--space-3); }
   .workspace-content .top-title h1, .workspace-content .top-sub { font-size: var(--text-md); }
-  .workspace-content .srow { flex-wrap: wrap; }
 }
 .workspace-content .body > .main { grid-row: 2; min-width: 0; overflow-x: hidden; }
 @container workspace-pane (max-width: 580px) {

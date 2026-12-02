@@ -4693,3 +4693,37 @@ The panel could have stayed in 其他 only.
 Light-theme brain bubbles use the OpenBot inset sheet colour on the existing conversation sheet.
 That pairing restores the contrast of a muted bubble while preserving the surrounding conversation surfaces.
 The alternative was to change the conversation background to OpenBot's canvas colour.
+
+## 2026-12-02 — OpenBot settings page (#512)
+
+- **Chosen:** Lay out 设置 as OpenBot's full settings page, with the grouped side column, the content column and a close button back to the workspace, instead of OpenBot's settings dialog.
+- **Why:** 设置 already opens as its own page outside the workspace, and OpenBot renders the same shell as a page in its window, so the page form keeps the address bar and the browser history working.
+- **Other options:** Open settings as a dialog over the workspace.
+
+- **Chosen:** Address a sub-page as `/settings/<section>?detail=<item>` and show the section as the crumb in the sub-page header.
+- **Why:** The hub, the remote peers and the service worker check page paths without their query, so the section routes stay as they are while a reload or the back button keeps the open machine, repository or account.
+- **Other options:** Add a path segment for each item, or keep the open item in page state only.
+
+- **Chosen:** Collect an engine's difficulty table, the Antigravity list, a machine's storage folders, the load thresholds, a repository alias, the summary time and the OpenAI budget in OpenBot's save bar, and keep switches, order buttons and the repository account select immediate.
+- **Why:** The save bar is for values that are typed or set together and checked as a whole, while a switch or a single choice has nothing to review before it applies.
+- **Other options:** Put every setting behind the save bar, or keep a save button in each section.
+
+- **Chosen:** Move a repository's alias, GitHub account and pin into its sub-page and show the short name, the path and the account in the list.
+- **Why:** OpenBot's list rows are links with a chevron, and editing inside the row would compete with opening it.
+- **Other options:** Keep the inline alias button, account select and pin button in each list row.
+
+- **Chosen:** Use OpenBot's selects for the theme and the conversation font size and OpenBot's colour grid for the accent, with the custom colour and hex value as a row below.
+- **Why:** OpenBot's general settings use these controls in the same rows, and the sample text moves into the font row's description.
+- **Other options:** Keep the theme cards and the font size radio buttons.
+
+- **Chosen:** Keep each section's one-line description for assistive technology only, as OpenBot's settings page does.
+- **Why:** The section title and the rows already say what the page holds, so a visible line would repeat it.
+- **Other options:** Show the description under the title.
+
+- **Chosen:** Keep 其他 as the phone's first settings screen and open each section and sub-page with a back button in the page header, which names the open item.
+- **Why:** The phone already reaches every section from 其他, and OpenBot's narrow settings page would put a second list of sections above the content.
+- **Other options:** Show OpenBot's narrow settings page with the sections above the content.
+
+- **Chosen:** Let wide usage tables scroll sideways inside their card on phones.
+- **Why:** Six numeric columns do not fit 320 px without breaking numbers, and the page itself still never scrolls sideways.
+- **Other options:** Turn each table row into a stacked card on phones.
