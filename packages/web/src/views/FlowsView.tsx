@@ -28,8 +28,8 @@ import {
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
 import { type Answer, type FlowApi, flowApi } from "../hub/api.js";
 import { editFlow, editorOf, newNode } from "../live/flow-editor.js";
-import { Icon, type IconName } from "../parts/icons.js";
-import { FlowCanvas } from "./FlowCanvas.js";
+import { Icon } from "../parts/icons.js";
+import { FlowCanvas, flowNodeIcons } from "./FlowCanvas.js";
 import { FlowInspector } from "./FlowInspector.js";
 import { FlowProposals } from "./FlowProposals.js";
 import { FlowRuns, waitingApproval } from "./FlowRuns.js";
@@ -59,9 +59,6 @@ function Empty({ icon, title, hint }: { readonly icon: "flow" | "chat" | "folder
   </div>;
 }
 
-const nodeIcons: Record<(typeof flowPaletteKinds)[number], IconName> = {
-  trigger: "calendar", input: "doc", agent: "chat", script: "terminal", check: "check", approval: "todos", output: "ext",
-};
 
 function closeMenuOnEscape(event: KeyboardEvent<HTMLDetailsElement>) {
   if (event.key !== "Escape" || !event.currentTarget.open) return;
@@ -398,7 +395,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const tools = <div className="flow-hud flow-hud-tools">
       <div className="flows-palette" role="group" aria-label={text("flows.palette")}>
         {flowPaletteKinds.map((kind) => <button key={kind} type="button" className={`ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flows-add flows-add--${kind}`} title={text(`flows.node.${kind}`)} aria-label={text(`flows.node.${kind}`)} onClick={() => dispatch({ type: "add", kind, title: text(`flows.node.${kind}`) })}>
-          <Icon name={nodeIcons[kind]} />
+          <Icon name={flowNodeIcons[kind]} />
         </button>)}
       </div>
     <details className="flows-module-menu" onKeyDown={closeMenuOnEscape}>
@@ -425,7 +422,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   return <div className={`flows${detail === null ? " flows--unselected" : ""}`} data-project={project?.id}
     data-list-open={detail === null || listOpen}>
     <header className="flows-head">
-      {detail === null ? (project === undefined ? <p className="muted">{text("flows.allHint")}</p> : <>
+      {detail === null ? (project === undefined ? null : <>
         <h2 className="ui-text-truncate">{project.label}</h2>
         <span className="z-badge z-badge-variant-secondary">{text(project.local === true ? "flows.kind.local" : "flows.kind.repository")}</span>
         {local === undefined ? <span className="z-badge z-badge-variant-secondary badge-mono ui-text-truncate" title={project.id}>{project.id}</span> : <span className="z-badge z-badge-variant-secondary badge-mono ui-text-truncate" title={local.path}><Icon name="folder" />{local.path}</span>}
@@ -444,25 +441,25 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           {detail.scheduled ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-run-start" disabled={busy || runnable === undefined}
             title={runnable === undefined ? text("flows.run.needsConfirm") : undefined}
             onClick={() => { if (ownerInputs.length === 0) void startRun({}); else setRunForm(Object.fromEntries(ownerInputs.map((input) => [input.id, ""]))); }}>{text("flows.run.start")}</button>}
-          <details className="flows-more" onKeyDown={closeMenuOnEscape}>
-            <summary className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" aria-label={text("flows.moreActions")} title={text("flows.moreActions")}><Icon name="more" /></summary>
-            <div className="flows-floating-menu">
-              <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={editor.past.length === 0} onClick={() => dispatch({ type: "undo" })}>{text("flows.undo")}</button>
-              <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={editor.future.length === 0} onClick={() => dispatch({ type: "redo" })}>{text("flows.redo")}</button>
-              {detail.triggers.some((item) => item.state === "active") ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-pause" disabled={busy} onClick={() => void act("pause")}>{text("flows.triggers.pause")}</button> : null}
-              {detail.triggers.some((item) => item.state === "paused") ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-resume-triggers" disabled={busy} onClick={() => void act("resume")}>{text("flows.triggers.resume")}</button> : null}
-              <button type="button" className={deleting ? "ui-button ui-button-variant-destructive ui-button-size-sm flows-delete-flow" : "ui-button ui-button-variant-outline ui-button-size-sm flows-delete-flow"} disabled={busy}
-                onClick={() => { if (deleting) void act("delete"); else setDeleting(true); }}>{text(deleting ? "flows.deleteConfirm" : "flows.delete")}</button>
-              <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={api.exportHref(detail.id, detail.latestRevision)} download>{text("flows.export")}</a>
-              <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy} onClick={() => importer.current?.click()}>{text("flows.import")}</button>
-              <input ref={importer} type="file" accept="application/json,.json" hidden onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file !== undefined) void importFile(file);
-              }} />
-            </div>
-          </details>
         </div>
+        <details className="flows-more" onKeyDown={closeMenuOnEscape}>
+          <summary className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" aria-label={text("flows.moreActions")} title={text("flows.moreActions")}><Icon name="more" /></summary>
+          <div className="flows-floating-menu">
+            <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={editor.past.length === 0} onClick={() => dispatch({ type: "undo" })}>{text("flows.undo")}</button>
+            <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={editor.future.length === 0} onClick={() => dispatch({ type: "redo" })}>{text("flows.redo")}</button>
+            {detail.triggers.some((item) => item.state === "active") ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-pause" disabled={busy} onClick={() => void act("pause")}>{text("flows.triggers.pause")}</button> : null}
+            {detail.triggers.some((item) => item.state === "paused") ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-resume-triggers" disabled={busy} onClick={() => void act("resume")}>{text("flows.triggers.resume")}</button> : null}
+            <button type="button" className={deleting ? "ui-button ui-button-variant-destructive ui-button-size-sm flows-delete-flow" : "ui-button ui-button-variant-outline ui-button-size-sm flows-delete-flow"} disabled={busy}
+              onClick={() => { if (deleting) void act("delete"); else setDeleting(true); }}>{text(deleting ? "flows.deleteConfirm" : "flows.delete")}</button>
+            <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={api.exportHref(detail.id, detail.latestRevision)} download>{text("flows.export")}</a>
+            <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy} onClick={() => importer.current?.click()}>{text("flows.import")}</button>
+            <input ref={importer} type="file" accept="application/json,.json" hidden onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (file !== undefined) void importFile(file);
+            }} />
+          </div>
+        </details>
         <div className="flows-side" role="group" aria-label={text("flows.inspector")}>
           <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" aria-label={text("flows.inspector")} title={text("flows.inspector")} aria-controls={sideId}
             aria-pressed={side === "inspector"} onClick={() => setSide(side === "inspector" ? null : "inspector")}><Icon name="sliders" /></button>
@@ -526,6 +523,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           {pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: text(`flows.origin.${pending.origin}`) })}</span>
             : detail.confirmedRevision === null ? <span className="z-badge z-badge-variant-secondary">{text("flows.notRunnable")}</span>
               : <span className="z-badge z-badge-variant-primary-light">{text("flows.runnable", { revision: detail.confirmedRevision })}</span>}
+          {shownRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span>}
           {editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.unsaved")}</span> : null}
           <span className={problems.length === 0 ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-destructive-light"}>{problems.length === 0 ? text("flows.valid") : text("flows.problems", { count: problems.length })}</span>
           {message === null ? null : <span className="z-badge z-badge-variant-destructive-light flows-message">{message}</span>}
@@ -541,7 +539,6 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             <button type="submit" className="ui-button ui-button-variant-default ui-button-size-sm" disabled={busy || ownerInputs.some((input) => (runForm[input.id] ?? "").trim() === "")}>{text("flows.run.submit")}</button>
           </div>
         </form>}
-        {shownRun === undefined ? null : <div className="flows-status"><span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span></div>}
         {problems.length === 0 ? null : <ul className="flows-problems flows-problems--all">
           {problems.map((problem, index) => <li key={index}>
             <button type="button" className="link" onClick={() => { if (problem.node !== undefined && editor.draft.graph.nodes.some((node) => node.id === problem.node)) dispatch({ type: "select", selected: { node: problem.node } }); }}>

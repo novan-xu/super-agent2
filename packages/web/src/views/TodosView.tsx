@@ -98,6 +98,14 @@ function TodoEditor({ todo, lists, today, busy, save, cancel, remove, before, af
   </form>;
 }
 
+function TodoMark({ done }: { readonly done: boolean }) {
+  return <svg viewBox="0 0 16 16" fill="none" className="task-list-mark" data-state={done ? "done" : "pending"} aria-hidden="true">
+    <circle className="task-list-mark-pending" cx="8" cy="8" r="7.25" />
+    <circle className="task-list-mark-fill" cx="8" cy="8" r="8" />
+    <path className="task-list-mark-check" d="M4.8 8.4 7.04 10.8 11.52 6" pathLength="1" />
+  </svg>;
+}
+
 function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navigate, topicRoute }: {
   readonly rows: readonly Todo[];
   readonly lists: readonly TodoList[];
@@ -133,14 +141,13 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
         const result = await apply(() => todoApi.handoff(todo.id));
         if (result !== undefined) navigate(topicRoute(result.topic));
       };
-      return <li className="todo-row" key={todo.id} data-todo-id={todo.id} data-drop={drop?.anchor === todo.id ? drop.side : undefined}>
-        <div className="todo-row-main">
+      return <li className="todo-row" key={todo.id} data-todo-id={todo.id} data-state={done ? "done" : "pending"} data-drop={drop?.anchor === todo.id ? drop.side : undefined}>
           <button className="todo-check" type="button" data-done={done} aria-label={text(done ? "todo.undo" : "todo.done")} title={text(done ? "todo.undo" : "todo.done")}
             disabled={busy} onClick={() => void apply(() => todoApi.edit(todo.id, { done: !done }))}>
-            <span className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button todo-check-mark" aria-hidden="true">{done ? <Icon name="check" size={16} /> : null}</span>
+            <TodoMark done={done} />
           </button>
           <div className="todo-copy">
-            <button className="todo-title" type="button" aria-haspopup="dialog" title={text("todo.edit")} onClick={() => setEditing(todo.id)}>{todo.title}</button>
+            <button className="todo-title" type="button" aria-haspopup="dialog" title={text("todo.edit")} onClick={() => setEditing(todo.id)}><span className="todo-title-text">{todo.title}</span></button>
             {todo.notes === "" ? null : <p className="todo-preview">{todo.notes}</p>}
             <div className="todo-meta">
               {!done && todo.date !== null && todo.date < today ? <span className="z-badge z-badge-variant-warning-light">{text("todo.overdue")}</span> : null}
@@ -149,6 +156,13 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
               {list === undefined ? null : <span className="todo-list-label"><Icon name="folder" size={14} />{list.name}</span>}
             </div>
           </div>
+        <div className="todo-topic">
+          {todo.topic === null
+            ? <button className="ui-button ui-button-variant-ghost ui-button-size-sm" type="button" disabled={busy} onClick={() => void openTopic()}><Icon name="hub" size={15} />{text("todo.handoff")}</button>
+            : <a className="ui-button ui-button-variant-ghost ui-button-size-sm" href={pagePath(topicRoute(todo.topic))} onClick={(event) => followLink(event, () => navigate(topicRoute(todo.topic!)))}><Icon name="chat" size={15} />{text("todo.openTopic")}</a>}
+          {todo.sourceTopic == null ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-sm todo-source-topic" href={pagePath(topicRoute(todo.sourceTopic))}
+            onClick={(event) => followLink(event, () => navigate(topicRoute(todo.sourceTopic!)))}><Icon name="chat" size={15} />{text("todo.sourceTopic")}</a>}
+        </div>
           {rows.length < 2 || done ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button todo-grip" type="button" title={text("todo.reorder")} aria-label={text("todo.reorder")} disabled={busy}
             onClick={(event) => { if (event.detail === 0 || !dropped.current) setEditing(todo.id); }}
             onPointerDown={(event) => {
@@ -168,16 +182,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
               }
             }}
             onLostPointerCapture={clear}
-            onPointerCancel={clear}><Icon name="grip" size={18} /></button>}
-        </div>
-        <div className="todo-topic">
-          {todo.topic === null
-            ? <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={busy} onClick={() => void openTopic()}><Icon name="hub" size={15} />{text("todo.handoff")}</button>
-            : <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={pagePath(topicRoute(todo.topic))} onClick={(event) => followLink(event, () => navigate(topicRoute(todo.topic!)))}><Icon name="chat" size={15} />{text("todo.openTopic")}</a>}
-          {todo.sourceTopic == null ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm todo-source-topic" href={pagePath(topicRoute(todo.sourceTopic))}
-            onClick={(event) => followLink(event, () => navigate(topicRoute(todo.sourceTopic!)))}><Icon name="chat" size={15} />{text("todo.sourceTopic")}</a>}
-        </div>
-
+            onPointerCancel={clear}><Icon name="grip" size={16} /></button>}
       </li>;
     })}
   </ul>;
@@ -337,13 +342,13 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
     <div className="todo-layout">
       <aside className="todo-sidebar">
         <nav className="todo-views" aria-label={text("todo.views")}>
-          {todoViews.map((view) => <a className="nav-btn" key={view} {...link(view, focused === undefined && selection === view)}><Icon name={viewIcons[view]} size={18} /><span>{text(`todo.view.${view}`)}</span></a>)}
+          {todoViews.map((view) => <a className="nav-btn" key={view} {...link(view, focused === undefined && selection === view)}><Icon name={viewIcons[view]} /><span>{text(`todo.view.${view}`)}</span></a>)}
         </nav>
         <div className="todo-list-nav">
           <nav className="todo-list-links" aria-label={text("todo.lists")}>
             <h2>{text("todo.lists")}</h2>
             {active.map((list) => <a className="nav-btn" key={list.id} {...link({ list: list.id }, list.id === selectedList?.id)}>
-              <Icon name="folder" size={18} /><span>{list.name}</span>
+              <Icon name="folder" /><span>{list.name}</span>
             </a>)}
           </nav>
           <select className="ui-native-select todo-list-picker" data-size="md" aria-label={text("todo.lists")} value={selectedList?.id ?? ""}
@@ -351,7 +356,7 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
             <option value="">{text("todo.lists")}</option>
             {active.map((list) => <option value={list.id} key={list.id}>{list.name}</option>)}
           </select>
-          <button className="ui-button ui-button-variant-outline ui-button-size-default todo-list-manage" type="button" aria-haspopup="dialog" disabled={data === null} onClick={() => {
+          <button className="ui-button ui-button-variant-ghost ui-button-size-sm todo-list-manage" type="button" aria-haspopup="dialog" disabled={data === null} onClick={() => {
             setError(null);
             setManaging(true);
             dialog.current?.showModal();
@@ -359,10 +364,10 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
         </div>
       </aside>
       <section className="todo-content" aria-labelledby="todo-view-title">
-        <h2 id="todo-view-title">{focused !== undefined ? text("todo.details") : typeof selection === "string" ? text(`todo.view.${selection}`) : selectedList?.name ?? text("todo.lists")}</h2>
+        <h2 id="todo-view-title" className="todo-heading" data-detail={focused !== undefined}>{focused !== undefined ? text("todo.details") : typeof selection === "string" ? text(`todo.view.${selection}`) : selectedList?.name ?? text("todo.lists")}</h2>
         {focused === undefined && available && data !== null ? <form className="todo-quick" onSubmit={add}>
           <input className="ui-input" data-size="md" name="title" placeholder={text("todo.quickAdd")} aria-label={text("todo.quickAdd")} required maxLength={240} disabled={busy} />
-          <button className="ui-button ui-button-variant-default ui-button-size-default" type="submit" aria-label={text("todo.quickAdd")} title={text("todo.quickAdd")} disabled={busy}><Icon name="plus" /></button>
+          <button className="ui-button ui-button-variant-default ui-button-size-icon ui-icon-button" type="submit" aria-label={text("todo.quickAdd")} title={text("todo.quickAdd")} disabled={busy}><Icon name="plus" /></button>
         </form> : null}
         {loadFailed ? <div className="todo-error" role="alert">{text("todo.loadFailed")} <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={refresh}>{text("todo.retry")}</button></div> : null}
         {error === null || managing || editingTodo !== undefined ? null : <p className="todo-error" role="alert">{error}</p>}

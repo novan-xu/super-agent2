@@ -1,43 +1,86 @@
-.todo-layout { display: grid; grid-template-columns: 182px minmax(0, 1fr); gap: var(--space-8); align-items: start; }
-.todo-sidebar { position: sticky; top: var(--space-8); display: grid; gap: var(--space-6); min-width: 0; }
-.todo-views, .todo-list-links { display: grid; gap: var(--space-1); min-width: 0; }
-.todo-views .nav-btn, .todo-list-links .nav-btn { min-width: 0; }
-.todo-views .ui-icon, .todo-list-links .ui-icon { flex: none; }
-.todo-list-links h2 { color: var(--muted); font-size: var(--text-xs); padding: 0 var(--space-3) var(--space-1); }
+.todos-page { container: todos / inline-size; }
+.todo-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--openbot-space-4); align-items: start; width: 100%; max-width: 980px; margin-inline: auto; }
+.todo-sidebar { display: grid; gap: var(--openbot-space-2); min-width: 0; }
+.todo-views { display: flex; align-items: stretch; gap: var(--openbot-space-1); min-width: 0; overflow-x: auto; scrollbar-width: none; box-shadow: inset 0 -1px 0 var(--openbot-hover); }
+.todo-views::-webkit-scrollbar { display: none; }
+.todo-views .nav-btn { position: relative; flex: none; width: auto; height: var(--openbot-control-md); min-height: 0; gap: var(--openbot-space-1); padding-inline: 6px; border-radius: 0; color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); white-space: nowrap; }
+.todo-views .nav-btn .ui-icon { --icon-size: var(--openbot-icon-sm); color: inherit; }
+.todo-views .nav-btn:is(:hover, [aria-current="page"]) { background: transparent; color: var(--openbot-text-primary); }
+.todo-views .nav-btn[aria-current="page"]::after { position: absolute; bottom: 0; height: 2px; border-radius: var(--openbot-radius-pill); background: var(--openbot-text-primary); content: ""; inset-inline: 0; }
+.todo-list-nav { display: flex; align-items: center; gap: var(--openbot-space-2); min-width: 0; }
+.todo-list-links { display: none; min-width: 0; }
+.todo-list-links h2 { padding: 0 var(--openbot-space-2) var(--openbot-space-1); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-medium); line-height: var(--openbot-leading-sm); }
 .todo-list-links .nav-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.todo-list-nav { display: grid; gap: var(--space-2); }
-.todo-list-manage { justify-self: start; }
-.todo-list-picker { display: none; }
-.todo-content { display: grid; gap: var(--space-4); min-width: 0; }
-.todo-content h2 { font-size: var(--title-page); font-weight: 500; overflow-wrap: anywhere; }
-.todo-quick { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; }
+.todo-list-picker { flex: 0 1 240px; width: auto; min-width: 0; }
+.todo-list-manage { flex: none; color: var(--openbot-text-secondary); }
+.todo-content { display: grid; gap: var(--openbot-space-3); min-width: 0; }
+.todo-heading { color: var(--openbot-text-primary); font-size: var(--openbot-text-xl); font-weight: var(--openbot-weight-semibold); line-height: var(--openbot-leading-xl); overflow-wrap: anywhere; }
+.todo-heading[data-detail="false"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.todo-quick { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--openbot-space-2); align-items: center; }
 .todo-quick :is(.ui-input, .ui-textarea, .ui-native-select) { min-width: 0; width: 100%; }
-.todo-quick .ui-button { min-width: var(--ctl-h); }
-.todo-group { display: grid; gap: var(--space-2); min-width: 0; }
-.todo-group > h3 { font-size: var(--text-sm); font-weight: 500; color: var(--fg-2); }
-.todo-rows { margin: 0; padding: 0; list-style: none; min-width: 0; border-radius: var(--radius-card); background: var(--canvas); }
-.todo-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); padding: var(--space-3); border-top: 1px solid var(--border); }
-.todo-row:focus-within { background: var(--hover); }
-.todo-row:first-child { border-top: 0; }
-.todo-row[data-drop]::after { content: ""; pointer-events: none; position: absolute; inset-inline: var(--space-4); height: 2px; background: var(--accent); }
-.todo-row[data-drop="before"]::after { top: 0; }
-.todo-row[data-drop="after"]::after { bottom: 0; }
-.todo-row-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: var(--space-3); }
-.todo-check { display: grid; place-items: center; width: var(--ctl-h); height: var(--ctl-h); padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.todo-group { display: grid; gap: var(--openbot-space-1-5); min-width: 0; }
+.todo-group > h3 { padding-inline: var(--openbot-space-3); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-medium); line-height: var(--openbot-leading-sm); }
+.todo-rows { display: grid; min-width: 0; margin: 0; padding: var(--openbot-space-1); border: 1px solid var(--openbot-border-grouped); border-radius: var(--openbot-radius-card); background: var(--openbot-bg-grouped); list-style: none; }
+.todo-row { position: relative; display: grid; grid-template-columns: var(--openbot-icon-sm) minmax(0, 1fr) auto; grid-template-areas: "check copy grip" ". topic topic"; align-items: start; gap: var(--openbot-space-1) var(--openbot-space-3); min-width: 0; padding: var(--openbot-space-2); border-radius: calc(var(--openbot-radius-card) - var(--openbot-space-1)); transition: background-color var(--openbot-duration-hover) var(--openbot-ease-out); animation: todo-row-in var(--openbot-duration-slow) var(--openbot-ease-out); }
+@keyframes todo-row-in { from { opacity: 0; transform: translateY(calc(-1 * var(--openbot-space-1))) scale(.98); filter: blur(4px); } }
+@media (hover: hover) and (pointer: fine) { .todo-row:hover { background: var(--openbot-hover); } }
+.todo-row:focus-within { background: var(--openbot-hover); }
+.todo-row[data-drop]::after { content: ""; pointer-events: none; position: absolute; inset-inline: var(--openbot-space-3); height: 2px; border-radius: var(--openbot-radius-pill); background: var(--openbot-accent); }
+.todo-row[data-drop="before"]::after { top: -1px; }
+.todo-row[data-drop="after"]::after { bottom: -1px; }
+.todo-check { grid-area: check; position: relative; display: inline-flex; align-items: center; justify-content: center; width: var(--openbot-icon-sm); height: var(--openbot-leading-md); padding: 0; border: 0; background: none; color: var(--openbot-text-dim); cursor: pointer; }
+.todo-check::before { position: absolute; inset: -6px; border-radius: var(--openbot-radius-pill); content: ""; }
 .todo-check:disabled { cursor: default; }
-.todo-check .todo-check-mark { width: var(--icon-lg); height: var(--icon-lg); min-height: var(--icon-lg); border-radius: 50%; color: var(--meta); }
-.todo-check[data-done="true"] .todo-check-mark { background: var(--success-soft); color: var(--success); }
-.todo-row-main .todo-grip { width: 30px; height: 32px; min-height: 32px; color: var(--muted); cursor: grab; touch-action: none; }
-.todo-row-main .todo-grip:active { cursor: grabbing; }
-.todo-copy { min-width: 0; display: grid; gap: var(--space-1); }
-.todo-title { justify-self: start; max-width: 100%; background: none; border: 0; padding: 2px 0; font: inherit; font-weight: 500; text-align: start; color: var(--fg); overflow-wrap: anywhere; cursor: pointer; }
-.todo-title:hover { color: var(--meta); }
-.todo-preview { white-space: pre-line; overflow-wrap: anywhere; color: var(--fg-2); font-size: var(--text-sm); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.todo-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; color: var(--muted); font-size: var(--text-xs); }
+.todo-check:focus-visible { outline: 0; }
+.todo-check:focus-visible .task-list-mark { border-radius: var(--openbot-radius-pill); box-shadow: 0 0 0 2px var(--openbot-border-focus); }
+.task-list-mark { width: var(--openbot-icon-sm); height: var(--openbot-icon-sm); overflow: visible; }
+.task-list-mark circle, .task-list-mark path { transform-box: fill-box; transform-origin: center; transition: opacity var(--openbot-duration-normal) var(--openbot-ease-out), transform var(--openbot-duration-normal) var(--openbot-ease-out), stroke-dashoffset var(--openbot-duration-slow) var(--openbot-ease-out); }
+.task-list-mark-pending { opacity: 0; stroke: var(--openbot-text-dim); stroke-dasharray: 1.2 2; stroke-width: 1.5; }
+.task-list-mark-fill { opacity: 0; fill: var(--openbot-text-dim); transform: scale(.4); }
+.task-list-mark-check { stroke: var(--openbot-bg-canvas); stroke-dasharray: 1; stroke-dashoffset: 1; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.75; }
+.task-list-mark[data-state="pending"] .task-list-mark-pending, .task-list-mark[data-state="done"] .task-list-mark-fill { opacity: 1; }
+.task-list-mark[data-state="done"] .task-list-mark-fill { transform: scale(1); }
+.task-list-mark[data-state="done"] .task-list-mark-check { stroke-dashoffset: 0; transition-delay: var(--openbot-duration-fast); }
+@media (hover: hover) and (pointer: fine) { .todo-check:not(:disabled):hover .task-list-mark-pending { stroke: var(--openbot-text-muted); stroke-dasharray: none; } }
+.todo-copy { grid-area: copy; display: grid; gap: var(--openbot-space-0-5); min-width: 0; }
+.todo-title { justify-self: start; max-width: 100%; padding: 0; border: 0; background: none; color: var(--openbot-text-primary); font: inherit; font-size: var(--openbot-text-md); line-height: var(--openbot-leading-md); text-align: start; overflow-wrap: anywhere; cursor: pointer; transition: color var(--openbot-duration-normal) var(--openbot-ease-out); }
+.todo-title-text { position: relative; }
+.todo-title-text::after { position: absolute; top: 50%; right: 0; left: 0; height: 1px; background: currentColor; content: ""; transform: scaleX(0); transform-origin: left center; transition: transform var(--openbot-duration-slow) var(--openbot-ease-out); }
+:dir(rtl) .todo-title-text::after { transform-origin: right center; }
+.todo-row[data-state="done"] .todo-title { color: var(--openbot-text-dim); }
+.todo-row[data-state="done"] .todo-title-text::after { transform: scaleX(1); }
+.todo-preview { display: -webkit-box; overflow: hidden; color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); white-space: pre-line; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.todo-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--openbot-space-1) var(--openbot-space-2); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); }
 .todo-meta:empty { display: none; }
-.todo-list-label { display: inline-flex; align-items: center; gap: var(--space-1); overflow-wrap: anywhere; min-width: 0; }
-.todo-topic { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.todo-topic .ui-button { white-space: nowrap; }
+.todo-list-label { display: inline-flex; align-items: center; gap: var(--openbot-space-1); min-width: 0; overflow-wrap: anywhere; }
+.todo-topic { grid-area: topic; display: flex; flex-wrap: wrap; align-items: center; gap: var(--openbot-space-1); min-width: 0; margin-inline-start: calc(-1 * var(--openbot-space-2)); }
+.todo-topic:empty { display: none; }
+.todo-topic .ui-button { color: var(--openbot-text-secondary); white-space: nowrap; }
+.todo-grip { grid-area: grip; align-self: start; margin-block: -6px; color: var(--openbot-text-muted); cursor: grab; touch-action: none; }
+.todo-grip:active { cursor: grabbing; }
+@container todos (min-width: 560px) {
+  .todo-row { grid-template-columns: var(--openbot-icon-sm) minmax(0, 1fr) auto auto; grid-template-areas: "check copy topic grip"; }
+  .todo-topic { flex-wrap: nowrap; justify-content: flex-end; margin: -6px 0; }
+}
+@container todos (min-width: 760px) {
+  .todo-layout { grid-template-columns: 200px minmax(0, 1fr); gap: var(--openbot-space-8); }
+  .todo-sidebar { position: sticky; top: 0; gap: var(--openbot-space-6); }
+  .todo-views { display: grid; gap: 1px; overflow: visible; box-shadow: none; }
+  .todo-views .nav-btn { width: 100%; height: auto; min-height: var(--openbot-control-md); gap: var(--openbot-space-2); padding-inline: var(--openbot-space-2); border-radius: var(--openbot-radius-md); color: var(--openbot-text-secondary); font-size: var(--openbot-text-md); }
+  .todo-views .nav-btn .ui-icon { --icon-size: var(--openbot-icon-md); }
+  .todo-views .nav-btn:hover { background: var(--openbot-bg-control-hover); }
+  .todo-views .nav-btn[aria-current="page"] { background: var(--openbot-bg-control-active); }
+  .todo-views .nav-btn[aria-current="page"]::after { content: none; }
+  .todo-list-nav { display: grid; gap: var(--openbot-space-1); }
+  .todo-list-links { display: grid; gap: 1px; }
+  .todo-list-picker { display: none; }
+  .todo-list-manage { justify-self: start; }
+  .todo-heading[data-detail="false"] { position: static; width: auto; height: auto; overflow: visible; clip-path: none; white-space: normal; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .todo-row { animation: none; }
+  .todo-title, .todo-title-text::after, .task-list-mark circle, .task-list-mark path { transition: none; }
+}
 .todo-editor { display: grid; gap: var(--space-3); min-width: 0; }
 .todo-editor label { display: grid; gap: var(--space-1); color: var(--fg-2); font-size: var(--text-sm); min-width: 0; }
 .todo-editor :is(.ui-input, .ui-textarea, .ui-native-select) { min-width: 0; width: 100%; }
@@ -55,19 +98,7 @@
 .todo-managed-lists strong { min-width: 0; overflow-wrap: anywhere; }
 .todo-rename { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: var(--space-2); width: 100%; }
 .todo-rename :is(.ui-input, .ui-textarea, .ui-native-select) { min-width: 0; width: 100%; }
-@media (max-width: 1023px) {
-  .todo-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
-  .todo-sidebar { position: static; gap: var(--space-2); }
-  .todo-views { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .todo-views .nav-btn { justify-content: center; gap: var(--space-1); padding-inline: var(--space-1); white-space: nowrap; }
-  .todo-list-nav { grid-template-columns: minmax(0, 1fr) auto; }
-  .todo-list-links { display: none; }
-  .todo-list-picker { display: block; width: 100%; min-width: 0; }
-}
 @media (max-width: 767px) {
-  .todo-views .nav-btn { flex-direction: column; min-height: 48px; font-size: var(--text-sm); }
-  .todo-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-3); }
-  .todo-topic { margin-inline-start: calc(var(--ctl-h) + var(--space-3)); }
   .todo-dialog.ui-confirm-dialog { width: 100%; max-height: 88dvh; }
 }
 

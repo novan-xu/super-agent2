@@ -3,6 +3,7 @@ import { type Conversation, type Ticket, ticketProject } from "@super-agent2/pro
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { WaitingState } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
+import { SlidingTabs } from "../ui/SlidingTabs.js";
 
 export interface ProjectItem {
   readonly id: string;
@@ -36,6 +37,8 @@ interface ProjectTabsProps {
   readonly order: (repositories: readonly string[]) => Promise<boolean>;
 }
 
+const keyOf = (value: string | null | undefined) => value === undefined ? "all" : value === null ? "daily" : `repo:${value.toLowerCase()}`;
+
 function belongs(scope: string | null | undefined, value: string | null): boolean {
   return scope === undefined || (scope?.toLowerCase() ?? null) === (value?.toLowerCase() ?? null);
 }
@@ -63,17 +66,11 @@ export function ProjectTabs({ projects, daily = true, compact = false, label: ta
   const pinned = projects.filter((row) => row.pinned && row.fixed !== true);
   const fixed = projects.filter((row) => row.fixed === true);
   const names = pinned.map((row) => row.id);
-  const pinnedKey = JSON.stringify(names);
   const displayed = preview === null ? pinned : preview.names.map((name) => pinned.find((row) => row.id === name)).filter((row): row is ProjectItem => row !== undefined);
-  useLayoutEffect(() => {
-    const container = strip.current;
-    const active = container?.querySelector<HTMLElement>(".wb-tab.is-active");
-    if (container === null || container === undefined || active === null || active === undefined) return;
-    const bounds = container.getBoundingClientRect();
-    const tabBounds = active.getBoundingClientRect();
-    if (tabBounds.left < bounds.left) container.scrollLeft += tabBounds.left - bounds.left;
-    else if (tabBounds.right > bounds.right) container.scrollLeft += tabBounds.right - bounds.right;
-  }, [selected, pinnedKey]);
+  const shown = (id: string) => [...pinned, ...fixed].some((row) => row.id.toLowerCase() === id.toLowerCase());
+  const visiting = typeof selected === "string" && !shown(selected)
+    ? projects.find((row) => row.id.toLowerCase() === selected.toLowerCase()) ?? { id: selected, label: selected.split("/").at(-1) ?? selected, pinned: false }
+    : undefined;
   const move = (items: readonly string[], from: number, to: number) => {
     const next = [...items];
     const [item] = next.splice(from, 1);
@@ -114,12 +111,20 @@ export function ProjectTabs({ projects, daily = true, compact = false, label: ta
     const waits = daily && topics.some((topic) => belongs(value, topic.repository) && (topic.pendingQuestions?.length ?? 0) > 0 && (value !== null || topic.needsRepository !== true)) || matching.some((ticket) => waiting.cards.some((card) => card.kind !== "hold" && card.ticket.id === ticket.id)) || (value == null && waiting.cards.some((card) => card.kind === "hold"));
     const running = matching.some((ticket) => ticket.state !== "pending") || topics.some((topic) => belongs(value, topic.repository) && topic.state === "working");
     const active = selected === value || (typeof selected === "string" && typeof value === "string" && selected.toLowerCase() === value.toLowerCase());
-    return <div data-repository={typeof value === "string" ? value : undefined} key={value === undefined ? "all" : value === null ? "daily" : value} className={`wb-tab${active ? " is-active" : ""}${preview !== null && preview.name === value ? " is-dragging" : ""}`}
+    const closable = typeof value === "string" && !fixedTab;
+    return <div data-repository={typeof value === "string" ? value : undefined} key={keyOf(value)} className={`wb-tab${active ? " is-active" : ""}${preview !== null && preview.name === value ? " is-dragging" : ""}`}
       style={preview !== null && preview.name === value ? { transform: `translateX(${preview.offset}px)` } : undefined}>
-      <button type="button" className="wb-tab-select" title={typeof value === "string" ? value : label} aria-label={label} aria-pressed={active} onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } select(value); }}
+      <SlidingTabs.Trigger value={keyOf(value)} className="sidebar-tab wb-tab-select" title={typeof value === "string" ? value : label} aria-label={label}
+        onClick={(event) => { if (suppressClick.current) { suppressClick.current = false; event.preventDefault(); } }}
         onKeyDown={(event) => {
+          if (closable && (event.key === "Delete" || event.key === "Backspace")) {
+            event.preventDefault();
+            void change(value, false);
+            return;
+          }
           if (typeof value !== "string" || fixedTab || !event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
           event.preventDefault();
+          event.stopPropagation();
           const index = names.indexOf(value);
           const target = Math.max(0, Math.min(names.length - 1, index + (event.key === "ArrowLeft" ? -1 : 1)));
           void saveOrder(move(names, index, target));
@@ -158,16 +163,29 @@ export function ProjectTabs({ projects, daily = true, compact = false, label: ta
         onPointerCancel={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}
         onLostPointerCapture={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}>
         <span className={`dot dot--${waits ? "warn" : running ? "ok" : "mute"}`} role="img" aria-label={text(waits ? "workbench.mark.waits" : running ? "workbench.mark.runs" : "workbench.mark.idle")} />
-        <span className="ui-text-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{!compact && matching.length > 0 ? <span className="count">{matching.length}</span> : null}
-      </button>
-      {typeof value === "string" && !fixedTab ? <button type="button" className="wb-tab-close" aria-label={closeLabel === undefined ? text("workbench.closeRepository", { repository: value }) : closeLabel(value)} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
+        <span className="sidebar-tab-name">{label}</span>{local ? <span className="z-badge z-badge-variant-secondary wb-tab-local">{text("workbench.local")}</span> : null}{!compact && matching.length > 0 ? <span className="z-badge sidebar-tab-count num">{matching.length}</span> : null}
+      </SlidingTabs.Trigger>
+      {closable ? <button type="button" className="wb-tab-close" tabIndex={-1} aria-label={closeLabel === undefined ? text("workbench.closeRepository", { repository: value }) : closeLabel(value)} title={closeLabel === undefined ? text("workbench.closeRepository", { repository: value }) : closeLabel(value)} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
     </div>;
   };
-  return <div className={compact ? "wb-tabs wb-tabs--compact" : "wb-tabs"} aria-label={tabsLabel ?? text("conversation.repository")}>
-    <div className="wb-tabs-scroll" ref={strip}>{tab(undefined, text("workbench.all"))}{daily ? tab(null, text("conversation.daily")) : null}{displayed.map((row) => tab(row.id, row.label, row.local === true))}{fixed.map((row) => tab(row.id, row.label, row.local === true, true))}</div>
+  return <div className={compact ? "wb-tabs sidebar-tabs wb-tabs--compact" : "wb-tabs sidebar-tabs"}>
+    <SlidingTabs.Root className="sidebar-tabs-root" value={keyOf(selected)} activationMode="manual" onChange={(key) => {
+      if (key === "all") select(undefined);
+      else if (key === "daily") select(null);
+      else {
+        const row = projects.find((item) => keyOf(item.id) === key);
+        if (row !== undefined) select(row.id);
+      }
+    }}>
+      <SlidingTabs.Scroller className="wb-tabs-scroll" revealKey={`${keyOf(selected)} ${JSON.stringify([...names, ...fixed.map((row) => row.id), visiting?.id])}`}>
+        <SlidingTabs.List listRef={strip} className="sidebar-tabs-list wb-tabs-list" aria-label={tabsLabel ?? text("conversation.repository")}>
+          {tab(undefined, text("workbench.all"))}{daily ? tab(null, text("conversation.daily")) : null}{displayed.map((row) => tab(row.id, row.label, row.local === true))}{fixed.map((row) => tab(row.id, row.label, row.local === true, true))}{visiting === undefined ? null : tab(visiting.id, visiting.label, visiting.local === true, true)}
+        </SlidingTabs.List>
+      </SlidingTabs.Scroller>
+    </SlidingTabs.Root>
     <div className="wb-add-wrap" onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false); }}>
-      <button type="button" className="wb-add" aria-label={addLabel ?? text("workbench.openRepository")} aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}><Icon name="plus" /></button>
-      {open ? <div className="wb-repo-menu" ref={menu} onKeyDown={(event) => {
+      <button type="button" className="sidebar-icon-button wb-add" aria-label={addLabel ?? text("workbench.openRepository")} title={addLabel ?? text("workbench.openRepository")} aria-expanded={open} disabled={busy} onClick={() => setOpen(!open)}><Icon name="plus" /></button>
+      {open ? <div className="ui-action-menu wb-repo-menu" data-expanded="" ref={menu} onKeyDown={(event) => {
         if (event.key === "Escape") { setOpen(false); return; }
         if (event.key === "Enter" && event.target instanceof HTMLInputElement && available[0] !== undefined) {
           event.preventDefault();

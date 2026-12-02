@@ -120,9 +120,14 @@
 }
 
 
-.ticket-popup { position: fixed; inset: 0; width: min(1120px, calc(100vw - 48px)); height: calc(100dvh - 72px); max-width: none; max-height: none; padding: 0; overflow: hidden; border: 1px solid var(--dialog-edge); border-radius: var(--radius-lg); background: var(--bg); color: var(--fg); box-shadow: var(--elev-dialog); }
-.ticket-popup[open] { border-radius: var(--radius-card); box-shadow: 0 0 0 1px var(--dialog-edge); animation: rise var(--motion-dialog) var(--ease-standard); }
-.ticket-popup::backdrop { background: var(--scrim); backdrop-filter: blur(4px); }
+.ticket-popup { position: fixed; inset: 0; width: min(1120px, calc(100vw - 48px)); height: calc(100dvh - 72px); max-width: none; max-height: none; padding: 0; overflow: hidden; border: 0; border-radius: var(--openbot-radius-xl); background: var(--bg); color: var(--openbot-text-primary); box-shadow: 0 0 0 1px var(--openbot-dialog-ring); }
+.ticket-popup[open] { animation: ui-confirm-dialog-in var(--openbot-duration-slow) var(--openbot-ease-out); }
+.ticket-popup[open][data-closing] { animation: ticket-popup-out var(--openbot-duration-fast) var(--openbot-ease-out) forwards; }
+.ticket-popup::backdrop { background: var(--openbot-dialog-overlay); backdrop-filter: blur(4px); animation: ui-dialog-overlay-in var(--openbot-duration-overlay) var(--openbot-ease-out); }
+.ticket-popup[data-closing]::backdrop { animation: ticket-popup-fade-out var(--openbot-duration-fast) var(--openbot-ease-out) forwards; }
+@keyframes ticket-popup-out { to { opacity: 0; transform: scale(.97) translateY(4px); } }
+@keyframes ticket-popup-fade-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ticket-popup[open], .ticket-popup[open][data-closing], .ticket-popup::backdrop, .ticket-popup[data-closing]::backdrop { animation: none; } }
 .ticket-popup-content { display: grid; container: workspace-pane / size; height: 100%; grid-template-rows: auto minmax(0, 1fr); }
 .ticket-popup-close { justify-self: end; margin: var(--space-2) var(--space-3) 0; }
 .ticket-popup-content > .body { background: var(--bg); }

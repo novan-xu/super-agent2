@@ -1234,6 +1234,14 @@ Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title
 The conversation header uses OpenBot's thread tabs with their minimum widths, edge fades, overflow menu, compact switcher and tab shape.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
 It is OpenBot's single-row pill until it holds attachments, a quote or the 全部消息 destination picker, and it takes the card's corners once the draft wraps.
+工单 filters its board with one underline tab row in the page header, where a repository chosen elsewhere but not pinned shows as a tab without a close button.
+The board toolbar is one row: the 等待·执行·验证·合并 legend on the left and the 通知 switch, 编排 and 全部开始 on the right, all at OpenBot's 32 px control height.
+Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
+The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
+待办 and 流程 lay out by the width of their pane rather than the window.
+待办 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
+Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
+The flow's revision and check status floats over the canvas as an OpenBot HUD next to the zoom and node toolbars, and the 全部 tab has no header band.
 The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
 The 其他 page groups flows, remote access, settings and system status.
 Flows open as a canvas on desktop and as a read-only sequence on phones, with schedules available from the trigger filter.

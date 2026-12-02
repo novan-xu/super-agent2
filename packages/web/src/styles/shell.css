@@ -114,33 +114,3 @@
 @media (prefers-reduced-motion: reduce) {
   .rail-popover-content { transition: none; }
 }
-
-.wb-tab {
-  border-radius: var(--radius-md);
-  color: var(--fg-2);
-  font-size: var(--text-sm);
-  transition: color var(--motion-fast) var(--ease-standard), transform var(--motion-fast) var(--ease-standard);
-}
-.wb-tab + .wb-tab::before {
-  position: absolute;
-  top: 50%;
-  inset-inline-start: calc(var(--space-1) / -2 - .5px);
-  width: 1px;
-  height: var(--icon-lg);
-  background: var(--border);
-  content: "";
-  transform: translateY(-50%);
-  transition: opacity var(--motion-fast) var(--ease-standard);
-  pointer-events: none;
-}
-.wb-tab:is(.is-active, :hover, :focus-within)::before,
-.wb-tab:is(.is-active, :hover, :focus-within) + .wb-tab::before { opacity: 0; }
-.wb-tab:is(:hover, :focus-within) { color: var(--fg); background: var(--control-hover); }
-.wb-tab.is-active { color: var(--fg); background: var(--control-active); }
-.wb-tab > :focus-visible { box-shadow: inset var(--focus-ring); }
-@media (hover: hover) and (pointer: fine) {
-  .wb-tab:not(:is(:hover, :focus-within)) > .wb-tab-close { opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .wb-tab, .wb-tab::before { transition: none; }
-}

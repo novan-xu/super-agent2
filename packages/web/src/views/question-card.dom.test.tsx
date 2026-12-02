@@ -46,6 +46,21 @@ describe("question cards", () => {
     expect(html.match(/>提交<\/button>/g)).toHaveLength(1);
   });
 
+  it("uses OpenBot's question prompt with lettered options and marks the chosen one", async () => {
+    await act(async () => root.render(<QuestionCard entry={card} />));
+    const groups = [...host.querySelectorAll(".question-prompt-options")];
+    expect(groups.map((group) => group.getAttribute("role"))).toEqual(["radiogroup", "group"]);
+    const letters = (group: Element) => [...group.querySelectorAll(".question-prompt-letter")].map((letter) => letter.textContent);
+    expect(letters(groups[0]!)).toEqual(["A", "B", "C"]);
+    expect(letters(groups[1]!)).toEqual(["A", "B", "C"]);
+    expect(groups[0]!.lastElementChild?.matches(".question-prompt-custom")).toBe(true);
+    const first = groups[0]!.querySelector(".question-prompt-option")!;
+    expect(first.hasAttribute("data-checked")).toBe(false);
+    await act(async () => first.querySelector<HTMLInputElement>("input")!.click());
+    expect(first.hasAttribute("data-checked")).toBe(true);
+    expect(host.querySelector(".question-prompt-footer .question-prompt-pill")?.textContent).toBe("提交");
+  });
+
   it("removes the question and its topic label as soon as the submit succeeds", async () => {
     const answer = vi.spyOn(hubApi, "answerQuestions").mockResolvedValue({ ok: true, value: { entry: {
       id: "answer", conversation: card.conversation, seq: 2, at: card.at, kind: "owner", text: "选择范围：甲", attachments: [], taken: false,

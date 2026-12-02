@@ -14,6 +14,7 @@ import "./styles/openbot/sidebar.css";
 import "./styles/openbot/thread-tabs.css";
 import "./styles/openbot/conversation-header.css";
 import "./styles/openbot/composer.css";
+import "./styles/openbot/question-prompt.css";
 import "./styles/openbot/tab-shape.css";
 import "./styles/components.css";
 import "./styles/views.css";

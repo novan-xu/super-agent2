@@ -189,8 +189,19 @@ async function checkCanvasGraphs(page: Page, graphs: LayoutFixture["graphs"]): P
   if (problem !== "") throw new Error(problem);
 }
 
+function boardTab(scope: Page | Locator, repository: string | null | undefined): Locator {
+  const key = repository === undefined ? "all" : repository === null ? "daily" : `repo:${repository.toLowerCase()}`;
+  return scope.locator(`.wb-tabs [role="tab"][data-key="${key}"]`);
+}
+
+async function pickBoard(scope: Page | Locator, repository: string | null | undefined): Promise<void> {
+  const tab = boardTab(scope, repository);
+  await tab.click();
+  await scope.locator(`.wb-tabs [role="tab"][aria-selected="true"][data-key="${await tab.getAttribute("data-key")}"]`).waitFor();
+}
+
 async function showLinkedWorkbench(page: Page): Promise<void> {
-  await page.locator(".wb-toolbar .repository-filter, .top .repository-filter").selectOption("demo/garden-notes");
+  await pickBoard(page, "demo/garden-notes");
   await page.locator(".conv .composer").waitFor();
   const collapse = page.locator(".conv").getByRole("button", { name: "收起话题列表" });
   if (await collapse.isVisible()) await collapse.click();
@@ -254,7 +265,7 @@ const views = {
   "workbench-canvas": {
     route: { view: "tickets" },
     ready: ".wb-card",
-    targets: { ...canvas, "project tabs": ".wb-tabs", "ticket repository selector": ".wb-toolbar .repository-filter", "graph gutters": ".wb-gutter" },
+    targets: { ...canvas, "project tabs": ".wb-tabs", "phase legend": ".wb-phase-key", "graph gutters": ".wb-gutter" },
   },
   "workbench-portrait": {
     route: { view: "home" },
@@ -297,7 +308,7 @@ const views = {
   "workbench-question": {
     route: { view: "tickets", repository: "demo/garden-notes" },
     ready: ".wb-question .question-card",
-    targets: { "waiting question": ".wb-question .question-card", "question options": ".wb-question .question-option" },
+    targets: { "waiting question": ".wb-question .question-card", "question options": ".wb-question .question-prompt-option" },
     prepare: (page) => showBoardCard(page, ".wb-question"),
   },
   "withdrawn-question": {
@@ -654,8 +665,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
 
   await page.locator('.tabbar a[href="/tickets"]').click();
   const canvas = page.locator(".wb-canvas");
-  const filter = page.locator(".wb-toolbar .repository-filter");
-  await filter.selectOption("demo/garden-notes");
+  await pickBoard(page, "demo/garden-notes");
   const filtered = pagePath({ view: "tickets", repository: "demo/garden-notes" });
   await page.waitForURL(`**${filtered}`);
   const ticket = canvas.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`);
@@ -663,7 +673,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
   await page.waitForURL(`**/tickets/${fixture.ticket}`);
   await page.locator(".dhead .back").click();
   await page.waitForURL(`**${filtered}`);
-  if (await filter.inputValue() !== "demo/garden-notes") throw new Error("Returning from a ticket lost the board filter");
+  if (await boardTab(page, "demo/garden-notes").getAttribute("aria-selected") !== "true") throw new Error("Returning from a ticket lost the board filter");
   await page.goForward();
   await page.waitForURL(`**/tickets/${fixture.ticket}`);
   await page.goBack();
@@ -687,7 +697,7 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   };
   page.setDefaultTimeout(12_000);
   const initialCode = (await tabs(0).first().getAttribute("href"))!;
-  const boardPath = (await panes.nth(1).locator('[role="tab"][aria-selected="true"]').getAttribute("href"))!;
+  const boardPath = (await panes.nth(1).locator('.workspace-tabs [role="tab"][aria-selected="true"]').getAttribute("href"))!;
   const popup = page.locator(".ticket-popup[open]");
   const openTicket = async () => {
     await panes.nth(0).locator(`.stream a[href="${ticketPath}"]`).first().click();
@@ -937,7 +947,6 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   page.setDefaultTimeout(10_000);
   const code = page.locator(".workspace-pane").nth(0);
   const board = page.locator(".workspace-pane").nth(1);
-  const boardFilter = board.locator(".repository-filter");
   const pickCode = async (repository: string) => {
     await code.locator(".topic-browser .sidebar-filter-button").click();
     await page.getByRole("menuitem", { name: "仓库", exact: true }).click();
@@ -948,7 +957,6 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const codeLink = code.locator(".workspace-link");
   const boardLink = board.locator(".workspace-link");
   const active = (pane: Locator) => pane.locator('.workspace-tabs [role="tab"][aria-selected="true"]');
-  const select = async (filter: Locator, value: string) => { await filter.focus(); await filter.selectOption(value); };
   const garden = "demo/garden-notes";
   const plants = "demo/plant-log";
   const other = "demo/empty-project-for-pane-links";
@@ -976,9 +984,9 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   await page.locator(".ticket-popup").waitFor({ state: "hidden" });
   if (await boardLink.getAttribute("aria-pressed") !== "true" || await codeLink.getAttribute("aria-pressed") !== "true") throw new Error("Default pane links are off");
 
-  await select(boardFilter, plants);
+  await pickBoard(board, plants);
   await codeTopic(plants);
-  await select(boardFilter, "");
+  await pickBoard(board, undefined);
   if (await code.locator(".topic-browser .sidebar-filter-button-active").count() !== 0) throw new Error("The linked conversation did not follow All");
   await pickCode(garden);
   await boardProject(garden);
@@ -989,23 +997,27 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const restoredTopic = await codeTopic(garden);
 
   await codeLink.click();
-  await select(boardFilter, ":daily");
+  await pickBoard(board, null);
   await path(code, restoredTopic);
   await page.reload();
-  await boardFilter.waitFor();
+  await board.locator(".wb-tabs").waitFor();
   await boardProject(null);
   await path(code, restoredTopic);
   if (await codeLink.getAttribute("aria-pressed") !== "false" || await boardLink.getAttribute("aria-pressed") !== "true") throw new Error("Pane links did not survive reload");
 
   await codeLink.click();
   await boardProject(garden);
-  await select(boardFilter, ":daily");
+  await pickBoard(board, null);
   if (!(await active(code).getAttribute("href"))?.match(/^\/daily(?:\/|$)/)) throw new Error("Linked conversation did not follow Daily");
-  await select(boardFilter, other);
+  await board.locator(".wb-add").click();
+  await board.locator(".wb-repo-menu input").fill(other);
+  await board.locator(`.wb-repo-option[title="${other}"]`).click();
   const picker = code.locator('.conv[data-panel="open"] .topic-browser');
   await picker.waitFor();
   await path(code, pagePath({ view: "code", repository: other, conversation: null }));
   await picker.getByRole("button", { name: "收起话题列表", exact: true }).click();
+  await board.getByRole("button", { name: `取消置顶 ${other}`, exact: true }).click();
+  await boardTab(board, other).waitFor({ state: "detached" });
 }
 
 async function checkLegacyScheduleProposals(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
@@ -1042,22 +1054,21 @@ async function checkWorkbenchPins(page: Page): Promise<void> {
   await tabs.getByRole("button", { name: "catalog-repository-01", exact: true }).click();
   await page.waitForURL(`**/tickets?repository=${encodeURIComponent(repository)}`);
   const selected = tabs.locator(`[data-repository="${repository}"] .wb-tab-select`);
-  if (await selected.getAttribute("aria-pressed") !== "true") throw new Error("Pinning did not select the project");
+  if (await selected.getAttribute("aria-selected") !== "true") throw new Error("Pinning did not select the project");
   await tabs.getByRole("button", { name: `取消置顶 ${repository}` }).click();
   await page.waitForURL("**/tickets");
   await selected.waitFor({ state: "detached" });
 }
 
 async function checkTicketFilter(page: Page, fixture: LayoutFixture): Promise<void> {
-  const filter = page.locator(".wb-toolbar .repository-filter");
-  await filter.selectOption("demo/garden-notes");
+  await pickBoard(page, "demo/garden-notes");
   await page.waitForURL((url) => url.pathname === "/tickets" && url.searchParams.get("repository") === "demo/garden-notes");
   await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).waitFor();
   if (await page.locator(`.wb-slot[data-ticket="${fixture.graphs[1]![0]}"] .wb-card`).count() !== 0) throw new Error("Ticket filter retained another repository");
-  await filter.selectOption(":daily");
+  await pickBoard(page, null);
   await page.waitForURL("**/tickets?scope=daily");
   if (await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).count() !== 0) throw new Error("Daily retained a repository ticket");
-  await filter.selectOption("");
+  await pickBoard(page, undefined);
   await page.waitForURL("**/tickets");
 }
 
@@ -1520,6 +1531,139 @@ function composerProblems(): string[] {
 
 const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+function boardToolbarProblems(): string[] {
+  const visible = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const problems: string[] = [];
+  for (const toolbar of [...document.querySelectorAll(".wb-toolbar")].filter(visible)) {
+    const bar = toolbar.getBoundingClientRect();
+    const controls = [...toolbar.querySelectorAll(".wb-toolbar-actions > :is(.ui-button, .switch-label, .push-note)")].filter(visible).map((element) => ({ name: element.textContent?.trim() || element.className, box: element.getBoundingClientRect() }));
+    const legend = toolbar.querySelector(".wb-phase-key");
+    const parts = legend === null || !visible(legend) ? controls : [...controls, { name: "legend", box: legend.getBoundingClientRect() }];
+    if (controls.length === 0) problems.push("the board toolbar has no controls");
+    for (const control of controls) {
+      if (Math.abs(control.box.height - controls[0]!.box.height) > 0.5) problems.push(`board control ${control.name} is ${control.box.height.toFixed(1)}px tall, ${controls[0]!.name} is ${controls[0]!.box.height.toFixed(1)}px`);
+    }
+    const middle = (box: DOMRect) => box.top + box.height / 2;
+    const lines = new Set(parts.map((part) => Math.round(middle(part.box))));
+    if (bar.width > 480 && [...lines].some((line) => Math.abs(line - middle(parts[0]!.box)) > 1)) problems.push(`board toolbar parts do not share one line: ${parts.map((part) => `${part.name} ${middle(part.box).toFixed(1)}`).join(", ")}`);
+    for (const part of parts) {
+      if (part.box.left < bar.left - 0.5 || part.box.right > bar.right + 0.5 || part.box.top < bar.top - 0.5 || part.box.bottom > bar.bottom + 0.5) problems.push(`board control ${part.name} leaves the toolbar`);
+    }
+  }
+  return problems;
+}
+
+function panePageProblems(index: number): string[] {
+  const visible = (element: Element | null): element is Element => element !== null && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const box = (element: Element) => element.getBoundingClientRect();
+  const inside = (inner: DOMRect, outer: DOMRect) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+  const overlap = (a: DOMRect, b: DOMRect) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+  const label = (element: Element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().slice(0, 24) || element.className;
+  const pane = document.querySelectorAll(".workspace-pane")[index]!;
+  const area = box(pane.querySelector(".workspace-content") ?? pane);
+  const problems: string[] = [];
+  const separate = (name: string, elements: readonly Element[]) => {
+    elements.forEach((first, at) => elements.slice(at + 1).forEach((second) => {
+      if (overlap(box(first), box(second))) problems.push(`${name}: ${label(first)} overlaps ${label(second)}`);
+    }));
+  };
+  const todos = pane.querySelector(".todos-page");
+  if (visible(todos)) {
+    if (todos.scrollWidth > todos.clientWidth + 1) problems.push("待办 overflows its pane");
+    const sidebar = todos.querySelector(".todo-sidebar");
+    const content = todos.querySelector(".todo-content");
+    if (sidebar !== null && content !== null && overlap(box(sidebar), box(content))) problems.push("待办 navigation overlaps the list");
+    const nav = [...todos.querySelectorAll(".todo-views a, .todo-list-links a, .todo-list-picker, .todo-list-manage")].filter(visible);
+    separate("待办 navigation", nav);
+    for (const item of nav) if (!inside(box(item), area)) problems.push(`待办 ${label(item)} leaves the pane`);
+    const heading = todos.querySelector(".todo-heading");
+    if (visible(todos.querySelector(".todo-list-picker")) && visible(heading) && heading.getAttribute("data-detail") !== "true" && box(heading).width > 1) problems.push("待办 repeats the selected view as a heading");
+    for (const row of todos.querySelectorAll(".todo-row")) {
+      const parts = [...row.querySelectorAll(":scope > .todo-check, :scope > .todo-copy, :scope > .todo-topic, :scope > .todo-grip")].filter(visible);
+      separate("待办 row", parts);
+      for (const part of parts) if (!inside(box(part), box(row))) problems.push(`待办 row part ${label(part)} leaves its row`);
+      const check = row.querySelector(".todo-check");
+      const title = row.querySelector(".todo-title");
+      if (check !== null && title !== null && box(title).left - box(check).right > 16) problems.push(`待办 row leaves a ${(box(title).left - box(check).right).toFixed(0)}px gutter before the title`);
+    }
+  }
+  const flows = pane.querySelector(".flows");
+  if (visible(flows)) {
+    if (flows.scrollWidth > flows.clientWidth + 1) problems.push("流程 overflows its pane");
+    const head = flows.querySelector(".flows-head");
+    if (visible(head)) {
+      if (head.childElementCount === 0) problems.push("流程 shows an empty header band");
+      const controls = [...head.querySelectorAll(".flows-toolbar > :not(.flows-actions, .flows-side), .flows-actions > *, .flows-side > *")].filter(visible);
+      separate("流程 toolbar", controls);
+      for (const control of controls) if (!inside(box(control), box(head)) || !inside(box(control), area)) problems.push(`流程 toolbar control ${label(control)} leaves its toolbar`);
+    }
+    const board = flows.querySelector(".flows-board");
+    const column = flows.querySelector(".flows-canvas");
+    if (visible(board) && visible(column)) {
+      const huds = [...flows.querySelectorAll(".flow-hud, .flows-canvas > .flows-status")].filter(visible);
+      separate("流程 canvas toolbars", huds);
+      for (const hud of huds) {
+        if (!inside(box(hud), box(column))) problems.push(`流程 canvas toolbar ${label(hud)} leaves the canvas`);
+        for (const control of [...hud.querySelectorAll(":scope > :is(.ui-button, output, .z-badge), :scope > .flows-palette > .ui-button, :scope > details > summary")].filter(visible)) if (!inside(box(control), box(hud))) problems.push(`流程 control ${label(control)} leaves its canvas toolbar`);
+      }
+      for (const node of flows.querySelectorAll(".flow-node")) {
+        const card = node.querySelector(".flow-node-card");
+        for (const part of [...node.querySelectorAll(".flow-node-head, .flow-node-kind, .flow-node-content, .flow-node-note, .flow-node-run, .flow-port-name")].filter(visible)) {
+          const limit = part.classList.contains("flow-node-head") ? node : card!;
+          let clipped = !inside(box(part), box(limit));
+          for (let parent = part.parentElement; parent !== null && parent !== limit && !clipped; parent = parent.parentElement) {
+            if (getComputedStyle(parent).overflow !== "visible" && !inside(box(part), box(parent))) clipped = true;
+          }
+          if (clipped) problems.push(`流程 node ${node.getAttribute("data-node")} clips ${label(part)}`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+async function checkPanePages(browser: Browser, url: string): Promise<void> {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC", deviceScaleFactor: 1, serviceWorkers: "block" });
+  page.setDefaultTimeout(15_000);
+  const panes = page.locator(".workspace-pane");
+  const layout = (label: string) => page.getByRole("button", { name: label, exact: true }).click();
+  const settle = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const problems: string[] = [];
+  try {
+    await page.goto(url + pagePath({ view: "todos" }));
+    await page.locator(".todo-row").first().waitFor();
+    await layout("三页");
+    for (let index = 0; index < 3; index += 1) {
+      const launcher = panes.nth(index).locator(".workspace-launcher");
+      if (await launcher.isVisible()) await launcher.getByRole("link", { name: "流程", exact: true }).click();
+    }
+    const flowPane = panes.filter({ has: page.locator(".flows") }).first();
+    await flowPane.locator(".wb-tab-select[aria-label='温室控制']").click();
+    await flowPane.locator(".flows-item", { hasText: "温室巡检周报" }).click();
+    await flowPane.locator(".flow-node").first().waitFor();
+    for (const width of [1280, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const label of ["三页", "双页", "单页"]) {
+        await layout(label);
+        for (let index = 0; index < await panes.count(); index += 1) {
+          const pane = panes.nth(index);
+          if (!await pane.isVisible()) continue;
+          for (const tab of await pane.locator(".workspace-tabs [role='tab']").filter({ hasText: /^(待办|流程)$/ }).all()) {
+            await tab.click();
+            await pane.locator(".todo-row, .flow-node").first().waitFor();
+            await settle();
+            const paneWidth = (await pane.boundingBox())!.width.toFixed(0);
+            problems.push(...(await page.evaluate(panePageProblems, index)).map((problem) => `${width}px ${label}, ${paneWidth}px pane: ${problem}`));
+          }
+        }
+      }
+    }
+  } finally {
+    await page.close();
+  }
+  if (problems.length > 0) throw new Error(`Pane pages:\n${[...new Set(problems)].join("\n")}`);
+}
+
 async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC", deviceScaleFactor: 1, serviceWorkers: "block" });
   page.setDefaultTimeout(15_000);
@@ -1558,6 +1702,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
         await panes.first().locator(".conversation-header").waitFor();
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         problems.push(...(await page.evaluate(headerRowProblems)).map((problem) => `${width}px ${label}: ${problem}`));
+        problems.push(...(await page.evaluate(boardToolbarProblems)).map((problem) => `${width}px ${label}: ${problem}`));
         problems.push(...(await page.evaluate(topicRowProblems)).map((problem) => `${width}px ${label}: ${problem}`));
         const switchers = await page.evaluate(() => [...document.querySelectorAll("nav, [role=tablist], .workspace-content div")].filter((element) => element.getClientRects().length > 0
           && ["代码", "日常"].every((label) => [...element.querySelectorAll(":scope > a, :scope > button, :scope > [role=tab]")].some((item) => item.textContent?.trim() === label))).length);
@@ -1636,7 +1781,9 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
       await checkLegacyScheduleProposals(browser, url, fixture);
       process.stdout.write("Legacy schedule proposals confirmed at both widths\n");
       await checkShellRows(browser, url, fixture);
-      process.stdout.write("Header rows, topic rows and the narrow composer passed at 1280px and 1920px\n");
+      process.stdout.write("Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px\n");
+      await checkPanePages(browser, url);
+      process.stdout.write("待办 and 流程 passed in every split-pane width at 1280px and 1920px\n");
     }
     if (failures.length > 0) throw new Error(failures.join("\n\n"));
   } finally {

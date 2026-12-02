@@ -28,7 +28,7 @@ it("renders pinned projects of both kinds as closable tabs, with no 日常 tab",
   expect(html).toContain(text("workbench.all"));
   expect(html).not.toContain(text("conversation.daily"));
   expect(html.indexOf("Running")).toBeLessThan(html.indexOf("Rhino flows"));
-  expect(html).toContain(`<span class="wb-tab-local">${text("workbench.local")}</span>`);
+  expect(html).toContain(`wb-tab-local">${text("workbench.local")}</span>`);
   expect(html).toContain('data-repository="local:rhino" class="wb-tab is-active"');
   expect(html).not.toContain("Closed");
   expect(html.match(/wb-tab-close/g)).toHaveLength(2);
@@ -43,9 +43,9 @@ it("shows one empty state without a conversation pane", () => {
   expect(html).not.toContain(text("flows.machines"));
 });
 
-it("explains the all tab and an empty page", () => {
-  expect(renderToStaticMarkup(<FlowsView projects={projects} selected={undefined} localProjects={[]} machines={[]} />)).toContain(text("flows.allHint"));
-  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain(text("flows.allHint"));
+it("leaves the header row empty on the all tab and an empty page", () => {
+  expect(renderToStaticMarkup(<FlowsView projects={projects} selected={undefined} localProjects={[]} machines={[]} />)).toContain('<header class="flows-head"></header>');
+  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain('<header class="flows-head"></header>');
 });
 
 it("lists the machines that reach a local project's folder and why others do not", () => {
