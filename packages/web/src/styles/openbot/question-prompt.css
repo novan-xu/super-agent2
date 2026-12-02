@@ -1,0 +1,339 @@
+.conversation-interaction-card {
+  box-sizing: border-box;
+  min-width: 0;
+  border: 1px solid var(--openbot-border);
+  border-radius: var(--openbot-radius-card);
+  background: var(--openbot-bg-canvas);
+  color: var(--openbot-text-primary);
+  padding: var(--openbot-space-4);
+}
+
+.conversation-interaction-header {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--openbot-space-3);
+}
+
+.conversation-interaction-header > :is(strong, h2) {
+  min-width: 0;
+  margin: 0;
+  color: var(--openbot-text-secondary);
+  font-size: var(--openbot-text-lg);
+  font-weight: var(--openbot-weight-medium);
+  line-height: var(--openbot-leading-lg);
+  overflow-wrap: anywhere;
+}
+
+.ui-questionnaire-choices {
+  min-width: 0;
+  display: grid;
+}
+
+.ui-questionnaire-choice {
+  position: relative;
+  min-width: 0;
+  display: block;
+  cursor: pointer;
+  outline: 0;
+}
+
+.ui-questionnaire-choice[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.ui-questionnaire-choice-input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: inherit;
+  opacity: 0;
+}
+
+.question-prompt {
+  --page-slide-dur: 250ms;
+  --page-slide-distance: 8px;
+  --page-slide-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --page-blur: 2px;
+  display: grid;
+  width: min(540px, 100%);
+  max-width: 100%;
+  gap: var(--openbot-space-2);
+  padding: var(--openbot-space-4) var(--openbot-space-2) var(--openbot-space-2);
+  scroll-margin-top: var(--openbot-space-2);
+  animation: question-prompt-in var(--page-slide-dur) var(--page-slide-ease) both;
+}
+
+@keyframes question-prompt-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--page-slide-distance));
+    filter: blur(var(--page-blur));
+  }
+}
+
+.question-prompt-question {
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.question-prompt-header {
+  display: grid;
+  gap: var(--openbot-space-0-5);
+  padding: 0 var(--openbot-space-2) var(--openbot-space-2);
+}
+
+.question-prompt-title {
+  margin: 0;
+  color: var(--openbot-text-primary);
+  font-size: var(--openbot-text-lg);
+  font-weight: var(--openbot-weight-semibold);
+  line-height: var(--openbot-leading-lg);
+  letter-spacing: var(--openbot-tracking-tight);
+  overflow-wrap: anywhere;
+}
+
+.question-prompt-detail {
+  margin: 0;
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-md);
+  font-weight: 400;
+  line-height: var(--openbot-leading-md);
+  white-space: pre-line;
+}
+
+.question-prompt-options {
+  gap: var(--openbot-space-0-5);
+}
+
+.question-prompt-options > .question-prompt-option {
+  position: relative;
+  min-width: 0;
+  min-height: 40px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--openbot-space-3);
+  border-radius: var(--openbot-radius-md);
+  padding: var(--openbot-space-2);
+  color: var(--openbot-text-primary);
+  font-size: var(--openbot-text-md);
+  line-height: var(--openbot-leading-md);
+  cursor: pointer;
+  transition: background-color var(--openbot-duration-fast) ease-out;
+}
+
+.question-prompt-option:hover:not([data-disabled]),
+.question-prompt-custom:focus-within {
+  background: var(--openbot-question-option-soft);
+}
+
+.question-prompt-option[data-checked] {
+  background: var(--openbot-question-option-hover);
+}
+
+.question-prompt-option:active:not([data-disabled]) {
+  background: var(--openbot-question-option-pressed);
+}
+
+.question-prompt-option:has(.ui-questionnaire-choice-input:focus-visible) {
+  background: var(--openbot-question-option-soft);
+  box-shadow: inset 0 0 0 1px var(--openbot-question-option);
+}
+
+.question-prompt-option-text {
+  min-width: 0;
+  display: grid;
+}
+
+.question-prompt-option-label {
+  overflow-wrap: anywhere;
+}
+
+.question-prompt-option-description {
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+  line-height: var(--openbot-leading-sm);
+  overflow-wrap: anywhere;
+}
+
+.question-prompt-letter.ui-kbd {
+  width: 22px;
+  min-width: 22px;
+  height: 22px;
+  border-color: transparent;
+  border-radius: var(--openbot-radius-xs);
+  background: var(--openbot-question-badge-soft);
+  color: var(--openbot-question-badge-text);
+  font-family: var(--openbot-font-sans);
+  font-weight: var(--openbot-weight-semibold);
+  transition:
+    background-color var(--openbot-duration-fast) ease-out,
+    color var(--openbot-duration-fast) ease-out;
+}
+
+.question-prompt-option[data-checked] .question-prompt-letter.ui-kbd {
+  background: var(--openbot-question-option);
+  color: var(--openbot-text-on-status);
+  animation: question-prompt-badge-pop var(--openbot-duration-slow) var(--openbot-ease-out);
+}
+
+.question-prompt-letter[data-answered].ui-kbd {
+  background: var(--openbot-success);
+  color: var(--openbot-text-on-status);
+  animation: question-prompt-badge-pop var(--openbot-duration-slow) var(--openbot-ease-out) var(--openbot-duration-fast) both;
+}
+
+.question-prompt-answer-skipped .question-prompt-letter.ui-kbd,
+.question-prompt-answer-closed .question-prompt-letter.ui-kbd {
+  background: var(--openbot-bg-control-active);
+  color: var(--openbot-text-muted);
+}
+
+@keyframes question-prompt-badge-pop {
+  from {
+    transform: scale(0.8);
+  }
+}
+
+.question-prompt-custom {
+  cursor: text;
+}
+
+.question-prompt-custom-input.ui-input {
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0;
+  color: var(--openbot-text-primary);
+  font: inherit;
+}
+
+.question-prompt-custom-input.ui-input::placeholder {
+  color: var(--openbot-text-muted);
+}
+
+.question-prompt-custom-input.ui-input:focus,
+.question-prompt-custom-input.ui-input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+.question-prompt-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--openbot-space-2);
+  padding-block: var(--openbot-space-1) var(--openbot-space-1);
+  padding-inline: var(--openbot-space-2) var(--openbot-space-1);
+}
+
+.question-prompt-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--openbot-space-2);
+  margin-inline-start: auto;
+}
+
+.question-prompt-pill.ui-button {
+  border-radius: var(--openbot-radius-pill);
+  padding-inline: var(--openbot-space-4);
+  font-size: var(--openbot-text-md);
+}
+
+.question-prompt-section .question-prompt-title {
+  padding: 0 var(--openbot-space-2) var(--openbot-space-1);
+  color: var(--openbot-text-muted);
+}
+
+.question-prompt-section + .question-prompt-section {
+  margin-top: var(--openbot-space-2);
+  border-top: 1px solid var(--openbot-border);
+  padding-top: var(--openbot-space-3);
+}
+
+.question-prompt-answers {
+  display: grid;
+  gap: var(--openbot-space-1);
+  margin: 0;
+  padding: var(--openbot-space-0-5) var(--openbot-space-2) var(--openbot-space-2);
+  list-style: none;
+}
+
+.question-prompt-answer {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--openbot-space-3);
+  margin: 0;
+  color: var(--openbot-text-primary);
+  font-size: var(--openbot-text-md);
+  line-height: var(--openbot-leading-md);
+  overflow-wrap: anywhere;
+}
+
+.question-prompt-answer-skipped,
+.question-prompt-answer-closed {
+  color: var(--openbot-text-muted);
+}
+
+.question-prompt-closed {
+  display: flex;
+  align-items: center;
+  gap: var(--openbot-space-2);
+  margin: 0;
+  padding: 0 var(--openbot-space-2) var(--openbot-space-2);
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-md);
+  line-height: var(--openbot-leading-md);
+}
+
+.question-prompt-closed .ui-icon {
+  --icon-size: 16px;
+  flex: none;
+}
+
+.question-prompt-error {
+  margin: 0;
+  padding-inline: var(--openbot-space-2);
+  color: var(--openbot-danger-text);
+  font-size: var(--openbot-text-sm);
+  line-height: var(--openbot-leading-sm);
+}
+
+@media (max-width: 520px) {
+  .question-prompt {
+    width: 100%;
+  }
+
+  .question-prompt-footer {
+    flex-wrap: wrap;
+  }
+
+  .question-prompt-pill.ui-button {
+    padding-inline: var(--openbot-space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .question-prompt,
+  .question-prompt-letter.ui-kbd,
+  .question-prompt-option[data-checked] .question-prompt-letter.ui-kbd,
+  .question-prompt-letter[data-answered].ui-kbd {
+    animation: none;
+  }
+
+  :is(.question-prompt-letter, .question-prompt-option) {
+    transition: none;
+  }
+}

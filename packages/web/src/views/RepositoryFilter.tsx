@@ -1,4 +1,3 @@
-import { text } from "@super-agent2/catalog";
 import type { LocalProject, RepositoryAccount } from "@super-agent2/protocol";
 
 export interface ProjectOption {
@@ -24,23 +23,4 @@ export function repositoryOptions(
   for (const row of remaining.sort((a, b) => a.label.localeCompare(b.label))) add(row.repository, row.label);
   for (const repository of known) add(repository);
   return [...projects.values()];
-}
-
-const dailyValue = ":daily";
-
-export function RepositoryFilter({ projects, value, select, daily = false }: {
-  readonly projects: readonly ProjectOption[];
-  readonly value: string | null | undefined;
-  readonly select: (repository: string | null | undefined) => void;
-  readonly daily?: boolean;
-}) {
-  return <select className="ui-native-select repository-filter" data-size="md" aria-label={text("conversation.repository")}
-    value={value === null ? dailyValue : value?.toLowerCase() ?? ""} onChange={(event) => {
-      const key = event.target.value;
-      select(key === dailyValue ? null : projects.find(({ repository }) => repository.toLowerCase() === key)?.repository);
-    }}>
-    <option value="">{text(daily ? "workbench.all" : "conversation.repositories.all")}</option>
-    {daily ? <option value={dailyValue}>{text("conversation.daily")}</option> : null}
-    {projects.map(({ repository, label }) => <option key={repository} value={repository.toLowerCase()}>{label}</option>)}
-  </select>;
 }

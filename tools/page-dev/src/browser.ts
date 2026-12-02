@@ -189,8 +189,19 @@ async function checkCanvasGraphs(page: Page, graphs: LayoutFixture["graphs"]): P
   if (problem !== "") throw new Error(problem);
 }
 
+function boardTab(scope: Page | Locator, repository: string | null | undefined): Locator {
+  const key = repository === undefined ? "all" : repository === null ? "daily" : `repo:${repository.toLowerCase()}`;
+  return scope.locator(`.wb-tabs [role="tab"][data-key="${key}"]`);
+}
+
+async function pickBoard(scope: Page | Locator, repository: string | null | undefined): Promise<void> {
+  const tab = boardTab(scope, repository);
+  await tab.click();
+  await scope.locator(`.wb-tabs [role="tab"][aria-selected="true"][data-key="${await tab.getAttribute("data-key")}"]`).waitFor();
+}
+
 async function showLinkedWorkbench(page: Page): Promise<void> {
-  await page.locator(".wb-toolbar .repository-filter, .top .repository-filter").selectOption("demo/garden-notes");
+  await pickBoard(page, "demo/garden-notes");
   await page.locator(".conv .composer").waitFor();
   const collapse = page.locator(".conv").getByRole("button", { name: "收起话题列表" });
   if (await collapse.isVisible()) await collapse.click();
@@ -254,7 +265,7 @@ const views = {
   "workbench-canvas": {
     route: { view: "tickets" },
     ready: ".wb-card",
-    targets: { ...canvas, "project tabs": ".wb-tabs", "ticket repository selector": ".wb-toolbar .repository-filter", "graph gutters": ".wb-gutter" },
+    targets: { ...canvas, "project tabs": ".wb-tabs", "phase legend": ".wb-phase-key", "graph gutters": ".wb-gutter" },
   },
   "workbench-portrait": {
     route: { view: "home" },
@@ -654,8 +665,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
 
   await page.locator('.tabbar a[href="/tickets"]').click();
   const canvas = page.locator(".wb-canvas");
-  const filter = page.locator(".wb-toolbar .repository-filter");
-  await filter.selectOption("demo/garden-notes");
+  await pickBoard(page, "demo/garden-notes");
   const filtered = pagePath({ view: "tickets", repository: "demo/garden-notes" });
   await page.waitForURL(`**${filtered}`);
   const ticket = canvas.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`);
@@ -663,7 +673,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
   await page.waitForURL(`**/tickets/${fixture.ticket}`);
   await page.locator(".dhead .back").click();
   await page.waitForURL(`**${filtered}`);
-  if (await filter.inputValue() !== "demo/garden-notes") throw new Error("Returning from a ticket lost the board filter");
+  if (await boardTab(page, "demo/garden-notes").getAttribute("aria-selected") !== "true") throw new Error("Returning from a ticket lost the board filter");
   await page.goForward();
   await page.waitForURL(`**/tickets/${fixture.ticket}`);
   await page.goBack();
@@ -937,7 +947,6 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   page.setDefaultTimeout(10_000);
   const code = page.locator(".workspace-pane").nth(0);
   const board = page.locator(".workspace-pane").nth(1);
-  const boardFilter = board.locator(".repository-filter");
   const pickCode = async (repository: string) => {
     await code.locator(".topic-browser .sidebar-filter-button").click();
     await page.getByRole("menuitem", { name: "仓库", exact: true }).click();
@@ -948,7 +957,6 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const codeLink = code.locator(".workspace-link");
   const boardLink = board.locator(".workspace-link");
   const active = (pane: Locator) => pane.locator('.workspace-tabs [role="tab"][aria-selected="true"]');
-  const select = async (filter: Locator, value: string) => { await filter.focus(); await filter.selectOption(value); };
   const garden = "demo/garden-notes";
   const plants = "demo/plant-log";
   const other = "demo/empty-project-for-pane-links";
@@ -976,9 +984,9 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   await page.locator(".ticket-popup").waitFor({ state: "hidden" });
   if (await boardLink.getAttribute("aria-pressed") !== "true" || await codeLink.getAttribute("aria-pressed") !== "true") throw new Error("Default pane links are off");
 
-  await select(boardFilter, plants);
+  await pickBoard(board, plants);
   await codeTopic(plants);
-  await select(boardFilter, "");
+  await pickBoard(board, undefined);
   if (await code.locator(".topic-browser .sidebar-filter-button-active").count() !== 0) throw new Error("The linked conversation did not follow All");
   await pickCode(garden);
   await boardProject(garden);
@@ -989,23 +997,27 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const restoredTopic = await codeTopic(garden);
 
   await codeLink.click();
-  await select(boardFilter, ":daily");
+  await pickBoard(board, null);
   await path(code, restoredTopic);
   await page.reload();
-  await boardFilter.waitFor();
+  await board.locator(".wb-tabs").waitFor();
   await boardProject(null);
   await path(code, restoredTopic);
   if (await codeLink.getAttribute("aria-pressed") !== "false" || await boardLink.getAttribute("aria-pressed") !== "true") throw new Error("Pane links did not survive reload");
 
   await codeLink.click();
   await boardProject(garden);
-  await select(boardFilter, ":daily");
+  await pickBoard(board, null);
   if (!(await active(code).getAttribute("href"))?.match(/^\/daily(?:\/|$)/)) throw new Error("Linked conversation did not follow Daily");
-  await select(boardFilter, other);
+  await board.locator(".wb-add").click();
+  await board.locator(".wb-repo-menu input").fill(other);
+  await board.locator(`.wb-repo-option[title="${other}"]`).click();
   const picker = code.locator('.conv[data-panel="open"] .topic-browser');
   await picker.waitFor();
   await path(code, pagePath({ view: "code", repository: other, conversation: null }));
   await picker.getByRole("button", { name: "收起话题列表", exact: true }).click();
+  await board.getByRole("button", { name: `取消置顶 ${other}`, exact: true }).click();
+  await boardTab(board, other).waitFor({ state: "detached" });
 }
 
 async function checkLegacyScheduleProposals(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
@@ -1042,22 +1054,21 @@ async function checkWorkbenchPins(page: Page): Promise<void> {
   await tabs.getByRole("button", { name: "catalog-repository-01", exact: true }).click();
   await page.waitForURL(`**/tickets?repository=${encodeURIComponent(repository)}`);
   const selected = tabs.locator(`[data-repository="${repository}"] .wb-tab-select`);
-  if (await selected.getAttribute("aria-pressed") !== "true") throw new Error("Pinning did not select the project");
+  if (await selected.getAttribute("aria-selected") !== "true") throw new Error("Pinning did not select the project");
   await tabs.getByRole("button", { name: `取消置顶 ${repository}` }).click();
   await page.waitForURL("**/tickets");
   await selected.waitFor({ state: "detached" });
 }
 
 async function checkTicketFilter(page: Page, fixture: LayoutFixture): Promise<void> {
-  const filter = page.locator(".wb-toolbar .repository-filter");
-  await filter.selectOption("demo/garden-notes");
+  await pickBoard(page, "demo/garden-notes");
   await page.waitForURL((url) => url.pathname === "/tickets" && url.searchParams.get("repository") === "demo/garden-notes");
   await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).waitFor();
   if (await page.locator(`.wb-slot[data-ticket="${fixture.graphs[1]![0]}"] .wb-card`).count() !== 0) throw new Error("Ticket filter retained another repository");
-  await filter.selectOption(":daily");
+  await pickBoard(page, null);
   await page.waitForURL("**/tickets?scope=daily");
   if (await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).count() !== 0) throw new Error("Daily retained a repository ticket");
-  await filter.selectOption("");
+  await pickBoard(page, undefined);
   await page.waitForURL("**/tickets");
 }
 

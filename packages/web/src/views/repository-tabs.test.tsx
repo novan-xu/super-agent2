@@ -21,7 +21,7 @@ it("renders fixed tabs, counts and status in persistent opening order", () => {
   expect(html).not.toContain("org/closed");
   expect(html).toContain(`aria-label="${text("workbench.mark.waits")}"`);
   expect(html).toContain(`aria-label="${text("workbench.mark.runs")}"`);
-  expect(html).toContain('class="count">1</span>');
+  expect(html).toContain('sidebar-tab-count num">1</span>');
   expect(html.match(/wb-tab-close/g)).toHaveLength(3);
 });
 
@@ -33,9 +33,19 @@ it("shows active local projects next to the repositories with a local mark", () 
   ]}
     tickets={[task]} topics={[]} waiting={initialWaiting} selected="local:rhino" select={() => undefined} order={async () => true} pin={async () => true} />);
   expect(html.indexOf("org/code")).toBeLessThan(html.indexOf("Rhino flows"));
-  expect(html).toContain(`<span class="wb-tab-local">${text("workbench.local")}</span>`);
+  expect(html).toContain(`wb-tab-local">${text("workbench.local")}</span>`);
   expect(html).toContain('data-repository="local:rhino" class="wb-tab is-active"');
   expect(html).not.toContain("Old flows");
   expect(html.match(/wb-tab-close/g)).toHaveLength(1);
-  expect(html).toContain('class="count">1</span>');
+  expect(html).toContain('sidebar-tab-count num">1</span>');
+});
+
+it("shows a selected repository that is not pinned as a tab without a close button", () => {
+  const html = renderToStaticMarkup(<ProjectTabs projects={[
+    { id: "org/pinned", label: "org/pinned", pinned: true },
+    { id: "org/visiting", label: "Visiting", pinned: false },
+  ]} tickets={[]} topics={[]} waiting={initialWaiting} selected="ORG/VISITING" select={() => undefined} order={async () => true} pin={async () => true} />);
+  expect(html).toContain('data-repository="org/visiting" class="wb-tab is-active"');
+  expect(html).toContain('aria-selected="true"');
+  expect(html.match(/wb-tab-close/g)).toHaveLength(1);
 });

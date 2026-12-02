@@ -311,8 +311,9 @@ describe("switching conversation streams", () => {
     expect(boardPane?.querySelector('[role="tab"]')?.textContent).toBe(text("navigation.tickets"));
     expect(boardPane?.querySelector(".wb-canvas")).not.toBeNull();
     expect(boardPane?.querySelector(".conv")).toBeNull();
-    const board = boardPane!.querySelector<HTMLSelectElement>(".repository-filter")!;
-    await act(async () => { board.focus(); board.value = "owner/one"; board.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(boardPane?.querySelector(".repository-filter")).toBeNull();
+    const boardTab = boardPane!.querySelector<HTMLButtonElement>('.wb-tabs [role="tab"][data-key="repo:owner/one"]')!;
+    await act(async () => { boardTab.focus(); boardTab.click(); });
     expect(location.pathname + location.search).toBe("/tickets?repository=owner%2Fone");
     expect(codePane?.querySelector('[role="tab"]')?.getAttribute("href")).toBe("/code/topic-1?repository=owner%2Fone");
   });
@@ -365,7 +366,13 @@ it("groups repositories and updates settings and the ticket repository filter", 
   };
   const toggle = async (label: string) => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label} ${archived}"]`)!.click());
   const titles = () => [...host.querySelectorAll(".repository-path")].map((row) => row.textContent);
-  const options = () => [...host.querySelectorAll(".wb-toolbar .repository-filter option")].map((row) => row.textContent);
+  const options = async () => {
+    const add = () => host.querySelector<HTMLButtonElement>(".wb-add")!;
+    await act(async () => add().click());
+    const rows = [...host.querySelectorAll(".wb-repo-option")].map((row) => row.textContent);
+    await act(async () => add().click());
+    return rows;
+  };
   const archive = () => host.querySelector<HTMLButtonElement>(".repository-group-toggle")!;
   expect(fetcher).toHaveBeenCalledWith("/api/repositories/refresh", expect.objectContaining({ method: "POST" }));
   expect(archive().getAttribute("aria-expanded")).toBe("false");
@@ -396,7 +403,7 @@ it("groups repositories and updates settings and the ticket repository filter", 
   await toggle("置顶");
   expect(titles()).toEqual(["owner/one", archived]);
   await visit("/tickets");
-  expect(options()).toContain("Short name");
+  expect(await options()).not.toContain("Short name");
   expect(host.querySelector(".wb-tab-select[aria-label=\"Short name\"]")).not.toBeNull();
   await visit("/settings");
   await visit("/settings/repositories");
@@ -404,7 +411,7 @@ it("groups repositories and updates settings and the ticket repository filter", 
   await toggle("取消置顶");
   expect(titles()).toEqual(["owner/one"]);
   await visit("/tickets");
-  expect(options()).toContain("Short name");
+  expect(await options()).toContain("Short name");
   expect(host.querySelector(".wb-tab-select[aria-label=\"Short name\"]")).toBeNull();
 });
 

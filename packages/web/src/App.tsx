@@ -30,7 +30,7 @@ import { type TopicActions, titleOf as topicTitle } from "./views/TopicActions.j
 import { HistoryView } from "./views/HistoryView.js";
 import { type MemoryActions, MemoryView } from "./views/MemoryView.js";
 import { type TicketActions, TicketView } from "./views/TicketView.js";
-import { RepositoryFilter, repositoryOptions } from "./views/RepositoryFilter.js";
+import { repositoryOptions } from "./views/RepositoryFilter.js";
 import { type ProjectItem, ProjectTabs } from "./views/ProjectTabs.js";
 import { FlowsView } from "./views/FlowsView.js";
 import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDialogs.js";
@@ -661,7 +661,6 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
             waiting={page.waiting}
             actions={cardActions}
             repository={workRepository}
-            repositoryFilter={<RepositoryFilter projects={repositories} value={workRepository} select={selectWorkRepository} daily />}
             topics={page.list}
             topicHref={conversationHref}
             openTopic={openConversation}

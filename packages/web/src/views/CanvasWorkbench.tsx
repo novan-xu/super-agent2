@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import { arrangedAfter, chineseOf, type Conversation, type QuestionEntry, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
-import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf, type CanvasChain, type CanvasSection } from "../live/canvas.js";
 import { graphOf, type GraphRow } from "../live/canvas-graph.js";
 import { canStartCard } from "../live/choice.js";
@@ -21,7 +21,6 @@ import type { CardActions } from "./WorkbenchView.js";
 export interface CanvasWorkbenchProps {
   readonly tickets: readonly Ticket[];
   readonly waiting: WaitingState;
-  readonly repositoryFilter?: ReactNode;
   readonly topics?: readonly Conversation[];
   readonly topicHref?: (id: string) => string;
   readonly openTopic?: (id: string) => void;
@@ -124,12 +123,17 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       starts={starts} selected={selected} select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />
   </section>;
   return <section className="wb-canvas" ref={canvasElement} data-daily={repository === null}>
-      <div className="wb-toolbar">{props.repositoryFilter}{startable.length === 0 ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-default" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}<button type="button" className="ui-button ui-button-variant-outline ui-button-size-default" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
-      {offersSwitch(props.push) ? <SwitchLabel className="wb-push" label={text("push.label")} checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} toggle={props.togglePush} /> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}</div>
+      <div className="wb-toolbar">
+        {canvas.running.length + canvas.waits.length + canvas.ready.length + canvas.later.length === 0 ? null : <div className="wb-phase-key">
+          {([0, 1, 2, 3] as const).map((step) => <span key={step}>{text(`workbench.phase.${step}`)}</span>)}
+        </div>}
+        <div className="wb-toolbar-actions">
+          {offersSwitch(props.push) ? <SwitchLabel className="wb-push" label={text("push.label")} checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} toggle={props.togglePush} /> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}
+          <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
+          {startable.length === 0 ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}
+        </div>
+      </div>
       {props.push === "blocked" ? <p className="push-note">{text("push.blocked")}</p> : null}
-      {canvas.running.length + canvas.waits.length + canvas.ready.length + canvas.later.length === 0 ? null : <div className="wb-phase-key">
-        {([0, 1, 2, 3] as const).map((step) => <span key={step}>{text(`workbench.phase.${step}`)}</span>)}
-      </div>}
       {section("running")}
       {ownerCards.length + questionCards.length + canvas.waits.length === 0 ? null : <section className="wb-owner wb-section">
         <h2>{text("waiting.title")}</h2>

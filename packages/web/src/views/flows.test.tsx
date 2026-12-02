@@ -28,7 +28,7 @@ it("renders pinned projects of both kinds as closable tabs, with no 日常 tab",
   expect(html).toContain(text("workbench.all"));
   expect(html).not.toContain(text("conversation.daily"));
   expect(html.indexOf("Running")).toBeLessThan(html.indexOf("Rhino flows"));
-  expect(html).toContain(`<span class="wb-tab-local">${text("workbench.local")}</span>`);
+  expect(html).toContain(`wb-tab-local">${text("workbench.local")}</span>`);
   expect(html).toContain('data-repository="local:rhino" class="wb-tab is-active"');
   expect(html).not.toContain("Closed");
   expect(html.match(/wb-tab-close/g)).toHaveLength(2);

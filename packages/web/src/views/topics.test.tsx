@@ -2,7 +2,7 @@ import type { Conversation, OwnerEntry, StreamEntry } from "@super-agent2/protoc
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, workbenchScope } from "../live/topic-scope.js";
-import { RepositoryFilter, repositoryOptions } from "./RepositoryFilter.js";
+import { repositoryOptions } from "./RepositoryFilter.js";
 import { ConversationView } from "./ConversationView.js";
 import { TopicActionDialog } from "./TopicActions.js";
 
@@ -102,14 +102,7 @@ describe("the conversation page", () => {
     ]);
   });
 
-  it("offers repository filters and derives topic scope for direct links", () => {
-    const choices = [{ repository: "owner/project", label: "Project" }];
-    const code = renderToStaticMarkup(<RepositoryFilter projects={choices} value="owner/project" select={ignore} />);
-    expect(code).toContain("全部仓库");
-    expect(code).toContain('<option value="owner/project" selected="">Project</option>');
-    expect(code).not.toContain('value=":daily"');
-    const tickets = renderToStaticMarkup(<RepositoryFilter projects={choices} value={null} select={ignore} daily />);
-    expect(tickets).toContain('<option value=":daily" selected="">日常</option>');
+  it("derives topic scope for direct links", () => {
     expect(scopeOfTopic(project)).toEqual({ kind: "repository", repository: "owner/project" });
     expect(scopeOfTopic(undefined)).toEqual(codeScope);
     expect(scopeOfTopic(project, codeScope)).toBe(codeScope);
