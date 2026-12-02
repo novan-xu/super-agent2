@@ -308,7 +308,7 @@ const views = {
   "workbench-question": {
     route: { view: "tickets", repository: "demo/garden-notes" },
     ready: ".wb-question .question-card",
-    targets: { "waiting question": ".wb-question .question-card", "question options": ".wb-question .question-option" },
+    targets: { "waiting question": ".wb-question .question-card", "question options": ".wb-question .question-prompt-option" },
     prepare: (page) => showBoardCard(page, ".wb-question"),
   },
   "withdrawn-question": {
@@ -1531,6 +1531,139 @@ function composerProblems(): string[] {
 
 const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 
+function boardToolbarProblems(): string[] {
+  const visible = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const problems: string[] = [];
+  for (const toolbar of [...document.querySelectorAll(".wb-toolbar")].filter(visible)) {
+    const bar = toolbar.getBoundingClientRect();
+    const controls = [...toolbar.querySelectorAll(".wb-toolbar-actions > :is(.ui-button, .switch-label, .push-note)")].filter(visible).map((element) => ({ name: element.textContent?.trim() || element.className, box: element.getBoundingClientRect() }));
+    const legend = toolbar.querySelector(".wb-phase-key");
+    const parts = legend === null || !visible(legend) ? controls : [...controls, { name: "legend", box: legend.getBoundingClientRect() }];
+    if (controls.length === 0) problems.push("the board toolbar has no controls");
+    for (const control of controls) {
+      if (Math.abs(control.box.height - controls[0]!.box.height) > 0.5) problems.push(`board control ${control.name} is ${control.box.height.toFixed(1)}px tall, ${controls[0]!.name} is ${controls[0]!.box.height.toFixed(1)}px`);
+    }
+    const middle = (box: DOMRect) => box.top + box.height / 2;
+    const lines = new Set(parts.map((part) => Math.round(middle(part.box))));
+    if (bar.width > 480 && [...lines].some((line) => Math.abs(line - middle(parts[0]!.box)) > 1)) problems.push(`board toolbar parts do not share one line: ${parts.map((part) => `${part.name} ${middle(part.box).toFixed(1)}`).join(", ")}`);
+    for (const part of parts) {
+      if (part.box.left < bar.left - 0.5 || part.box.right > bar.right + 0.5 || part.box.top < bar.top - 0.5 || part.box.bottom > bar.bottom + 0.5) problems.push(`board control ${part.name} leaves the toolbar`);
+    }
+  }
+  return problems;
+}
+
+function panePageProblems(index: number): string[] {
+  const visible = (element: Element | null): element is Element => element !== null && element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+  const box = (element: Element) => element.getBoundingClientRect();
+  const inside = (inner: DOMRect, outer: DOMRect) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1 && inner.top >= outer.top - 1 && inner.bottom <= outer.bottom + 1;
+  const overlap = (a: DOMRect, b: DOMRect) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+  const label = (element: Element) => (element.getAttribute("aria-label") ?? element.textContent ?? "").trim().slice(0, 24) || element.className;
+  const pane = document.querySelectorAll(".workspace-pane")[index]!;
+  const area = box(pane.querySelector(".workspace-content") ?? pane);
+  const problems: string[] = [];
+  const separate = (name: string, elements: readonly Element[]) => {
+    elements.forEach((first, at) => elements.slice(at + 1).forEach((second) => {
+      if (overlap(box(first), box(second))) problems.push(`${name}: ${label(first)} overlaps ${label(second)}`);
+    }));
+  };
+  const todos = pane.querySelector(".todos-page");
+  if (visible(todos)) {
+    if (todos.scrollWidth > todos.clientWidth + 1) problems.push("待办 overflows its pane");
+    const sidebar = todos.querySelector(".todo-sidebar");
+    const content = todos.querySelector(".todo-content");
+    if (sidebar !== null && content !== null && overlap(box(sidebar), box(content))) problems.push("待办 navigation overlaps the list");
+    const nav = [...todos.querySelectorAll(".todo-views a, .todo-list-links a, .todo-list-picker, .todo-list-manage")].filter(visible);
+    separate("待办 navigation", nav);
+    for (const item of nav) if (!inside(box(item), area)) problems.push(`待办 ${label(item)} leaves the pane`);
+    const heading = todos.querySelector(".todo-heading");
+    if (visible(todos.querySelector(".todo-list-picker")) && visible(heading) && heading.getAttribute("data-detail") !== "true" && box(heading).width > 1) problems.push("待办 repeats the selected view as a heading");
+    for (const row of todos.querySelectorAll(".todo-row")) {
+      const parts = [...row.querySelectorAll(":scope > .todo-check, :scope > .todo-copy, :scope > .todo-topic, :scope > .todo-grip")].filter(visible);
+      separate("待办 row", parts);
+      for (const part of parts) if (!inside(box(part), box(row))) problems.push(`待办 row part ${label(part)} leaves its row`);
+      const check = row.querySelector(".todo-check");
+      const title = row.querySelector(".todo-title");
+      if (check !== null && title !== null && box(title).left - box(check).right > 16) problems.push(`待办 row leaves a ${(box(title).left - box(check).right).toFixed(0)}px gutter before the title`);
+    }
+  }
+  const flows = pane.querySelector(".flows");
+  if (visible(flows)) {
+    if (flows.scrollWidth > flows.clientWidth + 1) problems.push("流程 overflows its pane");
+    const head = flows.querySelector(".flows-head");
+    if (visible(head)) {
+      if (head.childElementCount === 0) problems.push("流程 shows an empty header band");
+      const controls = [...head.querySelectorAll(".flows-toolbar > :not(.flows-actions, .flows-side), .flows-actions > *, .flows-side > *")].filter(visible);
+      separate("流程 toolbar", controls);
+      for (const control of controls) if (!inside(box(control), box(head)) || !inside(box(control), area)) problems.push(`流程 toolbar control ${label(control)} leaves its toolbar`);
+    }
+    const board = flows.querySelector(".flows-board");
+    const column = flows.querySelector(".flows-canvas");
+    if (visible(board) && visible(column)) {
+      const huds = [...flows.querySelectorAll(".flow-hud, .flows-canvas > .flows-status")].filter(visible);
+      separate("流程 canvas toolbars", huds);
+      for (const hud of huds) {
+        if (!inside(box(hud), box(column))) problems.push(`流程 canvas toolbar ${label(hud)} leaves the canvas`);
+        for (const control of [...hud.querySelectorAll(":scope > :is(.ui-button, output, .z-badge), :scope > .flows-palette > .ui-button, :scope > details > summary")].filter(visible)) if (!inside(box(control), box(hud))) problems.push(`流程 control ${label(control)} leaves its canvas toolbar`);
+      }
+      for (const node of flows.querySelectorAll(".flow-node")) {
+        const card = node.querySelector(".flow-node-card");
+        for (const part of [...node.querySelectorAll(".flow-node-head, .flow-node-kind, .flow-node-content, .flow-node-note, .flow-node-run, .flow-port-name")].filter(visible)) {
+          const limit = part.classList.contains("flow-node-head") ? node : card!;
+          let clipped = !inside(box(part), box(limit));
+          for (let parent = part.parentElement; parent !== null && parent !== limit && !clipped; parent = parent.parentElement) {
+            if (getComputedStyle(parent).overflow !== "visible" && !inside(box(part), box(parent))) clipped = true;
+          }
+          if (clipped) problems.push(`流程 node ${node.getAttribute("data-node")} clips ${label(part)}`);
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+async function checkPanePages(browser: Browser, url: string): Promise<void> {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC", deviceScaleFactor: 1, serviceWorkers: "block" });
+  page.setDefaultTimeout(15_000);
+  const panes = page.locator(".workspace-pane");
+  const layout = (label: string) => page.getByRole("button", { name: label, exact: true }).click();
+  const settle = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const problems: string[] = [];
+  try {
+    await page.goto(url + pagePath({ view: "todos" }));
+    await page.locator(".todo-row").first().waitFor();
+    await layout("三页");
+    for (let index = 0; index < 3; index += 1) {
+      const launcher = panes.nth(index).locator(".workspace-launcher");
+      if (await launcher.isVisible()) await launcher.getByRole("link", { name: "流程", exact: true }).click();
+    }
+    const flowPane = panes.filter({ has: page.locator(".flows") }).first();
+    await flowPane.locator(".wb-tab-select[aria-label='温室控制']").click();
+    await flowPane.locator(".flows-item", { hasText: "温室巡检周报" }).click();
+    await flowPane.locator(".flow-node").first().waitFor();
+    for (const width of [1280, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const label of ["三页", "双页", "单页"]) {
+        await layout(label);
+        for (let index = 0; index < await panes.count(); index += 1) {
+          const pane = panes.nth(index);
+          if (!await pane.isVisible()) continue;
+          for (const tab of await pane.locator(".workspace-tabs [role='tab']").filter({ hasText: /^(待办|流程)$/ }).all()) {
+            await tab.click();
+            await pane.locator(".todo-row, .flow-node").first().waitFor();
+            await settle();
+            const paneWidth = (await pane.boundingBox())!.width.toFixed(0);
+            problems.push(...(await page.evaluate(panePageProblems, index)).map((problem) => `${width}px ${label}, ${paneWidth}px pane: ${problem}`));
+          }
+        }
+      }
+    }
+  } finally {
+    await page.close();
+  }
+  if (problems.length > 0) throw new Error(`Pane pages:\n${[...new Set(problems)].join("\n")}`);
+}
+
 async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, colorScheme: "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC", deviceScaleFactor: 1, serviceWorkers: "block" });
   page.setDefaultTimeout(15_000);
@@ -1569,6 +1702,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
         await panes.first().locator(".conversation-header").waitFor();
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         problems.push(...(await page.evaluate(headerRowProblems)).map((problem) => `${width}px ${label}: ${problem}`));
+        problems.push(...(await page.evaluate(boardToolbarProblems)).map((problem) => `${width}px ${label}: ${problem}`));
         problems.push(...(await page.evaluate(topicRowProblems)).map((problem) => `${width}px ${label}: ${problem}`));
         const switchers = await page.evaluate(() => [...document.querySelectorAll("nav, [role=tablist], .workspace-content div")].filter((element) => element.getClientRects().length > 0
           && ["代码", "日常"].every((label) => [...element.querySelectorAll(":scope > a, :scope > button, :scope > [role=tab]")].some((item) => item.textContent?.trim() === label))).length);
@@ -1647,7 +1781,9 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
       await checkLegacyScheduleProposals(browser, url, fixture);
       process.stdout.write("Legacy schedule proposals confirmed at both widths\n");
       await checkShellRows(browser, url, fixture);
-      process.stdout.write("Header rows, topic rows and the narrow composer passed at 1280px and 1920px\n");
+      process.stdout.write("Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px\n");
+      await checkPanePages(browser, url);
+      process.stdout.write("待办 and 流程 passed in every split-pane width at 1280px and 1920px\n");
     }
     if (failures.length > 0) throw new Error(failures.join("\n\n"));
   } finally {

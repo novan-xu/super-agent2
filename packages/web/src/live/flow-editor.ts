@@ -39,8 +39,8 @@ export type FlowEditAction =
   | { readonly type: "undo" }
   | { readonly type: "redo" };
 
-export const nodeWidth = 208;
-export const headerHeight = 90;
+export const nodeWidth = 240;
+export const headerHeight = 156;
 export const portHeight = 32;
 const columnGap = 72;
 const rowGap = 32;

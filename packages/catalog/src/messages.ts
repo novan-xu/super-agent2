@@ -66,7 +66,6 @@ export const messages = {
   "flows.conversationEmptyHint": "每个流程都有自己的对话，你可以请大脑读取并修改它。",
   "flows.readOnly": "手机上只能查看流程，请在电脑上编辑。",
   "flows.noPinned": "还没有打开项目，点右上角的加号选择或新建一个。",
-  "flows.allHint": "这里列出所有项目的流程，包括原来的定时任务；选一个项目标签只看它的流程。",
   "flows.kind.repository": "仓库项目",
   "flows.kind.local": "本地项目",
   "flows.folder": "文件夹",

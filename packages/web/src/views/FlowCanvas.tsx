@@ -30,6 +30,12 @@ export interface FlowCanvasProps {
 const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 const zoomStep = 1.2;
 const portIcon: Record<FlowPortKind, IconName> = { file: "doc", folder: "folder", json: "braces", text: "text", images: "picture" };
+export const flowNodeIcons: Record<FlowNode["kind"], IconName> = {
+  trigger: "calendar", input: "doc", agent: "chat", script: "terminal", check: "check", approval: "todos", module: "repo", output: "ext",
+};
+const labelHeight = 24;
+const hudBand = 72;
+const cardPadding = 8;
 const portKey = ({ node, port }: FlowEndpoint) => `${node}:${port}`;
 
 function curve(a: Point, b: Point): string {
@@ -113,9 +119,9 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
     const right = Math.max(...graph.nodes.map((node) => positions.get(node.id)!.x + nodeWidth));
     const bottom = Math.max(...graph.nodes.map((node) => positions.get(node.id)!.y + nodeHeight(node)));
     const paddedWidth = Math.max(1, size.width - 72);
-    const paddedHeight = Math.max(1, size.height - 112);
+    const paddedHeight = Math.max(1, size.height - hudBand * 2);
     const scale = Math.min(1, paddedWidth / (right - left), paddedHeight / (bottom - top));
-    return { x: (size.width - (left + right) * scale) / 2, y: (size.height - 56 - (top + bottom) * scale) / 2, scale };
+    return { x: (size.width - (left + right) * scale) / 2, y: (size.height - (top + bottom) * scale) / 2, scale };
   }, [graph.nodes, positions, size]);
   const minScale = Math.min(0.25, fit.scale);
 
@@ -291,17 +297,18 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
           return <div key={node.id} className={classes} data-node={node.id} style={{ left: position.x, top: position.y, width: nodeWidth, minHeight: nodeHeight(node) }}>
             <button type="button" className="flow-node-head" aria-pressed={isSelected} title={node.title}
               onClick={() => dispatch({ type: "select", selected: { node: node.id } })}>
+              <Icon name={flowNodeIcons[node.kind]} />
               <span className="flow-node-title ui-text-truncate">{node.title}</span>
             </button>
             <div className="flow-node-card">
-              <div className="flow-node-preview" style={{ height: headerHeight - 22 }}>
+              <div className="flow-node-preview" style={{ height: headerHeight - labelHeight - cardPadding * 2 }}>
                 <div className={node.kind === "trigger" ? "flow-trigger-label" : "flow-node-context"}>
                   <span className="flow-node-kind">{text(node.kind === "trigger" ? `flows.trigger.type.${node.trigger.type}` : `flows.node.${node.kind}`)}</span>
-                  <span className="flow-node-content ui-text-truncate" title={preview}>{preview}</span>
+                  <span className="flow-node-content" title={preview}>{preview}</span>
                 </div>
-                {status === undefined ? (machine === undefined ? null : <span className="flow-node-note ui-text-truncate" title={machine}>{machine}</span>) : <div className="flow-node-result">
+                {status === undefined ? (machine === undefined ? null : <div className="flow-node-result"><span className="flow-node-note" title={machine}>{machine}</span></div>) : <div className="flow-node-result">
                   <span className="flow-node-run">{text(`flows.run.node.${status}`)}</span>
-                  {note ? <span className="flow-node-note ui-text-truncate" title={note}>{note}</span> : null}
+                  {note ? <span className="flow-node-note" title={note}>{note}</span> : null}
                 </div>}
               </div>
               <div className="flow-node-ports" style={{ "--flow-port-height": `${portHeight}px` } as CSSProperties}>

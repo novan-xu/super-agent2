@@ -43,9 +43,9 @@ it("shows one empty state without a conversation pane", () => {
   expect(html).not.toContain(text("flows.machines"));
 });
 
-it("explains the all tab and an empty page", () => {
-  expect(renderToStaticMarkup(<FlowsView projects={projects} selected={undefined} localProjects={[]} machines={[]} />)).toContain(text("flows.allHint"));
-  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain(text("flows.allHint"));
+it("leaves the header row empty on the all tab and an empty page", () => {
+  expect(renderToStaticMarkup(<FlowsView projects={projects} selected={undefined} localProjects={[]} machines={[]} />)).toContain('<header class="flows-head"></header>');
+  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain('<header class="flows-head"></header>');
 });
 
 it("lists the machines that reach a local project's folder and why others do not", () => {
