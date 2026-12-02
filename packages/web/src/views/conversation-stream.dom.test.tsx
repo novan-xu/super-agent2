@@ -364,7 +364,15 @@ it("groups repositories and updates settings and the ticket repository filter", 
     await act(async () => host.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)!.click());
     await act(async () => { for (const socket of TestSocket.active) if (socket.readyState === 0) socket.open(); });
   };
-  const toggle = async (label: string) => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label} ${archived}"]`)!.click());
+  const detail = `/settings/repositories?detail=${encodeURIComponent(archived)}`;
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+  const saveBar = async () => {
+    await act(frame);
+    return host.querySelector<HTMLElement>(".settings-modal-footer .settings-modal-save-bar");
+  };
+  const barButton = async (label: string) => [...(await saveBar())!.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === label)!;
+  const pin = async () => act(async () => host.querySelector<HTMLInputElement>(".ui-switch-field input[role=\"switch\"]")!.click());
+  const back = async () => act(async () => host.querySelector<HTMLAnchorElement>(".settings-page-path .page-header-parent")!.click());
   const titles = () => [...host.querySelectorAll(".repository-path")].map((row) => row.textContent);
   const options = async () => {
     const add = () => host.querySelector<HTMLButtonElement>(".wb-add")!;
@@ -376,14 +384,17 @@ it("groups repositories and updates settings and the ticket repository filter", 
   const archive = () => host.querySelector<HTMLButtonElement>(".repository-group-toggle")!;
   expect(fetcher).toHaveBeenCalledWith("/api/repositories/refresh", expect.objectContaining({ method: "POST" }));
   expect(archive().getAttribute("aria-expanded")).toBe("false");
-  expect(archive().textContent).toContain("1");
+  expect(archive().closest("section")?.querySelector("h3")?.textContent).toContain("1");
   expect(titles()).toEqual(["owner/one"]);
   await act(async () => archive().click());
   expect(titles()).toEqual(["owner/one", archived]);
+  await visit(detail);
+  expect(host.querySelector(".settings-page-path .page-header-title")?.textContent).toBe("empty");
+  expect(host.querySelector(".settings-page-path .page-header-parent")?.textContent).toBe(text("settings.section.repositories"));
   const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${archived} 的 GitHub 账号"]`)!;
   await act(async () => { select.value = "novan-xu"; select.dispatchEvent(new Event("change", { bubbles: true })); });
   expect(snapshot.repositories[1]?.account).toBe("novan-xu");
-  const edit = async () => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${archived} 的别名"]`)!.click());
+  expect(await saveBar()).toBeNull();
   const change = async (value: string) => {
     const input = host.querySelector<HTMLInputElement>(`input[aria-label="${archived} 的别名"]`)!;
     await act(async () => {
@@ -392,15 +403,23 @@ it("groups repositories and updates settings and the ticket repository filter", 
     });
     return input;
   };
-  await edit();
   let input = await change("Cancelled");
-  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect((await saveBar())?.getAttribute("aria-label")).toBe(text("settings.unsaved"));
+  const reset = await barButton(text("settings.reset"));
+  await act(async () => reset.click());
+  expect(input.value).toBe("");
   expect(snapshot.repositories[1]?.alias).toBeUndefined();
-  await edit();
   input = await change("Short name");
-  await act(async () => input.blur());
+  const save = await barButton(text("settings.save"));
+  await act(async () => save.click());
   expect(snapshot.repositories[1]?.alias).toBe("Short name");
-  await toggle("置顶");
+  expect(host.querySelector(".toast--ok")?.textContent).toBe(text("settings.saved"));
+  expect(host.querySelector(".settings-page-path .page-header-title")?.textContent).toBe("Short name");
+  await pin();
+  expect(snapshot.repositories[1]?.pinned).toBe(true);
+  await back();
+  expect(location.pathname + location.search).toBe("/settings/repositories");
+  expect(host.querySelector(".settings-page-path")).toBeNull();
   expect(titles()).toEqual(["owner/one", archived]);
   await visit("/tickets");
   expect(await options()).not.toContain("Short name");
@@ -408,7 +427,10 @@ it("groups repositories and updates settings and the ticket repository filter", 
   await visit("/settings");
   await visit("/settings/repositories");
   expect(archive().getAttribute("aria-expanded")).toBe("false");
-  await toggle("取消置顶");
+  await visit(detail);
+  await pin();
+  expect(snapshot.repositories[1]?.pinned).toBe(false);
+  await back();
   expect(titles()).toEqual(["owner/one"]);
   await visit("/tickets");
   expect(await options()).toContain("Short name");
@@ -446,16 +468,20 @@ it("edits and saves Antigravity's model order on the Models page", async () => {
     }
   });
 
-  const section = [...host.querySelectorAll("section")].find((item) => item.querySelector("h2")?.textContent === "Antigravity")!;
+  await act(async () => host.querySelector<HTMLAnchorElement>('a[href="/settings/models?detail=antigravity"]')!.click());
+  expect(location.pathname + location.search).toBe("/settings/models?detail=antigravity");
+  expect(host.querySelector(".settings-page-path .page-header-title")?.textContent).toBe("Antigravity");
+  const section = host.querySelector('[role="list"][aria-label="Antigravity"]')!.closest("section")!;
   const selected = () => [...section.querySelectorAll("select")].map((select) => select.options[select.selectedIndex]?.textContent);
-  const buttons = (label: string) => [...section.querySelectorAll("button")].filter((button) => (button.getAttribute("aria-label") ?? button.textContent) === label);
+  const buttons = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".settings-page-content button")].filter((button) => (button.getAttribute("aria-label") ?? button.textContent) === label);
   expect(selected()).toEqual(["gemini-4-hydrogen · high", "gemini-3.8-flash · high"]);
   await act(async () => buttons(text("models.earlier"))[1]!.click());
   expect(selected()).toEqual(["gemini-3.8-flash · high", "gemini-4-hydrogen · high"]);
   await act(async () => buttons(text("models.remove"))[1]!.click());
   expect(buttons(text("models.remove"))[0]?.disabled).toBe(true);
   await act(async () => buttons(text("models.add"))[0]!.click());
-  await act(async () => buttons(text("models.save"))[0]!.click());
+  await act(async () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+  await act(async () => buttons(text("settings.save"))[0]!.click());
   expect(snapshot.table.antigravity).toEqual([flash, hydrogen]);
 });
 
@@ -506,16 +532,17 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   await open("/memory");
   expect(window.location.pathname).toBe("/settings/memory");
   await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "memories", memories: [], suggestions }); });
-  const memoryLink = () => host.querySelector<HTMLAnchorElement>('.set-nav a[href="/settings/memory"]')!;
+  const memoryLink = () => host.querySelector<HTMLAnchorElement>('.settings-modal-nav a[href="/settings/memory"]')!;
   const badges = () => [
     host.querySelector('.side a[href="/settings"] .rail-badge'),
     host.querySelector('.tabbar a[href="/more"] .tab-badge'),
-    memoryLink().querySelector(".count--hot"),
+    memoryLink().querySelector(".settings-nav-count.is-hot"),
   ].map((badge) => badge?.textContent ?? null);
   expect(badges()).toEqual(["2", "2", "2"]);
   expect(memoryLink().getAttribute("aria-current")).toBe("page");
-  await act(async () => host.querySelector<HTMLAnchorElement>(".set-back")!.click());
+  await act(async () => host.querySelector<HTMLAnchorElement>('.side a[href="/settings"]')!.click());
   expect(window.location.pathname).toBe("/settings");
+  expect(host.querySelector('.settings-modal-nav a[aria-current="page"]')?.getAttribute("href")).toBe("/settings/machines");
   expect(badges()).toEqual(["2", "2", "2"]);
   await act(async () => memoryLink().click());
   expect(window.location.pathname).toBe("/settings/memory");
@@ -556,7 +583,7 @@ it("uses the six phone destinations and keeps optional pages reachable", async (
   }) }));
   await act(async () => entries.find((link) => link.getAttribute("href") === "/settings/models")!.click());
   expect(location.pathname).toBe("/settings/models");
-  expect(host.querySelector(".set-body")?.textContent).toContain(text("settings.sectionUnavailable"));
+  expect(host.querySelector(".settings-page")?.textContent).toContain(text("settings.sectionUnavailable"));
   expect(tabs.at(-1)?.getAttribute("aria-current")).toBe("page");
   await act(async () => tabs.find((link) => link.getAttribute("href") === "/transfer")!.click());
   expect(location.pathname).toBe("/transfer");

@@ -35,7 +35,8 @@ const conversation = { ...composer, "conversation toolbar": ".conv-toolbar, .con
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
 const flowTabs = { "project tabs": ".wb-tabs", "project tab strip": ".wb-tabs-scroll", "open project": ".wb-add", "active project tab": ".wb-tab.is-active .wb-tab-select" };
 const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
-const settingsMenu = { "settings menu": ".set-nav", "settings links": ".set-nav .nav-btn" };
+const settingsMenu = { "settings menu": ".settings-page-nav", "settings links": ".settings-modal-nav-item", "close settings": ".settings-page-close" };
+const settingsBack = { "settings back link": ".top-back" };
 const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content .todo-quick", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
 
 async function showFile(page: Page, width: Width, opener: Locator, kind: "html" | "image" | "text", layout = "双页"): Promise<void> {
@@ -480,54 +481,73 @@ const views = {
   },
   settings: {
     route: { view: "settings" },
-    ready: (width) => width === "phone" ? ".more-nav" : ".load-fields",
+    ready: (width) => width === "phone" ? ".more-nav" : ".machine-load input",
     targets: {},
     phone: { "other menu": ".more-nav" },
-    desktop: { ...settingsMenu, "machine load settings": ".load-fields input" },
+    desktop: { ...settingsMenu, "machine load settings": ".machine-load input" },
   },
   more: {
     route: { view: "more" },
     ready: ".more-nav",
-    targets: { "other menu": ".more-nav", "navigation links": ".more-nav .nav-btn", "status and quota": ".more-status" },
+    targets: { "other menu": ".more-nav", "navigation links": ".more-nav .settings-link", "status and quota": ".more-status" },
   },
   repositories: {
     route: { view: "settings", section: "repositories" },
-    ready: ".set-body .rows",
+    ready: ".settings-page .integrations-hub-row",
     prepare: async (page) => {
       await page.locator(".repository-tabs, .repository-group-toggle").first().waitFor();
       const oldPinned = page.locator(".repository-tabs button:first-child");
       if (await oldPinned.count()) await oldPinned.evaluate((button: HTMLButtonElement) => button.click());
     },
-    targets: { "repository rows": ".set-body .rows" },
-    phone: { "settings back link": ".set-back" },
+    targets: { "repository rows": ".settings-modal-card .integrations-hub-row" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
   appearance: {
     route: { view: "settings", section: "appearance" },
-    ready: ".accents",
-    targets: { "accent choices": ".accents" },
-    phone: { "settings back link": ".set-back" },
+    ready: ".logo-color-grid",
+    targets: { "accent choices": ".logo-color-grid", "appearance rows": ".appearance-settings .settings-modal-row" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
   machines: {
     route: { view: "settings", section: "machines" },
-    ready: ".mcard",
-    targets: { "machine load indicator": ".mcard .z-badge-variant-warning-light", "load thresholds": ".load-fields input" },
-    phone: { "settings back link": ".set-back" },
+    ready: ".machine-list .integrations-hub-row",
+    targets: { "machine load indicator": ".machine-list .z-badge-variant-warning-light", "load thresholds": ".machine-load input" },
+    phone: settingsBack,
     desktop: settingsMenu,
+  },
+  "machine-detail": {
+    route: { view: "settings", section: "machines", detail: "mac-mini" },
+    ready: ".settings-wide-input",
+    prepare: async (page) => {
+      const folder = page.locator(".settings-wide-input").first();
+      await folder.fill(`${await folder.inputValue()}-next`);
+      await page.locator(".settings-modal-save-dock[data-open=true]").waitFor();
+    },
+    targets: { "machine status": ".settings-modal-card", "storage paths": ".settings-wide-input", "revoke machine": ".ui-button-variant-destructive-ghost", "save bar": ".settings-modal-save-bar", "save actions": ".settings-modal-save-actions button" },
+    phone: settingsBack,
+    desktop: { ...settingsMenu, "settings crumb": ".settings-page-path .page-header-parent" },
+  },
+  "engine-table": {
+    route: { view: "settings", section: "models", detail: "claude" },
+    ready: ".model-select",
+    targets: { "model selectors": ".model-select", "difficulty rows": ".settings-modal-card .settings-modal-row" },
+    phone: settingsBack,
+    desktop: { ...settingsMenu, "settings crumb": ".settings-page-path .page-header-parent" },
   },
   models: {
     route: { view: "settings", section: "models" },
-    ready: ".set-body select",
-    targets: { "model selectors": ".set-body select", "model actions": ".srow-ctl button" },
-    phone: { "settings back link": ".set-back" },
+    ready: ".settings-page .integrations-hub-row",
+    targets: { "model order": ".settings-modal-card[role=list]", "engine links": ".settings-modal-card .integrations-hub-row" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
   usage: {
     route: { view: "settings", section: "usage" },
-    ready: ".usage-table",
-    targets: { "usage table": ".usage-table-scroll", "usage by topic": ".set-body .rows" },
-    phone: { "settings back link": ".set-back" },
+    ready: ".settings-table",
+    targets: { "usage tables": ".settings-table-scroll" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
   voice: {
@@ -539,8 +559,8 @@ const views = {
   memory: {
     route: { view: "settings", section: "memory" },
     ready: ".mrow-text",
-    targets: { "memory text": ".mrow-text", "memory actions": ".mrow-actions button", "add memory": ".top button" },
-    phone: { "settings back link": ".set-back" },
+    targets: { "memory text": ".mrow-text", "memory actions": ".mrow-actions button", "add memory": ":is(.top, .settings-page-actions) button" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
   todos: {
@@ -570,15 +590,15 @@ const views = {
   "todo-reminders": {
     route: { view: "settings", section: "todo-reminders" },
     ready: ".todo-reminder-settings input[type=time]",
-    targets: { "reminder switch": ".todo-reminder-settings .ui-switch", "summary time": ".todo-reminder-settings input[type=time]", "save summary time": ".todo-reminder-settings button[type=submit]" },
-    phone: { "settings back link": ".set-back" },
+    targets: { "reminder switch": ".todo-reminder-settings .ui-switch", "summary time": ".todo-reminder-settings input[type=time]" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
   connections: {
     route: { view: "settings", section: "connections" },
-    ready: ".set-body .srow",
-    targets: { "TickTick sync switch": ".ticktick-sync .ui-switch" },
-    phone: { "settings back link": ".set-back" },
+    ready: ".settings-page .ui-settings-section",
+    targets: { "TickTick sync switch": ".ui-switch-field .ui-switch", "connection rows": ".settings-modal-card > .ui-item" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
   remote: {
@@ -600,7 +620,7 @@ const views = {
     route: { view: "settings", section: "history" },
     ready: ".lrow",
     targets: { "history search": "input[type=search]", "history rows": ".lrow" },
-    phone: { "settings back link": ".set-back" },
+    phone: settingsBack,
     desktop: settingsMenu,
   },
 } as const satisfies Record<string, View>;
@@ -680,7 +700,15 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
   await page.waitForURL(`**${filtered}`);
 
   await page.goto(new URL("/settings/appearance", page.url()).href);
-  await page.locator(".set-back").click();
+  await page.locator(".top-back").click();
+  await page.waitForURL((url) => url.pathname === "/more");
+  await page.goto(new URL(pagePath({ view: "settings", section: "machines" }), page.url()).href);
+  await page.locator('.integrations-hub-row a[href="/settings/machines?detail=mac-mini"]').click();
+  await page.waitForURL((url) => url.search === "?detail=mac-mini");
+  if (await page.locator(".top-title h1").textContent() !== "mac-mini") throw new Error("The phone header does not name the open machine");
+  await page.locator(".top-back").click();
+  await page.waitForURL((url) => url.pathname === "/settings/machines" && url.search === "");
+  await page.locator(".top-back").click();
   await page.waitForURL((url) => url.pathname === "/more");
 }
 
@@ -728,12 +756,12 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   await expectPaths(1, ["/tickets", "/todos"]);
 
   await nav("/settings").click();
-  await page.locator(".settings").waitFor();
+  await page.locator(".settings-page").waitFor();
   if (await panes.first().isVisible() || await mode("双页").isVisible()) throw new Error("Settings is inside the workspace");
   await page.goBack();
   await panes.first().waitFor();
   await nav("/settings").click();
-  await page.getByRole("link", { name: "返回工作区" }).click();
+  await page.getByRole("link", { name: "关闭设置" }).click();
   await expectPaths(0, [initialCode]);
   await expectPaths(1, ["/tickets", "/todos"]);
 
@@ -1230,11 +1258,13 @@ async function checkConversationStream(page: Page): Promise<void> {
 }
 
 async function checkLoadSettings(page: Page): Promise<void> {
-  const form = page.locator(".load-settings");
+  const form = page.locator(".machine-load");
   const cpu = form.locator('input[type="number"]').first();
-  const save = form.locator('button[type="submit"]');
+  const save = page.locator(".settings-modal-save-dock[data-open=true] .settings-modal-save-actions button").last();
   await cpu.fill("49");
+  await save.waitFor();
   if (await save.isEnabled()) throw new Error("The load threshold form allows a pause threshold below its resume threshold");
+  if (await form.locator(".ui-field-error").count() !== 1) throw new Error("The load threshold form does not explain an invalid pair inline");
   await cpu.fill("75");
   const [response] = await Promise.all([
     page.waitForResponse((result) => result.url().endsWith("/api/settings/machine-load") && result.request().method() === "PUT", { timeout: 5000 }),
@@ -1412,7 +1442,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       process.stdout.write(`Layout passed for ${name} at ${width} (${viewports[width].width}px)\n`);
     } else {
       if (name === "ticket") await page.locator(".dhead").evaluate((element) => element.scrollIntoView({ block: "start" }));
-      if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
+      if (name === "machines" && phone) await page.locator(".machine-list").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
       if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();
         await delivery.evaluate((entry) => {

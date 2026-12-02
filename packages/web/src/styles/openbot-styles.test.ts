@@ -90,6 +90,24 @@ describe("the OpenBot style layer", () => {
     expect(tokens).toContain("--openbot-ease-out: cubic-bezier(0.23, 1, 0.32, 1);");
   });
 
+  it("lays Settings out on the OpenBot settings page and leaves the old settings layout out", () => {
+    const sheet = readFileSync(join(styles, "openbot/settings.css"), "utf8");
+    expect(imported.indexOf("openbot/settings.css")).toBeGreaterThan(imported.indexOf("openbot/primitives.css"));
+    expect(imported.indexOf("settings.css")).toBeGreaterThan(imported.indexOf("openbot/settings.css"));
+    expect(rules(sheet, ":root").join("")).toContain("--acc-collapse: 250ms");
+    expect(rules(sheet, ".settings-page").join("")).toContain("grid-template-columns: max(var(--left-panel-width, 280px), 220px) minmax(0, 1fr)");
+    expect(rules(sheet, ".settings-modal-tab-panel").join("")).toContain("animation: settings-modal-tab-in");
+    expect(reducedMotion(sheet)).toContain(".settings-modal-tab-panel");
+    const retired = ["settings", "set-nav", "set-body", "set-group", "set-group-title", "set-title", "set-back", "set-back-row", "rows", "srow", "srow-text", "srow-title", "srow-help", "srow-ctl", "mcard", "theme-opt", "accent-opt", "usage-table", "repository-card", "ticktick-sync-log", "load-fields"];
+    const selector = new RegExp(`\\.(?:${retired.join("|")})(?![\\w-])`);
+    expect(css.filter((path) => selector.test(readFileSync(path, "utf8")))).toEqual([]);
+    const settingsMarkup = markup.filter((path) => /[/\\](?:SettingsView\.tsx|settings[/\\][^/\\]+\.tsx|Settings\.tsx|App\.tsx|MoreView\.tsx)$/.test(path));
+    expect(settingsMarkup.length).toBeGreaterThan(8);
+    const offenders = settingsMarkup.filter((path) => [...readFileSync(path, "utf8").matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)]
+      .some((match) => (match[1] ?? match[2] ?? "").split(/\s+/).some((name) => retired.includes(name))));
+    expect(offenders).toEqual([]);
+  });
+
   it("closes every rule in every sheet so no selector runs into the next imported sheet", () => {
     for (const path of css) {
       const text = readFileSync(path, "utf8");

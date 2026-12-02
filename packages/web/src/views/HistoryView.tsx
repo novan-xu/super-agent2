@@ -72,7 +72,7 @@ function useScroll(scroll: number, scrolled: (top: number) => void, applied: str
   const report = useRef(scrolled);
   report.current = scrolled;
   useLayoutEffect(() => {
-    const main = page.current?.closest<HTMLElement>(".main") ?? null;
+    const main = page.current?.closest<HTMLElement>(".settings-modal-content, .main") ?? null;
     if (main === null) {
       return;
     }
@@ -86,7 +86,7 @@ function useScroll(scroll: number, scrolled: (top: number) => void, applied: str
       return;
     }
     before.current = applied;
-    const main = page.current?.closest<HTMLElement>(".main") ?? null;
+    const main = page.current?.closest<HTMLElement>(".settings-modal-content, .main") ?? null;
     if (main !== null) {
       main.scrollTop = 0;
     }

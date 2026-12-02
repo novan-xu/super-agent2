@@ -1,0 +1,326 @@
+import { text } from "@super-agent2/catalog";
+import {
+  defaultMachineLoadSettings,
+  type MachineAdded,
+  MachineLoadSettings,
+  machineAccessWarning,
+  machineSystems,
+  type MachineStatus,
+  type MachineSystem,
+  programIsConfigured,
+  type SettingsSnapshot,
+  storageFolders,
+  type StorageSettings,
+  type Ticket,
+} from "@super-agent2/protocol";
+import { type FormEvent, useEffect, useId, useState } from "react";
+import { nameProblem, slotsOf, ticketsRunningOn } from "../../live/settings.js";
+import { Icon } from "../../parts/icons.js";
+import { IconButton } from "../../ui/Button.js";
+import { ItemGroup, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
+import { SlidingTabs } from "../../ui/SlidingTabs.js";
+import { momentOf } from "../TicketParts.js";
+import { Caption, Dot, FieldError, type PageContext, PendingChanges, type SettingsActions, useDetailTitle } from "./common.js";
+
+export const newMachine = "+new";
+
+function systemOf(machine: MachineStatus): MachineSystem | null {
+  if (machine.report === null) return machine.system ?? null;
+  return machine.report.platform === "darwin" ? "macos" : machine.report.platform === "win32" ? "windows" : null;
+}
+
+function seenOf(machine: MachineStatus, now: number): string {
+  if (machine.online) return text("machine.online");
+  return machine.lastSeenAt === null ? text("machine.never") : text("machine.seen", { time: momentOf(machine.lastSeenAt, now) });
+}
+
+const loadColumns = ["machine.loadCpu", "machine.loadGpu", "machine.loadMinutes"] as const;
+const loadRows = [
+  ["machine.loadPause", "machine.loadPauseHelp", ["cpuHigh", "gpuHigh", "highMinutes"]],
+  ["machine.loadResume", "machine.loadResumeHelp", ["cpuLow", "gpuLow", "lowMinutes"]],
+] as const;
+
+function MachineLoadFields({ limits, actions }: { readonly limits: MachineLoadSettings; readonly actions: SettingsActions }) {
+  const [draft, setDraft] = useState<Partial<Record<keyof MachineLoadSettings, string>>>({});
+  const [saving, setSaving] = useState(false);
+  const edits = Object.entries(draft);
+  const edited = edits.some(([key, value]) => value !== String(limits[key as keyof MachineLoadSettings]));
+  const parsed = MachineLoadSettings.safeParse({ ...limits, ...Object.fromEntries(edits.map(([key, value]) => [key, value === "" ? NaN : Number(value)])) });
+  const save = async () => {
+    if (!parsed.success || !edited || saving) return;
+    setSaving(true);
+    try {
+      if (await actions.setMachineLoad(parsed.data)) {
+        setDraft({});
+        actions.notify(text("settings.saved"), "success");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  const invalid = edited && !parsed.success;
+  return <SettingsSection title={text("machine.loadThresholds")} className="machine-load">
+    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void save(); }}>
+      <ItemGroup>
+        {loadRows.map(([label, help, keys]) => (
+          <SettingsRow key={label} title={text(label)} description={text(help)}>
+            <div className="machine-load-inputs">
+              {keys.map((key, index) => (
+                <label className="machine-load-input" key={key}>
+                  <span>{text(loadColumns[index]!)}</span>
+                  <input className="ui-input" data-size="sm" type="number" inputMode="numeric"
+                    min={index === 2 ? 1 : 0} max={index === 2 ? 60 : 100}
+                    aria-label={`${text(label)} · ${text(loadColumns[index]!)}`} aria-invalid={invalid || undefined}
+                    value={draft[key] ?? String(limits[key])} disabled={saving} required
+                    onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} />
+                </label>
+              ))}
+            </div>
+          </SettingsRow>
+        ))}
+      </ItemGroup>
+    </form>
+    {invalid ? <FieldError>{text("machine.loadInvalid")}</FieldError> : null}
+    <PendingChanges dirty={edited} busy={saving} disabled={!parsed.success} reset={() => setDraft({})} save={() => void save()} />
+  </SettingsSection>;
+}
+
+function MachineList({ settings, page, now }: { readonly settings: SettingsSnapshot; readonly page: PageContext; readonly now: number }) {
+  const canAdd = settings.features === undefined || (settings.canAdd.cloudflare && settings.canAdd.release);
+  const add = page.at(newMachine);
+  return <SettingsSection title={text("machine.list")} actions={canAdd ? (
+    <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={add.href} onClick={add.open}><Icon name="plus" size={14} />{text("machine.add")}</a>
+  ) : null}>
+    {settings.machines.length === 0 ? <Caption>{text("machine.empty")}</Caption> : (
+      <ItemGroup className="machine-list">
+        {settings.machines.map((machine) => {
+          const slots = slotsOf(machine);
+          const system = systemOf(machine);
+          const load = machine.online ? machine.report?.load : undefined;
+          return <SettingsLinkRow key={machine.name} link={page.at(machine.name)} label={text("settings.open", { name: machine.name })}
+            media={<Dot tone={machine.online ? "ok" : "mute"} />}
+            title={<><span className="mono ui-text-truncate">{machine.name}</span>
+              {load?.high ? <span className="z-badge z-badge-variant-warning-light">{text("machine.busy")}</span> : null}
+              {system === null ? null : <span className="z-badge z-badge-variant-secondary">{text(`machine.system.${system}`)}</span>}</>}
+            description={seenOf(machine, now)}
+            value={slots.total === 0 ? null : <span className="settings-link-value">{text("machine.slotSummary", { running: slots.running, total: slots.total })}</span>} />;
+        })}
+      </ItemGroup>
+    )}
+  </SettingsSection>;
+}
+
+function MachineStorage({ machine, actions }: { readonly machine: MachineStatus; readonly actions: SettingsActions }) {
+  const id = useId();
+  const [draft, setDraft] = useState<StorageSettings>({});
+  const [saving, setSaving] = useState(false);
+  const configured = machine.storage ?? {};
+  const changed = storageFolders.some((folder) => draft[folder] !== undefined && draft[folder]?.trim() !== (configured[folder] ?? ""));
+  const save = async () => {
+    if (!changed || saving) return;
+    const storage: StorageSettings = {};
+    for (const folder of storageFolders) {
+      const value = (draft[folder] ?? configured[folder] ?? "").trim();
+      if (value !== "") storage[folder] = value;
+    }
+    setSaving(true);
+    try {
+      if (await actions.setMachineStorage(machine.name, storage)) {
+        setDraft({});
+        actions.notify(text("settings.saved"), "success");
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <SettingsSection title={text("machine.storage")}>
+    <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <ItemGroup>
+        {storageFolders.map((folder) => {
+          const reported = machine.report?.storage?.[folder];
+          const field = `${id}-${folder}`;
+          return <SettingsRow key={folder} title={text(`machine.storage.${folder}`)} labelFor={field} className="settings-field-row"
+            description={reported?.problem === undefined ? undefined : <span className="ui-field-error" id={`${field}-problem`}>{text(`machine.storage.${reported.problem}`)}</span>}>
+            <input className="ui-input mono settings-wide-input" data-size="sm" id={field}
+              value={draft[folder] ?? configured[folder] ?? ""} placeholder={reported?.path}
+              onChange={(event) => setDraft({ ...draft, [folder]: event.currentTarget.value })}
+              maxLength={4096} spellCheck={false} autoComplete="off" disabled={saving}
+              aria-describedby={reported?.problem === undefined ? undefined : `${field}-problem`}
+              aria-invalid={reported?.problem === undefined ? undefined : true} />
+          </SettingsRow>;
+        })}
+      </ItemGroup>
+    </form>
+    <PendingChanges dirty={changed} busy={saving} reset={() => setDraft({})} save={() => void save()} />
+  </SettingsSection>;
+}
+
+function MachineDetail({ machine, tickets, actions, page, now }: { readonly machine: MachineStatus; readonly tickets: readonly Ticket[]; readonly actions: SettingsActions; readonly page: PageContext; readonly now: number }) {
+  useDetailTitle(machine.name);
+  const [step, setStep] = useState<"idle" | "armed" | "sending">("idle");
+  const slots = slotsOf(machine);
+  const system = systemOf(machine);
+  const expiry = machine.accessExpiresAt;
+  const load = machine.online ? machine.report?.load : undefined;
+  const percentage = (value: number | null) => value === null ? text("machine.loadUnknown") : `${value}%`;
+  const programs = (machine.report?.programs ?? []).filter(programIsConfigured);
+  const notes = programs.filter((program) => program.update?.note != null);
+  const running = ticketsRunningOn(tickets, machine.name);
+  const revoke = async () => {
+    setStep("sending");
+    const answer = await actions.revokeMachine(machine.name).finally(() => setStep("idle"));
+    if (answer === undefined) return;
+    if (answer.accessToken === "kept") actions.notify(text("machine.revokedKept", { name: machine.name }), "error");
+    else if (answer.accessToken === "none") actions.notify(text("machine.revokedNone", { name: machine.name }), "error");
+    else actions.notify(text("machine.revoked", { name: machine.name }), "success");
+    page.go();
+  };
+  return <>
+    <SettingsSection title={text("machine.status")}>
+      <ItemGroup>
+        <SettingsRow title={text("machine.state")}>
+          <span className="settings-row-value"><Dot tone={machine.online ? "ok" : "mute"} />{seenOf(machine, now)}</span>
+        </SettingsRow>
+        {system === null ? null : <SettingsRow title={text("machine.system")}><span className="z-badge z-badge-variant-secondary">{text(`machine.system.${system}`)}</span></SettingsRow>}
+        {load === undefined ? null : (
+          <SettingsRow title={text("machine.load")} description={`${text("machine.cpuLoad", { value: percentage(load.cpuPercent), own: percentage(load.ownCpuPercent) })} · ${text("machine.gpuLoad", { value: percentage(load.gpuPercent) })}`}>
+            {load.high ? <span className="z-badge z-badge-variant-warning-light">{text("machine.busy")}</span> : null}
+          </SettingsRow>
+        )}
+        {slots.total === 0 ? null : (
+          <SettingsRow title={text("machine.slots")} description={`${text("machine.running", { count: slots.running })} · ${text("machine.free", { count: load?.high ? 0 : slots.free })}`}>
+            <div className="slot-bar" aria-hidden="true">
+              {Array.from({ length: slots.total }, (_, index) => <i key={index} className={index < slots.running ? "run" : undefined} />)}
+            </div>
+          </SettingsRow>
+        )}
+        {expiry === undefined ? null : (
+          <SettingsRow title={text("machine.token")}>
+            <span className={expiry - now <= machineAccessWarning ? "settings-row-value ui-field-error" : "settings-row-value"}>
+              {expiry <= now ? text("machine.tokenExpired") : text("machine.tokenUntil", { time: momentOf(expiry, now) })}
+            </span>
+          </SettingsRow>
+        )}
+        {programs.length === 0 ? null : (
+          <SettingsRow title={text("machine.programs")} description={notes.length === 0 ? undefined : notes.map((program) => `${text(`engine.${program.id}`)}: ${program.update?.note}`).join(" · ")}>
+            <span className="settings-badges">
+              {programs.map((program) => <span key={program.id} className="z-badge z-badge-variant-secondary">{text(`engine.${program.id}`)}</span>)}
+            </span>
+          </SettingsRow>
+        )}
+      </ItemGroup>
+    </SettingsSection>
+    <MachineStorage machine={machine} actions={actions} />
+    <SettingsSection>
+      <ItemGroup>
+        <SettingsRow title={text("machine.revokeTitle")} description={step !== "idle" && running > 0 ? <span className="ui-field-error" role="alert">{text("machine.runningTickets", { count: running, name: machine.name })}</span> : text("machine.revokeHelp")}>
+          {step === "idle" ? (
+            <button className="ui-button ui-button-variant-destructive-ghost ui-button-size-sm" type="button" onClick={() => setStep("armed")}>{text("machine.revoke")}</button>
+          ) : <>
+            <button className="ui-button ui-button-variant-ghost ui-button-size-sm" type="button" autoFocus disabled={step === "sending"} onClick={() => setStep("idle")}>{text("machine.cancel")}</button>
+            <button className={`ui-button ui-button-variant-destructive ui-button-size-sm${step === "sending" ? " is-busy" : ""}`} type="button" disabled={step === "sending"} aria-busy={step === "sending"} onClick={() => void revoke()}>
+              {text("machine.revokeConfirm")}
+            </button>
+          </>}
+        </SettingsRow>
+      </ItemGroup>
+    </SettingsSection>
+  </>;
+}
+
+function AddMachine({ machines, actions }: { readonly machines: readonly MachineStatus[]; readonly actions: SettingsActions }) {
+  useDetailTitle(text("machine.add"));
+  const id = useId();
+  const [name, setName] = useState("");
+  const [system, setSystem] = useState<MachineSystem>("windows");
+  const [tried, setTried] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [added, setAdded] = useState<MachineAdded | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const trimmed = name.trim();
+  const problem = nameProblem(trimmed, machines);
+  const shown = tried && trimmed !== "" ? problem : null;
+  const arrived = added !== null && machines.some((machine) => machine.name === added.name && machine.lastSeenAt !== null);
+  useEffect(() => {
+    if (arrived) setAdded(null);
+  }, [arrived]);
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setTried(true);
+    if (problem !== null || sending) return;
+    setSending(true);
+    setAdded(null);
+    setRefused(null);
+    void actions.addMachine(trimmed, system).then((answer) => {
+      setSending(false);
+      if (answer !== undefined && "refused" in answer) {
+        setRefused(answer.refused);
+        return;
+      }
+      if (answer !== undefined) {
+        setAdded(answer);
+        setCopied(false);
+        setName("");
+        setTried(false);
+      }
+    });
+  };
+  const copy = () => {
+    if (added === null) return;
+    void navigator.clipboard?.writeText(added.command).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }, () => undefined);
+  };
+  return <>
+    <form className="ui-settings-section add-machine" onSubmit={submit}>
+      <ItemGroup>
+        <SettingsRow title={text("machine.name")} labelFor={`${id}-name`} className="settings-field-row"
+          description={shown === null ? undefined : <span className="ui-field-error" id={`${id}-problem`} role="alert">{text(`machine.problem.${shown}`)}</span>}>
+          <input className="ui-input mono settings-wide-input" data-size="sm" id={`${id}-name`} type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={63}
+            value={name} aria-invalid={shown === null ? undefined : true} aria-describedby={shown === null ? undefined : `${id}-problem`}
+            onChange={(event) => setName(event.target.value)} />
+        </SettingsRow>
+        <SettingsRow title={<span id={`${id}-system`}>{text("machine.system")}</span>}>
+          <SlidingTabs.Root value={system} onChange={(next) => { const choice = machineSystems.find((item) => item === next); if (choice !== undefined) setSystem(choice); }}>
+            <SlidingTabs.List aria-labelledby={`${id}-system`}>
+              {machineSystems.map((choice) => <SlidingTabs.Trigger key={choice} value={choice}>{text(`machine.system.${choice}`)}</SlidingTabs.Trigger>)}
+            </SlidingTabs.List>
+          </SlidingTabs.Root>
+        </SettingsRow>
+      </ItemGroup>
+      {refused === null ? null : <FieldError>{text("machine.cloudflareRefused", { reason: refused })}</FieldError>}
+      <div className="settings-form-actions">
+        <button className={`ui-button ui-button-variant-default ui-button-size-sm${sending ? " is-busy" : ""}`} type="submit" disabled={sending || trimmed === ""} aria-busy={sending}>
+          {text("machine.make")}
+        </button>
+      </div>
+    </form>
+    {added === null ? null : (
+      <SettingsSection title={text("machine.command")} description={text("machine.runOnce")}>
+        <div className="cmd">
+          <code>{added.command}</code>
+          <IconButton label={copied ? text("machine.copied") : text("machine.copy")} onClick={copy}><Icon name={copied ? "check" : "copy"} /></IconButton>
+        </div>
+      </SettingsSection>
+    )}
+  </>;
+}
+
+export function MachinesPage({ settings, tickets, actions, page, detail, now }: {
+  readonly settings: SettingsSnapshot;
+  readonly tickets: readonly Ticket[];
+  readonly actions: SettingsActions;
+  readonly page: PageContext;
+  readonly detail: string | undefined;
+  readonly now: number;
+}) {
+  if (detail === newMachine) return <AddMachine machines={settings.machines} actions={actions} />;
+  const machine = detail === undefined ? undefined : settings.machines.find((item) => item.name === detail);
+  if (machine !== undefined) return <MachineDetail key={machine.name} machine={machine} tickets={tickets} actions={actions} page={page} now={now} />;
+  return <>
+    <MachineList settings={settings} page={page} now={now} />
+    <MachineLoadFields limits={settings.machineLoad ?? defaultMachineLoadSettings} actions={actions} />
+  </>;
+}

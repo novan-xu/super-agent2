@@ -2,7 +2,7 @@ import { ConversationId, MessageId, type TopicScope } from "./conversations.js";
 import { ProjectName } from "./repositories.js";
 import { FlowId } from "./flows.js";
 import { ScheduleId } from "./schedules.js";
-import { SettingsSection } from "./settings.js";
+import { SettingsDetail, SettingsSection } from "./settings.js";
 import { TodoId, type TodoView } from "./todos.js";
 
 export const pageViews = ["tickets", "code", "daily", "transfer", "workbench", "conversations", "history", "todos", "flows", "schedules", "remote", "settings", "more"] as const;
@@ -15,7 +15,7 @@ export type PageRoute =
   | { readonly view: "daily"; readonly conversation: string | null; readonly entry?: string | undefined; readonly stream?: true | undefined }
   | { readonly view: "tickets"; readonly repository?: string | null | undefined }
   | { readonly view: "ticket"; readonly ticket: number }
-  | { readonly view: "settings"; readonly section: SettingsSection }
+  | { readonly view: "settings"; readonly section: SettingsSection; readonly detail?: string | undefined }
   | { readonly view: "schedules"; readonly proposal: string }
   | { readonly view: "flows"; readonly flow: string }
   | { readonly view: "flows"; readonly filter: "triggers" }
@@ -91,7 +91,9 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
   }
   if (view === "settings" && conversation !== undefined) {
     const section = SettingsSection.safeParse(conversation);
-    return section.success ? { view, section: section.data } : undefined;
+    if (!section.success) return undefined;
+    const detail = SettingsDetail.safeParse(new URLSearchParams(search).get("detail"));
+    return detail.success ? { view, section: section.data, detail: detail.data } : { view, section: section.data };
   }
   if (view === "schedules") {
     if (conversation !== undefined) return undefined;
@@ -149,7 +151,8 @@ export function pagePath(route: PageRoute): string {
     case "ticket":
       return ticketAddress(route.ticket);
     case "settings":
-      return "section" in route ? `/settings/${route.section}` : "/settings";
+      if (!("section" in route)) return "/settings";
+      return route.detail === undefined ? `/settings/${route.section}` : `/settings/${route.section}?${new URLSearchParams({ detail: route.detail })}`;
     case "schedules":
       return "proposal" in route ? `/schedules?proposal=${encodeURIComponent(route.proposal)}` : "/schedules";
     case "flows":
