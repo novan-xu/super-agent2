@@ -4793,3 +4793,7 @@ The alternative was to change the conversation background to OpenBot's canvas co
 - **Chosen:** Give desktop file previews a close button now that their tab is gone.
 - **Why:** Without a tab, the preview had no way back to the pane's previous page.
 - **Other options:** Close previews only with Escape.
+
+- **Chosen:** Drop the menu role from a closing menu panel and make it hidden and inert while its exit motion plays.
+- **Why:** A menu closed by choosing an entry, such as 新仓库项目, stayed a menu in the page until its exit motion ended, so checks and assistive technology found a menu behind the dialog it had opened.
+- **Other options:** Unmount the panel at once and drop the exit motion.

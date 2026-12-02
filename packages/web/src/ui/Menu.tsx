@@ -102,8 +102,9 @@ function Panel({ id, root, label, className, phase, anchor, placement, focusFirs
     (target ?? element).focus({ preventScroll: true });
     items.find((item) => item.getAttribute("aria-checked") === "true")?.scrollIntoView?.({ block: "nearest" });
   }, [phase, anchor, placement, focusFirst]);
-  return createPortal(<div ref={panel} id={id} role="menu" aria-label={label} tabIndex={-1} data-menu-root={root}
-    data-expanded={phase === "open" ? "" : undefined} className={cx("ui-action-menu", className)} style={style}
+  const shown = phase === "open";
+  return createPortal(<div ref={panel} id={id} role={shown ? "menu" : undefined} aria-label={shown ? label : undefined} aria-hidden={shown ? undefined : true} inert={!shown} tabIndex={-1} data-menu-root={root}
+    data-expanded={shown ? "" : undefined} className={cx("ui-action-menu", className)} style={style}
     onKeyDown={keyDown} onAnimationEnd={(event) => { if (event.target === event.currentTarget) settle(); }}>
     {children}
   </div>, document.body);
@@ -187,7 +188,7 @@ export function Menu({ label, trigger, className, placement = "bottom-start", ch
       ref: (element: HTMLButtonElement | null) => { button.current = element; },
       "aria-haspopup": "menu",
       "aria-expanded": phase === "open",
-      "aria-controls": phase === "closed" ? undefined : `${id}-menu`,
+      "aria-controls": phase === "open" ? `${id}-menu` : undefined,
       "data-expanded": phase === "open" ? "" : undefined,
       onClick: (event) => { if (phase === "open") shut(false); else show(event.detail === 0); },
       onKeyDown: (event) => {
@@ -326,7 +327,7 @@ export function MenuSub({ label, icon, className, children }: {
   const level: Level = { root: parent.root, close: shut, closeAll: parent.closeAll };
   return <>
     <div ref={item} role="menuitem" tabIndex={-1} aria-haspopup="menu" aria-expanded={phase === "open"}
-      aria-controls={phase === "closed" ? undefined : `${id}-menu`} data-expanded={phase === "open" ? "" : undefined}
+      aria-controls={phase === "open" ? `${id}-menu` : undefined} data-expanded={phase === "open" ? "" : undefined}
       onPointerMove={(event) => {
         pointerFocus(event);
         if (phase !== "open" && timer.current === undefined) timer.current = setTimeout(() => { timer.current = undefined; show(false); }, SUB_OPEN_DELAY);

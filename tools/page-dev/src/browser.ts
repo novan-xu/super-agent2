@@ -504,6 +504,7 @@ const views = {
       await page.locator(".repository-browser .project-add").click();
       await page.locator(".project-add-menu .project-add-create").first().click();
       await page.locator(".flows-dialog[open] .flows-form").waitFor();
+      await expectClosedMenus(page);
       await page.locator(".flows-dialog[open] .ui-sliding-tabs-trigger").nth(1).click();
     },
   },
@@ -515,6 +516,7 @@ const views = {
       await page.locator(".repository-browser .project-add").click();
       await page.locator(".project-add-menu .project-add-create").nth(1).click();
       await page.locator(".flows-dialog[open] .flows-form").waitFor();
+      await expectClosedMenus(page);
       await page.locator(".flows-dialog[open] input[name=name]").fill("牡丹园");
       await page.locator(".flows-dialog[open] input[name=path]").fill("V:/Garden/Peony");
     },
@@ -1080,6 +1082,11 @@ async function checkWorkspaceStatus(browser: Browser, url: string): Promise<void
   } finally {
     await page.close();
   }
+}
+
+async function expectClosedMenus(page: Page): Promise<void> {
+  const menus = await page.locator('[role="menu"]').count();
+  if (menus !== 0) throw new Error(`${menus} closed menu panel(s) still have the menu role after a creation entry opened its dialog`);
 }
 
 async function checkTopicPicker(page: Page, width: Width, fixture: LayoutFixture): Promise<void> {

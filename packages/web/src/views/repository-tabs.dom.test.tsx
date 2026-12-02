@@ -102,6 +102,8 @@ it("pins a repository from the add menu, unpins with the close mark and offers p
   await act(async () => add.click());
   await act(async () => menuItems(".project-add-create")[1]!.click());
   expect(opened).toEqual(["local"]);
+  expect(document.body.querySelectorAll('[role="menu"]')).toHaveLength(0);
+  expect([...document.body.querySelectorAll(".project-add-menu")].every((panel) => panel.hasAttribute("inert") && panel.getAttribute("aria-hidden") === "true")).toBe(true);
   const close = host.querySelector<HTMLElement>('[data-repository="org/one"] .repository-tab-close')!;
   await act(async () => {
     close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
