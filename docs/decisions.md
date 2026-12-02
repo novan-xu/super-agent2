@@ -4552,6 +4552,25 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Why:** The owner can see why an earlier question no longer needs an answer.
 - **Other options:** Hide the card from the conversation as soon as it is withdrawn.
 
+## 2026-12-02 — Owner action parity (#501)
+
+- **Chosen:** Register owner write routes and their grouped brain actions together, and dispatch both to the same services with the three owner-only gates listed in the design.
+- **Why:** The route registry and tool discovery test keep parity enforceable as the API grows.
+- **Other options:** Maintain a separate inventory of independently implemented page and brain handlers.
+
+- **Chosen:** Require a current owner turn for delegated writes, and preserve the originating browser session for device operations that need it.
+  Mark relayed messages as delegated, including voice confirmations and to-do handoffs.
+- **Why:** The owner can ask the brain to relay a message without that message creating fresh authority for a later action.
+- **Other options:** Treat every message sent by a tool as a fresh owner message.
+
+- **Chosen:** Use the active flow revision operations to handle schedule proposals, resolving an old proposal ID to its migrated revision.
+- **Why:** The current page stores proposals as flow revisions, and a legacy link can point to a flow with newer revisions.
+- **Other options:** Confirm the latest revision whenever the owner provides an old proposal ID.
+
+- **Chosen:** Publish a copy of each completed attachment to transfer.
+- **Why:** An attachment can remain available to its conversation even if the owner deletes the transfer entry.
+- **Other options:** Move the attachment into the transfer store or require the owner to upload it again.
+
 ## 2026-12-02 — OpenBot primitives and tabs (#504)
 
 - **Chosen:** Port OpenBot's tokens, light tokens and primitive styles unchanged into `styles/openbot`, map Super Agent's older variable names onto them in `variables.css`, and delete `prototype.css` and `material.css`.

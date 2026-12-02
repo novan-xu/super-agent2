@@ -76,6 +76,7 @@ import type { WorkService } from "./work.js";
 import type { Runners } from "./runners.js";
 import { CallParams, errorBody, handleMcp, type JsonRpcId, resultBody, streamableMcpVersions, type ToolReply } from "./mcp.js";
 import { transferToolDefinitions, type TransferTools } from "./transfer-tools.js";
+import type { OwnerActions } from "./owner-actions.js";
 
 export const supportedMcpVersions = [...streamableMcpVersions, "2024-11-05"] as const;
 
@@ -271,6 +272,10 @@ export interface ToolCall {
   readonly conversation: string | undefined;
   readonly turn: string | undefined;
   readonly aborted: AbortSignal;
+  readonly ownerActions?: {
+    readonly definitions: OwnerActions["definitions"];
+    call(name: string, args: Record<string, unknown>, turn: TicketTurn): ReturnType<OwnerActions["call"]>;
+  };
 }
 
 export interface ToolServer {
@@ -788,7 +793,7 @@ function scheduleDefinitions(agentWring: boolean) {
         "Read list_schedules first for existing plans and the hub time zone.",
         "Write the run's scope and limits in English and give the card a short title in the owner's language.",
         "Use a five-field numeric cron in hub time, an epoch timestamp in milliseconds, or a registered service name. Pass schedule to revise a plan.",
-        "The plan becomes a flow whose step the brain runs; the owner confirms the pending revision on 流程. Reply briefly in Chinese with the link and end the turn.",
+        "The plan becomes a pending flow revision whose step the brain runs. Confirm or discard it with flow_action only when the owner explicitly asks in the current message.",
       ].join(" "),
       inputSchema: z.toJSONSchema(ScheduleProposalArguments, { io: "input" }),
     },
@@ -831,7 +836,7 @@ function flowDefinitions() {
       title: "Propose a flow revision",
       description: [
         "Propose a new revision of a flow in this topic's project, as a complete definition or as a patch on the based-on revision.",
-        "The revision appears on the 流程 canvas as pending; only the owner confirms or discards it, and you cannot.",
+        "The revision appears on the 流程 canvas as pending. Confirm or discard it with flow_action only when the owner explicitly asks in the current message.",
         "Reply briefly in Chinese with the link and what changed.",
       ].join(" "),
       inputSchema: z.toJSONSchema(ProposeFlowArguments, { io: "input" }),
@@ -1266,7 +1271,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         try {
           const proposed = flows.propose(id, definition, "brain", given.basedOn);
           const link = pagePath({ view: "flows", flow: id });
-          return { text: `Revision ${proposed.revision} of flow ${id} is pending on the canvas at [流程](${link}). Tell the owner briefly in Chinese what changed and that they confirm or discard it there.` };
+          return { text: `Revision ${proposed.revision} of flow ${id} is pending on the canvas at [流程](${link}). Tell the owner briefly in Chinese what changed. Use flow_action to confirm or discard the revision only at the owner's explicit request.` };
         } catch (error) {
           if (!(error instanceof FlowRefused)) throw error;
           const headline = error.code === "invalid" ? "The flow is not valid; nothing was proposed." : error.message;
@@ -1315,7 +1320,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           return { text: [error.message, ...(error.problems.length === 0 ? [] : [problemText(error.problems)])].join("\n"), isError: true };
         }
         const link = pagePath({ view: "flows", flow: id });
-        return { text: `Schedule proposal for flow ${id} is pending as revision ${revision}. Tell the owner briefly in Chinese that it waits on [流程](${link}) for their confirmation. End the turn.` };
+        return { text: `Schedule proposal for flow ${id} is pending as revision ${revision}. Tell the owner briefly in Chinese that the revision is pending on [流程](${link}). Use flow_action to confirm or discard it only at the owner's explicit request.` };
       }
       case "pause_schedule":
       case "resume_schedule":
@@ -1390,6 +1395,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const stuck = detail.ticket.stuck;
         const report = [
           ticketReport(detail.ticket, detail.moves),
+          `Hub ticket ID: ${detail.ticket.id}.`,
           ...(detail.ticket.followUpOf === undefined ? [] : [`Follow-up of ticket ${detail.ticket.followUpOf} on original GitHub issue #${detail.ticket.issues[0]?.number}.`]),
           ...(lastActivity === null ? [] : [`Last worker activity: ${new Date(lastActivity).toISOString()}.`]),
           ...repairLines(detail.ticket, (id) => tools.tickets.get(id)),
@@ -1399,6 +1405,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
             ? []
             : [
                 `Stopped for the owner at the retry cap after ${stuck.round} guided rounds, on: ${failureWords[stuck.failure.kind]}${stuck.failure.detail === "" ? "" : ` (${stuck.failure.detail})`}. It waits for the owner's answer on its card.`,
+                `Use at=${stuck.at} in ticket_action to answer this card when the owner asks.`,
                 stuck.where === null ? "You have not said where it is stuck yet; do it with describe_stuck." : `Where it is stuck, as you said: ${stuck.where.en}`,
               ]),
           ...logs.flatMap((log) => [`The log of the failing workflow ${log.workflow}, step ${log.step}, ends with:`, clip(log.log || "(empty)", 8_000)]),
@@ -1650,7 +1657,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     }
   };
 
-  const call = async (id: JsonRpcId, params: unknown, conversation: string | undefined, turn: string | undefined, aborted: AbortSignal): Promise<ToolReply> => {
+  const call = async (id: JsonRpcId, params: unknown, conversation: string | undefined, turn: string | undefined, aborted: AbortSignal, ownerActions: ToolCall["ownerActions"]): Promise<ToolReply> => {
     const parsed = CallParams.safeParse(params);
     if (!parsed.success) {
       return { status: 200, body: errorBody(id, -32602, "Invalid tool call") };
@@ -1707,6 +1714,26 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       const result = ownerTurn(conversation, turn, aborted) ? options.transferTools.call(name, args)
         : { text: "Transfer tools require the owner's request in an active turn.", isError: true };
       return { status: 200, body: resultBody(id, { content: [{ type: "text", text: result.text }], isError: result.isError }) };
+    }
+    if (ownerActions?.definitions.some((tool) => tool.name === name)) {
+      const reply = (text: string, isError: boolean): ToolReply =>
+        ({ status: 200, body: resultBody(id, { content: [{ type: "text", text: clip(text, 60_000) }], isError }) });
+      const read = name === "read_hub_state";
+      if (conversation === undefined || turn === undefined || !ownerTurn(conversation, turn, aborted)) {
+        return reply("This tool requires an active owner turn.", true);
+      }
+      if (!read && args["ownerRequested"] !== true) {
+        return reply("Call only when the owner asks in the current message. An active owner turn and ownerRequested: true are required.", true);
+      }
+      const scope = { conversation, id: turn, available: () => ownerTurn(conversation, turn, aborted) };
+      try {
+        if (!read) options.tickets?.tickets.versions.requireActive(scope);
+        const result = await ownerActions.call(name, args, scope);
+        return reply(JSON.stringify(result.body), result.status >= 400);
+      } catch (error) {
+        if (error instanceof TicketWriteRefused || error instanceof TicketError) return reply(error.message, true);
+        throw error;
+      }
     }
     let result: ToolResult;
     switch (parsed.data.name) {
@@ -1841,7 +1868,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
   };
 
   return {
-    handle: async ({ body, conversation, turn, aborted }) => handleMcp(body, {
+    handle: async ({ body, conversation, turn, aborted, ownerActions }) => handleMcp(body, {
       name: toolServerName,
       versions: supportedMcpVersions,
       list: () => {
@@ -1853,9 +1880,10 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const owner = ownerTurn(conversation, turn, aborted);
         const active = providerFor(conversation, turn, aborted) !== undefined;
         return [...definitions(gateway, appWritesFor(conversation, turn, aborted) !== undefined, options.transferTools !== undefined && owner),
+          ...(owner ? ownerActions?.definitions ?? [] : []),
           ...(options.todoTools !== undefined && active ? todoDefinitions(owner) : [])];
       },
-      call: (id, params) => call(id, params, conversation, turn, aborted),
+      call: (id, params) => call(id, params, conversation, turn, aborted, ownerActions),
     }),
   };
 }

@@ -811,7 +811,7 @@ This is the complete list.
    After three guided rounds on one ticket without passing, the hub stops the ticket and notifies the owner.
    Merge conflicts, returned UI hand-ins and unavailable programs do not count as failures or guided rounds.
    A merged pull request is progress: the count starts again for the next one.
-   Only the owner answers the stop: resume with a fresh count, or give up, which opens a repair ticket that waits for the owner's start (see [Repair tickets](#repair-tickets)).
+   The owner can answer the stop directly or ask the brain to resume with a fresh count or give up, which opens a repair ticket that waits for the owner's start (see [Repair tickets](#repair-tickets)).
 3. **Verification rules** before an automatic merge.
 4. **Zero comments**, checked in CI across the whole repository.
 5. **Start by the owner.**
@@ -840,6 +840,9 @@ This is the complete list.
     The owner explicitly required offline changes of a local project run to stay inside the project folder, enforced by code.
     The runner runs Codex in its `workspace-write` sandbox when the sandbox passes its probe, gives Claude Code a `PreToolUse` hook that refuses writes outside the allowed roots, and passes the roots to the worker and its MCP servers (see [Write boundary](local-projects.md#write-boundary)).
     Shell commands are parsed best-effort, and dsh and Antigravity rely on the run check alone.
+12. **Owner action parity.**
+    The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
+    Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
 
 ## Personal app gateway
 
