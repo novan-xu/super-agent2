@@ -66,6 +66,10 @@ function usePhase() {
   const open = useCallback(() => { clear(); setPhase("open"); }, []);
   const close = useCallback(() => {
     clear();
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setPhase("closed");
+      return;
+    }
     setPhase((old) => old === "closed" ? old : "closing");
     timer.current = setTimeout(() => setPhase("closed"), CLOSE_FALLBACK);
   }, []);
