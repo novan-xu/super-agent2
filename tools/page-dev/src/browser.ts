@@ -109,15 +109,17 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   const source = canvas.locator('.flow-handle[data-node="analyze"][data-side="output"][data-port="summary"]');
   const incompatible = canvas.locator('.flow-handle[data-node="render"][data-side="input"][data-port="report"]');
   const compatible = canvas.locator('.flow-handle[data-node="review"][data-side="input"][data-port="summary"]');
-  const [from, rejected] = await Promise.all([source.boundingBox(), incompatible.boundingBox()]);
-  if (from === null || rejected === null) throw new Error("Typed ports are missing");
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  const edges = canvas.locator(".flow-edge");
+  const edgeCount = await edges.count();
+  await source.hover();
   await page.mouse.down();
   await compatible.and(canvas.locator("[data-target]")).waitFor();
   if (await incompatible.getAttribute("data-dim") !== "true") throw new Error("Incompatible ports are not dimmed");
+  const rejected = await incompatible.boundingBox();
+  if (rejected === null) throw new Error("An incompatible port disappeared");
   await page.mouse.move(rejected.x + rejected.width / 2, rejected.y + rejected.height / 2);
   await page.mouse.up();
-  if (await canvas.locator(".flow-edge.has-problem").count() !== 0) throw new Error("An incompatible drag changed the graph");
+  if (await edges.count() !== edgeCount || await canvas.locator(".flow-edge.has-problem").count() !== 0) throw new Error("An incompatible drag changed the graph");
 
   await page.locator(".flows-toggle-list").click();
   await list.locator(".flows-approval").waitFor();
