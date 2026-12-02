@@ -550,6 +550,17 @@ const views = {
     phone: { "list picker": ".todo-list-picker" },
     desktop: { "list links": ".todo-list-links a" },
   },
+  "todos-pane": {
+    route: { view: "todos" },
+    ready: ".todo-row",
+    targets: { ...todoTargets, "hand-off": ".todo-topic .ui-button", "source topic": ".todo-source-topic" },
+    desktop: { "panes": ".workspace-pane" },
+    prepare: async (page, width) => {
+      if (width === "phone") return;
+      await page.locator(".todo-row").first().waitFor();
+      await page.getByRole("button", { name: "三页", exact: true }).click();
+    },
+  },
   "todos-planned": {
     route: { view: "todos", selection: "planned" },
     ready: ".todo-group h3",
