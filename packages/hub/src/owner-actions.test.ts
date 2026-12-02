@@ -142,7 +142,8 @@ it("changes ticket choices, repository and local project settings, and direct me
   const scope = await ownerTurn("Change these ticket, repository and hub settings and store my note.");
   const title = { en: "Review the sample", zh: "检查示例" };
   const ticket = hub.tickets.open({ form: "task", kind: "writing", title, summary: title, issues: [], repository: null, task: { task: title.en, materials: [] } });
-  expect((await requestBrainTool(hub, "read_ticket", { ticket: ticketReference(ticket) }, scope)).isError).toBe(false);
+  expect(await requestBrainTool(hub, "read_ticket", { ticket: ticketReference(ticket) }, scope))
+    .toMatchObject({ isError: false, text: expect.stringContaining(`Hub ticket ID: ${ticket.id}`) });
   expect(await call(scope, "ticket_action", "choose", { input: { ticket: ticket.id } })).toMatchObject({ tickets: [{ id: ticket.id }] });
   await refuse(scope, "ticket_action", "reassign", { ticket: ticket.id + 1000, input: {} });
   const repository = "novan-xu/parity";
@@ -166,6 +167,10 @@ it("confirms and discards revisions with the same checks and audit as the page",
   const definition = scheduleDefinition({ title: "Checklist", instruction: "Read the checklist.", recurrence: { cron: "0 9 * * 1" } });
   const first = hub.flows.create(null, definition, "brain");
   const second = hub.flows.create(null, { ...definition, title: "Other schedule" }, "brain");
+  const listed = await requestBrainTool(hub, "read_hub_state", { section: "flows" }, scope);
+  expect(listed).toMatchObject({ isError: false, text: expect.stringContaining(first.id) });
+  expect(await requestBrainTool(hub, "read_hub_state", { section: "runs", flow: randomUUID() }, scope))
+    .toMatchObject({ isError: true, text: expect.stringContaining("not_found") });
   expect(await call(scope, "flow_action", "confirm", { flow: first.id, revision: 1 })).toMatchObject({ flow: { confirmedRevision: 1, pending: 0 } });
   expect(hub.flows.revision(first.id, 1)).toMatchObject({ confirmedAt: clock.now(), origin: "brain", confirmedBy: testConfig(directory).ownerEmail });
   hub.database.connection.prepare("INSERT INTO schedule_proposal_flows (proposal, flow) VALUES (?, ?)").run(second.id, second.id);

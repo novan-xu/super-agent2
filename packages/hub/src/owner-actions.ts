@@ -57,6 +57,14 @@ const params = {
   topic: ConversationId, todo: TodoId, flow: uuid, approval: uuid, schedule: ScheduleId, call: z.string().regex(/^[a-f0-9-]{36}$/),
   source: z.string().regex(/^[0-9a-f-]+$/), memory: positive, command: ConversationId, file: AttachmentId,
 };
+const HubState = z.discriminatedUnion("section", [
+  z.strictObject({ section: z.literal("settings") }),
+  z.strictObject({ section: z.literal("flows"), project: ProjectName.nullable().optional() }),
+  z.strictObject({ section: z.literal("runs"), flow: uuid }),
+  z.strictObject({ section: z.literal("run_proposals"), flow: uuid }),
+  z.strictObject({ section: z.literal("inbox_sources") }),
+  z.strictObject({ section: z.literal("modules") }),
+]);
 type Param = keyof typeof params;
 type PathParams<Path extends string> = Path extends `${string}/:${infer Key}/${infer Rest}`
   ? Extract<Key, Param> | PathParams<`/${Rest}`> : Path extends `${string}/:${infer Key}` ? Extract<Key, Param> : never;
@@ -574,6 +582,24 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
       inputSchema: { ...converted, type: "object" as const },
     };
   });
+  definitions.push({
+    name: "read_hub_state",
+    description: "Look up settings, flow IDs, flow runs and approvals, run proposals, module library state, or inbox source IDs before acting on the owner's request.",
+    inputSchema: { ...z.toJSONSchema(HubState, { io: "input" }), type: "object" },
+  });
+  const inspect = (raw: unknown): Reply => {
+    const given = HubState.safeParse(raw);
+    if (!given.success) return refusal(400, "bad_request", { reason: z.prettifyError(given.error) });
+    const query = given.data;
+    switch (query.section) {
+      case "settings": return settings === undefined ? missing() : ok(settings.snapshot());
+      case "flows": return flows === undefined ? missing() : ok({ flows: flows.list(query.project) });
+      case "runs": return flows?.get(query.flow) === undefined || flowRuns === undefined ? missing() : ok({ runs: flowRuns.list(query.flow) });
+      case "run_proposals": return flows?.get(query.flow) === undefined || flowProposals === undefined ? missing() : ok({ proposals: flowProposals.list(query.flow) });
+      case "inbox_sources": return inbox === undefined || !inboxAvailable() ? missing() : ok({ sources: inbox.list() });
+      case "modules": return modules === undefined ? missing() : ok({ library: modules.state() });
+    }
+  };
   return {
     routes,
     definitions,
@@ -586,6 +612,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
       return undefined;
     },
     async call(name: string, args: Record<string, unknown>, context: OwnerActionContext) {
+      if (name === "read_hub_state") return inspect(args);
       const action = toolActions.find((item) => item.tool === name && item.action === args["action"]);
       if (action === undefined) return bad();
       const parsed = action.schema.safeParse(args);

@@ -1395,6 +1395,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const stuck = detail.ticket.stuck;
         const report = [
           ticketReport(detail.ticket, detail.moves),
+          `Hub ticket ID: ${detail.ticket.id}.`,
           ...(detail.ticket.followUpOf === undefined ? [] : [`Follow-up of ticket ${detail.ticket.followUpOf} on original GitHub issue #${detail.ticket.issues[0]?.number}.`]),
           ...(lastActivity === null ? [] : [`Last worker activity: ${new Date(lastActivity).toISOString()}.`]),
           ...repairLines(detail.ticket, (id) => tools.tickets.get(id)),
@@ -1404,6 +1405,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
             ? []
             : [
                 `Stopped for the owner at the retry cap after ${stuck.round} guided rounds, on: ${failureWords[stuck.failure.kind]}${stuck.failure.detail === "" ? "" : ` (${stuck.failure.detail})`}. It waits for the owner's answer on its card.`,
+                `Use at=${stuck.at} in ticket_action to answer this card when the owner asks.`,
                 stuck.where === null ? "You have not said where it is stuck yet; do it with describe_stuck." : `Where it is stuck, as you said: ${stuck.where.en}`,
               ]),
           ...logs.flatMap((log) => [`The log of the failing workflow ${log.workflow}, step ${log.step}, ends with:`, clip(log.log || "(empty)", 8_000)]),
@@ -1716,12 +1718,16 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     if (ownerActions?.definitions.some((tool) => tool.name === name)) {
       const reply = (text: string, isError: boolean): ToolReply =>
         ({ status: 200, body: resultBody(id, { content: [{ type: "text", text: clip(text, 60_000) }], isError }) });
-      if (conversation === undefined || turn === undefined || !ownerTurn(conversation, turn, aborted) || args["ownerRequested"] !== true) {
+      const read = name === "read_hub_state";
+      if (conversation === undefined || turn === undefined || !ownerTurn(conversation, turn, aborted)) {
+        return reply("This tool requires an active owner turn.", true);
+      }
+      if (!read && args["ownerRequested"] !== true) {
         return reply("Call only when the owner asks in the current message. An active owner turn and ownerRequested: true are required.", true);
       }
       const scope = { conversation, id: turn, available: () => ownerTurn(conversation, turn, aborted) };
       try {
-        options.tickets?.tickets.versions.requireActive(scope);
+        if (!read) options.tickets?.tickets.versions.requireActive(scope);
         const result = await ownerActions.call(name, args, scope);
         return reply(JSON.stringify(result.body), result.status >= 400);
       } catch (error) {
