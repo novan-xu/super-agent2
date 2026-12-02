@@ -22,7 +22,8 @@
 .workspace-tab-close { display: grid; place-items: center; flex: none; width: var(--icon-md); height: var(--icon-md); margin-inline-end: var(--space-1-5); padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: inherit; }
 .workspace-tab-close > .od-icon { --od-icon-size: var(--icon-sm); }
 .workspace-tab-close:hover { background: var(--control-hover); color: var(--fg); }
-.workspace-content { min-width: 0; min-height: 0; overflow: hidden; border: 1px solid var(--border-soft); border-radius: var(--radius-lg); background: var(--bg); }
+.workspace-pane > .workspace-content { border: 1px solid var(--border-soft); border-radius: var(--radius-lg); background: var(--bg); }
+.workspace-content { min-width: 0; min-height: 0; overflow: hidden; }
 .workspace-content > .body { height: 100%; }
 .workspace-content .wb-tabs-scroll { margin-inline-start: 0; padding-inline-start: 0; }
 .workspace-content:focus { outline: none; }
