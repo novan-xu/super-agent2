@@ -23,9 +23,28 @@ describe("workspace links", () => {
     let workspace = change(freshWorkspace(), 1, { view: "tickets", repository });
     expect(routes(workspace)).toMatchObject([{ view: "code", repository, conversation: "latest" }, { view: "tickets", repository }]);
     workspace = change(workspace, 1, { view: "tickets" });
-    expect(routes(workspace)).toMatchObject([{ view: "code", repository, conversation: "latest" }, { view: "tickets" }]);
+    expect(routes(workspace)).toMatchObject([{ view: "code", repository: undefined, conversation: "latest" }, { view: "tickets" }]);
+    workspace = change(workspace, 0, { view: "code", repository: second, conversation: "second" });
+    expect(routes(workspace)).toMatchObject([{ view: "code", repository: second, conversation: "second" }, { view: "tickets", repository: second }]);
+  });
+
+  it("syncs All in both directions even when a code topic has a repository", () => {
+    let workspace = change(freshWorkspace(), 1, { view: "tickets", repository: null });
+    expect(routes(workspace)).toMatchObject([{ view: "daily" }, { view: "tickets", repository: null }]);
     workspace = change(workspace, 0, { view: "code", conversation: "second" });
-    expect(routes(workspace)).toMatchObject([{ view: "code", conversation: "second" }, { view: "tickets", repository: second }]);
+    expect(routes(workspace)).toMatchObject([{ view: "code", conversation: "second" }, { view: "tickets", repository: undefined }]);
+    workspace = change(workspace, 1, { view: "tickets", repository: null });
+    workspace = change(workspace, 1, { view: "tickets" });
+    expect(routes(workspace)).toEqual([{ view: "code", conversation: null }, { view: "tickets" }]);
+  });
+
+  it("does not propagate All from or to an unlinked pane", () => {
+    let workspace = change(freshWorkspace(), 1, { view: "tickets", repository: null });
+    workspace = togglePaneLink(workspace, 0, topics);
+    workspace = change(workspace, 0, { view: "code", conversation: "second" });
+    expect(routes(workspace)).toMatchObject([{ view: "code", conversation: "second" }, { view: "tickets", repository: null }]);
+    workspace = change(workspace, 1, { view: "tickets" });
+    expect(routes(workspace)).toEqual([{ view: "code", conversation: "second" }, { view: "tickets" }]);
   });
 
   it("preserves a saved daily conversation and requests a picker for an empty repository", () => {

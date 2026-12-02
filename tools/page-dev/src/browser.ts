@@ -739,9 +739,9 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   if (await boardLink.getAttribute("aria-pressed") !== "true" || await codeLink.getAttribute("aria-pressed") !== "true") throw new Error("Default pane links are off");
 
   await select(boardFilter, plants);
-  const plantsTopic = await codeTopic(plants);
+  await codeTopic(plants);
   await select(boardFilter, "");
-  await path(code, plantsTopic);
+  if (await codeFilter.inputValue() !== "") throw new Error("The linked conversation did not follow All");
   await select(codeFilter, garden);
   await boardProject(garden);
   await boardLink.click();
