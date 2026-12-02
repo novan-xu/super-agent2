@@ -4570,3 +4570,26 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Publish a copy of each completed attachment to transfer.
 - **Why:** An attachment can remain available to its conversation even if the owner deletes the transfer entry.
 - **Other options:** Move the attachment into the transfer store or require the owner to upload it again.
+
+## 2026-12-02 — OpenBot primitives and tabs (#504)
+
+- **Chosen:** Port OpenBot's tokens, light tokens and primitive styles unchanged into `styles/openbot`, map Super Agent's older variable names onto them in `variables.css`, and delete `prototype.css` and `material.css`.
+- **Why:** Every control then takes its size, colour, radius and motion from OpenBot's own source, and a static test stops the retired sheets and `od-` classes from coming back.
+- **Other options:** Restyle the prototype classes to look like OpenBot, or keep `material.css` as a thin layer of Super Agent variables.
+
+- **Chosen:** Primary actions use OpenBot's default button, which is near-black in light theme and near-white in dark theme, while the owner's accent colours links, primary badges, selection marks and the accent tokens OpenBot reserves for it.
+- **Why:** OpenBot paints its primary button in the text colour, and the accent remains selectable and visible without changing OpenBot's button contrast.
+- **Other options:** Paint primary buttons in the accent colour, which would diverge from OpenBot in both themes.
+
+- **Chosen:** Port OpenBot's sliding tabs as `SlidingTabs` (pill on a 3px inset track, 250 ms slide, first paint without animation, 150 ms content cross-fade) and its tab shape as `TabShape` (canvas-coloured shape behind the selected header tab with a 70 ms trailing edge), both stopping under reduced motion.
+- **Why:** Segmented choices, header tabs and pane tabs can then share one implementation whose timing matches OpenBot frame for frame.
+- **Other options:** Keep the prototype's segmented buttons or animate tabs with a CSS-only underline.
+
+- **Chosen:** On phones, dialogs open as bottom sheets using OpenBot's dialog surface, and on wider screens they are centred as in OpenBot.
+- **Why:** OpenBot has no phone layout, and a bottom sheet keeps actions within thumb reach as the phone pages did before.
+- **Other options:** Centre every dialog on phones as OpenBot does on desktop.
+
+- **Chosen:** Keep the page's base text at OpenBot's medium size, so inputs and tab panels inherit 14 px text rather than the browser's 16 px default seen in OpenBot's Storybook.
+- **Why:** OpenBot's primitives declare medium text for fields, and Super Agent pages already lay out around that size.
+- **Other options:** Leave the page's base size unset so fields grow to the browser default as they do in Storybook.
+

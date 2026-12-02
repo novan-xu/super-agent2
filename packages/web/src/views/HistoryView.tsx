@@ -39,10 +39,10 @@ const HistoryRow = memo(function HistoryRow({ ticket, query, href, open, now }: 
         <span className="lrow-title"><TicketCodeLabel code={ticket.code} /> {chineseOf(ticket.title)}</span>
         <span className="lrow-meta">
           <PhaseStatus phase={line.how} />
-          <span className="chip">{text(kindKey(ticket))}</span>
+          <span className="z-badge z-badge-variant-secondary">{text(kindKey(ticket))}</span>
           <RepairChip ticket={ticket} />
           {repository === null ? null : (
-            <span className="chip chip--mono">
+            <span className="z-badge z-badge-variant-secondary badge-mono">
               <Icon name="repo" />
               {repository}
             </span>
@@ -110,7 +110,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
         <div className="search">
           <Icon name="search" />
           <input
-            className="field"
+            className="ui-input" data-size="md"
             type="search"
             value={draft}
             aria-label={text("history.search")}
@@ -137,7 +137,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
         <div className="empty">
           <Icon name="alert" />
           <strong>{text("history.failed")}</strong>
-          <button className="btn" type="button" onClick={retry}>
+          <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={retry}>
             {text("history.retry")}
           </button>
         </div>
@@ -152,7 +152,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
         <div className="empty">
           <Icon name="search" />
           <strong>{text("history.noMatch", { query: history.applied })}</strong>
-          <button className="btn" type="button" onClick={() => commit("")}>
+          <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={() => commit("")}>
             {text("history.clear")}
           </button>
         </div>
@@ -166,7 +166,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
       )}
       {ready && history.next !== null ? (
         <div className="more">
-          <button className={history.more === "loading" ? "btn is-busy" : "btn"} type="button" disabled={history.more === "loading"} aria-busy={history.more === "loading"} onClick={more}>
+          <button className={history.more === "loading" ? "ui-button ui-button-variant-outline ui-button-size-default is-busy" : "ui-button ui-button-variant-outline ui-button-size-default"} type="button" disabled={history.more === "loading"} aria-busy={history.more === "loading"} onClick={more}>
             {text("history.more")}
           </button>
         </div>

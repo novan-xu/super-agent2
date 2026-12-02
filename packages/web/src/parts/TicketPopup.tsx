@@ -18,7 +18,7 @@ export function TicketPopup({ close, children, label, className }: { readonly cl
     }}
     onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <div className="ticket-popup-content workspace-content">
-      <button type="button" className="icon-btn ticket-popup-close" aria-label={text("ticket.popupClose")} title={text("ticket.popupClose")} onClick={close}>
+      <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button ticket-popup-close" aria-label={text("ticket.popupClose")} title={text("ticket.popupClose")} onClick={close}>
         <Icon name="x" />
       </button>
       {children}

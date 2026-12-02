@@ -32,10 +32,10 @@ function body(proposal: DistilProposal): string {
 }
 
 function Result({ card }: { readonly card: FlowProposalCard }) {
-  if (card.state === "declined") return <span className="chip">{text("flows.proposals.declined")}</span>;
+  if (card.state === "declined") return <span className="z-badge z-badge-variant-secondary">{text("flows.proposals.declined")}</span>;
   if (card.state !== "accepted") return null;
   return <>
-    <span className="chip chip--accent">{text("flows.proposals.accepted")}</span>
+    <span className="z-badge z-badge-variant-primary-light">{text("flows.proposals.accepted")}</span>
     {card.result?.reference === null || card.result?.reference === undefined ? null : <span className="muted">{text("flows.proposals.resultRun", { reference: card.result.reference })}</span>}
     {card.result?.revision === null || card.result?.revision === undefined ? null : <span className="muted">{text("flows.proposals.resultRevision", { revision: card.result.revision })}</span>}
   </>;
@@ -47,7 +47,7 @@ export function FlowProposals({ proposals, decide, busy }: FlowProposalsProps) {
     {proposals.length === 0 ? <p className="muted">{text("flows.proposals.none")}</p> : <ol>
       {proposals.map((card) => <li key={`${card.ticket}-${card.index}`} className={`flows-proposal flows-proposal--${card.state}`}>
         <header className="flows-proposal-head">
-          <span className="chip">{text(`flows.proposals.kind.${card.proposal.kind}`)}</span>
+          <span className="z-badge z-badge-variant-secondary">{text(`flows.proposals.kind.${card.proposal.kind}`)}</span>
           <strong>{card.proposal.title}</strong>
         </header>
         <pre className="flows-proposal-body">{body(card.proposal)}</pre>
@@ -58,8 +58,8 @@ export function FlowProposals({ proposals, decide, busy }: FlowProposalsProps) {
         {card.edits.length === 0 ? null : <p className="muted">{text("flows.proposals.edits", { edits: card.edits.map(editLabel).join("；") })}</p>}
         <div className="card-actions">
           {card.state === "pending" ? <>
-            <button type="button" className="btn btn-sm btn-primary flows-proposal-accept" disabled={busy} onClick={() => decide(card, true)}>{text("flows.proposals.accept")}</button>
-            <button type="button" className="btn btn-sm flows-proposal-decline" disabled={busy} onClick={() => decide(card, false)}>{text("flows.proposals.decline")}</button>
+            <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-proposal-accept" disabled={busy} onClick={() => decide(card, true)}>{text("flows.proposals.accept")}</button>
+            <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-proposal-decline" disabled={busy} onClick={() => decide(card, false)}>{text("flows.proposals.decline")}</button>
           </> : <Result card={card} />}
           <span className="muted">{text("flows.proposals.from", { reference: card.reference })}</span>
         </div>

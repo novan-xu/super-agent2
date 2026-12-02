@@ -27,15 +27,15 @@ export function HoldCard({ card, use, focused, answer }: HoldCardProps) {
         <h3 id={`card-${card.key}-form`}>
           {hold.description}
         </h3>
-        <span className="chip chip--mono" title={text("hold.target")}>
+        <span className="z-badge z-badge-variant-secondary badge-mono" title={text("hold.target")}>
           <Icon name="terminal" />
           <span><span className="sr-only">{text("hold.target")} </span>{command.target}</span>
         </span>
-        <span className="chip chip--mono" title={text("hold.account")}>
+        <span className="z-badge z-badge-variant-secondary badge-mono" title={text("hold.account")}>
           <Icon name="user" />
           <span><span className="sr-only">{text("hold.account")} </span>{command.account}</span>
         </span>
-        <span className="od-fill num">{clockOf(card.at)}</span>
+        <span className="card-time num">{clockOf(card.at)}</span>
       </div>
       {hold.evidence === "" || hold.evidence === command.command ? null : <p className="hold-evidence"><strong>{text("hold.evidence")}</strong>
         <code>{rawSegments(hold.evidence).map((segment, index) => segment.hidden
@@ -66,11 +66,11 @@ export function HoldCard({ card, use, focused, answer }: HoldCardProps) {
         </p>
       )}
       <div className="card-actions">
-        <button className={`btn btn-primary${busy("release")}`} type="button" disabled={sending} onClick={() => answer("release")}>
+        <button className={`ui-button ui-button-variant-default ui-button-size-default${busy("release")}`} type="button" disabled={sending} onClick={() => answer("release")}>
           <Icon name="check" />
           {text("hold.confirm")}
         </button>
-        <button className={`btn${busy("refuse")}`} type="button" disabled={sending} onClick={() => answer("refuse")}>
+        <button className={`ui-button ui-button-variant-outline ui-button-size-default${busy("refuse")}`} type="button" disabled={sending} onClick={() => answer("refuse")}>
           {text("hold.refuse")}
         </button>
       </div>

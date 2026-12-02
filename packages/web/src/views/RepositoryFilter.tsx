@@ -34,7 +34,7 @@ export function RepositoryFilter({ projects, value, select, daily = false }: {
   readonly select: (repository: string | null | undefined) => void;
   readonly daily?: boolean;
 }) {
-  return <select className="field repository-filter" aria-label={text("conversation.repository")}
+  return <select className="ui-native-select repository-filter" data-size="md" aria-label={text("conversation.repository")}
     value={value === null ? dailyValue : value?.toLowerCase() ?? ""} onChange={(event) => {
       const key = event.target.value;
       select(key === dailyValue ? null : projects.find(({ repository }) => repository.toLowerCase() === key)?.repository);

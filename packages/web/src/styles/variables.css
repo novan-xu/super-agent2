@@ -1,0 +1,128 @@
+:root {
+  color-scheme: dark;
+  --openbot-accent: #f97316;
+  --openbot-accent-hover: #fa8432;
+  --openbot-accent-text: #f97316;
+  --openbot-accent-soft: rgba(249, 115, 22, 0.16);
+  --openbot-accent-strong: rgba(249, 115, 22, 0.34);
+  --openbot-text-on-accent: #000000;
+
+  --frame-dark: #0d0d0d;
+  --frame-light: #e8e8eb;
+  --sheet-dark: #141414;
+  --sheet-light: #ffffff;
+  --frame: var(--openbot-bg-frame);
+  --canvas: var(--openbot-bg-canvas);
+  --bg: var(--openbot-bg-sheet);
+  --surface: var(--openbot-bg-surface);
+  --surface-warm: var(--openbot-bg-surface-raised);
+  --sunk: var(--openbot-bg-sheet-inset);
+  --control-hover: var(--openbot-bg-control-hover);
+  --control-active: var(--openbot-bg-control-active);
+  --control-action: var(--openbot-action);
+  --control-action-on: var(--openbot-action-foreground);
+  --hover: var(--openbot-hover);
+  --fg: var(--openbot-text-primary);
+  --fg-2: var(--openbot-text-secondary);
+  --muted: var(--openbot-text-muted);
+  --border: var(--openbot-border-strong);
+  --border-soft: var(--openbot-border);
+  --dialog-edge: var(--openbot-dialog-ring);
+  --accent: var(--openbot-accent);
+  --accent-on: var(--openbot-text-on-accent);
+  --accent-hover: var(--openbot-accent-hover);
+  --accent-soft: var(--openbot-accent-soft);
+  --meta: var(--openbot-accent-text);
+  --success-fill: var(--openbot-success);
+  --warn-fill: var(--openbot-warning);
+  --danger-fill: var(--openbot-danger);
+  --success: var(--openbot-success-text);
+  --warn: var(--openbot-warning-text);
+  --danger: var(--openbot-danger-text);
+  --info: var(--openbot-file-blue);
+  --danger-on: var(--openbot-text-on-light);
+  --danger-soft: var(--openbot-danger-soft);
+  --warn-soft: var(--openbot-warning-soft);
+  --success-soft: var(--openbot-success-soft);
+  --scrim: var(--openbot-dialog-overlay);
+
+  --font-body: var(--openbot-font-sans);
+  --font-display: var(--openbot-font-sans);
+  --font-mono: var(--openbot-font-mono);
+  --text-xs: 12px;
+  --text-sm: var(--openbot-text-sm);
+  --text-md: var(--openbot-text-md);
+  --text-lg: var(--openbot-text-lg);
+  --text-base: var(--openbot-text-xl);
+  --text-xl: var(--openbot-text-2xl);
+  --text-2xl: var(--openbot-text-3xl);
+  --title-detail: var(--openbot-text-2xl);
+  --title-page: var(--openbot-text-xl);
+  --title-section: var(--openbot-text-lg);
+  --title-card: var(--openbot-text-lg);
+  --leading-body: var(--openbot-leading-md);
+  --leading-tight: var(--openbot-leading-2xl);
+  --tracking-display: var(--openbot-tracking-tight);
+
+  --space-1: var(--openbot-space-1);
+  --space-1-5: var(--openbot-space-1-5);
+  --space-2: var(--openbot-space-2);
+  --space-3: var(--openbot-space-3);
+  --space-4: var(--openbot-space-4);
+  --space-5: 20px;
+  --space-6: var(--openbot-space-6);
+  --space-8: var(--openbot-space-8);
+  --space-10: 40px;
+  --space-12: 48px;
+
+  --radius-sm: var(--openbot-radius-sm);
+  --radius-md: var(--openbot-radius-md);
+  --radius-lg: var(--openbot-radius-lg);
+  --radius-card: var(--openbot-radius-card);
+  --radius-bubble: var(--openbot-radius-bubble);
+  --radius-pill: var(--openbot-radius-pill);
+  --elev-ring: 0 0 0 1px var(--openbot-border);
+  --elev-raised: var(--openbot-shadow-raised);
+  --elev-dialog: var(--openbot-shadow-overlay);
+  --focus-ring: var(--openbot-focus-ring);
+
+  --motion-hover: var(--openbot-duration-hover);
+  --motion-dialog: var(--openbot-duration-dialog);
+  --motion-fast: var(--openbot-duration-fast);
+  --motion-base: var(--openbot-duration-normal);
+  --motion-slow: var(--openbot-duration-slow);
+  --motion-overlay: var(--openbot-duration-overlay);
+  --motion-exit: var(--openbot-duration-fast);
+  --ease-standard: var(--openbot-ease-out);
+  --ease-in-out: var(--openbot-ease-in-out);
+
+  --control-xs: var(--openbot-control-xs);
+  --control-sm: var(--openbot-control-sm);
+  --control-md: var(--openbot-control-md);
+  --control-lg: var(--openbot-control-lg);
+  --control-xl: var(--openbot-control-xl);
+  --icon-xs: var(--openbot-icon-xs);
+  --icon-sm: var(--openbot-icon-sm);
+  --icon-md: var(--openbot-icon-md);
+  --icon-lg: var(--openbot-icon-lg);
+  --rail-w: 300px;
+  --stream-max: var(--openbot-chat-marker-width);
+  --ctl-h: var(--openbot-control-lg);
+  --chat-font-scale: 1;
+}
+
+:root[data-theme="light"] {
+  --openbot-accent: #f97316;
+  --openbot-accent-hover: #e56a14;
+  --openbot-accent-text: #a94e0f;
+  --openbot-accent-soft: rgba(249, 115, 22, 0.12);
+  --openbot-accent-strong: rgba(249, 115, 22, 0.26);
+  --openbot-text-on-accent: #000000;
+  --danger-on: #ffffff;
+}
+
+@media (max-width: 1279px) {
+  :root {
+    --rail-w: 280px;
+  }
+}

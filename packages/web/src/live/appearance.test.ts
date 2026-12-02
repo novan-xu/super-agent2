@@ -83,14 +83,15 @@ describe("every accent", () => {
       for (const theme of ["dark", "light"] as const) {
         const values = script.accentTokens(accent, theme);
         expect(values).toEqual(model.accentTokens(accent, theme));
-        const meta = values["--meta"] ?? "";
-        const fill = values["--accent"] ?? "";
-        const on = values["--accent-on"] ?? "";
+        const meta = values["--openbot-accent-text"] ?? "";
+        const fill = values["--openbot-accent"] ?? "";
+        const on = values["--openbot-text-on-accent"] ?? "";
         expect(contrast(meta, ground[theme].surface), `${accent} ${theme} text`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(meta, ground[theme].bg), `${accent} ${theme} text on the page`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(fill, on), `${accent} ${theme} button`).toBeGreaterThanOrEqual(4.5);
-        expect(values["--focus-ring"]).toBe(`0 0 0 1px ${meta}`);
-        expect(values["--accent-soft"]).toContain(theme === "light" ? "0.16" : "0.14");
+        expect(values["--openbot-accent-hover"]).toMatch(/^#[0-9a-f]{6}$/);
+        expect(values["--openbot-accent-soft"]).toContain(theme === "light" ? "0.12" : "0.16");
+        expect(values["--openbot-accent-strong"]).toContain(theme === "light" ? "0.26" : "0.34");
       }
     }
   });

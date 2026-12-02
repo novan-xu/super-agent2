@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import { chineseOf, type ChoiceChange, type HoldCard as HoldCardData, type StuckAnswer, type Ticket } from "@super-agent2/protocol";
-import { type CSSProperties, type ReactNode, useEffect, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 import { startView } from "../live/chains.js";
 import { offersSwitch, type PushPhase } from "../live/push.js";
 import { kindKey, ticketGroups, ticketPhase, ticketProblem, whereOf } from "../live/phase.js";
@@ -9,6 +9,7 @@ import { type Verdict, type WaitingState, useOf, waitingCount } from "../live/wa
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
+import { SwitchLabel } from "../ui/Switch.js";
 import { HoldCard } from "./HoldCard.js";
 import { StartBlocks } from "./StartCard.js";
 import { StuckCard } from "./StuckCard.js";
@@ -54,20 +55,7 @@ function PushSwitch({ phase, toggle }: { readonly phase: PushPhase; readonly tog
   if (!offersSwitch(phase)) {
     return null;
   }
-  return (
-    <span className="switch-label">
-      <button
-        className="switch"
-        type="button"
-        role="switch"
-        aria-checked={phase === "on" || phase === "working"}
-        aria-label={text("push.label")}
-        disabled={phase === "blocked" || phase === "working"}
-        onClick={toggle}
-      />
-      {text("push.label")}
-    </span>
-  );
+  return <SwitchLabel label={text("push.label")} checked={phase === "on" || phase === "working"} disabled={phase === "blocked" || phase === "working"} toggle={toggle} />;
 }
 
 function TicketRow({ ticket, known, hrefOf, open, now }: { readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly hrefOf: (ticket: number) => string; readonly open: (ticket: number) => void; readonly now: number }) {
@@ -80,11 +68,11 @@ function TicketRow({ ticket, known, hrefOf, open, now }: { readonly ticket: Tick
       <span className="lrow-main">
         <span className="lrow-title"><TicketCodeLabel code={ticket.code} /> {chineseOf(ticket.title)}</span>
         <span className="lrow-meta">
-          <span className="chip">{text(kindKey(ticket))}</span>
+          <span className="z-badge z-badge-variant-secondary">{text(kindKey(ticket))}</span>
           <RepairChip ticket={ticket} />
           {ticket.issues.length === 0 ? null : <ChainNumbers ticket={ticket} />}
           {where === null ? null : (
-            <span className="chip chip--mono">
+            <span className="z-badge z-badge-variant-secondary badge-mono">
               <Icon name="machine" />
               {`${where.machine} · ${engineName(where.engine)}`}
             </span>
@@ -166,7 +154,7 @@ export function WorkbenchView({ waiting, actions, focus, focused, push, togglePu
         <div className="section-head">
           <h2>{text("waiting.title")}</h2>
           {waiting.known ? <span className={count > 0 ? "count count--hot" : "count"}>{count}</span> : null}
-          <span className="od-fill" />
+          <span className="spacer" />
           <PushSwitch phase={push} toggle={togglePush} />
         </div>
         {push === "blocked" ? (
@@ -181,7 +169,7 @@ export function WorkbenchView({ waiting, actions, focus, focused, push, togglePu
             <strong>{text("waiting.empty")}</strong>
           </div>
         ) : null}
-        <div className="od-stack" style={{ "--od-gap": "16px" } as CSSProperties}>
+        <div className="waiting-stack">
           {holds.map((card) => (
             <Card key={card.key} card={card} waiting={waiting} actions={actions} focus={focus} />
           ))}

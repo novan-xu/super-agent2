@@ -45,8 +45,8 @@
 }
 .rail-button:is([aria-current="page"], :active):not([aria-disabled="true"]),
 .rail-popover:has(:popover-open) > .rail-button { background: var(--control-active); color: var(--fg); }
-.rail-button[aria-current="page"] > .od-icon { color: var(--meta); }
-.rail-button .od-icon { --od-icon-size: var(--icon-lg); stroke-width: 1.5; }
+.rail-button[aria-current="page"] > .ui-icon { color: var(--meta); }
+.rail-button .ui-icon { --icon-size: var(--icon-lg); stroke-width: 1.5; }
 .rail-button .dot, .rail-badge { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); }
 .rail-button .dot { box-shadow: 0 0 0 1px var(--frame); }
 .rail-badge {

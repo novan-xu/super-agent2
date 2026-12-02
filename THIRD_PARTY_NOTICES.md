@@ -2,7 +2,7 @@
 
 ## OpenBot
 
-Super Agent adapts interface token values and styles from [OpenBot at commit 5bc376e4d778c0ff98833aae9266706a18f75935](https://github.com/nightly-labs/openbot/tree/5bc376e4d778c0ff98833aae9266706a18f75935).
+Super Agent adapts interface tokens, styles and component behaviour from [OpenBot at commit 871cb15c4957683de2a156ada116bfbee5bd7e36](https://github.com/nightly-labs/openbot/tree/871cb15c4957683de2a156ada116bfbee5bd7e36).
 OpenBot is licensed under the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/).
 
 Required Notice: Copyright 2026 Synthetify Labs spółka z ograniczoną odpowiedzialnością.
@@ -11,7 +11,17 @@ Required Notice: For a commercial license, contact licenses@openbot.run.
 
 | Upstream files | Super Agent adaptations |
 | --- | --- |
-| `packages/brand/src/tokens.css`, `packages/brand/src/tokens-light.css` | `packages/web/src/styles/material.css` |
+| `packages/brand/src/tokens.css`, `packages/brand/src/tokens-light.css` | `packages/web/src/styles/openbot/tokens.css`, `packages/web/src/styles/variables.css`, `packages/web/src/theme/appearance.ts`, `packages/web/src/live/appearance-model.ts` |
+| `src/renderer/src/styles/base.css`, `packages/ui/src/styles/sr-only.css` | `packages/web/src/styles/base.css` |
+| `packages/ui/src/styles/primitives.css` | `packages/web/src/styles/openbot/primitives.css`, `packages/web/src/styles/components.css` (buttons, badges, inputs, switches, cards, items, tooltips, dialogs, spinners and skeletons) |
+| `packages/ui/src/button.tsx`, `packages/ui/src/tooltip.tsx`, `packages/ui/src/badge.tsx`, `packages/ui/src/form.tsx`, `packages/ui/src/confirm-dialog.tsx` | `packages/web/src/ui/Button.tsx`, `packages/web/src/parts/icons.tsx`, and the button, badge, field and dialog markup across `packages/web/src/views` and `packages/web/src/parts` |
+| `packages/ui/src/switch.tsx` | `packages/web/src/ui/Switch.tsx` |
+| `packages/ui/src/styles/action-menu.css` | `packages/web/src/styles/openbot/action-menu.css` |
+| `packages/ui/src/components/ScrollEdges.tsx`, `packages/ui/src/styles/scroll-edges.css` | `packages/web/src/ui/ScrollEdges.tsx`, `packages/web/src/styles/openbot/scroll-edges.css` |
+| `packages/ui/src/sliding-tabs.tsx`, `packages/ui/src/styles/sliding-tabs.css` | `packages/web/src/ui/SlidingTabs.tsx`, `packages/web/src/styles/openbot/sliding-tabs.css` |
+| `packages/ui/src/features/sidebar/SidebarTabs.tsx`, `packages/ui/src/features/sidebar/sidebar-tabs.css` | `packages/web/src/ui/SlidingTabs.tsx` (`SlidingTabs.Scroller`), `packages/web/src/styles/openbot/sidebar-tabs.css` |
+| `packages/ui/src/features/conversation/TabShape.tsx`, `packages/ui/src/features/conversation/styles/header-layout.css`, `src/renderer/src/features/window/window.css` | `packages/web/src/ui/TabShape.tsx`, `packages/web/src/styles/openbot/tab-shape.css` |
+| `packages/ui/src/features/conversation/styles/agent-threads.css` | `packages/web/src/styles/openbot/thread-tabs.css` |
 | `src/renderer/src/styles/app-shell.css`, `packages/ui/src/features/window/page-rail.css`, `packages/ui/src/features/window/PageRail.tsx` | `packages/web/src/styles/shell.css`, `packages/web/src/styles/workspace.css`, `packages/web/src/parts/Shell.tsx`, `packages/web/src/parts/Allowance.tsx` |
 | `packages/ui/src/features/conversation/styles/agent-threads.css` | `packages/web/src/styles/shell.css`, `packages/web/src/styles/workspace.css`, `packages/web/src/styles/page.css` |
 | `src/renderer/src/styles/app-shell.css`, `packages/ui/src/features/sidebar/SidebarAgentRow.tsx`, `sidebar-tabs.css`, `sidebar-filter.css`, `sidebar-threads.css` | `packages/web/src/views/TopicBrowser.tsx`, `packages/web/src/styles/topics.css` |

@@ -13,7 +13,7 @@ export function RemoteView({ peers, online }: { readonly peers: readonly PeerSta
             <strong>{peer.name}</strong>
             <span className="remote-state"><span className={`dot ${connected ? "dot--ok" : "dot--bad"}`} />{text(connected ? "hub.online" : "remote.offline")}</span>
           </div>
-          {connected ? <a className="btn btn-sm" href={`${remotePeerPrefix(peer.name)}/`}>{text("remote.open")}</a> : null}
+          {connected ? <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={`${remotePeerPrefix(peer.name)}/`}>{text("remote.open")}</a> : null}
         </li>;
       })}
     </ul>}

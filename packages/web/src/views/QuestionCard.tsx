@@ -66,12 +66,12 @@ export function QuestionCard({ entry, topic, onSubmitted, onReplied, board = fal
           <input type={question.multiple ? "checkbox" : "radio"} name={`${inputGroup}-${question.id}`} disabled={answer.text.trim() !== ""} checked={answer.options.includes(option.id)} onChange={(event) => update({ ...answer, options: question.multiple ? event.target.checked ? [...answer.options, option.id] : answer.options.filter((id) => id !== option.id) : [option.id] })} />
           <span>{option.label}{option.recommended ? ` · ${text("question.recommended")}` : ""}{option.detail ? <small>{option.detail}</small> : null}</span>
         </label>)}</div>
-        <input className="field" value={answer.text} aria-label={`${question.prompt} ${text("question.answer")}`} placeholder={text("question.answer")} onChange={(event) => update({ ...answer, text: event.target.value, options: event.target.value.trim() ? [] : answer.options })} />
+        <input className="ui-input" data-size="md" value={answer.text} aria-label={`${question.prompt} ${text("question.answer")}`} placeholder={text("question.answer")} onChange={(event) => update({ ...answer, text: event.target.value, options: event.target.value.trim() ? [] : answer.options })} />
       </fieldset>;
     })}
     <div className="card-actions">
-      <button className="btn btn-primary" type="button" disabled={!ready || busy} onClick={() => void submit()}>{text("question.submit")}</button>
-      {board ? null : <a className="btn btn-ghost" href={cardAddress(`question:${entry.id}`)}>{text("conversation.chains.workbench")}</a>}
+      <button className="ui-button ui-button-variant-default ui-button-size-default" type="button" disabled={!ready || busy} onClick={() => void submit()}>{text("question.submit")}</button>
+      {board ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-default" href={cardAddress(`question:${entry.id}`)}>{text("conversation.chains.workbench")}</a>}
     </div>
     {failed ? <p role="alert">{text("question.failed")}</p> : null}
   </article></div>;

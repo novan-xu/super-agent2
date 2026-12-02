@@ -175,7 +175,7 @@ export function useAttachments(draft: string, api: UploadApi = hubApi): Attachin
 
 export function AttachButton({ add }: { readonly add: (files: Iterable<File>) => void }) {
   return (
-    <label className="icon-btn" title={text("attach.add")}>
+    <label className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" title={text("attach.add")}>
       <Icon name="clip" />
       <span className="sr-only">{text("attach.add")}</span>
       <input
@@ -205,11 +205,11 @@ export function PendingList({ attaching }: { readonly attaching: Attaching }) {
         return (
           <span
             key={item.key}
-            className={`chip att-item att-item--${item.state}`}
+            className={`z-badge z-badge-variant-secondary att-item att-item--${item.state}`}
             style={{ "--att-progress": `${Math.round((item.state === "done" ? 1 : share) * 100)}%` } as Record<string, string>}
           >
             {item.preview === null ? <Icon name="clip" /> : <img className="att-thumb" src={item.preview} alt="" />}
-            <span className="od-truncate att-name">{item.name}</span>
+            <span className="ui-text-truncate att-name">{item.name}</span>
             {item.state === "failed" ? (
               <button type="button" aria-label={text("attach.retry", { name: item.name })} title={text("attach.retry", { name: item.name })} onClick={() => attaching.retry(item.key)}>
                 <Icon name="alert" size={12} />
@@ -242,9 +242,9 @@ export function SentAttachments({ attachments, path = attachmentPath }: { readon
         </a>
       ))}
       {files.map((attachment) => (
-        <a key={attachment.id} className="chip" href={path(attachment.id)} download={attachment.name} onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, ordered.indexOf(attachment)); }}>
+        <a key={attachment.id} className="z-badge z-badge-variant-secondary" href={path(attachment.id)} download={attachment.name} onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, ordered.indexOf(attachment)); }}>
           <Icon name="clip" />
-          <span className="od-truncate att-name">{attachment.name}</span>
+          <span className="ui-text-truncate att-name">{attachment.name}</span>
           <span className="num">{sizeOf(attachment.size)}</span>
         </a>
       ))}

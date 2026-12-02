@@ -60,12 +60,14 @@ export function accentTokens(accent: AccentChoice, theme: ShownTheme): Record<st
     meta = rgb.map((value, index) => Math.round(value + ((target[index] ?? 0) - value) * step / 100));
   }
   const hex = (values: number[]) => `#${values.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
+  const hover = rgb.map((value, index) => Math.round(value + ((target[index] ?? 0) - value) * (theme === "light" ? 0.08 : 0.12)));
   return {
-    "--accent": color,
-    "--accent-on": contrast(rgb, black) >= contrast(rgb, white) ? "#000000" : "#ffffff",
-    "--accent-soft": `rgba(${rgb.join(", ")}, ${theme === "light" ? "0.16" : "0.14"})`,
-    "--meta": hex(meta),
-    "--focus-ring": `0 0 0 1px ${hex(meta)}`,
+    "--openbot-accent": color,
+    "--openbot-accent-hover": hex(hover),
+    "--openbot-accent-text": hex(meta),
+    "--openbot-accent-soft": `rgba(${rgb.join(", ")}, ${theme === "light" ? "0.12" : "0.16"})`,
+    "--openbot-accent-strong": `rgba(${rgb.join(", ")}, ${theme === "light" ? "0.26" : "0.34"})`,
+    "--openbot-text-on-accent": contrast(rgb, black) >= contrast(rgb, white) ? "#000000" : "#ffffff",
   };
 }
 

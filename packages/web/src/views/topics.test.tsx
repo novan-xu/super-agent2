@@ -48,7 +48,7 @@ describe("the conversation page", () => {
     expect(html).toContain("移到 Release notes");
     expect(html).toContain("Release notes的话题操作");
     expect(html).toContain('aria-label="移到…"');
-    expect(html).toContain('class="sent-quote od-truncate">Review the migration');
+    expect(html).toContain('class="sent-quote ui-text-truncate">Review the migration');
     expect(html).not.toContain("Weekly planning");
     expect(html).not.toContain("An everyday message");
   });

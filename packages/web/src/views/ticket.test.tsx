@@ -99,7 +99,7 @@ describe("a ticket's detail", () => {
     expect(repair).toContain('href="/tickets/5"');
     expect(text(repair)).toContain("接着工单 AE");
     expect(repair).not.toContain("接手");
-    expect(repair).toContain('<span class="chip chip--mono">AA</span>');
+    expect(repair).toContain('<span class="z-badge z-badge-variant-secondary badge-mono">AA</span>');
     expect(repair).not.toContain("2026-11-18");
     const ended = render(detailOf(ticket(5, { state: "stopped", repairedBy: 9, repairedByReference: "ai-2026-11-20", work: null })));
     expect(ended).toContain('href="/tickets/9"');

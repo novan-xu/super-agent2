@@ -56,6 +56,8 @@ import {
 import { Icon, type IconName } from "../parts/icons.js";
 import type { Navigate } from "../parts/route.js";
 import { followLink } from "../parts/Shell.js";
+import { SlidingTabs } from "../ui/SlidingTabs.js";
+import { Switch } from "../ui/Switch.js";
 import { momentOf } from "./TicketParts.js";
 
 export interface SettingsActions {
@@ -132,7 +134,7 @@ function MachineStorageFields({ machine, save }: { readonly machine: MachineStat
           <div className="machine-storage-field" key={folder}>
             <label htmlFor={id}>{text(`machine.storage.${folder}`)}</label>
             <input
-              className="field"
+              className="ui-input" data-size="md"
               id={id}
               value={draft[folder] ?? configured[folder] ?? ""}
               placeholder={reported?.path}
@@ -148,7 +150,7 @@ function MachineStorageFields({ machine, save }: { readonly machine: MachineStat
           </div>
         );
       })}
-      {changed ? <button className="btn btn-sm" type="submit" disabled={saving}>{text("machine.storage.save")}</button> : null}
+      {changed ? <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="submit" disabled={saving}>{text("machine.storage.save")}</button> : null}
     </form>
   );
 }
@@ -169,9 +171,9 @@ function MachineCard({ machine, running, revoke, saveStorage, now }: { readonly 
     <article className={step === "idle" ? "mcard" : "mcard mcard--armed"}>
       <div className="mcard-head">
         <span className={`dot ${machine.online ? "dot--ok" : "dot--mute"}`} />
-        <span className="mcard-name od-fill od-truncate">{machine.name}</span>
-        {load?.high ? <span className="chip chip--warn">{text("machine.busy")}</span> : null}
-        {system === null ? null : <span className="chip">{text(`machine.system.${system}`)}</span>}
+        <span className="mcard-name ui-text-truncate">{machine.name}</span>
+        {load?.high ? <span className="z-badge z-badge-variant-warning-light">{text("machine.busy")}</span> : null}
+        {system === null ? null : <span className="z-badge z-badge-variant-secondary">{text(`machine.system.${system}`)}</span>}
       </div>
       <p className="card-sub">
         {machine.online ? text("machine.online") : machine.lastSeenAt === null ? text("machine.never") : text("machine.seen", { time: momentOf(machine.lastSeenAt, now) })}
@@ -201,7 +203,7 @@ function MachineCard({ machine, running, revoke, saveStorage, now }: { readonly 
       {programs.length === 0 ? null : (
         <div className="meta-row">
           {programs.map((program) => (
-            <span key={program.id} className="chip">
+            <span key={program.id} className="z-badge z-badge-variant-secondary">
               {text(`engine.${program.id}`)}
             </span>
           ))}
@@ -213,8 +215,8 @@ function MachineCard({ machine, running, revoke, saveStorage, now }: { readonly 
       <MachineStorageFields machine={machine} save={saveStorage} />
       {step === "idle" ? (
         <div className="card-actions" key="idle">
-          <span className="od-fill" />
-          <button className="btn btn-danger btn-sm" type="button" onClick={() => setStep("armed")}>
+          <span className="spacer" />
+          <button className="ui-button ui-button-variant-destructive ui-button-size-sm" type="button" onClick={() => setStep("armed")}>
             {text("machine.revoke")}
           </button>
         </div>
@@ -226,11 +228,11 @@ function MachineCard({ machine, running, revoke, saveStorage, now }: { readonly 
             </p>
           )}
           <div className="card-actions" key="armed">
-            <span className="od-fill" />
-            <button className="btn btn-sm" type="button" autoFocus disabled={step === "sending"} onClick={() => setStep("idle")}>
+            <span className="spacer" />
+            <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" autoFocus disabled={step === "sending"} onClick={() => setStep("idle")}>
               {text("machine.cancel")}
             </button>
-            <button className={`btn btn-danger-solid btn-sm${step === "sending" ? " is-busy" : ""}`} type="button" disabled={step === "sending"} aria-busy={step === "sending"} onClick={confirm}>
+            <button className={`ui-button ui-button-variant-destructive ui-button-size-sm${step === "sending" ? " is-busy" : ""}`} type="button" disabled={step === "sending"} aria-busy={step === "sending"} onClick={confirm}>
               {text("machine.revoke")}
             </button>
           </div>
@@ -297,12 +299,12 @@ function AddMachine({ machines, add }: { readonly machines: readonly MachineStat
       <div className="section-head">
         <h2>{text("machine.add")}</h2>
       </div>
-      <form className="card card-pad od-stack add-machine" onSubmit={submit}>
+      <form className="ui-card card-pad add-machine" onSubmit={submit}>
         <div className="mk-row">
           <div className="form-row">
             <label htmlFor="machine-name">{text("machine.name")}</label>
             <input
-              className="field mono"
+              className="ui-input mono" data-size="md"
               id="machine-name"
               type="text"
               autoComplete="off"
@@ -319,13 +321,15 @@ function AddMachine({ machines, add }: { readonly machines: readonly MachineStat
             <span className="label" id="machine-system">
               {text("machine.system")}
             </span>
-            <div className="seg" role="group" aria-labelledby="machine-system">
-              {machineSystems.map((choice) => (
-                <button key={choice} type="button" aria-pressed={system === choice} onClick={() => setSystem(choice)}>
-                  {text(`machine.system.${choice}`)}
-                </button>
-              ))}
-            </div>
+            <SlidingTabs.Root value={system} onChange={(next) => { const choice = machineSystems.find((item) => item === next); if (choice !== undefined) setSystem(choice); }}>
+              <SlidingTabs.List aria-labelledby="machine-system">
+                {machineSystems.map((choice) => (
+                  <SlidingTabs.Trigger key={choice} value={choice}>
+                    {text(`machine.system.${choice}`)}
+                  </SlidingTabs.Trigger>
+                ))}
+              </SlidingTabs.List>
+            </SlidingTabs.Root>
           </div>
         </div>
         {shown === null ? null : (
@@ -339,7 +343,7 @@ function AddMachine({ machines, add }: { readonly machines: readonly MachineStat
           </p>
         )}
         <div className="card-actions">
-          <button className={`btn btn-primary${sending ? " is-busy" : ""}`} type="submit" disabled={sending || trimmed === ""} aria-busy={sending}>
+          <button className={`ui-button ui-button-variant-default ui-button-size-default${sending ? " is-busy" : ""}`} type="submit" disabled={sending || trimmed === ""} aria-busy={sending}>
             {text("machine.make")}
           </button>
         </div>
@@ -347,7 +351,7 @@ function AddMachine({ machines, add }: { readonly machines: readonly MachineStat
           <>
             <div className="cmd">
               <code>{added.command}</code>
-              <button className="icon-btn" type="button" aria-label={copied ? text("machine.copied") : text("machine.copy")} title={copied ? text("machine.copied") : text("machine.copy")} onClick={copy}>
+              <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={copied ? text("machine.copied") : text("machine.copy")} title={copied ? text("machine.copied") : text("machine.copy")} onClick={copy}>
                 <Icon name={copied ? "check" : "copy"} />
               </button>
             </div>
@@ -391,7 +395,7 @@ function MachineLoadFields({ limits, save }: { readonly limits: MachineLoadSetti
           <div className="load-field-row" key={label}>
             <span>{text(label)}</span>
             {keys.map((key, index) => (
-              <input className="field" key={key} type="number" inputMode="numeric"
+              <input className="ui-input" data-size="md" key={key} type="number" inputMode="numeric"
                 min={index === 2 ? 1 : 0} max={index === 2 ? 60 : 100}
                 aria-label={`${text(label)} · ${text(loadColumns[index]!)}`} value={draft[key] ?? String(limits[key])}
                 disabled={saving} onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} required />
@@ -400,7 +404,7 @@ function MachineLoadFields({ limits, save }: { readonly limits: MachineLoadSetti
         ))}
       </div>
       {edited && !parsed.success ? <p className="field-err" role="status">{text("machine.loadInvalid")}</p> : null}
-      <button className="btn btn-sm" type="submit" disabled={!edited || !parsed.success || saving}>{text("machine.loadSave")}</button>
+      <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="submit" disabled={!edited || !parsed.success || saving}>{text("machine.loadSave")}</button>
     </form>
   );
 }
@@ -442,7 +446,7 @@ function MachinesSection({ settings, tickets, actions, now }: { readonly setting
 function ModelPairSelect({ choice, options, label, disabled, change }: { readonly choice: ModelChoice; readonly options: readonly PairOption[]; readonly label: string; readonly disabled?: boolean; readonly change: (choice: ModelChoice) => void }) {
   return (
     <select
-      className="field"
+      className="ui-native-select" data-size="md"
       aria-label={label}
       value={pairKey(choice.model, choice.effort)}
       disabled={disabled || options.length < 2}
@@ -485,7 +489,7 @@ function TableRowControl({ row, settings, actions, title }: { readonly row: Tabl
       </div>
       <div className="srow-ctl">
         <ModelPairSelect choice={picked} options={options} label={label} change={(choice) => { setPicked(choice); setState("idle"); }} />
-        <button className={`btn btn-sm${dirty ? " btn-primary" : ""}${state === "sending" ? " is-busy" : ""}`} type="button" disabled={!dirty || state === "sending"} aria-busy={state === "sending"} onClick={save}>
+        <button className={`ui-button ui-button-size-sm ${dirty ? "ui-button-variant-default" : "ui-button-variant-outline"}${state === "sending" ? " is-busy" : ""}`} type="button" disabled={!dirty || state === "sending"} aria-busy={state === "sending"} onClick={save}>
           {text("models.save")}
         </button>
       </div>
@@ -532,15 +536,15 @@ function AntigravityModels({ settings, actions }: { readonly settings: SettingsS
           <li className="srow" key={index}>
             <div className="srow-ctl srow-ctl--wide model-order">
               <ModelPairSelect choice={pair} options={withChoice(options, pair)} label={text("models.choice", { name: `${text("engine.antigravity")} ${index + 1}` })} disabled={sending} change={(choice) => update(pairs.map((item, position) => position === index ? choice : item))} />
-              <button className="icon-btn" type="button" aria-label={text("models.earlier")} title={text("models.earlier")} disabled={sending || index === 0} onClick={() => earlier(index)}><Icon name="up" /></button>
-              <button className="icon-btn" type="button" aria-label={text("models.remove")} title={text("models.remove")} disabled={sending || pairs.length === 1} onClick={() => update(pairs.filter((_, position) => position !== index))}><Icon name="x" /></button>
+              <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("models.earlier")} title={text("models.earlier")} disabled={sending || index === 0} onClick={() => earlier(index)}><Icon name="up" /></button>
+              <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("models.remove")} title={text("models.remove")} disabled={sending || pairs.length === 1} onClick={() => update(pairs.filter((_, position) => position !== index))}><Icon name="x" /></button>
             </div>
           </li>
         ))}
         <li className="srow">
           <div className="srow-ctl">
-            <button className="btn btn-sm" type="button" disabled={sending || extra === undefined} onClick={() => { if (extra !== undefined) update([...pairs, { model: extra.model, effort: extra.effort }]); }}><Icon name="plus" />{text("models.add")}</button>
-            <button className={`btn btn-sm${dirty ? " btn-primary" : ""}${sending ? " is-busy" : ""}`} type="button" disabled={!dirty || sending} aria-busy={sending} onClick={() => void save()}>{text("models.save")}</button>
+            <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={sending || extra === undefined} onClick={() => { if (extra !== undefined) update([...pairs, { model: extra.model, effort: extra.effort }]); }}><Icon name="plus" />{text("models.add")}</button>
+            <button className={`ui-button ui-button-size-sm ${dirty ? "ui-button-variant-default" : "ui-button-variant-outline"}${sending ? " is-busy" : ""}`} type="button" disabled={!dirty || sending} aria-busy={sending} onClick={() => void save()}>{text("models.save")}</button>
           </div>
           {state === "unsupported" ? <p className="field-err srow-err" role="alert">{text("models.unofferedRow")}</p> : null}
         </li>
@@ -565,7 +569,7 @@ function ProviderOrderSection({ title, rows, moving, move }: { readonly title: s
             </div>
             {index > 0 ? (
               <div className="srow-ctl srow-ctl--end">
-                <button className="icon-btn" type="button" disabled={moving} aria-label={`${text(`provider.${row.provider}`)} ${text("models.earlier")}`} title={text("models.earlier")} onClick={() => move(row.provider)}>
+                <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" disabled={moving} aria-label={`${text(`provider.${row.provider}`)} ${text("models.earlier")}`} title={text("models.earlier")} onClick={() => move(row.provider)}>
                   <Icon name="up" />
                 </button>
               </div>
@@ -632,20 +636,20 @@ function RepositoryRow({ row, actions }: { readonly row: SettingsSnapshot["repos
   return (
     <div className="srow repository-card">
       <div className="repository-heading">
-        {editing ? <input autoFocus className="field repository-alias" aria-label={text("repositories.alias", { repository: row.repository })} placeholder={row.repository.split("/").at(-1)} value={alias} maxLength={40} disabled={sending} onChange={(event) => setAlias(event.target.value)} onBlur={saveAlias} onKeyDown={(event) => {
+        {editing ? <input autoFocus className="ui-input repository-alias" data-size="md" aria-label={text("repositories.alias", { repository: row.repository })} placeholder={row.repository.split("/").at(-1)} value={alias} maxLength={40} disabled={sending} onChange={(event) => setAlias(event.target.value)} onBlur={saveAlias} onKeyDown={(event) => {
           if (event.key === "Enter") event.currentTarget.blur();
           if (event.key === "Escape") { cancelled.current = true; setAlias(row.alias ?? ""); event.currentTarget.blur(); }
         }} /> : <button type="button" className="repository-name" title={text("repositories.alias", { repository: row.repository })} aria-label={text("repositories.alias", { repository: row.repository })} disabled={sending} onClick={() => setEditing(true)}>{row.alias || row.repository.split("/").at(-1)}</button>}
-        <span className="repository-path mono od-truncate" title={row.repository}>{row.repository}</span>
+        <span className="repository-path mono ui-text-truncate" title={row.repository}>{row.repository}</span>
       </div>
       <div className="repository-actions">
-        <select className="field field--sm mono" aria-label={text("repositories.account", { repository: row.repository })} value={row.account} disabled={sending} onChange={(event) => {
+        <select className="ui-native-select mono" data-size="sm" aria-label={text("repositories.account", { repository: row.repository })} value={row.account} disabled={sending} onChange={(event) => {
           const account = gitHubAccounts.find((item) => item === event.target.value);
           if (account !== undefined && account !== row.account) save(() => actions.setAccount(row.repository, account));
         }}>
           {gitHubAccounts.map((account) => <option key={account} value={account}>{account}</option>)}
         </select>
-        <button type="button" className="btn btn-sm" disabled={sending}
+        <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={sending}
           aria-label={text(row.pinned ? "repositories.unpinLabel" : "repositories.pinLabel", { repository: row.repository })}
           onClick={() => save(() => actions.setPinned(row.repository, !row.pinned))}>
           {text(row.pinned ? "repositories.unpin" : "repositories.pin")}
@@ -720,7 +724,7 @@ export function AppearanceSection({ appearance, choose }: { readonly appearance:
             <input type="color" value={accentColor(appearance.accent)} onChange={(event) => choose({ accent: event.target.value as `#${string}` })} />
             {text("appearance.accent.custom")}
           </label>
-          <input key={appearance.accent} className="field accent-hex" aria-label={text("appearance.accent.hex")} defaultValue={accentColor(appearance.accent)} maxLength={7} spellCheck={false} onChange={(event) => {
+          <input key={appearance.accent} className="ui-input accent-hex" data-size="md" aria-label={text("appearance.accent.hex")} defaultValue={accentColor(appearance.accent)} maxLength={7} spellCheck={false} onChange={(event) => {
             if (/^#[0-9a-f]{6}$/i.test(event.target.value)) choose({ accent: event.target.value.toLowerCase() as `#${string}` });
           }} />
         </div>
@@ -779,10 +783,10 @@ function InboxSources() {
   if (!available) return null;
   return <section className="section">
     <div className="section-head"><h2>{text("inbox.title")}</h2></div>
-    <div className="rows">{sources.map((source) => <div className="srow" key={source.id}><span className="srow-title">{source.name}</span><button type="button" className="btn btn-sm" disabled={busy} onClick={() => void revoke(source.id)}>{text("inbox.revoke")}</button></div>)}</div>
-    <form className="od-row" onSubmit={(event) => void add(event)}><label htmlFor="inbox-name">{text("inbox.name")}</label><input className="field" id="inbox-name" value={name} onChange={(event) => setName(event.currentTarget.value)} pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" required /><button className="btn btn-sm" disabled={busy || created !== null}>{text("inbox.add")}</button></form>
+    <div className="rows">{sources.map((source) => <div className="srow" key={source.id}><span className="srow-title">{source.name}</span><button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy} onClick={() => void revoke(source.id)}>{text("inbox.revoke")}</button></div>)}</div>
+    <form className="inbox-add" onSubmit={(event) => void add(event)}><label htmlFor="inbox-name">{text("inbox.name")}</label><input className="ui-input" data-size="md" id="inbox-name" value={name} onChange={(event) => setName(event.currentTarget.value)} pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" required /><button className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy || created !== null}>{text("inbox.add")}</button></form>
     {error === "" ? null : <p className="field-err" role="alert">{error}</p>}
-    {created === null ? null : <div className="card card-pad od-stack"><p>{text("inbox.once")}</p><textarea className="field" readOnly value={command} rows={5} /><div className="od-row"><button className="btn btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(command)}>{text("inbox.copy")}</button><button className="btn btn-sm" type="button" onClick={() => setCreated(null)}>{text("inbox.close")}</button></div></div>}
+    {created === null ? null : <div className="ui-card card-pad inbox-created"><p>{text("inbox.once")}</p><textarea className="ui-textarea" data-size="md" readOnly value={command} rows={5} /><div className="card-actions"><button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => void navigator.clipboard.writeText(command)}>{text("inbox.copy")}</button><button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => setCreated(null)}>{text("inbox.close")}</button></div></div>}
   </section>;
 }
 
@@ -801,8 +805,8 @@ function TickTickSyncCard({ sync, now, save }: { readonly sync: TickTickSyncStat
           <span className="srow-help" aria-live="polite">{text(`ticktick.sync.${sync.state}`)}</span>
           {sync.lastSync === null ? null : <span className="srow-help">{text("ticktick.sync.last", { time: momentOf(sync.lastSync, now) })}</span>}
         </div>
-        <div className="srow-ctl"><button type="button" role="switch" className="switch" aria-label={title} aria-checked={sync.enabled}
-          disabled={saving || (!sync.enabled && sync.state === "unavailable")} onClick={() => void change()} /></div>
+        <div className="srow-ctl"><Switch aria-label={title} checked={sync.enabled}
+          disabled={saving || (!sync.enabled && sync.state === "unavailable")} onChange={() => void change()} /></div>
       </div>
       {sync.log.length === 0 ? null : <details className="ticktick-sync-log">
         <summary>{text("ticktick.sync.log")}</summary>
@@ -900,8 +904,8 @@ function ConnectionsSection({ settings, now, actions }: { readonly settings: Set
                 </div>
                 <div className="srow-ctl srow-ctl--end srow-facts">
                   {state === null ? null : <span>{state}</span>}
-                  {workers === undefined ? null : <span className="chip chip--bad">{workers.until === null ? text("connections.workersUnavailable") : text("connections.workersUntil", { time: momentOf(workers.until, now) })}</span>}
-                  {left === null ? null : <span className={subscription?.state === "exhausted" ? "chip chip--bad" : "chip"}>{left}</span>}
+                  {workers === undefined ? null : <span className="z-badge z-badge-variant-destructive-light">{workers.until === null ? text("connections.workersUnavailable") : text("connections.workersUntil", { time: momentOf(workers.until, now) })}</span>}
+                  {left === null ? null : <span className={subscription?.state === "exhausted" ? "z-badge z-badge-variant-destructive-light" : "z-badge z-badge-variant-secondary"}>{left}</span>}
                 </div>
               </div>
             );
@@ -956,7 +960,7 @@ function OpenAIBudget({ budget }: { readonly budget: number | null }) {
       setError(false); setSaved(true);
     } catch { setError(true); setSaved(false); }
   };
-  return <section className="section"><form className="usage-budget" onSubmit={(event) => void save(event)}><label>{text("usage.openaiBudget")} <input className="field" type="number" min="0.01" step="0.01" inputMode="decimal" value={draft} onChange={(event) => { setDraft(event.target.value); setSaved(false); }} /></label> <button className="btn btn-sm" type="submit">{text("usage.budgetSave")}</button>{error ? <span role="alert">{text("usage.budgetError")}</span> : saved ? <span role="status">{text("usage.budgetSaved")}</span> : null}</form></section>;
+  return <section className="section"><form className="usage-budget" onSubmit={(event) => void save(event)}><label>{text("usage.openaiBudget")} <input className="ui-input" data-size="md" type="number" min="0.01" step="0.01" inputMode="decimal" value={draft} onChange={(event) => { setDraft(event.target.value); setSaved(false); }} /></label> <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="submit">{text("usage.budgetSave")}</button>{error ? <span role="alert">{text("usage.budgetError")}</span> : saved ? <span role="status">{text("usage.budgetSaved")}</span> : null}</form></section>;
 }
 
 function UsageSection({ budget }: { readonly budget: number | null | undefined }) {
@@ -1015,8 +1019,8 @@ function TodoReminderSection({ settings, save }: { readonly settings: TodoRemind
   return <div className="rows todo-reminder-settings">
     <div className="srow">
       <div className="srow-text"><span className="srow-title">{text("todo.reminders.enabled")}</span><span className="srow-help">{text("todo.reminders.device")}</span></div>
-      <div className="srow-ctl"><button className="switch" type="button" role="switch" aria-label={text("todo.reminders.enabled")} aria-checked={settings.enabled} disabled={busy}
-        onClick={() => void apply({ enabled: !settings.enabled })} /></div>
+      <div className="srow-ctl"><Switch aria-label={text("todo.reminders.enabled")} checked={settings.enabled} disabled={busy}
+        onChange={(enabled) => void apply({ enabled })} /></div>
     </div>
     <form className="srow" onSubmit={(event) => void submit(event)}>
       <div className="srow-text">
@@ -1024,8 +1028,8 @@ function TodoReminderSection({ settings, save }: { readonly settings: TodoRemind
         <span className="srow-help">{text("todo.reminders.timeZone", { timeZone: settings.timeZone })}</span>
       </div>
       <div className="srow-ctl">
-        <input className="field" id="todo-summary-time" type="time" value={summaryTime} disabled={busy} required onChange={(event) => setDraft(event.target.value)} />
-        <button className="btn btn-sm" type="submit" disabled={busy || summaryTime === "" || summaryTime === settings.summaryTime}>{text("todo.save")}</button>
+        <input className="ui-input" data-size="md" id="todo-summary-time" type="time" value={summaryTime} disabled={busy} required onChange={(event) => setDraft(event.target.value)} />
+        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="submit" disabled={busy || summaryTime === "" || summaryTime === settings.summaryTime}>{text("todo.save")}</button>
       </div>
     </form>
   </div>;
@@ -1107,7 +1111,7 @@ export function SettingsView({ section, settings, tickets, appearance, actions, 
           ))}
         </nav>}
         <div className="set-body">
-          {phone ? null : <><div className="od-row">
+          {phone ? null : <><div className="set-back-row">
             <a className="back set-back" {...link(null)}>
               <Icon name="back" />
               {text("navigation.settings")}

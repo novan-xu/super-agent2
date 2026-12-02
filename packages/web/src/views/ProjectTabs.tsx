@@ -158,7 +158,7 @@ export function ProjectTabs({ projects, daily = true, compact = false, label: ta
         onPointerCancel={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}
         onLostPointerCapture={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}>
         <span className={`dot dot--${waits ? "warn" : running ? "ok" : "mute"}`} role="img" aria-label={text(waits ? "workbench.mark.waits" : running ? "workbench.mark.runs" : "workbench.mark.idle")} />
-        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{!compact && matching.length > 0 ? <span className="count">{matching.length}</span> : null}
+        <span className="ui-text-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{!compact && matching.length > 0 ? <span className="count">{matching.length}</span> : null}
       </button>
       {typeof value === "string" && !fixedTab ? <button type="button" className="wb-tab-close" aria-label={closeLabel === undefined ? text("workbench.closeRepository", { repository: value }) : closeLabel(value)} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
     </div>;
@@ -181,7 +181,7 @@ export function ProjectTabs({ projects, daily = true, compact = false, label: ta
         const index = items.indexOf(document.activeElement as HTMLButtonElement);
         items[index < 0 ? (event.key === "ArrowDown" ? 0 : items.length - 1) : (index + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
       }}>
-        <input autoFocus className="field" aria-label={filterLabel ?? text("workbench.filterRepositories")} value={filter} onChange={(event) => setFilter(event.target.value)} />
+        <input autoFocus className="ui-input" data-size="md" aria-label={filterLabel ?? text("workbench.filterRepositories")} value={filter} onChange={(event) => setFilter(event.target.value)} />
         <div className="wb-repo-options">{available.map((row) => <button type="button" className="wb-repo-option" key={row.id} title={row.id} disabled={busy} onClick={() => void change(row.id, true)}>{row.label}{row.local === true ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}</button>)}</div>
         {available.length === 0 ? <span className="muted">{text(creations.length > 0 ? "flows.noProjects" : "workbench.noRepositories")}</span> : null}
         {creations.length === 0 ? null : <div className="wb-repo-creations">{creations.map((creation) => <button type="button" className="wb-repo-option wb-repo-create" key={creation.key} disabled={busy} onClick={() => { setOpen(false); setFilter(""); creation.open(); }}><Icon name="plus" />{creation.label}</button>)}</div>}

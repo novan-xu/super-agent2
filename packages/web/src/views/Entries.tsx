@@ -100,7 +100,7 @@ export function LiveStatus({ tool, idle, topic }: { readonly tool: { readonly na
     : summary === ""
       ? text("brain.calling", { tool: toolName(tool.name) })
       : text("brain.callingWithSummary", { tool: toolName(tool.name), summary });
-  return <div className="brain-status" aria-live="polite">{topic}<span className="od-truncate">{status}</span></div>;
+  return <div className="brain-status" aria-live="polite">{topic}<span className="ui-text-truncate">{status}</span></div>;
 }
 
 export interface DeliveryBodyProps {
@@ -125,14 +125,14 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
         <strong>{title}</strong>
         <span className="num">{clockOf(at)}</span>
         {topic}
-        {light === true ? <a className="icon-btn message-quote" href={ticketAddress(ticket)} aria-label={text("notice.lightTaskLog")} title={text("notice.lightTaskLog")}><Icon name="doc" size={16} /></a> : null}
+        {light === true ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button message-quote" href={ticketAddress(ticket)} aria-label={text("notice.lightTaskLog")} title={text("notice.lightTaskLog")}><Icon name="doc" size={16} /></a> : null}
         {action}
       </div>
       {body === null ? report === null ? null : <div className="msg-text msg-plain">{report}</div> : <div className="msg-text msg-plain delivery-text">{body}</div>}
       {files.length === 0 ? null : (
         <div className="msg-files">
           {files.map((file, index) => (
-            <a onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, index); }} key={file.name} className="chip" href={ticketFilePath(ticket, file.name)} download={file.name}>
+            <a onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, index); }} key={file.name} className="z-badge z-badge-variant-secondary" href={ticketFilePath(ticket, file.name)} download={file.name}>
               <Icon name="clip" />
               {file.name}
               <span className="num">{sizeOf(file.size)}</span>
@@ -207,7 +207,7 @@ export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move,
     case "entry": {
       const { entry } = item;
       const action = quote === undefined ? undefined : (
-        <button className="icon-btn message-quote" type="button" aria-label={text("conversation.quote")} title={text("conversation.quote")} onClick={quote}>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button message-quote" type="button" aria-label={text("conversation.quote")} title={text("conversation.quote")} onClick={quote}>
           <Icon name="reply" size={16} />
         </button>
       );
@@ -217,7 +217,7 @@ export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move,
         case "owner":
           return <OwnerMessage entry={entry} topic={topic} action={<>
             {action}
-            {move === undefined ? null : <button className="icon-btn message-quote" type="button" aria-haspopup="dialog"
+            {move === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button message-quote" type="button" aria-haspopup="dialog"
               aria-label={text("conversation.move")} title={text("conversation.move")} onClick={move}><Icon name="swap" size={16} /></button>}
           </>} match={match} quoted={quoted} split={split} />;
         case "text":

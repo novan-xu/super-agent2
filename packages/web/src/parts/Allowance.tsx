@@ -60,7 +60,7 @@ export function AllowanceDetails({ report, now, refresh }: { readonly report: Al
     <summary className="nav-btn"><Icon name="hub" /><span className="nav-label">{text("allowance.title")}</span><Icon name="down" /></summary>
     <div className="allowance-panel">
       <div className="allowance-heading">
-        <button className="icon-btn" type="button" aria-label={text("allowance.refresh")} title={text("allowance.refresh")} onClick={refresh}><Icon name="history" /></button>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("allowance.refresh")} title={text("allowance.refresh")} onClick={refresh}><Icon name="history" /></button>
       </div>
       {providers.length === 0 ? <p className="muted">{text("allowance.unknown")}</p> : providers.map((provider) => <Provider key={provider.id} provider={provider} />)}
     </div>

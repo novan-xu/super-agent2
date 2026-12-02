@@ -10,6 +10,7 @@ import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
+import { SwitchLabel } from "../ui/Switch.js";
 import { HoldCard } from "./HoldCard.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { StartCard } from "./StartCard.js";
@@ -123,8 +124,8 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       starts={starts} selected={selected} select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />
   </section>;
   return <section className="wb-canvas" ref={canvasElement} data-daily={repository === null}>
-      <div className="wb-toolbar">{props.repositoryFilter}{startable.length === 0 ? null : <button type="button" className="btn btn-primary" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}<button type="button" className="btn" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
-      {offersSwitch(props.push) ? <label className="switch-label wb-push"><button className="switch" type="button" role="switch" aria-label={text("push.label")} aria-checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} onClick={props.togglePush} />{text("push.label")}</label> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}</div>
+      <div className="wb-toolbar">{props.repositoryFilter}{startable.length === 0 ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-default" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}<button type="button" className="ui-button ui-button-variant-outline ui-button-size-default" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
+      {offersSwitch(props.push) ? <SwitchLabel className="wb-push" label={text("push.label")} checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} toggle={props.togglePush} /> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}</div>
       {props.push === "blocked" ? <p className="push-note">{text("push.blocked")}</p> : null}
       {canvas.running.length + canvas.waits.length + canvas.ready.length + canvas.later.length === 0 ? null : <div className="wb-phase-key">
         {([0, 1, 2, 3] as const).map((step) => <span key={step}>{text(`workbench.phase.${step}`)}</span>)}
@@ -148,11 +149,11 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       {light.length === 0 ? null : <LightTasks tickets={light} ticketHref={props.ticketHref} selected={selected} open={(ticket) => openTicket(ticket, true)} />}
       {section("ready")}
       {section("later")}
-    <dialog ref={dialog} className="dlg wb-dialog" aria-label={text("chains.start")} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <dialog ref={dialog} className="ui-dialog-content ui-confirm-dialog wb-dialog" aria-label={text("chains.start")} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       {activeStart === undefined ? null : <>
         <header className="dlg-head wb-dialog-head">
           <div><TicketCodeLabel code={activeStart.ticket.code} /><h2>{chineseOf(activeStart.ticket.title)}</h2></div>
-          <button className="icon-btn wb-close" type="button" aria-label={text("conversation.close")} onClick={close}><Icon name="x" /></button>
+          <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button wb-close" type="button" aria-label={text("conversation.close")} onClick={close}><Icon name="x" /></button>
         </header>
         <div className="dlg-in">
           <p className="dlg-text">{chineseOf(activeStart.ticket.summary)}</p>
@@ -210,7 +211,7 @@ function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, o
       return <div className="wb-slot" key={ticket.id} data-ticket={ticket.id}>
         {rows.length > 1 ? <GraphGutter row={row} lanes={lanes} tone={phaseLooks[phase].tone} /> : null}
         <button type="button" className={`wb-card${start === undefined ? "" : " wb-card--pending"}${node.reference ? " wb-card--reference" : ""}`} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`} data-selected={selected === ticket.id} aria-pressed={selected === ticket.id} onClick={(event) => start !== undefined && !node.reference ? openStart(start, event.currentTarget) : select(ticket)}>
-          <span className="wb-card-id"><TicketCodeLabel code={ticket.code} />{text(kindKey(ticket))}{ticket.scheduleRun === undefined ? null : <span className="chip schedule-chip">{text("schedule.ticket")}</span>}</span>
+          <span className="wb-card-id"><TicketCodeLabel code={ticket.code} />{text(kindKey(ticket))}{ticket.scheduleRun === undefined ? null : <span className="z-badge z-badge-variant-secondary schedule-chip">{text("schedule.ticket")}</span>}</span>
           <span className="wb-card-title">{chineseOf(ticket.title)}</span>
           <span className="wb-card-meta"><span className={`dot dot--${phaseLooks[phase].tone}`} />{[
             phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine, engineName(where?.engine ?? ticket.engine),

@@ -240,7 +240,7 @@ export function App() {
         close={(pane, id) => apply((state) => closeTab(state, pane, id), "replace")}
         move={(id, pane, before) => apply((state) => moveTab(state, id, pane, before), "replace")}
         launcher={<div className="workspace-launcher"><span>{text("workspace.launcher")}</span><div>
-          {workspaceDestinations(canTransfer).map(({ view, label, icon }) => <a className="btn btn-sm" href={hrefOf(view)} key={view}
+          {workspaceDestinations(canTransfer).map(({ view, label, icon }) => <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={hrefOf(view)} key={view}
             onClick={(event) => followLink(event, () => openPage({ route: destinationOf(view) }))}><Icon name={icon} size={15} />{label}</a>)}
         </div></div>}
         page={(pane, tab) => {
@@ -257,7 +257,7 @@ export function App() {
       {workspace.outside === undefined ? null : <div className="desktop-outside">
         <FilePreviewProvider open={openPreview}>
           <SecondaryPage {...routed} showFailure={showFailure} address={workspace.outside.address} desktop back={
-            <a className="icon-btn top-back" href={addressPath(workspaceAddress)} aria-label={text("workspace.back")} title={text("workspace.back")}
+            <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back" href={addressPath(workspaceAddress)} aria-label={text("workspace.back")} title={text("workspace.back")}
               onClick={(event) => followLink(event, returnToWorkspace)}><Icon name="back" /></a>
           } />
         </FilePreviewProvider>
@@ -594,7 +594,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
 
   const { linked, model } = page.brain;
   const backToMore = !desktop && (section !== null || inFlows || route.view === "remote") ? (
-    <a className={section === null ? "icon-btn top-back" : "icon-btn top-back set-back"} href={pagePath({ view: "more" })}
+    <a className={section === null ? "ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back" : "ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back set-back"} href={pagePath({ view: "more" })}
       aria-label={text("navigation.backToMore")} title={text("navigation.backToMore")}
       onClick={(event) => followLink(event, () => backOnPhone({ view: "more" }))}><Icon name="back" /></a>
   ) : undefined;
@@ -615,9 +615,9 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={workRepository} select={selectWorkRepository}
         pin={(project, pinned) => controller.setPinned(project, pinned)} order={(projects) => controller.setRepositoryOrder(projects)} /> : undefined}
       actions={section !== "memory" && peer === undefined ? undefined : <>
-        {peer === undefined ? null : <a className="btn btn-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="od-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
+        {peer === undefined ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="ui-text-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
         {section === "memory" ? (
-          <button className="btn btn-sm" type="button" onClick={openAdding}>
+          <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={openAdding}>
             <Icon name="plus" />
             {text("memory.new")}
           </button>

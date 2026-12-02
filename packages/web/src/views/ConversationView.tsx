@@ -168,8 +168,8 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
         {quote === undefined ? null : (
           <div className="composer-quote">
             <Icon name="reply" size={16} />
-            <span className="od-truncate">{quote.text}</span>
-            <button className="icon-btn" type="button" aria-label={text("conversation.removeQuote")} onClick={() => clearQuote(quote.id)}>
+            <span className="ui-text-truncate">{quote.text}</span>
+            <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.removeQuote")} onClick={() => clearQuote(quote.id)}>
               <Icon name="x" size={16} />
             </button>
           </div>
@@ -192,7 +192,7 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
           <AttachButton add={attaching.add} />
           {voiceScope === undefined ? null : <VoiceCall scope={voiceScope} />}
           {routeDraft ? (
-            <select className="field composer-destination" aria-label={text("conversation.destination")}
+            <select className="ui-native-select composer-destination" data-size="md" aria-label={text("conversation.destination")}
               value={destination === undefined ? "" : destination.topic ?? newTopicOption}
               disabled={destination === undefined || sending} hidden={destination === undefined}
               onChange={(event) => {
@@ -210,14 +210,14 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
               ) : null}
             </select>
           ) : null}
-          <span className="od-fill" />
+          <span className="spacer" />
           {working && canStop ? (
-            <button className="btn btn-sm" type="button" onClick={stop}>
+            <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={stop}>
               <Icon name="stop" />
               {text("composer.stop")}
             </button>
           ) : null}
-          <button className={sending ? "btn btn-primary btn-sm is-busy" : "btn btn-primary btn-sm"} type="submit" disabled={empty || sending}>
+          <button className={sending ? "ui-button ui-button-variant-default ui-button-size-sm is-busy" : "ui-button ui-button-variant-default ui-button-size-sm"} type="submit" disabled={empty || sending}>
             <Icon name="send" />
             {text("composer.send")}
           </button>
@@ -389,7 +389,7 @@ export function ConversationView(props: ConversationViewProps) {
           <div className="conv-toolbar">
             {browser === undefined ? props.repositoryFilter : null}
             {browser?.phone === true ? (
-              <a className="icon-btn topic-icon topic-list-back" aria-label={text("conversation.list")} href={browser.listHref}
+              <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon topic-list-back" aria-label={text("conversation.list")} href={browser.listHref}
                 onClick={(event) => followLink(event, browser.backToList)}><Icon name="back" size={16} /></a>
             ) : <button className={browser === undefined ? "conv-pick" : "conv-pick topic-panel-toggle"} type="button"
               ref={panelButton}
@@ -401,13 +401,13 @@ export function ConversationView(props: ConversationViewProps) {
             </button>}
             {browser?.phone !== false ? conversation === null ? null : (
               <div className="conv-current">
-                {browser !== undefined ? null : <a className="icon-btn" aria-label={text("conversation.backToStream")} href={props.streamHref}
+                {browser !== undefined ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" aria-label={text("conversation.backToStream")} href={props.streamHref}
                   onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>}
-                <h2 className="conv-title od-truncate">{titleOf(selected)}</h2>
+                <h2 className="conv-title ui-text-truncate">{titleOf(selected)}</h2>
                 {selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
               </div>
             ) : <>
-              {conversation === null ? null : <a className="icon-btn topic-icon" aria-label={text("conversation.backToStream")} href={props.streamHref}
+              {conversation === null ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon" aria-label={text("conversation.backToStream")} href={props.streamHref}
                 onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>}
               <ThreadTabs threads={visibleThreads.map((id) => ({ id, title: titleOf(filtered.find((item) => item.id === id) ?? selected) }))}
                 current={conversation} hrefOf={hrefOf} open={openTopic} close={closeThread} />
@@ -417,12 +417,12 @@ export function ConversationView(props: ConversationViewProps) {
               <span className="dot dot--warn" aria-label={text("conversation.merging")} />
             </span> : null}
             {browser !== undefined && conversation === null ? <h2 className="conv-title topic-aggregate-title">{text("conversation.openStream")}</h2> : null}
-            <span className="od-fill" />
+            <span className="spacer" />
             {props.showBrainStatus !== false && <span className="brain-chip">
               <span className={`dot ${!online ? "dot--warn" : props.linked ? "dot--ok" : "dot--bad"}`} />
               {online ? <span>{text("brain.name")}</span> : null}
               {!online ? <span>{text("hub.reconnecting")}</span> : props.linked ? (
-                props.model === null ? null : <span className="mono od-truncate">{props.model}</span>
+                props.model === null ? null : <span className="mono ui-text-truncate">{props.model}</span>
               ) : <span>{text("brain.offline")}</span>}
             </span>}
           </div>
@@ -436,11 +436,11 @@ export function ConversationView(props: ConversationViewProps) {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />
       </div>
-      {browser === undefined ? <dialog className="dlg" ref={picker} aria-label={text("conversation.list")}>
+      {browser === undefined ? <dialog className="ui-dialog-content ui-confirm-dialog" ref={picker} aria-label={text("conversation.list")}>
         <div className="dlg-in">
           <div className="dlg-head">
             <h2>{text("conversation.list")}</h2>
-            <button className="icon-btn" type="button" aria-label={text("conversation.close")} onClick={() => picker.current?.close()}>
+            <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.close")} onClick={() => picker.current?.close()}>
               <Icon name="x" />
             </button>
           </div>
@@ -579,8 +579,8 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     const topic = topics.get(id);
     return (
       <a className={`topic-label topic-tone-${toneOf(id)}`} href={hrefOf(id)} onClick={(event) => followLink(event, () => open(id))}>
-        <span className="od-truncate">{titleOf(topic)}</span>
-        {scope.kind === "code" && repositoryOf(topic) !== null ? <span className="topic-repo od-truncate">{repositoryOf(topic)}</span> : null}
+        <span className="ui-text-truncate">{titleOf(topic)}</span>
+        {scope.kind === "code" && repositoryOf(topic) !== null ? <span className="topic-repo ui-text-truncate">{repositoryOf(topic)}</span> : null}
       </a>
     );
   };
@@ -592,7 +592,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     }}>
       <div className="stream-inner" role="log" aria-label={text("conversation.stream")}>
         {stream?.before != null ? (
-          <button className="btn btn-sm stream-older" type="button" disabled={stream.loading || !online} onClick={() => {
+          <button className="ui-button ui-button-variant-outline ui-button-size-sm stream-older" type="button" disabled={stream.loading || !online} onClick={() => {
             const element = scroller.current;
             if (element !== null) {
               following.current = false;
@@ -616,10 +616,10 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
             move={entry?.kind !== "owner" ? undefined : () => openEdit({ source: entry.conversation, message: entry.id })}
             split={canSplit ? () => move(entry.conversation, entry.id, null) : undefined}
             quoted={entry?.kind === "owner" && entry.quotedMessage !== undefined ? (
-              <div className="sent-quote od-truncate">{source === undefined ? text("conversation.quote") : previewOf(source)}</div>
+              <div className="sent-quote ui-text-truncate">{source === undefined ? text("conversation.quote") : previewOf(source)}</div>
             ) : undefined}
             match={match === undefined || entry === undefined ? undefined : (
-              <button className="possible-match od-truncate" type="button" onClick={() => void move(entry.conversation, entry.id, match)}>
+              <button className="possible-match ui-text-truncate" type="button" onClick={() => void move(entry.conversation, entry.id, match)}>
                 {text("conversation.possibleMatch", { topic: titleOf(topics.get(match)) })}
               </button>
             )} /></div>;

@@ -44,7 +44,7 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
         {ticket === undefined ? <span>{text("conversation.chains.unavailable")}</span> : identity(ticket, card?.choice)}
         {card === undefined ? <span className="conversation-chain-state">{ticket?.joinedInto != null ? text("conversation.chains.joined") : ticket?.state === "stopped" ? text("conversation.chains.stopped") : ticket === undefined ? null : text("conversation.chains.started")}</span>
           : <ChainActions ticket={card.ticket.id} stop={stop}>{card.fingerprint !== snapshot.fingerprint ? <span className="conversation-chain-state">{text("conversation.chains.changed")}</span>
-            : <button className="btn btn-primary btn-sm" type="button" disabled={!valid} onClick={() => begin(rows.filter((row) => row.snapshot.ticket === snapshot.ticket && row.valid && row.card !== undefined))}>{text("chains.start")}</button>}</ChainActions>}
+            : <button className="ui-button ui-button-variant-default ui-button-size-sm" type="button" disabled={!valid} onClick={() => begin(rows.filter((row) => row.snapshot.ticket === snapshot.ticket && row.valid && row.card !== undefined))}>{text("chains.start")}</button>}</ChainActions>}
       </div>
       {card === undefined ? null : <>
         <div className="conversation-chain-details">{details(card)}{useOf(waiting, card.key).failure === null ? null : <p role="alert">{failureText(useOf(waiting, card.key).failure!)}</p>}</div>
@@ -57,7 +57,7 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
         })}
       </>}
     </div>)}
-    {ready.length > 1 ? <button className="btn btn-sm" type="button" onClick={() => begin(ready)}>{text("chains.startAll")}</button> : null}
+    {ready.length > 1 ? <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => begin(ready)}>{text("chains.startAll")}</button> : null}
   </section>;
 }
 

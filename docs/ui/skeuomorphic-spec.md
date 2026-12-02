@@ -1,5 +1,7 @@
 # Skeuomorphic material
 
+This document is historical: `material.css` and `prototype.css` were removed in #504, and the page now follows [the interface section of the design](../design.md#interface).
+
 The page's finish is a subtle skeuomorphic material, approved by the owner on 2026-11-24 after the prototype rounds of tickets AA, AE, AK, AN, AR and AS.
 The geometry it must reproduce is recorded in [skeuomorphic-measurements.txt](skeuomorphic-measurements.txt).
 The prototype itself, an offline clickable page built from the React components, stays outside the repository.

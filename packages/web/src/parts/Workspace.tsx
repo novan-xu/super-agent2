@@ -97,14 +97,14 @@ export function DesktopWorkspace(props: WorkspaceProps) {
   };
   return <div className="desktop-workspace" hidden={props.hidden}>
     <div className="workspace-tools">
-      {(Object.keys(layouts) as Layout[]).map((mode) => <button type="button" className="icon-btn workspace-mode"
+      {(Object.keys(layouts) as Layout[]).map((mode) => <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button workspace-mode"
         key={mode} aria-label={text(`workspace.layout.${mode}`)} title={text(`workspace.layout.${mode}`)}
         aria-pressed={layout === mode} onClick={() => { drag.current = null; props.layout(mode); }}><LayoutIcon mode={mode} /></button>)}
       <details ref={menu} className="workspace-options" onKeyDown={(event) => {
         if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); }
       }}>
-        <summary className="icon-btn workspace-mode" aria-label={text("workspace.layoutOptions")} title={text("workspace.layoutOptions")}><Icon name="down" size={14} /></summary>
-        <button className="btn btn-sm" type="button" onClick={() => { if (menu.current !== null) menu.current.open = false; props.reset(); }}>{text("workspace.reset")}</button>
+        <summary className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button workspace-mode" aria-label={text("workspace.layoutOptions")} title={text("workspace.layoutOptions")}><Icon name="down" size={14} /></summary>
+        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => { if (menu.current !== null) menu.current.open = false; props.reset(); }}>{text("workspace.reset")}</button>
       </details>
     </div>
     <div className="workspace-grid" ref={grid} style={style} data-layout={layout}>
@@ -145,7 +145,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
                       const target = pane.tabs[next]!;
                       props.select(index, target.id);
                       document.getElementById(`${id}-tab-${target.id}`)?.focus();
-                    }}><span className="od-truncate">{title}</span></a>
+                    }}><span className="ui-text-truncate">{title}</span></a>
                   <button type="button" className="workspace-tab-close" aria-label={text("workspace.closeTab", { title })}
                     onClick={(event) => {
                       const keyboard = event.detail === 0;
@@ -158,7 +158,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
                 </div>;
               })}
             </div>
-            <button type="button" className="icon-btn workspace-link" aria-label={text("workspace.link")} title={text("workspace.link")}
+            <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button workspace-link" aria-label={text("workspace.link")} title={text("workspace.link")}
               aria-pressed={pane.linked} onClick={() => props.toggleLink(index)}><Icon name="link" size={15} /></button>
           </div>
           <div className="workspace-content" id={panelId} role={active === undefined ? undefined : "tabpanel"}

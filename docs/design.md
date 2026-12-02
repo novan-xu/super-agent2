@@ -1222,9 +1222,11 @@ An inbox file send opens 传输 and includes the file names within the push payl
 
 ## Interface
 
-The [Open Design prototype](ui/openbot-redesign/super-agent-openbot.html) and its [production contract](ui/openbot-redesign/design-spec.md) guide the layout.
-[OpenBot's implemented source](https://github.com/nightly-labs/openbot/tree/5bc376e4d778c0ff98833aae9266706a18f75935) governs interface details such as surfaces, type, controls and motion.
-Super Agent keeps its own logo, Simplified Chinese labels and owner-selected accent.
+[OpenBot's implemented source at commit 871cb15c4957683de2a156ada116bfbee5bd7e36](https://github.com/nightly-labs/openbot/tree/871cb15c4957683de2a156ada116bfbee5bd7e36) governs every interface detail, including surfaces, type, controls, tabs and motion.
+Its tokens and primitive styles are ported unchanged into `packages/web/src/styles/openbot`, and its button, switch, sliding-tab, tab-shape and scroll-edge behaviour is ported into `packages/web/src/ui`.
+The web page uses OpenBot's class names (`ui-button`, `z-badge`, `ui-input`, `ui-switch`, `ui-card`, `ui-sliding-tabs`, `ui-confirm-dialog`) instead of the retired Open Design prototype classes, and a static test keeps `prototype.css`, `material.css` and `od-` classes from returning.
+Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent and conversation font size.
+OpenBot bot characters and their animations are not used.
 The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
 The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
 The 其他 page groups flows, remote access, settings and system status.

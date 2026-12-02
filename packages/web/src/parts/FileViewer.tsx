@@ -83,17 +83,17 @@ function PreviewContent({ file, files, index, onSelect, close, external }: {
   const kind = detectedKind === "office" && !officePreviews ? "other" : detectedKind;
   return <>
     <header className="fv-header">
-      {close === undefined ? null : <button className="icon-btn fv-close" type="button" onClick={close} aria-label={text("viewer.close")} title={text("viewer.close")}><Icon name="back" /></button>}
+      {close === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-close" type="button" onClick={close} aria-label={text("viewer.close")} title={text("viewer.close")}><Icon name="back" /></button>}
       <strong title={file.name}>{file.name}</strong>
       <div className="fv-actions">
         {files.length <= 1 ? null : <div className="fv-paging">
-          <button className="icon-btn fv-prev" type="button" disabled={index === 0} onClick={() => onSelect(index - 1)} aria-label={text("viewer.previous")} title={text("viewer.previous")}><Icon name="back" size={16} /></button>
+          <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-prev" type="button" disabled={index === 0} onClick={() => onSelect(index - 1)} aria-label={text("viewer.previous")} title={text("viewer.previous")}><Icon name="back" size={16} /></button>
           <span className="num">{index + 1} / {files.length}</span>
-          <button className="icon-btn fv-next" type="button" disabled={index === files.length - 1} onClick={() => onSelect(index + 1)} aria-label={text("viewer.next")} title={text("viewer.next")}><Icon name="chev" size={16} /></button>
+          <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-next" type="button" disabled={index === files.length - 1} onClick={() => onSelect(index + 1)} aria-label={text("viewer.next")} title={text("viewer.next")}><Icon name="chev" size={16} /></button>
         </div>}
-        {kind === "html" ? <button className="btn btn-sm fv-toggle" type="button" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}
-        <a className="icon-btn fv-download" href={file.url} download={file.name} aria-label={text("viewer.download")} title={text("viewer.download")}><Icon name="download" /></a>
-        {external === undefined ? null : <a className="icon-btn fv-external" href={external} target="_blank" rel="noopener noreferrer" aria-label={text("viewer.openTab")} title={text("viewer.openTab")}><Icon name="ext" size={20} /></a>}
+        {kind === "html" ? <button className="ui-button ui-button-variant-outline ui-button-size-sm fv-toggle" type="button" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}
+        <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-download" href={file.url} download={file.name} aria-label={text("viewer.download")} title={text("viewer.download")}><Icon name="download" /></a>
+        {external === undefined ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-external" href={external} target="_blank" rel="noopener noreferrer" aria-label={text("viewer.openTab")} title={text("viewer.openTab")}><Icon name="ext" size={20} /></a>}
       </div>
     </header>
     <div className="fv-body">{!mime && kind === "other" ? null : <Content file={file} kind={kind} source={source} />}</div>
