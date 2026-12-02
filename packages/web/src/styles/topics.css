@@ -69,6 +69,7 @@
 .conversation-header-actions { flex: 0 1 auto; min-width: 0; gap: var(--openbot-space-1); }
 .conversation-header-actions > :not(.topic-current) { flex: none; }
 .repository-tabs .agent-threads-tab.ui-sliding-tabs-trigger { width: auto; min-width: 72px; max-width: 160px; }
+.repository-tabs .repository-tab.ui-sliding-tabs-trigger:has(.repository-tab-local) { min-width: 108px; max-width: 196px; }
 .repository-tab-local.z-badge { flex: none; height: 16px; padding: 0 4px; font-size: var(--openbot-text-xs); }
 .repository-tabs .project-add > .ui-icon { --icon-size: var(--openbot-icon-md); }
 .repository-switcher.ui-button { max-width: 100%; }
