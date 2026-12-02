@@ -47,9 +47,9 @@ describe("the appearance kept in the browser", () => {
   });
 
   it("is applied as attributes, with the system's preference when it follows the system", () => {
-    expect(script.attributesOf(null, null, true)).toEqual({ theme: "light", accent: "orange", color: "#f6f5f3" });
-    expect(script.attributesOf("dark", "blue", true)).toEqual({ theme: "dark", accent: "blue", color: "#161514" });
-    expect(script.attributesOf("system", "amber", false)).toEqual({ theme: "dark", accent: "amber", color: "#161514" });
+    expect(script.attributesOf(null, null, true)).toEqual({ theme: "light", accent: "orange", color: "#ffffff" });
+    expect(script.attributesOf("dark", "blue", true)).toEqual({ theme: "dark", accent: "blue", color: "#141414" });
+    expect(script.attributesOf("system", "amber", false)).toEqual({ theme: "dark", accent: "amber", color: "#141414" });
     expect(script.concernsAppearance(themeKey)).toBe(true);
     expect(script.concernsAppearance(chatFontKey)).toBe(true);
     expect(script.concernsAppearance(null)).toBe(true);
@@ -58,8 +58,8 @@ describe("the appearance kept in the browser", () => {
 });
 
 const ground: Record<"light" | "dark", { readonly bg: string; readonly surface: string }> = {
-  dark: { bg: "#161514", surface: "#1e1d1b" },
-  light: { bg: "#f6f5f3", surface: "#ffffff" },
+  dark: { bg: "#141414", surface: "#212121" },
+  light: { bg: "#ffffff", surface: "#ffffff" },
 };
 
 function channel(value: number): number {
@@ -89,7 +89,7 @@ describe("every accent", () => {
         expect(contrast(meta, ground[theme].surface), `${accent} ${theme} text`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(meta, ground[theme].bg), `${accent} ${theme} text on the page`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(fill, on), `${accent} ${theme} button`).toBeGreaterThanOrEqual(4.5);
-        expect(values["--focus-ring"]).toContain("0.45");
+        expect(values["--focus-ring"]).toBe(`0 0 0 1px ${meta}`);
         expect(values["--accent-soft"]).toContain(theme === "light" ? "0.16" : "0.14");
       }
     }

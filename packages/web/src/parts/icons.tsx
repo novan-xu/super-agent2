@@ -101,6 +101,7 @@ const shapes = {
       <path d="M16 16l4 4" />
     </>
   ),
+  cpu: <><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M10 10h4v4h-4zM9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3" /></>,
   hub: (
     <>
       <circle cx="12" cy="12" r="2.5" />

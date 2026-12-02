@@ -1219,24 +1219,14 @@ An inbox file send opens 传输 and includes the file names within the push payl
 
 ## Interface
 
-The look and layout follow the prototype in [ui/prototype/](ui/prototype/), copied from the first Super-agent with its comments removed.
-It specifies look and layout, not behaviour.
-The finish is the owner-approved skeuomorphic material in `packages/web/src/styles/material.css`, specified in [ui/skeuomorphic-spec.md](ui/skeuomorphic-spec.md) with the geometry it must reproduce in [ui/skeuomorphic-measurements.txt](ui/skeuomorphic-measurements.txt).
+The [Open Design prototype](ui/openbot-redesign/super-agent-openbot.html) and its [production contract](ui/openbot-redesign/design-spec.md) guide the layout.
+[OpenBot's implemented source](https://github.com/nightly-labs/openbot/tree/5bc376e4d778c0ff98833aae9266706a18f75935) governs interface details such as surfaces, type, controls and motion.
+Super Agent keeps its own logo, Simplified Chinese labels and owner-selected accent.
+The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
 
 A brain turn that opens or arranges work waiting for the owner shows a compact start card in its own topic.
 The card retains the arrangement fingerprint from that turn and uses the live start choices and the same owner start route as 工作台.
 A changed arrangement cannot be started from its older card.
-
-Kept from it:
-
-- warm graphite grounds, in light and dark
-- one accent colour, for primary actions, the current item and counts that ask for attention
-- state dots in fixed hues that never take the accent colour
-- a sidebar on wide screens and a tab bar on phones
-- the navigation: 工作台, 对话, 待办, 流程, with 设置 last
-- start cards in 工作台: what can start now, and what comes after it
-
-Changed by this design:
 
 - 设置 includes 历史 and 记忆.
 - 待办 stores personal to-dos and lists in the hub, including in the local edition.
@@ -1280,7 +1270,8 @@ Changed by this design:
   Extra tabs stack in the last pane.
   A dragged tab keeps its assigned pane through reloads until the owner moves it back, switches layouts or restores the default layout.
   设置 and 远程控制 open outside the workspace.
-  The live hub and brain indicators sit in the top bar immediately before the layout buttons.
+  The rail shows separate hub and brain lamps and provider allowance rings below the primary destinations.
+  Activating a lamp or ring opens its details beside the rail.
   Desktop ticket details open in a dialog over the workspace and can be shared by URL.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
   The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.

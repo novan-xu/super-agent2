@@ -14,7 +14,7 @@ import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, topicSco
 import { initialPushFacts, pushPhase } from "./live/push.js";
 import type { Verdict } from "./live/waiting.js";
 import { Icon } from "./parts/icons.js";
-import { AllowanceDetails, AllowanceSidebar, AllowanceRings } from "./parts/Allowance.js";
+import { AllowanceDetails, AllowanceRings } from "./parts/Allowance.js";
 import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
 import { followLink, HubStatus, workspaceDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
 import { TicketPopup } from "./parts/TicketPopup.js";
@@ -228,10 +228,9 @@ export function App() {
   const hasPeers = Boolean(page.peers?.length);
   const routed = { openAddress: open, openBoardTicket, backOnPhone, clearTopicPicker, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast };
   const navigate: Navigate = (route) => openPage({ route });
-  const status = <HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} compact />;
   const contents = desktop
     ? <>
-      <DesktopWorkspace workspace={workspace} title={tabTitle} status={status} hidden={workspace.outside !== undefined}
+      <DesktopWorkspace workspace={workspace} title={tabTitle} hidden={workspace.outside !== undefined}
         layout={(mode) => apply((state) => switchLayout(state, mode), "replace")}
         reset={() => apply(() => freshWorkspace())}
         resize={(mode, sizes) => apply((state) => ({ ...state, sizes: { ...state.sizes, [mode]: sizes } }), "none")}
@@ -256,7 +255,6 @@ export function App() {
           </FilePreviewProvider>;
         }} />
       {workspace.outside === undefined ? null : <div className="desktop-outside">
-        <div className="workspace-tools">{status}</div>
         <FilePreviewProvider open={openPreview}>
           <SecondaryPage {...routed} showFailure={showFailure} address={workspace.outside.address} desktop back={
             <a className="icon-btn top-back" href={addressPath(workspaceAddress)} aria-label={text("workspace.back")} title={text("workspace.back")}
@@ -275,8 +273,8 @@ export function App() {
         navigate={navigate} destinationOf={destinationOf} hrefOf={hrefOf} fill={false}
         toast={toast}
         waiting={page.waiting.cards.length} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []} hasTransfer={canTransfer}
-        allowance={<AllowanceSidebar report={page.allowance} now={now} />}
-        collapsedAllowance={<AllowanceRings report={page.allowance} now={now} />} content={contents} />
+        allowance={<AllowanceRings report={page.allowance} now={now} />}
+        status={<HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} rail />} content={contents} />
     </div>}
     {!desktop || standalone || workspace.ticket === undefined ? null : <TicketPopup close={closeTicket}>
       <FilePreviewProvider open={openPreview}>

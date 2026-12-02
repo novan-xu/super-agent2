@@ -143,7 +143,7 @@ const views = {
     route: (fixture) => ({ view: "conversations", conversation: fixture.codeTopic }),
     ready: ".conv-main .msg-text table",
     targets: composer,
-    desktop: { "layout controls": ".workspace-mode", "panes": ".workspace-pane", "pane tabs": ".workspace-tab", "split divider": ".workspace-divider", "connection status": ".workspace-tools .workspace-status" },
+    desktop: { "layout controls": ".workspace-mode", "panes": ".workspace-pane", "pane tabs": ".workspace-tab", "split divider": ".workspace-divider", "connection status": ".side .rail-status" },
     prepare: async (page, width) => {
       if (width === "phone") return;
       await page.getByRole("button", { name: "双页", exact: true }).click();
@@ -436,7 +436,7 @@ const views = {
 
 type ViewName = keyof typeof views;
 type FileViewName = "code-preview" | "daily-preview" | "ticket-preview" | "transfer";
-type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark" };
+type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark"; readonly desktopWidth: number | undefined };
 
 async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
   for (const viewport of [{ width: 390, height: 844 }, { width: 375, height: 667 }]) {
@@ -662,20 +662,23 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
         await page.getByRole("button", { name: label, exact: true }).click();
         const problems = await page.evaluate(() => {
           const issues: string[] = [];
-          const status = document.querySelector(".workspace-tools .workspace-status")?.getBoundingClientRect();
-          const mode = document.querySelector(".workspace-mode")!.getBoundingClientRect();
-          if (status === undefined || status.width === 0 || status.right > mode.left || mode.right > innerWidth
-            || document.querySelector(".side .hub-card, .conv-toolbar .brain-chip")) issues.push("Workspace status overlaps controls or is duplicated");
+          const rail = document.querySelector(".side")!.getBoundingClientRect();
+          const status = document.querySelector(".rail-status")?.getBoundingClientRect();
+          const tools = document.querySelector(".workspace-tools")!.getBoundingClientRect();
+          if (rail.width !== 52 || status === undefined || status.right > rail.right || status.top < innerHeight / 2
+            || rail.right > tools.left || document.querySelector(".conv-toolbar .brain-chip")) issues.push("Rail or connection status is misplaced");
           for (const pane of document.querySelectorAll(".workspace-pane:has(.workspace-tab)")) {
             const tab = pane.querySelector(".workspace-tab.is-active")!;
             const sheet = pane.querySelector(".workspace-content")!;
-            if (getComputedStyle(tab).backgroundColor !== getComputedStyle(sheet).backgroundColor
-              || Math.abs(tab.getBoundingClientRect().bottom - sheet.getBoundingClientRect().top) > 1
-              || getComputedStyle(tab, "::after").content === "none"
-              || pane.querySelector(".workspace-tab .dot")) issues.push("Active tab does not join its pane");
+            if (getComputedStyle(tab).backgroundColor === "rgba(0, 0, 0, 0)"
+              || getComputedStyle(tab).borderRadius !== "8px"
+              || tab.getBoundingClientRect().bottom >= sheet.getBoundingClientRect().top
+              || pane.querySelector(".workspace-tab .dot")) issues.push("Active tab is missing its rounded selection above the sheet");
             for (const inactive of pane.querySelectorAll(".workspace-tab:not(.is-active)")) {
+              if (inactive.matches(":hover, :focus-within")) continue;
               const style = getComputedStyle(inactive);
-              if (style.backgroundColor !== "rgba(0, 0, 0, 0)" || getComputedStyle(inactive, "::before").width !== "1px") issues.push("Inactive tab must be transparent with a divider");
+              const hasDivider = inactive.previousElementSibling === null || getComputedStyle(inactive, "::before").width === "1px";
+              if (style.backgroundColor !== "rgba(0, 0, 0, 0)" || !hasDivider) issues.push("Inactive tab has an unexpected fill or is missing a divider");
             }
           }
           if (document.documentElement.scrollWidth > innerWidth) issues.push("Workspace overflows narrow desktop");
@@ -689,14 +692,29 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
 
 async function checkWorkspaceStatus(browser: Browser, url: string): Promise<void> {
   const page = await browser.newPage({ viewport: viewports.desktop });
+  page.setDefaultTimeout(12_000);
   try {
     let socket: WebSocketRoute | undefined;
     await page.routeWebSocket("**/ws", (route) => { socket = route; });
     await page.goto(url + "/code");
-    const status = page.locator(".workspace-tools .workspace-status");
+    const status = page.locator(".side .rail-status");
     await status.locator('[title="hub 在线"] .dot--ok').waitFor();
     socket!.send(JSON.stringify({ type: "brain", brain: { linked: true, model: "layout-check-model" } }));
-    await status.locator('[title="大脑 layout-check-model"] .dot--ok').waitFor();
+    const brain = status.getByRole("button", { name: "大脑 layout-check-model", exact: true });
+    await brain.locator(".dot--ok").waitFor();
+    await brain.focus();
+    await page.keyboard.press("Enter");
+    await status.locator(".rail-popover-content:popover-open").getByText("layout-check-model", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await status.locator(":popover-open").waitFor({ state: "hidden" });
+    if (!await brain.evaluate((element) => element === document.activeElement)) throw new Error("Focus left the brain status control");
+    const rings = page.locator(".side .allowance-rings");
+    await rings.getByRole("button").first().click();
+    await rings.locator(".rail-popover-content:popover-open .allowance-window").first().waitFor();
+    const popoverProblems = await checkLayout(page, "desktop", { "allowance detail": ".rail-popover-content:popover-open" });
+    if (popoverProblems.length > 0) throw new Error(popoverProblems.join("\n"));
+    await page.locator(".rail-brand").click();
+    await rings.locator(":popover-open").waitFor({ state: "hidden" });
     socket!.send(JSON.stringify({ type: "brain", brain: { linked: false, model: null } }));
     await status.locator('[title="大脑 未连接"] .dot--bad').waitFor();
     await socket!.close();
@@ -990,8 +1008,10 @@ async function checkLoadSettings(page: Page): Promise<void> {
 
 async function visit(browser: Browser, url: string, fixture: LayoutFixture, name: ViewName, width: Width, mode: Mode): Promise<void> {
   const phone = width === "phone";
+  const viewport = mode.kind === "screenshot" && !phone && mode.desktopWidth !== undefined
+    ? { ...viewports.desktop, width: mode.desktopWidth } : viewports[width];
   const page = await browser.newPage({
-    viewport: viewports[width], colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
+    viewport, colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
   page.setDefaultTimeout(0);
@@ -1048,8 +1068,19 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && name === "flows-menu") await checkRepositoryMenu(page);
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
-    const targets = { [phone ? "bottom navigation" : "sidebar"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
+    const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
+    if (mode.kind === "check" && phone) {
+      for (const [pixels, theme] of [[320, "light"], [320, "dark"], [390, "dark"]] as const) {
+        await page.emulateMedia({ colorScheme: theme });
+        await page.setViewportSize({ width: pixels, height: viewport.height });
+        await page.waitForFunction((value) => document.documentElement.dataset["theme"] === value, theme);
+        const narrowIssues = await page.evaluate(layoutProblems, { width: pixels, targets: { "bottom navigation": ".tabbar" } });
+        issues.push(...narrowIssues.map((issue) => `${theme}, ${pixels}px: ${issue}`));
+      }
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.setViewportSize(viewport);
+    }
     if (mode.kind === "check" && name === "todo-detail" && issues.length === 0) {
       const popup = page.locator(".todo-popup[open]");
       const title = page.locator(".todo-title");
@@ -1137,7 +1168,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
   try {
     await Promise.race([openView(), pageError]);
   } catch (error) {
-    throw new Error(`${name} at ${width} (${viewports[width].width}px)\n${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`${name} at ${width} (${viewport.width}px)\n${error instanceof Error ? error.message : String(error)}`);
   } finally {
     await page.context().close();
   }
@@ -1196,23 +1227,24 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { view: { type: "string" }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, help: { type: "boolean" } },
+  options: { view: { type: "string" }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "desktop-width": { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, help: { type: "boolean" } },
 });
 const names = Object.keys(views) as ViewName[];
 const widths = Object.keys(viewports) as Width[];
 const usage = [
   "pnpm layout [--page-dir <built page dir>]",
-  `pnpm screenshot --view <${names.join("|")}> [--width phone|desktop] [--out <dir>] [--theme light|dark] [--page-dir <built page dir>] [--minimal-integrations] [--remote-fixture]`,
+  `pnpm screenshot --view <${names.join("|")}> [--width phone|desktop] [--desktop-width <pixels>] [--out <dir>] [--theme light|dark] [--page-dir <built page dir>] [--minimal-integrations] [--remote-fixture]`,
 ].join("\n");
 const [command] = positionals;
+const desktopWidth = values["desktop-width"] === undefined ? undefined : Number(values["desktop-width"]);
 if (values.help) {
   process.stdout.write(`${usage}\n`);
 } else if (command === "check" && positionals.length === 1 && Object.keys(values).every((option) => option === "page-dir")) {
   await run(names, widths, { kind: "check" }, values["page-dir"]);
-} else if (command === "screenshot" && positionals.length === 1 && names.includes(values.view as ViewName) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark")) {
+} else if (command === "screenshot" && positionals.length === 1 && names.includes(values.view as ViewName) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark") && (desktopWidth === undefined || Number.isSafeInteger(desktopWidth) && desktopWidth >= 768)) {
   const out = resolve(values.out || process.env.SUPERAGENT2_ARTIFACTS_DIR || ".");
   await mkdir(out, { recursive: true });
-  await run([values.view as ViewName], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light" }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
+  await run([values.view as ViewName], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light", desktopWidth }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
 } else {
   process.stderr.write(`${usage}\n`);
   process.exitCode = 1;

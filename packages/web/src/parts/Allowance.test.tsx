@@ -1,11 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { emptyFeatures, FeatureContext } from "../live/features.js";
-import { AllowanceDetails, AllowanceRings, AllowanceSidebar } from "./Allowance.js";
+import { AllowanceDetails, AllowanceRings } from "./Allowance.js";
 
 it("only shows allowances for providers or cost reporting enabled by the hub", () => {
-  const render = (features: typeof emptyFeatures, report: Parameters<typeof AllowanceSidebar>[0]["report"] = null) => renderToStaticMarkup(
-    <FeatureContext.Provider value={features}><AllowanceSidebar report={report} now={0} /></FeatureContext.Provider>,
+  const render = (features: typeof emptyFeatures, report: Parameters<typeof AllowanceRings>[0]["report"] = null) => renderToStaticMarkup(
+    <FeatureContext.Provider value={features}><AllowanceRings report={report} now={0} /></FeatureContext.Provider>,
   );
   expect(render(emptyFeatures)).toBe("");
   const sidebar = render({ ...emptyFeatures, workerPrograms: ["antigravity"], brainProviders: ["claude"] });
@@ -30,7 +30,7 @@ describe("allowance components", () => {
     expect(details).toContain("供应商额度");
     expect(details).toContain("刷新额度");
     for (const provider of ["GPT", "Claude", "Antigravity", "DeepSeek"]) expect(details).toContain(`<strong>${provider}</strong>`);
-    const sidebar = renderToStaticMarkup(<AllowanceSidebar {...props} />);
+    const sidebar = renderToStaticMarkup(<AllowanceRings {...props} />);
     expect(sidebar).not.toContain("allowance-heading");
     expect(sidebar).not.toContain("刷新额度");
     expect(sidebar).toContain("本周");
@@ -56,7 +56,7 @@ describe("allowance components", () => {
       unavailable: [],
     };
     const props = { report, now: 100, refresh: () => undefined };
-    const sidebar = renderToStaticMarkup(<AllowanceSidebar {...props} />);
+    const sidebar = renderToStaticMarkup(<AllowanceRings {...props} />);
     expect([...sidebar.matchAll(/class="allowance-name"><strong>([^<]+)/g)].map((match) => match[1])).toEqual(["GPT", "Claude", "Antigravity", "DeepSeek"]);
     expect(sidebar.match(/本周/g)).toHaveLength(3);
     const gemini = sidebar.slice(sidebar.indexOf("<strong>Antigravity"), sidebar.indexOf("<strong>DeepSeek"));
@@ -81,8 +81,8 @@ describe("allowance components", () => {
 
 it("shows API costs under GPT, with budget thresholds and without a budget", () => {
   const base = { subscriptions: [], unavailable: [] };
-  const render = (cost: { state: "available" | "unknown"; amount: number | null; currency: string | null; readAt: number | null; budget: number | null }) => renderToStaticMarkup(<AllowanceSidebar report={{ ...base, openaiCost: cost }} now={0} />);
-  expect(renderToStaticMarkup(<AllowanceSidebar report={base} now={0} />)).not.toContain("API 本月");
+  const render = (cost: { state: "available" | "unknown"; amount: number | null; currency: string | null; readAt: number | null; budget: number | null }) => renderToStaticMarkup(<AllowanceRings report={{ ...base, openaiCost: cost }} now={0} />);
+  expect(renderToStaticMarkup(<AllowanceRings report={base} now={0} />)).not.toContain("API 本月");
   expect(render({ state: "available", amount: 12.34, currency: "USD", readAt: 1, budget: null })).toContain("API 本月 $12.34");
   expect(render({ state: "available", amount: 75, currency: "USD", readAt: 1, budget: 100 })).toContain("allowance-text--warn");
   const bad = render({ state: "available", amount: 90, currency: "USD", readAt: 1, budget: 100 });
@@ -106,8 +106,8 @@ it("renders the most-used window as a ring with accessible window and API detail
   expect(rings).toContain('allowance-ring--bad');
   expect(rings).toContain('stroke-dasharray="90 100"');
   expect(rings).toContain('allowance-ring--unknown');
-  expect(rings).toContain('aria-describedby="allowance-ring-claude"');
-  expect(rings).toContain('id="allowance-ring-claude"');
+  expect(rings).toContain('aria-label="Claude 已用 90%"');
+  expect(rings).toContain('popover="auto"');
   expect(rings).toContain('40%');
   expect(rings).toContain('API 本月 $1.00');
   expect(rings).toContain('class="allowance-reset"');
