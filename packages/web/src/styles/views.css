@@ -260,8 +260,6 @@
 .chat-font-choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .chat-font-sample { font-size: calc(var(--text-base) * var(--chat-font-scale, 1)); overflow-wrap: anywhere; }
 
-.wb-tabs-scroll, .wb-tabs-scroll:hover { scrollbar-width: none; }
-.wb-tabs-scroll::-webkit-scrollbar { display: none; }
 
 .add-machine,
 .inbox-created {

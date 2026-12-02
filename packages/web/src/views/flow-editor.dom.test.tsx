@@ -152,11 +152,11 @@ const choose = async (select: HTMLSelectElement, value: string) => {
 const problems = () => host.querySelector(".flows-status .z-badge-variant-destructive-light, .flows-status .z-badge-variant-primary-light:last-of-type")?.textContent;
 const selectNode = (node: string) => click(host.querySelector(`.flow-node[data-node='${node}'] .flow-node-head`)!);
 
-it("shows one creation state without a header band when there are no flows", async () => {
+it("shows one creation state with an empty floating bar when there are no flows", async () => {
   const fake = fakeApi();
   await act(async () => root.render(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} api={fake.api} />));
   await settle();
-  expect(host.querySelector(".flows-head")?.childElementCount).toBe(0);
+  expect(host.querySelector(".flows-bar")?.childElementCount).toBe(0);
   expect(host.textContent).not.toContain(text("flows.noPinned"));
   expect(host.querySelectorAll(".flows-canvas-empty")).toHaveLength(1);
   expect(host.querySelector(".flows-list .empty")).toBeNull();

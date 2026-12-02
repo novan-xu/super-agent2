@@ -28,11 +28,11 @@ const placements = (workspace: Workspace) => workspace.panes.map(({ tabs }) => t
 
 describe("workspace placement", () => {
   const cases: [Layout, string[][]][] = [
-    ["single", [["code", "daily", "flows", "tickets", "todos", "transfer", file.url].sort()]],
-    ["columnsTwo", [["code", "daily"], [file.url, "flows", "tickets", "todos", "transfer"].sort()]],
-    ["columnsThree", [["code", "daily"], ["tickets"], [file.url, "flows", "todos", "transfer"].sort()]],
-    ["rowsTwo", [["code", "daily"], [file.url, "flows", "tickets", "todos", "transfer"].sort()]],
-    ["rowsThree", [["code", "daily"], ["tickets"], [file.url, "flows", "todos", "transfer"].sort()]],
+    ["single", [["code", "flows", "tickets", "todos", "transfer", file.url].sort()]],
+    ["columnsTwo", [["code"], [file.url, "flows", "tickets", "todos", "transfer"].sort()]],
+    ["columnsThree", [["code"], ["tickets"], [file.url, "flows", "todos", "transfer"].sort()]],
+    ["rowsTwo", [["code"], [file.url, "flows", "tickets", "todos", "transfer"].sort()]],
+    ["rowsThree", [["code"], ["tickets"], [file.url, "flows", "todos", "transfer"].sort()]],
   ];
 
   it.each(cases)("places pages and files by priority in %s", (layout, expected) => {
@@ -42,6 +42,7 @@ describe("workspace placement", () => {
       expect(workspace.layout).toBe(layout);
     }
     expect(placements(workspace)).toEqual(expected);
+    expect(activeTab(workspace, 0)?.address.route).toEqual(daily);
   });
 
   it("ranks open types only and resorts all tabs when switching layouts", () => {
@@ -50,7 +51,7 @@ describe("workspace placement", () => {
     workspace = switchLayout(workspace, "rowsThree");
     expect(placements(workspace)).toEqual([["code"], ["tickets"], ["todos"]]);
     workspace = openTab(workspace, { route: daily });
-    expect(placements(workspace)).toEqual([["code", "daily"], ["tickets"], ["todos"]]);
+    expect(placements(workspace)).toEqual([["code"], ["tickets"], ["todos"]]);
     expect(workspace.focused).toBe(0);
   });
 

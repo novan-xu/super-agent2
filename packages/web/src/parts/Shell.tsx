@@ -94,6 +94,7 @@ export function PageFrame({ view, heading, back, subtitle, fill, actions, header
 
 export interface ShellProps {
   readonly route: PageRoute;
+  readonly shown?: readonly PageView[];
   readonly ticketFrom?: PageView;
   readonly navigate: Navigate;
   readonly destinationOf: (view: PageView) => PageRoute;
@@ -172,6 +173,7 @@ export function Shell(props: ShellProps) {
       aria-disabled={offline || undefined}
       aria-label={count(destination.view) > 0 ? `${label} ${count(destination.view)}` : label}
       aria-current={active === destination.view ? "page" : undefined}
+      data-shown={active !== destination.view && props.shown?.includes(destination.view) ? "" : undefined}
       title={label}
       onClick={destination.view === "remote" && solePeer?.online ? undefined : event => {
         if (offline) event.preventDefault();

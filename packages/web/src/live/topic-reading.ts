@@ -11,9 +11,10 @@ function readPositions(key: string): ReadingPositions {
   } catch { return {}; }
 }
 
-export function useTopicReading(topic: string | null, position: number) {
+export function useTopicReading(positions: Readonly<Record<string, number>>) {
   const [key] = useState(() => `topics.read:${remoteName() ?? ""}`);
   const [read, setRead] = useState(() => readPositions(key));
+  const wanted = JSON.stringify(Object.entries(positions).filter(([, position]) => position > 0).sort(([a], [b]) => a.localeCompare(b)));
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === key || event.key === null) setRead(readPositions(key));
@@ -22,19 +23,24 @@ export function useTopicReading(topic: string | null, position: number) {
     return () => window.removeEventListener("storage", sync);
   }, [key]);
   useEffect(() => {
-    if (topic === null || position === 0) return;
+    const marks = JSON.parse(wanted) as [string, number][];
+    if (marks.length === 0) return;
+    const behind = (known: ReadingPositions) => marks.filter(([topic, position]) => (known[topic] ?? 0) < position);
     const mark = () => {
       if (document.hidden) return;
       const saved = readPositions(key);
-      const through = Math.max(saved[topic] ?? 0, position);
-      if (through !== saved[topic]) {
-        try { localStorage.setItem(key, JSON.stringify({ ...saved, [topic]: through })); } catch {}
+      const missing = behind(saved);
+      if (missing.length > 0) {
+        try { localStorage.setItem(key, JSON.stringify({ ...saved, ...Object.fromEntries(missing) })); } catch {}
       }
-      setRead((previous) => (previous[topic] ?? 0) >= through ? previous : { ...previous, [topic]: through });
+      setRead((previous) => {
+        const stale = behind(previous);
+        return stale.length === 0 ? previous : { ...previous, ...Object.fromEntries(stale) };
+      });
     };
     mark();
     document.addEventListener("visibilitychange", mark);
     return () => document.removeEventListener("visibilitychange", mark);
-  }, [key, position, topic]);
+  }, [key, wanted]);
   return read;
 }

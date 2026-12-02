@@ -2,11 +2,9 @@ import { text } from "@super-agent2/catalog";
 import type { LocalProject, MachineStatus } from "@super-agent2/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { startCard, ticket, workStatus } from "../live/fixtures.js";
-import { initialWaiting } from "../live/waiting.js";
 import { FlowsView } from "./FlowsView.js";
 import { reachRows } from "./NewProjectDialogs.js";
-import { type ProjectItem, ProjectTabs } from "./ProjectTabs.js";
+import type { ProjectItem } from "./ProjectTabs.js";
 
 const projects: ProjectItem[] = [
   { id: "org/running", label: "Running", pinned: true },
@@ -21,17 +19,12 @@ function machine(name: string, online: boolean, reaches: NonNullable<NonNullable
   return { name, online, report: { localProjects: reaches } } as unknown as MachineStatus;
 }
 
-it("renders pinned projects of both kinds as closable tabs, with no 日常 tab", () => {
-  const running = ticket(1, { repository: "org/running", state: "working", work: workStatus() });
-  const html = renderToStaticMarkup(<ProjectTabs projects={projects} daily={false} tickets={[running]} topics={[]} waiting={{ ...initialWaiting, cards: [startCard(2, { ticket: ticket(2, { repository: "org/running" }) })] }}
-    selected="local:rhino" select={() => undefined} pin={async () => true} order={async () => true} />);
-  expect(html).toContain(text("workbench.all"));
-  expect(html).not.toContain(text("conversation.daily"));
-  expect(html.indexOf("Running")).toBeLessThan(html.indexOf("Rhino flows"));
-  expect(html).toContain(`wb-tab-local">${text("workbench.local")}</span>`);
-  expect(html).toContain('data-repository="local:rhino" class="wb-tab is-active"');
-  expect(html).not.toContain("Closed");
-  expect(html.match(/wb-tab-close/g)).toHaveLength(2);
+it("shows the shared repository in the floating bar instead of a tab row", () => {
+  const html = renderToStaticMarkup(<FlowsView projects={projects} selected="local:rhino" selectProject={() => undefined} localProjects={[local]} machines={[]} />);
+  expect(html).toContain('class="flows-bar canvas-hud"');
+  expect(html).toContain(`aria-label="${text("projects.current", { project: "Rhino flows" })}"`);
+  expect(html).not.toContain('role="tab"');
+  expect(html).toContain("V:\\Rhino");
 });
 
 it("shows one empty state without a conversation pane", () => {
@@ -39,13 +32,17 @@ it("shows one empty state without a conversation pane", () => {
   for (const key of ["flows.list", "flows.canvas"] as const) expect(html).toContain(`aria-label="${text(key)}"`);
   expect(html).toContain(text("flows.listEmpty"));
   expect(html).not.toContain(`aria-label="${text("flows.conversation")}"`);
-  expect(html).toContain(text("flows.kind.repository"));
+  expect(html).toContain('title="org/running">org/running</span>');
   expect(html).not.toContain(text("flows.machines"));
 });
 
-it("leaves the header row empty on the all tab and an empty page", () => {
-  expect(renderToStaticMarkup(<FlowsView projects={projects} selected={undefined} localProjects={[]} machines={[]} />)).toContain('<header class="flows-head"></header>');
-  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain('<header class="flows-head"></header>');
+it("keeps only the repository picker in the bar on the all and daily choices", () => {
+  for (const selected of [undefined, null]) {
+    const html = renderToStaticMarkup(<FlowsView projects={projects} selected={selected} selectProject={() => undefined} localProjects={[]} machines={[]} />);
+    expect(html).toContain(`aria-label="${text("projects.current", { project: text(selected === null ? "conversation.daily" : "workbench.all") })}"`);
+    expect(html).not.toContain("badge-mono");
+  }
+  expect(renderToStaticMarkup(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} />)).toContain('<div class="flows-bar canvas-hud"></div>');
 });
 
 it("lists the machines that reach a local project's folder and why others do not", () => {

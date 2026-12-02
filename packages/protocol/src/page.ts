@@ -17,11 +17,12 @@ export type PageRoute =
   | { readonly view: "ticket"; readonly ticket: number }
   | { readonly view: "settings"; readonly section: SettingsSection }
   | { readonly view: "schedules"; readonly proposal: string }
-  | { readonly view: "flows"; readonly flow: string }
-  | { readonly view: "flows"; readonly filter: "triggers" }
+  | { readonly view: "flows"; readonly flow: string; readonly repository?: string | null | undefined }
+  | { readonly view: "flows"; readonly filter: "triggers"; readonly repository?: string | null | undefined }
+  | { readonly view: "flows"; readonly repository?: string | null | undefined }
   | { readonly view: "todos"; readonly selection: TodoView }
   | { readonly view: "todos"; readonly todo: string }
-  | { readonly view: Exclude<PageView, "conversations" | "code" | "daily" | "tickets"> };
+  | { readonly view: Exclude<PageView, "conversations" | "code" | "daily" | "tickets" | "flows"> };
 
 export const pageAssetsPath = "/assets/";
 
@@ -102,8 +103,10 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
     if (conversation !== undefined) return undefined;
     const params = new URLSearchParams(search);
     const flow = FlowId.safeParse(params.get("flow"));
-    if (flow.success) return { view, flow: flow.data };
-    return params.get("filter") === "triggers" ? { view, filter: "triggers" } : { view };
+    const repository = ProjectName.safeParse(params.get("repository"));
+    const project = repository.success ? { repository: repository.data } : params.get("scope") === "daily" ? { repository: null } : {};
+    if (flow.success) return { view, flow: flow.data, ...project };
+    return params.get("filter") === "triggers" ? { view, filter: "triggers", ...project } : { view, ...project };
   }
   if (view === "todos") {
     if (conversation !== undefined) return undefined;
@@ -152,8 +155,14 @@ export function pagePath(route: PageRoute): string {
       return "section" in route ? `/settings/${route.section}` : "/settings";
     case "schedules":
       return "proposal" in route ? `/schedules?proposal=${encodeURIComponent(route.proposal)}` : "/schedules";
-    case "flows":
-      return "flow" in route ? `/flows?flow=${encodeURIComponent(route.flow)}` : "filter" in route ? "/flows?filter=triggers" : "/flows";
+    case "flows": {
+      const params = new URLSearchParams();
+      if ("flow" in route) params.set("flow", route.flow);
+      else if ("filter" in route) params.set("filter", "triggers");
+      if (route.repository === null) params.set("scope", "daily");
+      else if (route.repository !== undefined) params.set("repository", route.repository);
+      return params.size === 0 ? "/flows" : `/flows?${params}`;
+    }
     case "todos":
       if ("todo" in route) return `/todos?todo=${encodeURIComponent(route.todo)}`;
       if (!("selection" in route) || route.selection === "today") return "/todos";

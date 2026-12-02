@@ -37,6 +37,10 @@ describe("pageRoute", () => {
       ["/daily/topic?entry=entry-id", { view: "daily", conversation: "topic", entry: "entry-id" }],
       ["/code?repository=owner%2Fproject&stream=1", { view: "code", conversation: null, repository: "owner/project", stream: true }],
       ["/daily?stream=1", { view: "daily", conversation: null, stream: true }],
+      ["/flows?repository=owner%2Fproject", { view: "flows", repository: "owner/project" }],
+      ["/flows?scope=daily", { view: "flows", repository: null }],
+      ["/flows?filter=triggers&repository=owner%2Fproject", { view: "flows", filter: "triggers", repository: "owner/project" }],
+      ["/flows?flow=00000000-0000-4000-8000-000000000002&scope=daily", { view: "flows", flow: "00000000-0000-4000-8000-000000000002", repository: null }],
     ] as const;
     for (const [path, expected] of pages) {
       const url = new URL(path, "https://example.test");

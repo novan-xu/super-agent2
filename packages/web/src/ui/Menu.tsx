@@ -90,15 +90,17 @@ interface PanelProps {
 
 function Panel({ id, root, label, className, phase, anchor, placement, focusFirst, settle, keyDown, children }: PanelProps) {
   const panel = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<CSSProperties>({ position: "fixed", top: 0, left: 0, visibility: "hidden" });
+  const [style, setStyle] = useState<CSSProperties>({ position: "fixed", top: 0, left: 0 });
   useLayoutEffect(() => {
     const element = panel.current;
     const box = anchor();
     if (element === null || box === undefined || phase !== "open") return;
     setStyle(place(element, box, placement));
     const items = itemsOf(element);
-    const target = focusFirst ? items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0] : undefined;
+    const search = element.querySelector<HTMLElement>("[data-menu-search]");
+    const target = search ?? (focusFirst ? items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0] : undefined);
     (target ?? element).focus({ preventScroll: true });
+    items.find((item) => item.getAttribute("aria-checked") === "true")?.scrollIntoView?.({ block: "nearest" });
   }, [phase, anchor, placement, focusFirst]);
   return createPortal(<div ref={panel} id={id} role="menu" aria-label={label} tabIndex={-1} data-menu-root={root}
     data-expanded={phase === "open" ? "" : undefined} className={cx("ui-action-menu", className)} style={style}
@@ -173,6 +175,8 @@ export function Menu({ label, trigger, className, placement = "bottom-start", ch
       shut(true);
     } else if (event.key === "Tab") {
       shut(false);
+    } else if (event.target instanceof HTMLInputElement && event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
     } else if (moveFocus(event.currentTarget, event.key)) {
       event.preventDefault();
     }
@@ -242,6 +246,19 @@ export function MenuRadio({ value, checked, onSelect, closeOnSelect = false, tra
     <span>{children}</span>
     {trailing === undefined ? null : <span className="ui-menu-trailing">{trailing}</span>}
   </div>;
+}
+
+export function MenuSearch({ label, value, change }: { readonly label: string; readonly value: string; readonly change: (value: string) => void }) {
+  return <label className="ui-menu-search search-field">
+    <Icon name="search" />
+    <input type="search" data-menu-search="" aria-label={label} placeholder={label} value={value} onChange={(event) => change(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        const first = itemsOf(event.currentTarget.closest<HTMLElement>('[role="menu"]'))[0];
+        first?.click();
+      }} />
+  </label>;
 }
 
 export function MenuGroup({ label, children }: { readonly label: string; readonly children: ReactNode }) {
