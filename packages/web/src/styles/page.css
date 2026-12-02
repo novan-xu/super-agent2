@@ -621,6 +621,7 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 .flows-bar { flex-wrap: nowrap; }
 .flows-bar .flows-toolbar { flex: 0 1 auto; flex-wrap: nowrap; gap: 2px; }
 .flows-bar .flows-toolbar .flows-actions { gap: 2px; margin-inline-start: 0; }
+.flows-bar :is(.flows-actions, .flows-side) { flex-wrap: nowrap; }
 .flows-bar > .badge-mono.z-badge { height: var(--control-sm); padding-inline: var(--openbot-space-2); background: transparent; color: var(--openbot-text-secondary); }
 .flows-phone-title { display: none; }
 .flows-head h2 { min-width: 0; margin: 0; font-size: var(--text-md); }
@@ -674,7 +675,7 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
 .flows-toolbar .flows-actions { margin-inline-start: auto; }
 .flows { container: flows / inline-size; }
 @container flows (max-width: 600px) {
-  .flows-bar, .flows-bar .flows-toolbar { flex-wrap: wrap; }
+  .flows-bar, .flows-bar .flows-toolbar, .flows-bar :is(.flows-actions, .flows-side) { flex-wrap: wrap; }
   .flows-toolbar .flows-switcher { flex: 1 1 0; max-width: none; }
   .flows-toolbar .flows-more { order: 1; }
   .flows-toolbar .flows-side { order: 2; }
