@@ -39,7 +39,7 @@ import { type SettingsActions, settingsSectionEnabled, SettingsView } from "./vi
 import { RemoteView } from "./views/RemoteView.js";
 import { MoreView } from "./views/MoreView.js";
 import { TodosView } from "./views/TodosView.js";
-import { type Appearance, appearanceEvent, readAppearance, writeAppearance, themeKey, accentKey } from "./live/appearance.js";
+import { type Appearance, appearanceEvent, readAppearance, writeAppearance, themeKey, accentKey, chatFontKey } from "./live/appearance.js";
 
 const toastDuration = 4000;
 
@@ -396,12 +396,17 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
 
   useEffect(() => {
     const changed = (event: StorageEvent) => {
-      if (event.key === null || event.key === themeKey || event.key === accentKey) {
+      if (event.key === null || event.key === themeKey || event.key === accentKey || event.key === chatFontKey) {
         setAppearance(readAppearance(storageOf()));
       }
     };
+    const changedHere = () => setAppearance(readAppearance(storageOf()));
     window.addEventListener("storage", changed);
-    return () => window.removeEventListener("storage", changed);
+    window.addEventListener(appearanceEvent, changedHere);
+    return () => {
+      window.removeEventListener("storage", changed);
+      window.removeEventListener(appearanceEvent, changedHere);
+    };
   }, []);
 
   useEffect(() => {

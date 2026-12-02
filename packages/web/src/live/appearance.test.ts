@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as model from "./appearance-model.js";
 import * as script from "../theme/appearance.js";
-import { accentChoices, accentKey, appearanceEvent, readAppearance, themeChoices, themeKey, writeAppearance } from "./appearance.js";
+import { accentChoices, accentKey, appearanceEvent, chatFontKey, readAppearance, themeChoices, themeKey, writeAppearance } from "./appearance.js";
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -24,13 +24,20 @@ describe("the appearance kept in the browser", () => {
   });
 
   it("falls back to the system and the first accent, and survives a storage that throws", () => {
-    expect(readAppearance(memoryStorage())).toEqual({ theme: "system", accent: "orange" });
-    expect(readAppearance(memoryStorage({ [themeKey]: "dark", [accentKey]: "teal" }))).toEqual({ theme: "dark", accent: "teal" });
-    expect(readAppearance(memoryStorage({ [themeKey]: "neon", [accentKey]: "invalid" }))).toEqual({ theme: "system", accent: "orange" });
+    expect(readAppearance(memoryStorage())).toEqual({ theme: "system", accent: "orange", chatFont: "standard" });
+    expect(readAppearance(memoryStorage({ [themeKey]: "dark", [accentKey]: "teal" }))).toEqual({ theme: "dark", accent: "teal", chatFont: "standard" });
+    expect(readAppearance(memoryStorage({ [themeKey]: "neon", [accentKey]: "invalid" }))).toEqual({ theme: "system", accent: "orange", chatFont: "standard" });
     const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
-    expect(readAppearance(broken)).toEqual({ theme: "system", accent: "orange" });
+    expect(readAppearance(broken)).toEqual({ theme: "system", accent: "orange", chatFont: "standard" });
     expect(writeAppearance(broken, { theme: "dark" })).toBe(false);
-    expect(readAppearance(undefined)).toEqual({ theme: "system", accent: "orange" });
+    expect(readAppearance(undefined)).toEqual({ theme: "system", accent: "orange", chatFont: "standard" });
+  });
+
+  it("persists valid font choices and rejects unknown values", () => {
+    const storage = memoryStorage({ [chatFontKey]: "unknown" });
+    expect(readAppearance(storage).chatFont).toBe("standard");
+    expect(writeAppearance(storage, { chatFont: "extraLarge" })).toBe(true);
+    expect(readAppearance(storage).chatFont).toBe("extraLarge");
   });
 
   it("writes only what changed", () => {
@@ -44,6 +51,7 @@ describe("the appearance kept in the browser", () => {
     expect(script.attributesOf("dark", "blue", true)).toEqual({ theme: "dark", accent: "blue", color: "#161514" });
     expect(script.attributesOf("system", "amber", false)).toEqual({ theme: "dark", accent: "amber", color: "#161514" });
     expect(script.concernsAppearance(themeKey)).toBe(true);
+    expect(script.concernsAppearance(chatFontKey)).toBe(true);
     expect(script.concernsAppearance(null)).toBe(true);
     expect(script.concernsAppearance("other")).toBe(false);
   });

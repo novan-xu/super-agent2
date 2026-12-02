@@ -325,7 +325,7 @@ select.field { padding-right: var(--space-8); appearance: none; background-image
 .msg { display: grid; gap: var(--space-1); }
 .msg-who { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-xs); }
 .msg-who strong { color: var(--fg-2); font-size: var(--text-sm); }
-.msg-text { color: var(--fg); line-height: 1.7; overflow-wrap: anywhere; }
+.msg-text { font-size: calc(1em * var(--chat-font-scale, 1)); color: var(--fg); line-height: 1.7; overflow-wrap: anywhere; }
 .msg-text p + p { margin-top: var(--space-2); }
 .msg-text code { font-family: var(--font-mono); font-size: 0.86em; padding: 1px 5px; border-radius: 5px; background: var(--surface-warm); color: var(--fg-2); }
 .msg--me { justify-items: end; }
@@ -346,7 +346,7 @@ select.field { padding-right: var(--space-8); appearance: none; background-image
 .conv-main > .composer-wrap { overflow: hidden; scrollbar-gutter: stable; margin-block-start: -2px; padding-block-start: 2px; }
 .composer { max-width: var(--stream-max); margin: 0 auto; display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--surface); transition: border-color var(--motion-fast) var(--ease-standard), box-shadow var(--motion-fast) var(--ease-standard); }
 .composer:focus-within { border-color: var(--accent); box-shadow: var(--focus-ring); }
-.composer textarea { width: 100%; min-height: 28px; max-height: 200px; padding: var(--space-1) var(--space-2); border: 0; background: transparent; resize: none; line-height: 1.6; font-size: var(--text-base); }
+.composer textarea { width: 100%; min-height: 28px; max-height: 200px; padding: var(--space-1) var(--space-2); border: 0; background: transparent; resize: none; line-height: 1.6; font-size: calc(var(--text-base) * var(--chat-font-scale, 1)); }
 .composer textarea:focus { outline: none; box-shadow: none; }
 .composer-foot { display: flex; align-items: center; gap: var(--space-2); }
 .composer-foot .od-fill { color: var(--muted); font-size: var(--text-xs); }
@@ -532,7 +532,7 @@ select.field { padding-right: var(--space-8); appearance: none; background-image
 .tray-wait button { display: flex; align-items: center; gap: var(--space-2); width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; font-size: var(--text-sm); color: var(--fg); }
 .tray-wait button:hover { background: var(--surface); }
 .tray-turns { overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); min-height: 0; }
-.tray-turns .msg-text { font-size: var(--text-md); }
+.tray-turns .msg-text { font-size: calc(var(--text-md) * var(--chat-font-scale, 1)); }
 .tray-turns .msg--me .msg-text { max-width: 92%; }
 .tray-input { display: flex; align-items: flex-end; gap: var(--space-2); padding: var(--space-3); border-top: 1px solid var(--border-soft); }
 .tray-input textarea { flex: 1; min-height: 40px; max-height: calc(6 * 1.55em + 20px); padding: 9px var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); resize: none; line-height: 1.55; font-size: var(--text-md); }
@@ -615,7 +615,7 @@ dialog.dlg.is-leaving { animation: sink var(--motion-exit) var(--ease-in) forwar
   .conv-bar { padding: var(--space-2) var(--space-4) 0; }
   .conv-bar .od-fill { display: none; }
   .stream-inner { padding: var(--space-3) var(--space-3) var(--space-4); gap: var(--space-3); }
-  .msg-text { font-size: var(--text-md); line-height: 1.6; }
+  .msg-text { font-size: calc(var(--text-md) * var(--chat-font-scale, 1)); line-height: 1.6; }
   .msg--me .msg-text { padding: var(--space-2) var(--space-3); }
   .composer-wrap { padding: 0 var(--space-3) var(--space-2); }
   .composer { gap: var(--space-1); padding: var(--space-2); }
@@ -707,3 +707,6 @@ dialog.dlg.is-leaving { animation: sink var(--motion-exit) var(--ease-in) forwar
 .remote-peer strong { flex: 1; }
 .remote-state { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; color: var(--muted); }
 .remote-return { max-width: min(232px, 55vw); white-space: nowrap; }
+
+.chat-font-choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.chat-font-sample { font-size: calc(var(--text-base) * var(--chat-font-scale, 1)); overflow-wrap: anywhere; }
