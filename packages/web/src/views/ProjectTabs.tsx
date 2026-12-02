@@ -157,7 +157,7 @@ export function ProjectTabs({ projects, daily = true, label: tabsLabel, addLabel
         onPointerCancel={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}
         onLostPointerCapture={() => { if (drag.current !== null) window.clearTimeout(drag.current.timer); drag.current = null; setPreview(null); }}>
         <span className={`dot dot--${waits ? "warn" : running ? "ok" : "mute"}`} role="img" aria-label={text(waits ? "workbench.mark.waits" : running ? "workbench.mark.runs" : "workbench.mark.idle")} />
-        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{matching.length > 0 ? <span className="count">{matching.length}</span> : null}
+        <span className="od-truncate">{label}</span>{local ? <span className="wb-tab-local">{text("workbench.local")}</span> : null}{!daily && matching.length > 0 ? <span className="count">{matching.length}</span> : null}
       </button>
       {typeof value === "string" && !fixedTab ? <button type="button" className="wb-tab-close" aria-label={closeLabel === undefined ? text("workbench.closeRepository", { repository: value }) : closeLabel(value)} disabled={busy} onClick={() => void change(value, false)}><Icon name="x" /></button> : null}
     </div>;

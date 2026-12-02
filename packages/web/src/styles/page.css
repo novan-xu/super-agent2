@@ -368,6 +368,7 @@ ol.rows { margin: 0; padding: 0; list-style: none; }
 .wb-tabs-scroll { display: flex; align-items: center; gap: var(--space-1); flex: 1 1 auto; min-width: 0; padding: 1px; overflow-x: auto; scrollbar-width: none; }
 .wb-tabs-scroll::-webkit-scrollbar { display: none; }
 .wb-tab { display: flex; position: relative; align-items: center; flex: 0 1 140px; min-width: 96px; height: var(--control-sm); }
+.wb-tabs--daily .wb-tab[data-repository] { min-width: 132px; }
 .wb-tabs--daily .wb-tab:not([data-repository]) { flex: 0 0 auto; min-width: 0; }
 .wb-tab.is-dragging { z-index: 3; opacity: .9; transition: none; }
 .wb-tab-select { display: flex; align-items: center; gap: var(--space-1-5); min-width: 0; flex: 1; height: 100%; padding: 0 var(--space-2); border: 0; border-radius: inherit; background: transparent; color: inherit; font-size: inherit; cursor: pointer; }

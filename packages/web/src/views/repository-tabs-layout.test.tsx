@@ -32,16 +32,18 @@ it.skipIf(chrome === undefined)("shrinks tabs within the header and scrolls only
       return JSON.parse(result.stdout.match(/<pre>(.*?)<\/pre>/s)![1]!) as { viewport: number; page: number; header: number; widths: number[]; stripClient: number; stripScroll: number; add: number; activeClose: string; inactiveLabel: string };
     };
     const narrow = measure(600, 900);
-    const wide = measure(2560, 900);
+    const wide = measure(2800, 900);
     for (const result of [narrow, wide]) {
       expect(result.page).toBe(result.viewport);
       expect(result.header).toBeLessThanOrEqual(result.viewport);
       expect(result.add).toBeLessThanOrEqual(result.viewport);
       expect(result.activeClose).toBe("1");
     }
-    expect(narrow.widths.every((width) => width === 96)).toBe(true);
-    expect(Math.max(...wide.widths) - Math.min(...wide.widths)).toBeLessThan(1);
-    expect(narrow.widths[0]).toBeLessThan(wide.widths[0]!);
+    expect(narrow.widths.slice(0, 2).every((width) => width < 96)).toBe(true);
+    expect(narrow.widths.slice(2).every((width) => width === 132)).toBe(true);
+    const wideProjects = wide.widths.slice(2);
+    expect(Math.max(...wideProjects) - Math.min(...wideProjects)).toBeLessThan(1);
+    expect(narrow.widths[2]).toBeLessThan(wide.widths[2]!);
     expect(narrow.inactiveLabel).toBe("block");
     expect(narrow.stripScroll).toBeGreaterThan(narrow.stripClient);
     expect(wide.stripScroll).toBe(wide.stripClient);
