@@ -79,6 +79,7 @@ export interface SettingsViewProps {
   readonly phone?: boolean;
   readonly history?: ReactNode;
   readonly memory: ReactNode;
+  readonly allowance?: ReactNode;
   readonly sectionCounts: Readonly<Partial<Record<SettingsSection, number>>>;
   readonly section: SettingsSection | null;
   readonly settings: SettingsSnapshot | null;
@@ -1048,7 +1049,7 @@ export function settingsSectionEnabled(section: SettingsSection, settings: Setti
   return true;
 }
 
-export function SettingsView({ section, settings, tickets, appearance, actions, navigate, now, history, memory, sectionCounts, phone = false }: SettingsViewProps) {
+export function SettingsView({ section, settings, tickets, appearance, actions, navigate, now, history, memory, allowance, sectionCounts, phone = false }: SettingsViewProps) {
   const groups = settingsGroups.map((group) => ({ ...group, sections: group.sections.filter((item) => settingsSectionEnabled(item, settings)) })).filter((group) => group.sections.length > 0);
   const active = section ?? firstSection;
   const link = (target: SettingsSection | null) => {
@@ -1061,7 +1062,7 @@ export function SettingsView({ section, settings, tickets, appearance, actions, 
     }
     if (active === "history") return history;
     if (active === "memory") return memory;
-    if (active === "usage") return <UsageSection budget={settings === null || !featureEnabled(settings.features, "openaiCosts") ? undefined : settings.openaiBudget ?? null} />;
+    if (active === "usage") return <>{allowance}<UsageSection budget={settings === null || !featureEnabled(settings.features, "openaiCosts") ? undefined : settings.openaiBudget ?? null} /></>;
     if (active === "appearance") {
       return <AppearanceSection appearance={appearance} choose={actions.setAppearance} />;
     }
