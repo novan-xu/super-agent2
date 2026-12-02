@@ -46,7 +46,7 @@ export interface FailureLoop {
   failed(report: FailureReport): void;
   guide(ticket: number, guidance: GeneratedText, turn?: TicketTurn): LoopOutcome;
   describe(ticket: number, where: GeneratedText, turn?: TicketTurn): LoopOutcome;
-  answer(given: OwnerStuckAnswer): Promise<StuckAnswerOutcome>;
+  answer(given: OwnerStuckAnswer, turn?: TicketTurn): Promise<StuckAnswerOutcome>;
   ownerStopped(ticket: Ticket): void;
   cards(): StuckCard[];
   close(): void;
@@ -226,8 +226,8 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     }
   };
 
-  const answer = async (given: OwnerStuckAnswer): Promise<StuckAnswerOutcome> => {
-    if (!(await isOwner(given.assertion))) {
+  const answer = async (given: OwnerStuckAnswer, turn?: TicketTurn): Promise<StuckAnswerOutcome> => {
+    if (turn === undefined && !(await isOwner(given.assertion))) {
       return { ok: false, error: "forbidden" };
     }
     const ticket = tickets.get(given.ticket);
@@ -240,7 +240,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     const stuck = ticket.stuck;
     const words = given.request.words?.trim() ?? "";
     if (given.request.answer === "give-up") {
-      const gave = tickets.giveUp(ticket.id, ownerGaveUpReason, words);
+      const gave = tickets.giveUp(ticket.id, ownerGaveUpReason, words, turn);
       if (!gave.ok) {
         return { ok: false, error: gave.error === "not_found" ? "not_found" : "conflict" };
       }
@@ -268,7 +268,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
           throw new TicketError(`Ticket ${ticketReference(ticket)} changed meanwhile`);
         }
         return writes.resume(ticket.id, ownerResumedReason);
-      });
+      }, turn);
     } catch (error) {
       if (error instanceof TicketError) {
         return { ok: false, error: "conflict" };

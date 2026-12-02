@@ -4,13 +4,14 @@ import { type DecisionReview, type Ticket, type TicketDecision, unsettledDecisio
 import type { Tell } from "./chains.js";
 import { decisionLine } from "./reports.js";
 import { TicketError, type TicketService } from "./tickets.js";
+import type { TicketTurn } from "./ticket-versions.js";
 
 export type ReviewError = "not_found" | "conflict";
 
 export type ReviewOutcome = { readonly ok: true; readonly ticket: Ticket; readonly sent: readonly TicketDecision[] } | { readonly ok: false; readonly error: ReviewError };
 
 export interface DecisionReviews {
-  review(ticket: number, decision: number, review: DecisionReview): ReviewOutcome;
+  review(ticket: number, decision: number, review: DecisionReview, turn?: TicketTurn): ReviewOutcome;
 }
 
 export interface DecisionReviewsOptions {
@@ -37,7 +38,7 @@ export function createDecisionReviews(options: DecisionReviewsOptions): Decision
   const { tickets } = options;
   const tell: Tell = options.tell ?? (() => undefined);
   return {
-    review: (id, decision, review) => {
+    review: (id, decision, review, turn) => {
       const before = tickets.get(id);
       const found = before?.decisions.find((entry) => entry.id === decision);
       if (before === undefined || found === undefined) {
@@ -60,7 +61,7 @@ export function createDecisionReviews(options: DecisionReviewsOptions): Decision
             writes.sentDecisions(id, batch.map((entry) => entry.id));
           }
           return writes.get(id) ?? settled;
-        });
+        }, turn);
       } catch (error) {
         if (error instanceof TicketError) {
           return { ok: false, error: "conflict" };

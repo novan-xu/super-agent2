@@ -14,158 +14,93 @@ import {
   remotePath,
   remotePeerRoute,
   remotePeerPrefix,
-  type AllowanceList,
   allowancePrograms,
   BrainMessage,
   brainLinkPath,
-  ChainChoice,
   ChainStart,
-  ChoiceChange,
-  EngineTableBody,
   brainToolsPath,
   ClientMessage,
   conversationHeader,
   turnHeader,
   ConversationId,
-  DecisionReview,
-  type ConversationDetail,
-  type ConversationList,
-  type ConversationResponse,
-  type EntryResponse,
-  QuestionAnswers,
-  type StreamEntry,
-  StreamMessage,
-  type StreamPreview,
   StreamPreviewRequest,
-  type StreamPage,
   streamLargestPage,
   streamPageSize,
   streamPath,
   voicePath,
   streamPreviewPath,
   topicInScope,
-  TopicRename,
-  TopicMerge,
-  TopicMove,
   TopicScope,
-  type CommandList,
-  type CommandResponse,
-  type Health,
   HoldDecision,
-  type HoldList,
   type Identity,
-  type OutputResponse,
-  PushRemoval,
-  type PushKey,
-  type PushState,
-  PushSubscriptionRequest,
-  type Refusal,
   type ServerMessage,
-  type Session,
-  type WaitingList,
   attachmentsPath,
-  type MachineList,
-  type TicketDetail,
-  type TicketList,
-  type TicketResponse,
-  type WorkEventList,
-  type WorkerMessageResponse,
-  WorkerMessage,
   historyLargestPage,
   historyPageSize,
   historyQueryLength,
-  type MemoryList,
   largestMessageBytes,
   MemoryText,
   MemoryScope,
   positionOfCursor,
   protocolVersion,
   releaseVersionHeader,
-  RepositoryName,
   ProjectName,
-  LocalProjectChange,
-  LocalProjectCreate,
   runnerInstallPath,
   runnerLinkPath,
   runnerReleasePath,
   RunnerToHub,
   runnerTokenHeader,
-  StuckAnswerRequest,
-  MachineAddRequest,
-  MachineLoadSettings,
-  type MachineAdded,
-  type MachineRevoked,
-  MachineName,
-  ProviderOrderChange,
-  RepositoryAccountChange,
-  FlowOrderChange,
-  FlowPinChange,
-  refusalReasonLength,
-  FlowCreate,
-  FlowPropose,
-  FlowPosition,
-  FlowApprovalDecision,
-  FlowProposalDecision,
-  ModuleLibraryChange,
-  ModulePromote,
-  FlowRunStart,
   type FlowTriggerAction,
-  RepositoryPinChange,
-  RepositoryProject,
-  RepositoryAliasChange,
-  StorageSettings,
-  type SettingsSnapshot,
 } from "@super-agent2/protocol";
 import { WebSocketServer, type WebSocket } from "ws";
 import { z } from "zod";
 import { type AccessVerifier, type Admission, type OwnerProof, assertionHeader } from "./access.js";
 import { admitsLoopback, loopbackHost, loopbackOwnerProof } from "./loopback.js";
 import type { BrainTokenCheck } from "./brain-token.js";
-import type { ChainStarter, StartError, StartOutcome } from "./chains.js";
+import type { ChainStarter } from "./chains.js";
 import type { StartDefaults } from "./defaults.js";
 import type { CommandService } from "./commands.js";
 import type { ConversationService } from "./conversations.js";
 import type { HubDatabase } from "./database.js";
-import type { FailureLoop, StuckAnswerError } from "./failure-loop.js";
+import type { FailureLoop } from "./failure-loop.js";
 import type { DecisionReviews } from "./reviews.js";
 import type { TicketFiles } from "./files.js";
-import type { AttachmentStore, ChosenAttachments } from "./attachments.js";
+import type { AttachmentStore } from "./attachments.js";
 import { serveAttachments } from "./attachments-api.js";
 import type { AnswerError, ConfirmationLock, OwnerAnswer } from "./lock.js";
 import { type PageFiles, pageSecurityHeaders } from "./page.js";
 import type { PushService } from "./push-service.js";
 import type { Machine } from "./machines.js";
 import type { MemoryService, OwnerMemoryError } from "./memories.js";
-import { ScheduleAction, ScheduleId, ScheduleProposalAction, ScheduleProposalConfirm, ScheduleSave, type ScheduleHistory, type ScheduleList } from "@super-agent2/protocol";
-import { ScheduleRefused, type Schedules } from "./schedules.js";
-import { TodoCreate, TodoEdit, TodoId, TodoListCreate, TodoListEdit, TodoReminderChange, TodoReorder, todoListsPath, todoReminderSettingsPath, todosPath } from "@super-agent2/protocol";
-import { TodoRefused, type Todos } from "./todos.js";
-import { TickTickSyncChange, tickTickSyncPath } from "@super-agent2/protocol";
+import { ScheduleAction, ScheduleId } from "@super-agent2/protocol";
+import type { Schedules } from "./schedules.js";
+import { TodoId, todosPath } from "@super-agent2/protocol";
+import type { Todos } from "./todos.js";
 import type { TickTickSync } from "./ticktick-sync.js";
 import type { ReleaseSource } from "./release.js";
 import type { Runners } from "./runners.js";
 import type { TicketService } from "./tickets.js";
 import type { WorkService } from "./work.js";
-import { text } from "@super-agent2/catalog";
 import type { ToolServer } from "./tools.js";
 import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
 import type { FlowProjects } from "./flow-projects.js";
-import { FlowRefused, type Flows } from "./flows.js";
+import type { Flows } from "./flows.js";
 import type { FlowProposals } from "./flow-proposals.js";
-import { type ModuleLibrary, ModuleRefused } from "./module-library.js";
+import type { ModuleLibrary } from "./module-library.js";
 import type { FlowRuns } from "./flow-runs.js";
 import type { ProjectRepositories } from "./project-repositories.js";
-import { type LocalProjectOutcome, type LocalProjects, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
+import type { LocalProjects } from "./local-projects.js";
 import type { Settings } from "./settings.js";
-import { InboxMessage, InboxName, type Inbox } from "./inbox.js";
+import { InboxMessage, type Inbox } from "./inbox.js";
 import { serveInboxMcp } from "./inbox-mcp.js";
 import { isJson, parseJson, readBody } from "./http-json.js";
 
-export const healthPath = "/health";
-import { voiceRequest } from "./voice-api.js";
+import { createOwnerActions } from "./owner-actions.js";
 import type { VoiceService } from "./voice.js";
+
+export const healthPath = "/health";
 
 export const sessionPath = "/api/session";
 export const socketPath = peerSocketPath;
@@ -195,14 +130,10 @@ export const flowPinPath = "/api/flows/pin";
 export const flowOrderPath = "/api/flows/order";
 export const flowsPath = "/api/flows";
 export const modulesPath = "/api/modules";
-const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(confirm|discard|export))?|\/(revisions|import|runs|proposals|pause|resume|delete|layout))?$/;
+const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(export))?|\/(runs|proposals))?$/;
 const legacyProposalRoute = /^\/api\/flows\/schedule-proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-const flowRunRoute = /^\/api\/flows\/runs\/([1-9][0-9]{0,15})\/(resume|approvals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|proposals\/(0|[1-9][0-9]?))$/;
 export const localProjectsPath = "/api/local-projects";
 const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
-
-const revokeRoute = /^\/api\/machines\/([^/]{1,63})\/revoke$/;
-const storageRoute = /^\/api\/machines\/([^/]{1,63})\/storage$/;
 
 const memoryRoute = /^\/api\/memories\/([1-9][0-9]{0,15})$/;
 
@@ -213,37 +144,19 @@ const memoryStatus: Readonly<Record<OwnerMemoryError, number>> = {
   bad_request: 400,
 };
 
-const reassignRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/reassign$/;
-
-const startStatus: Readonly<Record<StartError, number>> = {
-  forbidden: 403,
-  not_found: 404,
-  conflict: 409,
-  incomplete: 409,
-  unsupported: 422,
-};
-
 const ticketRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})$/;
 
 const ticketFileRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/files\/([^/]{1,400})$/;
 
-const ticketDecisionRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/decisions\/([1-9][0-9]{0,15})$/;
-
-const ticketWorkRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/(work|messages|stop|answer)$/;
-
-const stuckAnswerStatus: Readonly<Record<StuckAnswerError, number>> = {
-  forbidden: 403,
-  not_found: 404,
-  conflict: 409,
-};
+const ticketWorkRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/work$/;
 
 const maximumWorkEvents = 5_000;
 
-export const ownerStopReason = { en: "The owner stopped it", zh: text("ticket.reason.ownerStopped") };
+export { ownerStopReason } from "./owner-actions.js";
 
 const commandRoute = /^\/api\/commands\/([0-9A-Za-z-]+)(\/output|\/stop|\/release|\/refuse)?$/;
 
-const conversationRoute = /^\/api\/conversations\/([0-9A-Za-z-]+)(\/messages|\/questions|\/interrupt|\/rename|\/archive|\/merge|\/undo-merge|\/move)?$/;
+const conversationRoute = /^\/api\/conversations\/([0-9A-Za-z-]+)$/;
 
 const defaultListLimit = 50;
 const maximumListLimit = 500;
@@ -318,44 +231,7 @@ function pathOf(request: IncomingMessage): string {
   return new URL(request.url ?? "/", "http://hub").pathname;
 }
 
-type Body =
-  | Record<string, unknown>
-  | StorageSettings
-  | Health
-  | Refusal
-  | Session
-  | CommandList
-  | CommandResponse
-  | OutputResponse
-  | HoldList
-  | ConversationList
-  | ConversationResponse
-  | ConversationDetail
-  | StreamEntry
-  | StreamPage
-  | StreamPreview
-  | EntryResponse
-  | WaitingList
-  | PushKey
-  | PushState
-  | MachineList
-  | TicketList
-  | TicketDetail
-  | TicketResponse
-  | WorkEventList
-  | WorkerMessageResponse
-  | EngineTableBody
-  | AllowanceList
-  | { readonly requested: number }
-  | MemoryList
-  | ScheduleList
-  | ScheduleHistory
-  | SettingsSnapshot
-  | MachineAdded
-  | MachineRevoked
-  | Awaited<ReturnType<typeof voiceRequest>>["body"];
-
-function sendJson(response: ServerResponse, status: number, body: Body, headOnly = false): void {
+function sendJson(response: ServerResponse, status: number, body: object, headOnly = false): void {
   const text = JSON.stringify(body);
   response.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
@@ -483,6 +359,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
     for (const client of ownerSockets) if (client.readyState === client.OPEN) client.send(JSON.stringify({ type: "transfer.changed" }));
   };
 
+  const ownerActions = createOwnerActions(options, transferChanged, { transfer, deviceTransfer });
+
   const authenticate = async (request: IncomingMessage, verify = options.verify): Promise<Identity | undefined> => {
     try {
       const result = await verify(ownerProof(request));
@@ -548,7 +426,16 @@ export function createHubServer(options: HubServerOptions): HubServer {
         aborted.abort();
       }
     });
-    const reply = await tools.handle({ body, conversation, turn, aborted: aborted.signal });
+    const reply = await tools.handle({
+      body, conversation, turn, aborted: aborted.signal,
+      ownerActions: {
+        definitions: ownerActions.definitions,
+        call(name, args, scope) {
+          const session = options.conversations?.ownerSession(scope.conversation, scope.id);
+          return ownerActions.call(name, args, { source: "brain", turn: scope, owner: session?.subject ?? "", origin: session?.origin ?? "" });
+        },
+      },
+    });
     if (aborted.signal.aborted) {
       return;
     }
@@ -707,14 +594,52 @@ export function createHubServer(options: HubServerOptions): HubServer {
       sendJson(response, 404, { error: "not_found" });
       return;
     }
-    if (path === voicePath || path.startsWith(`${voicePath}/`)) {
-      if (identity.kind !== "person") {
+    const ownerRoute = ownerActions.match({ method, pathname: path });
+    if (ownerRoute !== undefined && ownerRoute.route.adapter !== "gate" && identity.kind === "person") {
+      const { route, target } = ownerRoute;
+      const sameOrigin = isSameOrigin(request);
+      const read = () => readBody(request, route.limit);
+      if (!route.enabled()) {
+        request.resume();
+        sendJson(response, 404, { error: "not_found" });
+        return;
+      }
+      if (route.adapter === "transfer" || route.adapter === "attachment") {
+        const handled = route.adapter === "transfer"
+          ? await serveTransfer({ request, response, path, method, database: options.database, sameOrigin, readBody: read })
+          : await serveAttachments({ request, response, path, method, store: options.attachments!, sameOrigin, readBody: read });
+        if (!handled) sendJson(response, 404, { error: "not_found" });
+        return;
+      }
+      if ((route.access === "origin" || route.access === "origin-json") && !sameOrigin) {
         request.resume();
         sendJson(response, 403, { error: "forbidden" });
         return;
       }
-      const result = await voiceRequest(options.voice, identity.subject, method, path, request);
+      if ((route.access === "json" || route.access === "origin-json") && !isJson(request)) {
+        request.resume();
+        sendJson(response, 415, { error: "unsupported_media_type" });
+        return;
+      }
+      let input: unknown = {};
+      if (route.ignoreBody) request.resume();
+      else {
+        const body = await read();
+        try { input = route.emptyBody && body === "" ? {} : JSON.parse(body ?? ""); }
+        catch { input = undefined; }
+      }
+      const host = request.headers.host;
+      const origin = sameOrigin ? new URL(String(request.headers.origin)).origin
+        : host === undefined ? "" : `${options.loopback ? "http" : "https"}://${host}`;
+      const result = await route.run(target, input, { source: "page", proof: ownerProof(request), owner: identity.subject, origin });
       sendJson(response, result.status, result.body);
+      return;
+    }
+    if (path === voicePath || path.startsWith(`${voicePath}/`)) {
+      request.resume();
+      if (identity.kind !== "person") sendJson(response, 403, { error: "forbidden" });
+      else if (path === voicePath && method === "GET") sendJson(response, 200, { enabled: options.voice?.enabled === true });
+      else sendJson(response, 404, { error: "not_found" });
       return;
     }
     if (path === sessionPath && method === "GET") {
@@ -722,25 +647,17 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return;
     }
     if (path === "/api/inbox/sources" || /^\/api\/inbox\/sources\/[0-9a-f-]+\/revoke$/.test(path)) {
-      const inbox = options.inbox;
-      if (inbox === undefined || options.verifyInbox === undefined) { request.resume(); sendJson(response, 503, { error: "unavailable" }); return; }
-      if (method === "GET" && path === "/api/inbox/sources") { sendJson(response, 200, { sources: inbox.list() }); return; }
-      if (method !== "POST") { request.resume(); sendJson(response, 405, { error: "method_not_allowed" }); return; }
-      if (!ownerAction(request, response)) return;
-      const body = await readBody(request);
-      const id = /^\/api\/inbox\/sources\/([0-9a-f-]+)\/revoke$/.exec(path)?.[1];
-      if (id !== undefined) {
-        if (parseJson(body, z.object({}).strict()) === undefined) { sendJson(response, 400, { error: "bad_request" }); return; }
-        const result = await inbox.revoke(id);
-        sendJson(response, result === undefined ? 404 : 200, result ?? { error: "not_found" }); return;
-      }
-      const given = parseJson(body, z.object({ name: InboxName }).strict());
-      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return; }
-      try {
-        const result = await inbox.create(given.name);
-        if ("error" in result) { sendJson(response, result.error === "conflict" ? 409 : 503, result); return; }
-        sendJson(response, 201, result); return;
-      } catch { sendJson(response, 502, { error: "cloudflare_refused" }); return; }
+      request.resume();
+      if (options.inbox === undefined || options.verifyInbox === undefined) sendJson(response, 503, { error: "unavailable" });
+      else if (method === "GET" && path === "/api/inbox/sources") sendJson(response, 200, { sources: options.inbox.list() });
+      else sendJson(response, 405, { error: "method_not_allowed" });
+      return;
+    }
+    if (path.startsWith("/api/") && method !== "GET" && method !== "HEAD" && ownerRoute?.route.adapter !== "gate"
+      && !(method === "POST" && path === streamPreviewPath)) {
+      request.resume();
+      sendJson(response, 404, { error: "not_found" });
+      return;
     }
     if (path === holdsPath && method === "GET" && options.lock !== undefined) {
       const holds = options.lock.waiting().flatMap((hold) => {
@@ -762,115 +679,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       sendJson(response, 200, options.settings.snapshot());
       return;
     }
-    if (path === todoReminderSettingsPath && method === "PUT" && options.settings !== undefined && options.push !== undefined) {
-      if (!ownerAction(request, response)) return;
-      const given = parseJson(await readBody(request), TodoReminderChange);
-      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return; }
-      options.settings.setTodoReminders(given);
-      sendJson(response, 200, options.settings.snapshot());
-      return;
-    }
-    if (path === tickTickSyncPath && method === "PUT" && options.settings !== undefined && options.tickTickSync !== undefined) {
-      if (!ownerAction(request, response)) return;
-      const input = parseJson(await readBody(request), TickTickSyncChange);
-      if (input === undefined) { sendJson(response, 400, { error: "bad_request" }); return; }
-      if (!options.tickTickSync.setEnabled(input.enabled)) { sendJson(response, 409, { error: "conflict" }); return; }
-      sendJson(response, 200, options.settings.snapshot());
-      return;
-    }
-    if (path === "/api/settings/machine-load" && method === "PUT" && options.settings !== undefined) {
-      if (!ownerAction(request, response)) return;
-      const limits = parseJson(await readBody(request), MachineLoadSettings);
-      if (limits === undefined) { sendJson(response, 400, { error: "bad_request" }); return; }
-      options.settings.setLoadSettings(limits);
-      sendJson(response, 200, options.settings.snapshot());
-      return;
-    }
-    if ((path === machinesPath && method === "POST") || (revokeRoute.test(path) && method === "POST")) {
-      await serveMachineChange(request, response, path);
-      return;
-    }
-    const storageMachine = storageRoute.exec(path)?.[1];
-    if (storageMachine !== undefined && method === "PUT" && options.runners !== undefined) {
-      if (!ownerAction(request, response)) {
-        return;
-      }
-      const name = MachineName.safeParse(storageMachine);
-      const storage = parseJson(await readBody(request), StorageSettings);
-      if (!name.success || storage === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-      } else if (!options.runners.setStorage(name.data, storage)) {
-        sendJson(response, 404, { error: "not_found" });
-      } else {
-        sendJson(response, 200, storage);
-      }
-      return;
-    }
-    if (path === "/api/settings/openai-budget" && method === "PUT" && options.settings !== undefined) {
-      if (!ownerAction(request, response)) return;
-      const given = parseJson(await readBody(request), z.object({ budget: z.number().finite().positive().nullable() }).strict());
-      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return; }
-      options.settings.setBudget(given.budget);
-      sendJson(response, 200, { budget: options.settings.budget() });
-      return;
-    }
-    if (path === repositoryProjectsPath && method === "POST" && options.projectRepositories !== undefined && options.settings !== undefined) {
-      if (!ownerAction(request, response)) return;
-      const given = parseJson(await readBody(request), RepositoryProject);
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return;
-      }
-      const outcome = await options.projectRepositories.add(given);
-      if (!outcome.ok) {
-        sendJson(response, outcome.status, { error: outcome.error, reason: outcome.reason });
-        return;
-      }
-      options.settings.changed();
-      sendJson(response, outcome.created ? 201 : 200, { repository: outcome.repository, account: outcome.account, created: outcome.created, settings: options.settings.snapshot() });
-      return;
-    }
-    if ((path === flowPinPath || path === flowOrderPath) && method === "POST" && options.flowProjects !== undefined && options.settings !== undefined) {
-      if (!ownerAction(request, response)) return;
-      const body = await readBody(request);
-      if (path === flowPinPath) {
-        const given = parseJson(body, FlowPinChange.strict());
-        if (given === undefined) sendJson(response, 400, { error: "bad_request" });
-        else if (!options.flowProjects.setPinned(given.project, given.pinned)) sendJson(response, 404, { error: "not_found" });
-        else { options.settings.changed(); sendJson(response, 200, options.settings.snapshot()); }
-        return;
-      }
-      const given = parseJson(body, FlowOrderChange.strict());
-      if (given === undefined) sendJson(response, 400, { error: "bad_request" });
-      else if (!options.flowProjects.setOrder(given.projects)) sendJson(response, 409, { error: "pinned_set_changed" });
-      else { options.settings.changed(); sendJson(response, 200, options.settings.snapshot()); }
-      return;
-    }
-    if (((path === brainOrderPath || path === workerOrderPath || path === repositoryAccountPath) && method === "PUT") || ((path === repositoryPinPath || path === repositoryAliasPath || path === repositoryOrderPath) && method === "POST")) {
-      await serveSettingChange(request, response, path);
-      return;
-    }
-    if (path === repositoryRefreshPath && method === "POST" && options.refreshRepositories !== undefined) {
-      if (!ownerAction(request, response)) return;
-      request.resume();
-      void options.refreshRepositories();
-      sendJson(response, 202, {});
-      return;
-    }
     if (path === machinesPath && method === "GET" && options.runners !== undefined) {
       sendJson(response, 200, { machines: options.runners.statuses() });
-      return;
-    }
-    if (path === "/api/workbench/rearrange" && method === "POST" && options.conversations !== undefined) {
-      if (!ownerAction(request, response)) return;
-      const input = parseJson(await readBody(request), z.object({ repository: ProjectName.nullable().optional() }).strict());
-      if (input === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-      } else {
-        const conversation = options.conversations.rearrange(input.repository);
-        if (conversation === undefined) sendJson(response, 409, { error: "conflict" });
-        else sendJson(response, 201, { conversation });
-      }
       return;
     }
     if (path === waitingPath && method === "GET" && options.waiting !== undefined) {
@@ -878,9 +688,9 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return;
     }
     if ((path === localProjectsPath || localProjectRoute.test(path)) && options.localProjects !== undefined
-      && await serveLocalProjects(request, response, path, method, options.localProjects)) return;
+      && serveLocalProjects(response, path, method, options.localProjects)) return;
     if (path.startsWith("/api/schedules") && options.schedules !== undefined
-      && await serveSchedules(request, response, path, method, options.schedules)) return;
+      && serveSchedules(response, path, method, options.schedules)) return;
     if ((path === flowsPath || path.startsWith(`${flowsPath}/`)) && options.flows !== undefined
       && await serveFlows(request, response, path, method, options.flows)) return;
     if ((path === modulesPath || path.startsWith(`${modulesPath}/`)) && options.modules !== undefined
@@ -890,14 +700,14 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (path.startsWith("/api/transfer") && options.database !== undefined) {
       const read = method === "GET" || method === "HEAD";
       const download = read && /^\/api\/transfer\/files\/[0-9a-f]{32}(?:\/render)?$/.test(path);
-      const inboxView = transfer && (path === "/api/transfer" && read || /^\/api\/transfer\/\d+$/.test(path) && method === "DELETE");
+      const inboxView = transfer && path === "/api/transfer" && read;
       if (!deviceTransfer && !download && !inboxView) {
         request.resume(); sendJson(response, 404, { error: "not_found" }); return;
       }
-      const handled = await serveTransfer({ request, response, path, method, database: options.database, sameOrigin: isSameOrigin(request), readBody: () => readBody(request), changed: transferChanged });
+      const handled = await serveTransfer({ request, response, path, method, database: options.database, sameOrigin: isSameOrigin(request), readBody: () => readBody(request) });
       if (handled) return;
     }
-    if (path.startsWith(pushPath) && (await servePush(request, response, path, method))) {
+    if (path.startsWith(pushPath) && (servePush(response, path, method))) {
       return;
     }
     if (path.startsWith(commandsPath) && (await serveCommands(request, response, path, method))) {
@@ -945,9 +755,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (path.startsWith(ticketsPath) && (await serveTicketWork(request, response, path, method))) {
       return;
     }
-    if (path.startsWith(ticketsPath) && (await serveDecisionReview(request, response, path, method))) {
-      return;
-    }
     if (path.startsWith(memoriesPath) && options.memories !== undefined && (await serveMemories(request, response, path, method, options.memories))) {
       return;
     }
@@ -955,16 +762,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       await startChains(request, response);
       return;
     }
-    if (path === chainChoicePath && method === "POST") {
-      await changeChoice(request, response, "choose");
-      return;
-    }
-    const reassigned = reassignRoute.exec(path)?.[1];
-    if (reassigned !== undefined && method === "POST") {
-      await changeChoice(request, response, "reassign", Number(reassigned));
-      return;
-    }
-    if ((path === engineTablePath || path === allowancePath) && options.defaults !== undefined && (await serveDefaults(request, response, path, method, options.defaults))) {
+    if ((path === engineTablePath || path === allowancePath) && options.defaults !== undefined && (serveDefaults(response, path, method, options.defaults))) {
       return;
     }
     if ((method === "GET" || method === "HEAD") && (await servePage(response, path, method === "HEAD"))) {
@@ -992,113 +790,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
       "x-content-type-options": "nosniff",
     });
     response.end(outcome.script);
-  };
-
-  const serveMachineChange = async (request: IncomingMessage, response: ServerResponse, path: string): Promise<void> => {
-    const admin = options.admin;
-    if (admin === undefined) {
-      request.resume();
-      sendJson(response, 404, { error: "not_found" });
-      return;
-    }
-    if (!ownerAction(request, response)) {
-      return;
-    }
-    const body = await readBody(request);
-    const revoked = revokeRoute.exec(path)?.[1];
-    if (revoked !== undefined) {
-      const name = MachineName.safeParse(revoked);
-      if (!name.success || parseJson(body, z.object({}).strict()) === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return;
-      }
-      const outcome = await admin.revoke(name.data);
-      if (!outcome.ok) {
-        sendJson(response, 404, { error: "not_found" });
-        return;
-      }
-      options.waiting?.refresh();
-      sendJson(response, 200, { name: name.data, accessToken: outcome.accessToken });
-      return;
-    }
-    const given = parseJson(body, MachineAddRequest.strict());
-    if (given === undefined) {
-      sendJson(response, 400, { error: "bad_request" });
-      return;
-    }
-    const outcome = await admin.add({ ...given, hub: new URL(String(request.headers.origin)).origin });
-    if (!outcome.ok) {
-      if (outcome.error === "cloudflare_refused") {
-        sendJson(response, 502, { error: outcome.error, reason: outcome.reason });
-        return;
-      }
-      const status = outcome.error === "conflict" ? 409 : outcome.error === "bad_request" ? 400 : 503;
-      sendJson(response, status, { error: outcome.error });
-      return;
-    }
-    sendJson(response, 201, { name: outcome.name, system: outcome.system, command: outcome.command });
-  };
-
-  const serveSettingChange = async (request: IncomingMessage, response: ServerResponse, path: string): Promise<void> => {
-    const settings = options.settings;
-    if (settings === undefined) {
-      request.resume();
-      sendJson(response, 404, { error: "not_found" });
-      return;
-    }
-    if (!ownerAction(request, response)) {
-      return;
-    }
-    const body = await readBody(request);
-    if (path === brainOrderPath || path === workerOrderPath) {
-      const given = parseJson(body, ProviderOrderChange.strict());
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return;
-      }
-      settings.setOrder(path === brainOrderPath ? "brain" : "worker", given.order);
-      sendJson(response, 200, settings.snapshot());
-      return;
-    }
-    const repositories = options.repositories;
-    if (path === repositoryAliasPath) {
-      const given = parseJson(body, RepositoryAliasChange.strict());
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-      } else if (repositories === undefined || !repositories.setAlias(given.repository, given.alias)) {
-        sendJson(response, 404, { error: "not_found" });
-      } else {
-        settings.changed();
-        sendJson(response, 200, settings.snapshot());
-      }
-      return;
-    }
-    if (path === repositoryOrderPath) {
-      const given = parseJson(body, z.object({ repositories: z.array(RepositoryName) }).strict());
-      if (given === undefined) sendJson(response, 400, { error: "bad_request" });
-      else if (repositories === undefined || !repositories.setOrder(given.repositories)) sendJson(response, 409, { error: "pinned_set_changed" });
-      else { settings.changed(); sendJson(response, 200, settings.snapshot()); }
-      return;
-    }
-    if (path === repositoryPinPath) {
-      const given = parseJson(body, RepositoryPinChange.strict());
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-      } else if (repositories === undefined || !repositories.setPinned(given.repository, given.pinned)) {
-        sendJson(response, 404, { error: "not_found" });
-      } else {
-        settings.changed();
-        sendJson(response, 200, settings.snapshot());
-      }
-      return;
-    }
-    const given = parseJson(body, RepositoryAccountChange.strict());
-    if (given === undefined || repositories === undefined || !repositories.set(given.repository, given.account)) {
-      sendJson(response, 400, { error: "bad_request" });
-      return;
-    }
-    settings.changed();
-    sendJson(response, 200, settings.snapshot());
   };
 
   const servePage = async (response: ServerResponse, path: string, headOnly: boolean, prefix?: string): Promise<boolean> => {
@@ -1189,13 +880,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
     sendJson(response, 202, { tickets: [...outcome.tickets] });
   };
 
-  const chooseAttachments = (ids: readonly string[]): ChosenAttachments => {
-    if (ids.length === 0) {
-      return { ok: true, attachments: [] };
-    }
-    return options.attachments?.choose(ids) ?? { ok: false, reason: "There is no attachment store" };
-  };
-
   const ownerAction = (request: IncomingMessage, response: ServerResponse): boolean => {
     if (!isSameOrigin(request)) {
       request.resume();
@@ -1210,44 +894,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
     return true;
   };
 
-  const sendOutcome = (response: ServerResponse, outcome: StartOutcome): void => {
-    if (outcome.ok) {
-      options.waiting?.refresh();
-      sendJson(response, 202, { tickets: [...outcome.tickets] });
-      return;
-    }
-    sendJson(response, startStatus[outcome.error], { error: outcome.error });
-  };
-
-  const changeChoice = async (request: IncomingMessage, response: ServerResponse, action: "choose" | "reassign", ticket?: number): Promise<void> => {
-    const chains = options.chains;
-    if (chains === undefined) {
-      request.resume();
-      sendJson(response, 404, { error: "not_found" });
-      return;
-    }
-    if (!ownerAction(request, response)) {
-      return;
-    }
-    const body = await readBody(request);
-    if (action === "choose") {
-      const given = parseJson(body, ChainChoice.strict());
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return;
-      }
-      const { ticket: id, ...change } = given;
-      sendOutcome(response, await chains.choose({ assertion: ownerProof(request), ticket: id, change }));
-      return;
-    }
-    const change = parseJson(body, ChoiceChange.strict());
-    if (change === undefined || ticket === undefined) {
-      sendJson(response, 400, { error: "bad_request" });
-      return;
-    }
-    sendOutcome(response, await chains.reassign({ assertion: ownerProof(request), ticket, change }));
-  };
-
   const allowanceSnapshot = (defaults: StartDefaults) => {
     const subscriptions = defaults.subscriptions();
     const balance = defaults.balance();
@@ -1259,47 +905,9 @@ export function createHubServer(options: HubServerOptions): HubServer {
     return { subscriptions: allowancePrograms.map((program) => subscriptions[program]), balance, unavailable, ...(options.openaiCost === undefined ? {} : { openaiCost: options.openaiCost() }) };
   };
 
-  const serveDefaults = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, defaults: StartDefaults): Promise<boolean> => {
-    if (path === allowancePath) {
-      if (method === "POST") {
-        if (!ownerAction(request, response)) return true;
-        if (parseJson(await readBody(request), z.object({}).strict()) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        options.refreshOpenAICost?.();
-        sendJson(response, 200, { requested: options.runners?.refreshAllowance() ?? 0 });
-        return true;
-      }
-      if (method !== "GET") return false;
-      sendJson(response, 200, allowanceSnapshot(defaults));
-      return true;
-    }
-    if (method === "GET") {
-      sendJson(response, 200, { table: defaults.table() });
-      return true;
-    }
-    if (method !== "PUT") {
-      return false;
-    }
-    if (!ownerAction(request, response)) {
-      return true;
-    }
-    const given = parseJson(await readBody(request), EngineTableBody.strict());
-    if (given === undefined) {
-      sendJson(response, 400, { error: "bad_request" });
-      return true;
-    }
-    if (options.settings !== undefined) {
-      const outcome = options.settings.setTable(given.table);
-      if (!outcome.ok) {
-        sendJson(response, 422, { error: "unsupported" });
-        return true;
-      }
-      options.waiting?.refresh();
-      sendJson(response, 200, { table: outcome.table });
-      return true;
-    }
-    const table = defaults.setTable(given.table);
-    options.waiting?.refresh();
-    sendJson(response, 200, { table });
+  const serveDefaults = (response: ServerResponse, path: string, method: string, defaults: StartDefaults): boolean => {
+    if (method !== "GET") return false;
+    sendJson(response, 200, path === allowancePath ? allowanceSnapshot(defaults) : { table: defaults.table() });
     return true;
   };
 
@@ -1311,12 +919,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     const id = memoryRoute.exec(path)?.[1];
     const suggestion = suggestionRoute.exec(path);
     const act =
-      path === memoriesPath && method === "POST"
-        ? (body: string | undefined) => {
-            const given = parseJson(body, MemoryText.strict());
-            return given === undefined ? undefined : memories.add(given.text, given.scope);
-          }
-        : id !== undefined && method === "PUT"
+      id !== undefined && method === "PUT"
           ? (body: string | undefined) => {
               const given = parseJson(body, MemoryText.strict());
               return given === undefined ? undefined : memories.edit(Number(id), given.text, given.scope);
@@ -1350,108 +953,24 @@ export function createHubServer(options: HubServerOptions): HubServer {
     return true;
   };
 
-  const serveLocalProjects = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, projects: LocalProjects): Promise<boolean> => {
-    const scaffold = (target: { readonly id: string; readonly name: string; readonly path: string; readonly machines: readonly string[] | null }): Promise<ScaffoldOutcome> => {
-      const runners = options.runners;
-      return runners === undefined
-        ? Promise.resolve({ ok: false, status: 503, reason: "No machine can be reached." })
-        : scaffoldOnMachine(target, runners.statuses(), (machine, project) => runners.scaffold(machine, project));
-    };
-    const sendScaffoldFailure = (outcome: Extract<ScaffoldOutcome, { ok: false }>) => {
-      sendJson(response, outcome.status, { error: outcome.status === 409 ? "refused" : "unavailable", reason: outcome.reason, ...(outcome.machine === undefined ? {} : { machine: outcome.machine }) });
-    };
-    const sendProject = (outcome: LocalProjectOutcome, status: number) => {
-      if (outcome.ok) sendJson(response, status, { project: outcome.project });
-      else sendJson(response, outcome.status, { error: outcome.status === 404 ? "not_found" : "conflict", reason: outcome.reason });
-    };
-    if (path === localProjectsPath && method === "GET") {
+  const serveLocalProjects = (response: ServerResponse, path: string, method: string, projects: LocalProjects): boolean => {
+    if (method !== "GET") return false;
+    if (path === localProjectsPath) {
       sendJson(response, 200, { projects: projects.list(true) });
       return true;
     }
-    if (path === localProjectsPath && method === "POST") {
-      if (!ownerAction(request, response)) return true;
-      const given = parseJson(await readBody(request), LocalProjectCreate);
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return true;
-      }
-      if (given.scaffold !== true) {
-        sendProject(projects.create(given), 201);
-        return true;
-      }
-      const chosen = projects.idFor(given);
-      if (!chosen.ok) {
-        sendJson(response, chosen.status, { error: "conflict", reason: chosen.reason });
-        return true;
-      }
-      const outcome = await scaffold({ id: chosen.id, name: given.name, path: given.path, machines: given.machines ?? null });
-      if (!outcome.ok) {
-        sendScaffoldFailure(outcome);
-        return true;
-      }
-      const created = projects.create({ ...given, slug: chosen.id.slice("local:".length) });
-      if (created.ok) sendJson(response, 201, { project: created.project, scaffold: { machine: outcome.machine, ...outcome.result } });
-      else sendProject(created, 201);
-      return true;
-    }
     const match = localProjectRoute.exec(path);
-    if (match === null) return false;
-    const id = match[1]!;
-    if (match[2] === undefined && method === "GET") {
-      const project = projects.get(id);
-      if (project === undefined) sendJson(response, 404, { error: "not_found" });
-      else sendJson(response, 200, { project });
-      return true;
-    }
-    if (match[2] === undefined && method === "PATCH") {
-      if (!ownerAction(request, response)) return true;
-      const given = parseJson(await readBody(request), LocalProjectChange);
-      if (given === undefined) sendJson(response, 400, { error: "bad_request" });
-      else sendProject(projects.change(id, given), 200);
-      return true;
-    }
-    if (match[2] === "/scaffold" && method === "POST") {
-      if (!ownerAction(request, response)) return true;
-      request.resume();
-      const project = projects.active(id);
-      if (project === undefined) {
-        sendJson(response, 404, { error: "not_found" });
-        return true;
-      }
-      const outcome = await scaffold(project);
-      if (outcome.ok) sendJson(response, 200, { project, scaffold: { machine: outcome.machine, ...outcome.result } });
-      else sendScaffoldFailure(outcome);
-      return true;
-    }
-    if (match[2] === "/deactivate" && method === "POST") {
-      if (!ownerAction(request, response)) return true;
-      request.resume();
-      sendProject(projects.deactivate(id), 200);
-      return true;
-    }
-    return false;
+    if (match === null || match[2] !== undefined) return false;
+    const project = projects.get(match[1]!);
+    if (project === undefined) sendJson(response, 404, { error: "not_found" });
+    else sendJson(response, 200, { project });
+    return true;
   };
 
   const serveFlows = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, flows: Flows): Promise<boolean> => {
-    const refuse = (error: unknown) => {
-      if (!(error instanceof FlowRefused)) throw error;
-      const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 422;
-      sendJson(response, status, { error: error.code === "invalid" ? "invalid_flow" : error.code, reason: error.message.slice(0, refusalReasonLength), problems: [...error.problems] });
-    };
     if (path === flowsPath && method === "GET") {
       const project = new URL(request.url ?? "/", "http://hub").searchParams.get("project");
       sendJson(response, 200, { flows: flows.list(project ?? undefined) });
-      return true;
-    }
-    if (path === flowsPath && method === "POST") {
-      if (!ownerAction(request, response)) return true;
-      const given = parseJson(await readBody(request), FlowCreate);
-      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-      try {
-        sendJson(response, 201, { flow: flows.create(given.project, given.definition) });
-      } catch (error) {
-        refuse(error);
-      }
       return true;
     }
     const legacy = legacyProposalRoute.exec(path);
@@ -1461,68 +980,19 @@ export function createHubServer(options: HubServerOptions): HubServer {
       else sendJson(response, 200, { flow });
       return true;
     }
-    const runMatch = flowRunRoute.exec(path);
-    if (runMatch !== null) {
-      const runs = options.flowRuns;
-      if (method !== "POST" || runs === undefined) return false;
-      if (!ownerAction(request, response)) return true;
-      const body = await readBody(request);
-      const ticket = Number(runMatch[1]);
-      try {
-        if (runMatch[4] !== undefined) {
-          const given = parseJson(body, FlowProposalDecision);
-          if (given === undefined || options.flowProposals === undefined) { sendJson(response, given === undefined ? 400 : 404, { error: given === undefined ? "bad_request" : "not_found" }); return true; }
-          sendJson(response, 200, { proposal: options.flowProposals.decide(ticket, Number(runMatch[4]), given.accept) });
-        } else if (runMatch[2] === "resume") {
-          const run = runs.run(ticket);
-          if (parseJson(body, z.strictObject({})) === undefined || run === undefined) { sendJson(response, run === undefined ? 404 : 400, { error: run === undefined ? "not_found" : "bad_request" }); return true; }
-          const started = runs.start(run.flow, undefined, ticket);
-          sendJson(response, 201, { run: runs.run(started.id) ?? null });
-        } else {
-          const given = parseJson(body, FlowApprovalDecision);
-          if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-          sendJson(response, 200, { run: runs.decide(ticket, runMatch[3]!, given) });
-        }
-      } catch (error) {
-        refuse(error);
-      }
-      return true;
-    }
     const match = flowRoute.exec(path);
     if (match === null) return false;
     const id = match[1]!;
     const revision = match[2] === undefined ? undefined : Number(match[2]);
     const action = match[3] ?? match[4];
-    if ((action === "pause" || action === "resume" || action === "delete") && method === "POST" && options.flowAction !== undefined) {
-      if (!ownerAction(request, response)) return true;
-      if (parseJson(await readBody(request), z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-      if (!options.flowAction(id, action)) { sendJson(response, 404, { error: "not_found" }); return true; }
-      const flow = flows.get(id);
-      sendJson(response, 200, flow === undefined ? { deleted: true } : { flow });
-      return true;
-    }
     if (action === "proposals" && method === "GET" && options.flowProposals !== undefined) {
       if (flows.get(id) === undefined) sendJson(response, 404, { error: "not_found" });
       else sendJson(response, 200, { proposals: options.flowProposals.list(id) });
       return true;
     }
-    if (action === "runs" && options.flowRuns !== undefined) {
-      const runs = options.flowRuns;
-      if (method === "GET") {
-        if (flows.get(id) === undefined) sendJson(response, 404, { error: "not_found" });
-        else sendJson(response, 200, { runs: runs.list(id) });
-        return true;
-      }
-      if (method !== "POST") return false;
-      if (!ownerAction(request, response)) return true;
-      const given = parseJson(await readBody(request), FlowRunStart);
-      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-      try {
-        const started = runs.start(id, given.inputs ?? {});
-        sendJson(response, 201, { run: runs.run(started.id) ?? null });
-      } catch (error) {
-        refuse(error);
-      }
+    if (action === "runs" && method === "GET" && options.flowRuns !== undefined) {
+      if (flows.get(id) === undefined) sendJson(response, 404, { error: "not_found" });
+      else sendJson(response, 200, { runs: options.flowRuns.list(id) });
       return true;
     }
     if (method === "GET" && match[2] === undefined && action === undefined) {
@@ -1553,47 +1023,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
       response.end(text);
       return true;
     }
-    if (method !== "POST") return false;
-    const writes = (revision === undefined && (action === "revisions" || action === "import" || action === "layout")) || (revision !== undefined && (action === "confirm" || action === "discard"));
-    if (!writes) return false;
-    if (!ownerAction(request, response)) return true;
-    const body = await readBody(request);
-    try {
-      if (action === "layout") {
-        const given = parseJson(body, z.strictObject({ node: z.string().min(1).max(200), position: FlowPosition }));
-        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        flows.layout(id, given.node, given.position);
-        sendJson(response, 200, {});
-      } else if (action === "revisions") {
-        const given = parseJson(body, FlowPropose);
-        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        const result = flows.propose(id, given.definition, "editor", given.basedOn);
-        sendJson(response, 201, { flow: result.flow, revision: result.revision });
-      } else if (action === "import") {
-        const given = parseJson(body, z.unknown());
-        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        const result = flows.importRevision(id, given);
-        sendJson(response, 201, { flow: result.flow, revision: result.revision });
-      } else {
-        if (parseJson(body, z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        const flow = action === "confirm" ? flows.confirm(id, revision!) : flows.discard(id, revision!);
-        sendJson(response, 200, { flow });
-      }
-    } catch (error) {
-      refuse(error);
-    }
-    return true;
+    return false;
   };
 
   const serveModules = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, modules: ModuleLibrary): Promise<boolean> => {
-    const refuse = (error: unknown) => {
-      if (error instanceof ModuleRefused || error instanceof FlowRefused) {
-        const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : error.code === "invalid" ? 422 : 503;
-        sendJson(response, status, { error: error.code, reason: error.message.slice(0, refusalReasonLength) });
-        return;
-      }
-      throw error;
-    };
     if (path === modulesPath && method === "GET") {
       sendJson(response, 200, { library: modules.state() });
       return true;
@@ -1603,30 +1036,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
       sendJson(response, 200, { promotions: modules.promotions(flow) });
       return true;
     }
-    const action = /^\/api\/modules\/(library|refresh|promote)$/.exec(path)?.[1];
-    if (action === undefined || method !== "POST") return false;
-    if (!ownerAction(request, response)) return true;
-    const body = await readBody(request);
-    try {
-      if (action === "library") {
-        const given = parseJson(body, ModuleLibraryChange);
-        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        sendJson(response, 200, { library: await modules.enable(given.library) });
-      } else if (action === "refresh") {
-        if (parseJson(body, z.strictObject({})) === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        sendJson(response, 200, { library: await modules.refresh() });
-      } else {
-        const given = parseJson(body, ModulePromote);
-        if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-        sendJson(response, 201, { promotion: await modules.promote(given.flow, given.node, given.id) });
-      }
-    } catch (error) {
-      refuse(error);
-    }
-    return true;
+    return false;
   };
 
-  const serveSchedules = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, schedules: Schedules): Promise<boolean> => {
+  const serveSchedules = (response: ServerResponse, path: string, method: string, schedules: Schedules): boolean => {
     const parts = /^\/api\/schedules(?:\/([^/]+)(?:\/(pause|resume|delete))?)?$/.exec(path);
     if (parts === null) return false;
     const id = ScheduleId.safeParse(parts[1]);
@@ -1638,15 +1051,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       else sendJson(response, 200, result);
       return true;
     }
-    if (!(method === "POST" && id.success && action.success) || options.flowAction === undefined) return false;
-    if (!ownerAction(request, response)) return true;
-    if (parseJson(await readBody(request), z.strictObject({})) === undefined) {
-      sendJson(response, 400, { error: "bad_request" });
-      return true;
-    }
-    if (!options.flowAction(id.data, action.data)) sendJson(response, 404, { error: "not_found" });
-    else sendJson(response, 200, schedules.list());
-    return true;
+    return false;
   };
 
   const serveTodos = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, todos: Todos): Promise<boolean> => {
@@ -1656,99 +1061,15 @@ export function createHubServer(options: HubServerOptions): HubServer {
       sendJson(response, 200, todos.snapshot(selected.success ? selected.data : undefined));
       return true;
     }
-    const parts = /^\/api\/todos\/(lists\/)?([^/]+)(?:\/(reorder|handoff))?$/.exec(path);
-    const target = TodoId.safeParse(parts?.[2]);
-    const list = parts?.[1] !== undefined;
-    const action = parts?.[3];
-    const create = method === "POST" && (path === todosPath || path === todoListsPath);
-    const item = target.success && action === undefined && (method === "PUT" || (!list && method === "DELETE"));
-    const operation = target.success && method === "POST" && (action === "reorder" || (!list && action === "handoff"));
-    if (!create && !item && !operation) return false;
-    if (!ownerAction(request, response)) return true;
-    const body = await readBody(request, 64_000);
-    const input = <Schema extends z.ZodType>(schema: Schema): z.output<Schema> => {
-      const value = parseJson(body, schema);
-      if (value === undefined) throw new TodoRefused("bad_request");
-      return value;
-    };
-    try {
-      if (create) {
-        sendJson(response, 201, path === todosPath ? todos.add(input(TodoCreate)) : todos.addList(input(TodoListCreate).name));
-      } else if (target.success) {
-        const id = target.data;
-        if (method === "PUT") sendJson(response, 200, list ? todos.editList(id, input(TodoListEdit)) : todos.edit(id, input(TodoEdit)));
-        else if (action === "handoff") {
-          input(z.strictObject({}));
-          sendJson(response, 200, { topic: todos.handoff(id) });
-        } else {
-          if (action === "reorder") {
-            const placement = input(TodoReorder);
-            if (list) todos.reorderList(id, placement);
-            else todos.reorder(id, placement);
-          } else {
-            input(z.strictObject({}));
-            todos.remove(id);
-          }
-          sendJson(response, 200, { ok: true });
-        }
-      }
-    } catch (error) {
-      if (!(error instanceof TodoRefused)) throw error;
-      const status = error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 400;
-      sendJson(response, status, { error: error.code });
-    }
-    return true;
+    return false;
   };
 
-  const servePush = async (request: IncomingMessage, response: ServerResponse, path: string, method: string): Promise<boolean> => {
+  const servePush = (response: ServerResponse, path: string, method: string): boolean => {
     if (path === pushPath && method === "GET") {
       sendJson(response, 200, { publicKey: options.push?.publicKey ?? null });
       return true;
     }
-    if (path !== pushSubscriptionPath || (method !== "POST" && method !== "DELETE")) {
-      return false;
-    }
-    const push = options.push;
-    if (push === undefined) {
-      request.resume();
-      sendJson(response, 404, { error: "not_found" });
-      return true;
-    }
-    if (!isSameOrigin(request)) {
-      request.resume();
-      sendJson(response, 403, { error: "forbidden" });
-      return true;
-    }
-    if (!isJson(request)) {
-      request.resume();
-      sendJson(response, 415, { error: "unsupported_media_type" });
-      return true;
-    }
-    const body = await readBody(request);
-    if (method === "DELETE") {
-      const removal = parseJson(body, PushRemoval);
-      if (removal === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return true;
-      }
-      push.unsubscribe(removal.endpoint);
-      options.settings?.changed();
-      sendJson(response, 200, { subscribed: false });
-      return true;
-    }
-    const subscription = parseJson(body, PushSubscriptionRequest);
-    if (subscription === undefined) {
-      sendJson(response, 400, { error: "bad_request" });
-      return true;
-    }
-    const outcome = push.subscribe(subscription, new URL(String(request.headers.origin)).origin);
-    if (outcome === "saved") {
-      options.settings?.changed();
-      sendJson(response, 200, { subscribed: true });
-    } else {
-      sendJson(response, outcome === "invalid" ? 400 : 409, { error: outcome === "invalid" ? "bad_request" : "conflict" });
-    }
-    return true;
+    return false;
   };
 
   const serveCommands = async (request: IncomingMessage, response: ServerResponse, path: string, method: string): Promise<boolean> => {
@@ -1781,16 +1102,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
         return false;
       }
       sendJson(response, 200, { chunks: options.commands.output(id, after) });
-      return true;
-    }
-    if (action === "/stop" && method === "POST") {
-      request.resume();
-      if (!isJson(request)) {
-        sendJson(response, 415, { error: "unsupported_media_type" });
-        return true;
-      }
-      const stopped = options.commands.stop(id) ?? command;
-      sendJson(response, 202, { command: stopped });
       return true;
     }
     if ((action === "/release" || action === "/refuse") && method === "POST") {
@@ -1853,109 +1164,13 @@ export function createHubServer(options: HubServerOptions): HubServer {
       });
       return true;
     }
-    if (path === conversationsPath && method === "POST") {
-      if (!isJson(request)) {
-        request.resume();
-        sendJson(response, 415, { error: "unsupported_media_type" });
-        return true;
-      }
-      const body = await readBody(request);
-      const given = parseJson(body === "" ? "{}" : body, z.object({ title: z.string().trim().max(120).optional(), scope: TopicScope.optional() }));
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return true;
-      }
-      sendJson(response, 201, { conversation: conversations.create(given.title, false, given.scope) });
-      return true;
-    }
-    const match = conversationRoute.exec(path);
-    const id = match?.[1];
-    if (path !== streamPath && (id === undefined || conversations.get(id) === undefined)) {
-      return false;
-    }
-    const action = match?.[2];
-    if (id !== undefined && action === undefined && method === "GET") {
+    const id = conversationRoute.exec(path)?.[1];
+    if (id !== undefined && method === "GET") {
       const detail = conversations.detail(id);
       if (detail === undefined) {
         return false;
       }
       sendJson(response, 200, detail);
-      return true;
-    }
-    if (id !== undefined && action === "/questions" && method === "POST") {
-      if (!isJson(request)) { request.resume(); sendJson(response, 415, { error: "unsupported_media_type" }); return true; }
-      const given = parseJson(await readBody(request), z.object({ id: z.string().min(1), answers: QuestionAnswers }));
-      if (given === undefined) { sendJson(response, 400, { error: "bad_request" }); return true; }
-      const entry = conversations.answerQuestions(id, given.id, given.answers);
-      if (entry === undefined) sendJson(response, 409, { error: "conflict" });
-      else sendJson(response, 202, { entry });
-      return true;
-    }
-    if ((path === streamPath || action === "/messages") && method === "POST") {
-      if (!isJson(request)) {
-        request.resume();
-        sendJson(response, 415, { error: "unsupported_media_type" });
-        return true;
-      }
-      const message = parseJson(await readBody(request), StreamMessage);
-      if (message === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return true;
-      }
-      const chosen = chooseAttachments(message.attachments);
-      if (!chosen.ok) {
-        sendJson(response, 409, { error: "conflict" });
-        return true;
-      }
-      const sent = await conversations.sendOwner(id === undefined
-        ? { ...message, attachments: chosen.attachments }
-        : { id: message.id, conversation: id, text: message.text, attachments: chosen.attachments, quotedMessage: message.quotedMessage });
-      if (!sent.ok) {
-        if (sent.error === "not_found") return false;
-        sendJson(response, 409, { error: "conflict" });
-      } else {
-        sendJson(response, 202, id === undefined ? sent.item : { entry: sent.item.entry });
-      }
-      return true;
-    }
-    if (id !== undefined && method === "POST" && (action === "/rename" || action === "/archive" || action === "/merge" || action === "/undo-merge" || action === "/move")) {
-      if (!isJson(request)) {
-        request.resume();
-        sendJson(response, 415, { error: "unsupported_media_type" });
-        return true;
-      }
-      const body = await readBody(request);
-      const rename = action === "/rename" ? parseJson(body, TopicRename) : undefined;
-      const merge = action === "/merge" || action === "/undo-merge" ? parseJson(body, TopicMerge) : undefined;
-      const move = action === "/move" ? parseJson(body, TopicMove) : undefined;
-      const result = rename !== undefined ? conversations.rename(id, rename.title)
-        : merge !== undefined ? (action === "/merge" ? conversations.merge : conversations.undoMerge)(id, merge.destination)
-        : move !== undefined ? conversations.move(move.message, move.destination, id)
-        : action === "/archive" ? conversations.archive(id) : undefined;
-      if (result === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-      } else if (!result.ok) {
-        sendJson(response, result.error === "not_found" ? 404 : 409, { error: result.error });
-      } else {
-        const topic = conversations.get(result.value);
-        if (topic === undefined) {
-          return false;
-        }
-        sendJson(response, 200, { conversation: topic });
-      }
-      return true;
-    }
-    if (id !== undefined && action === "/interrupt" && method === "POST") {
-      request.resume();
-      if (!isJson(request)) {
-        sendJson(response, 415, { error: "unsupported_media_type" });
-        return true;
-      }
-      const conversation = conversations.interrupt(id);
-      if (conversation === undefined) {
-        return false;
-      }
-      sendJson(response, 202, { conversation });
       return true;
     }
     return false;
@@ -2020,29 +1235,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
     return true;
   };
 
-  const serveDecisionReview = async (request: IncomingMessage, response: ServerResponse, path: string, method: string): Promise<boolean> => {
-    const reviews = options.reviews;
-    const route = ticketDecisionRoute.exec(path);
-    if (reviews === undefined || route?.[1] === undefined || route[2] === undefined || method !== "POST") {
-      return false;
-    }
-    if (!ownerAction(request, response)) {
-      return true;
-    }
-    const given = parseJson(await readBody(request), DecisionReview);
-    if (given === undefined) {
-      sendJson(response, 400, { error: "bad_request" });
-      return true;
-    }
-    const outcome = reviews.review(Number(route[1]), Number(route[2]), given);
-    if (!outcome.ok) {
-      sendJson(response, outcome.error === "not_found" ? 404 : 409, { error: outcome.error });
-      return true;
-    }
-    sendJson(response, 202, { ticket: outcome.ticket });
-    return true;
-  };
-
   const serveTicketWork = async (request: IncomingMessage, response: ServerResponse, path: string, method: string): Promise<boolean> => {
     const tickets = options.tickets;
     const work = options.work;
@@ -2054,78 +1246,12 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (tickets.get(id) === undefined) {
       return false;
     }
-    if (route[2] === "work") {
-      if (method !== "GET" || work === undefined) {
-        return false;
-      }
-      const url = new URL(request.url ?? "/", "http://hub");
-      const after = integerParameter(url, "after", 0, Number.MAX_SAFE_INTEGER);
-      const limit = integerParameter(url, "limit", maximumWorkEvents, maximumWorkEvents);
-      if (after === undefined || limit === undefined) {
-        return false;
-      }
-      sendJson(response, 200, { events: work.events(id, after, limit) });
-      return true;
-    }
-    if (method !== "POST") {
-      return false;
-    }
-    if (!ownerAction(request, response)) {
-      return true;
-    }
-    if (route[2] === "answer") {
-      const loop = options.loop;
-      if (loop === undefined) {
-        request.resume();
-        sendJson(response, 404, { error: "not_found" });
-        return true;
-      }
-      const given = parseJson(await readBody(request), StuckAnswerRequest.strict());
-      if (given === undefined) {
-        sendJson(response, 400, { error: "bad_request" });
-        return true;
-      }
-      const outcome = await loop.answer({ assertion: ownerProof(request), ticket: id, request: given });
-      if (!outcome.ok) {
-        sendJson(response, stuckAnswerStatus[outcome.error], { error: outcome.error });
-        return true;
-      }
-      options.waiting?.refresh();
-      sendJson(response, 202, { ticket: outcome.ticket });
-      return true;
-    }
-    if (route[2] === "stop") {
-      await readBody(request);
-      const result = tickets.stop(id, ownerStopReason);
-      if (!result.ok) {
-        sendJson(response, result.error === "not_found" ? 404 : 409, { error: result.error === "not_found" ? "not_found" : "conflict" });
-        return true;
-      }
-      options.loop?.ownerStopped(result.ticket);
-      sendJson(response, 202, { ticket: result.ticket });
-      return true;
-    }
-    if (work === undefined) {
-      request.resume();
-      sendJson(response, 404, { error: "not_found" });
-      return true;
-    }
-    const given = parseJson(await readBody(request), WorkerMessage);
-    if (given === undefined) {
-      sendJson(response, 400, { error: "bad_request" });
-      return true;
-    }
-    const chosen = chooseAttachments(given.attachments);
-    if (!chosen.ok) {
-      sendJson(response, 409, { error: "conflict" });
-      return true;
-    }
-    const sent = work.message(id, given.text, "owner", chosen.attachments);
-    if (!sent.ok) {
-      sendJson(response, 409, { error: "conflict" });
-      return true;
-    }
-    sendJson(response, 202, { id: sent.id });
+    if (method !== "GET" || work === undefined) return false;
+    const url = new URL(request.url ?? "/", "http://hub");
+    const after = integerParameter(url, "after", 0, Number.MAX_SAFE_INTEGER);
+    const limit = integerParameter(url, "limit", maximumWorkEvents, maximumWorkEvents);
+    if (after === undefined || limit === undefined) return false;
+    sendJson(response, 200, { events: work.events(id, after, limit) });
     return true;
   };
 
