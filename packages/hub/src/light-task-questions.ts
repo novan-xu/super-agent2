@@ -25,6 +25,7 @@ export function createLightTaskQuestions({ connection }: HubDatabase) {
   const exists = connection.prepare("SELECT 1 FROM light_task_questions WHERE entry = ?");
   const insert = connection.prepare("INSERT INTO light_task_questions (entry, ticket, attempt) VALUES (?, ?, ?)");
   const answered = connection.prepare("UPDATE light_task_questions SET answered_by = ? WHERE entry = ?");
+  const answeredByWorkerMessage = connection.prepare("UPDATE light_task_questions SET answered_by = entry WHERE ticket = ? AND attempt = ? AND answered_by IS NULL");
 
   return {
     context: (topic: string, message: string): string => {
@@ -48,6 +49,7 @@ export function createLightTaskQuestions({ connection }: HubDatabase) {
       if (row === undefined) return undefined;
       return { ...OwnerBody.parse(JSON.parse(row.body)), record: () => answered.run(row.owner, row.entry) };
     },
+    workerMessaged: (ticket: number, attempt: number) => answeredByWorkerMessage.run(ticket, attempt),
   };
 }
 

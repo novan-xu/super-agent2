@@ -1142,6 +1142,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       updateSeq.run(message.seq, attempt.ticket_id, attempt.attempt);
       if (event.kind === "message") {
         messages.delivered(attempt.ticket_id, event.id);
+        if (event.from === "brain") options.lightQuestions?.workerMessaged(attempt.ticket_id, attempt.attempt);
       }
       const live = attempt.state === "preparing" || attempt.state === "running";
       switch (event.kind) {

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tokenVariable } from "./identity.js";
@@ -234,6 +234,50 @@ describe("a task worker on the runner", () => {
     writeFileSync(antigravityTaskPaths(paths, 24).handback, JSON.stringify({ report: { en: "Done", zh: "写好了" } }));
     await finishTurn(restarted, resumed);
     expect(await ended(24)).toMatchObject({ kind: "delivered", report: { zh: "写好了" } });
+  });
+
+  it("clears a light question when the brain replies and delivers the hand-back", async () => {
+    const works = start();
+    works.receive({ type: "work.task", task: writingTask(97, { light: true }) });
+    const handle = await programs.prompted(1);
+    const paths = antigravityTaskPaths(taskPaths(home, 97), 97);
+    writeFileSync(taskQuestionPath(paths), JSON.stringify({ question: "Ready?" }));
+    await finishTurn(works, handle);
+    expect(existsSync(taskQuestionPath(paths))).toBe(false);
+    works.receive({ type: "work.message", ticket: 97, attempt: 1, id: "brain-answer", from: "brain", text: "Yes" });
+    await programs.changed.until(() => handle.prompts.length === 2);
+    writeFileSync(paths.handback, JSON.stringify({ report: summary }));
+    await finishTurn(works, handle);
+    expect(await ended(97)).toMatchObject({ kind: "delivered", outcome: "done" });
+    expect(events(97).filter(({ event }) => event.kind === "question")).toHaveLength(1);
+  });
+
+  it("does not raise an already recorded question again at the next turn end", async () => {
+    const works = start();
+    works.receive({ type: "work.task", task: writingTask(98, { light: true }) });
+    const handle = await programs.prompted(1);
+    const paths = antigravityTaskPaths(taskPaths(home, 98), 98);
+    const question = JSON.stringify({ question: "Ready?" });
+    writeFileSync(taskQuestionPath(paths), question);
+    await finishTurn(works, handle);
+    writeFileSync(taskQuestionPath(paths), question);
+    writeFileSync(paths.handback, JSON.stringify({ report: summary }));
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    expect(await ended(98)).toMatchObject({ kind: "delivered", outcome: "done" });
+    expect(events(98).filter(({ event }) => event.kind === "question")).toHaveLength(1);
+  });
+
+  it("delivers a valid hand-back written after an unrecorded question", async () => {
+    const works = start();
+    works.receive({ type: "work.task", task: writingTask(99, { light: true }) });
+    const handle = await programs.prompted(1);
+    const paths = antigravityTaskPaths(taskPaths(home, 99), 99);
+    writeFileSync(taskQuestionPath(paths), JSON.stringify({ question: "Ready?" }));
+    utimesSync(taskQuestionPath(paths), new Date(0), new Date(0));
+    writeFileSync(paths.handback, JSON.stringify({ report: summary }));
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    expect(await ended(99)).toMatchObject({ kind: "delivered", outcome: "done" });
+    expect(events(99).filter(({ event }) => event.kind === "question")).toHaveLength(0);
   });
 
   it("stops and removes the scratch folder without touching Git, and lists the work after a restart", async () => {
