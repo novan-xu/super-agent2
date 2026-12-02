@@ -511,6 +511,19 @@
 }
 :root .top--workbench:has(.wb-tab:first-child:not(.is-active))::before { display: block; }
 :root .top--workbench:has(.wb-tab:first-child:not(.is-active):hover)::before { --mat-folder: var(--mat-folder-hover); }
+:root .workspace-pane-bar:has(.workspace-tab:first-child:not(.is-active))::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(100% - 1px);
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--mat-folder-edge), var(--mat-folder-edge)) left top / 1px 5px no-repeat,
+    radial-gradient(circle at 100% 100%, transparent 9px, var(--mat-folder) 9.5px);
+}
+:root .workspace-pane-bar:has(.workspace-tab:first-child:not(.is-active):hover)::before { --mat-folder: var(--mat-folder-hover); }
 :root :is(.wb-tab, .workspace-tab):not(.is-active) > :is(.wb-tab-select, a[role="tab"]) { color: var(--fg-2); }
 :root :is(.wb-tab, .workspace-tab):not(.is-active):hover > :is(.wb-tab-select, a[role="tab"]) { color: var(--fg); }
 

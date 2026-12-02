@@ -14,7 +14,7 @@
 .workspace-options button { position: absolute; top: calc(100% + 4px); right: 0; z-index: 6; white-space: nowrap; background: var(--surface); box-shadow: var(--elev-raised); }
 .workspace-grid { display: grid; min-width: 0; min-height: 0; margin: 4px; }
 .workspace-pane { container: workspace-pane / size; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: clip; border-radius: var(--radius-md); background: var(--side-bg); }
-.workspace-pane-bar { display: flex; align-items: center; min-width: 0; }
+.workspace-pane-bar { display: flex; position: relative; z-index: 1; align-items: center; min-width: 0; }
 .workspace-tabs { display: flex; align-items: end; flex: 1; min-width: 0; min-height: 38px; padding: 3px var(--mat-tab-foot) 0 1px; overflow-x: auto; scrollbar-width: none; }
 .workspace-tabs::-webkit-scrollbar { display: none; }
 .workspace-pane-bar .workspace-link { flex: none; width: 26px; height: 26px; min-height: 26px; margin-inline: 4px; color: var(--muted); }
