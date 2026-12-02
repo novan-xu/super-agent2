@@ -1760,6 +1760,10 @@ export const migrations: readonly Migration[] = [
       END;
     `,
   },
+  {
+    version: 93,
+    sql: `ALTER TABLE health_incidents ADD COLUMN recovered_since INTEGER;`,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

@@ -10,6 +10,7 @@ import type { RunnerLink } from "./runners.js";
 import { keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { testCredentials } from "./testing/commands.js";
 import { startTestHub } from "./testing/http.js";
+import { createHealthNotices } from "./health-notices.js";
 
 let directory: string;
 let clock: TestClock;
@@ -116,6 +117,9 @@ it("excludes limits, delays overload and offline incidents, and recovers once", 
   connect(running, report);
   clock.advance(1);
   running.defaults.recovered("codex", clock.now());
+  expect(notices(running, "daily")).toHaveLength(5);
+  clock.advance(15 * 60000 - 1);
+  tick();
   expect(notices(running, "daily")).toHaveLength(6);
 });
 
@@ -149,6 +153,79 @@ it("keeps the offline grace period across a hub restart", async () => {
   tick();
   expect(notices(running, "daily")).toHaveLength(1);
   connect(running, report);
+  expect(notices(running, "daily")).toHaveLength(1);
+  clock.advance(15 * 60000);
+  tick();
+  expect(notices(running, "daily")).toHaveLength(2);
+});
+
+it("suppresses repeated brief reconnects and recovers after a continuous stable period", async () => {
+  const running = await start();
+  running.machines.add({ name: "pc", accessClientId: "pc-client" });
+  const device = createPushDevice();
+  running.push?.subscribe({ endpoint: "http://127.0.0.1:9/device", keys: { p256dh: device.p256dh, auth: device.auth }, applicationServerKey: keys.publicKey }, "http://localhost");
+  let link = connect(running, report);
+  for (let i = 0; i < 3; i++) {
+    link.closed();
+    clock.advance(16 * 60000);
+    tick();
+    link = connect(running, report);
+    expect(running.runners.statuses().find((machine) => machine.name === "pc")?.online).toBe(true);
+    clock.advance(60000);
+    tick();
+  }
+  await running.push?.idle();
+  expect(notices(running, "daily")).toHaveLength(1);
+  expect(bodies).toHaveLength(1);
+  clock.advance(14 * 60000 - 1);
+  tick();
+  expect(notices(running, "daily")).toHaveLength(1);
+  clock.advance(1);
+  tick();
+  tick();
+  expect(notices(running, "daily")).toHaveLength(2);
+  expect(notices(running, "daily")[1]).toContain("恢复");
+  expect(notices(running, "code")).toEqual(notices(running, "daily"));
+  expect(running.database.connection.prepare("SELECT * FROM health_incidents WHERE key = 'machine:pc'").get()).toBeUndefined();
+  expect(bodies).toHaveLength(1);
+});
+
+it("persists a pending recovery when the notice service restarts while the machine stays online", async () => {
+  const running = await start();
+  running.machines.add({ name: "pc", accessClientId: "pc-client" });
+  const link = connect(running, report);
+  link.closed();
+  clock.advance(600000);
+  tick();
+  connect(running, report);
+  const recoveredSince = clock.now();
+  clock.advance(5 * 60000);
+  const service = createHealthNotices({ database: running.database, clock, runners: running.runners, defaults: running.defaults, conversations: running.conversations, ticker: () => () => undefined, report: (line) => { throw new Error(line); } });
+  expect(running.database.connection.prepare("SELECT recovered_since FROM health_incidents WHERE key = 'machine:pc'").get()?.["recovered_since"]).toBe(recoveredSince);
+  clock.advance(10 * 60000);
+  tick();
+  expect(notices(running, "daily")).toHaveLength(2);
+  service.close();
+});
+
+it("restarts the stability window if a hub restart observes the runner offline", async () => {
+  let running = await start();
+  running.machines.add({ name: "pc", accessClientId: "pc-client" });
+  const link = connect(running, report);
+  link.closed();
+  clock.advance(600000);
+  tick();
+  connect(running, report);
+  clock.advance(5 * 60000);
+  await running.close();
+  hub = undefined;
+  running = await start();
+  connect(running, report);
+  clock.advance(10 * 60000);
+  tick();
+  expect(notices(running, "daily")).toHaveLength(1);
+  clock.advance(5 * 60000);
+  tick();
   expect(notices(running, "daily")).toHaveLength(2);
 });
 

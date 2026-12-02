@@ -10,7 +10,8 @@ import type { PushService } from "./push-service.js";
 import type { Ticker } from "./verification.js";
 
 const grace = 10 * 60 * 1000;
-const Incident = z.object({ key: z.string(), kind: z.string(), since: z.number(), active: z.number(), description: z.string() });
+const recoveryStability = 15 * 60 * 1000;
+const Incident = z.object({ key: z.string(), kind: z.string(), since: z.number(), active: z.number(), description: z.string(), recovered_since: z.number().nullable() });
 type Candidate = { kind: "machine" | "program" | "provider"; description: string; delay: number };
 const limitWords = /quota|rate.?limit|usage.?limit|\blimit\b|额度|配额|subscription.*(?:exhaust|used.up)|resource.?exhausted|too many requests|\b429\b|balance|credits|spend.?cap/i;
 const oneLine = (value: string) => [...value.replace(/\s+/gu, " ").trim()].slice(0, 300).join("");
@@ -30,6 +31,7 @@ export function createHealthNotices(options: {
   const all = db.prepare("SELECT * FROM health_incidents ORDER BY key");
   const save = db.prepare("INSERT INTO health_incidents (key, kind, since, active, description) VALUES (?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET active = excluded.active, description = excluded.description");
   const remove = db.prepare("DELETE FROM health_incidents WHERE key = ?");
+  const pendingRecovery = db.prepare("UPDATE health_incidents SET recovered_since = ? WHERE key = ?");
   let scanning = false;
   const scan = () => {
     if (scanning) return;
@@ -68,6 +70,7 @@ export function createHealthNotices(options: {
           const since = old?.since ?? now;
           const active = old?.active === 1 || now - since >= candidate.delay;
           save.run(key, candidate.kind, since, active ? 1 : 0, candidate.description);
+          if (old?.recovered_since !== null && old?.recovered_since !== undefined) pendingRecovery.run(null, key);
           if (active && old?.active !== 1) {
             const message = text("notice.healthProblem", { description: candidate.description });
             notices.push({ result: options.conversations.writeHealthNotice(message), message, key, start: true });
@@ -75,6 +78,11 @@ export function createHealthNotices(options: {
         }
         for (const [key, old] of existing) {
           if (candidates.has(key)) continue;
+          if (old.kind === "machine" && old.active === 1 && byName.get(key.slice("machine:".length))?.online === true) {
+            const recoveredSince = old.recovered_since ?? now;
+            if (old.recovered_since === null) pendingRecovery.run(recoveredSince, key);
+            if (now - recoveredSince < recoveryStability) continue;
+          }
           if (old.kind === "program") {
             const machineName = key.split(":")[1];
             const machine: MachineStatus | undefined = machineName === undefined ? undefined : byName.get(machineName);
