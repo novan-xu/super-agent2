@@ -220,8 +220,10 @@ const TAB_SCROLL_MARGIN = 16;
 function revealSelectedTab(scroller: HTMLElement) {
   const selected = scroller.querySelector<HTMLElement>('[aria-selected="true"]');
   if (!selected) return;
-  const start = selected.offsetLeft - TAB_SCROLL_MARGIN;
-  const end = selected.offsetLeft + selected.offsetWidth + TAB_SCROLL_MARGIN - scroller.clientWidth;
+  const box = selected.getBoundingClientRect();
+  const left = box.left - scroller.getBoundingClientRect().left - scroller.clientLeft + scroller.scrollLeft;
+  const start = left - TAB_SCROLL_MARGIN;
+  const end = left + box.width + TAB_SCROLL_MARGIN - scroller.clientWidth;
   if (scroller.scrollLeft > start) scroller.scrollTo({ left: start, behavior: "smooth" });
   else if (scroller.scrollLeft < end) scroller.scrollTo({ left: end, behavior: "smooth" });
 }

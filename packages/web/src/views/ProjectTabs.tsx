@@ -66,7 +66,6 @@ export function ProjectTabs({ projects, daily = true, compact = false, label: ta
   const pinned = projects.filter((row) => row.pinned && row.fixed !== true);
   const fixed = projects.filter((row) => row.fixed === true);
   const names = pinned.map((row) => row.id);
-  const pinnedKey = JSON.stringify(names);
   const displayed = preview === null ? pinned : preview.names.map((name) => pinned.find((row) => row.id === name)).filter((row): row is ProjectItem => row !== undefined);
   const shown = (id: string) => [...pinned, ...fixed].some((row) => row.id.toLowerCase() === id.toLowerCase());
   const visiting = typeof selected === "string" && !shown(selected)
@@ -178,7 +177,7 @@ export function ProjectTabs({ projects, daily = true, compact = false, label: ta
         if (row !== undefined) select(row.id);
       }
     }}>
-      <SlidingTabs.Scroller className="wb-tabs-scroll" revealKey={`${keyOf(selected)} ${pinnedKey}`}>
+      <SlidingTabs.Scroller className="wb-tabs-scroll" revealKey={`${keyOf(selected)} ${JSON.stringify([...names, ...fixed.map((row) => row.id), visiting?.id])}`}>
         <SlidingTabs.List listRef={strip} className="sidebar-tabs-list wb-tabs-list" aria-label={tabsLabel ?? text("conversation.repository")}>
           {tab(undefined, text("workbench.all"))}{daily ? tab(null, text("conversation.daily")) : null}{displayed.map((row) => tab(row.id, row.label, row.local === true))}{fixed.map((row) => tab(row.id, row.label, row.local === true, true))}{visiting === undefined ? null : tab(visiting.id, visiting.label, visiting.local === true, true)}
         </SlidingTabs.List>

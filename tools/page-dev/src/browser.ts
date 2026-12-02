@@ -697,7 +697,7 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   };
   page.setDefaultTimeout(12_000);
   const initialCode = (await tabs(0).first().getAttribute("href"))!;
-  const boardPath = (await panes.nth(1).locator('[role="tab"][aria-selected="true"]').getAttribute("href"))!;
+  const boardPath = (await panes.nth(1).locator('.workspace-tabs [role="tab"][aria-selected="true"]').getAttribute("href"))!;
   const popup = page.locator(".ticket-popup[open]");
   const openTicket = async () => {
     await panes.nth(0).locator(`.stream a[href="${ticketPath}"]`).first().click();
