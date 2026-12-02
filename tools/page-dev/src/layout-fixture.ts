@@ -287,6 +287,8 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number)
     (id, conversation_id, provider, model, state, started_at, ended_at, reason) VALUES (?, ?, 'gpt', 'layout', ?, ?, ?, ?)`);
   const failed = randomUUID();
   insertTurn.run(failed, topic, "failed", now - 2000, now - 1000, `Report generation stopped at ${recordUrl}`);
+  hub.database.connection.prepare(`INSERT INTO brain_usage
+    (turn, attempt, topic, provider, model, at, input, cache_read, output) VALUES (?, 1, ?, 'gpt', 'layout', ?, 4120, 960, 340)`).run(failed, topic, now);
   const reply = hub.conversations.writeConfirmation(topic, failed, markdown);
   hub.conversations.send(topic, "请核对这份记录。", [], reply);
   hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
@@ -334,6 +336,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     hub.conversations.send(topic, `${paragraph} https://example.com/${"long-unbroken-path-".repeat(12)}`, [attachment]);
   }
   hub.memories.add(paragraph.repeat(4));
+  hub.memories.remember({ text: "温室巡检结束后，把照片和湿度记录一并归档。", conversation: daily });
   const garden = hub.todos.addList("花园维护");
   hub.todos.addList("周末采购");
   const archived = hub.todos.addList("秋季种植");

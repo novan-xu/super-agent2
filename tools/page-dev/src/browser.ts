@@ -10,6 +10,7 @@ import { chromium, type Browser, type Locator, type Page, type WebSocketRoute } 
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import type { LayoutFixture } from "./layout-fixture.js";
+import { prepareVoiceFixture } from "./voice-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof viewports;
@@ -504,6 +505,19 @@ const views = {
     targets: { "model selectors": ".set-body select", "model actions": ".srow-ctl button" },
     phone: { "settings back link": ".set-back" },
     desktop: settingsMenu,
+  },
+  usage: {
+    route: { view: "settings", section: "usage" },
+    ready: ".usage-table",
+    targets: { "usage table": ".usage-table-scroll", "usage by topic": ".set-body .rows" },
+    phone: { "settings back link": ".set-back" },
+    desktop: settingsMenu,
+  },
+  voice: {
+    route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
+    ready: ".voice-summary",
+    targets: { "call dialog": ".voice-dialog[open]", "voice transcript": ".voice-transcript", "call actions": ".voice-actions button", "call review": ".voice-summary" },
+    prepare: async (page) => { await page.locator(".voice-control button:enabled").first().click(); },
   },
   memory: {
     route: { view: "settings", section: "memory" },
@@ -1214,12 +1228,13 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     viewport, colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
-  page.setDefaultTimeout(name.startsWith("workbench-") || name.startsWith("flows") ? 20_000 : 0);
+  page.setDefaultTimeout(name.startsWith("workbench-") || name.startsWith("flows") || name === "voice" || name === "usage" ? 20_000 : 0);
   const pageError = new Promise<never>((_, reject) => {
     page.on("pageerror", reject);
     page.on("crash", () => reject(new Error("Chromium page crashed")));
   });
   const openView = async () => {
+    if (name === "voice") await prepareVoiceFixture(page);
     if (name === "flows-empty") await page.route("**/api/flows", async (route) => {
       if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });
       else await route.continue();
@@ -1369,7 +1384,6 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (issues.length > 0) throw new Error(issues.join("\n"));
       process.stdout.write(`Layout passed for ${name} at ${width} (${viewports[width].width}px)\n`);
     } else {
-      if (name === "appearance") await page.locator("#chat-font-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "ticket") await page.locator(".dhead").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
       if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
@@ -1443,7 +1457,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { view: { type: "string" }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "desktop-width": { type: "string" }, "desktop-height": { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, help: { type: "boolean" } },
+  options: { view: { type: "string", multiple: true }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "desktop-width": { type: "string" }, "desktop-height": { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, help: { type: "boolean" } },
 });
 const names = Object.keys(views) as ViewName[];
 const widths = Object.keys(viewports) as Width[];
@@ -1458,10 +1472,10 @@ if (values.help) {
   process.stdout.write(`${usage}\n`);
 } else if (command === "check" && positionals.length === 1 && Object.keys(values).every((option) => option === "page-dir")) {
   await run(names, widths, { kind: "check" }, values["page-dir"]);
-} else if (command === "screenshot" && positionals.length === 1 && names.includes(values.view as ViewName) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark") && (desktopWidth === undefined || Number.isSafeInteger(desktopWidth) && desktopWidth >= 768) && (desktopHeight === undefined || Number.isSafeInteger(desktopHeight) && desktopHeight > 0)) {
+} else if (command === "screenshot" && positionals.length === 1 && values.view !== undefined && values.view.every((view) => names.includes(view as ViewName)) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark") && (desktopWidth === undefined || Number.isSafeInteger(desktopWidth) && desktopWidth >= 768) && (desktopHeight === undefined || Number.isSafeInteger(desktopHeight) && desktopHeight > 0)) {
   const out = resolve(values.out || process.env.SUPERAGENT2_ARTIFACTS_DIR || ".");
   await mkdir(out, { recursive: true });
-  await run([values.view as ViewName], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light", desktopWidth, desktopHeight }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
+  await run(values.view as ViewName[], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light", desktopWidth, desktopHeight }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
 } else {
   process.stderr.write(`${usage}\n`);
   process.exitCode = 1;

@@ -153,12 +153,12 @@ export function VoiceCall({ scope }: { readonly scope: TopicScope }) {
           <div className="voice-header">
             <Icon name="phone" />
             <h2 id={titleId}>{text("voice.call")}</h2>
-            <span role="status">{phase === "idle" ? null : text(`voice.phase.${phase}`)}</span>
+            <span className="voice-status" data-phase={phase} role="status">{phase === "idle" ? null : text(`voice.phase.${phase}`)}</span>
           </div>
           <audio ref={audio} />
           <div className="voice-transcript" role={phase === "idle" ? undefined : "log"} aria-live="off" aria-label={text("voice.transcript")} ref={transcript}>
             {voiceLines(fragments).map(({ role, text: line }, index) =>
-              <p key={index}><strong>{text(`voice.speaker.${role}`)}</strong><span>{line}</span></p>)}
+              <p key={index} data-speaker={role}><strong>{text(`voice.speaker.${role}`)}</strong><span>{line}</span></p>)}
           </div>
           {phase === "confirming" && proposal !== undefined ? (
             <div className="voice-summary">

@@ -135,7 +135,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
       };
       return <li className="todo-row" key={todo.id} data-todo-id={todo.id} data-drop={drop?.anchor === todo.id ? drop.side : undefined}>
         <div className="todo-row-main">
-          <button className="todo-check" type="button" aria-label={text(done ? "todo.undo" : "todo.done")} title={text(done ? "todo.undo" : "todo.done")}
+          <button className="todo-check" type="button" data-done={done} aria-label={text(done ? "todo.undo" : "todo.done")} title={text(done ? "todo.undo" : "todo.done")}
             disabled={busy} onClick={() => void apply(() => todoApi.edit(todo.id, { done: !done }))}>
             <span className="icon-btn todo-check-mark" aria-hidden="true">{done ? <Icon name="check" size={16} /> : null}</span>
           </button>

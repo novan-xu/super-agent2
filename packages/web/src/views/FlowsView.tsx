@@ -123,10 +123,18 @@ export function triggerLabel(trigger: FlowTriggerInfo["trigger"]): string {
 }
 
 function TriggerChips({ triggers }: { readonly triggers: readonly FlowTriggerInfo[] }) {
-  return <>{triggers.map((item) => <span key={item.node} className={item.state === "active" ? "chip chip--accent flows-trigger" : "chip flows-trigger"}>
-    {triggerLabel(item.trigger)}
-    {item.state === "active" && item.nextAt !== null ? ` · ${text("flows.trigger.next", { time: when(item.nextAt) })}` : item.state === "active" ? "" : ` · ${text(`flows.trigger.state.${item.state}`)}`}
-  </span>)}</>;
+  return <>{triggers.map((item) => {
+    const scheduled = item.trigger.type === "cron" || item.trigger.type === "once";
+    const detail = item.state === "active" ? item.nextAt === null ? null : text("flows.trigger.next", { time: when(item.nextAt) })
+      : text(`flows.trigger.state.${item.state}`);
+    return <span key={item.node} className="flows-trigger" data-state={item.state}>
+      <Icon name={scheduled ? "calendar" : "flow"} size={14} />
+      <span className="flows-trigger-copy">
+        <span>{triggerLabel(item.trigger)}</span>
+        {detail === null ? null : <span className="flows-trigger-detail">{detail}</span>}
+      </span>
+    </span>;
+  })}</>;
 }
 
 export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, openProject, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
@@ -463,7 +471,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         </div>
       </div></>}
     </header>
-    <section className="flows-pane flows-list" id={listId} aria-label={text("flows.list")}>
+    <section className="flows-pane flows-list" id={listId} aria-label={text("flows.list")} data-triggers-only={triggersOnly}>
       <div className="section-head">
         <h2>{text("flows.listTitle")}</h2>
         <span className="count">{flows.length}</span>
@@ -480,8 +488,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
               {item.confirmedRevision === null ? null : <span className="chip chip--accent">{text("flows.revisionLine", { revision: item.confirmedRevision })}</span>}
               {project === undefined ? <span className="chip">{item.project === null ? text("flows.daily") : projects.find((row) => row.id.toLowerCase() === item.project!.toLowerCase())?.label ?? item.project}</span> : null}
               {item.scheduled ? <span className="chip">{text("flows.scheduled")}</span> : null}
-              <TriggerChips triggers={item.triggers} />
             </span>
+            {item.triggers.length === 0 ? null : <span className="flows-trigger-list"><TriggerChips triggers={item.triggers} /></span>}
           </button>
         </li>)}
       </ul>}

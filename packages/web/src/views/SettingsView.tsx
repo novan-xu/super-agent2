@@ -681,7 +681,7 @@ function RepositoriesSection({ settings, actions }: { readonly settings: Setting
 export function AppearanceSection({ appearance, choose }: { readonly appearance: Appearance; readonly choose: SettingsActions["setAppearance"] }) {
   const swatch: Readonly<Record<ThemeChoice, string>> = { system: "auto", light: "light", dark: "dark" };
   return (
-    <>
+    <div className="appearance-settings">
       <section className="section">
         <div className="section-head">
           <h2 id="theme-title">{text("appearance.theme")}</h2>
@@ -736,7 +736,7 @@ export function AppearanceSection({ appearance, choose }: { readonly appearance:
         </div>
         <p className="chat-font-sample">{text("appearance.chatFont.sample")}</p>
       </section>
-    </>
+    </div>
   );
 }
 
@@ -985,10 +985,10 @@ function UsageSection({ budget }: { readonly budget: number | null | undefined }
   return <>
     {budget === undefined ? null : <OpenAIBudget budget={budget} />}
     <section className="section"><div className="section-head"><h2>{text("usage.totals")}</h2></div>
-      {totals.length === 0 ? <div>{text("usage.empty")}</div> : <div style={{ overflowX: "auto" }}><table className="usage-table"><thead><tr><th>{text("usage.date")}</th><th>{text("usage.provider")}</th><th>{text("usage.input")}</th><th>{text("usage.cacheRead")}</th><th>{text("usage.cacheWrite")}</th><th>{text("usage.output")}</th></tr></thead><tbody>{totals.map(row)}</tbody></table></div>}
+      {totals.length === 0 ? <div>{text("usage.empty")}</div> : <div className="usage-table-scroll"><table className="usage-table"><thead><tr><th>{text("usage.date")}</th><th>{text("usage.provider")}</th><th>{text("usage.input")}</th><th>{text("usage.cacheRead")}</th><th>{text("usage.cacheWrite")}</th><th>{text("usage.output")}</th></tr></thead><tbody>{totals.map(row)}</tbody></table></div>}
     </section>
     <section className="section"><div className="section-head"><h2>{text("usage.daily")}</h2></div>
-      {report.daily.length === 0 ? <div>{text("usage.empty")}</div> : <div style={{ overflowX: "auto" }}><table className="usage-table"><thead><tr><th>{text("usage.date")}</th><th>{text("usage.provider")}</th><th>{text("usage.input")}</th><th>{text("usage.cacheRead")}</th><th>{text("usage.cacheWrite")}</th><th>{text("usage.output")}</th></tr></thead><tbody>{report.daily.map(row)}</tbody></table></div>}
+      {report.daily.length === 0 ? <div>{text("usage.empty")}</div> : <div className="usage-table-scroll"><table className="usage-table"><thead><tr><th>{text("usage.date")}</th><th>{text("usage.provider")}</th><th>{text("usage.input")}</th><th>{text("usage.cacheRead")}</th><th>{text("usage.cacheWrite")}</th><th>{text("usage.output")}</th></tr></thead><tbody>{report.daily.map(row)}</tbody></table></div>}
     </section>
     <section className="section"><div className="section-head"><h2>{text("usage.seeds")}</h2></div>
       {report.seeds.length === 0 ? <div>{text("usage.empty")}</div> : <div className="rows">{report.seeds.map((item, index) => <details className="srow usage-seed" key={`${item.turn}-${index}`}><summary>{item.title || item.turn} ? {item.provider} ? {new Date(item.at).toLocaleString()}</summary><div>{(["input", "quote", "summary", "history", "memory", "tickets", "board", "status"] as const).map((key) => <div key={key}>{text(`usage.seed.${key}`)}: {number(item.seed[key] ?? null)}</div>)}</div></details>)}</div>}
@@ -1082,7 +1082,7 @@ export function SettingsView({ section, settings, tickets, appearance, actions, 
     }
   };
   return (
-    <div className="page">
+    <div className="page settings-page">
       <div className={section === null ? "settings" : "settings is-section"}>
         {phone ? null : <nav className="set-nav" aria-label={text("settings.sections")}>
           {groups.map((group) => (
