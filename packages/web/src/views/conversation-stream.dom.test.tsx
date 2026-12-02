@@ -561,19 +561,24 @@ it("opens an unscoped old daily topic link and keeps its entry anchor", async ()
   expect(host.querySelector(".conv .repository-filter")).toBeNull();
 });
 
-it("sorts the topic picker by recency and collapses archived topics", async () => {
+it("sorts the topic browser by recency, searches previews and collapses archived topics", async () => {
   const older = { ...topics[1]!, updatedAt: at - 1 };
-  const newer = topics[2]!;
+  const newer = { ...topics[2]!, preview: { text: "温室巡检结果", incoming: 5, awaitingAnswer: true } };
   const archived = { ...older, id: "archived", title: "Archived", topicState: "archived" };
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/conversations?all=1"
     ? Response.json({ conversations: [older, archived, newer], repositories, brain: { linked: true } })
     : Response.json({}, { status: 404 })));
   await open("/conversations?scope=code");
   expect(location.pathname).toBe("/code");
-  expect(host.querySelector(".conv > .rail")).toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>(".conv-pick")!.click());
-  const picker = host.querySelector("dialog[open] .topic-picker-list")!;
-  expect([...picker.querySelectorAll(":scope > ul .ri-title")].map((label) => label.textContent)).toEqual([newer.title, older.title]);
+  const picker = host.querySelector(".topic-browser-scroll")!;
+  expect([...picker.querySelectorAll(":scope > ul .topic-row-heading strong")].map((label) => label.textContent)).toEqual([newer.title, older.title]);
   expect(picker.querySelector("details")?.hasAttribute("open")).toBe(false);
   expect(picker.querySelector("details a")?.textContent).toContain("Archived");
+  expect(picker.querySelector(".topic-row-preview")?.textContent).toContain("温室巡检结果");
+  const search = host.querySelector<HTMLInputElement>(".topic-search input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "巡检");
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect([...picker.querySelectorAll(":scope > ul .topic-row-heading strong")].map((label) => label.textContent)).toEqual([newer.title]);
 });

@@ -1254,7 +1254,8 @@ A changed arrangement cannot be started from its older card.
 - 流程 took over 定时: the 全部 tab lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
   `/schedules` opens 流程 with that filter, and an old proposal link opens the flow it became.
   The canvas pauses, resumes and deletes a flow's triggers, and the workbench marks tickets that came from schedules.
-- 对话 keeps a switch at the top, 代码 | 日常 | 传输.
+- The desktop topic browser puts 代码, 日常 and 传输 below the list with the repository selector in the same footer.
+  On phones 代码 and 日常 open their topic lists, and 全部消息 opens the aggregate stream at the same scope.
   代码 shows all repository topics or the topics in one selected repository.
   日常 shows daily topics, including System.
   传输 is a private store for device transfers, desktop-agent file sends and light-task file results.
@@ -1276,7 +1277,7 @@ A changed arrangement cannot be started from its older card.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
   The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.
   Each pane remembers its link setting, and 全部 on 工单 leaves the conversation's project in place.
-  A repository selected on 工单 opens the linked conversation's latest active topic or the topic picker if there are no active topics.
+  A repository selected on 工单 opens the linked conversation's latest active topic or the topic browser if there are no active topics.
 - On phones the bottom navigation shows 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
   其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.
   A settings section, the remote page and the flow page have a back link to 其他.
@@ -1286,9 +1287,13 @@ A changed arrangement cannot be started from its older card.
   The preview toolbar shows the file name and provides download, browser-tab, and group navigation actions.
   On phones, the preview fills the screen and Back or the close button returns to the source page.
   Rendered HTML stays inside a sandboxed frame.
-- The conversation header picker shows recent topics first and groups archived topics in a collapsed section.
+- The topic browser shows recent topics first, with a preview of the latest visible message and a filter for unread or waiting topics.
+  Archived topics are grouped in a collapsed section.
+  Read positions are stored in the current browser for each installation.
   Selecting a topic opens its conversation and sends input directly there.
-  Topics can be renamed, merged or archived from the picker or the topic view.
+  On phones Back returns from a topic to its scoped list and retains the list search and scroll position.
+  The topic browser creates a blank topic in the current scope without starting a brain turn.
+  Topics can be renamed, merged or archived from the list or the topic view.
 - 工单 shows chains, waiting cards and light tasks with a filter for all projects, daily work or a repository.
   Visible task tickets appear with the repository they concern, including operations in scratch.
   Selecting a ticket highlights its card and opens its associated topic in a linked conversation pane when available.

@@ -122,3 +122,32 @@ export function TopicActionDialog({ edit, list, actions, done }: {
     </dialog>
   );
 }
+
+export function NewTopicDialog({ create, done }: {
+  readonly create: (title: string) => Promise<boolean>;
+  readonly done: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog className="dlg topic-action-dialog" ref={dialog} aria-label={text("conversation.newTopic")} onClose={done}>
+    <div className="dlg-in">
+      <div className="dlg-head">
+        <h2>{text("conversation.newTopic")}</h2>
+        <button className="icon-btn" type="button" aria-label={text("conversation.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button>
+      </div>
+      <form className="topic-action-form" onSubmit={async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        setBusy(true);
+        if (await create(title.trim())) dialog.current?.close();
+        else setBusy(false);
+      }}>
+        <input className="field" aria-label={text("conversation.topicName")} value={title} maxLength={120}
+          placeholder={text("conversation.topicName")} onChange={(event) => setTitle(event.target.value)} />
+        <div className="dlg-actions"><button className="btn btn-primary" type="submit" disabled={busy}>{text("conversation.newTopic")}</button></div>
+      </form>
+    </div>
+  </dialog>;
+}

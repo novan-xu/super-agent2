@@ -43,7 +43,7 @@ export function layoutProblems({ targets, width }: { targets: LayoutTargets; wid
     }
   }
 
-  const scrollRegions = ".workspace-tabs, .wb-tabs-scroll, .msg-text pre, .msg-text table, .flows-board";
+  const scrollRegions = ".workspace-tabs, .thread-tabs, .wb-tabs-scroll, .msg-text pre, .msg-text table, .flows-board";
   const overflowing = Array.from(document.body.querySelectorAll("*")).filter((element) =>
     (element instanceof HTMLElement || element instanceof SVGSVGElement)
     && element.closest(".sr-only") === null

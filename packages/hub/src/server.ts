@@ -47,7 +47,7 @@ import {
   TopicRename,
   TopicMerge,
   TopicMove,
-  type TopicScope,
+  TopicScope,
   type CommandList,
   type CommandResponse,
   type Health,
@@ -1854,12 +1854,18 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return true;
     }
     if (path === conversationsPath && method === "POST") {
-      request.resume();
       if (!isJson(request)) {
+        request.resume();
         sendJson(response, 415, { error: "unsupported_media_type" });
         return true;
       }
-      sendJson(response, 201, { conversation: conversations.create() });
+      const body = await readBody(request);
+      const given = parseJson(body === "" ? "{}" : body, z.object({ title: z.string().trim().max(120).optional(), scope: TopicScope.optional() }));
+      if (given === undefined) {
+        sendJson(response, 400, { error: "bad_request" });
+        return true;
+      }
+      sendJson(response, 201, { conversation: conversations.create(given.title, false, given.scope) });
       return true;
     }
     const match = conversationRoute.exec(path);

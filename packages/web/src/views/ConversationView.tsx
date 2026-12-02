@@ -4,13 +4,14 @@ import type { Ticket } from "@super-agent2/protocol";
 import { VoiceCall } from "./VoiceCall.js";
 import { text } from "@super-agent2/catalog";
 import { type Conversation, type ConversationEntry, type ReviewedStreamDestination, type StreamEntry as StreamRecord, type StreamPreview, type StreamPreviewRequest, type TopicScope, topicInScope } from "@super-agent2/protocol";
-import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SocketStatus } from "../hub/socket.js";
 import { useFeature } from "../live/features.js";
 import { type ConversationState, isWorking } from "../live/conversation.js";
 import { combinedStreamItems, streamItems } from "../live/stream.js";
 import { topicScopeKey } from "../live/topic-scope.js";
 import { type DraftDestination, loadComposerDraft, saveComposerDraft, sendAttempt } from "../live/drafts.js";
+import { useTopicReading } from "../live/topic-reading.js";
 import type { TopicStreamState } from "../live/topic-stream.js";
 import { AttachButton, PendingList, useAttachments } from "../parts/Attachments.js";
 import { Icon } from "../parts/icons.js";
@@ -19,60 +20,16 @@ import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
 import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
 
-import { newTopicOption, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
+import { ThreadTabs, TopicBrowser, TopicList } from "./TopicBrowser.js";
+import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
 
 const nearBottom = 48;
 const previewDelay = 250;
-
-function whenOf(at: number, now: number): string {
-  const date = new Date(at);
-  const today = new Date(now);
-  if (date.toDateString() === today.toDateString()) {
-    return clockOf(at);
-  }
-  return dayLabel({ year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate(), relative: null }, today.getFullYear());
-}
-
-interface ListProps {
-  readonly list: readonly Conversation[];
-  readonly current: string | null;
-  readonly hrefOf: (conversation: string) => string;
-  readonly open: (conversation: string) => void;
-  readonly now: number;
-  readonly showRepository: boolean;
-  readonly edit: (topic: TopicEdit) => void;
-}
 
 type TopicHeading = StreamRecord["topic"];
 
 function repositoryOf(topic: TopicHeading | undefined): string | null {
   return topic?.system === true ? null : topic?.repository ?? (topic?.needsRepository === true ? text("conversation.repository.pending") : null);
-}
-
-export function TopicList({ list, current, hrefOf, open, now, showRepository, edit }: ListProps) {
-  return (
-    <ul className="conv-list">
-      {list.map((conversation) => (
-        <li key={conversation.id}>
-          <a
-            className="rail-item"
-            href={hrefOf(conversation.id)}
-            aria-current={conversation.id === current ? "page" : undefined}
-            onClick={(event) => followLink(event, () => open(conversation.id))}
-          >
-            <span className="ri-title od-truncate">{titleOf(conversation)}</span>
-            <span className="ri-meta">
-              {conversation.state === "working" ? <span className="dot dot--ok dot--live" role="img" aria-label={text("conversation.answering")} /> : null}
-              {showRepository ? <span className="od-truncate">{repositoryOf(conversation)}</span> : null}
-              {conversation.topicState === "archived" ? <span>{text("conversation.archived")}</span> : null}
-              <span className="num">{whenOf(conversation.updatedAt, now)}</span>
-            </span>
-          </a>
-          <TopicActionButton topic={conversation} edit={edit} />
-        </li>
-      ))}
-    </ul>
-  );
 }
 
 interface ComposerProps {
@@ -142,7 +99,7 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
     const element = field.current;
     if (element !== null) {
       element.style.height = "auto";
-      element.style.height = `${Math.min(element.scrollHeight + 2, 200)}px`;
+      element.style.height = `${Math.min(element.scrollHeight + 2, 130)}px`;
     }
   }, [draft]);
 
@@ -270,6 +227,16 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
   );
 }
 
+interface ConversationBrowser {
+  readonly phone: boolean;
+  readonly listOnly: boolean;
+  readonly listHref: string;
+  readonly backToList: () => void;
+  readonly create: (title: string) => Promise<boolean>;
+  readonly repositoryLabel: (repository: string) => string;
+  readonly scopeNavigation?: ReactNode;
+}
+
 export interface ConversationViewProps {
   readonly waiting?: WaitingState;
   readonly tickets?: readonly Ticket[];
@@ -290,6 +257,7 @@ export interface ConversationViewProps {
   readonly streamHref: string;
   readonly openStream: () => void;
   readonly repositoryFilter?: ReactNode;
+  readonly browser?: ConversationBrowser;
   readonly requestPicker?: boolean | undefined;
   readonly pickerOpened?: (() => void) | undefined;
   readonly topicActions: TopicActions;
@@ -304,17 +272,54 @@ export function ConversationView(props: ConversationViewProps) {
   const voiceEnabled = useFeature("voice");
   const { state, stream, now, conversation, scope, list, hrefOf, open } = props;
   const following = useRef(true);
+  const { browser } = props;
+  const browserId = useId();
   const picker = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (!props.requestPicker || picker.current === null) return;
-    if (!picker.current.open) picker.current.showModal();
-    props.pickerOpened?.();
-  }, [props.requestPicker, props.pickerOpened]);
+  const panelButton = useRef<HTMLButtonElement>(null);
+  const movePanelFocus = useRef(false);
+  const [panel, setPanel] = useState<"default" | "open" | "closed">("default");
   const [edit, setEdit] = useState<TopicEdit | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [threads, setThreads] = useState<readonly string[]>(() => conversation === null ? [] : [conversation]);
+  const [trail, setTrail] = useState<{ items: readonly string[]; index: number }>({ items: [], index: -1 });
   const draftKey = conversation === null ? `scope:${topicScopeKey(scope)}` : `topic:${conversation}`;
+  const selected = list.find((topic) => topic.id === conversation && topic.mergedInto === undefined) ?? state?.conversation;
+  const read = useTopicReading(browser === undefined || state === null ? null : conversation, selected?.preview?.incoming ?? 0);
+  const awaiting = useMemo(() => new Set(props.waiting?.cards.flatMap((card) => card.kind !== "hold" && card.ticket.conversation !== null ? [card.ticket.conversation] : [])), [props.waiting]);
+  const unread = (topic: Conversation) => (topic.preview?.incoming ?? 0) > (read[topic.id] ?? 0);
   const openEdit = (selection: TopicEdit) => {
     picker.current?.close();
     setEdit(selection);
+  };
+  useEffect(() => {
+    if (!props.requestPicker) return;
+    if (browser !== undefined) setPanel("open");
+    else if (picker.current?.open === false) picker.current.showModal();
+    props.pickerOpened?.();
+  }, [browser !== undefined, props.requestPicker, props.pickerOpened]);
+  useLayoutEffect(() => {
+    if (!movePanelFocus.current) return;
+    movePanelFocus.current = false;
+    if (panel === "open") document.getElementById(browserId)?.querySelector("input")?.focus();
+    else panelButton.current?.focus();
+  }, [browserId, panel]);
+  useEffect(() => {
+    if (browser === undefined || conversation === null) return;
+    setThreads((current) => current.includes(conversation) ? current : [...current.slice(-7), conversation]);
+    setTrail((current) => current.items[current.index] === conversation ? current
+      : { items: [...current.items.slice(0, current.index + 1).slice(-31), conversation], index: Math.min(31, current.index + 1) });
+  }, [browser !== undefined, conversation]);
+  const travel = (offset: number) => {
+    const index = trail.index + offset;
+    const destination = trail.items[index];
+    if (destination === undefined) return;
+    setTrail({ ...trail, index });
+    open(destination);
+  };
+  const openTopic = (id: string) => {
+    picker.current?.close();
+    if (panel === "open") setPanel("default");
+    open(id);
   };
   const [quotes, setQuotes] = useState<Readonly<Record<string, QuotePreview | undefined>>>(() => ({
     [draftKey]: loadComposerDraft(draftKey).quote,
@@ -323,7 +328,6 @@ export function ConversationView(props: ConversationViewProps) {
     setQuotes((all) => ({ ...all, [draftKey]: loadComposerDraft(draftKey).quote }));
   }, [draftKey]);
   const working = state !== null && isWorking(state);
-  const showRepository = scope.kind === "code";
   const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
     .sort((a, b) => b.updatedAt - a.updatedAt), [list, scope]);
   const active = filtered.filter((topic) => topic.topicState !== "archived");
@@ -349,47 +353,77 @@ export function ConversationView(props: ConversationViewProps) {
     [props.send],
   );
 
-  const pick = (conversation: string) => {
-    picker.current?.close();
-    open(conversation);
+  const online = props.status === "open";
+  const listRows = { current: conversation, hrefOf, open: openTopic, now, scope, edit: openEdit, awaiting, unread, repositoryLabel: browser?.repositoryLabel };
+  const togglePanel = (next: typeof panel) => {
+    movePanelFocus.current = true;
+    setPanel(next);
+  };
+  const openPane = () => {
+    if (browser === undefined) picker.current?.showModal();
+    else togglePanel(panel === "open" ? "default" : "open");
+  };
+  const visibleThreads = (conversation !== null && !threads.includes(conversation) ? [...threads, conversation] : threads)
+    .filter((id) => filtered.some((topic) => topic.id === id) || id === conversation);
+  const closeThread = (id: string) => {
+    setThreads((current) => current.filter((item) => item !== id));
+    if (id !== conversation) return;
+    const index = visibleThreads.indexOf(id);
+    const destination = visibleThreads[index + 1] ?? visibleThreads[index - 1];
+    if (destination === undefined) props.openStream();
+    else open(destination);
   };
 
-  const selected = state?.conversation ?? list.find((topic) => topic.id === conversation && topic.mergedInto === undefined);
-  const title = titleOf(selected);
-  const online = props.status === "open";
-
   return (
-    <div className="conv">
-      <div className="conv-main">
+    <div className={browser === undefined ? "conv" : "conv conv--topics"} data-panel={panel} data-list-only={browser?.listOnly || undefined}
+      data-phone={browser?.phone || undefined} onKeyDown={(event) => { if (event.key === "Escape" && panel === "open") togglePanel("default"); }}>
+      {browser === undefined ? null : <TopicBrowser {...listRows} id={browserId} list={filtered}
+        shown={browser.phone ? browser.listOnly : panel !== "closed"}
+        previous={trail.index > 0 ? () => travel(-1) : undefined}
+        next={trail.index >= 0 && trail.index < trail.items.length - 1 ? () => travel(1) : undefined}
+        collapse={browser.phone ? undefined : () => togglePanel("closed")}
+        canCreate={online} create={() => setCreating(true)} streamHref={props.streamHref} openStream={props.openStream}
+        footer={<>{props.repositoryFilter}{browser.scopeNavigation}</>} />}
+      <div className="conv-main" hidden={browser?.listOnly}>
         <div className="conv-bar">
           <div className="conv-toolbar">
-            {props.repositoryFilter}
-            <button className="conv-pick" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>
-              {text("conversation.picker")}
-              <Icon name="down" size={16} />
-            </button>
-            {conversation === null ? null : (
+            {browser === undefined ? props.repositoryFilter : null}
+            {browser?.phone === true ? (
+              <a className="icon-btn topic-icon topic-list-back" aria-label={text("conversation.list")} href={browser.listHref}
+                onClick={(event) => followLink(event, browser.backToList)}><Icon name="back" size={16} /></a>
+            ) : <button className={browser === undefined ? "conv-pick" : "conv-pick topic-panel-toggle"} type="button"
+              ref={panelButton}
+              aria-label={text("conversation.showTopics")} title={text("conversation.showTopics")}
+              aria-expanded={browser === undefined ? undefined : panel === "open"}
+              aria-haspopup={browser === undefined ? "dialog" : undefined} aria-controls={browser === undefined ? undefined : browserId}
+              onClick={openPane}>
+              <Icon name="panel" size={16} />
+            </button>}
+            {browser?.phone !== false ? conversation === null ? null : (
               <div className="conv-current">
-                <a className="icon-btn" aria-label={text("conversation.backToStream")} href={props.streamHref}
-                  onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>
-                <h2 className="conv-title od-truncate">{title}</h2>
+                {browser !== undefined ? null : <a className="icon-btn" aria-label={text("conversation.backToStream")} href={props.streamHref}
+                  onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>}
+                <h2 className="conv-title od-truncate">{titleOf(selected)}</h2>
                 {selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
-                {selected?.mergePending ? <span className="topic-merging" role="status" title={text("conversation.merging")}>
-                  <span className="dot dot--warn" aria-label={text("conversation.merging")} />
-                </span> : null}
               </div>
-            )}
+            ) : <>
+              {conversation === null ? null : <a className="icon-btn topic-icon" aria-label={text("conversation.backToStream")} href={props.streamHref}
+                onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>}
+              <ThreadTabs threads={visibleThreads.map((id) => ({ id, title: titleOf(filtered.find((item) => item.id === id) ?? selected) }))}
+                current={conversation} hrefOf={hrefOf} open={openTopic} close={closeThread} />
+              {selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
+            </>}
+            {selected?.mergePending ? <span className="topic-merging" role="status" title={text("conversation.merging")}>
+              <span className="dot dot--warn" aria-label={text("conversation.merging")} />
+            </span> : null}
+            {browser !== undefined && conversation === null ? <h2 className="conv-title topic-aggregate-title">{text("conversation.openStream")}</h2> : null}
             <span className="od-fill" />
             {props.showBrainStatus !== false && <span className="brain-chip">
-            <span className={`dot ${!online ? "dot--warn" : props.linked ? "dot--ok" : "dot--bad"}`} />
-            {online ? <span>{text("brain.name")}</span> : null}
-            {!online ? (
-              <span>{text("hub.reconnecting")}</span>
-            ) : props.linked ? (
-              props.model === null ? null : <span className="mono od-truncate">{props.model}</span>
-            ) : (
-              <span>{text("brain.offline")}</span>
-            )}
+              <span className={`dot ${!online ? "dot--warn" : props.linked ? "dot--ok" : "dot--bad"}`} />
+              {online ? <span>{text("brain.name")}</span> : null}
+              {!online ? <span>{text("hub.reconnecting")}</span> : props.linked ? (
+                props.model === null ? null : <span className="mono od-truncate">{props.model}</span>
+              ) : <span>{text("brain.offline")}</span>}
             </span>}
           </div>
         </div>
@@ -402,7 +436,7 @@ export function ConversationView(props: ConversationViewProps) {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />
       </div>
-      <dialog className="dlg" ref={picker} aria-label={text("conversation.list")}>
+      {browser === undefined ? <dialog className="dlg" ref={picker} aria-label={text("conversation.list")}>
         <div className="dlg-in">
           <div className="dlg-head">
             <h2>{text("conversation.list")}</h2>
@@ -412,14 +446,15 @@ export function ConversationView(props: ConversationViewProps) {
           </div>
           <div className="topic-picker-list">
             {filtered.length === 0 ? <p className="rail-empty">{text("conversation.picker.empty")}</p> : null}
-            <TopicList list={active} current={conversation} hrefOf={hrefOf} open={pick} now={now} showRepository={showRepository} edit={openEdit} />
+            <TopicList {...listRows} list={active} />
             {archived.length === 0 ? null : <details className="topic-picker-archived">
               <summary>{text("conversation.archived")}</summary>
-              <TopicList list={archived} current={conversation} hrefOf={hrefOf} open={pick} now={now} showRepository={showRepository} edit={openEdit} />
+              <TopicList {...listRows} list={archived} />
             </details>}
           </div>
         </div>
-      </dialog>
+      </dialog> : null}
+      {creating && browser !== undefined ? <NewTopicDialog create={browser.create} done={() => setCreating(false)} /> : null}
       {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)} />}
     </div>
   );

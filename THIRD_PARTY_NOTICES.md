@@ -14,3 +14,6 @@ Required Notice: For a commercial license, contact licenses@openbot.run.
 | `packages/brand/src/tokens.css`, `packages/brand/src/tokens-light.css` | `packages/web/src/styles/material.css` |
 | `src/renderer/src/styles/app-shell.css`, `packages/ui/src/features/window/page-rail.css`, `packages/ui/src/features/window/PageRail.tsx` | `packages/web/src/styles/shell.css`, `packages/web/src/styles/workspace.css`, `packages/web/src/parts/Shell.tsx`, `packages/web/src/parts/Allowance.tsx` |
 | `packages/ui/src/features/conversation/styles/agent-threads.css` | `packages/web/src/styles/shell.css`, `packages/web/src/styles/workspace.css`, `packages/web/src/styles/page.css` |
+| `src/renderer/src/styles/app-shell.css`, `packages/ui/src/features/sidebar/SidebarAgentRow.tsx`, `sidebar-tabs.css`, `sidebar-filter.css`, `sidebar-threads.css` | `packages/web/src/views/TopicBrowser.tsx`, `packages/web/src/styles/topics.css` |
+| `packages/ui/src/features/conversation/threads/ThreadTabs.tsx`, `styles/agent-threads.css`, `styles/composer.css` | `packages/web/src/views/ConversationView.tsx`, `packages/web/src/styles/topics.css` |
+| `packages/ui/src/features/conversation/styles/messages.css`, `file-preview.css` | `packages/web/src/styles/topics.css` |

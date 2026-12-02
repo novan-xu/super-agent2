@@ -30,7 +30,7 @@ const composer = {
   "message field": ".composer textarea",
   "send button": ".composer button[type=submit]",
 };
-const conversation = { ...composer, "topic picker": ".conv-pick", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
+const conversation = { ...composer, "conversation toolbar": ".conv-toolbar", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
 const flowTabs = { "project tabs": ".wb-tabs", "project tab strip": ".wb-tabs-scroll", "open project": ".wb-add", "active project tab": ".wb-tab.is-active .wb-tab-select" };
 const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
@@ -50,6 +50,13 @@ async function showFile(page: Page, width: Width, opener: Locator, kind: "html" 
     await target.waitFor();
     if (kind === "image") await loadImages(target);
   }
+}
+
+async function openAggregateOnPhone(page: Page, width: Width): Promise<void> {
+  if (width !== "phone") return;
+  const aggregate = page.locator(".topic-stream-link:visible");
+  await page.locator(".topic-stream-link:visible, .conv-main .composer:visible").first().waitFor();
+  if (await aggregate.isVisible()) await aggregate.click();
 }
 
 async function loadImages(images: Locator): Promise<void> {
@@ -131,13 +138,24 @@ const views = {
   code: {
     route: { view: "home" },
     ready: ".msg-text table",
-    targets: { ...conversation, "code repository selector": ".conv .repository-filter" },
-    desktop: { "default ticket board": ".workspace-pane:nth-child(2) .wb-canvas" },
+    targets: conversation,
+    desktop: { "default ticket board": ".workspace-pane:nth-child(2) .wb-canvas", "code repository selector": ".conv .repository-filter" },
+    prepare: openAggregateOnPhone,
   },
   daily: {
     route: { view: "conversations", conversation: null, scope: { kind: "daily" } },
     ready: ".msg-text table",
     targets: conversation,
+    prepare: openAggregateOnPhone,
+  },
+  topics: {
+    route: { view: "code", conversation: null },
+    ready: ".topic-row-link, .topic-picker-list .rail-item",
+    targets: { "topic search": ".topic-search input", "topic row": ".topic-row-link", "topic list tabs": ".topic-list-tabs button", "repository scope": ".topic-browser-footer .repository-filter" },
+    prepare: async (page) => {
+      await page.locator(".topic-browser:visible, .conv-pick:visible").first().waitFor();
+      if (!await page.locator(".topic-browser").isVisible()) await page.locator(".conv-pick").click();
+    },
   },
   "pane-layout": {
     route: (fixture) => ({ view: "conversations", conversation: fixture.codeTopic }),
@@ -305,6 +323,7 @@ const views = {
     route: { view: "daily", conversation: null },
     ready: ".msg-files .chip",
     targets: {},
+    prepare: openAggregateOnPhone,
     after: (page, width, { deliveredPreview }) => showFile(page, width, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.image }), "image"),
   },
   "ticket-preview": {
@@ -420,9 +439,10 @@ const views = {
     route: { view: "remote" },
     ready: ".msg-text table",
     targets: { ...conversation, "return to NAS": ".remote-return" },
-    prepare: async (page) => {
+    prepare: async (page, width) => {
       await page.locator(".remote-peer a").click();
       await page.waitForURL("**/remote/studio-laptop/");
+      await openAggregateOnPhone(page, width);
     },
   },
   history: {
@@ -516,7 +536,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
 
 async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
   const panes = page.locator(".workspace-pane");
-  const tabs = (index: number) => panes.nth(index).getByRole("tab");
+  const tabs = (index: number) => panes.nth(index).locator(".workspace-tabs").getByRole("tab");
   const mode = (label: string) => page.getByRole("button", { name: label, exact: true });
   const nav = (link: string) => page.locator(`.side a[href="${link}"]`);
   const ticketPath = pagePath({ view: "ticket", ticket: fixture.ticket });
@@ -612,7 +632,7 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   await divider.dblclick();
   if (await divider.getAttribute("aria-valuenow") !== "50") throw new Error("Double-click did not reset pane sizes");
 
-  const tabWrappers = (index: number) => panes.nth(index).locator(".workspace-tab");
+  const tabWrappers = (index: number) => panes.nth(index).locator(".workspace-tabs > .workspace-tab");
   const dragBefore = async (source: Locator, target: Locator) => {
     const data = await page.evaluateHandle(() => new DataTransfer());
     try {
@@ -724,6 +744,43 @@ async function checkWorkspaceStatus(browser: Browser, url: string): Promise<void
   }
 }
 
+async function checkTopicBrowser(page: Page, width: Width, fixture: LayoutFixture): Promise<void> {
+  page.setDefaultTimeout(12_000);
+  const list = page.locator(".topic-browser");
+  const from = page.url();
+  const row = list.locator(`.topic-row-link[href*="/${fixture.codeTopic}"]`);
+  const field = list.getByRole("searchbox");
+  await row.locator(".topic-waiting").waitFor();
+  await row.locator(".topic-unread").waitFor();
+  await field.fill("温室维护工具");
+  await row.click();
+  await page.waitForURL((route) => route.pathname.endsWith("/" + fixture.codeTopic));
+  await page.locator(".stream .msg-text").first().waitFor();
+  if (width === "phone") {
+    await list.waitFor({ state: "hidden" });
+    await page.locator(".topic-list-back").click();
+    await page.waitForURL(from);
+    await list.waitFor();
+  } else {
+    await list.getByRole("button", { name: "收起话题列表" }).click();
+    await list.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "显示话题列表" }).click();
+    await list.waitFor();
+  }
+  if (await field.inputValue() !== "温室维护工具") throw new Error("Opening a topic lost the list search");
+  await row.locator(".topic-unread").waitFor({ state: "detached" });
+  await list.getByRole("button", { name: /^未读/ }).click();
+  await row.waitFor({ state: "detached" });
+  await list.getByRole("button", { name: "全部", exact: true }).click();
+  await row.waitFor();
+  await list.getByRole("button", { name: "新话题", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "新话题", exact: true });
+  await dialog.getByRole("textbox").fill("查看苗圃记录");
+  await dialog.getByRole("button", { name: "新话题", exact: true }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator(".conv-title").filter({ hasText: "查看苗圃记录" }).waitFor();
+}
+
 async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
   page.setDefaultTimeout(10_000);
   const code = page.locator(".workspace-pane").nth(0);
@@ -732,7 +789,7 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const boardFilter = board.locator(".repository-filter");
   const codeLink = code.locator(".workspace-link");
   const boardLink = board.locator(".workspace-link");
-  const active = (pane: Locator) => pane.locator('[role="tab"][aria-selected="true"]');
+  const active = (pane: Locator) => pane.locator('.workspace-tabs [role="tab"][aria-selected="true"]');
   const select = async (filter: Locator, value: string) => { await filter.focus(); await filter.selectOption(value); };
   const garden = "demo/garden-notes";
   const plants = "demo/plant-log";
@@ -754,7 +811,7 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const boardProject = (repository: string | null) => path(board, pagePath({ view: "tickets", repository }));
   await path(code, gardenTopic);
   await path(board, "/tickets");
-  const links = await code.getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("href")));
+  const links = await code.locator(".workspace-tabs").getByRole("tab").evaluateAll((tabs) => tabs.map((tab) => tab.getAttribute("href")));
   if (links.join("|") !== gardenTopic) throw new Error("Ticket details created a tab or replaced the linked page");
   await page.waitForURL(`**${wantedTicket}`);
   await page.keyboard.press("Escape");
@@ -787,10 +844,10 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   await select(boardFilter, ":daily");
   if (!(await active(code).getAttribute("href"))?.match(/^\/daily(?:\/|$)/)) throw new Error("Linked conversation did not follow Daily");
   await select(boardFilter, other);
-  const picker = code.locator("dialog[open]:has(.topic-picker-list)");
+  const picker = code.locator('.conv[data-panel="open"] .topic-browser');
   await picker.waitFor();
   await path(code, pagePath({ view: "code", repository: other, conversation: null }));
-  await picker.locator(".icon-btn").first().click();
+  await picker.getByRole("button", { name: "收起话题列表", exact: true }).click();
 }
 
 async function checkLegacyScheduleProposals(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
@@ -907,7 +964,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await page.locator('.workspace-tab:has(a[href*="#file="]) .workspace-tab-close').click();
     await page.locator(".stream").getByText(fixture.previewName, { exact: true }).click();
     await panes.first().locator(".fv").waitFor();
-    if (await panes.count() !== 1 || await panes.first().getByRole("tab").count() !== 2) throw new Error("Single-pane preview displaced the source tab");
+    if (await panes.count() !== 1 || await panes.first().locator(".workspace-tabs").getByRole("tab").count() !== 2) throw new Error("Single-pane preview displaced the source tab");
   }
 }
 
@@ -1112,6 +1169,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (phone && await page.locator(".workspace-pane, .workspace-mode").count() !== 0) issues.push("Desktop panes or layout controls exist on phone");
       if (!phone) await checkDesktopWorkspace(page, fixture);
     }
+    if (mode.kind === "check" && name === "topics" && issues.length === 0) await checkTopicBrowser(page, width, fixture);
     if (mode.kind === "check" && name === "linked-panes" && issues.length === 0) {
       if (phone && await page.locator(".workspace-link").count() !== 0) issues.push("Pane links are visible on phone");
       if (!phone) await checkLinkedWorkspace(page, fixture);

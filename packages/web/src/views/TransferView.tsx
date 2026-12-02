@@ -44,9 +44,12 @@ export function linked(text: string): ReactNode[] {
 export function RecentFiles({ items, open }: { readonly items: readonly Item[]; readonly open: (file: Attachment) => void }) {
   const files = [...items].sort((a, b) => b.seq - a.seq).flatMap(item => item.files.map(file => ({ file, item }))).slice(0, 50);
   return <ul className="conv-list">{files.map(({ file, item }) => <li key={file.id}>
-    <a className="rail-item" href={filePath(file.id)} onClick={event => { event.preventDefault(); open(file); }}>
-      <span className="ri-title od-truncate">{file.name}</span>
-      <span className="ri-meta"><span>{sizeOf(file.size)}</span><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time><span>{item.title ?? (item.device === "phone" ? t("transfer.phone") : t("transfer.desktop"))}</span></span>
+    <a className="rail-item transfer-file-row" href={filePath(file.id)} onClick={event => { event.preventDefault(); open(file); }}>
+      <Icon name="doc" size={16} />
+      <span>
+        <strong className="ri-title od-truncate">{file.name}</strong>
+        <span className="ri-meta"><span>{sizeOf(file.size)}</span><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time><span className="od-truncate">{item.title ?? (item.device === "phone" ? t("transfer.phone") : t("transfer.desktop"))}</span></span>
+      </span>
     </a>
   </li>)}</ul>;
 }
@@ -78,7 +81,7 @@ export function TransferView() {
   }, [items]);
   useLayoutEffect(() => {
     const element = field.current;
-    if (element !== null) { element.style.height = "auto"; element.style.height = `${Math.min(element.scrollHeight + 2, 200)}px`; }
+    if (element !== null) { element.style.height = "auto"; element.style.height = `${Math.min(element.scrollHeight + 2, 130)}px`; }
   }, [draft]);
   const attaching = useAttachments("transfer", uploadApi);
   const load = useCallback(async (before?: number) => {
@@ -124,7 +127,7 @@ export function TransferView() {
       </article>)}
       </div>
     </div>
-    {error ? <p role="alert">{error}</p> : null}
+    <div className="transfer-error">{error === "" ? null : <p className="field-err" role="alert">{error}</p>}</div>
     {deviceTransfer ? <div className="composer-wrap"><form className="composer" onSubmit={(event) => void send(event)} onDragOver={attaching.over} onDrop={attaching.drop}>
       <PendingList attaching={attaching} />
       <textarea ref={field} rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => { setDraft(event.target.value); try { if (remoteName() === undefined) localStorage.setItem("transfer.draft", event.target.value); } catch {} }} />

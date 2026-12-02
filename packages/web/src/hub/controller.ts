@@ -522,6 +522,17 @@ export class PageController {
     return this.editTopic(() => this.options.api.renameTopic(source, title));
   }
 
+  async createTopic(title: string, scope: TopicScope) {
+    const answer = await this.options.api.createTopic(title, scope);
+    if (!answer.ok) {
+      this.options.onFailure(answer.error);
+      return undefined;
+    }
+    const conversation = answer.value.conversation;
+    this.store.dispatch({ type: "server", message: { type: "conversation", conversation } });
+    return conversation;
+  }
+
   archiveTopic(source: string): Promise<boolean> {
     return this.editTopic(() => this.options.api.archiveTopic(source));
   }

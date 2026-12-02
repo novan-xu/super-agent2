@@ -24,6 +24,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     calls,
     rearrange: () => answer("rearrange", { conversation }),
     conversations: () => answer("conversations", { brain: { linked: true, model: null }, conversations: [] }),
+    createTopic: (title) => answer(`create topic ${title}`, { conversation }),
     detail: (id) => answer(`detail ${id}`, { conversation, turns: [], entries: [] }),
     answerQuestions: (id) => answer(`questions ${id}`, { entry }),
     send: (id, text) => answer(`send ${id} ${text}`, { entry }),

@@ -12,9 +12,10 @@ export interface Address {
   readonly preview?: PreviewPage | undefined;
 }
 
-export function conversationPage(conversation: string | null, scope?: TopicScope, entry?: string): PageRoute {
-  return scope?.kind === "daily" ? { view: "daily", conversation, entry }
-    : { view: "code", conversation, repository: scope?.kind === "repository" ? scope.repository : undefined, entry };
+export function conversationPage(conversation: string | null, scope?: TopicScope, entry?: string, stream?: true): Extract<PageRoute, { view: "code" | "daily" }> {
+  const detail = { conversation, entry, ...(stream === true ? { stream } : {}) };
+  return scope?.kind === "daily" ? { view: "daily", ...detail }
+    : { view: "code", repository: scope?.kind === "repository" ? scope.repository : undefined, ...detail };
 }
 
 export function namedPage(route: PageRoute): PageRoute {
