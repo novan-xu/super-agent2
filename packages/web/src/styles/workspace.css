@@ -101,7 +101,8 @@
   .workspace-content .conv--transfer .conv-pick { display: inline-flex; }
   .workspace-content .rail { display: none; }
   .workspace-content .detail, .workspace-content .plan-grid { grid-template-columns: minmax(0, 1fr); }
-  .workspace-content .panel, .workspace-content .plan-side { position: static; order: -1; }
+  .workspace-content .detail-side, .workspace-content .plan-side { position: static; order: -1; }
+  .workspace-content .ticket-jump { display: none; }
   .workspace-content .panel-toggle { display: flex; }
   .workspace-content .panel.is-collapsed .panel-sec:not(.panel-sec--summary) { display: none; }
 }

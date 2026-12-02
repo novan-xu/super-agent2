@@ -727,6 +727,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           now={now}
         />}
           memory={<MemoryView memory={page.memory} actions={memoryActions} adding={addingMemory} closeAdding={closeAdding} now={now} />}
+          allowance={<AllowanceDetails report={page.allowance} now={now} refresh={() => void controller.refreshAllowance()} />}
           section={section}
           detail={settingsDetail}
           close={desktop ? back : undefined}

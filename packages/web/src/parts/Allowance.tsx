@@ -1,9 +1,10 @@
 import { text } from "@super-agent2/catalog";
 import type { AllowanceReport } from "@super-agent2/protocol";
 import { useContext } from "react";
-import { providersOf, usageTone, type ProviderView } from "../live/allowance.js";
+import { providersOf, type ProviderView, type WindowView } from "../live/allowance.js";
 import { FeatureContext, programForProvider } from "../live/features.js";
 import { Icon } from "./icons.js";
+import { ProviderLogo } from "./ProviderLogo.js";
 import { RailPopover } from "./RailPopover.js";
 
 function time(at: number): string {
@@ -13,17 +14,26 @@ function resetTime(at: number): string {
   const date = new Date(at);
   return `${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${time(at)}`;
 }
+function remainingLabel(window: WindowView): string {
+  return window.remaining === null ? text("allowance.unknown") : text("allowance.remaining", { percent: window.remaining });
+}
+function unavailableLabel(until: ProviderView["unavailableUntil"]): string | undefined {
+  return until === undefined ? undefined : until === null ? text("allowance.unavailable") : text("allowance.unavailableUntil", { time: time(until) });
+}
 function Provider({ provider }: { readonly provider: ProviderView }) {
-  return <section className="allowance-provider">
-    <div className="allowance-name"><strong>{provider.name}</strong>{provider.id === "dsh" ? <span className={`allowance-text--${provider.tone}`}>{provider.amount ?? text("allowance.unknown")}</span> : null}</div>
-    {provider.unavailableUntil !== undefined ? <div className="allowance-text--bad">{provider.unavailableUntil === null ? text("allowance.unavailable") : text("allowance.unavailableUntil", { time: time(provider.unavailableUntil) })}</div> : null}
-    {provider.api === undefined ? null : <div className={`allowance-window allowance-text--${provider.api.tone}`}><div>{provider.api.label}</div>{provider.api.detail === null ? null : <div>{provider.api.detail}</div>}</div>}
-    {provider.windows.map((window) => <div className="allowance-window" key={window.name}>
-      <div className={`allowance-meta allowance-text--${window.tone}`}><span>{text(`allowance.${window.name}`)}</span><span>{window.used === null ? text("allowance.unknown") : text("allowance.used", { percent: Math.round(window.used) })}</span></div>
-      {window.used === null ? null : <div className="allowance-track"><div className={`allowance-fill allowance-fill--${window.tone}`} style={{ width: `${window.used}%` }} /></div>}
-      {window.resetsAt === null ? null : <div className="allowance-reset">{text("allowance.reset", { time: resetTime(window.resetsAt) })}</div>}
+  const unavailable = unavailableLabel(provider.unavailableUntil);
+  return <li className="allowance-provider">
+    <ProviderLogo provider={provider.id} className="allowance-provider-logo" />
+    <div className="allowance-name"><strong>{provider.name}</strong>{provider.id === "dsh" ? <strong className={`allowance-text--${provider.tone}`}>{text("allowance.balance")} {provider.amount ?? text("allowance.unknown")}</strong> : null}</div>
+    {unavailable === undefined ? null : <div className="allowance-note allowance-text--bad">{unavailable}</div>}
+    {provider.windows.map((window) => <div className="allowance-window" data-tone={window.tone} key={window.name}>
+      <span className="allowance-window-label">{text(`allowance.${window.name}`)}</span>
+      <span className="allowance-track" aria-hidden="true">{window.remaining === null ? null : <span className="allowance-fill" style={{ inlineSize: `${window.remaining}%` }} />}</span>
+      <strong className={`allowance-value allowance-text--${window.tone}`}>{remainingLabel(window)}</strong>
+      <span className="allowance-reset">{window.resetsAt === null ? null : text("allowance.reset", { time: resetTime(window.resetsAt) })}</span>
     </div>)}
-  </section>;
+    {provider.api === undefined ? null : <div className={`allowance-note allowance-text--${provider.api.tone}`}><div>{provider.api.label}</div>{provider.api.detail === null ? null : <div>{provider.api.detail}</div>}</div>}
+  </li>;
 }
 function useProviders(report: AllowanceReport | null, now: number): ProviderView[] {
   const features = useContext(FeatureContext);
@@ -38,22 +48,39 @@ function useProviders(report: AllowanceReport | null, now: number): ProviderView
 export function AllowanceRings({ report, now }: { readonly report: AllowanceReport | null; readonly now: number }) {
   const providers = useProviders(report, now);
   return providers.length === 0 ? null : <div className="allowance-rings">{providers.map((provider) => {
-    const values = provider.windows.flatMap((window) => window.used === null ? [] : [window.used]);
-    const used = values.length === 0 ? null : Math.max(...values);
-    const tone = provider.id === "dsh" ? provider.tone : usageTone(used);
-    const initial = provider.compactName[0];
-    const label = `${provider.name} ${used === null ? (provider.amount ?? text("allowance.unknown")) : text("allowance.used", { percent: Math.round(used) })}`;
+    const windows = provider.windows.filter((window) => window.remaining !== null).reverse();
+    const detail = provider.windows.map((window) => `${text(`allowance.${window.name}`)} ${remainingLabel(window)}`).join("，");
+    const label = [provider.name, unavailableLabel(provider.unavailableUntil), detail || provider.amount || provider.api?.label || text("allowance.unknown")].filter(Boolean).join(" ");
     return <RailPopover key={provider.id} label={label} ring trigger={<>
-      <svg className={`allowance-ring allowance-ring--${tone}`} viewBox="0 0 40 40" aria-hidden="true">
-        <circle className="allowance-ring-track" cx="20" cy="20" r="16" />
-        {used === null ? null : <circle className="allowance-ring-value" cx="20" cy="20" r="16" pathLength="100" strokeDasharray={`${used} 100`} />}
-      </svg>
-      <span className="allowance-ring-initial" aria-hidden="true">{initial}</span>
+      <UsageRings provider={provider} windows={windows} />
+      <ProviderLogo provider={provider.id} className="allowance-ring-logo" />
     </>}>
-      <Provider provider={provider} />
+      <div className="allowance-title"><Icon name="hub" />{text("allowance.title")}</div>
+      <ul className="allowance-providers"><Provider provider={provider} /></ul>
     </RailPopover>;
   })}</div>;
 }
+
+const ring = { size: 34, stroke: 2.25, spacing: 4.5 };
+const center = ring.size / 2;
+const outerRadius = (ring.size - ring.stroke) / 2;
+
+function UsageRings({ provider, windows }: { readonly provider: ProviderView; readonly windows: readonly WindowView[] }) {
+  const hasBalanceOrCost = provider.amount !== null || (provider.windows.length === 0 && provider.api?.tone !== undefined && provider.api.tone !== "unknown");
+  return <svg className="allowance-ring" viewBox={`0 0 ${ring.size} ${ring.size}`} fill="none" strokeWidth={ring.stroke} aria-hidden="true">
+    {windows.length === 0 ? <circle className={hasBalanceOrCost ? "allowance-ring-balance" : "allowance-ring-track"}
+      data-tone={hasBalanceOrCost ? provider.tone : "unknown"} cx={center} cy={center} r={outerRadius} pathLength="100" strokeDasharray={hasBalanceOrCost ? undefined : "4 6"} />
+      : windows.map((window, index) => {
+        const radius = outerRadius - index * ring.spacing;
+        return <g key={window.name} data-window={window.name}>
+          <circle className="allowance-ring-track" cx={center} cy={center} r={radius} />
+          {window.remaining === null || window.remaining === 0 ? null : <circle className="allowance-ring-value" data-tone={window.tone}
+            cx={center} cy={center} r={radius} pathLength="100" strokeDasharray={`${window.remaining} 100`} strokeLinecap="round" />}
+        </g>;
+      })}
+  </svg>;
+}
+
 export function AllowanceDetails({ report, now, refresh }: { readonly report: AllowanceReport | null; readonly now: number; readonly refresh: () => void }) {
   const providers = useProviders(report, now);
   return <details className="more-allowance">
@@ -62,7 +89,7 @@ export function AllowanceDetails({ report, now, refresh }: { readonly report: Al
       <div className="allowance-heading">
         <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("allowance.refresh")} title={text("allowance.refresh")} onClick={refresh}><Icon name="history" /></button>
       </div>
-      {providers.length === 0 ? <p className="muted">{text("allowance.unknown")}</p> : providers.map((provider) => <Provider key={provider.id} provider={provider} />)}
+      {providers.length === 0 ? <p className="muted">{text("allowance.unknown")}</p> : <ul className="allowance-providers">{providers.map((provider) => <Provider key={provider.id} provider={provider} />)}</ul>}
     </div>
   </details>;
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { pagePath, type PageRoute, settingsSections } from "@super-agent2/protocol";
+import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections } from "@super-agent2/protocol";
 import { chromium, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
@@ -448,9 +448,9 @@ const views = {
   ticket: {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
     ready: ".timeline",
-    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button", "timeline navigation": ".ticket-jump button" },
+    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button" },
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
-    desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close" },
+    desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
   },
   "code-preview": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
@@ -570,6 +570,17 @@ const views = {
     phone: { "list picker": ".todo-list-picker" },
     desktop: { "list links": ".todo-list-links a" },
   },
+  "todos-pane": {
+    route: { view: "todos" },
+    ready: ".todo-row",
+    targets: { ...todoTargets, "hand-off": ".todo-topic .ui-button", "source topic": ".todo-source-topic" },
+    desktop: { "panes": ".workspace-pane" },
+    prepare: async (page, width) => {
+      if (width === "phone") return;
+      await page.locator(".todo-row").first().waitFor();
+      await page.getByRole("button", { name: "三页", exact: true }).click();
+    },
+  },
   "todos-planned": {
     route: { view: "todos", selection: "planned" },
     ready: ".todo-group h3",
@@ -628,6 +639,68 @@ const views = {
 type ViewName = keyof typeof views;
 type FileViewName = "code-preview" | "daily-preview" | "ticket-preview" | "transfer";
 type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark"; readonly desktopWidth: number | undefined; readonly desktopHeight: number | undefined };
+
+async function prepareAllowanceScreenshot(page: Page): Promise<void> {
+  const readAt = Date.UTC(2026, 11, 2, 12);
+  const resetsAt = Date.UTC(2026, 11, 2, 16);
+  const weekReset = Date.UTC(2026, 11, 6, 12);
+  const allowance: AllowanceReport = {
+    subscriptions: [
+      { program: "codex", state: "available", remainingPercent: 24, readAt, resetsAt: weekReset, machine: "mini", windows: [
+        { name: "primary", durationMinutes: 300, usedPercent: 32, resetsAt },
+        { name: "secondary", durationMinutes: 10080, usedPercent: 76, resetsAt: weekReset },
+      ] },
+      { program: "claude", state: "available", remainingPercent: 8, readAt, resetsAt, machine: "mini", windows: [
+        { name: "session", usedPercent: 92, resetsAt },
+        { name: "weekly_all", usedPercent: 36, resetsAt: weekReset },
+      ] },
+    ],
+    balance: { program: "dsh", state: "low", available: true, readAt, machine: "mini", problem: null, wallets: [{ currency: "CNY", total: 19.80, granted: 0, toppedUp: 19.80 }] },
+    openaiCost: { state: "available", amount: 5.25, currency: "USD", readAt, budget: 20 },
+    unavailable: [{ program: "antigravity", reason: "Unavailable in the sample", since: readAt, until: null, given: true }],
+  };
+  await page.routeWebSocket("**/ws", (route) => {
+    route.connectToServer().onMessage((message) => {
+      if (typeof message !== "string") return route.send(message);
+      const event = JSON.parse(message);
+      if (event.type === "allowance") return route.send(JSON.stringify({ type: "allowance", allowance }));
+      if (event.type === "settings") {
+        const features: HubFeatures = { ...event.settings.features, workerPrograms: ["codex", "claude", "antigravity", "dsh"] };
+        return route.send(JSON.stringify({ ...event, settings: { ...event.settings, features } }));
+      }
+      route.send(message);
+    });
+  });
+}
+
+async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]> {
+  return page.evaluate((narrow) => {
+    const issues: string[] = [];
+    const bubbles = [...document.querySelectorAll(".stream .chat-message.msg--brain > .msg-text")];
+    if (bubbles.length === 0) return ["Brain bubbles are missing"];
+    for (const bubble of bubbles) {
+      const style = getComputedStyle(bubble);
+      let background = "";
+      for (let parent = bubble.parentElement; parent !== null; parent = parent.parentElement) {
+        background = getComputedStyle(parent).backgroundColor;
+        if (background !== "rgba(0, 0, 0, 0)") break;
+      }
+      if (style.backgroundColor === background || style.backgroundColor === "rgba(0, 0, 0, 0)") {
+        issues.push("Brain bubble has the same background as its pane");
+        break;
+      }
+    }
+    if (narrow) {
+      for (const selector of ["pre", "table"]) {
+        const blocks = bubbles.flatMap((bubble) => [...bubble.querySelectorAll(selector)]);
+        if (!blocks.some((block) => block.scrollWidth > block.clientWidth && getComputedStyle(block).overflowX === "auto")) {
+          issues.push(`Wide brain ${selector} cannot scroll inside its bubble`);
+        }
+      }
+    }
+    return issues;
+  }, narrow);
+}
 
 async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
   for (const viewport of [{ width: 390, height: 844 }, { width: 375, height: 667 }]) {
@@ -919,12 +992,29 @@ async function checkWorkspaceStatus(browser: Browser, url: string): Promise<void
     await status.locator(":popover-open").waitFor({ state: "hidden" });
     if (!await brain.evaluate((element) => element === document.activeElement)) throw new Error("Focus left the brain status control");
     const rings = page.locator(".side .allowance-rings");
-    await rings.getByRole("button").first().click();
-    await rings.locator(".rail-popover-content:popover-open .allowance-window").first().waitFor();
+    const ring = rings.getByRole("button").first();
+    const card = rings.locator(".rail-popover-content:popover-open");
+    await ring.hover();
+    await card.locator(".allowance-window").first().waitFor();
+    const [triggerBounds, cardBounds] = await Promise.all([ring.boundingBox(), card.boundingBox()]);
+    if (triggerBounds === null || cardBounds === null || cardBounds.x < triggerBounds.x + triggerBounds.width
+      || Math.abs(cardBounds.y + cardBounds.height - triggerBounds.y - triggerBounds.height) > 1) {
+      throw new Error("Allowance details do not align with the right and bottom edges of the ring control");
+    }
     const popoverProblems = await checkLayout(page, "desktop", { "allowance detail": ".rail-popover-content:popover-open" });
     if (popoverProblems.length > 0) throw new Error(popoverProblems.join("\n"));
+    await card.hover();
+    await page.locator(".rail-brand").hover();
+    await card.waitFor({ state: "hidden" });
+    await ring.focus();
+    await page.keyboard.press("Enter");
+    await card.waitFor();
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+    await ring.click();
+    await card.waitFor();
     await page.locator(".rail-brand").click();
-    await rings.locator(":popover-open").waitFor({ state: "hidden" });
+    await card.waitFor({ state: "hidden" });
     socket!.send(JSON.stringify({ type: "brain", brain: { linked: false, model: null } }));
     await status.locator('[title="大脑 未连接"] .dot--bad').waitFor();
     await socket!.close();
@@ -1285,13 +1375,14 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     viewport, colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
-  page.setDefaultTimeout(name.startsWith("workbench-") || name.startsWith("flows") || name === "voice" || name === "usage" ? 20_000 : 0);
+  page.setDefaultTimeout(mode.kind === "screenshot" || name.startsWith("workbench-") || name.startsWith("flows") || name === "voice" || name === "usage" ? 20_000 : 0);
   const pageError = new Promise<never>((_, reject) => {
     page.on("pageerror", reject);
     page.on("crash", () => reject(new Error("Chromium page crashed")));
   });
   const openView = async () => {
     if (name === "voice") await prepareVoiceFixture(page);
+    if (mode.kind === "screenshot" && (name === "usage" || name === "more")) await prepareAllowanceScreenshot(page);
     if (name === "flows-empty") await page.route("**/api/flows", async (route) => {
       if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });
       else await route.continue();
@@ -1349,12 +1440,21 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
+    const checkBubbles = name === "code" || name === "daily";
+    if (mode.kind === "check" && checkBubbles) issues.push(...await checkBrainBubbles(page, phone));
+    if (mode.kind === "check" && checkBubbles && !phone) {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForFunction(() => document.documentElement.dataset["theme"] === "dark");
+      issues.push(...(await checkBrainBubbles(page, false)).map((issue) => `dark: ${issue}`));
+      await page.emulateMedia({ colorScheme: "light" });
+    }
     if (mode.kind === "check" && phone) {
       for (const [pixels, theme] of [[320, "light"], [320, "dark"], [390, "dark"]] as const) {
         await page.emulateMedia({ colorScheme: theme });
         await page.setViewportSize({ width: pixels, height: viewport.height });
         await page.waitForFunction((value) => document.documentElement.dataset["theme"] === value, theme);
         const narrowIssues = await page.evaluate(layoutProblems, { width: pixels, targets: { "bottom navigation": ".tabbar" } });
+        if (checkBubbles) narrowIssues.push(...await checkBrainBubbles(page, true));
         issues.push(...narrowIssues.map((issue) => `${theme}, ${pixels}px: ${issue}`));
       }
       await page.emulateMedia({ colorScheme: "light" });
@@ -1443,7 +1543,28 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     } else {
       if (name === "ticket") await page.locator(".dhead").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "machines" && phone) await page.locator(".machine-list").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
-      if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {
+      if (name === "usage" || name === "more") {
+        const allowance = page.locator(".more-allowance");
+        if (await allowance.count() !== 0) {
+          await allowance.locator("summary").click();
+          await allowance.getByText(/¥19\.80/).waitFor();
+          if (name === "more") await allowance.scrollIntoViewIfNeeded();
+        }
+        if (name === "usage" && !phone) {
+          const ring = page.locator(".allowance-rings").getByRole("button", { name: /GPT .*\d+%/ });
+          if (await page.locator(".rail-popover--allowance").count() > 0) await ring.hover();
+          else await ring.click();
+          await page.locator(".allowance-rings .rail-popover-content:popover-open").waitFor();
+        }
+      }
+      if (name === "daily" || name === "code") {
+        const owner = page.locator(".stream .chat-message.msg--me").filter({ hasText: "请核对这份记录。" }).first();
+        await owner.evaluate((entry) => {
+          const stream = entry.closest(".stream")!;
+          stream.scrollTop += entry.getBoundingClientRect().top - stream.getBoundingClientRect().top - 24;
+        });
+      }
+      if (name === "remote-conversation" || name === "pane-layout") {
         const delivery = page.locator(".stream .delivery").first();
         await delivery.evaluate((entry) => {
           const stream = entry.closest(".stream")!;

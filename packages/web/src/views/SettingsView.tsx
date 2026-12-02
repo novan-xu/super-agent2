@@ -24,6 +24,7 @@ export interface SettingsViewProps {
   readonly phone?: boolean;
   readonly history?: ReactNode;
   readonly memory: ReactNode;
+  readonly allowance?: ReactNode;
   readonly sectionCounts: Readonly<Partial<Record<SettingsSection, number>>>;
   readonly section: SettingsSection | null;
   readonly detail?: string | undefined;
@@ -97,7 +98,7 @@ function SettingsNav({ settings, active, counts, link }: {
   </nav>;
 }
 
-export function SettingsView({ section, detail, settings, tickets, appearance, actions, navigate, now, history, memory, sectionCounts, phone = false, close, pageActions, titleChanged }: SettingsViewProps) {
+export function SettingsView({ section, detail, settings, tickets, appearance, actions, navigate, now, history, memory, allowance, sectionCounts, phone = false, close, pageActions, titleChanged }: SettingsViewProps) {
   const active = section ?? firstSection;
   const [detailTitle, setDetailTitle] = useState<string | null>(null);
   const showTitle = useCallback((title: string | null) => {
@@ -119,7 +120,7 @@ export function SettingsView({ section, detail, settings, tickets, appearance, a
     if (active === "memory") return memory;
     if (active === "usage") {
       const budget = settings === null || !featureEnabled(settings.features, "openaiCosts") ? undefined : settings.openaiBudget ?? null;
-      return <UsagePage budget={budget} actions={actions} page={page} detail={detail} />;
+      return <UsagePage budget={budget} actions={actions} page={page} detail={detail} allowance={allowance} />;
     }
     if (active === "appearance") return <AppearancePage appearance={appearance} choose={actions.setAppearance} />;
     if (settings === null) return <Caption role="status">{text("settings.loading")}</Caption>;

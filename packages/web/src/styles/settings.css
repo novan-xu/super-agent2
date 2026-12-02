@@ -242,6 +242,18 @@
   width: 120px;
 }
 
+.settings-modal-content .more-allowance {
+  overflow: hidden;
+  border-color: var(--openbot-border);
+  border-radius: var(--openbot-radius-card);
+  background: transparent;
+}
+
+.settings-modal-content .more-allowance .allowance-panel {
+  border-top-color: var(--openbot-border);
+  padding: var(--openbot-space-3) var(--openbot-space-4);
+}
+
 @media (max-width: 720px) {
   .accent-row .logo-color-grid {
     grid-template-columns: repeat(auto-fill, 32px);

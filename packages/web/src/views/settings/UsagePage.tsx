@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { z } from "zod";
 import { appPath } from "../../parts/app-path.js";
 import { ItemGroup, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
@@ -130,7 +130,7 @@ function Topics({ topics }: { readonly topics: UsageReport["topics"] }) {
   </SettingsSection>;
 }
 
-export function UsagePage({ budget, actions, page, detail }: { readonly budget: number | null | undefined; readonly actions: SettingsActions; readonly page: PageContext; readonly detail: string | undefined }) {
+export function UsagePage({ budget, actions, page, detail, allowance }: { readonly budget: number | null | undefined; readonly actions: SettingsActions; readonly page: PageContext; readonly detail: string | undefined; readonly allowance?: ReactNode }) {
   const [report, setReport] = useState<UsageReport | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -146,6 +146,7 @@ export function UsagePage({ budget, actions, page, detail }: { readonly budget: 
   if (seed !== undefined) return <SeedDetail seed={seed} />;
   if (report === null && !failed && detail?.startsWith("seed:")) return <Caption role="status">{text("usage.loading")}</Caption>;
   return <>
+    {allowance}
     {budget === undefined ? null : <OpenAIBudget budget={budget} actions={actions} />}
     {failed ? <FieldError>{text("usage.error")}</FieldError> : report === null ? <Caption role="status">{text("usage.loading")}</Caption> : <>
       <UsageTable title={text("usage.totals")} rows={totalsOf(report)} dated={false} />

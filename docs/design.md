@@ -1304,6 +1304,10 @@ A changed arrangement cannot be started from its older card.
   设置 and 远程控制 open outside the workspace.
   The rail shows separate hub and brain lamps and provider allowance rings below the primary destinations.
   Activating a lamp or ring opens its details beside the rail.
+  Provider allowance rings show the remaining share of each reported window around its provider logo, with the longer window on the outside.
+  A provider without a usable reading gets a dashed track, and a known DeepSeek balance gets a solid track coloured by balance status.
+  The ring card opens beside its lower edge on hover and uses the same provider rows as the allowance panels in 设置 → 用量 and 其他.
+  The rows show the remaining percentage and reset time for each window, with a warning below 30% and a critical state below 10%.
   Desktop ticket details open in a dialog over the workspace and can be shared by URL.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
   The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.
