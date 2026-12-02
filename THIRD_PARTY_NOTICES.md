@@ -26,6 +26,12 @@ Required Notice: For a commercial license, contact licenses@openbot.run.
 | `packages/ui/src/features/conversation/styles/agent-threads.css` | `packages/web/src/styles/shell.css`, `packages/web/src/styles/workspace.css`, `packages/web/src/styles/page.css` |
 | `src/renderer/src/styles/app-shell.css`, `packages/ui/src/features/sidebar/SidebarAgentRow.tsx`, `sidebar-tabs.css`, `sidebar-filter.css`, `sidebar-threads.css` | `packages/web/src/views/TopicBrowser.tsx`, `packages/web/src/styles/topics.css` |
 | `packages/ui/src/features/conversation/threads/ThreadTabs.tsx`, `styles/agent-threads.css`, `styles/composer.css` | `packages/web/src/views/ConversationView.tsx`, `packages/web/src/styles/topics.css` |
+| `src/renderer/src/styles/app-shell.css` (sidebar top bar, search, agent rows and badges), `packages/ui/src/features/sidebar/sidebar-filter.css`, `sidebar-felt-badges.css`, `sidebar-working-badge.css` | `packages/web/src/styles/openbot/sidebar.css` |
+| `packages/ui/src/features/sidebar/SidebarTopbar.tsx`, `SidebarAgentRow.tsx`, `SidebarAgentIndicator.tsx`, `SidebarFilterMenu.tsx` | `packages/web/src/views/TopicBrowser.tsx` (`TopicBrowser`, `TopicList`, `TopicFilterMenu`) |
+| `packages/ui/src/features/conversation/styles/header-layout.css`, `header-controls.css`, `agent-threads.css` | `packages/web/src/styles/openbot/conversation-header.css` |
+| `packages/ui/src/features/conversation/threads/ThreadHeader.tsx`, `ThreadTabs.tsx`, `ThreadMenu.tsx` | `packages/web/src/views/TopicBrowser.tsx` (`ThreadTabs`, `ThreadShape`) |
+| `packages/ui/src/features/conversation/styles/composer.css`, `packages/ui/src/features/conversation/ComposerSendControl.tsx` | `packages/web/src/styles/openbot/composer.css`, `packages/web/src/views/ConversationView.tsx`, `packages/web/src/views/TransferView.tsx`, `packages/web/src/views/VoiceCall.tsx` |
+| `packages/ui/src/complex.tsx` (dropdown menu), `packages/ui/src/menu-motion.tsx` | `packages/web/src/ui/Menu.tsx` |
 | `packages/ui/src/features/conversation/styles/messages.css`, `file-preview.css` | `packages/web/src/styles/topics.css` |
 | `packages/ui/src/features/workflows/workflows.css`, `packages/ui/src/features/workflows/workflow-nodes.css` | `packages/web/src/styles/page.css` (workbench canvas, nodes and connectors) |
 | `packages/ui/src/features/conversation/styles/chat-action-card.css`, `packages/ui/src/features/conversation/styles/interaction-cards.css`, `packages/ui/src/features/conversation/styles/open-waits.css` | `packages/web/src/styles/page.css` (waiting cards and decision review) |
@@ -35,3 +41,16 @@ Required Notice: For a commercial license, contact licenses@openbot.run.
 | `packages/ui/src/features/conversation/styles/task-list.css`, `packages/ui/src/styles/primitives.css` | `packages/web/src/styles/todos.css`, `packages/web/src/styles/utility-pages.css` (to-do groups and dialog surfaces) |
 | `packages/ui/src/features/sidebar/sidebar-threads.css`, `packages/ui/src/features/conversation/styles/interaction-cards.css`, `packages/ui/src/features/conversation/styles/voice.css` | `packages/web/src/styles/utility-pages.css` (history, memory, trigger rows and voice) |
 | `packages/ui/src/features/settings/settings-modal.css`, `packages/ui/src/features/settings/hosted-servers.css`, `packages/ui/src/styles/primitives.css`, `packages/ui/src/features/window/page-rail.css` | `packages/web/src/styles/utility-pages.css` (settings, remote access and phone navigation) |
+
+## Lucide
+
+Some icon paths in `packages/web/src/parts/icons.tsx`, including the question and sort icons in the topic list, come from [Lucide](https://lucide.dev), the icon set OpenBot uses.
+Lucide is licensed under the ISC License.
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT).
+All other copyright (c) for Lucide are held by Lucide Contributors 2022.
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS.
+IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.

@@ -1,0 +1,131 @@
+.composer {
+  --composer-resize-duration: 300ms;
+  --composer-resize-ease: linear(
+    0,
+    0.01588 2%,
+    0.05618 4%,
+    0.11201 6%,
+    0.1768 8%,
+    0.2458 10%,
+    0.31562 12%,
+    0.38392 14%,
+    0.44914 16%,
+    0.51029 18%,
+    0.56683 20%,
+    0.61852 22%,
+    0.66534 24%,
+    0.70743 26%,
+    0.74501 28%,
+    0.77838 30%,
+    0.80788 32%,
+    0.83383 34%,
+    0.85658 36%,
+    0.87645 38%,
+    0.89376 40%,
+    0.92183 44%,
+    0.94282 48%,
+    0.95838 52%,
+    0.96984 56%,
+    0.97823 60%,
+    0.98435 64%,
+    0.98878 68%,
+    0.99198 72%,
+    0.99594 80%,
+    0.99829 90%,
+    1
+  );
+
+  --composer-pill-radius: 24px;
+
+  position: relative;
+  z-index: 11;
+  display: grid;
+  max-width: none;
+  min-height: 96px;
+  gap: 4px;
+  margin: 0 auto;
+  border: 1px solid var(--openbot-border-strong);
+  border-radius: var(--openbot-radius-card);
+  background: var(--openbot-bg-surface);
+  padding: 10px;
+  box-shadow: none;
+  transition:
+    border-color var(--openbot-duration-hover) var(--openbot-ease-out),
+    border-radius var(--composer-resize-duration) var(--composer-resize-ease),
+    height var(--composer-resize-duration) var(--composer-resize-ease);
+}
+
+.composer:focus-within {
+  border-color: var(--openbot-text-dim);
+}
+
+.composer:has(textarea:disabled) {
+  border-color: var(--openbot-border);
+}
+
+.composer button:disabled {
+  cursor: default;
+}
+
+.composer-button,
+.voice-button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  border-radius: var(--openbot-radius-pill);
+
+  padding: 0;
+  background: var(--openbot-hover);
+  color: var(--openbot-text-muted);
+  transition:
+    background-color var(--openbot-duration-hover) var(--openbot-ease-out),
+    color var(--openbot-duration-hover) var(--openbot-ease-out),
+    transform var(--openbot-duration-fast) var(--openbot-ease-out);
+}
+
+.composer-button:hover {
+  background: var(--openbot-border);
+  color: var(--openbot-text-primary);
+}
+
+.composer-primary-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.composer-button svg,
+.voice-button svg {
+  width: 16px;
+  height: 16px;
+}
+
+.composer-spinner {
+  animation: ui-spin 720ms linear infinite;
+}
+
+.voice-button {
+  background: var(--openbot-text-primary);
+  color: var(--openbot-bg-sidebar);
+}
+
+.voice-button-active {
+  background: var(--openbot-text-primary);
+  color: var(--openbot-bg-sidebar);
+}
+
+.voice-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--openbot-text-primary) 84%, var(--openbot-bg-sidebar));
+  color: var(--openbot-bg-sidebar);
+}
+
+.composer-toolbar {
+  display: flex;
+  min-height: 28px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}

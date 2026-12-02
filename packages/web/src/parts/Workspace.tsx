@@ -1,7 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import { type CSSProperties, type DragEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { activeTab, dividerSize, equalSizes, fitSizes, layouts, locateTab, paneMinimum, resizePanes, type Layout, type PageTab, type Workspace } from "../live/workspace.js";
-import { Icon } from "./icons.js";
+import { Icon, type IconName } from "./icons.js";
 import { addressPath } from "./route.js";
 import { followLink } from "./Shell.js";
 
@@ -9,6 +9,7 @@ interface WorkspaceProps {
   readonly workspace: Workspace;
   readonly hidden: boolean;
   readonly title: (tab: PageTab) => string;
+  readonly icon: (tab: PageTab) => IconName;
   readonly layout: (mode: Layout) => void;
   readonly reset: () => void;
   readonly resize: (mode: Layout, sizes: readonly number[]) => void;
@@ -35,6 +36,42 @@ function LayoutIcon({ mode }: { mode: Layout }) {
 }
 
 const tabType = "application/x-super-agent-tab";
+
+function TabFill({ selection, tabs }: { readonly selection: string | null; readonly tabs: string }) {
+  const fill = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const element = fill.current;
+    const strip = element?.parentElement;
+    if (!element || !strip) return;
+    const place = () => {
+      const tab = strip.querySelector<HTMLElement>('.workspace-tab[data-active="true"]');
+      if (tab === null) {
+        element.style.width = "0px";
+        return;
+      }
+      element.style.transform = `translate(${tab.offsetLeft}px, ${tab.offsetTop}px)`;
+      element.style.width = `${tab.offsetWidth}px`;
+      element.style.height = `${tab.offsetHeight}px`;
+    };
+    place();
+    const frame = requestAnimationFrame(() => element.removeAttribute("data-initializing"));
+    if (typeof ResizeObserver === "undefined") return () => cancelAnimationFrame(frame);
+    let settle = 0;
+    const sizes = new ResizeObserver(() => {
+      element.setAttribute("data-resizing", "");
+      place();
+      cancelAnimationFrame(settle);
+      settle = requestAnimationFrame(() => element.removeAttribute("data-resizing"));
+    });
+    for (const part of [strip, ...strip.querySelectorAll(".workspace-tab")]) sizes.observe(part);
+    return () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(settle);
+      sizes.disconnect();
+    };
+  }, [selection, tabs]);
+  return <span ref={fill} className="ui-sliding-tabs-pill workspace-tabs-fill" aria-hidden="true" data-initializing="" />;
+}
 
 export function DesktopWorkspace(props: WorkspaceProps) {
   const { workspace } = props;
@@ -117,6 +154,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
           onDragOver={(event) => dropTarget(event, index)} onDrop={(event) => move(event, index)}>
           <div className="workspace-pane-bar">
             <div className="workspace-tabs" role="tablist" aria-label={label} onClick={(event) => { if (event.target === event.currentTarget) props.focus(index); }}>
+              <TabFill selection={pane.active} tabs={pane.tabs.map((tab) => tab.id).join(" ")} />
               {pane.tabs.map((tab, at) => {
                 const title = props.title(tab);
                 const selected = pane.active === tab.id;
@@ -124,6 +162,13 @@ export function DesktopWorkspace(props: WorkspaceProps) {
                 const before = (event: DragEvent) => {
                   const bounds = event.currentTarget.getBoundingClientRect();
                   return event.clientX < (bounds.left + bounds.right) / 2 ? tab.id : pane.tabs[at + 1]?.id;
+                };
+                const closeTab = (keyboard: boolean) => {
+                  props.close(index, tab.id);
+                  if (keyboard) {
+                    const target = selected ? pane.tabs[at + 1] ?? pane.tabs[at - 1] : active;
+                    requestAnimationFrame(() => document.getElementById(target === undefined ? panelId : `${id}-tab-${target.id}`)?.focus());
+                  }
                 };
                 return <div className={selected ? "workspace-tab is-active" : "workspace-tab"} key={tab.id} data-active={selected} data-drop={drop?.pane === index && drop.before === tab.id} draggable
                   onDragStart={(event) => {
@@ -133,10 +178,21 @@ export function DesktopWorkspace(props: WorkspaceProps) {
                   }}
                   onDragEnd={() => { draggedTab.current = null; setDrop(null); }}
                   onDragOver={(event) => dropTarget(event, index, before(event))}
-                  onDrop={(event) => move(event, index, before(event))}>
+                  onDrop={(event) => move(event, index, before(event))}
+                  onAuxClick={(event) => { if (event.button === 1) { event.preventDefault(); closeTab(false); } }}>
+                  <button type="button" className="workspace-tab-close" tabIndex={-1} aria-label={text("workspace.closeTab", { title })} title={text("workspace.closeTab", { title })}
+                    onClick={() => closeTab(false)}>
+                    <span className="workspace-tab-icon" aria-hidden="true"><Icon name={props.icon(tab)} /></span>
+                    <span className="workspace-tab-x" aria-hidden="true"><Icon name="x" /></span>
+                  </button>
                   <a role="tab" id={tabId} href={addressPath(tab.address)} draggable aria-selected={selected} aria-controls={panelId}
                     tabIndex={selected ? 0 : -1} title={title} onClick={(event) => followLink(event, () => props.select(index, tab.id))}
                     onKeyDown={(event) => {
+                      if (event.key === "Delete" || event.key === "Backspace") {
+                        event.preventDefault();
+                        closeTab(true);
+                        return;
+                      }
                       const next = event.key === "ArrowLeft" ? (at + pane.tabs.length - 1) % pane.tabs.length
                         : event.key === "ArrowRight" ? (at + 1) % pane.tabs.length
                         : event.key === "Home" ? 0 : event.key === "End" ? pane.tabs.length - 1 : undefined;
@@ -145,16 +201,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
                       const target = pane.tabs[next]!;
                       props.select(index, target.id);
                       document.getElementById(`${id}-tab-${target.id}`)?.focus();
-                    }}><span className="ui-text-truncate">{title}</span></a>
-                  <button type="button" className="workspace-tab-close" aria-label={text("workspace.closeTab", { title })}
-                    onClick={(event) => {
-                      const keyboard = event.detail === 0;
-                      props.close(index, tab.id);
-                      if (keyboard) {
-                        const target = selected ? pane.tabs[at + 1] ?? pane.tabs[at - 1] : active;
-                        document.getElementById(target === undefined ? panelId : `${id}-tab-${target.id}`)?.focus();
-                      }
-                    }}><Icon name="x" size={12} /></button>
+                    }}><span className="workspace-tab-title">{title}</span></a>
                 </div>;
               })}
             </div>

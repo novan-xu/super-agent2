@@ -173,9 +173,9 @@ export function useAttachments(draft: string, api: UploadApi = hubApi): Attachin
   return { items, add, remove, retry, settle, clear, paste, drop, over };
 }
 
-export function AttachButton({ add }: { readonly add: (files: Iterable<File>) => void }) {
+export function AttachButton({ add, className = "ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" }: { readonly add: (files: Iterable<File>) => void; readonly className?: string }) {
   return (
-    <label className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" title={text("attach.add")}>
+    <label className={className} title={text("attach.add")}>
       <Icon name="clip" />
       <span className="sr-only">{text("attach.add")}</span>
       <input

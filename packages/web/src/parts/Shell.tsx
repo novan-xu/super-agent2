@@ -43,6 +43,10 @@ export function viewOf(route: PageRoute, ticketFrom: PageView = "tickets"): Page
   return route.view === "ticket" ? (ticketFrom === "history" ? "settings" : ticketFrom) : route.view;
 }
 
+export function iconOf(view: PageView): IconName {
+  return (view === "remote" ? remote : view === "more" ? more : [...main, ...foot].find((destination) => destination.view === view))?.icon ?? "doc";
+}
+
 export function titleOf(view: PageView): string {
   return (view === "remote" ? remote : view === "more" ? more : [...main, ...foot].find((destination) => destination.view === view))?.label ?? "";
 }

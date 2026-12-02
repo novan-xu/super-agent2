@@ -242,11 +242,10 @@ async function selectTab(label: string) {
 }
 
 async function selectRepository(repository: string) {
-  await act(async () => {
-    const picker = host.querySelector<HTMLSelectElement>(".conv .repository-filter")!;
-    picker.value = repository;
-    picker.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  await act(async () => host.querySelector<HTMLButtonElement>(".topic-browser .sidebar-filter-button")!.click());
+  const submenu = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"][aria-haspopup="menu"]')].find((item) => item.textContent === text("conversation.repository"))!;
+  await act(async () => submenu.click());
+  await act(async () => document.querySelector<HTMLElement>(`[role="menuitemradio"][data-value="${repository}"]`)!.click());
 }
 
 describe("switching conversation streams", () => {
@@ -307,7 +306,8 @@ describe("switching conversation streams", () => {
     await open("/workbench");
     const [codePane, boardPane] = host.querySelectorAll(".workspace-pane");
     expect(codePane?.querySelector('[role="tab"]')?.textContent).toBe(text("conversation.code"));
-    expect(codePane?.querySelector(".conv .repository-filter")).not.toBeNull();
+    expect(codePane?.querySelector(".topic-browser .sidebar-filter-button")).not.toBeNull();
+    expect(codePane?.querySelector(".conv .repository-filter")).toBeNull();
     expect(boardPane?.querySelector('[role="tab"]')?.textContent).toBe(text("navigation.tickets"));
     expect(boardPane?.querySelector(".wb-canvas")).not.toBeNull();
     expect(boardPane?.querySelector(".conv")).toBeNull();
@@ -573,14 +573,50 @@ it("sorts the topic browser by recency, searches previews and collapses archived
   await open("/conversations?scope=code");
   expect(location.pathname).toBe("/code");
   const picker = host.querySelector(".topic-browser-scroll")!;
-  expect([...picker.querySelectorAll(":scope > ul .topic-row-heading strong")].map((label) => label.textContent)).toEqual([newer.title, older.title]);
+  expect([...picker.querySelectorAll(":scope > ul .agent-row-heading strong")].map((label) => label.textContent)).toEqual([newer.title, older.title]);
   expect(picker.querySelector("details")?.hasAttribute("open")).toBe(false);
   expect(picker.querySelector("details a")?.textContent).toContain("Archived");
-  expect(picker.querySelector(".topic-row-preview")?.textContent).toContain("温室巡检结果");
+  const first = picker.querySelector(":scope > ul .topic-row")!;
+  expect(first.querySelector(".agent-row-preview")?.textContent).toBe("温室巡检结果");
+  expect(first.querySelector(".agent-row-wait-chip")?.textContent).toBe(text("conversation.waitingOwner"));
+  expect(first.querySelector(".agent-row-time")).toBeNull();
+  expect(first.querySelector(".agent-row-agent-status-unread")?.textContent).toMatch(/^[1-9][0-9]*$/);
+  expect(first.querySelector(".agent-row-agent-status-waiting")).toBeNull();
+  expect(first.querySelector(".sr-only")?.textContent).toBe(`${text("conversation.waitingOwner")}，${text("conversation.unread")}`);
+  expect(first.querySelector(".agent-role-badge")?.textContent).toBe(newer.repository!.split("/").at(-1));
   const search = host.querySelector<HTMLInputElement>(".topic-search input")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "巡检");
     search.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  expect([...picker.querySelectorAll(":scope > ul .topic-row-heading strong")].map((label) => label.textContent)).toEqual([newer.title]);
+  expect([...picker.querySelectorAll(":scope > ul .agent-row-heading strong")].map((label) => label.textContent)).toEqual([newer.title]);
+});
+
+it("keeps one page switcher and still reaches every destination the old list footer offered", async () => {
+  await open(`/code/${topics[1]!.id}`);
+  expect(host.querySelector(".topic-browser-footer")).toBeNull();
+  expect(host.querySelector(".topic-scope")).toBeNull();
+  expect(host.querySelectorAll(".conv .repository-filter")).toHaveLength(0);
+  const rail = [...host.querySelectorAll<HTMLAnchorElement>(".side a")].map((link) => link.getAttribute("href"));
+  for (const destination of ["/code", "/daily"]) expect(rail.filter((href) => href === destination)).toHaveLength(1);
+  const switchers = [...host.querySelectorAll("nav, [role=tablist]")].filter((element) =>
+    [text("conversation.code"), text("conversation.daily")].every((label) => [...element.querySelectorAll("a, button, [role=tab]")].some((item) => item.textContent === label)));
+  expect(switchers.filter((element) => element.closest(".side, .tabbar") === null)).toHaveLength(0);
+
+  const stream = host.querySelector<HTMLAnchorElement>(".topic-browser .topic-stream-link")!;
+  expect(stream.getAttribute("aria-current")).toBeNull();
+  await act(async () => stream.click());
+  expect(location.pathname).toBe("/code");
+  expect(host.querySelector(".topic-browser .topic-stream-link")?.getAttribute("aria-current")).toBe("page");
+
+  await selectRepository(repositories[1]!);
+  expect(new URL(location.href).searchParams.get("repository")).toBe(repositories[1]);
+  expect(host.querySelector(".topic-browser .sidebar-filter-button")?.classList.contains("sidebar-filter-button-active")).toBe(true);
+  await selectRepository("");
+  expect(new URL(location.href).searchParams.get("repository")).toBeNull();
+
+  await selectTab(text("conversation.daily"));
+  expect(location.pathname).toBe("/daily");
+  await selectTab(text("conversation.code"));
+  expect(location.pathname).toBe("/code");
 });
