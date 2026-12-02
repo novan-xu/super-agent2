@@ -61,13 +61,13 @@
   text-align: center;
 }
 .rail-button--ring { border-radius: var(--radius-pill); }
-.allowance-ring { position: absolute; inset: 1px; width: 34px; height: 34px; fill: none; stroke-width: 3; }
-.allowance-ring-track { stroke: var(--muted); opacity: .15; }
-.allowance-ring-value { stroke: currentColor; stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
-.allowance-ring--ok { color: var(--success-fill); }
-.allowance-ring--warn { color: var(--warn-fill); }
-.allowance-ring--bad { color: var(--danger-fill); }
-.allowance-ring-initial { color: var(--fg-2); font-size: var(--icon-xs); font-weight: 600; }
+.allowance-ring { position: absolute; width: 34px; height: 34px; transform: rotate(-90deg); }
+.allowance-ring-track { stroke: currentColor; opacity: .15; }
+.allowance-ring-value, .allowance-ring-balance { stroke: var(--success-fill); }
+.allowance-ring-balance { opacity: .65; }
+.allowance-ring [data-tone="warn"] { stroke: var(--warn-fill); }
+.allowance-ring [data-tone="bad"] { stroke: var(--danger-fill); }
+.allowance-ring-logo { width: var(--icon-xs); height: var(--icon-xs); }
 .rail-popover-content {
   position: fixed;
   inset: auto auto var(--space-3) calc(var(--page-rail-width) + var(--space-1));
@@ -87,7 +87,7 @@
   transition: opacity var(--motion-fast) ease, transform var(--motion-fast) var(--ease-standard);
 }
 .rail-popover-content .hub-line { flex-wrap: wrap; }
-.rail-popover-content .allowance-provider { min-width: min(220px, 100%); }
+.rail-popover--allowance .rail-popover-content { width: 340px; }
 @supports (position-area: right span-top) {
   .rail-popover-content {
     inset: auto;

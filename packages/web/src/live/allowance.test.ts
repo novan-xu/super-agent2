@@ -1,6 +1,6 @@
 import type { AllowanceReport } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import { compactValue, usageTone, providersOf } from "./allowance.js";
+import { usageTone, providersOf } from "./allowance.js";
 
 const report: AllowanceReport = {
   subscriptions: [
@@ -13,22 +13,28 @@ const report: AllowanceReport = {
 };
 
 describe("provider allowance display", () => {
-  it("shows GPT weekly, both Claude and Gemini windows, and DeepSeek in order", () => {
+  it("shows shorter windows before longer ones and preserves the provider order", () => {
     const providers = providersOf(report);
     expect(providers.map((provider) => provider.name)).toEqual(["GPT", "Claude", "Antigravity", "DeepSeek"]);
     const [gpt, claude, antigravity, deepseek] = providers;
-    expect(gpt?.windows).toMatchObject([{ name: "week", used: 15 }]);
-    expect(claude?.windows).toMatchObject([{ name: "fiveHours", used: 49 }, { name: "week", used: 81 }]);
-    expect(antigravity?.windows).toMatchObject([{ name: "fiveHours", used: 30, resetsAt: null }, { name: "week", used: 15, resetsAt: 12 }]);
-    expect(providers.map(compactValue)).toEqual(["15%", "81%", "30%", "¥29.99"]);
-    expect(deepseek?.tone).toBe("warn");
+    expect(gpt?.windows).toMatchObject([{ name: "fiveHours", remaining: 1 }, { name: "week", remaining: 85 }]);
+    expect(claude?.windows).toMatchObject([{ name: "fiveHours", remaining: 51 }, { name: "week", remaining: 19 }]);
+    expect(antigravity?.windows).toMatchObject([{ name: "fiveHours", remaining: 70, resetsAt: null }, { name: "week", remaining: 85, resetsAt: 12 }]);
+    expect(deepseek).toMatchObject({ amount: "¥29.99", tone: "warn" });
   });
   it("uses state hues at boundaries and distinguishes unknown and unavailable", () => {
-    expect([usageTone(null), usageTone(0), usageTone(74.9), usageTone(75), usageTone(89.9), usageTone(90)]).toEqual(["unknown", "ok", "ok", "warn", "warn", "bad"]);
+    expect([usageTone(null), usageTone(0), usageTone(9), usageTone(10), usageTone(29), usageTone(30), usageTone(100)]).toEqual(["unknown", "bad", "bad", "warn", "warn", "ok", "ok"]);
     expect(providersOf(null).map((item) => item.tone)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
     const marked = providersOf({ ...report, unavailable: [{ program: "antigravity", reason: "login required", since: 1, until: 100, given: true }] });
     expect(marked[2]).toMatchObject({ tone: "bad", unavailableUntil: 100 });
-    expect(compactValue(marked[2]!)).toBeNull();
     expect(providersOf({ ...report, balance: { ...report.balance!, state: "empty" } })[3]?.tone).toBe("bad");
+  });
+  it("preserves the legacy Codex weekly reading and rounds and clamps window percentages", () => {
+    const codex = report.subscriptions[0]!;
+    const windows = (usedPercent: number) => providersOf({
+      ...report, subscriptions: [{ ...codex, windows: [{ name: "primary", usedPercent, resetsAt: 12 }] }],
+    })[0]?.windows;
+    expect(windows(70.4)).toMatchObject([{ name: "week", remaining: 30, tone: "ok", resetsAt: 12 }]);
+    expect(windows(110)).toMatchObject([{ name: "week", remaining: 0, tone: "bad" }]);
   });
 });

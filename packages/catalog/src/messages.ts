@@ -5,7 +5,7 @@ export const messages = {
   "allowance.close": "关闭",
   "allowance.week": "本周",
   "allowance.fiveHours": "5 小时",
-  "allowance.used": "已用 {percent}%",
+  "allowance.remaining": "剩余 {percent}%",
   "allowance.reset": "{time} 重置",
   "allowance.unknown": "未知",
   "allowance.unavailable": "不可用",

@@ -57,7 +57,7 @@ const markdown = [
   [
     "| 工作 | 负责区域 | 当周进度 | 下周计划 | 参考文档 |",
     "| --- | --- | --- | --- | --- |",
-    `| 浇水 | 温室北区 | 已完成 | 检查灌溉系统 ${paragraph} | ${"weekly-maintenance-".repeat(5)} |`,
+    `| 浇水 | 温室北区 | 已完成 | 检查灌溉系统 ${paragraph} | ${recordId} |`,
   ].join("\n"),
 ].join("\n\n");
 
@@ -293,6 +293,7 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
     (turn, attempt, topic, provider, model, at, input, cache_read, output) VALUES (?, 1, ?, 'gpt', 'layout', ?, 4120, 960, 340)`).run(failed, topic, now);
   const reply = hub.conversations.writeConfirmation(topic, failed, markdown);
   hub.conversations.send(topic, "请核对这份记录。", [], reply);
+  hub.conversations.writeConfirmation(topic, failed, "我已核对本周的巡检记录。温室北区的浇水已完成，下一步是检查灌溉系统。");
   hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, "巡检资料已到达。", undefined, "资料收件箱");
   hub.conversations.writeLightQuestion(topic, randomUUID(), "正在核对巡检记录。");
