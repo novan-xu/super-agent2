@@ -500,7 +500,8 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
       }
     }
     state = { ...state, done: [...state.done, id] };
-    changes.push({ node: id, state: "done" });
+    const report = node.kind === "agent" ? state.reports[id] : undefined;
+    changes.push({ node: id, state: "done", ...(report ? { note: report } : {}) });
   }
   const reports = order.flatMap((id) => state.reports[id] === undefined ? [] : [`${id}: ${state.reports[id]}`]);
   return {

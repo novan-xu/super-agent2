@@ -49,6 +49,7 @@ After `pnpm build`, use `pnpm screenshot --view transfer --width phone --out <di
 The view names are `code`, `daily`, `topics`, `pane-layout`, `linked-panes`, `workbench-canvas`, `workbench-portrait`, `workbench-start`, `workbench-hold`, `workbench-stuck`, `workbench-question`, `flows`, `flows-canvas`, `flows-menu`, `flows-new-repository`, `flows-new-local`, `ticket`, `code-preview`, `daily-preview`, `ticket-preview`, `transfer`, `settings`, `more`, `appearance`, `machines`, `models`, `repositories`, `memory`, `todos`, `todos-planned`, `todos-lists`, `todo-detail`, `todo-reminders`, `connections`, `flows-triggers`, `flows-proposals`, `flows-modules`, `flows-folder-trigger`, `history`, `remote` and `remote-conversation`.
 Omit `--width` to capture both widths, or use `--width desktop` for the desktop width alone.
 The command writes PNGs named `<view>-<width>.png` to `--out`, then falls back to `SUPERAGENT2_ARTIFACTS_DIR` if set, or the current directory.
+Use `--desktop-width` and `--desktop-height` to capture a desktop view at a tablet viewport.
 The desktop `workbench-portrait` capture uses a 900 × 1180 viewport and stacks the conversation below the canvas.
 Use `--page-dir <built page dir>` with `pnpm layout` or `pnpm screenshot` to use a compatible build from another revision with the same sample data and viewport.
 Use `--desktop-width <pixels>` to capture an additional desktop comparison at a specified width.

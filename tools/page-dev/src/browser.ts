@@ -79,6 +79,49 @@ async function checkRepositoryMenu(page: Page): Promise<void> {
   if (problem !== "") throw new Error(problem);
 }
 
+async function checkFlowCanvas(page: Page): Promise<void> {
+  const canvas = page.locator(".flows-board");
+  const list = page.locator(".flows-list");
+  const side = page.locator(".flows-chat");
+  const fits = page.locator(".flow-fit");
+  const zoom = page.locator(".flow-hud-zoom output");
+  await canvas.locator('.flow-node[data-node="analyze"] .flow-node-note').filter({ hasText: "已汇总温湿度记录并生成图表。" }).waitFor();
+  await fits.click();
+  const zoomed = await zoom.textContent();
+  if (await list.isVisible() || await side.isVisible()) throw new Error("Opening a flow did not give the canvas the workspace");
+  const before = await canvas.boundingBox();
+  await page.locator(".flow-zoom-in").click();
+  await page.waitForFunction((previous) => document.querySelector(".flow-hud-zoom output")?.textContent !== previous, zoomed);
+  await fits.click();
+  await page.waitForFunction((expected) => document.querySelector(".flow-hud-zoom output")?.textContent === expected, zoomed);
+  const flow = page.locator(".flows-switcher");
+  if (!(await flow.locator("option").allTextContents()).includes("温室巡检周报")) throw new Error("The canvas has no flow selector");
+
+  const source = canvas.locator('.flow-handle[data-node="analyze"][data-side="output"][data-port="summary"]');
+  const incompatible = canvas.locator('.flow-handle[data-node="render"][data-side="input"][data-port="report"]');
+  const compatible = canvas.locator('.flow-handle[data-node="review"][data-side="input"][data-port="summary"]');
+  const [from, rejected] = await Promise.all([source.boundingBox(), incompatible.boundingBox()]);
+  if (from === null || rejected === null) throw new Error("Typed ports are missing");
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await compatible.and(canvas.locator("[data-target]")).waitFor();
+  if (await incompatible.getAttribute("data-dim") !== "true") throw new Error("Incompatible ports are not dimmed");
+  await page.mouse.move(rejected.x + rejected.width / 2, rejected.y + rejected.height / 2);
+  await page.mouse.up();
+  if (await canvas.locator(".flow-edge.has-problem").count() !== 0) throw new Error("An incompatible drag changed the graph");
+
+  await page.locator(".flows-toggle-list").click();
+  await list.locator(".flows-approval").waitFor();
+  await list.locator(".flows-revision").first().waitFor();
+  await page.locator('.flows-side button[aria-label="流程对话"]').click();
+  await side.locator(".flows-topic .composer").waitFor();
+  if (before === null || (await canvas.boundingBox())!.width >= before.width) throw new Error("The side panels did not open beside the canvas");
+  await page.locator('.flows-side button[aria-label="流程对话"]').click();
+  await page.locator(".flows-toggle-list").click();
+  await side.waitFor({ state: "hidden" });
+  await list.waitFor({ state: "hidden" });
+}
+
 async function checkFlowPanes(page: Page, width: Width): Promise<void> {
   const problem = await page.evaluate((phone) => {
     const shown = (selector: string) => document.querySelector(selector)?.getClientRects().length !== 0;
@@ -265,18 +308,18 @@ const views = {
   "flows-canvas": {
     route: { view: "flows" },
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flow-node",
-    targets: { ...flowTabs, "flow header": ".flows-head", "selected flow": ".flows-item[aria-current='true']", "approval card": ".flows-approval", "approval actions": ".flows-approval .btn", "flow runs": ".flows-run" },
-    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
+    targets: { ...flowTabs, "flow header": ".flows-head" },
+    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "approval card": ".flows-approval", "approval actions": ".flows-approval .btn", "flow runs": ".flows-run" },
     desktop: {
       "canvas toolbar": ".flows-toolbar", "node palette": ".flows-add", "canvas actions": ".flows-actions .btn", "revision state": ".flows-status .chip",
       "trigger node": ".flow-node[data-node='start']", "input nodes": ".flow-node[data-node='logs'], .flow-node[data-node='limits']",
-      "revision history": ".flows-revision", "side switch": ".flows-side button", "flow conversation": ".flows-topic .composer",
+      "flow switcher": ".flows-switcher", "side switches": ".flows-side button", "canvas zoom": ".flow-hud-zoom", "fit view": ".flow-fit",
     },
     prepare: async (page) => {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
       await page.locator(".flows-item", { hasText: "温室巡检周报" }).click();
-      await page.locator(".flows-item[aria-current='true']").waitFor();
+      await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
     },
   },
   "flows-proposals": {
@@ -285,38 +328,47 @@ const views = {
     targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']", "proposal cards": ".flows-proposal", "proposal actions": ".flows-proposal .card-actions .btn", "proposal text": ".flows-proposal-body" },
     phone: { "read-only note": ".flows-readonly" },
     desktop: { "canvas toolbar": ".flows-toolbar", "consolidation entry": ".flows-new-distil" },
-    prepare: async (page) => {
+    prepare: async (page, width) => {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
       await page.locator(".flows-item", { has: page.locator("strong", { hasText: /^整理$/ }) }).click();
-      await page.locator(".flows-item[aria-current='true']").waitFor();
+      await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
+      if (width === "desktop") {
+        await page.locator(".flows-toolbar").waitFor();
+        const list = page.locator(".flows-toggle-list");
+        if (await list.isVisible()) await list.click();
+      }
     },
   },
   "flows-modules": {
     route: { view: "flows" },
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flows-module-pin",
-    targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']" },
-    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
+    targets: flowTabs,
+    phone: { "selected flow": ".flows-item[aria-current='true']", "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
     desktop: { "module palette": ".flows-add--module", "module refresh": ".flows-module-refresh", "module pin": ".flows-module-pin", "upgrade differences": ".flows-module-diff", "upgrade button": ".flows-module-upgrade-button" },
     prepare: async (page, width) => {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
       await page.locator(".flows-item", { hasText: "房间清单" }).click();
-      await page.locator(".flows-item[aria-current='true']").waitFor();
-      if (width === "desktop") await page.locator(".flow-node[data-node='table'] .flow-node-head").click();
+      await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
+      if (width === "desktop") {
+        await page.locator(".flow-node[data-node='table'] .flow-node-head").click();
+        const modules = page.locator(".flows-module-menu summary");
+        if (await modules.isVisible()) await modules.click();
+      }
     },
   },
   "flows-folder-trigger": {
     route: { view: "flows" },
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flows-inspector input[name='trigger-pattern']",
-    targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']", "trigger chips": ".flows-trigger" },
-    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
+    targets: flowTabs,
+    phone: { "selected flow": ".flows-item[aria-current='true']", "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "trigger chips": ".flows-trigger" },
     desktop: { "trigger node": ".flow-node[data-node='arrived']", "folder fields": ".flows-inspector .field" },
     prepare: async (page, width) => {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
       await page.locator(".flows-item", { hasText: "图纸到达" }).click();
-      await page.locator(".flows-item[aria-current='true']").waitFor();
+      await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
       if (width === "desktop") await page.locator(".flow-node[data-node='arrived'] .flow-node-head").click();
     },
   },
@@ -513,7 +565,7 @@ const views = {
 
 type ViewName = keyof typeof views;
 type FileViewName = "code-preview" | "daily-preview" | "ticket-preview" | "transfer";
-type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark"; readonly desktopWidth: number | undefined };
+type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark"; readonly desktopWidth: number | undefined; readonly desktopHeight: number | undefined };
 
 async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
   for (const viewport of [{ width: 390, height: 844 }, { width: 375, height: 667 }]) {
@@ -1145,13 +1197,13 @@ async function checkLoadSettings(page: Page): Promise<void> {
 async function visit(browser: Browser, url: string, fixture: LayoutFixture, name: ViewName, width: Width, mode: Mode): Promise<void> {
   const phone = width === "phone";
   const viewport = mode.kind !== "screenshot" || phone ? viewports[width]
-    : name === "workbench-portrait" ? { width: mode.desktopWidth ?? 900, height: 1180 }
-      : { ...viewports.desktop, width: mode.desktopWidth ?? viewports.desktop.width };
+    : name === "workbench-portrait" ? { width: mode.desktopWidth ?? 900, height: mode.desktopHeight ?? 1180 }
+      : { width: mode.desktopWidth ?? viewports.desktop.width, height: mode.desktopHeight ?? viewports.desktop.height };
   const page = await browser.newPage({
     viewport, colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
-  page.setDefaultTimeout(name.startsWith("workbench-") ? 20_000 : 0);
+  page.setDefaultTimeout(name.startsWith("workbench-") || name.startsWith("flows") ? 20_000 : 0);
   const pageError = new Promise<never>((_, reject) => {
     page.on("pageerror", reject);
     page.on("crash", () => reject(new Error("Chromium page crashed")));
@@ -1208,6 +1260,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && name === "flows-menu") await checkRepositoryMenu(page);
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
+    if (mode.kind === "check" && name === "flows-canvas" && !phone) {
+      await page.locator(".flow-hud-zoom output").waitFor();
+      await checkFlowCanvas(page);
+    }
     const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
     if (mode.kind === "check" && phone) {
@@ -1376,24 +1432,25 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { view: { type: "string" }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "desktop-width": { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, help: { type: "boolean" } },
+  options: { view: { type: "string" }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "desktop-width": { type: "string" }, "desktop-height": { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, help: { type: "boolean" } },
 });
 const names = Object.keys(views) as ViewName[];
 const widths = Object.keys(viewports) as Width[];
 const usage = [
   "pnpm layout [--page-dir <built page dir>]",
-  `pnpm screenshot --view <${names.join("|")}> [--width phone|desktop] [--desktop-width <pixels>] [--out <dir>] [--theme light|dark] [--page-dir <built page dir>] [--minimal-integrations] [--remote-fixture]`,
+  `pnpm screenshot --view <${names.join("|")}> [--width phone|desktop] [--desktop-width <pixels>] [--desktop-height <pixels>] [--out <dir>] [--theme light|dark] [--page-dir <built page dir>] [--minimal-integrations] [--remote-fixture]`,
 ].join("\n");
 const [command] = positionals;
 const desktopWidth = values["desktop-width"] === undefined ? undefined : Number(values["desktop-width"]);
+const desktopHeight = values["desktop-height"] === undefined ? undefined : Number(values["desktop-height"]);
 if (values.help) {
   process.stdout.write(`${usage}\n`);
 } else if (command === "check" && positionals.length === 1 && Object.keys(values).every((option) => option === "page-dir")) {
   await run(names, widths, { kind: "check" }, values["page-dir"]);
-} else if (command === "screenshot" && positionals.length === 1 && names.includes(values.view as ViewName) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark") && (desktopWidth === undefined || Number.isSafeInteger(desktopWidth) && desktopWidth >= 768)) {
+} else if (command === "screenshot" && positionals.length === 1 && names.includes(values.view as ViewName) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark") && (desktopWidth === undefined || Number.isSafeInteger(desktopWidth) && desktopWidth >= 768) && (desktopHeight === undefined || Number.isSafeInteger(desktopHeight) && desktopHeight > 0)) {
   const out = resolve(values.out || process.env.SUPERAGENT2_ARTIFACTS_DIR || ".");
   await mkdir(out, { recursive: true });
-  await run([values.view as ViewName], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light", desktopWidth }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
+  await run([values.view as ViewName], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light", desktopWidth, desktopHeight }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
 } else {
   process.stderr.write(`${usage}\n`);
   process.exitCode = 1;

@@ -44,6 +44,11 @@ const shapes = {
   grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" />,
   x: <path d="M6.5 6.5l11 11M17.5 6.5l-11 11" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  fit: <><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" /><rect x="8" y="8" width="8" height="8" rx="1" /></>,
+  braces: <path d="M10 4H8a2 2 0 0 0-2 2v3a3 3 0 0 1-3 3 3 3 0 0 1 3 3v3a2 2 0 0 0 2 2h2m4-16h2a2 2 0 0 1 2 2v3a3 3 0 0 0 3 3 3 3 0 0 0-3 3v3a2 2 0 0 1-2 2h-2" />,
+  picture: <><rect x="3.5" y="4" width="17" height="16" rx="2" /><circle cx="9" cy="9" r="1.5" /><path d="m4 17 4-4 3 2.5 4-5 5 5" /></>,
+  text: <path d="M5 5h14M12 5v14m-4 0h8" />,
   alert: (
     <>
       <path d="M12 4l9 15.5H3z" />

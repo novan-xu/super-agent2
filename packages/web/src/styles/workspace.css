@@ -44,9 +44,6 @@
   .workspace-content .panel, .workspace-content .plan-side { position: static; order: -1; }
   .workspace-content .panel-toggle { display: flex; }
   .workspace-content .panel.is-collapsed .panel-sec:not(.panel-sec--summary) { display: none; }
-  .workspace-content .flows { display: block; overflow: auto; }
-  .workspace-content :is(.flows-canvas, .flows-chat) { min-height: 230px; }
-  .workspace-content .flows-list { border: 0; }
 }
 @container workspace-pane (max-width: 570px) {
   .workspace-content :is(.top:not(.top--workbench), .page, .conv-bar, .stream-inner, .composer-wrap) { padding-inline: var(--space-3); }
@@ -71,3 +68,22 @@
 .ticket-popup-close { justify-self: end; margin: var(--space-2) var(--space-3) 0; }
 .ticket-popup-content > .body { background: var(--bg); }
 .ticket-popup-content .page { padding-block-start: var(--space-2); }
+
+
+@container workspace-pane (max-width: 880px) {
+  .flows:not(.flows--unselected) :is(.flows-list, .flows-chat) {
+    position: absolute;
+    z-index: 2;
+    inset-block: 0;
+    width: min(320px, 75%);
+    box-shadow: var(--elev-raised);
+  }
+  .flows:not(.flows--unselected) .flows-list { grid-column: 1 / -1; inset-inline-start: 0; }
+  .flows:not(.flows--unselected) .flows-chat { grid-column: 1 / -1; inset-inline-end: 0; }
+}
+
+
+@container workspace-pane (max-width: 560px) {
+  .flows--unselected .flows-list { grid-column: 1 / -1; width: auto; }
+  .flows--unselected .flows-canvas { display: none; }
+}
