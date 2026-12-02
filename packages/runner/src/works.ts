@@ -751,12 +751,19 @@ export function createWorks(options: WorksOptions): Works {
       detail: work.assignment === undefined ? "Checking the hand-back and the pull request" : "Checking the hand-back and the files to deliver",
     });
     const question = work.assignment?.light === true ? readTaskQuestion(work.paths) : undefined;
-    if (question !== undefined) {
-      const pending = { id: randomUUID(), text: question };
-      work.record = { ...work.record, question: pending };
-      save(work);
-      emit(work, { kind: "question", ...pending });
-      return;
+    const newerHandback = question !== undefined && existsSync(work.paths.handback)
+      && statSync(work.paths.handback).mtimeMs > statSync(taskQuestionPath(work.paths)).mtimeMs
+      && checkTaskHandback({ paths: work.paths, agentWringArticle: work.assignment?.agentWringArticle }).ok;
+    if (question !== undefined && !newerHandback) {
+      if (work.record.question?.text !== question) {
+        const pending = { id: randomUUID(), text: question };
+        work.record = { ...work.record, question: pending };
+        save(work);
+        rmSync(taskQuestionPath(work.paths), { force: true });
+        emit(work, { kind: "question", ...pending });
+        return;
+      }
+      rmSync(taskQuestionPath(work.paths), { force: true });
     }
     const outcome = await checked(work);
     if (outcome === undefined || generation !== work.generation || work.record.ended || work.stopping) {
@@ -1425,13 +1432,13 @@ ${output}` },
       return;
     }
     const question = work.record.question;
-    if (question !== null && from === "owner") {
+    if (question !== null) {
       rmSync(taskQuestionPath(work.paths), { force: true });
       work.record = { ...work.record, question: null };
       save(work);
     }
     const answer = messageText(from, text, files);
-    const first = question !== null && from === "owner" && work.record.session === null && work.assignment !== undefined
+    const first = question !== null && work.record.session === null && work.assignment !== undefined
       ? `${taskBrief(work.assignment, placeOf(work, work.assignment))}\n\nYou asked: ${question.text}\n${answer}` : answer;
     const prompt: Prompt = {
       text: first,

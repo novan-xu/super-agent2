@@ -600,6 +600,26 @@ describe("light tasks", () => {
     expect(entries(topic).filter((entry) => entry.kind === "notice").map((entry) => entry.text)).toEqual([question]);
   });
 
+  it("clears a pending light question when a brain message reaches the worker", async () => {
+    const { link, inputs } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "Ready?" });
+    const guidance = turn(link, topic);
+    const response = await guidance.call("message_worker", { ticket: ticketReference(ticket), text: "Yes" });
+    expect(response.isError, response.text).toBe(false);
+    guidance.finish();
+    const message = run.sent.find((item) => item.type === "work.message");
+    if (message?.type !== "work.message") throw new Error("Missing worker message");
+    run.show(ticket.id, 1, { kind: "message", id: message.id, from: "brain", text: "Yes", delivery: "steered" });
+    const next = turn(link, topic, [owner(topic, "Continue")]);
+    expect(inputs.at(-1)?.text).not.toContain("Ready?");
+    expect((await next.call("answer_light_task", { ticket: ticketReference(ticket) })).isError).toBe(true);
+    next.finish();
+  });
+
   it("guides three rounds privately and publishes a single final failure line", async () => {
     const { link, inputs } = connectBrain();
     const run = connectRunner();
