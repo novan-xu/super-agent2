@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ScreenshotReport } from "./ui-screenshots.js";
 import { Attachment, AttachmentId } from "./attachments.js";
-import { Questions, QuestionAnswers } from "./questions.js";
+import { Questions, QuestionAnswers, QuestionWithdrawalReason } from "./questions.js";
 import { GeneratedText } from "./generated.js";
 import { ProjectName } from "./repositories.js";
 
@@ -43,7 +43,14 @@ const entryBase = {
   at: z.number().int(),
 };
 
-export const QuestionEntry = z.object({ ...entryBase, kind: z.literal("question"), turn: z.string(), questions: Questions, answer: z.union([z.object({ kind: z.literal("card"), answers: QuestionAnswers }), z.object({ kind: z.literal("message"), text: z.string() })]).nullable() });
+export const QuestionEntry = z.object({
+  ...entryBase, kind: z.literal("question"), turn: z.string(), questions: Questions,
+  answer: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("card"), answers: QuestionAnswers }),
+    z.object({ kind: z.literal("message"), text: z.string() }),
+    z.object({ kind: z.literal("withdrawn"), reason: QuestionWithdrawalReason, at: z.number().int() }),
+  ]).nullable(),
+});
 export type QuestionEntry = z.infer<typeof QuestionEntry>;
 
 export const Conversation = z.object({

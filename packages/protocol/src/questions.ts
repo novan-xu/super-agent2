@@ -6,5 +6,6 @@ export const Question = z.object({ id: identifier, prompt: z.string().trim().min
 export const Questions = z.array(Question).min(1).max(12).refine((questions) => new Set(questions.map((question) => question.id)).size === questions.length, "Questions must have unique IDs");
 export const QuestionAnswer = z.object({ question: identifier, options: z.array(identifier).max(12), text: z.string().trim().max(4000) });
 export const QuestionAnswers = z.array(QuestionAnswer).max(12);
+export const QuestionWithdrawalReason = z.string().trim().min(1).max(240);
 export type QuestionAnswer = z.infer<typeof QuestionAnswer>;
 export type Question = z.infer<typeof Question>;

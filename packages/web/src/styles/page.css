@@ -487,6 +487,8 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .fv-pdf-host { width: 100%; } .fv-pdf { display: flex; flex-direction: column; align-items: center; gap: 1rem; }
 .fv-page { width: 95%; background: white; } .fv-page canvas { width: 100%; height: auto; }
 .question-card { display: grid; overflow-wrap: anywhere; gap: 16px; padding: 16px; border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--surface); }
+.question-card--withdrawn { gap: var(--space-2); color: var(--muted); }
+.question-card--withdrawn p { margin: 0; }
 .question-card fieldset { display: grid; gap: 8px; min-width: 0; border: 0; padding: 0; margin: 0; }
 .question-card legend { font-weight: 700; margin-bottom: 8px; }
 .question-options { display: grid; gap: 6px; }

@@ -103,7 +103,9 @@ function itemsOf(state: Pick<ConversationState, "entries" | "turns">, now: numbe
   const lastEntry = state.entries.at(-1);
   for (const entry of state.entries) {
     pushLoose(entry.at);
-    if (entry.kind !== "tool" && !(entry.kind === "question" && (entry.answer !== null || submittedQuestions?.has(entry.id)))) {
+    const hiddenQuestion = entry.kind === "question" && entry.answer?.kind !== "withdrawn"
+      && (entry.answer !== null || submittedQuestions?.has(entry.id));
+    if (entry.kind !== "tool" && !hiddenQuestion) {
       pushDay(entry.at, entry.id);
       const lead = isBrain(entry) && !(previous !== undefined && isBrain(previous) && turnOf(previous) === turnOf(entry) && previous.conversation === entry.conversation);
       const live = entry.kind === "text" && running.has(entry.turn) && (combined ? lastOfTurn.get(entry.turn) === entry.id : entry === lastEntry && working);

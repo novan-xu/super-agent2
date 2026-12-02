@@ -1,5 +1,6 @@
 import {
   Questions,
+  QuestionWithdrawalReason,
   CodeEngineChoice,
   LightTaskMode,
   type HubFeature,
@@ -93,6 +94,12 @@ const ReadArguments = z.object({
 });
 
 const StopArguments = z.object({ id: z.string().min(1) });
+
+const WithdrawQuestionArguments = z.strictObject({ card: MessageId, reason: QuestionWithdrawalReason });
+const OpenQuestionsArguments = z.strictObject({
+  before: z.number().int().positive().default(Number.MAX_SAFE_INTEGER).describe("Use the before cursor returned by the previous page."),
+  limit: z.number().int().min(1).max(50).default(15),
+});
 const QuoteArguments = z.strictObject({ id: MessageId, offset: z.number().int().nonnegative().default(0) });
 const HandoverArguments = z.strictObject({
   destination: z.union([
@@ -1017,6 +1024,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       ...(options.tickets?.loop === undefined ? [] : loopDefinitions()),
       ...(options.memories === undefined ? [] : memoryDefinitions(options.memories)),
       { name: "ask_owner", title: "Ask the owner", description: "Show all questions of a choice together. The owner's answer arrives later in this topic.", inputSchema: z.toJSONSchema(z.object({ questions: Questions }), { io: "input" }) },
+      { name: "withdraw_question", title: "Withdraw a question card", description: "Withdraw an unanswered question card in any topic when it no longer applies. Give a short reason in Chinese. Find card IDs with list_open_questions.", inputSchema: z.toJSONSchema(WithdrawQuestionArguments, { io: "input" }) },
+      { name: "list_open_questions", title: "List unanswered question cards", description: "List unanswered question cards across topics, newest first, with card and topic IDs. Use the before cursor to find older cards.", inputSchema: z.toJSONSchema(OpenQuestionsArguments, { io: "input" }) },
       ...topicDefinitions(),
       ...(gateway === undefined ? [] : appDefinitions(gateway, appWrites)),
       ...(ownerTransfer ? transferToolDefinitions : []),
@@ -1722,6 +1731,27 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const args = z.object({ questions: Questions }).safeParse(parsed.data.arguments);
         const id = conversation !== undefined && turn !== undefined && !aborted.aborted && args.success ? conversations.askOwner(conversation, turn, args.data.questions) : undefined;
         result = id === undefined ? { text: "An active topic turn and valid questions are required.", isError: true } : { text: `Question card ${id} shown. The answer will arrive as the owner's next input in this topic.` };
+        break;
+      }
+      case "withdraw_question": {
+        const given = WithdrawQuestionArguments.safeParse(args);
+        if (!given.success || conversation === undefined || turn === undefined || providerFor(conversation, turn, aborted) === undefined) {
+          result = { text: "An active topic turn, a card ID, and a reason of 1 to 240 characters are required.", isError: true };
+          break;
+        }
+        if (options.tickets?.tickets.scheduleForTurn({ conversation, id: turn })?.authorized === false) {
+          result = { text: "This scheduled run is no longer authorized.", isError: true };
+          break;
+        }
+        const outcome = conversations.withdrawQuestion(given.data.card, given.data.reason);
+        result = outcome === "withdrawn" ? { text: `Question card ${given.data.card} withdrawn.` }
+          : { text: outcome === "settled" ? "This question card already has an answer or was withdrawn." : "No such question card.", isError: true };
+        break;
+      }
+      case "list_open_questions": {
+        const given = OpenQuestionsArguments.safeParse(args);
+        result = given.success ? { text: JSON.stringify(conversations.listOpenQuestions(given.data.before, given.data.limit)) }
+          : { text: "Use a valid before cursor and a limit from 1 to 50.", isError: true };
         break;
       }
       case "archive_topics": {

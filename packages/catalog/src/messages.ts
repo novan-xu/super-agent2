@@ -591,6 +591,7 @@ export const messages = {
   "question.required": "必答",
   "question.skipped": "未作答",
   "question.replied": "已回答",
+  "question.withdrawn": "已撤回：{reason}",
   "question.failed": "提交失败，请刷新后重试",
   "conversation.code": "代码",
   "conversation.daily": "日常",
