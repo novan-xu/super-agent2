@@ -4627,3 +4627,37 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Keep Super Agent's message column width and composer padding around OpenBot's composer box.
 - **Why:** The conversation font-size setting and the reading width already depend on them, and the controls inside the box follow OpenBot.
 - **Other options:** Take OpenBot's full-width composer, which would not line up with the message column.
+
+## 2026-12-02 — OpenBot board, owner cards and remaining pages (#506)
+
+- **Chosen:** Remove the repository select from the board toolbar and keep the header's underline tab row as the board's only repository filter, showing a repository chosen elsewhere but not pinned as a tab without a close button.
+- **Why:** The select and the tabs set the same filter, and the linked code pane can choose any repository, which the tab row now shows instead of leaving no tab selected.
+- **Other options:** Keep both controls, or pin a repository automatically when another pane chooses it.
+
+- **Chosen:** Put the 等待·执行·验证·合并 legend at the start of the board toolbar and give the 通知 switch, 编排 and 全部开始 OpenBot's 32 px small control height, with the primary action last.
+- **Why:** The toolbar then reads as one row, which `pnpm layout` checks, and OpenBot places the primary action at the end of a row of actions.
+- **Other options:** Keep the legend on its own line above the cards.
+
+- **Chosen:** Use OpenBot's question prompt for question cards everywhere, showing every question at once with lettered options and a typed answer as the last letter.
+- **Why:** Super Agent sends all answers of a card in one submit, so OpenBot's one-question-per-page stepper would add steps without changing what is sent.
+- **Other options:** Port the stepper with its progress dots.
+
+- **Chosen:** Lay out 待办 and 流程 with container queries on their own width, switching 待办 to an underline tab row and list picker below 760 px of pane width and hiding the heading that repeats the selected tab there.
+- **Why:** Split panes give these pages far less room than the window, so window media queries put the desktop side column into panes where it overlapped the list.
+- **Other options:** Keep window breakpoints and give panes a minimum width.
+
+- **Chosen:** Keep OpenBot's node label above the flow card, now with the kind icon and step name, and put the step's content in OpenBot's field inside the card in up to three lines.
+- **Why:** OpenBot's workflow nodes put the label above the card, and the clipped one-line previews were the problem, so the card grew to 240 px wide with room for three lines and the run result instead.
+- **Other options:** Move the step name inside the card, which OpenBot does not do.
+
+- **Chosen:** Keep Super Agent's named input and output port rows inside the flow card, styled as OpenBot's typed port buttons at the card edges.
+- **Why:** Super Agent's steps have several named ports each, while OpenBot's nodes have one port per type outside the card, so the names stay readable without hovering.
+- **Other options:** Hide port names behind hover chips as OpenBot does.
+
+- **Chosen:** Float the flow's revision and check status over the canvas as an OpenBot HUD and remove the explanation band from the 全部 tab.
+- **Why:** OpenBot keeps canvas status in HUDs over the canvas, and the band repeated what the tabs already show.
+- **Other options:** Keep the status as a row of badges above the canvas.
+
+- **Chosen:** Close the ticket dialog with OpenBot's exit motion before removing it, unless the owner prefers reduced motion.
+- **Why:** OpenBot's dialogs animate both ways, and the dialog was removed at once on close.
+- **Other options:** Animate only the opening.

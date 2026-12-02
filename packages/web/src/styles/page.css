@@ -233,8 +233,6 @@ a.back:hover { text-decoration: none; }
 .ticket-page .panel { border-radius: var(--radius-card); background: var(--canvas); }
 .ticket-page .panel-sec h3 { font-size: var(--text-sm); font-weight: 500; letter-spacing: normal; }
 .ticket-page .tl { grid-template-columns: var(--icon-md) minmax(0, 1fr); gap: var(--space-2); }
-.ticket-page .tl-rail .tl-dot { width: 8px; height: 8px; }
-.ticket-page .tl-text { line-height: 1.55; }
 .drow { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 .drow--settled { grid-template-columns: minmax(0, 1fr) auto; }
 .drow--settled .mrow-main { color: var(--fg-2); }
@@ -678,21 +676,26 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
   z-index: 3;
   inset-inline-end: 0;
   display: grid;
-  gap: var(--space-1);
+  gap: 1px;
   width: max-content;
-  min-width: 156px;
-  max-width: min(260px, 80vw);
+  min-width: 192px;
+  max-width: min(288px, 80vw);
   max-height: 40dvh;
   overflow: auto;
-  padding: var(--space-2);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--border), var(--elev-raised);
+  padding: var(--ui-menu-padding);
+  border-radius: var(--ui-menu-radius);
+  background: var(--ui-popover-frost-bg);
+  -webkit-backdrop-filter: var(--ui-popover-frost-filter);
+  backdrop-filter: var(--ui-popover-frost-filter);
+  box-shadow: var(--ui-menu-panel-shadow);
+  animation: ui-menu-in var(--ui-menu-duration) var(--ui-menu-ease) both;
 }
+@media (prefers-reduced-motion: reduce) { .flows-floating-menu { animation: none; } }
 .flows-more .flows-floating-menu { top: calc(100% + var(--space-1)); }
 .flows-module-menu .flows-floating-menu { bottom: calc(100% + var(--space-3)); }
-.flows-floating-menu .ui-button { justify-content: flex-start; min-width: 0; border-color: transparent; background: transparent; white-space: normal; text-align: start; }
-.flows-floating-menu .ui-button:hover { background: var(--control-hover); }
+.flows-floating-menu .ui-button { justify-content: flex-start; min-width: 0; height: auto; min-height: var(--openbot-control-md); padding: var(--openbot-space-1-5) var(--ui-menu-inset); border: 0; border-radius: var(--ui-menu-item-radius); background: transparent; box-shadow: none; color: var(--openbot-text-primary); font-size: var(--openbot-text-lg); font-weight: 400; white-space: normal; text-align: start; }
+.flows-floating-menu .ui-button:hover:not(:disabled) { background: var(--ui-menu-item-hover); }
+.flows-floating-menu .ui-button-variant-destructive { color: var(--openbot-danger-text); }
 .flows-floating-menu :is(.ui-input, .ui-textarea, .ui-native-select) { width: 100%; min-width: 0; }
 .flows-head:empty { display: none; }
 .flows-status { display: flex; flex-wrap: wrap; gap: var(--space-1-5); padding: var(--space-1) var(--space-3); }
