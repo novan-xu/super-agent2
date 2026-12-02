@@ -12,7 +12,7 @@ export interface FlowRunsProps {
 }
 
 function stateChip(state: string): string {
-  return state === "stopped" ? "chip chip--bad" : state === "delivered" ? "chip chip--accent" : "chip chip--warn";
+  return state === "stopped" ? "z-badge z-badge-variant-destructive-light" : state === "delivered" ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-warning-light";
 }
 
 export function waitingApproval(run: FlowRun | undefined): boolean {
@@ -29,11 +29,11 @@ function Approval({ run, decide, busy }: { readonly run: FlowRun; readonly decid
       {approval.images.map((image) => <img key={image.name} src={image.data} alt={image.name} />)}
     </div>}
     <label className="flows-field"><span className="muted">{text("flows.run.comment")}</span>
-      <textarea className="field" rows={2} name="approval-comment" value={comment} onChange={(event) => setComment(event.target.value)} />
+      <textarea className="ui-textarea" data-size="md" rows={2} name="approval-comment" value={comment} onChange={(event) => setComment(event.target.value)} />
     </label>
     <div className="card-actions">
-      <button type="button" className="btn btn-sm btn-primary flows-approve" disabled={busy} onClick={() => decide(run, { approved: true })}>{text("flows.run.approve")}</button>
-      <button type="button" className="btn btn-sm flows-reject" disabled={busy}
+      <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-approve" disabled={busy} onClick={() => decide(run, { approved: true })}>{text("flows.run.approve")}</button>
+      <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-reject" disabled={busy}
         onClick={() => decide(run, { approved: false, ...(comment.trim() === "" ? {} : { comment: comment.trim() }) })}>{text("flows.run.reject")}</button>
     </div>
   </section>;
@@ -50,12 +50,12 @@ export function FlowRuns({ runs, selected, select, decide, resume, busy }: FlowR
           <span className="flows-revision-head">
             <strong>{run.reference}</strong>
             <span className={stateChip(run.state)}>{(ticketStates as readonly string[]).includes(run.state) ? text(`ticket.state.${run.state as TicketState}`) : run.state}</span>
-            <span className="chip">{text("flows.run.line", { revision: run.revision })}</span>
+            <span className="z-badge z-badge-variant-secondary">{text("flows.run.line", { revision: run.revision })}</span>
           </span>
           {run.approval?.decision === "approved" ? <span className="muted">{text("flows.run.decided.approved")}</span> : null}
           {run.approval?.decision === "rejected" ? <span className="muted">{text("flows.run.decided.rejected", { comment: run.approval.comment ?? "" })}</span> : null}
         </button>
-        {run.resumable ? <button type="button" className="btn btn-sm flows-resume" disabled={busy} onClick={() => resume(run)}>{text("flows.run.resume")}</button> : null}
+        {run.resumable ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-resume" disabled={busy} onClick={() => resume(run)}>{text("flows.run.resume")}</button> : null}
       </li>)}
     </ol>}
   </section>;

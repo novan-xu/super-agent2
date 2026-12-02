@@ -123,7 +123,7 @@ function AttemptEntry({ entry, ticket, now }: { readonly entry: Extract<Timeline
               {status.machine}
             </span>
           )}
-          {entry.number > 1 && status !== null ? <span className="chip">{text("timeline.attempt", { attempt: entry.number })}</span> : null}
+          {entry.number > 1 && status !== null ? <span className="z-badge z-badge-variant-secondary">{text("timeline.attempt", { attempt: entry.number })}</span> : null}
           <span className="muted">{momentOf(entry.at, now)}</span>
         </div>
         {entry.round === null ? null : (
@@ -293,7 +293,7 @@ function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly
       <div className="wcard-where">
         <div className="form-row">
           <label htmlFor={`${id}-machine`}>{text("chains.machine")}</label>
-          <select className="field field--sm" id={`${id}-machine`} value={draft.machine ?? ""} disabled={busy} onChange={(event) => setDraft(draftWithMachine(draft, event.target.value, offered))}>
+          <select className="ui-native-select" data-size="sm" id={`${id}-machine`} value={draft.machine ?? ""} disabled={busy} onChange={(event) => setDraft(draftWithMachine(draft, event.target.value, offered))}>
             {draft.machine === null ? <option value="" /> : null}
             {options.machines.map((name) => (
               <option key={name} value={name}>
@@ -305,7 +305,7 @@ function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly
         <div className="form-row">
           <label htmlFor={`${id}-engine`}>{text("chains.engine")}</label>
           <select
-            className="field field--sm"
+            className="ui-native-select" data-size="sm"
             id={`${id}-engine`}
             value={draft.engine ?? ""}
             disabled={busy || options.engines.length === 0}
@@ -326,7 +326,7 @@ function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly
         </div>
         <div className="form-row">
           <label htmlFor={`${id}-model`}>{text("chains.model")}</label>
-          <select className="field field--sm" id={`${id}-model`} value={draft.model ?? ""} disabled={busy} onChange={(event) => setDraft(draftWithModel(draft, event.target.value, offered))}>
+          <select className="ui-native-select" data-size="sm" id={`${id}-model`} value={draft.model ?? ""} disabled={busy} onChange={(event) => setDraft(draftWithModel(draft, event.target.value, offered))}>
             <option value="">{text("ticket.defaultModel")}</option>
             {options.models.map((model) => (
               <option key={model} value={model}>
@@ -337,7 +337,7 @@ function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly
         </div>
         <div className="form-row">
           <label htmlFor={`${id}-effort`}>{text("chains.effort")}</label>
-          <select className="field field--sm" id={`${id}-effort`} value={draft.effort ?? ""} disabled={busy || draft.model === null} onChange={(event) => setDraft(draftWithEffort(draft, event.target.value))}>
+          <select className="ui-native-select" data-size="sm" id={`${id}-effort`} value={draft.effort ?? ""} disabled={busy || draft.model === null} onChange={(event) => setDraft(draftWithEffort(draft, event.target.value))}>
             {draft.effort === null ? <option value="" /> : null}
             {options.efforts.map((effort) => (
               <option key={effort} value={effort}>
@@ -348,10 +348,10 @@ function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly
         </div>
       </div>
       <div className="panel-actions">
-        <button className="btn btn-sm" type="button" onClick={done} disabled={sending}>
+        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={done} disabled={sending}>
           {text("ticket.cancel")}
         </button>
-        <button className={`btn btn-primary btn-sm${sending ? " is-busy" : ""}`} type="submit" disabled={busy || change === undefined} aria-busy={sending}>
+        <button className={`ui-button ui-button-variant-default ui-button-size-sm${sending ? " is-busy" : ""}`} type="submit" disabled={busy || change === undefined} aria-busy={sending}>
           <Icon name="swap" />
           {text("ticket.reassign")}
         </button>
@@ -382,7 +382,7 @@ function Actions({ ticket, actions }: { readonly ticket: Ticket; readonly action
       <div className="panel-actions" key="armed">
         <button
           key="confirm"
-          className="btn btn-danger-solid btn-sm"
+          className="ui-button ui-button-variant-destructive ui-button-size-sm"
           type="button"
           onClick={() => {
             setStop("sending");
@@ -392,7 +392,7 @@ function Actions({ ticket, actions }: { readonly ticket: Ticket; readonly action
           <Icon name="stop" />
           {text(ticket.state === "pending" ? "ticket.abandon" : "ticket.stop")}
         </button>
-        <button key="cancel" className="btn btn-sm" type="button" autoFocus onClick={() => setStop("idle")}>
+        <button key="cancel" className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" autoFocus onClick={() => setStop("idle")}>
           {text("ticket.cancel")}
         </button>
       </div>
@@ -401,13 +401,13 @@ function Actions({ ticket, actions }: { readonly ticket: Ticket; readonly action
   return (
     <div className="panel-actions" key="idle">
       {offers.reassign ? (
-        <button className="btn btn-sm" type="button" disabled={stop === "sending"} onClick={() => setReassigning(true)}>
+        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={stop === "sending"} onClick={() => setReassigning(true)}>
           <Icon name="swap" />
           {text("ticket.reassign")}
         </button>
       ) : null}
       {offers.stop ? (
-        <button className={`btn btn-danger btn-sm${stop === "sending" ? " is-busy" : ""}`} type="button" disabled={stop === "sending"} aria-busy={stop === "sending"} onClick={() => setStop("armed")}>
+        <button className={`ui-button ui-button-variant-destructive ui-button-size-sm${stop === "sending" ? " is-busy" : ""}`} type="button" disabled={stop === "sending"} aria-busy={stop === "sending"} onClick={() => setStop("armed")}>
           <Icon name="stop" />
           {text(ticket.state === "pending" ? "ticket.abandon" : "ticket.stop")}
         </button>
@@ -431,10 +431,10 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
   return (
     <aside className={open ? "panel" : "panel is-collapsed"} aria-label={text("ticket.panel")}>
       <div className="panel-sec panel-sec--summary">
-        <div className="od-row">
+        <div className="panel-summary">
           <PhaseStatus phase={phase} />
-          <span className="od-fill" />
-          <button className="btn btn-ghost btn-sm panel-toggle" type="button" aria-expanded={open} aria-controls={rest} onClick={() => setOpen(!open)}>
+          <span className="spacer" />
+          <button className="ui-button ui-button-variant-ghost ui-button-size-sm panel-toggle" type="button" aria-expanded={open} aria-controls={rest} onClick={() => setOpen(!open)}>
             {open ? text("ticket.less") : text("ticket.more")}
           </button>
         </div>
@@ -655,7 +655,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
         <AttachButton add={attaching.add} />
         <textarea
           ref={field}
-          className="field"
+          className="ui-textarea" data-size="md"
           rows={1}
           value={draft}
           aria-label={text("ticket.reply")}
@@ -667,7 +667,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
           onKeyDown={keyDown}
           onPaste={attaching.paste}
         />
-        <button className={`btn btn-primary${sending ? " is-busy" : ""}`} type="submit" aria-label={text("composer.send")} disabled={empty || sending}>
+        <button className={`ui-button ui-button-variant-default ui-button-size-default${sending ? " is-busy" : ""}`} type="submit" aria-label={text("composer.send")} disabled={empty || sending}>
           <Icon name="send" />
         </button>
       </div>
@@ -774,23 +774,23 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
         {backLink}
         <div className="meta-row">
           <PhaseStatus phase={ticketPhase(ticket)} />
-          <span className="chip chip--mono">{ticket.code.toUpperCase()}</span>
+          <span className="z-badge z-badge-variant-secondary badge-mono">{ticket.code.toUpperCase()}</span>
           {repository === null ? null : (
-            <span className="chip chip--mono">
+            <span className="z-badge z-badge-variant-secondary badge-mono">
               <Icon name="repo" />
               {repository}
             </span>
           )}
-          <span className="chip">{text(kindKey(ticket))}</span>
-          {ticket.scheduleRun === undefined ? null : <span className="chip">{text("schedule.ticket")}</span>}
+          <span className="z-badge z-badge-variant-secondary">{text(kindKey(ticket))}</span>
+          {ticket.scheduleRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("schedule.ticket")}</span>}
           <RepairChip ticket={ticket} />
           {ticket.repairs === null ? null : (
-            <a className="chip chip--mono" href={ticketHref(ticket.repairs)} onClick={(event) => followLink(event, () => openTicket(ticket.repairs ?? 0))}>
+            <a className="z-badge z-badge-variant-secondary badge-mono" href={ticketHref(ticket.repairs)} onClick={(event) => followLink(event, () => openTicket(ticket.repairs ?? 0))}>
               {text("ticket.repairs", { ticket: ticket.repairsReference?.split("-")[0] ?? known.get(ticket.repairs)?.code ?? "?" })}
             </a>
           )}
           {ticket.repairedBy === null ? null : (
-            <a className="chip chip--mono" href={ticketHref(ticket.repairedBy)} onClick={(event) => followLink(event, () => openTicket(ticket.repairedBy ?? 0))}>
+            <a className="z-badge z-badge-variant-secondary badge-mono" href={ticketHref(ticket.repairedBy)} onClick={(event) => followLink(event, () => openTicket(ticket.repairedBy ?? 0))}>
               {text("ticket.repairedBy", { ticket: ticket.repairedByReference?.split("-")[0] ?? known.get(ticket.repairedBy)?.code ?? "?" })}
             </a>
           )}
@@ -821,8 +821,8 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
         <Panel ticket={ticket} known={known} actions={actions} now={now} />
       </div>
       <div className="ticket-jump">
-        <button className="icon-btn" type="button" aria-label={text("ticket.jumpTop")} aria-disabled={ends.top} onClick={() => jump("top")}><Icon name="up" /></button>
-        <button className="icon-btn" type="button" aria-label={text("ticket.jumpBottom")} aria-disabled={ends.bottom} onClick={() => jump("bottom")}><Icon name="down" /></button>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("ticket.jumpTop")} aria-disabled={ends.top} onClick={() => jump("top")}><Icon name="up" /></button>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("ticket.jumpBottom")} aria-disabled={ends.bottom} onClick={() => jump("bottom")}><Icon name="down" /></button>
       </div>
     </div>
   );

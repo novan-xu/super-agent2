@@ -149,7 +149,7 @@ const choose = async (select: HTMLSelectElement, value: string) => {
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
 };
-const problems = () => host.querySelector(".flows-status .chip--bad, .flows-status .chip--accent:last-of-type")?.textContent;
+const problems = () => host.querySelector(".flows-status .z-badge-variant-destructive-light, .flows-status .z-badge-variant-primary-light:last-of-type")?.textContent;
 const selectNode = (node: string) => click(host.querySelector(`.flow-node[data-node='${node}'] .flow-node-head`)!);
 
 it("shows the all-projects hint and one creation state when there are no flows", async () => {
@@ -241,7 +241,7 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   await click(button(text("flows.confirm", { revision: 2 })));
   expect(fake.calls.at(-1)).toBe("confirm 2");
   expect(host.textContent).toContain(text("flows.runnable", { revision: 2 }));
-  expect([...host.querySelectorAll(".flows-revision .chip")].map((chip) => chip.textContent)).toEqual([
+  expect([...host.querySelectorAll(".flows-revision .z-badge")].map((chip) => chip.textContent)).toEqual([
     text("flows.state.confirmed"), text("flows.origin.editor"), text("flows.state.superseded"), text("flows.origin.editor"),
   ]);
 });
@@ -260,7 +260,7 @@ it("shows a brain revision as pending with its changes highlighted until the own
   expect(host.querySelector(".flows-revision")?.textContent).toContain(text("flows.diff", { added: 1, removed: 0, changed: 0, edgesAdded: 0, edgesRemoved: 0 }));
   await click(button(text("flows.discard", { revision: 2 })));
   expect(fake.calls.at(-1)).toBe("discard 2");
-  expect(host.querySelector(".flows-revision .chip")?.textContent).toBe(text("flows.state.discarded"));
+  expect(host.querySelector(".flows-revision .z-badge")?.textContent).toBe(text("flows.state.discarded"));
 });
 
 it("lists the steps of a flow in run order for the read-only phone view", async () => {
@@ -403,7 +403,7 @@ it("adds the consolidation flow to a local project and lets the owner accept or 
   await click(cards[0]!.querySelector(".flows-proposal-decline")!);
   await click(host.querySelectorAll(".flows-proposal")[1]!.querySelector(".flows-proposal-accept")!);
   expect(fake.calls.slice(-2)).toEqual(["proposal 7 0 false", "proposal 7 1 true"]);
-  expect([...host.querySelectorAll(".flows-proposal .card-actions .chip")].map((chip) => chip.textContent)).toEqual([text("flows.proposals.declined"), text("flows.proposals.accepted")]);
+  expect([...host.querySelectorAll(".flows-proposal .card-actions .z-badge")].map((chip) => chip.textContent)).toEqual([text("flows.proposals.declined"), text("flows.proposals.accepted")]);
   expect(host.textContent).toContain(text("flows.proposals.resultRun", { reference: "AA-9" }));
   expect(host.querySelectorAll(".flows-proposal-accept")).toHaveLength(0);
 });

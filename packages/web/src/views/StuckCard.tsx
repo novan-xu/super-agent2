@@ -30,15 +30,15 @@ export function StuckCard({ card, use, focused, href, open, answer }: StuckCardP
   return (
     <article className={focused ? "wcard wcard--focus" : "wcard"} id={`card-${card.key}`} data-card={card.key} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`}>
       <div className="wcard-kind">
-        <span className="chip chip--warn">{text(`loop.failure.${stuck.failure.kind}`)}</span>
-        <span className="chip">{text("ticket.roundValue", { round: stuck.round })}</span>
+        <span className="z-badge z-badge-variant-warning-light">{text(`loop.failure.${stuck.failure.kind}`)}</span>
+        <span className="z-badge z-badge-variant-secondary">{text("ticket.roundValue", { round: stuck.round })}</span>
         {repository === null ? null : (
-          <span className="chip chip--mono">
+          <span className="z-badge z-badge-variant-secondary badge-mono">
             <Icon name="repo" />
             {repository}
           </span>
         )}
-        <span className="od-fill num">{clockOf(card.at)}</span>
+        <span className="card-time num">{clockOf(card.at)}</span>
       </div>
       <a className="card-title" href={href} onClick={(event) => followLink(event, open)}>
         <TicketCodeLabel code={ticket.code} /> {chineseOf(ticket.title)}
@@ -47,7 +47,7 @@ export function StuckCard({ card, use, focused, href, open, answer }: StuckCardP
       {guidance === null || chineseOf(guidance) === stuck.where?.zh ? null : <p className="chain-reason">{chineseOf(guidance)}</p>}
       {stuck.where !== null || stuck.failure.detail === "" ? null : <span className="reason-raw">{stuck.failure.detail}</span>}
       <textarea
-        className="field"
+        className="ui-textarea" data-size="md"
         rows={2}
         value={words}
         placeholder={text("stuck.words")}
@@ -61,11 +61,11 @@ export function StuckCard({ card, use, focused, href, open, answer }: StuckCardP
         </p>
       )}
       <div className="card-actions">
-        <button className={`btn btn-primary${busy("resume")}`} type="button" disabled={sending} aria-busy={sending && use.verdict === "resume"} onClick={() => answer("resume", words)}>
+        <button className={`ui-button ui-button-variant-default ui-button-size-default${busy("resume")}`} type="button" disabled={sending} aria-busy={sending && use.verdict === "resume"} onClick={() => answer("resume", words)}>
           <Icon name="check" />
           {text("stuck.resume")}
         </button>
-        <button className={`btn btn-danger${busy("give-up")}`} type="button" disabled={sending} aria-busy={sending && use.verdict === "give-up"} onClick={() => answer("give-up", words)}>
+        <button className={`ui-button ui-button-variant-destructive ui-button-size-default${busy("give-up")}`} type="button" disabled={sending} aria-busy={sending && use.verdict === "give-up"} onClick={() => answer("give-up", words)}>
           {text("stuck.giveUp")}
         </button>
       </div>

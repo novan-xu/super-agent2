@@ -85,7 +85,7 @@ const DecisionRow = memo(function DecisionRow({ ticket, repository, decision, re
           }}
         >
           <button
-            className={`btn btn-sm${opinion === "" ? " btn-primary" : ""}${sending === "ok" ? " is-busy" : ""}`}
+            className={`ui-button ui-button-size-sm ${opinion === "" ? "ui-button-variant-default" : "ui-button-variant-outline"}${sending === "ok" ? " is-busy" : ""}`}
             type="button"
             disabled={sending !== null || opinion !== ""}
             aria-busy={sending === "ok"}
@@ -96,7 +96,7 @@ const DecisionRow = memo(function DecisionRow({ ticket, repository, decision, re
           </button>
           <textarea
             ref={field}
-            className="field"
+            className="ui-textarea" data-size="md"
             rows={1}
             value={draft}
             placeholder={text("decision.opinion")}
@@ -106,7 +106,7 @@ const DecisionRow = memo(function DecisionRow({ ticket, repository, decision, re
             onKeyDown={keyDown}
           />
           <button
-            className={`btn btn-sm${opinion === "" ? "" : " btn-primary"}${sending === "opinion" ? " is-busy" : ""}`}
+            className={`ui-button ui-button-size-sm ${opinion === "" ? "ui-button-variant-outline" : "ui-button-variant-default"}${sending === "opinion" ? " is-busy" : ""}`}
             type="submit"
             aria-label={text("decision.send")}
             title={text("decision.send")}

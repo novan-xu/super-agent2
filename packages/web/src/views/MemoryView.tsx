@@ -74,13 +74,13 @@ function Editor({ original, label, save, scope, done }: EditorProps) {
   };
   return (
     <form className="editor" onSubmit={submit}>
-      <textarea className="field" rows={3} value={draft} autoFocus aria-label={label} onChange={(event) => setDraft(event.target.value)} onKeyDown={keyDown} />
+      <textarea className="ui-textarea" data-size="md" rows={3} value={draft} autoFocus aria-label={label} onChange={(event) => setDraft(event.target.value)} onKeyDown={keyDown} />
       {scope === undefined ? null : <ShareControl scope={selected} change={setSelected} />}
       <div className="card-actions">
-        <button className={`btn btn-primary btn-sm${sending ? " is-busy" : ""}`} type="submit" disabled={!ready || sending} aria-busy={sending}>
+        <button className={`ui-button ui-button-variant-default ui-button-size-sm${sending ? " is-busy" : ""}`} type="submit" disabled={!ready || sending} aria-busy={sending}>
           {text("memory.save")}
         </button>
-        <button className="btn btn-ghost btn-sm" type="button" onClick={done}>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-sm" type="button" onClick={done}>
           {text("memory.cancel")}
         </button>
       </div>
@@ -124,26 +124,26 @@ const MemoryRow = memo(function MemoryRow({ memory, sharing, actions, now }: Row
       <div className="mrow-main">
         <p className="mrow-text">{memory.text}</p>
         <div className="mrow-meta">
-          <span className="chip">{memory.origin === undefined ? text(`memory.by.${memory.by}`) : text("memory.origin", { peer: memory.origin })}</span>
+          <span className="z-badge z-badge-variant-secondary">{memory.origin === undefined ? text(`memory.by.${memory.by}`) : text("memory.origin", { peer: memory.origin })}</span>
           {sharing && memory.origin === undefined ? <span>{text(`memory.scope.${memory.scope ?? "local"}`)}</span> : null}
           <span className="num">{momentOf(memory.changedAt, now)}</span>
         </div>
       </div>
       {step.kind === "armed" ? (
         <div className="mrow-actions" key="armed">
-          <button className={`btn btn-danger-solid btn-sm${step.sending ? " is-busy" : ""}`} type="button" disabled={step.sending} aria-busy={step.sending} onClick={remove}>
+          <button className={`ui-button ui-button-variant-destructive ui-button-size-sm${step.sending ? " is-busy" : ""}`} type="button" disabled={step.sending} aria-busy={step.sending} onClick={remove}>
             {text("memory.confirmDelete")}
           </button>
-          <button className="btn btn-sm" type="button" autoFocus disabled={step.sending} onClick={idle}>
+          <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" autoFocus disabled={step.sending} onClick={idle}>
             {text("memory.cancel")}
           </button>
         </div>
       ) : (
         <div className="mrow-actions" key="idle">
-          <button className="icon-btn" type="button" aria-label={text("memory.edit")} title={text("memory.edit")} onClick={() => setStep({ kind: "editing" })}>
+          <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("memory.edit")} title={text("memory.edit")} onClick={() => setStep({ kind: "editing" })}>
             <Icon name="compose" />
           </button>
-          <button className="icon-btn" type="button" aria-label={text("memory.delete")} title={text("memory.delete")} onClick={() => setStep({ kind: "armed", sending: false })}>
+          <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("memory.delete")} title={text("memory.delete")} onClick={() => setStep({ kind: "armed", sending: false })}>
             <Icon name="x" />
           </button>
         </div>
@@ -190,17 +190,17 @@ const SuggestionRow = memo(function SuggestionRow({ view, sharing, decide, now }
           </div>
         )}
         <div className="mrow-meta">
-          {suggestion.origin === undefined ? null : <span className="chip">{text("memory.origin", { peer: suggestion.origin })}</span>}
-          {suggestion.kind === "principle" ? <span className="chip">{text("memory.principle")}</span> : null}
+          {suggestion.origin === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("memory.origin", { peer: suggestion.origin })}</span>}
+          {suggestion.kind === "principle" ? <span className="z-badge z-badge-variant-secondary">{text("memory.principle")}</span> : null}
           <span className="num">{momentOf(suggestion.createdAt, now)}</span>
         </div>
         {canShare ? <ShareControl scope={scope} change={setScope} /> : null}
       </div>
       <div className="mrow-actions">
-        <button className={`btn btn-primary btn-sm${sending === "confirm" ? " is-busy" : ""}`} type="button" disabled={sending !== null} aria-busy={sending === "confirm"} onClick={() => press("confirm")}>
+        <button className={`ui-button ui-button-variant-default ui-button-size-sm${sending === "confirm" ? " is-busy" : ""}`} type="button" disabled={sending !== null} aria-busy={sending === "confirm"} onClick={() => press("confirm")}>
           {text(confirmLabel)}
         </button>
-        <button className={`btn btn-ghost btn-sm${sending === "decline" ? " is-busy" : ""}`} type="button" disabled={sending !== null} aria-busy={sending === "decline"} onClick={() => press("decline")}>
+        <button className={`ui-button ui-button-variant-ghost ui-button-size-sm${sending === "decline" ? " is-busy" : ""}`} type="button" disabled={sending !== null} aria-busy={sending === "decline"} onClick={() => press("decline")}>
           {text("memory.decline")}
         </button>
       </div>

@@ -36,7 +36,7 @@ describe("chain canvas actions", () => {
     const cards = [startCard(1, { ticket: { repository: "org/one" } }), startCard(2, { ticket: { repository: "org/two" } }), startCard(3, { ticket: { repository: null } }), startCard(4, { ticket: { repository: "org/one" }, choice: { missing: ["defaults"] } }), startCard(5, { startable: false })];
     const waiting = { ...initialWaiting, known: true, cards };
     const actions = { ...props.actions, start };
-    const button = () => host.querySelector<HTMLButtonElement>(".wb-toolbar .btn-primary");
+    const button = () => host.querySelector<HTMLButtonElement>(".wb-toolbar .ui-button-variant-default");
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={{ ...waiting, cards: [] }} actions={actions} />));
     expect(button()).toBeNull();
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} />));

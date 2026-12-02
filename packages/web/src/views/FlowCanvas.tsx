@@ -291,17 +291,17 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
           return <div key={node.id} className={classes} data-node={node.id} style={{ left: position.x, top: position.y, width: nodeWidth, minHeight: nodeHeight(node) }}>
             <button type="button" className="flow-node-head" aria-pressed={isSelected} title={node.title}
               onClick={() => dispatch({ type: "select", selected: { node: node.id } })}>
-              <span className="flow-node-title od-truncate">{node.title}</span>
+              <span className="flow-node-title ui-text-truncate">{node.title}</span>
             </button>
             <div className="flow-node-card">
               <div className="flow-node-preview" style={{ height: headerHeight - 22 }}>
                 <div className={node.kind === "trigger" ? "flow-trigger-label" : "flow-node-context"}>
                   <span className="flow-node-kind">{text(node.kind === "trigger" ? `flows.trigger.type.${node.trigger.type}` : `flows.node.${node.kind}`)}</span>
-                  <span className="flow-node-content od-truncate" title={preview}>{preview}</span>
+                  <span className="flow-node-content ui-text-truncate" title={preview}>{preview}</span>
                 </div>
-                {status === undefined ? (machine === undefined ? null : <span className="flow-node-note od-truncate" title={machine}>{machine}</span>) : <div className="flow-node-result">
+                {status === undefined ? (machine === undefined ? null : <span className="flow-node-note ui-text-truncate" title={machine}>{machine}</span>) : <div className="flow-node-result">
                   <span className="flow-node-run">{text(`flows.run.node.${status}`)}</span>
-                  {note ? <span className="flow-node-note od-truncate" title={note}>{note}</span> : null}
+                  {note ? <span className="flow-node-note ui-text-truncate" title={note}>{note}</span> : null}
                 </div>}
               </div>
               <div className="flow-node-ports" style={{ "--flow-port-height": `${portHeight}px` } as CSSProperties}>
@@ -314,10 +314,10 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
       </div>
     </div>
     <div className="flow-hud flow-hud-zoom" role="group" aria-label={text("flows.zoom")}>
-      <button type="button" className="icon-btn flow-zoom-out" aria-label={text("flows.zoomOut")} title={text("flows.zoomOut")} disabled={camera.scale <= minScale} onClick={() => zoomFromCenter(1 / zoomStep)}><Icon name="minus" /></button>
+      <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flow-zoom-out" aria-label={text("flows.zoomOut")} title={text("flows.zoomOut")} disabled={camera.scale <= minScale} onClick={() => zoomFromCenter(1 / zoomStep)}><Icon name="minus" /></button>
       <output>{Math.round(camera.scale * 100)}%</output>
-      <button type="button" className="icon-btn flow-zoom-in" aria-label={text("flows.zoomIn")} title={text("flows.zoomIn")} disabled={camera.scale >= 2} onClick={() => zoomFromCenter(zoomStep)}><Icon name="plus" /></button>
-      <button type="button" className="icon-btn flow-fit" aria-label={text("flows.fit")} title={text("flows.fit")} onClick={fitView}><Icon name="fit" /></button>
+      <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flow-zoom-in" aria-label={text("flows.zoomIn")} title={text("flows.zoomIn")} disabled={camera.scale >= 2} onClick={() => zoomFromCenter(zoomStep)}><Icon name="plus" /></button>
+      <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flow-fit" aria-label={text("flows.fit")} title={text("flows.fit")} onClick={fitView}><Icon name="fit" /></button>
     </div>
     {tools}
   </div>;

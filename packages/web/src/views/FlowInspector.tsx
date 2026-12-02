@@ -76,7 +76,7 @@ function ModuleFields({ node, update, tools }: { readonly node: Extract<FlowNode
     <p className="muted">{text("flows.modules.ports")}</p>
     {newer === undefined ? <p className="muted">{text("flows.modules.latest")}</p> : <section className="flows-module-upgrade">
       {current === undefined ? null : <DiffLines diff={moduleDiff(current.manifest, newer.manifest)} />}
-      <button type="button" className="btn btn-sm flows-module-upgrade-button" disabled={tools?.busy === true}
+      <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-module-upgrade-button" disabled={tools?.busy === true}
         onClick={() => update(upgradeModuleNode(node, { library: summary!.library, id: pin.id, version: newer.version, commit: newer.commit }, newer.manifest))}>
         {text("flows.modules.upgrade", { version: newer.version })}
       </button>
@@ -88,13 +88,13 @@ function Promotion({ node, update, tools }: { readonly node: FlowNode; readonly 
   const promotion = tools.promotions.filter((item) => item.node === node.id).at(-1);
   if (promotion === undefined) {
     const saved = tools.saved(node.id);
-    return <button type="button" className="btn btn-sm flows-module-promote" disabled={tools.busy || !saved} title={saved ? undefined : text("flows.modules.promoteUnsaved")}
+    return <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-module-promote" disabled={tools.busy || !saved} title={saved ? undefined : text("flows.modules.promoteUnsaved")}
       onClick={() => tools.promote(node.id)}>{text("flows.modules.promote")}</button>;
   }
   const published = tools.modules.find((item) => item.library.toLowerCase() === promotion.library.toLowerCase() && item.id === promotion.id)?.versions[0];
   return <section className="flows-module-promotion">
     <a className="link" href={promotion.url} target="_blank" rel="noreferrer">{text("flows.modules.promoted", { library: promotion.library, issue: promotion.issue, id: promotion.id, version: promotion.version })}</a>
-    {published === undefined ? null : <button type="button" className="btn btn-sm flows-module-replace"
+    {published === undefined ? null : <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-module-replace"
       onClick={() => update(moduleNode({ library: promotion.library, id: promotion.id, version: published.version, commit: published.commit }, published.manifest, node.id, node.position))}>
       {text("flows.modules.replace", { id: promotion.id, version: published.version })}
     </button>}
@@ -111,8 +111,8 @@ function TextField({ label, value, commit, multiline = false, name }: { readonly
   const done = () => { if (current !== value) commit(current); };
   return <Field label={label}>
     {multiline
-      ? <textarea className="field" name={name} rows={4} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done} />
-      : <input className="field" name={name} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done}
+      ? <textarea className="ui-textarea" data-size="md" name={name} rows={4} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done} />
+      : <input className="ui-input" data-size="md" name={name} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done}
         onKeyDown={(event) => { if (event.key === "Enter") done(); }} />}
   </Field>;
 }
@@ -121,7 +121,7 @@ function Choice<T extends string>({ label, value, options, labelOf, change, name
   readonly label: string; readonly value: T; readonly options: readonly T[]; readonly labelOf: (value: T) => string; readonly change: (value: T) => void; readonly name?: string;
 }) {
   return <Field label={label}>
-    <select className="field" name={name} value={value} onChange={(event) => change(event.target.value as T)}>
+    <select className="ui-native-select" data-size="md" name={name} value={value} onChange={(event) => change(event.target.value as T)}>
       {options.map((option) => <option key={option} value={option}>{labelOf(option)}</option>)}
     </select>
   </Field>;
@@ -160,9 +160,9 @@ function PortList<P extends FlowOutputPort | FlowInputPort>({ title, ports, side
     <legend>{title}</legend>
     {ports.length === 0 ? <p className="muted">{text("flows.noPorts")}</p> : null}
     {ports.map((port, index) => <div className="flows-port-row" key={`${index}-${port.name}`}>
-      <input className="field" aria-label={text("flows.portName")} defaultValue={port.name}
+      <input className="ui-input" data-size="md" aria-label={text("flows.portName")} defaultValue={port.name}
         onBlur={(event) => { if (event.target.value !== port.name) update(index, { ...port, name: event.target.value.trim() }); }} />
-      <select className="field" aria-label={text("flows.portKind")} value={port.kind}
+      <select className="ui-native-select" data-size="md" aria-label={text("flows.portKind")} value={port.kind}
         onChange={(event) => {
           const kind = event.target.value as FlowPortKind;
           const { schema: _schema, ...rest } = port;
@@ -177,10 +177,10 @@ function PortList<P extends FlowOutputPort | FlowInputPort>({ title, ports, side
             update(index, (event.target.checked ? rest : { ...rest, required: false }) as P);
           }} />{text("flows.required")}
       </label> : null}
-      <button type="button" className="btn btn-sm" aria-label={text("flows.removePort", { port: port.name })}
+      <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" aria-label={text("flows.removePort", { port: port.name })}
         onClick={() => change(ports.filter((_, at) => at !== index))}>×</button>
     </div>)}
-    <button type="button" className="btn btn-sm" onClick={add}>{text("flows.addPort")}</button>
+    <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" onClick={add}>{text("flows.addPort")}</button>
   </fieldset>;
 }
 
@@ -219,7 +219,7 @@ function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigg
     </> : null}
     {trigger.type === "cron" ? <><TextField label={text("flows.field.cron")} name="trigger-cron" value={trigger.cron} commit={(cron) => change({ type: "cron", cron })} /><p className="muted flows-cron-preview">{describeCron(trigger.cron)}</p></> : null}
     {trigger.type === "once" ? <Field label={text("flows.field.at")}>
-      <input className="field" type="datetime-local" value={localTime(trigger.at)} onChange={(event) => {
+      <input className="ui-input" data-size="md" type="datetime-local" value={localTime(trigger.at)} onChange={(event) => {
         const at = new Date(event.target.value).getTime();
         if (Number.isFinite(at)) change({ type: "once", at });
       }} />
@@ -347,7 +347,7 @@ function Connections({ draft, node, dispatch }: { readonly draft: FlowDefinition
       const current = index < 0 ? "" : `${draft.graph.edges[index]!.from.node}.${draft.graph.edges[index]!.from.port}`;
       const options = compatibleOutputs(draft.graph, node.id, port).map((endpoint) => `${endpoint.node}.${endpoint.port}`);
       return <Field key={port.name} label={port.name}>
-        <select className="field" name={`connect-${port.name}`} value={current} onChange={(event) => {
+        <select className="ui-native-select" data-size="md" name={`connect-${port.name}`} value={current} onChange={(event) => {
           const value = event.target.value;
           if (value === "") {
             if (index >= 0) dispatch({ type: "disconnect", edge: index });
@@ -371,7 +371,7 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules, ru
     if (edge === undefined) return null;
     return <div className="flows-inspector">
       <h3>{text("flows.edge", { from: `${edge.from.node}.${edge.from.port}`, to: `${edge.to.node}.${edge.to.port}` })}</h3>
-      <button type="button" className="btn btn-sm" onClick={() => dispatch({ type: "disconnect", edge: selected.edge })}>{text("flows.deleteEdge")}</button>
+      <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" onClick={() => dispatch({ type: "disconnect", edge: selected.edge })}>{text("flows.deleteEdge")}</button>
     </div>;
   }
   const node = selected === null ? undefined : draft.graph.nodes.find((item) => item.id === selected.node);
@@ -404,6 +404,6 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules, ru
     {"inputs" in node && node.kind !== "module" ? <PortList title={text("flows.inputs")} side="input" ports={node.inputs} change={(ports) => update(withPorts(node, "input", ports))} /> : null}
     {node.kind === "output" || node.kind === "module" || node.kind === "trigger" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
     <Connections draft={draft} node={node} dispatch={dispatch} />
-    <button type="button" className="btn btn-sm flows-delete" onClick={() => dispatch({ type: "remove", node: node.id })}>{text("flows.deleteNode")}</button>
+    <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-delete" onClick={() => dispatch({ type: "remove", node: node.id })}>{text("flows.deleteNode")}</button>
   </div>;
 }

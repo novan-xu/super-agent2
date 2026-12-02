@@ -139,13 +139,13 @@ export function VoiceCall({ scope }: { readonly scope: TopicScope }) {
   return (
     <>
       <span className="voice-control">
-        <button className="btn btn-sm" type="button" disabled={availability !== "enabled"} onClick={() => start(false)}
+        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={availability !== "enabled"} onClick={() => start(false)}
           title={hint} aria-label={text("voice.call")} aria-describedby={hint === undefined ? undefined : hintId}>
           <Icon name="phone" /><span className="voice-label">{text("voice.call")}</span>
         </button>
         {hint === undefined ? null : <span id={hintId} className="voice-hint">{hint}</span>}
       </span>
-      <dialog className="dlg voice-dialog" ref={dialog} aria-labelledby={titleId} onCancel={(event) => {
+      <dialog className="ui-dialog-content ui-confirm-dialog voice-dialog" ref={dialog} aria-labelledby={titleId} onCancel={(event) => {
         event.preventDefault();
         if (!confirming.current) close();
       }}>
@@ -165,20 +165,20 @@ export function VoiceCall({ scope }: { readonly scope: TopicScope }) {
               <strong>{text("voice.summary")}</strong>
               <div className="msg-plain">{proposal.summary}</div>
               {sendFailed ? <span role="alert">{text("voice.sendFailed")}</span> : null}
-              <button type="button" className="btn btn-primary" disabled={sending} onClick={() => void confirm()}>{text("voice.confirm")}</button>
+              <button type="button" className="ui-button ui-button-variant-default ui-button-size-default" disabled={sending} onClick={() => void confirm()}>{text("voice.confirm")}</button>
             </div>
           ) : null}
           <div className="voice-actions">
-            {live ? <button className="btn" type="button" aria-pressed={muted} disabled={sending} onClick={() => {
+            {live ? <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" aria-pressed={muted} disabled={sending} onClick={() => {
               connection.current?.mute(!muted);
               setMuted(!muted);
             }}>{text(muted ? "voice.unmute" : "voice.mute")}</button> : null}
-            {live && playbackBlocked ? <button className="btn" type="button" onClick={() => {
+            {live && playbackBlocked ? <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={() => {
               void audio.current?.play().then(() => setPlaybackBlocked(false)).catch(() => undefined);
             }}>{text("voice.play")}</button> : null}
-            {phase === "sent" && sentLink !== undefined ? <a className="btn" href={sentLink}>{text("voice.openMessage")}</a> : null}
-            {phase === "disconnected" ? <button className="btn" type="button" disabled={sending} onClick={() => start(true)}>{text("voice.reconnect")}</button> : null}
-            <button className="btn" type="button" disabled={sending} onClick={close}>
+            {phase === "sent" && sentLink !== undefined ? <a className="ui-button ui-button-variant-outline ui-button-size-default" href={sentLink}>{text("voice.openMessage")}</a> : null}
+            {phase === "disconnected" ? <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" disabled={sending} onClick={() => start(true)}>{text("voice.reconnect")}</button> : null}
+            <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" disabled={sending} onClick={close}>
               {text(live || phase === "connecting" ? "voice.hangUp" : "voice.close")}
             </button>
           </div>

@@ -47,8 +47,8 @@ export function RecentFiles({ items, open }: { readonly items: readonly Item[]; 
     <a className="rail-item transfer-file-row" href={filePath(file.id)} onClick={event => { event.preventDefault(); open(file); }}>
       <Icon name="doc" size={16} />
       <span>
-        <strong className="ri-title od-truncate">{file.name}</strong>
-        <span className="ri-meta"><span>{sizeOf(file.size)}</span><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time><span className="od-truncate">{item.title ?? (item.device === "phone" ? t("transfer.phone") : t("transfer.desktop"))}</span></span>
+        <strong className="ri-title ui-text-truncate">{file.name}</strong>
+        <span className="ri-meta"><span>{sizeOf(file.size)}</span><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time><span className="ui-text-truncate">{item.title ?? (item.device === "phone" ? t("transfer.phone") : t("transfer.desktop"))}</span></span>
       </span>
     </a>
   </li>)}</ul>;
@@ -116,11 +116,11 @@ export function TransferView() {
   </div>
     <div className="stream" ref={scroller} onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>
       <div className="stream-inner" role="log" aria-label={t("conversation.transfer")}>
-      {more && items[0] !== undefined ? <button className="btn btn-sm stream-older" type="button" onClick={() => { const el = scroller.current; if (el !== null) { following.current = false; older.current = { height: el.scrollHeight, top: el.scrollTop }; } void load(items[0]?.seq); }}>{t("transfer.older")}</button> : null}
+      {more && items[0] !== undefined ? <button className="ui-button ui-button-variant-outline ui-button-size-sm stream-older" type="button" onClick={() => { const el = scroller.current; if (el !== null) { following.current = false; older.current = { height: el.scrollHeight, top: el.scrollTop }; } void load(items[0]?.seq); }}>{t("transfer.older")}</button> : null}
       {items.length === 0 ? <p className="rail-empty">{t("transfer.empty")}</p> : items.map((item) => <article className="msg msg--me" key={item.seq}>
         <div className="msg-who"><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time>{item.title === undefined ? <span>{item.device === "phone" ? t("transfer.phone") : t("transfer.desktop")}</span> : <strong>{item.title}</strong>}
-          {item.text !== "" ? <button className="btn btn-sm" type="button" onClick={() => void navigator.clipboard.writeText(item.text).catch(() => setError(t("transfer.copyFailed")))}>{t("transfer.copy")}</button> : null}
-          <button className="btn btn-sm" type="button" onClick={() => void remove(item.seq)}>{t("transfer.delete")}</button>
+          {item.text !== "" ? <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => void navigator.clipboard.writeText(item.text).catch(() => setError(t("transfer.copyFailed")))}>{t("transfer.copy")}</button> : null}
+          <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => void remove(item.seq)}>{t("transfer.delete")}</button>
         </div>
         {item.text !== "" ? <div className="msg-text msg-plain">{linked(item.text)}</div> : null}
         <SentAttachments attachments={item.files} path={filePath} />
@@ -131,10 +131,10 @@ export function TransferView() {
     {deviceTransfer ? <div className="composer-wrap"><form className="composer" onSubmit={(event) => void send(event)} onDragOver={attaching.over} onDrop={attaching.drop}>
       <PendingList attaching={attaching} />
       <textarea ref={field} rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => { setDraft(event.target.value); try { if (remoteName() === undefined) localStorage.setItem("transfer.draft", event.target.value); } catch {} }} />
-      <div className="composer-foot"><AttachButton add={attaching.add} /><span className="od-fill" /><button className="btn btn-primary btn-sm" type="submit" disabled={sending}><Icon name="send" />{t("transfer.send")}</button></div>
+      <div className="composer-foot"><AttachButton add={attaching.add} /><span className="spacer" /><button className="ui-button ui-button-variant-default ui-button-size-sm" type="submit" disabled={sending}><Icon name="send" />{t("transfer.send")}</button></div>
     </form></div> : null}
   </div>
   <aside className="rail" aria-label={t("transfer.recentFiles")}><RecentFiles items={items} open={openFile} /></aside>
-  <dialog className="dlg" ref={picker} aria-label={t("transfer.recentFiles")}><div className="dlg-in"><div className="dlg-head"><h2>{t("transfer.recentFiles")}</h2><button className="icon-btn" type="button" aria-label={t("conversation.close")} onClick={() => picker.current?.close()}><Icon name="x" /></button></div><RecentFiles items={items} open={openFile} /></div></dialog>
+  <dialog className="ui-dialog-content ui-confirm-dialog" ref={picker} aria-label={t("transfer.recentFiles")}><div className="dlg-in"><div className="dlg-head"><h2>{t("transfer.recentFiles")}</h2><button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={t("conversation.close")} onClick={() => picker.current?.close()}><Icon name="x" /></button></div><RecentFiles items={items} open={openFile} /></div></dialog>
   </div>;
 }

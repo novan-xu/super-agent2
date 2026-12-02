@@ -146,12 +146,14 @@ export type IconName = keyof typeof shapes;
 export function Icon({ name, size }: { readonly name: IconName; readonly size?: number }) {
   return (
     <svg
-      className="od-icon"
-      style={size === undefined ? undefined : ({ "--od-icon-size": `${size}px` } as CSSProperties)}
+      className="ui-icon"
+      style={size === undefined ? undefined : ({ "--icon-size": `${size}px`, width: size, height: size } as CSSProperties)}
+      width="24"
+      height="24"
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth="2"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

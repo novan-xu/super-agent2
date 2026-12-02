@@ -315,7 +315,7 @@ const views = {
     prepare: async (page) => {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
-      await page.locator(".flows-head .chip--mono").waitFor();
+      await page.locator(".flows-head .badge-mono").waitFor();
     },
   },
   "flows-empty": {
@@ -327,9 +327,9 @@ const views = {
     route: { view: "flows" },
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flow-node",
     targets: { ...flowTabs, "flow header": ".flows-head" },
-    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "approval card": ".flows-approval", "approval actions": ".flows-approval .btn", "flow runs": ".flows-run" },
+    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "approval card": ".flows-approval", "approval actions": ".flows-approval .ui-button", "flow runs": ".flows-run" },
     desktop: {
-      "canvas toolbar": ".flows-toolbar", "node palette": ".flows-add", "canvas actions": ".flows-actions .btn", "revision state": ".flows-status .chip",
+      "canvas toolbar": ".flows-toolbar", "node palette": ".flows-add", "canvas actions": ".flows-actions .ui-button", "revision state": ".flows-status .z-badge",
       "trigger node": ".flow-node[data-node='start']", "input nodes": ".flow-node[data-node='logs'], .flow-node[data-node='limits']",
       "flow switcher": ".flows-switcher", "side switches": ".flows-side button", "canvas zoom": ".flow-hud-zoom", "fit view": ".flow-fit",
     },
@@ -343,7 +343,7 @@ const views = {
   "flows-proposals": {
     route: { view: "flows" },
     ready: ".flows-proposals .flows-proposal",
-    targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']", "proposal cards": ".flows-proposal", "proposal actions": ".flows-proposal .card-actions .btn", "proposal text": ".flows-proposal-body" },
+    targets: { ...flowTabs, "selected flow": ".flows-item[aria-current='true']", "proposal cards": ".flows-proposal", "proposal actions": ".flows-proposal .card-actions .ui-button", "proposal text": ".flows-proposal-body" },
     phone: { "read-only note": ".flows-readonly" },
     desktop: { "canvas toolbar": ".flows-toolbar", "consolidation entry": ".flows-new-distil" },
     prepare: async (page, width) => {
@@ -381,7 +381,7 @@ const views = {
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flows-inspector input[name='trigger-pattern']",
     targets: flowTabs,
     phone: { "selected flow": ".flows-item[aria-current='true']", "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "trigger chips": ".flows-trigger" },
-    desktop: { "trigger node": ".flow-node[data-node='arrived']", "folder fields": ".flows-inspector .field" },
+    desktop: { "trigger node": ".flow-node[data-node='arrived']", "folder fields": ".flows-inspector :is(.ui-input, .ui-textarea, .ui-native-select)" },
     prepare: async (page, width) => {
       await page.locator(".wb-tab-select[aria-label='温室控制']").waitFor();
       await page.locator(".wb-tab-select[aria-label='温室控制']").click();
@@ -403,7 +403,7 @@ const views = {
   "flows-menu": {
     route: { view: "flows" },
     ready: ".wb-repo-options .wb-repo-option",
-    targets: { ...flowTabs, "project menu": ".wb-repo-menu", "project filter": ".wb-repo-menu .field", "project options": ".wb-repo-option", "creation entries": ".wb-repo-create" },
+    targets: { ...flowTabs, "project menu": ".wb-repo-menu", "project filter": ".wb-repo-menu :is(.ui-input, .ui-textarea, .ui-native-select)", "project options": ".wb-repo-option", "creation entries": ".wb-repo-create" },
     prepare: async (page) => {
       await page.locator(".wb-add").click();
       await page.locator(".wb-repo-options .wb-repo-option").first().waitFor();
@@ -413,18 +413,18 @@ const views = {
   "flows-new-repository": {
     route: { view: "flows" },
     ready: ".flows-dialog[open] .flows-form",
-    targets: { "repository form": ".flows-dialog[open]", "form fields": ".flows-dialog[open] .field", "form actions": ".flows-dialog[open] .card-actions button" },
+    targets: { "repository form": ".flows-dialog[open]", "form fields": ".flows-dialog[open] :is(.ui-input, .ui-textarea, .ui-native-select)", "form actions": ".flows-dialog[open] .card-actions button" },
     prepare: async (page) => {
       await page.locator(".wb-add").click();
       await page.locator(".wb-repo-create").first().click();
       await page.locator(".flows-dialog[open] .flows-form").waitFor();
-      await page.locator(".flows-dialog[open] .seg button").nth(1).click();
+      await page.locator(".flows-dialog[open] .ui-sliding-tabs-trigger").nth(1).click();
     },
   },
   "flows-new-local": {
     route: { view: "flows" },
     ready: ".flows-dialog[open] .flows-form",
-    targets: { "local project form": ".flows-dialog[open]", "form fields": ".flows-dialog[open] .field", "scaffold choice": ".flows-dialog[open] input[type=checkbox]", "form actions": ".flows-dialog[open] .card-actions button" },
+    targets: { "local project form": ".flows-dialog[open]", "form fields": ".flows-dialog[open] :is(.ui-input, .ui-textarea, .ui-native-select)", "scaffold choice": ".flows-dialog[open] input[type=checkbox]", "form actions": ".flows-dialog[open] .card-actions button" },
     prepare: async (page) => {
       await page.locator(".wb-add").click();
       await page.locator(".wb-repo-create").nth(1).click();
@@ -442,13 +442,13 @@ const views = {
   },
   "code-preview": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
-    ready: ".msg-files .chip",
+    ready: ".msg-files .z-badge",
     targets: {},
     after: (page, width, { deliveredPreview }) => showFile(page, width, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.html }), "html"),
   },
   "daily-preview": {
     route: { view: "daily", conversation: null },
-    ready: ".msg-files .chip",
+    ready: ".msg-files .z-badge",
     targets: {},
     prepare: openAggregateOnPhone,
     after: (page, width, { deliveredPreview }) => showFile(page, width, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.image }), "image"),
@@ -461,8 +461,8 @@ const views = {
   },
   transfer: {
     route: { view: "transfer" },
-    ready: ".msg-files .chip",
-    targets: { ...composer, "transfer attachment": ".msg-files .chip" },
+    ready: ".msg-files .z-badge",
+    targets: { ...composer, "transfer attachment": ".msg-files .z-badge" },
     phone: { "recent files button": ".conv-pick" },
     desktop: { "recent file links": ".rail .rail-item" },
     after: (page, width, { previewName }) => showFile(page, width, page.locator(".stream").getByText(previewName, { exact: true }), "html", "三页"),
@@ -501,7 +501,7 @@ const views = {
   machines: {
     route: { view: "settings", section: "machines" },
     ready: ".mcard",
-    targets: { "machine load indicator": ".mcard .chip--warn", "load thresholds": ".load-fields input" },
+    targets: { "machine load indicator": ".mcard .z-badge-variant-warning-light", "load thresholds": ".load-fields input" },
     phone: { "settings back link": ".set-back" },
     desktop: settingsMenu,
   },
@@ -535,7 +535,7 @@ const views = {
   todos: {
     route: { view: "todos" },
     ready: ".todo-row",
-    targets: { ...todoTargets, "overdue marker": ".todo-meta .chip", "hand-off": ".todo-topic .btn", "source topic": ".todo-source-topic" },
+    targets: { ...todoTargets, "overdue marker": ".todo-meta .z-badge", "hand-off": ".todo-topic .ui-button", "source topic": ".todo-source-topic" },
     phone: { "list picker": ".todo-list-picker" },
     desktop: { "list links": ".todo-list-links a" },
   },
@@ -559,14 +559,14 @@ const views = {
   "todo-reminders": {
     route: { view: "settings", section: "todo-reminders" },
     ready: ".todo-reminder-settings input[type=time]",
-    targets: { "reminder switch": ".todo-reminder-settings .switch", "summary time": ".todo-reminder-settings input[type=time]", "save summary time": ".todo-reminder-settings button[type=submit]" },
+    targets: { "reminder switch": ".todo-reminder-settings .ui-switch", "summary time": ".todo-reminder-settings input[type=time]", "save summary time": ".todo-reminder-settings button[type=submit]" },
     phone: { "settings back link": ".set-back" },
     desktop: settingsMenu,
   },
   connections: {
     route: { view: "settings", section: "connections" },
     ready: ".set-body .srow",
-    targets: { "TickTick sync switch": ".ticktick-sync .switch" },
+    targets: { "TickTick sync switch": ".ticktick-sync .ui-switch" },
     phone: { "settings back link": ".set-back" },
     desktop: settingsMenu,
   },

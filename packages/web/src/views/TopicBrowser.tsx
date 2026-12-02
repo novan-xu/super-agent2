@@ -44,15 +44,15 @@ export function TopicList({ list, current, hrefOf, open, now, scope, edit, await
           </span>
           <span className="topic-row-copy">
             <span className="topic-row-heading">
-              <strong className="od-truncate">{titleOf(topic)}</strong>
+              <strong className="ui-text-truncate">{titleOf(topic)}</strong>
               {isUnread ? <span className="sr-only">{text("conversation.unread")}</span> : null}
               <time className="num" dateTime={new Date(at).toISOString()}>{whenOf(at, now)}</time>
             </span>
             <span className="topic-row-preview">
               {waiting ? <span className="topic-waiting">{text("conversation.waitingOwner")}</span>
                 : topic.state === "working" ? <span className="dot dot--ok" role="img" aria-label={text("conversation.answering")} /> : null}
-              {repository === null ? null : <span className="topic-row-repository od-truncate" title={repository}>{repositoryLabel?.(repository) ?? repository.split("/").at(-1)}</span>}
-              <span className="od-truncate">{preview}</span>
+              {repository === null ? null : <span className="topic-row-repository ui-text-truncate" title={repository}>{repositoryLabel?.(repository) ?? repository.split("/").at(-1)}</span>}
+              <span className="ui-text-truncate">{preview}</span>
             </span>
           </span>
         </a>
@@ -106,17 +106,17 @@ export function TopicBrowser({ id, shown, footer, previous, next, collapse, crea
     menu.querySelector("summary")?.focus();
   }}>
     <div className="topic-browser-toolbar">
-      <button className="icon-btn topic-icon" type="button" aria-label={text("conversation.previousTopic")} title={text("conversation.previousTopic")} disabled={previous === undefined} onClick={previous}><Icon name="back" size={16} /></button>
-      <button className="icon-btn topic-icon" type="button" aria-label={text("conversation.nextTopic")} title={text("conversation.nextTopic")} disabled={next === undefined} onClick={next}><Icon name="chev" size={16} /></button>
-      <span className="od-fill" />
-      {collapse === undefined ? null : <button className="icon-btn topic-icon" type="button" aria-label={text("conversation.hideTopics")} title={text("conversation.hideTopics")} onClick={collapse}><Icon name="panel" size={16} /></button>}
+      <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon" type="button" aria-label={text("conversation.previousTopic")} title={text("conversation.previousTopic")} disabled={previous === undefined} onClick={previous}><Icon name="back" size={16} /></button>
+      <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon" type="button" aria-label={text("conversation.nextTopic")} title={text("conversation.nextTopic")} disabled={next === undefined} onClick={next}><Icon name="chev" size={16} /></button>
+      <span className="spacer" />
+      {collapse === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon" type="button" aria-label={text("conversation.hideTopics")} title={text("conversation.hideTopics")} onClick={collapse}><Icon name="panel" size={16} /></button>}
     </div>
     <div className="topic-search-row">
       <div className="topic-search">
         <Icon name="search" size={16} />
         <input type="search" aria-label={text("conversation.searchTopics")} placeholder={text("conversation.searchTopics")} value={search} onChange={(event) => setSearch(event.target.value)} />
         <details className="topic-menu" name={menuGroup}>
-          <summary className="icon-btn topic-icon" data-filtered={filter !== "any" || undefined} aria-label={text("conversation.topicFilters")} title={text("conversation.topicFilters")}><Icon name="filter" size={16} /></summary>
+          <summary className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon" data-filtered={filter !== "any" || undefined} aria-label={text("conversation.topicFilters")} title={text("conversation.topicFilters")}><Icon name="filter" size={16} /></summary>
           <div className="topic-menu-popover">
             {([["any", "conversation.topicAll"], ["waiting", "conversation.waitingOwner"], ["archived", "conversation.archived"]] as const).map(([value, label]) =>
               <button className="topic-menu-option" type="button" key={value} aria-pressed={filter === value} onClick={(event) => {
@@ -125,16 +125,16 @@ export function TopicBrowser({ id, shown, footer, previous, next, collapse, crea
           </div>
         </details>
       </div>
-      <button className="icon-btn topic-new" type="button" aria-label={text("conversation.newTopic")} title={text("conversation.newTopic")} disabled={!canCreate} onClick={create}><Icon name="plus" size={20} /></button>
+      <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-new" type="button" aria-label={text("conversation.newTopic")} title={text("conversation.newTopic")} disabled={!canCreate} onClick={create}><Icon name="plus" size={20} /></button>
     </div>
     <div className="topic-list-tabs">
       <button type="button" aria-pressed={reading === "all"} onClick={() => setReading("all")}>{text("conversation.topicAll")}</button>
       <button type="button" aria-pressed={reading === "unread"} onClick={() => setReading("unread")}>{text("conversation.unread")}
         {unreadCount === 0 ? null : <span className="topic-unread-count num">{unreadCount}</span>}
       </button>
-      <span className="od-fill" />
+      <span className="spacer" />
       <details className="topic-menu" name={menuGroup}>
-        <summary className="icon-btn topic-icon" aria-label={text("conversation.topicSettings")} title={text("conversation.topicSettings")}><Icon name="sliders" size={16} /></summary>
+        <summary className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon" aria-label={text("conversation.topicSettings")} title={text("conversation.topicSettings")}><Icon name="sliders" size={16} /></summary>
         <div className="topic-menu-popover">
           {([["recent", "conversation.topicRecentOrder"], ["title", "conversation.topicTitleOrder"]] as const).map(([value, label]) =>
             <button className="topic-menu-option" type="button" key={value} aria-pressed={order === value} onClick={(event) => {
@@ -154,7 +154,7 @@ export function TopicBrowser({ id, shown, footer, previous, next, collapse, crea
       </details> : null}
     </div>
     <div className="topic-browser-footer">
-      <a className="btn btn-ghost btn-sm topic-stream-link" href={streamHref} onClick={(event) => followLink(event, openStream)}>
+      <a className="ui-button ui-button-variant-ghost ui-button-size-sm topic-stream-link" href={streamHref} onClick={(event) => followLink(event, openStream)}>
         <Icon name="chat" size={16} />{text("conversation.openStream")}
       </a>
       {footer}
@@ -186,7 +186,7 @@ export function ThreadTabs({ threads, current, hrefOf, open, close }: {
             open(threads[next]!.id);
             tabs?.[next]?.focus();
           }}>
-          <span className={active ? "conv-title od-truncate" : "od-truncate"}>{title}</span>
+          <span className={active ? "conv-title ui-text-truncate" : "ui-text-truncate"}>{title}</span>
         </a>
         <button className="workspace-tab-close" type="button" aria-label={text("conversation.closeThread", { topic: title })}
           onClick={() => close(id)}><Icon name="x" /></button>

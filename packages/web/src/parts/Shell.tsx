@@ -80,7 +80,7 @@ export function PageFrame({ view, heading, back, subtitle, fill, actions, header
         {subtitle == null ? null : <><span className="muted">/</span><span className="muted top-sub">{subtitle}</span></>}
       </div>
       {headerTabs}
-      {actions === undefined ? null : <div className="od-row">{actions}</div>}
+      {actions === undefined ? null : <div className="top-actions">{actions}</div>}
     </header>
     {desktop
       ? <div className={fill ? "main is-fill" : "main"} id={id} tabIndex={-1}>{children}</div>
@@ -139,12 +139,12 @@ export function HubStatus({ status, linked, model, rail = false }: {
       <div className="hub-line">
         <span className={`dot ${online ? "dot--ok" : "dot--warn"}`} />
         <span>{text("hub.name")}</span>
-        <span className="od-fill">{online ? text("hub.online") : text("hub.reconnecting")}</span>
+        <span className="hub-line-value">{online ? text("hub.online") : text("hub.reconnecting")}</span>
       </div>
       <div className="hub-line">
         <span className={`dot ${online && linked ? "dot--ok" : "dot--bad"}`} />
         <span>{text("brain.name")}</span>
-        <span className="od-fill mono od-truncate">{linked ? (model ?? "") : text("brain.offline")}</span>
+        <span className="hub-line-value mono ui-text-truncate">{linked ? (model ?? "") : text("brain.offline")}</span>
       </div>
     </div>
   );

@@ -13,15 +13,15 @@ it.skipIf(chrome === undefined)("shrinks tabs within the header and scrolls only
   const directory = mkdtempSync(join(process.env.SUPERAGENT2_ARTIFACTS_DIR ?? tmpdir(), "tabs-layout-"));
   const profiles = mkdtempSync(join(tmpdir(), "tabs-chrome-"));
   try {
-    const css = ["material.css", "prototype.css", "page.css", "shell.css"].map((name) => readFileSync(new URL(`../styles/${name}`, import.meta.url), "utf8")).join("\n");
+    const css = ["openbot/tokens.css", "variables.css", "base.css", "openbot/primitives.css", "components.css", "views.css", "page.css", "shell.css"].map((name) => readFileSync(new URL(`../styles/${name}`, import.meta.url), "utf8")).join("\n");
     const projects = Array.from({ length: 18 }, (_, index) => ({ id: `org/repository-${index}`, label: `org/repository-${index}`, pinned: true }));
     const tabs = renderToStaticMarkup(<ProjectTabs compact projects={projects} tickets={[]} topics={[]} waiting={initialWaiting} selected="org/repository-0" select={() => undefined} pin={async () => true} order={async () => true} />);
-    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="app"><div class="app"><nav class="side">Super Agent</nav><div class="body"><header class="top top--workbench">${tabs}<div class="od-row"></div></header><main class="main is-fill"><div class="wb-layout"></div></main></div></div></div><script>
+    const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="app"><div class="app"><nav class="side">Super Agent</nav><div class="body"><header class="top top--workbench">${tabs}<div class="top-actions"></div></header><main class="main is-fill"><div class="wb-layout"></div></main></div></div></div><script>
       const tabs = [...document.querySelectorAll('.wb-tab')];
       const header = document.querySelector('.top--workbench');
       const strip = document.querySelector('.wb-tabs-scroll');
       document.querySelector('.is-active .wb-tab-close').focus();
-      const result = { viewport: innerWidth, page: document.documentElement.scrollWidth, header: header.getBoundingClientRect().right, widths: tabs.map(tab => tab.getBoundingClientRect().width), stripClient: strip.clientWidth, stripScroll: strip.scrollWidth, add: document.querySelector('.wb-add').getBoundingClientRect().right, activeClose: getComputedStyle(document.activeElement).opacity, inactiveLabel: getComputedStyle(tabs[3].querySelector('.od-truncate')).display };
+      const result = { viewport: innerWidth, page: document.documentElement.scrollWidth, header: header.getBoundingClientRect().right, widths: tabs.map(tab => tab.getBoundingClientRect().width), stripClient: strip.clientWidth, stripScroll: strip.scrollWidth, add: document.querySelector('.wb-add').getBoundingClientRect().right, activeClose: getComputedStyle(document.activeElement).opacity, inactiveLabel: getComputedStyle(tabs[3].querySelector('.ui-text-truncate')).display };
       document.body.appendChild(document.createElement('pre')).textContent = JSON.stringify(result);
     </script></body></html>`;
     const file = join(directory, "fixture.html");

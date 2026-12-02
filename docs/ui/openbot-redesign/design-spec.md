@@ -1,5 +1,7 @@
 # Super Agent interface proposal
 
+This document is historical: `material.css` and `prototype.css` were removed in #504, and the page now follows [the interface section of the design](../../design.md#interface).
+
 Design handoff for ticket CA-2026-12-01.
 Open super-agent-openbot.html in a browser to review the local fixture.
 The desktop opens the release-regression topic beside its topic browser.

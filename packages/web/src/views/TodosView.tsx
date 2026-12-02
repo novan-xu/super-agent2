@@ -32,10 +32,10 @@ function OrderButtons({ before, after, move, disabled }: {
   readonly disabled: boolean;
 }) {
   return <div className="todo-order-buttons">
-    <button className="btn btn-sm" type="button" disabled={disabled || before === undefined} onClick={() => {
+    <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={disabled || before === undefined} onClick={() => {
       if (before !== undefined) move({ anchor: before, side: "before" });
     }}><Icon name="up" size={14} />{text("todo.moveUp")}</button>
-    <button className="btn btn-sm" type="button" disabled={disabled || after === undefined} onClick={() => {
+    <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={disabled || after === undefined} onClick={() => {
       if (after !== undefined) move({ anchor: after, side: "after" });
     }}><Icon name="down" size={14} />{text("todo.moveDown")}</button>
   </div>;
@@ -72,27 +72,27 @@ function TodoEditor({ todo, lists, today, busy, save, cancel, remove, before, af
     save(Object.fromEntries(Object.entries(fields).filter(([key, value]) => original[key as keyof TodoFields] !== value)));
   };
   return <form className="todo-editor" onSubmit={submit}>
-    <label>{text("todo.title")}<input className="field" name="title" defaultValue={original.title} required maxLength={240} autoFocus /></label>
-    <label>{text("todo.notes")}<textarea className="field" name="notes" rows={3} defaultValue={original.notes} maxLength={8000} /></label>
-    <label>{text("todo.lists")}<select className="field" name="list" defaultValue={original.list ?? ""}>
+    <label>{text("todo.title")}<input className="ui-input" data-size="md" name="title" defaultValue={original.title} required maxLength={240} autoFocus /></label>
+    <label>{text("todo.notes")}<textarea className="ui-textarea" data-size="md" name="notes" rows={3} defaultValue={original.notes} maxLength={8000} /></label>
+    <label>{text("todo.lists")}<select className="ui-native-select" data-size="md" name="list" defaultValue={original.list ?? ""}>
       <option value="">{text("todo.view.inbox")}</option>
       {lists.filter((list) => !list.archived || list.id === original.list).map((list) => <option value={list.id} key={list.id}>{list.name}</option>)}
     </select></label>
     <div className="todo-date-fields">
-      <label>{text("todo.date")}<input className="field" type="date" value={date} onChange={(event) => chooseDate(event.target.value)} /></label>
-      <label>{text("todo.time")}<input className="field" type="time" value={time} disabled={date === ""} onChange={(event) => setTime(event.target.value)} /></label>
+      <label>{text("todo.date")}<input className="ui-input" data-size="md" type="date" value={date} onChange={(event) => chooseDate(event.target.value)} /></label>
+      <label>{text("todo.time")}<input className="ui-input" data-size="md" type="time" value={time} disabled={date === ""} onChange={(event) => setTime(event.target.value)} /></label>
     </div>
     <div className="todo-date-choices">
-      <button className="btn btn-sm" type="button" aria-pressed={date === today} onClick={() => chooseDate(today)}>{text("todo.view.today")}</button>
-      <button className="btn btn-sm" type="button" aria-pressed={date === tomorrow} onClick={() => chooseDate(tomorrow)}>{text("todo.tomorrow")}</button>
-      <button className="btn btn-sm" type="button" disabled={date === ""} onClick={() => chooseDate("")}>{text("todo.clearDate")}</button>
+      <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" aria-pressed={date === today} onClick={() => chooseDate(today)}>{text("todo.view.today")}</button>
+      <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" aria-pressed={date === tomorrow} onClick={() => chooseDate(tomorrow)}>{text("todo.tomorrow")}</button>
+      <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={date === ""} onClick={() => chooseDate("")}>{text("todo.clearDate")}</button>
     </div>
     {before === undefined && after === undefined ? null : <OrderButtons before={before} after={after} move={move} disabled={busy} />}
     <div className="todo-editor-actions">
-      <button className="btn btn-danger btn-sm" type="button" disabled={busy} onClick={remove}>{text("todo.delete")}</button>
+      <button className="ui-button ui-button-variant-destructive ui-button-size-sm" type="button" disabled={busy} onClick={remove}>{text("todo.delete")}</button>
       <div className="todo-date-choices">
-        <button className="btn btn-sm" type="button" onClick={cancel}>{text("todo.cancel")}</button>
-        <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{text("todo.save")}</button>
+        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={cancel}>{text("todo.cancel")}</button>
+        <button className="ui-button ui-button-variant-default ui-button-size-sm" type="submit" disabled={busy}>{text("todo.save")}</button>
       </div>
     </div>
   </form>;
@@ -137,19 +137,19 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
         <div className="todo-row-main">
           <button className="todo-check" type="button" data-done={done} aria-label={text(done ? "todo.undo" : "todo.done")} title={text(done ? "todo.undo" : "todo.done")}
             disabled={busy} onClick={() => void apply(() => todoApi.edit(todo.id, { done: !done }))}>
-            <span className="icon-btn todo-check-mark" aria-hidden="true">{done ? <Icon name="check" size={16} /> : null}</span>
+            <span className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button todo-check-mark" aria-hidden="true">{done ? <Icon name="check" size={16} /> : null}</span>
           </button>
           <div className="todo-copy">
             <button className="todo-title" type="button" aria-haspopup="dialog" title={text("todo.edit")} onClick={() => setEditing(todo.id)}>{todo.title}</button>
             {todo.notes === "" ? null : <p className="todo-preview">{todo.notes}</p>}
             <div className="todo-meta">
-              {!done && todo.date !== null && todo.date < today ? <span className="chip chip--warn">{text("todo.overdue")}</span> : null}
+              {!done && todo.date !== null && todo.date < today ? <span className="z-badge z-badge-variant-warning-light">{text("todo.overdue")}</span> : null}
               {todo.date !== null && todo.date !== groupDate ? <span>{dateLabel(todo.date)}</span> : null}
               {todo.time === null ? null : <time>{todo.time}</time>}
               {list === undefined ? null : <span className="todo-list-label"><Icon name="folder" size={14} />{list.name}</span>}
             </div>
           </div>
-          {rows.length < 2 || done ? null : <button className="icon-btn todo-grip" type="button" title={text("todo.reorder")} aria-label={text("todo.reorder")} disabled={busy}
+          {rows.length < 2 || done ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button todo-grip" type="button" title={text("todo.reorder")} aria-label={text("todo.reorder")} disabled={busy}
             onClick={(event) => { if (event.detail === 0 || !dropped.current) setEditing(todo.id); }}
             onPointerDown={(event) => {
               if (event.button !== 0 || !event.isPrimary) return;
@@ -172,9 +172,9 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
         </div>
         <div className="todo-topic">
           {todo.topic === null
-            ? <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void openTopic()}><Icon name="hub" size={15} />{text("todo.handoff")}</button>
-            : <a className="btn btn-sm" href={pagePath(topicRoute(todo.topic))} onClick={(event) => followLink(event, () => navigate(topicRoute(todo.topic!)))}><Icon name="chat" size={15} />{text("todo.openTopic")}</a>}
-          {todo.sourceTopic == null ? null : <a className="btn btn-sm todo-source-topic" href={pagePath(topicRoute(todo.sourceTopic))}
+            ? <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={busy} onClick={() => void openTopic()}><Icon name="hub" size={15} />{text("todo.handoff")}</button>
+            : <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={pagePath(topicRoute(todo.topic))} onClick={(event) => followLink(event, () => navigate(topicRoute(todo.topic!)))}><Icon name="chat" size={15} />{text("todo.openTopic")}</a>}
+          {todo.sourceTopic == null ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm todo-source-topic" href={pagePath(topicRoute(todo.sourceTopic))}
             onClick={(event) => followLink(event, () => navigate(topicRoute(todo.sourceTopic!)))}><Icon name="chat" size={15} />{text("todo.sourceTopic")}</a>}
         </div>
 
@@ -205,29 +205,29 @@ function ListManager({ lists, busy, error, apply, dialogRef, close }: {
     const name = read(new FormData(event.currentTarget), "name").trim();
     if (name !== "") void apply(() => todoApi.editList(id, { name })).then((list) => { if (list !== undefined) setRenaming(null); });
   };
-  return <dialog className="dlg todo-dialog" aria-labelledby="todo-lists-title" ref={dialogRef} onClose={() => { setRenaming(null); close(); }}>
+  return <dialog className="ui-dialog-content ui-confirm-dialog todo-dialog" aria-labelledby="todo-lists-title" ref={dialogRef} onClose={() => { setRenaming(null); close(); }}>
     <header className="todo-dialog-head">
       <h2 id="todo-lists-title">{text("todo.manageLists")}</h2>
-      <button className="icon-btn" type="button" aria-label={text("todo.cancel")} onClick={() => dialogRef.current?.close()}><Icon name="x" /></button>
+      <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("todo.cancel")} onClick={() => dialogRef.current?.close()}><Icon name="x" /></button>
     </header>
     <form className="todo-quick" onSubmit={add}>
-      <input className="field" name="name" aria-label={text("todo.listName")} placeholder={text("todo.listName")} maxLength={80} required />
-      <button className="btn btn-primary" type="submit" disabled={busy}>{text("todo.addList")}</button>
+      <input className="ui-input" data-size="md" name="name" aria-label={text("todo.listName")} placeholder={text("todo.listName")} maxLength={80} required />
+      <button className="ui-button ui-button-variant-default ui-button-size-default" type="submit" disabled={busy}>{text("todo.addList")}</button>
     </form>
     {error === null ? null : <p className="todo-error" role="alert">{error}</p>}
     <ul className="todo-managed-lists">
       {active.map((list, index) => <li key={list.id}>
         {renaming === list.id ? <form className="todo-rename" onSubmit={(event) => rename(event, list.id)}>
-          <input className="field" name="name" aria-label={text("todo.listName")} defaultValue={list.name} maxLength={80} required autoFocus />
-          <button className="btn btn-sm" type="submit" disabled={busy}>{text("todo.save")}</button>
-          <button className="btn btn-sm" type="button" onClick={() => setRenaming(null)}>{text("todo.cancel")}</button>
+          <input className="ui-input" data-size="md" name="name" aria-label={text("todo.listName")} defaultValue={list.name} maxLength={80} required autoFocus />
+          <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="submit" disabled={busy}>{text("todo.save")}</button>
+          <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => setRenaming(null)}>{text("todo.cancel")}</button>
         </form> : <>
           <strong>{list.name}</strong>
           <div className="todo-list-actions">
             <OrderButtons before={active[index - 1]?.id} after={active[index + 1]?.id} disabled={busy}
               move={(placement) => void apply(() => todoApi.reorderList(list.id, placement))} />
-            <button className="btn btn-sm" type="button" disabled={busy} onClick={() => setRenaming(list.id)}>{text("todo.renameList")}</button>
-            <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void apply(() => todoApi.editList(list.id, { archived: true }))}>{text("todo.archiveList")}</button>
+            <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={busy} onClick={() => setRenaming(list.id)}>{text("todo.renameList")}</button>
+            <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={busy} onClick={() => void apply(() => todoApi.editList(list.id, { archived: true }))}>{text("todo.archiveList")}</button>
           </div>
         </>}
       </li>)}
@@ -236,7 +236,7 @@ function ListManager({ lists, busy, error, apply, dialogRef, close }: {
       <h3>{text("todo.archivedLists")}</h3>
       <ul className="todo-managed-lists">{archived.map((list) => <li key={list.id}>
         <strong>{list.name}</strong>
-        <button className="btn btn-sm" type="button" disabled={busy} onClick={() => void apply(() => todoApi.editList(list.id, { archived: false }))}>{text("todo.restoreList")}</button>
+        <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={busy} onClick={() => void apply(() => todoApi.editList(list.id, { archived: false }))}>{text("todo.restoreList")}</button>
       </li>)}</ul>
     </section>}
   </dialog>;
@@ -346,12 +346,12 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
               <Icon name="folder" size={18} /><span>{list.name}</span>
             </a>)}
           </nav>
-          <select className="field todo-list-picker" aria-label={text("todo.lists")} value={selectedList?.id ?? ""}
+          <select className="ui-native-select todo-list-picker" data-size="md" aria-label={text("todo.lists")} value={selectedList?.id ?? ""}
             onChange={(event) => choose(event.target.value === "" ? "today" : { list: event.target.value })}>
             <option value="">{text("todo.lists")}</option>
             {active.map((list) => <option value={list.id} key={list.id}>{list.name}</option>)}
           </select>
-          <button className="btn todo-list-manage" type="button" aria-haspopup="dialog" disabled={data === null} onClick={() => {
+          <button className="ui-button ui-button-variant-outline ui-button-size-default todo-list-manage" type="button" aria-haspopup="dialog" disabled={data === null} onClick={() => {
             setError(null);
             setManaging(true);
             dialog.current?.showModal();
@@ -361,10 +361,10 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
       <section className="todo-content" aria-labelledby="todo-view-title">
         <h2 id="todo-view-title">{focused !== undefined ? text("todo.details") : typeof selection === "string" ? text(`todo.view.${selection}`) : selectedList?.name ?? text("todo.lists")}</h2>
         {focused === undefined && available && data !== null ? <form className="todo-quick" onSubmit={add}>
-          <input className="field" name="title" placeholder={text("todo.quickAdd")} aria-label={text("todo.quickAdd")} required maxLength={240} disabled={busy} />
-          <button className="btn btn-primary" type="submit" aria-label={text("todo.quickAdd")} title={text("todo.quickAdd")} disabled={busy}><Icon name="plus" /></button>
+          <input className="ui-input" data-size="md" name="title" placeholder={text("todo.quickAdd")} aria-label={text("todo.quickAdd")} required maxLength={240} disabled={busy} />
+          <button className="ui-button ui-button-variant-default ui-button-size-default" type="submit" aria-label={text("todo.quickAdd")} title={text("todo.quickAdd")} disabled={busy}><Icon name="plus" /></button>
         </form> : null}
-        {loadFailed ? <div className="todo-error" role="alert">{text("todo.loadFailed")} <button className="btn btn-sm" type="button" onClick={refresh}>{text("todo.retry")}</button></div> : null}
+        {loadFailed ? <div className="todo-error" role="alert">{text("todo.loadFailed")} <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={refresh}>{text("todo.retry")}</button></div> : null}
         {error === null || managing || editingTodo !== undefined ? null : <p className="todo-error" role="alert">{error}</p>}
         {loading ? (loadFailed ? null : <div className="empty" role="status">{text("todo.loading")}</div>)
           : focused !== undefined && selected === undefined ? <div className="empty">{text("todo.unavailable")}</div>

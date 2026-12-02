@@ -30,7 +30,7 @@ const operationText = {
 
 export function TopicActionButton({ topic, edit }: { readonly topic: Conversation; readonly edit: (topic: TopicEdit) => void }) {
   return (
-    <button className="icon-btn topic-actions-button" type="button" aria-haspopup="dialog"
+    <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-actions-button" type="button" aria-haspopup="dialog"
       aria-label={text("conversation.actionsFor", { topic: titleOf(topic) })} onClick={() => edit({ topic })}>
       <Icon name="more" size={16} />
     </button>
@@ -72,39 +72,39 @@ export function TopicActionDialog({ edit, list, actions, done }: {
   useEffect(() => dialog.current?.showModal(), []);
 
   return (
-    <dialog className="dlg topic-action-dialog" ref={dialog} aria-label={label} onClose={done}>
+    <dialog className="ui-dialog-content ui-confirm-dialog topic-action-dialog" ref={dialog} aria-label={label} onClose={done}>
       <div className="dlg-in">
         <div className="dlg-head">
-          <h2 className="od-truncate">{label}</h2>
-          <button className="icon-btn" type="button" aria-label={text("conversation.close")} onClick={() => dialog.current?.close()}>
+          <h2 className="ui-text-truncate">{label}</h2>
+          <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.close")} onClick={() => dialog.current?.close()}>
             <Icon name="x" />
           </button>
         </div>
         {operation === null ? (
           <div className="topic-action-options">
-            <button className="btn" type="button" onClick={() => setOperation("rename")}>{text("conversation.rename")}</button>
+            <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={() => setOperation("rename")}>{text("conversation.rename")}</button>
             {edit.topic?.system || edit.topic?.mergePending ? null : (
-              <button className="btn" type="button" onClick={() => setOperation("merge")}>{text("conversation.merge")}</button>
+              <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={() => setOperation("merge")}>{text("conversation.merge")}</button>
             )}
             {firstMerged === undefined || edit.topic?.mergePending ? null : (
-              <button className="btn" type="button" onClick={() => { setDestination(firstMerged.id); setOperation("undoMerge"); }}>{text("conversation.undoMerge")}</button>
+              <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={() => { setDestination(firstMerged.id); setOperation("undoMerge"); }}>{text("conversation.undoMerge")}</button>
             )}
             {edit.topic?.topicState === "archived" ? null : (
-              <button className="btn" type="button" onClick={() => setOperation("archive")}>{text("conversation.archive")}</button>
+              <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={() => setOperation("archive")}>{text("conversation.archive")}</button>
             )}
           </div>
         ) : (
           <form className="topic-action-form" onSubmit={(event) => { event.preventDefault(); void submit(); }}>
             {operation === "rename" ? (
-              <input className="field" aria-label={text("conversation.topicName")} value={title} maxLength={120}
+              <input className="ui-input" data-size="md" aria-label={text("conversation.topicName")} value={title} maxLength={120}
                 required onChange={(event) => setTitle(event.target.value)} />
             ) : operation === "archive" ? <p className="dlg-text">{titleOf(edit.topic)}</p> : operation === "undoMerge" ? (
-              <select className="field" aria-label={text("conversation.undoMerge")} value={destination} required
+              <select className="ui-native-select" data-size="md" aria-label={text("conversation.undoMerge")} value={destination} required
                 onChange={(event) => setDestination(event.target.value)}>
                 {mergedSources.map((topic) => <option key={topic.id} value={topic.id}>{titleOf(topic)}</option>)}
               </select>
             ) : (
-              <select className="field" aria-label={text("conversation.destination")} value={destination} required
+              <select className="ui-native-select" data-size="md" aria-label={text("conversation.destination")} value={destination} required
                 onChange={(event) => setDestination(event.target.value)}>
                 <option value="">{text("conversation.chooseDestination")}</option>
                 {operation === "move" ? <option value={newTopicOption}>{text("conversation.newTopic")}</option> : null}
@@ -114,7 +114,7 @@ export function TopicActionDialog({ edit, list, actions, done }: {
               </select>
             )}
             <div className="dlg-actions">
-              <button className="btn btn-primary" type="submit" disabled={busy}>{text(operationText[operation])}</button>
+              <button className="ui-button ui-button-variant-default ui-button-size-default" type="submit" disabled={busy}>{text(operationText[operation])}</button>
             </div>
           </form>
         )}
@@ -131,11 +131,11 @@ export function NewTopicDialog({ create, done }: {
   const [title, setTitle] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog className="dlg topic-action-dialog" ref={dialog} aria-label={text("conversation.newTopic")} onClose={done}>
+  return <dialog className="ui-dialog-content ui-confirm-dialog topic-action-dialog" ref={dialog} aria-label={text("conversation.newTopic")} onClose={done}>
     <div className="dlg-in">
       <div className="dlg-head">
         <h2>{text("conversation.newTopic")}</h2>
-        <button className="icon-btn" type="button" aria-label={text("conversation.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button>
       </div>
       <form className="topic-action-form" onSubmit={async (event) => {
         event.preventDefault();
@@ -144,9 +144,9 @@ export function NewTopicDialog({ create, done }: {
         if (await create(title.trim())) dialog.current?.close();
         else setBusy(false);
       }}>
-        <input className="field" aria-label={text("conversation.topicName")} value={title} maxLength={120}
+        <input className="ui-input" data-size="md" aria-label={text("conversation.topicName")} value={title} maxLength={120}
           placeholder={text("conversation.topicName")} onChange={(event) => setTitle(event.target.value)} />
-        <div className="dlg-actions"><button className="btn btn-primary" type="submit" disabled={busy}>{text("conversation.newTopic")}</button></div>
+        <div className="dlg-actions"><button className="ui-button ui-button-variant-default ui-button-size-default" type="submit" disabled={busy}>{text("conversation.newTopic")}</button></div>
       </form>
     </div>
   </dialog>;

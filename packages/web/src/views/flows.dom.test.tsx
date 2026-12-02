@@ -108,7 +108,7 @@ it("creates a private repository under the chosen account", async () => {
   const done = vi.fn();
   const working = actions();
   await act(async () => root.render(<NewRepositoryDialog open close={() => undefined} actions={working} done={done} />));
-  await act(async () => host.querySelectorAll<HTMLButtonElement>(".seg button")[1]!.click());
+  await act(async () => host.querySelectorAll<HTMLButtonElement>(".ui-sliding-tabs-trigger")[1]!.click());
   expect(host.textContent).toContain(text("flows.form.repoPrivate"));
   await act(async () => {
     const select = host.querySelector<HTMLSelectElement>("select[name=account]")!;

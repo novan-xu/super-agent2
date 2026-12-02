@@ -76,7 +76,7 @@ describe("工作台", () => {
 
   it("offers 确认 and 拒绝 on a card, each answering with one press", () => {
     const html = render(state(holdCard("a1")));
-    const order = [...html.matchAll(/<button class="btn[^"]*"[^>]*>(?:<svg[^>]*>.*?<\/svg>)?([^<]+)</g)].map((match) => match[1]);
+    const order = [...html.matchAll(/<button class="ui-button[^"]*"[^>]*>(?:<svg[^>]*>.*?<\/svg>)?([^<]+)</g)].map((match) => match[1]);
     expect(order).toEqual(["确认", "拒绝"]);
     expect(text(html)).not.toContain("取消");
   });
@@ -84,7 +84,7 @@ describe("工作台", () => {
   it("disables both buttons while the answer is on its way", () => {
     const sending = waitingReducer(state(holdCard("a1")), { type: "sending", key: "hold:a1", verdict: "release" });
     const html = render(sending);
-    expect(html.match(/<button class="btn[^"]*" type="button" disabled=""/g)).toHaveLength(2);
+    expect(html.match(/<button class="ui-button[^"]*"[^>]*disabled=""/g)).toHaveLength(2);
     expect(html).toContain("is-busy");
   });
 
@@ -108,8 +108,8 @@ describe("the notification switch", () => {
   });
 
   it("is on or off as the device is", () => {
-    expect(render(state(), "off")).toContain('aria-checked="false"');
-    expect(render(state(), "on")).toContain('aria-checked="true"');
+    expect(render(state(), "off")).toMatch(/role="switch"(?![^>]*checked)/);
+    expect(render(state(), "on")).toMatch(/role="switch"[^>]*checked=""/);
   });
 
   it("cannot be pressed when the browser has refused, and says what to do", () => {
@@ -292,7 +292,7 @@ describe("start cards in 工作台", () => {
     expect(html).toContain('aria-label="翻译一则通知 AA"');
     expect(html).toContain("把通知译成英文");
     expect(html).toContain("写作");
-    expect(html).not.toContain("chip--mono");
+    expect(html).not.toContain("badge-mono");
     expect(html).toContain("Antigravity");
     expect(text(html)).toContain("|开始|");
   });
@@ -334,8 +334,8 @@ describe("start cards in 工作台", () => {
 
   it("marks each field the owner set, on its own", () => {
     const html = render(state(startCard(1, { choice: { by: { machine: "default", engine: "default", model: "default", effort: "owner" } } })));
-    expect(html).toContain('<select class="field field--sm field--owner" id="choice-1-effort"');
-    expect(html).toContain('<select class="field field--sm" id="choice-1-model"');
+    expect(html).toContain('<select data-size="sm" class="ui-native-select start-owned" id="choice-1-effort"');
+    expect(html).toContain('<select data-size="sm" class="ui-native-select" id="choice-1-model"');
   });
 
   it("says what is missing and offers no 开始 until the choice is complete", () => {

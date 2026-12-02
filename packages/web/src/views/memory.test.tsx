@@ -33,8 +33,8 @@ describe("记忆", () => {
     expect(html).toContain("长期记忆");
     expect(html.indexOf("仓库一律用 pnpm")).toBeLessThan(html.indexOf("回答先说结论"));
     expect(html).toContain("仓库一律用 pnpm\n不用 npm");
-    expect(html).toContain('<span class="chip">你</span>');
-    expect(html).toContain('<span class="chip">大脑</span>');
+    expect(html).toContain('<span class="z-badge z-badge-variant-secondary">你</span>');
+    expect(html).toContain('<span class="z-badge z-badge-variant-secondary">大脑</span>');
     expect(html.match(/aria-label="改写"/g)).toHaveLength(2);
     expect(html.match(/aria-label="删除这条记忆"/g)).toHaveLength(2);
   });

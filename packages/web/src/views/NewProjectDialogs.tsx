@@ -14,6 +14,7 @@ import {
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Answer } from "../hub/api.js";
 import { Icon } from "../parts/icons.js";
+import { SlidingTabs } from "../ui/SlidingTabs.js";
 
 export interface NewProjectActions {
   readonly addRepository: (request: RepositoryProject) => Promise<Answer<RepositoryProjectAdded>>;
@@ -40,10 +41,10 @@ function Modal({ open, close, title, children }: { readonly open: boolean; reado
     if (open && !element.open) element.showModal();
     if (!open && element.open) element.close();
   }, [open]);
-  return <dialog ref={dialog} className="dlg flows-dialog" aria-labelledby={id} onClose={close} onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+  return <dialog ref={dialog} className="ui-dialog-content ui-confirm-dialog flows-dialog" aria-labelledby={id} onClose={close} onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <header className="flows-dialog-head">
       <h2 id={id}>{title}</h2>
-      <button className="icon-btn" type="button" aria-label={text("flows.form.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button>
+      <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("flows.form.close")} onClick={() => dialog.current?.close()}><Icon name="x" /></button>
     </header>
     {open ? children : null}
   </dialog>;
@@ -87,30 +88,32 @@ export function NewRepositoryDialog({ open, close, actions, done }: {
   const dismiss = () => { setError(null); close(); };
   return <Modal open={open} close={dismiss} title={text("flows.form.repoTitle")}>
     <form className="flows-form" onSubmit={(event) => void submit(event)}>
-      <div className="seg" role="group" aria-label={text("flows.form.repoTitle")}>
-        <button type="button" aria-pressed={mode === "link"} onClick={() => setMode("link")}>{text("flows.form.repoLink")}</button>
-        <button type="button" aria-pressed={mode === "create"} onClick={() => setMode("create")}>{text("flows.form.repoCreate")}</button>
-      </div>
+      <SlidingTabs.Root value={mode} onChange={(next) => setMode(next === "create" ? "create" : "link")}>
+        <SlidingTabs.List aria-label={text("flows.form.repoTitle")}>
+          <SlidingTabs.Trigger value="link">{text("flows.form.repoLink")}</SlidingTabs.Trigger>
+          <SlidingTabs.Trigger value="create">{text("flows.form.repoCreate")}</SlidingTabs.Trigger>
+        </SlidingTabs.List>
+      </SlidingTabs.Root>
       {mode === "link" ? <label className="flows-field">
         <span>{text("flows.form.repoName")}</span>
-        <input className="field" name="repository" value={repository} placeholder={text("flows.form.repoPlaceholder", { example: "owner/name" })} autoComplete="off" spellCheck={false} onChange={(event) => setRepository(event.target.value)} />
+        <input className="ui-input" data-size="md" name="repository" value={repository} placeholder={text("flows.form.repoPlaceholder", { example: "owner/name" })} autoComplete="off" spellCheck={false} onChange={(event) => setRepository(event.target.value)} />
       </label> : <>
         <label className="flows-field">
           <span>{text("flows.form.account")}</span>
-          <select className="field" name="account" value={account} onChange={(event) => setAccount(event.target.value as GitHubAccount)}>
+          <select className="ui-native-select" data-size="md" name="account" value={account} onChange={(event) => setAccount(event.target.value as GitHubAccount)}>
             {gitHubAccounts.map((value) => <option key={value} value={value}>{value}</option>)}
           </select>
         </label>
         <label className="flows-field">
           <span>{text("flows.form.repoNew")}</span>
-          <input className="field" name="name" value={name} autoComplete="off" spellCheck={false} onChange={(event) => setName(event.target.value)} />
+          <input className="ui-input" data-size="md" name="name" value={name} autoComplete="off" spellCheck={false} onChange={(event) => setName(event.target.value)} />
         </label>
         <p className="muted">{text("flows.form.repoPrivate")}</p>
       </>}
       {error === null ? null : <p className="field-err" role="alert">{error}</p>}
       <div className="card-actions">
-        <button className="btn" type="button" onClick={dismiss}>{text("flows.form.cancel")}</button>
-        <button className="btn btn-primary" type="submit" disabled={busy || !valid}>{busy ? text("flows.form.creating") : text(mode === "link" ? "flows.form.repoLinkSubmit" : "flows.form.repoCreateSubmit")}</button>
+        <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={dismiss}>{text("flows.form.cancel")}</button>
+        <button className="ui-button ui-button-variant-default ui-button-size-default" type="submit" disabled={busy || !valid}>{busy ? text("flows.form.creating") : text(mode === "link" ? "flows.form.repoLinkSubmit" : "flows.form.repoCreateSubmit")}</button>
       </div>
     </form>
   </Modal>;
@@ -186,11 +189,11 @@ export function NewLocalProjectDialog({ open, close, actions, machines, projects
     {project === undefined || created === null ? <form className="flows-form" onSubmit={(event) => void submit(event)}>
       <label className="flows-field">
         <span>{text("flows.form.localName")}</span>
-        <input className="field" name="name" value={name} maxLength={80} autoComplete="off" onChange={(event) => setName(event.target.value)} />
+        <input className="ui-input" data-size="md" name="name" value={name} maxLength={80} autoComplete="off" onChange={(event) => setName(event.target.value)} />
       </label>
       <label className="flows-field">
         <span>{text("flows.form.localPath")}</span>
-        <input className="field mono" name="path" value={path} autoComplete="off" spellCheck={false} onChange={(event) => setPath(event.target.value)} />
+        <input className="ui-input mono" data-size="md" name="path" value={path} autoComplete="off" spellCheck={false} onChange={(event) => setPath(event.target.value)} />
         <small className="muted">{text("flows.form.localPathHint")}</small>
       </label>
       <label className="flows-check">
@@ -199,14 +202,14 @@ export function NewLocalProjectDialog({ open, close, actions, machines, projects
       </label>
       {error === null ? null : <p className="field-err" role="alert">{error}</p>}
       <div className="card-actions">
-        <button className="btn" type="button" onClick={finish}>{text("flows.form.cancel")}</button>
-        <button className="btn btn-primary" type="submit" disabled={busy || !valid}>{busy ? text("flows.form.creating") : text("flows.form.localSubmit")}</button>
+        <button className="ui-button ui-button-variant-outline ui-button-size-default" type="button" onClick={finish}>{text("flows.form.cancel")}</button>
+        <button className="ui-button ui-button-variant-default ui-button-size-default" type="submit" disabled={busy || !valid}>{busy ? text("flows.form.creating") : text("flows.form.localSubmit")}</button>
       </div>
     </form> : <div className="flows-form">
-      <p><strong>{text("flows.form.created")}</strong> <span className="chip chip--mono">{project.name}</span></p>
+      <p><strong>{text("flows.form.created")}</strong> <span className="z-badge z-badge-variant-secondary badge-mono">{project.name}</span></p>
       {created.scaffold === undefined ? null : <p className="muted">{created.scaffold.state === "created" ? text("flows.form.scaffoldCreated", { commit: created.scaffold.commit.slice(0, 8) }) : text("flows.form.scaffoldExisting")}</p>}
       <MachineReach project={project} machines={machines} />
-      <div className="card-actions"><button className="btn btn-primary" type="button" onClick={finish}>{text("flows.form.done")}</button></div>
+      <div className="card-actions"><button className="ui-button ui-button-variant-default ui-button-size-default" type="button" onClick={finish}>{text("flows.form.done")}</button></div>
     </div>}
   </Modal>;
 }
