@@ -1010,6 +1010,33 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     await loadImages(page.locator(".att-image img"));
     await page.evaluate(async () => { await document.fonts.ready; });
     if (mode.kind === "check" && phone && (name === "code" || name === "daily")) await checkConversationStream(page);
+    if (mode.kind === "check" && phone && name === "code") {
+      const message = page.locator(".stream .msg-text").first();
+      const composer = page.locator(".composer textarea").first();
+      const sizes = async () => Promise.all([message, composer].map((item) => item.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))));
+      const baseline = await sizes();
+      await page.evaluate(() => {
+        localStorage.setItem("superagent2.chatFontScale", "extraLarge");
+        window.dispatchEvent(new Event("superagent2-appearance"));
+      });
+      await Promise.all([message, composer].map((item) => item.evaluate(async (element) => {
+        await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
+      })));
+      const enlarged = await sizes();
+      if (enlarged.some((size, index) => Math.abs(size / baseline[index]! - 1.25) > 0.01)) throw new Error("Conversation font size did not update");
+      for (const width of [390, 320]) {
+        await page.setViewportSize({ width, height: 844 });
+        if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) throw new Error(`Conversation overflows at ${width}px`);
+      }
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await message.waitFor();
+      if (await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--chat-font-scale")) !== "1.25") throw new Error("Conversation font size did not survive reload");
+      await page.evaluate(() => {
+        localStorage.removeItem("superagent2.chatFontScale");
+        window.dispatchEvent(new Event("superagent2-appearance"));
+      });
+      await page.setViewportSize(viewports.phone);
+    }
     if (mode.kind === "check" && name === "workbench-canvas") {
       await checkCanvasColumns(page, width);
       await checkCanvasGraphs(page, fixture.graphs);
@@ -1091,7 +1118,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (issues.length > 0) throw new Error(issues.join("\n"));
       process.stdout.write(`Layout passed for ${name} at ${width} (${viewports[width].width}px)\n`);
     } else {
-      if (name === "appearance") await page.locator("#accent-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
+      if (name === "appearance") await page.locator("#chat-font-title").evaluate((element) => element.scrollIntoView({ block: "start" }));
       if (name === "ticket" && phone) await page.locator(".panel-toggle").click();
       if (name === "machines" && phone) await page.locator(".mcard").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
       if (name === "daily" || name === "code" || name === "remote-conversation" || name === "pane-layout") {

@@ -1,5 +1,12 @@
 export const themeKey = "superagent2.theme";
 export const accentKey = "superagent2.accent";
+export const chatFontKey = "superagent2.chatFontScale";
+export const chatFontChoices = ["small", "standard", "large", "extraLarge"] as const;
+export type ChatFontChoice = (typeof chatFontChoices)[number];
+export const chatFontScales: Record<ChatFontChoice, number> = { small: 0.9, standard: 1, large: 1.12, extraLarge: 1.25 };
+export function readChatFont(value: string | null): ChatFontChoice {
+  return chatFontChoices.find((choice) => choice === value) ?? "standard";
+}
 export const appearanceEvent = "superagent2-appearance";
 
 export const themeChoices = ["system", "light", "dark"] as const;
@@ -73,5 +80,5 @@ export function attributesOf(storedTheme: string | null, storedAccent: string | 
   return { theme, accent: readAccent(storedAccent), color: themeColor(theme) };
 }
 export function concernsAppearance(key: string | null): boolean {
-  return key === null || key === themeKey || key === accentKey;
+  return key === null || key === themeKey || key === accentKey || key === chatFontKey;
 }

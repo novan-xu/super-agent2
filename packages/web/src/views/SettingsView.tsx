@@ -29,7 +29,7 @@ import {
 } from "@super-agent2/protocol";
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { accentChoices, type Appearance, type ThemeChoice, themeChoices } from "../live/appearance.js";
+import { accentChoices, chatFontChoices, type Appearance, type ThemeChoice, themeChoices } from "../live/appearance.js";
 import { accentColor } from "../live/appearance-model.js";
 import { featureEnabled, programForProvider } from "../live/features.js";
 import {
@@ -678,7 +678,7 @@ function RepositoriesSection({ settings, actions }: { readonly settings: Setting
   );
 }
 
-function AppearanceSection({ appearance, choose }: { readonly appearance: Appearance; readonly choose: SettingsActions["setAppearance"] }) {
+export function AppearanceSection({ appearance, choose }: { readonly appearance: Appearance; readonly choose: SettingsActions["setAppearance"] }) {
   const swatch: Readonly<Record<ThemeChoice, string>> = { system: "auto", light: "light", dark: "dark" };
   return (
     <>
@@ -724,6 +724,17 @@ function AppearanceSection({ appearance, choose }: { readonly appearance: Appear
             if (/^#[0-9a-f]{6}$/i.test(event.target.value)) choose({ accent: event.target.value.toLowerCase() as `#${string}` });
           }} />
         </div>
+      </section>
+      <section className="section">
+        <div className="section-head"><h2 id="chat-font-title">{text("appearance.chatFont")}</h2></div>
+        <div className="chat-font-choices" role="radiogroup" aria-labelledby="chat-font-title">
+          {chatFontChoices.map((choice) => (
+            <button key={choice} className="theme-opt" type="button" role="radio" aria-checked={appearance.chatFont === choice} onClick={() => choose({ chatFont: choice })}>
+              {text(`appearance.chatFont.${choice}`)}
+            </button>
+          ))}
+        </div>
+        <p className="chat-font-sample">{text("appearance.chatFont.sample")}</p>
       </section>
     </>
   );

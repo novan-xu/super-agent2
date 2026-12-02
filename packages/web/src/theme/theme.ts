@@ -1,4 +1,4 @@
-import { accentColor, accentKey, accentTokens, appearanceEvent, attributesOf, concernsAppearance, themeKey } from "./appearance.js";
+import { accentColor, accentKey, accentTokens, appearanceEvent, attributesOf, chatFontKey, chatFontScales, concernsAppearance, readChatFont, themeKey } from "./appearance.js";
 
 const light = window.matchMedia("(prefers-color-scheme: light)");
 
@@ -13,6 +13,7 @@ function stored(key: string): string | null {
 function apply(): void {
   const attributes = attributesOf(stored(themeKey), stored(accentKey), light.matches);
   const root = document.documentElement;
+  root.style.setProperty("--chat-font-scale", String(chatFontScales[readChatFont(stored(chatFontKey))]));
   root.dataset["theme"] = attributes.theme;
   root.dataset["accent"] = attributes.accent;
   for (const [name, value] of Object.entries(accentTokens(attributes.accent, attributes.theme))) {
