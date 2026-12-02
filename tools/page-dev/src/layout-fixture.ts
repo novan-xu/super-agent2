@@ -139,7 +139,9 @@ function seedFlows(hub: Hub, project: string): void {
   const run = hub.flowRuns.start(weekly.id, {});
   hub.tickets.change((writes) => writes.move(run.id, "working"));
   const events = [
-    ...["start", "logs", "limits", "analyze", "render", "verify"].map((node) => ({ kind: "flow.node", node, state: "done" })),
+    ...["start", "logs", "limits", "analyze", "render", "verify"].map((node) => ({
+      kind: "flow.node", node, state: "done", ...(node === "analyze" ? { note: "已汇总温湿度记录并生成图表。" } : {}),
+    })),
     { kind: "flow.node", node: "review", state: "waiting" },
     { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", images: [] },
   ];

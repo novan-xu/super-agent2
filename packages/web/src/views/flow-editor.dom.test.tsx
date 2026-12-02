@@ -197,7 +197,13 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(fake.calls).toEqual(["create local:rhino"]);
   expect(host.querySelector(".flows-item[aria-current='true']")?.textContent).toContain(text("flows.newTitle"));
   expect(topics.at(-1)).toBe("topic-1");
-  expect(host.querySelector(".flows-chat")).not.toBeNull();
+  expect(host.querySelector(".flows-chat")).toBeNull();
+  expect(host.querySelector(".flows")?.getAttribute("data-list-open")).toBe("false");
+  const discussion = host.querySelector('.flows-side button[aria-label="流程对话"]')!;
+  await click(discussion);
+  expect(host.querySelector(".flows-chat .topic-stub")?.textContent).toBe("topic");
+  await click(discussion);
+  expect(host.querySelector(".flows-chat")).toBeNull();
   expect(host.querySelector(".flow-node[data-node='trigger-1']")).not.toBeNull();
 
   for (const kind of flowPaletteKinds) await click(host.querySelector(`.flows-add--${kind}`)!);
@@ -310,12 +316,15 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   expect(host.querySelector(".flows-run-form")).toBeNull();
   expect(host.querySelector(".flows-run[aria-current='true']")?.textContent).toContain("AA-1");
 
-  fake.runs[0] = { ...fake.runs[0]!, nodes: { start: "done", brief: "done", draft: "done", review: "waiting" },
+  fake.runs[0] = { ...fake.runs[0]!, nodes: { start: "done", brief: "done", draft: "done", review: "waiting" }, notes: { draft: "Drafted the reply." },
     approval: { id: "00000000-0000-4000-8000-0000000000aa", node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "a.png", data: "data:image/png;base64,iVBORw==" }], decision: null, comment: null } };
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api}
     update={{ type: "flows.changed", flow: id, project: "local:rhino" }} />));
   await settle();
   expect(host.querySelector(".flow-node[data-node='draft']")?.classList.contains("run-done")).toBe(true);
+  expect(host.querySelector(".flow-node[data-node='draft'] .flow-node-note")?.textContent).toBe("Drafted the reply.");
+  await selectNode("draft");
+  expect(host.querySelector(".flows-inspector .flows-node-result")?.textContent).toContain("Drafted the reply.");
   expect(host.querySelector(".flow-node[data-node='review']")?.classList.contains("run-waiting")).toBe(true);
   expect(host.querySelector(".flow-node[data-node='review'] .flow-node-run")?.textContent).toBe(text("flows.run.node.waiting"));
   const approval = host.querySelector(".flows-approval")!;
@@ -464,10 +473,16 @@ it("keeps a node selected when the browser sends the click of a node press to th
   const head = host.querySelector(".flow-node[data-node='start'] .flow-node-head")!;
   const surface = host.querySelector(".flow-surface")!;
   await act(async () => { head.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
-  await act(async () => { surface.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await act(async () => {
+    surface.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    surface.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
   expect(host.querySelector(".flow-node[data-node='start']")?.classList.contains("is-selected")).toBe(true);
   await act(async () => { surface.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })); });
-  await act(async () => { surface.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+  await act(async () => {
+    surface.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    surface.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
   expect(host.querySelector(".flow-node.is-selected")).toBeNull();
 });
 

@@ -1,45 +1,100 @@
 import { text } from "@super-agent2/catalog";
-import { type FlowDiff, type FlowEndpoint, type FlowGraph, type FlowNode, type FlowNodeState, type FlowProblem, flowEdgeKey, flowInputs, flowOutputs } from "@super-agent2/protocol";
-import { type PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from "react";
-import { triggerCondition } from "../live/flow-trigger.js";
+import { type FlowDiff, type FlowEndpoint, type FlowGraph, type FlowNode, type FlowPortKind, type FlowProblem, type FlowRun, flowEdgeKey, flowInputs, flowOutputs } from "@super-agent2/protocol";
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type FlowEditAction, type FlowSelection, headerHeight, layoutOf, nodeHeight, nodeWidth, portHeight, portPoint } from "../live/flow-editor.js";
+import { triggerCondition } from "../live/flow-trigger.js";
+import { Icon, type IconName } from "../parts/icons.js";
+
+type Point = { readonly x: number; readonly y: number };
+type Camera = Point & { readonly scale: number };
+type ViewSize = { readonly width: number; readonly height: number };
+type Gesture = { readonly pointer: number } & (
+  | { readonly kind: "node"; readonly node: string; readonly start: Point; readonly offset: Point }
+  | { readonly kind: "edge"; readonly from: FlowEndpoint; readonly portKind: FlowPortKind }
+  | { readonly kind: "pan"; readonly start: Point; readonly camera: Camera }
+);
 
 export interface FlowCanvasProps {
   readonly graph: FlowGraph;
   readonly selected: FlowSelection;
   readonly problems: readonly FlowProblem[];
   readonly diff: FlowDiff | null;
-  readonly runStates?: Readonly<Record<string, FlowNodeState>> | undefined;
+  readonly run?: FlowRun | undefined;
+  readonly unrunEdges?: ReadonlySet<string>;
   readonly flows: readonly { readonly id: string; readonly title: string }[];
-  readonly saveLayout: (node: string, position: { x: number; y: number }) => void;
+  readonly saveLayout: (node: string, position: Point) => void;
   readonly dispatch: (action: FlowEditAction) => void;
+  readonly tools?: ReactNode;
 }
 
-interface Pending {
-  readonly from: FlowEndpoint;
-  readonly x: number;
-  readonly y: number;
-}
+const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
+const zoomStep = 1.2;
+const portIcon: Record<FlowPortKind, IconName> = { file: "doc", folder: "folder", json: "braces", text: "text", images: "picture" };
+const portKey = ({ node, port }: FlowEndpoint) => `${node}:${port}`;
 
-function curve(a: { readonly x: number; readonly y: number }, b: { readonly x: number; readonly y: number }): string {
+function curve(a: Point, b: Point): string {
   const bend = Math.max(40, Math.abs(b.x - a.x) / 2);
   return `M ${a.x} ${a.y} C ${a.x + bend} ${a.y}, ${b.x - bend} ${b.y}, ${b.x} ${b.y}`;
 }
 
-function Ports({ node, side }: { readonly node: FlowNode; readonly side: "input" | "output" }) {
+function previewOf(node: FlowNode, flows: FlowCanvasProps["flows"]): string {
+  switch (node.kind) {
+    case "trigger": return triggerCondition(node.trigger, flows);
+    case "input": {
+      const source = node.source;
+      if (source.type === "project-path") return source.path;
+      if (source.type === "owner") return source.ask;
+      if (source.type === "live-document") return source.application;
+      return text(`flows.source.${source.type}`);
+    }
+    case "agent": return node.prompt.split(/\r?\n/u, 1)[0]!;
+    case "script":
+    case "check": return node.command.split(/\r?\n/u, 1)[0]!;
+    case "approval": return node.summary;
+    case "module": return `${node.module.id} · ${node.module.version}`;
+    case "output": {
+      const destination = node.destination;
+      if (destination.type === "project-path") return destination.path;
+      return text(`flows.destination.${destination.type}`);
+    }
+  }
+}
+
+function Ports({ node, side, connected, pending }: {
+  readonly node: FlowNode;
+  readonly side: "input" | "output";
+  readonly connected: ReadonlySet<string>;
+  readonly pending: Extract<Gesture, { kind: "edge" }> | null;
+}) {
   const ports = side === "input" ? flowInputs(node) : flowOutputs(node);
   return <ul className={`flow-ports flow-ports--${side}`}>
-    {ports.map((port) => <li key={port.name} className="flow-port" title={text(`flows.port.${port.kind}`)}>
-      <span className={`flow-handle flow-handle--${port.kind}`} data-node={node.id} data-port={port.name} data-side={side} />
-      <span className="flow-port-name">{port.name}</span>
-    </li>)}
+    {ports.map((port) => {
+      const key = portKey({ node: node.id, port: port.name });
+      const target = pending !== null && side === "input" && pending.from.node !== node.id && pending.portKind === port.kind;
+      const origin = pending !== null && side === "output" && portKey(pending.from) === key;
+      const label = `${port.name} · ${text(`flows.port.${port.kind}`)}`;
+      return <li key={port.name} className="flow-port" title={label}>
+        <span className={`flow-handle flow-handle--${port.kind}`} data-node={node.id} data-port={port.name} data-side={side} data-kind={port.kind}
+          data-target={target || undefined} data-origin={origin || undefined} data-connected={connected.has(key) || undefined} data-dim={pending !== null && !target && !origin || undefined}>
+          <Icon name={portIcon[port.kind]} />
+        </span>
+        <span className="flow-port-name">{port.name}</span>
+      </li>;
+    })}
   </ul>;
 }
 
-export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatch, saveLayout, flows }: FlowCanvasProps) {
+export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, dispatch, saveLayout, flows, tools }: FlowCanvasProps) {
+  const viewport = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ readonly node: string; readonly dx: number; readonly dy: number; readonly pointer: number } | null>(null);
-  const [pending, setPending] = useState<Pending | null>(null);
+  const gesture = useRef<Gesture | null>(null);
+  const pressedSurface = useRef(true);
+  const fitted = useRef(true);
+  const [camera, setCamera] = useState(initialCamera);
+  const [size, setSize] = useState<ViewSize>({ width: 0, height: 0 });
+  const [pending, setPending] = useState<(Extract<Gesture, { kind: "edge" }> & Point) | null>(null);
+  const [panning, setPanning] = useState(false);
+  const [moving, setMoving] = useState<{ readonly node: string; readonly position: Point } | null>(null);
   const positions = useMemo(() => layoutOf(graph), [graph]);
   const byId = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph]);
   const troubled = new Set(problems.flatMap((problem) => problem.node === undefined ? [] : [problem.node]));
@@ -47,105 +102,223 @@ export function FlowCanvas({ graph, selected, problems, diff, runStates, dispatc
   const added = new Set(diff?.added ?? []);
   const changed = new Set(diff?.changed ?? []);
   const addedEdges = new Set((diff?.addedEdges ?? []).map(flowEdgeKey));
-  const width = Math.max(640, ...graph.nodes.map((node) => (positions.get(node.id)?.x ?? 0) + nodeWidth + 48));
-  const height = Math.max(420, ...graph.nodes.map((node) => (positions.get(node.id)?.y ?? 0) + nodeHeight(node) + 48));
+  const connected = useMemo(() => ({
+    input: new Set(graph.edges.map((edge) => portKey(edge.to))),
+    output: new Set(graph.edges.map((edge) => portKey(edge.from))),
+  }), [graph.edges]);
+  const fit = useMemo((): Camera => {
+    if (graph.nodes.length === 0 || size.width === 0 || size.height === 0) return initialCamera;
+    const left = Math.min(...graph.nodes.map((node) => positions.get(node.id)!.x));
+    const top = Math.min(...graph.nodes.map((node) => positions.get(node.id)!.y));
+    const right = Math.max(...graph.nodes.map((node) => positions.get(node.id)!.x + nodeWidth));
+    const bottom = Math.max(...graph.nodes.map((node) => positions.get(node.id)!.y + nodeHeight(node)));
+    const paddedWidth = Math.max(1, size.width - 72);
+    const paddedHeight = Math.max(1, size.height - 112);
+    const scale = Math.min(1, paddedWidth / (right - left), paddedHeight / (bottom - top));
+    return { x: (size.width - (left + right) * scale) / 2, y: (size.height - 56 - (top + bottom) * scale) / 2, scale };
+  }, [graph.nodes, positions, size]);
+  const minScale = Math.min(0.25, fit.scale);
 
-  const local = (event: { readonly clientX: number; readonly clientY: number }) => {
-    const box = surface.current?.getBoundingClientRect();
+  useLayoutEffect(() => {
+    const element = viewport.current;
+    if (element === null) return;
+    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    if (fitted.current && gesture.current === null) setCamera(fit);
+  }, [fit]);
+
+  const zoom = useCallback((factor: number, anchor: Point) => {
+    fitted.current = false;
+    setCamera((before) => {
+      const scale = Math.max(minScale, Math.min(2, before.scale * factor));
+      const amount = scale / before.scale;
+      return { x: anchor.x - (anchor.x - before.x) * amount, y: anchor.y - (anchor.y - before.y) * amount, scale };
+    });
+  }, [minScale]);
+  const fitView = () => { fitted.current = true; setCamera(fit); };
+  const zoomFromCenter = (factor: number) => zoom(factor, { x: size.width / 2, y: (size.height - 56) / 2 });
+
+  useEffect(() => {
+    const element = viewport.current;
+    if (element === null) return;
+    const wheel = (event: WheelEvent) => {
+      if (gesture.current !== null) return;
+      event.preventDefault();
+      if (event.ctrlKey || event.metaKey) {
+        const rect = element.getBoundingClientRect();
+        zoom(Math.exp(Math.max(-0.18, Math.min(0.18, -event.deltaY * 0.006))), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+      } else {
+        fitted.current = false;
+        setCamera((before) => ({ ...before, x: before.x - event.deltaX, y: before.y - event.deltaY }));
+      }
+    };
+    element.addEventListener("wheel", wheel, { passive: false });
+    return () => element.removeEventListener("wheel", wheel);
+  }, [zoom]);
+
+  const screen = (event: ReactPointerEvent): Point => {
+    const box = viewport.current?.getBoundingClientRect();
     return { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) };
   };
+  const world = (point: Point): Point => ({ x: (point.x - camera.x) / camera.scale, y: (point.y - camera.y) / camera.scale });
 
-  const pressedSurface = useRef(true);
-
-  const startNode = (event: ReactPointerEvent, node: FlowNode) => {
-    const target = event.target as HTMLElement;
-    if (target.closest(".flow-handle") !== null || event.button !== 0) return;
-    dispatch({ type: "select", selected: { node: node.id } });
-    const position = positions.get(node.id) ?? { x: 0, y: 0 };
-    const point = local(event);
-    drag.current = { node: node.id, dx: point.x - position.x, dy: point.y - position.y, pointer: event.pointerId };
-    surface.current?.setPointerCapture?.(event.pointerId);
+  const start = (event: ReactPointerEvent) => {
+    if (event.button !== 0 && event.button !== 1 || gesture.current !== null) return;
+    const target = event.target as Element;
+    const handle = target.closest<HTMLElement>(".flow-handle");
+    const node = target.closest<HTMLElement>(".flow-node");
+    const point = screen(event);
+    pressedSurface.current = target === surface.current || target === viewport.current;
+    if (event.button === 1 || pressedSurface.current) {
+      gesture.current = { kind: "pan", pointer: event.pointerId, start: point, camera };
+    } else if (handle?.dataset.side === "output") {
+      const edge = { kind: "edge", from: { node: handle.dataset.node!, port: handle.dataset.port! }, portKind: handle.dataset.kind as FlowPortKind, pointer: event.pointerId } as const;
+      gesture.current = edge;
+      setPending({ ...edge, ...world(point) });
+    } else if (handle === null && node !== null) {
+      const id = node.dataset.node!;
+      const position = positions.get(id)!;
+      dispatch({ type: "select", selected: { node: id } });
+      const local = world(point);
+      gesture.current = { kind: "node", node: id, pointer: event.pointerId, start: point, offset: { x: local.x - position.x, y: local.y - position.y } };
+    } else return;
+    viewport.current?.setPointerCapture?.(event.pointerId);
   };
 
-  const startEdge = (event: ReactPointerEvent) => {
-    const handle = (event.target as HTMLElement).closest<HTMLElement>(".flow-handle");
-    if (handle === null || handle.dataset.side !== "output") return;
-    event.stopPropagation();
-    const point = local(event);
-    setPending({ from: { node: handle.dataset.node!, port: handle.dataset.port! }, ...point });
-    surface.current?.setPointerCapture?.(event.pointerId);
+  const movedNode = (point: Point, offset: Point): Point => {
+    const local = world(point);
+    return { x: Math.max(-100_000, Math.min(100_000, Math.round(local.x - offset.x))), y: Math.max(-100_000, Math.min(100_000, Math.round(local.y - offset.y))) };
   };
 
   const move = (event: ReactPointerEvent) => {
-    const point = local(event);
-    if (drag.current !== null) {
-      dispatch({ type: "drag", node: drag.current.node, position: { x: Math.max(0, point.x - drag.current.dx), y: Math.max(0, point.y - drag.current.dy) } });
-    } else if (pending !== null) {
-      setPending({ ...pending, ...point });
+    const current = gesture.current;
+    if (current === null || current.pointer !== event.pointerId) return;
+    const point = screen(event);
+    if (current.kind === "edge") {
+      setPending({ ...current, ...world(point) });
+    } else if (current.kind === "node") {
+      if (moving === null && Math.hypot(point.x - current.start.x, point.y - current.start.y) <= 3) return;
+      fitted.current = false;
+      setMoving({ node: current.node, position: movedNode(point, current.offset) });
+    } else if (!pressedSurface.current || Math.hypot(point.x - current.start.x, point.y - current.start.y) > 3) {
+      pressedSurface.current = false;
+      fitted.current = false;
+      setPanning(true);
+      setCamera({ ...current.camera, x: current.camera.x + point.x - current.start.x, y: current.camera.y + point.y - current.start.y });
     }
   };
 
   const finish = (event: ReactPointerEvent) => {
-    if (drag.current !== null) {
-      const point = local(event);
-      const position = { x: Math.round(Math.max(0, point.x - drag.current.dx)), y: Math.round(Math.max(0, point.y - drag.current.dy)) };
-      if (event.type === "pointerup") {
-        dispatch({ type: "drag", node: drag.current.node, position });
-        saveLayout(drag.current.node, position);
-      }
-    }
-    drag.current = null;
-    if (pending === null) return;
-    const target = document.elementFromPoint?.(event.clientX, event.clientY)?.closest<HTMLElement>(".flow-handle");
-    if (target?.dataset.side === "input") dispatch({ type: "connect", from: pending.from, to: { node: target.dataset.node!, port: target.dataset.port! } });
+    const current = gesture.current;
+    if (current === null || current.pointer !== event.pointerId) return;
+    gesture.current = null;
+    setPanning(false);
     setPending(null);
+    setMoving(null);
+    if (fitted.current) setCamera(fit);
+    if (event.type !== "pointerup") return;
+    if (current.kind === "node") {
+      const point = screen(event);
+      if (Math.hypot(point.x - current.start.x, point.y - current.start.y) <= 3 && moving === null) return;
+      const position = movedNode(point, current.offset);
+      dispatch({ type: "drag", node: current.node, position });
+      saveLayout(current.node, position);
+    } else if (current.kind === "edge") {
+      const target = document.elementFromPoint?.(event.clientX, event.clientY)?.closest<HTMLElement>(".flow-handle[data-target]");
+      if (target !== undefined && target !== null) dispatch({ type: "connect", from: current.from, to: { node: target.dataset.node!, port: target.dataset.port! } });
+    }
   };
 
-  const pendingStart = pending === null ? undefined : (() => {
-    const node = byId.get(pending.from.node);
-    const position = positions.get(pending.from.node);
-    return node === undefined || position === undefined ? undefined : portPoint(node, position, "output", pending.from.port);
-  })();
+  const shownPosition = (node: string) => moving?.node === node ? moving.position : positions.get(node)!;
+  const endpoint = (end: FlowEndpoint, side: "input" | "output") => {
+    const node = byId.get(end.node);
+    return node === undefined ? undefined : portPoint(node, shownPosition(node.id), side, end.port);
+  };
+  const pendingStart = pending === null ? undefined : endpoint(pending.from, "output");
 
-  return <div className="flow-surface" ref={surface} style={{ width, height }}
-    onPointerDown={(event) => { pressedSurface.current = event.target === surface.current; startEdge(event); }} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}
-    onClick={(event) => { if (event.target === surface.current && pressedSurface.current) dispatch({ type: "select", selected: null }); }}>
-    <svg className="flow-edges" width={width} height={height} aria-hidden="true">
-      {graph.edges.map((edge, index) => {
-        const from = byId.get(edge.from.node);
-        const to = byId.get(edge.to.node);
-        const a = from === undefined ? undefined : portPoint(from, positions.get(from.id)!, "output", edge.from.port);
-        const b = to === undefined ? undefined : portPoint(to, positions.get(to.id)!, "input", edge.to.port);
-        if (a === undefined || b === undefined) return null;
-        const isSelected = selected !== null && "edge" in selected && selected.edge === index;
-        const classes = ["flow-edge", troubledEdges.has(index) ? "has-problem" : "", addedEdges.has(flowEdgeKey(edge)) ? "is-added" : "", isSelected ? "is-selected" : ""].filter(Boolean).join(" ");
-        return <g key={`${flowEdgeKey(edge)}-${index}`} className={classes} data-edge={index}>
-          <path className="flow-edge-hit" d={curve(a, b)} onClick={(event) => { event.stopPropagation(); dispatch({ type: "select", selected: { edge: index } }); }} />
-          <path className="flow-edge-line" d={curve(a, b)} />
-        </g>;
-      })}
-      {pending !== null && pendingStart !== undefined ? <path className="flow-edge-line flow-edge--pending" d={curve(pendingStart, pending)} /> : null}
-    </svg>
-    {graph.nodes.map((node) => {
-      const position = positions.get(node.id)!;
-      const isSelected = selected !== null && "node" in selected && selected.node === node.id;
-      const classes = ["flow-node", `flow-node--${node.kind}`, isSelected ? "is-selected" : "", troubled.has(node.id) ? "has-problem" : "", added.has(node.id) ? "is-added" : "", changed.has(node.id) ? "is-changed" : "", runStates?.[node.id] === undefined ? "" : `run-${runStates[node.id]}`].filter(Boolean).join(" ");
-      return <div key={node.id} className={classes} data-node={node.id} style={{ left: position.x, top: position.y, width: nodeWidth, minHeight: nodeHeight(node) }}
-        onPointerDown={(event) => startNode(event, node)}>
-        <button type="button" className="flow-node-head" style={{ height: headerHeight(node) }} aria-pressed={isSelected}
-          onClick={(event) => { event.stopPropagation(); dispatch({ type: "select", selected: { node: node.id } }); }}>
-          {node.kind === "trigger" ? <span className="flow-trigger-label" title={triggerCondition(node.trigger, flows)}>
-            <span className="flow-node-kind">{text(`flows.trigger.type.${node.trigger.type}`)}</span>
-            <span className="flow-node-title od-truncate">{triggerCondition(node.trigger, flows)}</span>
-          </span> : <><span className="flow-node-kind">{text(`flows.node.${node.kind}`)}</span>
-            <span className="flow-node-title od-truncate">{node.title}</span></>}
-          {runStates?.[node.id] === undefined ? null : <span className="flow-node-run">{text(`flows.run.node.${runStates[node.id]!}`)}</span>}
-        </button>
-        <div className="flow-node-ports" style={{ gridAutoRows: portHeight }}>
-          <Ports node={node} side="input" />
-          <Ports node={node} side="output" />
-        </div>
-      </div>;
-    })}
+  return <div className="flows-board">
+    <div className="flow-viewport" ref={viewport} data-panning={panning || undefined} tabIndex={0} aria-label={text("flows.canvas")}
+      onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
+      onClick={(event) => { if ((event.target === viewport.current || event.target === surface.current) && pressedSurface.current) dispatch({ type: "select", selected: null }); }}
+      onKeyDown={(event) => {
+        if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey) return;
+        if (event.key === "0") fitView();
+        else if (event.key === "+" || event.key === "=") zoomFromCenter(zoomStep);
+        else if (event.key === "-") zoomFromCenter(1 / zoomStep);
+        else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+          fitted.current = false;
+          const dx = event.key === "ArrowLeft" ? 64 : event.key === "ArrowRight" ? -64 : 0;
+          const dy = event.key === "ArrowUp" ? 64 : event.key === "ArrowDown" ? -64 : 0;
+          setCamera((before) => ({ ...before, x: before.x + dx, y: before.y + dy }));
+        } else return;
+        event.preventDefault();
+      }}>
+      <div className="flow-surface" ref={surface} style={{ transform: `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})` }}>
+        <svg className="flow-edges" width={1} height={1} aria-hidden="true">
+          {graph.edges.map((edge, index) => {
+            const a = endpoint(edge.from, "output");
+            const b = endpoint(edge.to, "input");
+            if (a === undefined || b === undefined) return null;
+            const isSelected = selected !== null && "edge" in selected && selected.edge === index;
+            const fromState = run?.nodes[edge.from.node];
+            const toState = run?.nodes[edge.to.node];
+            const done = !unrunEdges?.has(flowEdgeKey(edge)) && (fromState === "done" || fromState === "approved") && (toState === "done" || toState === "approved");
+            const classes = ["flow-edge", troubledEdges.has(index) ? "has-problem" : "", addedEdges.has(flowEdgeKey(edge)) ? "is-added" : "", isSelected ? "is-selected" : "", done ? "is-done" : ""].filter(Boolean).join(" ");
+            const line = curve(a, b);
+            return <g key={`${flowEdgeKey(edge)}-${index}`} className={classes} data-edge={index}>
+              <path className="flow-edge-hit" d={line} onClick={() => dispatch({ type: "select", selected: { edge: index } })} />
+              <path className="flow-edge-line" d={line} />
+            </g>;
+          })}
+          {pending !== null && pendingStart !== undefined ? <path className="flow-edge-line flow-edge--pending" d={curve(pendingStart, pending)} /> : null}
+        </svg>
+        {graph.nodes.map((node) => {
+          const position = shownPosition(node.id);
+          const isSelected = selected !== null && "node" in selected && selected.node === node.id;
+          const status = run?.nodes[node.id];
+          const note = run?.notes[node.id];
+          const preview = previewOf(node, flows);
+          const machine = node.kind === "agent" && node.executor === "brain" ? text("flows.executor.brain")
+            : "machine" in node ? node.machine : undefined;
+          const classes = ["flow-node", `flow-node--${node.kind}`, isSelected ? "is-selected" : "", troubled.has(node.id) ? "has-problem" : "", added.has(node.id) ? "is-added" : "", changed.has(node.id) ? "is-changed" : "", status === undefined ? "" : `run-${status}`].filter(Boolean).join(" ");
+          return <div key={node.id} className={classes} data-node={node.id} style={{ left: position.x, top: position.y, width: nodeWidth, minHeight: nodeHeight(node) }}>
+            <button type="button" className="flow-node-head" aria-pressed={isSelected} title={node.title}
+              onClick={() => dispatch({ type: "select", selected: { node: node.id } })}>
+              <span className="flow-node-title od-truncate">{node.title}</span>
+            </button>
+            <div className="flow-node-card">
+              <div className="flow-node-preview" style={{ height: headerHeight - 22 }}>
+                <div className={node.kind === "trigger" ? "flow-trigger-label" : "flow-node-context"}>
+                  <span className="flow-node-kind">{text(node.kind === "trigger" ? `flows.trigger.type.${node.trigger.type}` : `flows.node.${node.kind}`)}</span>
+                  <span className="flow-node-content od-truncate" title={preview}>{preview}</span>
+                </div>
+                {status === undefined ? (machine === undefined ? null : <span className="flow-node-note od-truncate" title={machine}>{machine}</span>) : <div className="flow-node-result">
+                  <span className="flow-node-run">{text(`flows.run.node.${status}`)}</span>
+                  {note ? <span className="flow-node-note od-truncate" title={note}>{note}</span> : null}
+                </div>}
+              </div>
+              <div className="flow-node-ports" style={{ "--flow-port-height": `${portHeight}px` } as CSSProperties}>
+                <Ports node={node} side="input" connected={connected.input} pending={pending} />
+                <Ports node={node} side="output" connected={connected.output} pending={pending} />
+              </div>
+            </div>
+          </div>;
+        })}
+      </div>
+    </div>
+    <div className="flow-hud flow-hud-zoom" role="group" aria-label={text("flows.zoom")}>
+      <button type="button" className="icon-btn flow-zoom-out" aria-label={text("flows.zoomOut")} title={text("flows.zoomOut")} disabled={camera.scale <= minScale} onClick={() => zoomFromCenter(1 / zoomStep)}><Icon name="minus" /></button>
+      <output>{Math.round(camera.scale * 100)}%</output>
+      <button type="button" className="icon-btn flow-zoom-in" aria-label={text("flows.zoomIn")} title={text("flows.zoomIn")} disabled={camera.scale >= 2} onClick={() => zoomFromCenter(zoomStep)}><Icon name="plus" /></button>
+      <button type="button" className="icon-btn flow-fit" aria-label={text("flows.fit")} title={text("flows.fit")} onClick={fitView}><Icon name="fit" /></button>
+    </div>
+    {tools}
   </div>;
 }

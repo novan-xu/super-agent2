@@ -8,6 +8,7 @@ import {
   type FlowOutputPort,
   type FlowPortKind,
   type FlowProblem,
+  type FlowRun,
   type FlowTrigger,
   flowInputs,
   flowOutputs,
@@ -39,6 +40,7 @@ export interface FlowInspectorProps {
   readonly selected: FlowSelection;
   readonly problems: readonly FlowProblem[];
   readonly dispatch: (action: FlowEditAction) => void;
+  readonly run?: FlowRun | undefined;
   readonly modules?: FlowModuleTools | undefined;
   readonly flows?: readonly FlowChoice[] | undefined;
 }
@@ -363,7 +365,7 @@ function Connections({ draft, node, dispatch }: { readonly draft: FlowDefinition
   </fieldset>;
 }
 
-export function FlowInspector({ draft, selected, problems, dispatch, modules, flows = [] }: FlowInspectorProps) {
+export function FlowInspector({ draft, selected, problems, dispatch, modules, run, flows = [] }: FlowInspectorProps) {
   if (selected !== null && "edge" in selected) {
     const edge = draft.graph.edges[selected.edge];
     if (edge === undefined) return null;
@@ -383,8 +385,17 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules, fl
   }
   const update = (value: FlowNode) => dispatch({ type: "update", node: node.id, value });
   const own = problems.filter((problem) => problem.node === node.id);
+  const status = run?.nodes[node.id];
+  const note = run?.notes[node.id];
   return <div className="flows-inspector" data-node={node.id}>
-    <h3>{text(`flows.node.${node.kind}`)}</h3>
+    <header className="flows-inspector-head">
+      <h3>{node.title}</h3>
+      <span className="muted">{text(`flows.node.${node.kind}`)}</span>
+    </header>
+    {status === undefined ? null : <section className="flows-node-result" aria-label={text("flows.run.note")}>
+      <strong>{text(`flows.run.node.${status}`)}</strong>
+      {note ? <p>{note}</p> : null}
+    </section>}
     {own.length === 0 ? null : <ul className="flows-problems">{own.map((problem, index) => <li key={index}><strong>{text(`flows.rule.${problem.rule}`)}</strong> {problem.message}</li>)}</ul>}
     {node.kind === "trigger" ? null : <><TextField label={text("flows.field.id")} name="node-id" value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
     <TextField label={text("flows.field.title")} name="node-title" value={node.title} commit={(title) => update({ ...node, title })} /></>}

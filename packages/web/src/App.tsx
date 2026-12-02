@@ -332,7 +332,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     const repositories = page.settings?.repositories ?? [];
     const locals = (page.settings?.localProjects ?? []).filter((project) => project.active);
     const byKey = new Map<string, ProjectItem>();
-    for (const row of repositories) byKey.set(row.repository.toLowerCase(), { id: row.repository, label: row.alias ?? row.repository, pinned: false });
+    for (const row of repositories) byKey.set(row.repository.toLowerCase(), { id: row.repository, label: row.alias ?? row.repository.split("/").at(-1) ?? row.repository, pinned: false });
     for (const project of locals) byKey.set(project.id.toLowerCase(), { id: project.id, label: project.name, pinned: false, local: true });
     const pinned = (page.settings?.flowProjects ?? []).flatMap((id) => {
       const item = byKey.get(id.toLowerCase());
@@ -608,7 +608,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       back={back ?? backToMore}
       heading={!desktop && section !== null ? text(`settings.section.${section}`) : undefined}
       subtitle={desktop && section !== null ? text(`settings.section.${section}`) : null}
-      headerTabs={inFlows ? <ProjectTabs projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
+      headerTabs={inFlows ? <ProjectTabs compact projects={flowItems} daily={false} label={text("flows.tabs")} addLabel={text("flows.openProject")} filterLabel={text("flows.filterProjects")} closeLabel={(project) => text("flows.closeProject", { project })}
         creations={projectCreations}
         tickets={page.tickets.open} topics={page.list} waiting={page.waiting} selected={flowProject} select={selectFlowProject}
         pin={(project, pinned) => controller.setFlowPinned(project, pinned)} order={(projects) => controller.setFlowOrder(projects)} /> : inWorkbench ? <ProjectTabs compact projects={workProjects} creations={projectCreations} closeLabel={(repository) => text("repositories.unpinLabel", { repository })}

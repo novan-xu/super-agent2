@@ -46,7 +46,7 @@ export function FlowRuns({ runs, selected, select, decide, resume, busy }: FlowR
     {current !== undefined && waitingApproval(current) ? <Approval key={current.approval!.id} run={current} decide={decide} busy={busy} /> : null}
     {runs.length === 0 ? <p className="muted">{text("flows.run.none")}</p> : <ol>
       {runs.map((run) => <li key={run.ticket}>
-        <button type="button" className="flows-run" aria-current={run.ticket === selected ? "true" : undefined} onClick={() => select(run.ticket)}>
+        <button type="button" className="flows-run" data-state={run.state} aria-current={run.ticket === selected ? "true" : undefined} onClick={() => select(run.ticket)}>
           <span className="flows-revision-head">
             <strong>{run.reference}</strong>
             <span className={stateChip(run.state)}>{(ticketStates as readonly string[]).includes(run.state) ? text(`ticket.state.${run.state as TicketState}`) : run.state}</span>

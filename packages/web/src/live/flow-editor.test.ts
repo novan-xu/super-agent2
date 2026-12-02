@@ -1,6 +1,6 @@
 import { checkFlowDefinition, type FlowDefinition, flowPaletteKinds, flowProblems } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import { compatibleOutputs, editFlow, editorOf, type FlowEditAction, type FlowEditor, layoutOf, nodeWidth, portPoint } from "./flow-editor.js";
+import { compatibleOutputs, editFlow, editorOf, type FlowEditAction, type FlowEditor, headerHeight, layoutOf, nodeWidth, portHeight, portPoint } from "./flow-editor.js";
 
 const empty: FlowDefinition = { title: "Flow", graph: { nodes: [], edges: [] } };
 const run = (state: FlowEditor, ...actions: FlowEditAction[]) => actions.reduce(editFlow, state);
@@ -102,8 +102,8 @@ describe("the flow editor", () => {
     expect(layout.get("a")).toEqual({ x: 24, y: 24 });
     expect(layout.get("b")).toEqual({ x: 24 + nodeWidth + 72, y: 24 });
     expect(layout.get("c")).toEqual({ x: 500, y: 10 });
-    expect(portPoint(definition.graph.nodes[0]!, layout.get("a")!, "output", "b")).toEqual({ x: 24 + nodeWidth, y: 24 + 40 + 24 + 12 });
-    expect(portPoint(definition.graph.nodes[1]!, layout.get("b")!, "input", "a")).toEqual({ x: 24 + nodeWidth + 72, y: 24 + 40 + 12 });
+    expect(portPoint(definition.graph.nodes[0]!, layout.get("a")!, "output", "b")).toEqual({ x: 24 + nodeWidth, y: 24 + headerHeight + 1.5 * portHeight });
+    expect(portPoint(definition.graph.nodes[1]!, layout.get("b")!, "input", "a")).toEqual({ x: 24 + nodeWidth + 72, y: 24 + headerHeight + portHeight / 2 });
     expect(portPoint(definition.graph.nodes[1]!, layout.get("b")!, "output", "a")).toBeUndefined();
   });
 });

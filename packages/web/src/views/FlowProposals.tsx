@@ -46,10 +46,10 @@ export function FlowProposals({ proposals, decide, busy }: FlowProposalsProps) {
     <h3>{text("flows.proposals.title")}</h3>
     {proposals.length === 0 ? <p className="muted">{text("flows.proposals.none")}</p> : <ol>
       {proposals.map((card) => <li key={`${card.ticket}-${card.index}`} className={`flows-proposal flows-proposal--${card.state}`}>
-        <div className="flows-revision-head">
+        <header className="flows-proposal-head">
           <span className="chip">{text(`flows.proposals.kind.${card.proposal.kind}`)}</span>
-          <strong className="od-truncate">{card.proposal.title}</strong>
-        </div>
+          <strong>{card.proposal.title}</strong>
+        </header>
         <pre className="flows-proposal-body">{body(card.proposal)}</pre>
         <p className="muted">{text("flows.proposals.evidence", { runs: card.proposal.evidence.runs.join("，") })}</p>
         {card.proposal.evidence.excerpts.length === 0 ? null : <ul className="flows-proposal-excerpts">
