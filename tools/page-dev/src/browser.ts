@@ -676,7 +676,7 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.waitForFunction((theme) => document.documentElement.dataset["theme"] === theme, colorScheme);
-    for (const width of [1440, 1024, 768]) {
+    for (const width of [1440, 1280, 1024, 768]) {
       await page.setViewportSize({ width, height: 900 });
       for (const label of ["单页", "双页", "上下双", "三页"]) {
         await page.getByRole("button", { name: label, exact: true }).click();
@@ -687,6 +687,14 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
           const tools = document.querySelector(".workspace-tools")!.getBoundingClientRect();
           if (rail.width !== 52 || status === undefined || status.right > rail.right || status.top < innerHeight / 2
             || rail.right > tools.left || document.querySelector(".conv-toolbar .brain-chip")) issues.push("Rail or connection status is misplaced");
+          for (const conversation of document.querySelectorAll(".conv--topics:not([data-panel=closed])")) {
+            if (conversation.getBoundingClientRect().width <= 581) continue;
+            const list = conversation.querySelector(".topic-browser")!.getBoundingClientRect();
+            const sheet = conversation.querySelector(".conv-main")!.getBoundingClientRect();
+            if (list.width === 0 || list.right > sheet.left + 1 || Math.abs(list.top - sheet.top) > 1) {
+              issues.push("Topic browser and conversation are not side by side");
+            }
+          }
           for (const pane of document.querySelectorAll(".workspace-pane:has(.workspace-tab)")) {
             const tab = pane.querySelector(".workspace-tab.is-active")!;
             const sheet = pane.querySelector(".workspace-content")!;

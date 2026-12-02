@@ -37,8 +37,8 @@
 .workspace-divider--rows::after { inset: 3px 24%; }
 .workspace-divider:hover::after, .workspace-divider:active::after, .workspace-divider:focus-visible::after { background: var(--accent); }
 @container workspace-pane (max-width: 900px) {
-  .workspace-content .conv { grid-template-columns: minmax(0, 1fr); }
-  .workspace-content .conv .conv-pick { display: inline-flex; }
+  .workspace-content .conv--transfer { grid-template-columns: minmax(0, 1fr); }
+  .workspace-content .conv--transfer .conv-pick { display: inline-flex; }
   .workspace-content .rail { display: none; }
   .workspace-content .detail, .workspace-content .plan-grid { grid-template-columns: minmax(0, 1fr); }
   .workspace-content .panel, .workspace-content .plan-side { position: static; order: -1; }
