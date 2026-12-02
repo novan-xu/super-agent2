@@ -87,13 +87,22 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   const zoom = page.locator(".flow-hud-zoom output");
   await canvas.locator('.flow-node[data-node="analyze"] .flow-node-note').filter({ hasText: "已汇总温湿度记录并生成图表。" }).waitFor();
   await fits.click();
-  const zoomed = await zoom.textContent();
+  const overview = Number.parseInt(await zoom.textContent() ?? "", 10);
   if (await list.isVisible() || await side.isVisible()) throw new Error("Opening a flow did not give the canvas the workspace");
   const before = await canvas.boundingBox();
   await page.locator(".flow-zoom-in").click();
-  await page.waitForFunction((previous) => document.querySelector(".flow-hud-zoom output")?.textContent !== previous, zoomed);
+  await page.waitForFunction((previous) => Number.parseInt(document.querySelector(".flow-hud-zoom output")?.textContent ?? "", 10) > previous, overview);
+  const enlarged = Number.parseInt(await zoom.textContent() ?? "", 10);
   await fits.click();
-  await page.waitForFunction((expected) => document.querySelector(".flow-hud-zoom output")?.textContent === expected, zoomed);
+  await page.waitForFunction((previous) => {
+    const value = Number.parseInt(document.querySelector(".flow-hud-zoom output")?.textContent ?? "", 10);
+    const viewport = document.querySelector(".flow-viewport")?.getBoundingClientRect();
+    const nodes = [...document.querySelectorAll(".flow-node")];
+    return value < previous && viewport !== undefined && nodes.length > 0 && nodes.every((node) => {
+      const box = node.getBoundingClientRect();
+      return box.left >= viewport.left && box.right <= viewport.right && box.top >= viewport.top && box.bottom <= viewport.bottom;
+    });
+  }, enlarged);
   const flow = page.locator(".flows-switcher");
   if (!(await flow.locator("option").allTextContents()).includes("温室巡检周报")) throw new Error("The canvas has no flow selector");
 
