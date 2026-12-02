@@ -4620,6 +4620,10 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Why:** OpenBot shows a single state with waiting first, which would hide the unread count of a waiting topic that the list showed before.
 - **Other options:** Follow OpenBot's order and leave the unread count to the 未读 tab.
 
+- **Chosen:** Keep the composer as OpenBot's single-row pill only while it holds no attachments, quote or 全部消息 destination picker, and show the card with its toolbar row otherwise.
+- **Why:** OpenBot drops the pill when the composer gains a row of its own, and the destination picker in 全部消息 needs that toolbar row from the start so the composer does not change shape while the owner types.
+- **Other options:** Switch to the card only when the picker first appears, or squeeze the picker into the pill.
+
 - **Chosen:** Keep Super Agent's message column width and composer padding around OpenBot's composer box.
 - **Why:** The conversation font-size setting and the reading width already depend on them, and the controls inside the box follow OpenBot.
 - **Other options:** Take OpenBot's full-width composer, which would not line up with the message column.

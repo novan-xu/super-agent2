@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Attachment, AttachmentUpload, Refusal } from "@super-agent2/protocol";
 import { useAttachments, AttachButton, PendingList, SentAttachments } from "../parts/Attachments.js";
 import { Spinner } from "../ui/Button.js";
+import { useComposerRows } from "./composer-rows.js";
 import type { Answer } from "../hub/api.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { Icon } from "../parts/icons.js";
@@ -63,6 +64,7 @@ export function TransferView() {
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const rows = useComposerRows("transfer");
   const picker = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -82,7 +84,7 @@ export function TransferView() {
   }, [items]);
   useLayoutEffect(() => {
     const element = field.current;
-    if (element !== null) { element.style.height = "auto"; element.style.height = `${Math.min(element.scrollHeight + 2, 130)}px`; }
+    if (element !== null) { element.style.height = "auto"; element.style.height = `${element.scrollHeight}px`; }
   }, [draft]);
   const attaching = useAttachments("transfer", uploadApi);
   const load = useCallback(async (before?: number) => {
@@ -129,9 +131,9 @@ export function TransferView() {
       </div>
     </div>
     <div className="transfer-error">{error === "" ? null : <p className="field-err" role="alert">{error}</p>}</div>
-    {deviceTransfer ? <div className="composer-wrap"><form className="composer" onSubmit={(event) => void send(event)} onDragOver={attaching.over} onDrop={attaching.drop}>
+    {deviceTransfer ? <div className="composer-wrap"><form ref={rows.form} className="composer" data-compact={attaching.items.length === 0 ? "true" : undefined} data-has-attachments={attaching.items.length > 0 ? "" : undefined} onSubmit={(event) => void send(event)} onDragOver={attaching.over} onDrop={attaching.drop}>
       <PendingList attaching={attaching} />
-      <textarea ref={field} rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => { setDraft(event.target.value); try { if (remoteName() === undefined) localStorage.setItem("transfer.draft", event.target.value); } catch {} }} />
+      <label className="composer-input-label" ref={rows.label}><textarea ref={field} className="composer-editor-surface" rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => { setDraft(event.target.value); try { if (remoteName() === undefined) localStorage.setItem("transfer.draft", event.target.value); } catch {} }} /></label>
       <div className="composer-foot composer-toolbar"><AttachButton add={attaching.add} className="composer-button" /><span className="spacer" /><div className="composer-primary-actions"><button className="voice-button composer-send" type="submit" aria-label={t("transfer.send")} title={t("transfer.send")} aria-busy={sending || undefined} disabled={sending}>{sending ? <Spinner size="sm" /> : <Icon name="send" />}</button></div></div>
     </form></div> : null}
   </div>

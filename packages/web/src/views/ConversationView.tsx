@@ -20,6 +20,7 @@ import { sendsOnEnter } from "../parts/keys.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
 import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
+import { useComposerRows } from "./composer-rows.js";
 
 import { isWaiting, type RepositoryChoice, ThreadShape, ThreadTabs, TopicBrowser, TopicList } from "./TopicBrowser.js";
 import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
@@ -66,6 +67,7 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
   const [preview, setPreview] = useState<StreamPreview>();
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const rows = useComposerRows(draftKey);
   const attaching = useAttachments(draftKey);
   const message = draft.trim();
   const empty = message === "" && attaching.items.length === 0;
@@ -100,7 +102,7 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
     const element = field.current;
     if (element !== null) {
       element.style.height = "auto";
-      element.style.height = `${Math.min(element.scrollHeight + 2, 130)}px`;
+      element.style.height = `${element.scrollHeight}px`;
     }
   }, [draft]);
 
@@ -155,10 +157,14 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
     void submit();
   };
 
+  const compact = attaching.items.length === 0 && quote === undefined && !routeDraft;
   return (
     <div className="composer-wrap">
       <form
+        ref={rows.form}
         className="composer"
+        data-compact={compact ? "true" : undefined}
+        data-has-attachments={attaching.items.length > 0 ? "" : undefined}
         onSubmit={(event) => {
           event.preventDefault();
           void submit();
@@ -176,8 +182,10 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
           </div>
         )}
         <PendingList attaching={attaching} />
+        <label className="composer-input-label" ref={rows.label}>
         <textarea
           ref={field}
+          className="composer-editor-surface"
           rows={1}
           value={draft}
           aria-label={text("composer.label")}
@@ -189,9 +197,9 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
           onKeyDown={keyDown}
           onPaste={attaching.paste}
         />
+        </label>
         <div className="composer-foot composer-toolbar">
           <AttachButton add={attaching.add} className="composer-button" />
-          {voiceScope === undefined ? null : <VoiceCall scope={voiceScope} />}
           {routeDraft ? (
             <select className="ui-native-select composer-destination" data-size="md" aria-label={text("conversation.destination")}
               value={destination === undefined ? "" : destination.topic ?? newTopicOption}
@@ -213,6 +221,7 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
           ) : null}
           <span className="spacer" />
           <div className="composer-primary-actions">
+            {voiceScope === undefined ? null : <VoiceCall scope={voiceScope} />}
             {working && canStop && empty && !sending ? (
               <button className="voice-button voice-button-active composer-stop" type="button" aria-label={text("composer.stop")} title={text("composer.stop")} onClick={stop}>
                 <Icon name="stop" />

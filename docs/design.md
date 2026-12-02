@@ -1233,6 +1233,7 @@ Pane tabs carry their page icon, OpenBot's tab widths and separators, and the sl
 Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
 The conversation header uses OpenBot's thread tabs with their minimum widths, edge fades, overflow menu, compact switcher and tab shape.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
+It is OpenBot's single-row pill until it holds attachments, a quote or the 全部消息 destination picker, and it takes the card's corners once the draft wraps.
 The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
 The 其他 page groups flows, remote access, settings and system status.
 Flows open as a canvas on desktop and as a read-only sequence on phones, with schedules available from the trigger filter.

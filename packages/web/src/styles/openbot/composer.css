@@ -55,6 +55,24 @@
     height var(--composer-resize-duration) var(--composer-resize-ease);
 }
 
+.composer[data-compact] {
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  min-height: 48px;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--composer-pill-radius);
+  padding: 8px 10px;
+}
+
+.composer[data-compact][data-small] {
+  min-height: 40px;
+  padding: 5px 5px 5px 12px;
+}
+
+.composer-wrap:has(> .composer[data-small]) {
+  --composer-stack-pill-half: 20px;
+}
+
 .composer:focus-within {
   border-color: var(--openbot-text-dim);
 }
@@ -122,10 +140,105 @@
   color: var(--openbot-bg-sidebar);
 }
 
+.composer-input-label,
+.composer-editor-surface {
+  --composer-editor-max-height: var(--composer-editor-limit, max(48px, 33dvh));
+}
+
+.composer-wrap {
+  --composer-editor-limit: max(48px, min(130px, 33dvh));
+}
+
+.composer-input-label {
+  display: flex;
+  min-width: 0;
+  min-height: 48px;
+  max-height: var(--composer-editor-max-height);
+  align-items: flex-end;
+  cursor: text;
+}
+
 .composer-toolbar {
   display: flex;
   min-height: 28px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.composer[data-compact] .composer-input-label {
+  grid-column: 2;
+  grid-row: 1;
+  min-height: 28px;
+}
+
+.composer[data-compact] .composer-toolbar {
+  display: contents;
+}
+
+.composer[data-compact] .composer-toolbar > .composer-button {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.composer[data-compact] .composer-toolbar > .composer-primary-actions {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.composer[data-compact] .composer-editor-surface {
+  min-height: 28px;
+}
+
+.composer[data-compact] .composer-editor-surface {
+  padding: 4px 0;
+}
+
+.composer[data-has-attachments] .composer-input-label,
+.composer[data-has-attachments] .composer-editor-surface {
+  min-height: 28px;
+}
+
+.composer[data-has-attachments] .composer-editor-surface {
+  padding: 4px;
+}
+
+.composer-editor-surface {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 48px;
+  max-height: var(--composer-editor-max-height);
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  padding: 2px 4px 8px;
+  caret-color: var(--openbot-text-primary);
+  color: var(--openbot-text-primary);
+  cursor: text;
+  font-size: var(--openbot-text-lg);
+  line-height: 20px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+
+  unicode-bidi: plaintext;
+}
+
+.composer[data-compact][data-multiline] {
+  border-radius: var(--openbot-radius-card);
+}
+
+.composer[data-rows-resizing] {
+  overflow: clip;
+  align-content: stretch;
+}
+
+.composer[data-rows-resizing] > .composer-input-label {
+  align-self: start;
 }

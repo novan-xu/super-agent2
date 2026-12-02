@@ -256,3 +256,34 @@ describe("stream composer destinations", () => {
     expect(send.mock.lastCall?.[4]).not.toBe(changed);
   });
 });
+
+describe("composer layout", () => {
+  const form = () => host.querySelector("form.composer")!;
+
+  it("is OpenBot's single-row pill inside a topic and a card with a toolbar row when routing or quoting", async () => {
+    const send = vi.fn<Props["send"]>().mockResolvedValue(true);
+    await render(vi.fn<Preview>(), send, { routing: undefined, draftKey: "topic:first" });
+    expect(form().getAttribute("data-compact")).toBe("true");
+    expect(field().closest(".composer-input-label")?.parentElement).toBe(form());
+    expect(field().classList.contains("composer-editor-surface")).toBe(true);
+    expect(form().querySelector(".composer-toolbar > .composer-button")).not.toBeNull();
+    expect(form().querySelector(".composer-toolbar > .composer-primary-actions > .composer-send")).not.toBeNull();
+    await render(vi.fn<Preview>(), send, { routing: undefined, draftKey: "topic:first", quote: { id: "quoted", text: "Previous message" } });
+    expect(form().hasAttribute("data-compact")).toBe(false);
+    await render(vi.fn<Preview>(), send);
+    expect(form().hasAttribute("data-compact")).toBe(false);
+  });
+
+  it("turns its one primary control into 停止 only while the brain works on an empty draft", async () => {
+    const stop = vi.fn();
+    await render(vi.fn<Preview>(), vi.fn<Props["send"]>().mockResolvedValue(true), { routing: undefined, draftKey: "topic:first", working: true, canStop: true, stop });
+    const halt = host.querySelector<HTMLButtonElement>(".composer-primary-actions > .composer-stop")!;
+    expect(halt.getAttribute("aria-label")).toBe(text("composer.stop"));
+    expect(host.querySelector(".composer-send")).toBeNull();
+    await act(async () => halt.click());
+    expect(stop).toHaveBeenCalledTimes(1);
+    await type("One more thing");
+    expect(host.querySelector(".composer-stop")).toBeNull();
+    expect(sendButton().disabled).toBe(false);
+  });
+});

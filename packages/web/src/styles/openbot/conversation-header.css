@@ -190,3 +190,10 @@
 }
 
 .agent-threads-tab[aria-selected="true"]::before,
+.agent-threads-tab[aria-selected="true"] + .agent-threads-tab::before,
+.agent-threads-tab[data-attention]::before,
+.agent-threads-tab[data-attention] + .agent-threads-tab::before,
+.agent-threads-tab:hover::before,
+.agent-threads-tab:hover + .agent-threads-tab::before {
+  opacity: 0;
+}
