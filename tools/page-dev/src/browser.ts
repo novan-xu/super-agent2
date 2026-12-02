@@ -1018,6 +1018,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         localStorage.setItem("superagent2.chatFontScale", "extraLarge");
         window.dispatchEvent(new Event("superagent2-appearance"));
       });
+      await Promise.all([message, composer].map((item) => item.evaluate(async (element) => {
+        await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
+      })));
       const enlarged = await sizes();
       if (enlarged.some((size, index) => Math.abs(size / baseline[index]! - 1.25) > 0.01)) throw new Error("Conversation font size did not update");
       for (const width of [390, 320]) {
