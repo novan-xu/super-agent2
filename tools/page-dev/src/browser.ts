@@ -1162,13 +1162,11 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       else await route.continue();
     });
     const view: View = views[name];
-    const route = typeof view.route === "function" ? view.route(fixture) : view.route;
+    const linkedWorkbench = mode.kind === "screenshot" && !phone && name === "workbench-canvas";
+    const route = linkedWorkbench ? { view: "home" } as const : typeof view.route === "function" ? view.route(fixture) : view.route;
     const response = await page.goto(url + pagePath(route), { waitUntil: "domcontentloaded" });
     if (response?.ok() !== true) throw new Error(`Could not load ${pagePath(route)} (HTTP ${response?.status() ?? "unknown"})`);
-    if (mode.kind === "screenshot" && !phone && name === "workbench-canvas") {
-      await page.goto(url, { waitUntil: "domcontentloaded" });
-      await showLinkedWorkbench(page);
-    }
+    if (linkedWorkbench) await showLinkedWorkbench(page);
     await view.prepare?.(page, width, fixture);
     const ready = typeof view.ready === "function" ? view.ready(width) : view.ready;
     await page.locator(ready).first().waitFor();
