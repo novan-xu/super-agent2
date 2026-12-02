@@ -502,10 +502,6 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .fv-page { width: 95%; background: white; } .fv-page canvas { width: 100%; height: auto; }
 .schedule-chip { margin-inline-start: var(--space-1); }
 
-.ticket-jump { position: sticky; bottom: calc(96px + env(safe-area-inset-bottom)); height: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; z-index: 2; transform: translateY(-100px); pointer-events: none; }
-.ticket-jump .ui-icon-button { width: 44px; height: 44px; min-height: 44px; pointer-events: auto; background: var(--surface); }
-.ticket-jump .ui-icon-button[aria-disabled="true"] { opacity: 0.4; cursor: default; color: var(--fg-2); border-color: transparent; }
-
 .usage-table { width: 100%; border-collapse: collapse; text-align: left; }
 .usage-table th, .usage-table td { padding: var(--space-2); border-bottom: 1px solid var(--border-soft); white-space: nowrap; }
 .usage-seed { display: block; }

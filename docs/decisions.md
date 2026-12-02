@@ -1126,7 +1126,7 @@ Each entry says what was chosen, why, and what the other options were, so it can
   改派 opens the start card's three selects in the panel, starting from the ticket's current choice, limited to machines fitting its platform and, for code, without Antigravity; a changed engine sends no model, so the hub's table fills it.
   The reply box shows only while a reachable worker runs.
   The page opens a ticket at its latest entry and follows new output until the owner scrolls up; sending a message or using the floating bottom button resumes following.
-  Floating buttons jump to the top or bottom of the detail.
+  Buttons jump to the top or bottom of the detail, in a row under the panel since 2026-12-02.
 - **Why:** The look is the prototype's; the roles it showed (reviewer, repairer, CI panel) are gone.
   Moving the confirming button is the guard already chosen for confirmation cards.
   Following only from the bottom keeps a long log readable while it grows.
@@ -4661,3 +4661,13 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Close the ticket dialog with OpenBot's exit motion before removing it, unless the owner prefers reduced motion.
 - **Why:** OpenBot's dialogs animate both ways, and the dialog was removed at once on close.
 - **Other options:** Animate only the opening.
+
+## 2026-12-02 — Ticket jump row and to-do hand-off placement (#513, #514)
+
+- **Chosen:** Put 顶部 and 最新 as two outline buttons in one row under the ticket panel, sharing a sticky right column with it, shown only when the detail scrolls, and hide the row where the panel moves above the content.
+- **Why:** The floating pair sat over the panel and read as its scroll control, and in the stacked layout a row at the top of the page cannot be reached from the latest entry.
+- **Other options:** A small floating pair at the bottom edge of the content on phones, which would cover the timeline.
+
+- **Chosen:** Keep each to-do's 交给大脑 or topic links on the right of its row from 380 px of list width, stacking two links on the right below 560 px, and drop 交给大脑 from completed to-dos.
+- **Why:** The buttons fall to their own line only where the title column would be narrower than about ten characters, which keeps a 390 px phone stacked and a 450 px split pane on one row; finished work has nothing to hand off.
+- **Other options:** An icon-only hand-off button on narrow rows, or a wrapping flex line that moves the button whenever a title is long.

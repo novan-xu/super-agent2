@@ -905,6 +905,8 @@ export const messages = {
   "ticket.timeline": "时间线",
   "ticket.jumpTop": "回到顶部",
   "ticket.jumpBottom": "回到底部",
+  "ticket.jumpTopShort": "顶部",
+  "ticket.jumpBottomShort": "最新",
   "ticket.working": "工作者正在工作",
   "timeline.filed": "建立",
   "timeline.started": "开始",

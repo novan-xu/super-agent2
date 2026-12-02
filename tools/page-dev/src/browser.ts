@@ -447,9 +447,9 @@ const views = {
   ticket: {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
     ready: ".timeline",
-    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button", "timeline navigation": ".ticket-jump button" },
+    targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button" },
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
-    desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close" },
+    desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
   },
   "code-preview": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
@@ -549,6 +549,17 @@ const views = {
     targets: { ...todoTargets, "overdue marker": ".todo-meta .z-badge", "hand-off": ".todo-topic .ui-button", "source topic": ".todo-source-topic" },
     phone: { "list picker": ".todo-list-picker" },
     desktop: { "list links": ".todo-list-links a" },
+  },
+  "todos-pane": {
+    route: { view: "todos" },
+    ready: ".todo-row",
+    targets: { ...todoTargets, "hand-off": ".todo-topic .ui-button", "source topic": ".todo-source-topic" },
+    desktop: { "panes": ".workspace-pane" },
+    prepare: async (page, width) => {
+      if (width === "phone") return;
+      await page.locator(".todo-row").first().waitFor();
+      await page.getByRole("button", { name: "三页", exact: true }).click();
+    },
   },
   "todos-planned": {
     route: { view: "todos", selection: "planned" },
