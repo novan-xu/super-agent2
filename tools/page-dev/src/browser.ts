@@ -1061,6 +1061,12 @@ async function checkTopicPicker(page: Page, width: Width, fixture: LayoutFixture
   const field = picker.getByRole("searchbox");
   const stream = page.url();
   await row.locator(".topic-waiting").waitFor();
+  const sheet = await picker.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return { left: box.left, right: innerWidth - box.right, bottom: innerHeight - box.bottom };
+  });
+  if (width === "phone" && (Math.abs(sheet.left) > 0.5 || Math.abs(sheet.right) > 0.5 || Math.abs(sheet.bottom) > 0.5)) throw new Error(`The phone topic picker leaves ${sheet.left}px on the left, ${sheet.right}px on the right and ${sheet.bottom}px below instead of spanning the bottom of the screen`);
+  if (width === "desktop" && Math.abs(sheet.left - sheet.right) > 1) throw new Error(`The topic picker sits ${sheet.left}px from the left and ${sheet.right}px from the right instead of in the middle`);
   const title = (await row.locator(".agent-row-name strong").textContent())!;
   await picker.getByRole("tab", { name: /^已归档/ }).click();
   await row.waitFor({ state: "detached" });

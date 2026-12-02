@@ -1325,6 +1325,7 @@ A changed arrangement cannot be started from its older card.
   Read positions are stored in the current browser for each installation, and viewing a stream marks the topics in its scope as read.
   Selecting a topic opens its conversation and sends input directly there.
   A topic link opens the topic in its repository.
+  On phones the picker is a sheet across the bottom of the screen.
   On phones Back returns from a topic to its stream and from a stream to the repository list.
   The picker creates a blank topic in the current scope without starting a brain turn.
   Topics can be renamed, merged or archived from the picker or the topic view.
