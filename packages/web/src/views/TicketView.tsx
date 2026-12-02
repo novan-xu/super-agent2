@@ -723,6 +723,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
       setEnds({ top: main.scrollTop <= 1, bottom: main.scrollHeight - main.scrollTop - main.clientHeight <= 1 });
     });
     observer.observe(element);
+    observer.observe(main);
     return () => observer.disconnect();
   }, [ticket !== null, origin]);
 
@@ -818,11 +819,21 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
           </ol>
           {offers.reply ? <Reply key={ticket.id} ticket={ticket.id} send={send} /> : null}
         </div>
-        <Panel ticket={ticket} known={known} actions={actions} now={now} />
-      </div>
-      <div className="ticket-jump">
-        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("ticket.jumpTop")} aria-disabled={ends.top} onClick={() => jump("top")}><Icon name="up" /></button>
-        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("ticket.jumpBottom")} aria-disabled={ends.bottom} onClick={() => jump("bottom")}><Icon name="down" /></button>
+        <div className="detail-side">
+          <Panel ticket={ticket} known={known} actions={actions} now={now} />
+          {ends.top && ends.bottom ? null : (
+            <div className="ticket-jump" role="group" aria-label={text("ticket.timeline")}>
+              <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" title={text("ticket.jumpTop")} disabled={ends.top} onClick={() => jump("top")}>
+                <Icon name="up" />
+                {text("ticket.jumpTopShort")}
+              </button>
+              <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" title={text("ticket.jumpBottom")} disabled={ends.bottom} onClick={() => jump("bottom")}>
+                <Icon name="down" />
+                {text("ticket.jumpBottomShort")}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

@@ -18,7 +18,7 @@ it("only shows allowances for providers or cost reporting enabled by the hub", (
     openaiCost: { state: "available", amount: 12.34, currency: "USD", readAt: 1, budget: null },
   });
   expect(costs).toContain("$12.34");
-  expect(costs).not.toContain("allowance-meta");
+  expect(costs).not.toContain("allowance-window");
   expect(costs).not.toContain("<strong>Claude</strong>");
 });
 
@@ -38,11 +38,11 @@ describe("allowance components", () => {
     expect(sidebar).not.toContain("7 天");
     expect(sidebar).toContain("Antigravity");
   });
-  it("renders used percentages and bars without read details", () => {
+  it("renders remaining percentages and bars without read details", () => {
     const report = {
       subscriptions: [
         { program: "codex" as const, state: "available" as const, remainingPercent: 77, resetsAt: null, readAt: 10, machine: "mini", windows: [{ name: "secondary", usedPercent: 23, durationMinutes: 10080, resetsAt: null }] },
-        { program: "claude" as const, state: "available" as const, remainingPercent: 10, resetsAt: null, readAt: 10, machine: "mini", windows: [{ name: "session", usedPercent: 75, resetsAt: null }, { name: "weekly_all", usedPercent: 90, resetsAt: null }] },
+        { program: "claude" as const, state: "available" as const, remainingPercent: 10, resetsAt: null, readAt: 10, machine: "mini", windows: [{ name: "session", usedPercent: 75, resetsAt: null }, { name: "weekly_all", usedPercent: 91, resetsAt: null }] },
         {
           program: "antigravity" as const, state: "available" as const, remainingPercent: 18, resetsAt: null, readAt: 10, machine: "mini",
           windows: [
@@ -58,23 +58,23 @@ describe("allowance components", () => {
     const props = { report, now: 100, refresh: () => undefined };
     const sidebar = renderToStaticMarkup(<AllowanceRings {...props} />);
     expect([...sidebar.matchAll(/class="allowance-name"><strong>([^<]+)/g)].map((match) => match[1])).toEqual(["GPT", "Claude", "Antigravity", "DeepSeek"]);
-    expect(sidebar.match(/本周/g)).toHaveLength(3);
+    expect(sidebar.match(/class="allowance-window-label">本周/g)).toHaveLength(3);
     const gemini = sidebar.slice(sidebar.indexOf("<strong>Antigravity"), sidebar.indexOf("<strong>DeepSeek"));
     expect(gemini.match(/class="allowance-window"/g)).toHaveLength(2);
-    expect(gemini.match(/class="allowance-reset"/g)).toHaveLength(1);
-    expect(gemini).toContain("已用 82%");
-    expect(gemini).toContain("已用 54%");
+    expect(gemini.match(/class="allowance-reset">[^<]+/g)).toHaveLength(1);
+    expect(gemini).toContain("剩余 18%");
+    expect(gemini).toContain("剩余 46%");
     expect(gemini).not.toContain("Gemini 4 Argon");
-    expect(gemini).not.toContain("已用 99%");
-    expect(sidebar).toContain("已用 23%");
-    expect(sidebar).toContain('width:23%');
-    expect(sidebar).toContain('allowance-fill--warn" style="width:75%');
-    expect(sidebar).toContain('allowance-fill--bad" style="width:90%');
+    expect(gemini).not.toContain("剩余 1%");
+    expect(sidebar).toContain("剩余 77%");
+    expect(sidebar).toContain('inline-size:77%');
+    expect(sidebar).toContain('allowance-fill" style="inline-size:25%');
+    expect(sidebar).toContain('allowance-fill" style="inline-size:9%');
     expect(sidebar).toContain("¥371.76");
     expect(sidebar).not.toContain("mini");
     expect(sidebar).not.toContain("读取");
     const details = renderToStaticMarkup(<AllowanceDetails {...props} />);
-    for (const quota of ["23%", "90%", "82%", "¥371.76"]) expect(details).toContain(quota);
+    for (const quota of ["77%", "9%", "18%", "¥371.76"]) expect(details).toContain(quota);
   });
 
 });
@@ -91,24 +91,29 @@ it("shows API costs under GPT, with budget thresholds and without a budget", () 
   expect(render({ state: "unknown", amount: 90, currency: "USD", readAt: 1, budget: 100 })).toContain("API 本月 未知");
 });
 
-it("renders the most-used window as a ring with accessible window and API details", () => {
+it("renders longer windows on the outside and exposes every window in the accessible label", () => {
   const report = {
     subscriptions: [
       { program: "codex" as const, state: "available" as const, remainingPercent: 25, resetsAt: null, readAt: 10, machine: "mini", windows: [{ name: "secondary", usedPercent: 75, durationMinutes: 10080, resetsAt: 10000 }] },
-      { program: "claude" as const, state: "available" as const, remainingPercent: 10, resetsAt: null, readAt: 10, machine: "mini", windows: [{ name: "session", usedPercent: 40, resetsAt: null }, { name: "weekly_all", usedPercent: 90, resetsAt: 20000 }] },
+      { program: "claude" as const, state: "available" as const, remainingPercent: 10, resetsAt: null, readAt: 10, machine: "mini", windows: [{ name: "session", usedPercent: 40, resetsAt: null }, { name: "weekly_all", usedPercent: 91, resetsAt: 20000 }] },
     ],
     unavailable: [],
     openaiCost: { state: "available" as const, amount: 1, currency: "USD", readAt: 1, budget: 100 },
   };
   const rings = renderToStaticMarkup(<AllowanceRings report={report} now={0} />);
-  expect(rings).toContain('allowance-ring--warn');
-  expect(rings).toContain('stroke-dasharray="75 100"');
-  expect(rings).toContain('allowance-ring--bad');
-  expect(rings).toContain('stroke-dasharray="90 100"');
-  expect(rings).toContain('allowance-ring--unknown');
-  expect(rings).toContain('aria-label="Claude 已用 90%"');
+  expect(rings).toMatch(/data-window="week".*?data-tone="warn".*?r="15.875".*?stroke-dasharray="25 100"/);
+  expect(rings).toMatch(/data-window="week".*?data-tone="bad".*?r="15.875".*?stroke-dasharray="9 100".*?data-window="fiveHours".*?r="11.375".*?stroke-dasharray="60 100"/);
+  expect(rings).toContain('aria-label="Claude 5 小时 剩余 60%，本周 剩余 9%"');
   expect(rings).toContain('popover="auto"');
-  expect(rings).toContain('40%');
+  expect(rings).toContain('剩余 60%');
   expect(rings).toContain('API 本月 $1.00');
-  expect(rings).toContain('class="allowance-reset"');
+  expect(rings).toMatch(/class="allowance-reset">[^<]+/);
+});
+
+it("centres each provider logo and renders dashed tracks for missing readings", () => {
+  const rings = renderToStaticMarkup(<AllowanceRings report={null} now={0} />);
+  expect([...rings.matchAll(/class="allowance-ring-logo" data-provider="([^"]+)"/g)].map((match) => match[1]))
+    .toEqual(["codex", "claude", "antigravity", "deepseek"]);
+  expect(rings.match(/stroke-dasharray="4 6"/g)).toHaveLength(4);
+  expect(rings).not.toContain('class="allowance-ring-value"');
 });

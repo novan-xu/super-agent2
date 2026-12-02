@@ -57,15 +57,19 @@ for (const origin of ["history", "tickets"] as const) {
   describe(`ticket scrolling from ${origin}`, () => {
     it("opens at the latest entry, follows growth, and lets the owner jump between ends", async () => {
       await render(origin);
-      const top = host.querySelector<HTMLButtonElement>('[aria-label="回到顶部"]')!;
-      const bottom = host.querySelector<HTMLButtonElement>('[aria-label="回到底部"]')!;
+      const top = host.querySelector<HTMLButtonElement>('.detail-side .ticket-jump [title="回到顶部"]')!;
+      const bottom = host.querySelector<HTMLButtonElement>('.detail-side .ticket-jump [title="回到底部"]')!;
       expect(position).toBe(800);
-      expect(bottom.getAttribute("aria-disabled")).toBe("true");
+      expect(top.textContent).toBe("顶部");
+      expect(bottom.textContent).toBe("最新");
+      expect(top.disabled).toBe(false);
+      expect(bottom.disabled).toBe(true);
       await act(async () => { height = 1200; resize(); });
       expect(position).toBe(1000);
       await act(async () => top.click());
       expect(position).toBe(0);
-      expect(top.getAttribute("aria-disabled")).toBe("true");
+      expect(top.disabled).toBe(true);
+      expect(bottom.disabled).toBe(false);
       await act(async () => { height = 1400; resize(); });
       await render(origin, 1, 2);
       expect(position).toBe(0);
@@ -82,8 +86,10 @@ for (const origin of ["history", "tickets"] as const) {
     it("keeps following when a short ticket grows", async () => {
       height = 150;
       await render(origin);
+      expect(host.querySelector(".ticket-jump")).toBeNull();
       await act(async () => { height = 700; resize(); });
       expect(position).toBe(500);
+      expect(host.querySelector(".ticket-jump")).not.toBeNull();
     });
   });
 }

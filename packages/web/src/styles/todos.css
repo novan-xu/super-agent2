@@ -21,7 +21,7 @@
 .todo-group { display: grid; gap: var(--openbot-space-1-5); min-width: 0; }
 .todo-group > h3 { padding-inline: var(--openbot-space-3); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-medium); line-height: var(--openbot-leading-sm); }
 .todo-rows { display: grid; min-width: 0; margin: 0; padding: var(--openbot-space-1); border: 1px solid var(--openbot-border-grouped); border-radius: var(--openbot-radius-card); background: var(--openbot-bg-grouped); list-style: none; }
-.todo-row { position: relative; display: grid; grid-template-columns: var(--openbot-icon-sm) minmax(0, 1fr) auto; grid-template-areas: "check copy grip" ". topic topic"; align-items: start; gap: var(--openbot-space-1) var(--openbot-space-3); min-width: 0; padding: var(--openbot-space-2); border-radius: calc(var(--openbot-radius-card) - var(--openbot-space-1)); transition: background-color var(--openbot-duration-hover) var(--openbot-ease-out); animation: todo-row-in var(--openbot-duration-slow) var(--openbot-ease-out); }
+.todo-row { position: relative; display: grid; grid-template-columns: var(--openbot-icon-sm) minmax(0, 1fr) auto auto; grid-template-areas: "check copy topic grip"; align-items: start; gap: var(--openbot-space-1) var(--openbot-space-3); min-width: 0; padding: var(--openbot-space-2); border-radius: calc(var(--openbot-radius-card) - var(--openbot-space-1)); transition: background-color var(--openbot-duration-hover) var(--openbot-ease-out); animation: todo-row-in var(--openbot-duration-slow) var(--openbot-ease-out); }
 @keyframes todo-row-in { from { opacity: 0; transform: translateY(calc(-1 * var(--openbot-space-1))) scale(.98); filter: blur(4px); } }
 @media (hover: hover) and (pointer: fine) { .todo-row:hover { background: var(--openbot-hover); } }
 .todo-row:focus-within { background: var(--openbot-hover); }
@@ -53,14 +53,18 @@
 .todo-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--openbot-space-1) var(--openbot-space-2); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); }
 .todo-meta:empty { display: none; }
 .todo-list-label { display: inline-flex; align-items: center; gap: var(--openbot-space-1); min-width: 0; overflow-wrap: anywhere; }
-.todo-topic { grid-area: topic; display: flex; flex-wrap: wrap; align-items: center; gap: var(--openbot-space-1); min-width: 0; margin-inline-start: calc(-1 * var(--openbot-space-2)); }
+.todo-topic { grid-area: topic; display: flex; flex-direction: column; align-items: flex-end; gap: var(--openbot-space-1); min-width: 0; margin: -6px 0; }
 .todo-topic:empty { display: none; }
 .todo-topic .ui-button { color: var(--openbot-text-secondary); white-space: nowrap; }
 .todo-grip { grid-area: grip; align-self: start; margin-block: -6px; color: var(--openbot-text-muted); cursor: grab; touch-action: none; }
 .todo-grip:active { cursor: grabbing; }
+@container todos (max-width: 379px) {
+  .todo-row { grid-template-columns: var(--openbot-icon-sm) minmax(0, 1fr) auto; grid-template-areas: "check copy grip" ". topic topic"; }
+  .todo-row:has(> .todo-topic:empty) { grid-template-areas: "check copy grip"; }
+  .todo-topic { flex-direction: row; flex-wrap: wrap; align-items: center; margin: 0; margin-inline-start: calc(-1 * var(--openbot-space-2)); }
+}
 @container todos (min-width: 560px) {
-  .todo-row { grid-template-columns: var(--openbot-icon-sm) minmax(0, 1fr) auto auto; grid-template-areas: "check copy topic grip"; }
-  .todo-topic { flex-wrap: nowrap; justify-content: flex-end; margin: -6px 0; }
+  .todo-topic { flex-direction: row; align-items: center; }
 }
 @container todos (min-width: 760px) {
   .todo-layout { grid-template-columns: 200px minmax(0, 1fr); gap: var(--openbot-space-8); }
