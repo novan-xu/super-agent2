@@ -26,13 +26,13 @@ const phoneDestinations = [todos, tickets, code, daily, transfer, more];
 const remote: Destination = { view: "remote", icon: "screen", label: text("navigation.remote") };
 const foot: readonly Destination[] = [{ view: "settings", icon: "gear", label: text("navigation.settings") }];
 
-function mainDestinations(hasPeers: boolean, hasTransfer: boolean): readonly Destination[] {
+function mainDestinations(hasTransfer: boolean): readonly Destination[] {
   const available = hasTransfer ? main : main.filter(({ view }) => view !== "transfer");
-  return hasPeers ? [...available, remote] : available;
+  return available;
 }
 
 export function workspaceDestinations(hasTransfer: boolean): readonly Destination[] {
-  return mainDestinations(false, hasTransfer);
+  return mainDestinations(hasTransfer);
 }
 
 export function viewOf(route: PageRoute, ticketFrom: PageView = "tickets"): PageView {
@@ -162,7 +162,8 @@ export function Shell(props: ShellProps) {
     setCollapsed(next);
     try { localStorage.setItem(sidebarKey, String(next)); } catch {}
   };
-  const destinations = mainDestinations(props.hasPeers === true, props.hasTransfer !== false);
+  const destinations = mainDestinations(props.hasTransfer !== false);
+  const footDestinations = props.hasPeers ? [remote, ...foot] : foot;
   const solePeer = props.peers?.length === 1 ? props.peers[0] : undefined;
   const current = viewOf(props.route, props.ticketFrom);
   const phoneCurrent = phoneDestinations.some(({ view }) => view === current) ? current : "more";
@@ -213,7 +214,7 @@ export function Shell(props: ShellProps) {
           <div className="side-allowance-full">{props.allowance}</div>
           <div className="side-allowance-rings">{props.collapsedAllowance}</div>
           <div className="side-foot">
-            <ul className="nav">{foot.map(navItem)}</ul>
+            <ul className="nav">{footDestinations.map(navItem)}</ul>
           </div>
         </nav>
         {props.content ?? <PageFrame view={current} subtitle={props.subtitle} fill={props.fill} actions={props.actions} headerTabs={props.headerTabs}>
