@@ -54,6 +54,8 @@ export const settingsSections = ["machines", "repositories", "models", "appearan
 export const SettingsSection = z.enum(settingsSections);
 export type SettingsSection = z.infer<typeof SettingsSection>;
 
+export const SettingsDetail = z.string().min(1).max(200);
+
 export const MachineAddRequest = z.object({ name: MachineName, system: MachineSystem });
 export type MachineAddRequest = z.infer<typeof MachineAddRequest>;
 

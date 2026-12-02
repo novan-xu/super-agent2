@@ -92,7 +92,7 @@ describe("Shell", () => {
   });
 
   it("announces a failure", () => {
-    expect(render({ toast: "没连上 hub，请再试一次" })).toContain('role="status"');
+    expect(render({ toast: { message: "没连上 hub，请再试一次", tone: "error" } })).toContain('role="status"');
   });
 
   it("shows how many things wait on 工单, in the rail and in the tab bar, and nowhere else", () => {

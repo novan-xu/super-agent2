@@ -59,8 +59,14 @@ export function followLink(event: MouseEvent, go: () => void): void {
   go();
 }
 
+export interface Toast {
+  readonly message: string;
+  readonly tone: "success" | "error";
+}
+
 interface PageFrameProps {
   readonly view: PageView;
+  readonly bare?: boolean;
   readonly subtitle?: string | null | undefined;
   readonly heading?: string | undefined;
   readonly back?: ReactNode;
@@ -72,8 +78,11 @@ interface PageFrameProps {
   readonly desktop?: boolean;
 }
 
-export function PageFrame({ view, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
+export function PageFrame({ view, bare = false, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
   const id = useId();
+  if (bare) return <div className="body body--bare" onClick={onClick}>
+    <div className={fill ? "main is-fill" : "main"} id={id} tabIndex={-1}>{children}</div>
+  </div>;
   const hideTitle = back === undefined && (headerTabs !== undefined || desktop && subtitle == null);
   const headerClass = headerTabs !== undefined ? "top top--workbench" : desktop && hideTitle && actions === undefined ? "top sr-only" : "top";
   return <div className="body" onClick={onClick}>
@@ -103,7 +112,7 @@ export interface ShellProps {
   readonly headerTabs?: ReactNode;
   readonly fill: boolean;
   readonly subtitle?: string | null | undefined;
-  readonly toast: string | null;
+  readonly toast: Toast | null;
   readonly waiting: number;
   readonly settingsCount?: number;
   readonly hasPeers?: boolean;
@@ -232,9 +241,9 @@ export function Shell(props: ShellProps) {
       </div>
       <div className="toasts" aria-live="polite">
         {props.toast === null ? null : (
-          <div className="toast toast--bad" role="status">
-            <Icon name="alert" />
-            <span>{props.toast}</span>
+          <div className={props.toast.tone === "success" ? "toast toast--ok" : "toast toast--bad"} role="status">
+            <Icon name={props.toast.tone === "success" ? "check" : "alert"} />
+            <span>{props.toast.message}</span>
           </div>
         )}
       </div>

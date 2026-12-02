@@ -1248,7 +1248,14 @@ The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion,
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
 The flow's revision and check status floats over the canvas as an OpenBot HUD next to the zoom and node toolbars, and the head of 流程 is a floating bar with the same repository dropdown and the selected flow's toolbar.
 The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
-The 其他 page groups flows, remote access, settings and system status.
+The 其他 page groups flows, remote access, settings and system status in OpenBot's inset link groups.
+设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
+Each simple preference is a row with its label and a short description on the left and its control on the right, in OpenBot's cards with inset dividers.
+Machines, repositories, inbox sources, GitHub accounts, brain links, push devices, engine tables and session seeds are link rows that open a sub-page at `/settings/<section>?detail=<item>`, whose header shows the section as a crumb back to the list.
+Edits that are saved together, such as an engine's difficulty table, a machine's storage folders, the load thresholds, a repository alias, the summary time and the OpenAI budget, collect in OpenBot's save bar at the bottom of the page with 还原 and 保存, and switches and selects that save at once stay immediate.
+Invalid values show an inline error under their row, and saved changes and failures show a toast.
+Usage tables and the topic list use the same cards, and wide tables scroll inside their card on phones.
+On phones, 其他 is the settings list, and each section and sub-page opens with a back button in the page header.
 Flows open as a canvas on desktop and as a read-only sequence on phones, with schedules available from the trigger filter.
 List and settings pages share the same grouped surfaces and focus treatments in both themes.
 

@@ -153,10 +153,6 @@ label,
   cursor: pointer;
 }
 
-.card-pad {
-  padding: var(--openbot-space-4);
-}
-
 .card-title {
   color: var(--openbot-text-primary);
   font-size: var(--openbot-text-lg);

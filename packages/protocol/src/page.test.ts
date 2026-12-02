@@ -50,6 +50,15 @@ describe("pageRoute", () => {
     expect(pageRoute("/conversations", "?scope=transfer")).toEqual({ view: "transfer" });
   });
 
+  it("links to a settings detail page and drops an empty or oversized detail", () => {
+    const route = { view: "settings", section: "repositories", detail: "owner/project" } as const;
+    expect(pagePath(route)).toBe("/settings/repositories?detail=owner%2Fproject");
+    expect(pageRoute("/settings/repositories", "?detail=owner%2Fproject")).toEqual(route);
+    expect(pageRoute("/settings/machines", "?detail=")).toEqual({ view: "settings", section: "machines" });
+    expect(pageRoute("/settings/machines", `?detail=${"x".repeat(201)}`)).toEqual({ view: "settings", section: "machines" });
+    expect(pageRoute("/settings", "?detail=mac")).toEqual({ view: "settings" });
+  });
+
   it("reads the legacy Memory URL as the Memory settings section", () => {
     for (const path of ["/memory", "/memory/"]) {
       const route = pageRoute(path);

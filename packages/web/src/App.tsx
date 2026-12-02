@@ -16,7 +16,7 @@ import type { Verdict } from "./live/waiting.js";
 import { Icon } from "./parts/icons.js";
 import { AllowanceDetails, AllowanceRings } from "./parts/Allowance.js";
 import { addressOf, addressPath, conversationPage, type Address, type Navigate, type TicketOrigin } from "./parts/route.js";
-import { followLink, HubStatus, workspaceDestinations, PageFrame, Shell, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
+import { followLink, HubStatus, workspaceDestinations, PageFrame, Shell, type Toast, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
 import { TicketPopup } from "./parts/TicketPopup.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
 import { FilePreviewPage, FilePreviewProvider } from "./parts/FilePreview.js";
@@ -35,7 +35,7 @@ import type { ProjectItem } from "./views/ProjectTabs.js";
 import { FlowsView } from "./views/FlowsView.js";
 import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDialogs.js";
 import { CanvasWorkbench } from "./views/CanvasWorkbench.js";
-import { type SettingsActions, settingsSectionEnabled, SettingsView } from "./views/SettingsView.js";
+import { type SettingsActions, settingsRoute, settingsSectionEnabled, SettingsView, type ToastTone } from "./views/SettingsView.js";
 import { RemoteView } from "./views/RemoteView.js";
 import { MoreView } from "./views/MoreView.js";
 import { TodosView } from "./views/TodosView.js";
@@ -148,7 +148,7 @@ interface RoutedPageProps {
   readonly transferAvailable: boolean | undefined;
   readonly push: ReturnType<typeof pushPhase>;
   readonly togglePush: () => void;
-  readonly showToast: (message: string) => void;
+  readonly showToast: (message: string, tone?: ToastTone) => void;
 }
 
 type SecondaryProps = Omit<RoutedPageProps, "controller" | "page"> & { readonly showFailure: (failure: Failure) => void };
@@ -161,10 +161,10 @@ function SecondaryPage({ showFailure, ...props }: SecondaryProps) {
 
 export function App() {
   const now = useNow();
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
-  const showToast = useCallback((message: string) => {
-    setToast(message);
+  const showToast = useCallback((message: string, tone: ToastTone = "error") => {
+    setToast({ message, tone });
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
   }, []);
@@ -257,8 +257,10 @@ export function App() {
         }} />
       {workspace.outside === undefined ? null : <div className="desktop-outside">
         <FilePreviewProvider open={openPreview}>
-          <SecondaryPage {...routed} showFailure={showFailure} address={workspace.outside.address} desktop back={
-            <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back" href={addressPath(workspaceAddress)} aria-label={text("workspace.back")} title={text("workspace.back")}
+          <SecondaryPage {...routed} showFailure={showFailure} address={workspace.outside.address} desktop back={workspace.outside.address.route.view === "settings"
+            ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button settings-page-close" href={addressPath(workspaceAddress)} aria-label={text("settings.close")} title={text("settings.close")}
+              onClick={(event) => followLink(event, returnToWorkspace)}><Icon name="x" /></a>
+            : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back" href={addressPath(workspaceAddress)} aria-label={text("workspace.back")} title={text("workspace.back")}
               onClick={(event) => followLink(event, returnToWorkspace)}><Icon name="back" /></a>
           } />
         </FilePreviewProvider>
@@ -416,6 +418,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
 
   const inRepositories = route.view === "settings" && "section" in route && route.section === "repositories";
   const section = route.view === "settings" && "section" in route ? route.section : null;
+  const settingsDetail = route.view === "settings" && "detail" in route ? route.detail : undefined;
+  const [settingsTitle, setSettingsTitle] = useState<string | null>(null);
   const phoneSettingsIndex = !desktop && route.view === "settings" && section === null;
   const inMore = route.view === "more" || phoneSettingsIndex;
   useEffect(() => {
@@ -569,36 +573,40 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
         setAppearance((current) => ({ ...current, ...change }));
         window.dispatchEvent(new Event(appearanceEvent));
       },
+      notify: (message, tone) => showToast(message, tone),
     }),
-    [controller],
+    [controller, showToast],
   );
   const known = useMemo(() => new Map(page.tickets.open.map((ticket) => [ticket.id, ticket])), [page.tickets.open]);
 
   const { linked, model } = page.brain;
+  const phoneSettingsDetail = !desktop && section !== null && settingsDetail !== undefined && settingsTitle !== null;
+  const backTarget: PageRoute = phoneSettingsDetail ? settingsRoute(section) : { view: "more" };
+  const backLabel = phoneSettingsDetail ? text("settings.backTo", { name: text(`settings.section.${section}`) }) : text("navigation.backToMore");
   const backToMore = !desktop && (section !== null || inFlows || route.view === "remote") ? (
-    <a className={section === null ? "ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back" : "ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back set-back"} href={pagePath({ view: "more" })}
-      aria-label={text("navigation.backToMore")} title={text("navigation.backToMore")}
-      onClick={(event) => followLink(event, () => backOnPhone({ view: "more" }))}><Icon name="back" /></a>
+    <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back" href={pagePath(backTarget)}
+      aria-label={backLabel} title={backLabel}
+      onClick={(event) => followLink(event, () => backOnPhone(backTarget))}><Icon name="back" /></a>
   ) : undefined;
+  const inSettings = route.view === "settings" && !inMore;
+  const remoteReturn = peer === undefined ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="ui-text-truncate">{peer}</span><span>{text("remote.back")}</span></a>;
+  const newMemory = section === "memory" ? (
+    <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={openAdding}>
+      <Icon name="plus" />
+      {text("memory.new")}
+    </button>
+  ) : null;
 
   return (
     <PageFrame
       view={inMore ? "more" : viewOf(route, origin)}
       desktop={desktop}
       onClick={linkedClick}
-      fill={inConversation || inTransfer || inWorkbench || inFlows}
-      back={back ?? backToMore}
-      heading={!desktop && section !== null ? text(`settings.section.${section}`) : undefined}
-      subtitle={desktop && section !== null ? text(`settings.section.${section}`) : null}
-      actions={section !== "memory" && peer === undefined ? undefined : <>
-        {peer === undefined ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="ui-text-truncate">{peer}</span><span>{text("remote.back")}</span></a>}
-        {section === "memory" ? (
-          <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={openAdding}>
-            <Icon name="plus" />
-            {text("memory.new")}
-          </button>
-        ) : null}
-      </>}
+      fill={inConversation || inTransfer || inWorkbench || inFlows || inSettings}
+      bare={desktop && inSettings}
+      back={desktop && inSettings ? undefined : back ?? backToMore}
+      heading={!desktop && section !== null ? (phoneSettingsDetail ? settingsTitle : null) ?? text(`settings.section.${section}`) : undefined}
+      actions={newMemory === null && remoteReturn === null ? undefined : <>{remoteReturn}{newMemory}</>}
     >
       {inConversation ? (
         <ConversationView
@@ -695,6 +703,10 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           memory={<MemoryView memory={page.memory} actions={memoryActions} adding={addingMemory} closeAdding={closeAdding} now={now} />}
           allowance={<AllowanceDetails report={page.allowance} now={now} refresh={() => void controller.refreshAllowance()} />}
           section={section}
+          detail={settingsDetail}
+          close={desktop ? back : undefined}
+          pageActions={desktop && (newMemory !== null || remoteReturn !== null) ? <>{remoteReturn}{newMemory}</> : undefined}
+          titleChanged={setSettingsTitle}
           sectionCounts={settingsCounts}
           settings={page.settings}
           tickets={page.tickets.open}
