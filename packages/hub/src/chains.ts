@@ -122,8 +122,8 @@ export const reassignableStates: readonly string[] = ["waiting", "working", "ver
 
 export interface ChainStarter {
   start(given: OwnerStart): Promise<StartOutcome>;
-  choose(given: OwnerChange): Promise<StartOutcome>;
-  reassign(given: OwnerChange): Promise<StartOutcome>;
+  choose(given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome>;
+  reassign(given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome>;
 }
 
 export type Tell = (ticket: number, notice: string, prompt: string, hidden?: boolean, screenshots?: readonly ScreenshotReport[]) => void;
@@ -558,8 +558,8 @@ export function createChains(options: ChainsOptions): Chains {
     };
   };
 
-  const choose = async (given: OwnerChange): Promise<StartOutcome> => {
-    if (!(await isOwner(given.assertion))) {
+  const choose = async (given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome> => {
+    if (turn === undefined && !(await isOwner(given.assertion))) {
       return { ok: false, error: "forbidden" };
     }
     const ticket = tickets.get(given.ticket);
@@ -581,7 +581,7 @@ export function createChains(options: ChainsOptions): Chains {
           throw new TicketError(`Ticket ${ticketReference(ticket)} is no longer pending`);
         }
         writes.ownerChoice(ticket.id, owner);
-      });
+      }, turn);
     } catch (error) {
       if (error instanceof TicketError) {
         return { ok: false, error: "conflict" };
@@ -592,8 +592,8 @@ export function createChains(options: ChainsOptions): Chains {
     return { ok: true, tickets: now === undefined ? [] : [now] };
   };
 
-  const reassign = async (given: OwnerChange): Promise<StartOutcome> => {
-    if (!(await isOwner(given.assertion))) {
+  const reassign = async (given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome> => {
+    if (turn === undefined && !(await isOwner(given.assertion))) {
       return { ok: false, error: "forbidden" };
     }
     const ticket = tickets.get(given.ticket);
@@ -620,7 +620,7 @@ export function createChains(options: ChainsOptions): Chains {
         }
         writes.ownerChoice(ticket.id, owner);
         writes.choose(ticket.id, run);
-      });
+      }, turn);
     } catch (error) {
       if (error instanceof TicketError) {
         return { ok: false, error: "conflict" };

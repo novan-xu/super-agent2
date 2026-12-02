@@ -177,7 +177,7 @@ export function createTodos(database: HubDatabase, clock: Clock, conversations: 
       return list(id);
     },
     reorderList: ordering("todo_lists", "archived = 0"),
-    handoff(id: string): string {
+    handoff(id: string, delegated = false): string {
       const todo = item(id);
       if (todo.topic !== null) return conversations.get(todo.topic)?.id ?? todo.topic;
       const message = [
@@ -189,7 +189,7 @@ export function createTodos(database: HubDatabase, clock: Clock, conversations: 
       const { topic } = conversations.sendToNewDailyTopic(message, (topic) => {
         const at = clock.now();
         completeHandoff.run(topic, at, at, id);
-      }, "todo");
+      }, "todo", { delegated });
       changed();
       return topic.id;
     },

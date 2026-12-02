@@ -74,7 +74,7 @@ export function createVoice(options: VoiceToolSources & {
         return { status: 502, body: { error: "unavailable" } };
       }
     },
-    confirm: async (owner: string, id: string, request: VoiceConfirmation) => {
+    confirm: async (owner: string, id: string, request: VoiceConfirmation, source?: { delegated?: boolean; ownerSession?: { subject: string; origin: string } }) => {
       const call = lookup(owner, id);
       if (call === undefined) return expired;
       if (call.sent) return { status: 409, body: { error: "conflict", reason: "already_sent" } };
@@ -82,7 +82,7 @@ export function createVoice(options: VoiceToolSources & {
       call.submitting = true;
       try {
         const sent = await options.conversations.sendOwner({
-          id, text: call.proposal.summary, attachments: [], scope: call.scope, voiceTranscript: request.transcript,
+          ...source, id, text: call.proposal.summary, attachments: [], scope: call.scope, voiceTranscript: request.transcript,
         });
         if (!sent.ok) return conflict;
         call.sent = true;

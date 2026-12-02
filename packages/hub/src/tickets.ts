@@ -265,7 +265,7 @@ export interface TicketService {
   repairRecord(id: number): RepairRecord | undefined;
   lineage(id: number): Ticket[];
   repair(id: number, by: RepairOpener, words: string, turn?: TicketTurn): RepairOutcome;
-  giveUp(id: number, reason: GeneratedText, words: string): GiveUpOutcome;
+  giveUp(id: number, reason: GeneratedText, words: string, turn?: TicketTurn): GiveUpOutcome;
   forIssue(repository: string, number: number): Ticket[];
   waitingFor(id: number): Ticket[];
   reviews(): TicketReviewCount[];
@@ -1690,7 +1690,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         throw error;
       }
     },
-    giveUp: (id, reason, words) => {
+    giveUp: (id, reason, words, turn) => {
       const given = GeneratedText.parse(reason);
       const current = get(id);
       if (current === undefined) {
@@ -1703,7 +1703,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       const opened = change((writes) => {
         writes.move(id, "stopped", given);
         return repairs ? writes.openRepair(id, "owner", words.trim()) : null;
-      });
+      }, turn);
       const ticket = get(id);
       const repair = opened === null ? null : (get(opened) ?? null);
       if (ticket === undefined) {
