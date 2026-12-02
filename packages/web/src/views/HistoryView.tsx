@@ -35,10 +35,10 @@ const HistoryRow = memo(function HistoryRow({ ticket, query, href, open, now }: 
   const review = toReview(ticket);
   return (
     <a className="lrow" id={`ticket-${ticket.id}`} href={href} onClick={(event) => followLink(event, () => open(ticket.id))}>
-      <PhaseStatus phase={line.how} />
       <span className="lrow-main">
         <span className="lrow-title"><TicketCodeLabel code={ticket.code} /> {chineseOf(ticket.title)}</span>
         <span className="lrow-meta">
+          <PhaseStatus phase={line.how} />
           <span className="chip">{text(kindKey(ticket))}</span>
           <RepairChip ticket={ticket} />
           {repository === null ? null : (
@@ -105,7 +105,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
     search(query);
   };
   return (
-    <div className="page" ref={container}>
+    <div className="page history-page" ref={container}>
       <div className="toolbar">
         <div className="search">
           <Icon name="search" />
@@ -114,6 +114,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
             type="search"
             value={draft}
             aria-label={text("history.search")}
+            placeholder={text("history.search")}
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => {
@@ -157,7 +158,7 @@ export function HistoryView({ history, ticketHref, openTicket, search, more, ret
         </div>
       ) : null}
       {history.tickets.length === 0 || history.status === "failed" ? null : (
-        <div className="list" aria-label={text("history.list")} aria-busy={!ready}>
+        <div className="list history-list" aria-label={text("history.list")} aria-busy={!ready}>
           {history.tickets.map((ticket) => (
             <HistoryRow key={ticket.id} ticket={ticket} query={history.applied} href={ticketHref(ticket.id)} open={openTicket} now={now} />
           ))}

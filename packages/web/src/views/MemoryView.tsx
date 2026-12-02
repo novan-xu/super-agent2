@@ -212,7 +212,7 @@ export function MemoryView({ memory, actions, adding, closeAdding, now }: Memory
   const pending = memory.suggestions.map((suggestion) => suggestionView(suggestion, memory.memories));
   const empty = memory.loaded && !adding && memory.memories.length === 0 && pending.length === 0;
   return (
-    <div className="page page--narrow">
+    <div className="page page--narrow memory-page">
       {adding ? (
         <div className="mem-new">
           <Editor original="" label={text("memory.new")} scope={memory.sharing ? "local" : undefined} save={actions.add} done={closeAdding} />
@@ -230,7 +230,7 @@ export function MemoryView({ memory, actions, adding, closeAdding, now }: Memory
             <h2 id="memory-pending">{text("memory.pending")}</h2>
             <span className="count count--hot">{pending.length}</span>
           </div>
-          <div className="mem-list" role="list" aria-labelledby="memory-pending">
+          <div className="mem-list memory-pending" role="list" aria-labelledby="memory-pending">
             {pending.map((view) => (
               <SuggestionRow key={view.suggestion.id} view={view} sharing={memory.sharing === true} decide={actions.decide} now={now} />
             ))}

@@ -1223,6 +1223,10 @@ The [Open Design prototype](ui/openbot-redesign/super-agent-openbot.html) and it
 [OpenBot's implemented source](https://github.com/nightly-labs/openbot/tree/5bc376e4d778c0ff98833aae9266706a18f75935) governs interface details such as surfaces, type, controls and motion.
 Super Agent keeps its own logo, Simplified Chinese labels and owner-selected accent.
 The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
+The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
+The 其他 page groups flows, remote access, settings and system status.
+Flows open as a canvas on desktop and as a read-only sequence on phones, with schedules available from the trigger filter.
+List and settings pages share the same grouped surfaces and focus treatments in both themes.
 
 A brain turn that opens or arranges work waiting for the owner shows a compact start card in its own topic.
 The card retains the arrangement fingerprint from that turn and uses the live start choices and the same owner start route as 工作台.

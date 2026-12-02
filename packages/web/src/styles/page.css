@@ -847,7 +847,7 @@ dialog.voice-dialog { width: min(34rem, calc(100% - 2rem)); max-width: none; pad
   .flows-schedule-review p { margin: 0; white-space: pre-wrap; }
   .flows-steps { display: grid; }
   .flows-revisions { display: none; }
-  .flows-dialog.dlg { width: 100%; max-width: 100%; max-height: 88dvh; margin: auto 0 0; border-radius: var(--radius-md) var(--radius-md) 0 0; }
+  .flows-dialog.dlg { width: 100%; max-width: 100%; max-height: 88dvh; margin: auto 0 0; }
 }
 .flows-module-pin { margin: 0; overflow-wrap: anywhere; }
 .flows-module-diff { display: grid; gap: 2px; margin: 0; padding-inline-start: 16px; font-size: var(--text-sm); overflow-wrap: anywhere; }

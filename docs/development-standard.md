@@ -42,11 +42,13 @@ The same install command runs on the macOS and Windows Woodpecker workers.
 The lockfile verifies the Playwright packages, and the browser installer verifies the pinned Chrome Headless Shell archive with SHA-256 before extraction.
 When updating Playwright, update the browser download version and checksums in `tools/page-dev/src/chromium.ts` to match the release.
 Run `pnpm check` for all checks or run `pnpm layout` after `pnpm build` to rerun the browser checks alone.
-The check opens the built page in the page development harness with sample data and checks horizontal overflow and key element bounds at 390 × 844 and 1440 × 900 in the light theme.
+The check opens the built page in the page development harness with sample data and checks key element bounds at 390 × 844 and 1440 × 900.
+It also checks phone overflow at 320 and 390 px in light and dark.
 Long code blocks, tables, repository tabs and the flow canvas may scroll inside their own bounded containers.
 
 After `pnpm build`, use `pnpm screenshot --view transfer --width phone --out <dir>` to capture the transfer view with its HTML preview open.
-The view names are `code`, `daily`, `topics`, `pane-layout`, `linked-panes`, `workbench-canvas`, `workbench-portrait`, `workbench-start`, `workbench-hold`, `workbench-stuck`, `workbench-question`, `flows`, `flows-canvas`, `flows-menu`, `flows-new-repository`, `flows-new-local`, `ticket`, `code-preview`, `daily-preview`, `ticket-preview`, `transfer`, `settings`, `more`, `appearance`, `machines`, `models`, `repositories`, `memory`, `todos`, `todos-planned`, `todos-lists`, `todo-detail`, `todo-reminders`, `connections`, `flows-triggers`, `flows-proposals`, `flows-modules`, `flows-folder-trigger`, `history`, `remote` and `remote-conversation`.
+Repeat `--view` to capture several named views with the same fixture, theme and viewport options.
+The view names are `code`, `daily`, `topics`, `pane-layout`, `linked-panes`, `workbench-canvas`, `workbench-portrait`, `workbench-start`, `workbench-hold`, `workbench-stuck`, `workbench-question`, `flows`, `flows-canvas`, `flows-menu`, `flows-new-repository`, `flows-new-local`, `ticket`, `code-preview`, `daily-preview`, `ticket-preview`, `transfer`, `settings`, `more`, `appearance`, `machines`, `models`, `repositories`, `memory`, `todos`, `todos-planned`, `todos-lists`, `todo-detail`, `todo-reminders`, `connections`, `flows-triggers`, `flows-proposals`, `flows-modules`, `flows-folder-trigger`, `history`, `remote`, `remote-conversation`, `usage` and `voice`.
 Omit `--width` to capture both widths, or use `--width desktop` for the desktop width alone.
 The command writes PNGs named `<view>-<width>.png` to `--out`, then falls back to `SUPERAGENT2_ARTIFACTS_DIR` if set, or the current directory.
 Use `--desktop-width` and `--desktop-height` to capture a desktop view at a tablet viewport.
