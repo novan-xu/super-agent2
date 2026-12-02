@@ -12,6 +12,9 @@
   --sunk: #101010;
   --control-hover: #242424;
   --control-active: #2a2a2a;
+  --control-action: #f0f0f0;
+  --control-action-on: #141414;
+  --hover: rgb(255 255 255 / 6%);
   --fg: #ffffff;
   --fg-2: #dcdcdc;
   --muted: #979797;
@@ -69,6 +72,8 @@
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
+  --radius-card: 14px;
+  --radius-bubble: 22px;
   --radius-pill: 999px;
   --elev-ring: 0 0 0 1px var(--border);
   --elev-raised: 0 12px 32px rgb(0 0 0 / 10%);
@@ -91,7 +96,7 @@
   --icon-md: 16px;
   --icon-lg: 20px;
   --rail-w: 300px;
-  --stream-max: 760px;
+  --stream-max: 680px;
   --ctl-h: var(--control-lg);
 }
 :root[data-theme="light"] {
@@ -104,6 +109,7 @@
   --sunk: #f0f0f2;
   --control-hover: #f0f0f2;
   --control-active: #e8e8eb;
+  --hover: rgb(20 20 20 / 5%);
   --fg: #141414;
   --fg-2: #3a3a3c;
   --muted: #6b6b70;

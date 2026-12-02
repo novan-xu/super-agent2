@@ -374,6 +374,26 @@ describe("the hub's tools for the brain", () => {
 });
 
 describe("conversations for the page", () => {
+  it("creates a scoped topic and returns its latest visible summary without starting a turn", async () => {
+    const running = await start();
+    const headers = { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" };
+    const path = `${base(running)}/api/conversations`;
+    const response = await fetch(path, { method: "POST", headers, body: JSON.stringify({ title: " Nursery ", scope: { kind: "repository", repository: "demo/garden" } }) });
+    expect(response.status).toBe(201);
+    const { conversation } = await response.json() as { conversation: { id: string } };
+    expect(conversation).toMatchObject({ title: "Nursery", repository: "demo/garden", state: "idle" });
+    expect(running.conversations.detail(conversation.id)?.entries).toEqual([]);
+    running.conversations.send(conversation.id, "  The first message  ", []);
+    running.conversations.writeMailReview("hidden-preview", conversation.id, "Private prompt");
+    expect(running.conversations.list()).toContainEqual(expect.objectContaining({
+      id: conversation.id, preview: { text: "The first message", at: expect.any(Number), incoming: 0, awaitingAnswer: false },
+    }));
+    running.conversations.writePromptNotice("visible-preview", conversation.id, "  Ready\nfor review ");
+    expect(running.conversations.list()).toContainEqual(expect.objectContaining({
+      id: conversation.id, preview: { text: "Ready for review", at: expect.any(Number), incoming: expect.any(Number), awaitingAnswer: false },
+    }));
+  });
+
   it("refuses a message that is empty, not JSON, or for a conversation that does not exist", async () => {
     const running = await start();
     const conversation = running.conversations.create();

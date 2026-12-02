@@ -78,7 +78,7 @@ export interface BrainConnection {
 }
 
 export interface ConversationService {
-  create(): Conversation;
+  create(title?: string, system?: boolean, scope?: TopicScope): Conversation;
   rearrange(repository: string | null | undefined): Conversation | undefined;
   get(id: string): Conversation | undefined;
   list(limit?: number): Conversation[];
@@ -474,6 +474,31 @@ export function createConversationService(options: ConversationServiceOptions): 
   const assignmentTurn = connection.prepare("SELECT 1 FROM turns WHERE id = ? AND conversation_id = ? AND state = 'running' AND ticket_writes_revoked = 0");
   const changeTopicHistory = connection.prepare("UPDATE topic_history_revision SET revision = revision + 1");
   const selectConversations = connection.prepare("SELECT * FROM conversations WHERE merged_into IS NULL ORDER BY updated_at DESC, rowid DESC LIMIT ?");
+  const selectTopicPreview = connection.prepare(`
+    WITH latest AS (
+      SELECT body, created_at FROM conversation_entries
+      WHERE conversation_id = ?1 AND hidden = 0 AND kind IN ('owner', 'text', 'notice', 'delivery', 'question')
+      ORDER BY seq DESC LIMIT 1
+    )
+    SELECT coalesce((
+      SELECT substr(coalesce(
+        nullif(trim(json_extract(body, '$.text')), ''), json_extract(body, '$.attachments[0].name'),
+        json_extract(body, '$.report.zh'), json_extract(body, '$.title.zh'), json_extract(body, '$.questions[0].prompt'),
+        ''
+      ), 1, 240)
+      FROM latest
+    ), '') AS text,
+    (SELECT created_at FROM latest) AS message_at,
+    coalesce((
+      SELECT stream_seq FROM conversation_entries
+      WHERE conversation_id = ?1 AND hidden = 0 AND kind IN ('text', 'notice', 'delivery', 'question', 'chains')
+      ORDER BY stream_seq DESC LIMIT 1
+    ), 0) AS incoming,
+    EXISTS (
+      SELECT 1 FROM conversation_entries
+      WHERE conversation_id = ?1 AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL
+    ) AS awaiting_answer
+  `);
   const savePending = connection.prepare("INSERT INTO pending_topic_inputs (id, body, created_at) VALUES (?, ?, ?)");
   const listPending = connection.prepare("SELECT * FROM pending_topic_inputs ORDER BY created_at, rowid");
   const deletePending = connection.prepare("DELETE FROM pending_topic_inputs WHERE id = ?");
@@ -626,8 +651,12 @@ export function createConversationService(options: ConversationServiceOptions): 
   const withMerge = (row: unknown): Conversation => {
     const topic = toConversation(row);
     const sources = topic.mergedInto === undefined ? corrections.mergedSources(topic.id) : [];
+    const preview = selectTopicPreview.get(topic.id) as { text: string; message_at: number | null; incoming: number; awaiting_answer: number };
     return {
       ...topic,
+      ...(preview.text !== "" || preview.incoming > 0 ? {
+        preview: { text: preview.text.replace(/\s+/gu, " ").trim(), at: preview.message_at ?? undefined, incoming: preview.incoming, awaitingAnswer: preview.awaiting_answer === 1 },
+      } : {}),
       ...(corrections.pending(topic.id) ? { mergePending: true } : {}),
       ...(sources.length > 0 ? { mergedSources: sources } : {}),
     };
@@ -733,7 +762,9 @@ export function createConversationService(options: ConversationServiceOptions): 
   const emitEntry = (id: string) => {
     const row = selectStreamEntry.get(id);
     if (row !== undefined) {
-      emit({ type: "entry", ...toStreamEntry(row) });
+      const item = toStreamEntry(row);
+      if (item.entry.kind !== "tool") announce(item.topic.id);
+      emit({ type: "entry", ...item });
     }
   };
 
@@ -1255,8 +1286,12 @@ export function createConversationService(options: ConversationServiceOptions): 
     }
   });
 
-  const create = (title = "", system = false): Conversation => {
-    const id = storeTopic(options.database, clock.now(), title, { system, titleOrigin: title === "" && !system ? "automatic" : "owner" });
+  const create = (title = "", system = false, scope?: TopicScope): Conversation => {
+    const id = storeTopic(options.database, clock.now(), title, {
+      system, titleOrigin: title === "" && !system ? "automatic" : "owner",
+      ...(scope?.kind === "code" ? { needsRepository: true } : {}),
+      ...(scope?.kind === "repository" ? { repository: scope.repository } : {}),
+    });
     const conversation = get(id);
     if (conversation === undefined) {
       throw new Error(`Conversation ${id} was not stored`);

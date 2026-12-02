@@ -157,6 +157,7 @@ export const voiceApi = {
 export const hubApi = {
   rearrange: (repository: string | null | undefined) => call("/api/workbench/rearrange", ConversationResponse, { repository }),
   conversations: () => call("/api/conversations?all=1", ConversationList),
+  createTopic: (title: string, scope: TopicScope) => call("/api/conversations", ConversationResponse, { title, scope }),
   detail: (id: string) => call(conversationPath(id), ConversationDetail),
   send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal }: SendAttempt = {}) =>
     call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage }, "POST", signal),

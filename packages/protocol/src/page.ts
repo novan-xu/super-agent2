@@ -11,8 +11,8 @@ export type PageView = (typeof pageViews)[number];
 export type PageRoute =
   | { readonly view: "home" }
   | { readonly view: "conversations"; readonly conversation: string | null; readonly scope?: TopicScope | undefined; readonly entry?: string | undefined }
-  | { readonly view: "code"; readonly conversation: string | null; readonly repository?: string | undefined; readonly entry?: string | undefined }
-  | { readonly view: "daily"; readonly conversation: string | null; readonly entry?: string | undefined }
+  | { readonly view: "code"; readonly conversation: string | null; readonly repository?: string | undefined; readonly entry?: string | undefined; readonly stream?: true | undefined }
+  | { readonly view: "daily"; readonly conversation: string | null; readonly entry?: string | undefined; readonly stream?: true | undefined }
   | { readonly view: "tickets"; readonly repository?: string | null | undefined }
   | { readonly view: "ticket"; readonly ticket: number }
   | { readonly view: "settings"; readonly section: SettingsSection }
@@ -81,8 +81,9 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
     const repository = ProjectName.safeParse(params.get("repository"));
     const entry = MessageId.safeParse(params.get("entry"));
     const focused = conversation !== undefined && entry.success ? { entry: entry.data } : {};
-    if (view === "daily") return { view, conversation: conversation ?? null, ...focused };
-    if (view === "code") return { view, conversation: conversation ?? null, ...(repository.success ? { repository: repository.data } : {}), ...focused };
+    const stream = conversation === undefined && params.get("stream") === "1" ? { stream: true as const } : {};
+    if (view === "daily") return { view, conversation: conversation ?? null, ...focused, ...stream };
+    if (view === "code") return { view, conversation: conversation ?? null, ...(repository.success ? { repository: repository.data } : {}), ...focused, ...stream };
     if (conversation === undefined && params.get("scope") === "transfer") return { view: "transfer" };
     const scope: TopicScope | undefined = repository.success ? { kind: "repository", repository: repository.data }
       : params.get("scope") === "code" ? { kind: "code" } : params.get("scope") === "daily" ? { kind: "daily" } : undefined;
@@ -130,6 +131,7 @@ export function pagePath(route: PageRoute): string {
       const params = new URLSearchParams();
       if (route.view === "code" && route.repository !== undefined) params.set("repository", route.repository);
       if (route.entry !== undefined && route.conversation !== null) params.set("entry", route.entry);
+      if (route.stream === true && route.conversation === null) params.set("stream", "1");
       return params.size === 0 ? path : `${path}?${params}`;
     }
     case "conversations": {

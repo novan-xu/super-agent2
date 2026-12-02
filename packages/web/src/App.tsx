@@ -364,7 +364,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   useEffect(() => {
     if (desktop && inTransfer && transferAvailable === false) navigate({ view: "code", conversation: null }, true);
   }, [desktop, inTransfer, navigate, transferAvailable]);
-  const inStream = inConversation && conversationId === null;
+  const topicListOnly = !desktop && inConversation && conversationId === null && (!isTopic || route.stream !== true);
+  const inStream = inConversation && conversationId === null && !topicListOnly;
   const currentTopic = page.current?.id === conversationId ? page.current : null;
   const selectedTopic = currentTopic?.conversation ?? page.list.find((topic) => topic.id === conversationId);
   const preferredScope = useMemo(() => route.view === "daily" ? dailyScope
@@ -375,7 +376,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     if (!isTopic || conversationId === null || selectedTopic === undefined || preferredScope === scope) return;
     navigate(conversationPage(conversationId, scope, route.entry), true);
   }, [conversationId, isTopic, navigate, preferredScope, route, scope, selectedTopic]);
-  const streamRoute = useMemo(() => conversationPage(null, scope), [scope]);
+  const listRoute = useMemo(() => conversationPage(null, scope), [scope]);
+  const streamRoute = useMemo(() => conversationPage(null, scope, undefined, desktop ? undefined : true), [desktop, scope]);
   const repositories = useMemo(() => {
     const workProjects = page.tickets.open.map((ticket) => ({ repository: ticketProject(ticket) }));
     for (const card of page.waiting.cards) if (card.kind !== "hold") workProjects.push({ repository: ticketProject(card.ticket) });
@@ -457,6 +459,12 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   const conversationHref = useCallback((conversation: string) => pagePath(topicRoute(conversation)), [topicRoute]);
   const openConversation = useCallback((conversation: string) => navigate(topicRoute(conversation)), [navigate, topicRoute]);
   const openStream = useCallback(() => navigate(streamRoute), [navigate, streamRoute]);
+  const createTopic = async (title: string) => {
+    const topic = await controller.createTopic(title, scope);
+    if (topic === undefined) return false;
+    navigate(conversationPage(topic.id, scopeOfTopic(topic, scope)));
+    return true;
+  };
   const send = useCallback(
     (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) =>
       controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id),
@@ -618,6 +626,13 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           openStream={openStream}
           requestPicker={requestPicker} pickerOpened={pickerOpened}
           repositoryFilter={codePage ? <RepositoryFilter projects={repositories} value={codeRepository} select={selectCodeRepository} /> : undefined}
+          browser={{ phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
+            repositoryLabel: (repository) => repositories.find((project) => project.repository === repository)?.label.split("/").at(-1) ?? repository.split("/").at(-1) ?? repository,
+            scopeNavigation: desktop ? <nav className="topic-scope" aria-label={text("conversation.destination")}>
+              {(["code", "daily", ...(transferAvailable ? ["transfer"] as const : [])] as const).map((destination) => <a key={destination}
+                href={hrefOf(destination)} aria-current={destination === (codePage ? "code" : "daily") ? "page" : undefined}
+                onClick={(event) => followLink(event, () => navigate(destinationOf(destination)))}>{text(`conversation.${destination}`)}</a>)}
+            </nav> : undefined }}
           send={send}
           previewStream={previewStream}
           stop={stop}

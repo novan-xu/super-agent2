@@ -35,6 +35,8 @@ describe("pageRoute", () => {
       ["/tickets?repository=owner%2Fproject", { view: "tickets", repository: "owner/project" }],
       ["/code/topic?repository=owner%2Fproject&entry=entry-id", { view: "code", conversation: "topic", repository: "owner/project", entry: "entry-id" }],
       ["/daily/topic?entry=entry-id", { view: "daily", conversation: "topic", entry: "entry-id" }],
+      ["/code?repository=owner%2Fproject&stream=1", { view: "code", conversation: null, repository: "owner/project", stream: true }],
+      ["/daily?stream=1", { view: "daily", conversation: null, stream: true }],
     ] as const;
     for (const [path, expected] of pages) {
       const url = new URL(path, "https://example.test");

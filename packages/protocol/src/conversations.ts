@@ -50,6 +50,12 @@ export const Conversation = z.object({
   provider: Provider.nullable(),
   createdAt: z.number().int(),
   updatedAt: z.number().int(),
+  preview: z.object({
+    text: z.string(),
+    at: z.number().int().optional(),
+    incoming: z.number().int().nonnegative(),
+    awaitingAnswer: z.boolean(),
+  }).optional(),
 });
 export type Conversation = z.infer<typeof Conversation>;
 

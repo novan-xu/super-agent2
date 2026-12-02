@@ -72,6 +72,9 @@ const shapes = {
     </>
   ),
   back: <path d="M15 5l-7 7 7 7" />,
+  panel: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M9 5v14" /></>,
+  filter: <path d="M4 5h16l-6 7v5l-4 2v-7z" />,
+  sliders: <path d="M4 6h16m-11-3v6M4 12h16m-5-3v6M4 18h16m-12-3v6" />,
   ext: <path d="M8 16L16 8M9.5 8H16v6.5" />,
   download: <path d="M12 3.5v11m-4-4 4 4 4-4M5 16v4h14v-4" />,
   machine: (

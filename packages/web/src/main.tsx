@@ -8,6 +8,7 @@ import "./styles/page.css";
 import "./styles/todos.css";
 import "./styles/workspace.css";
 import "./styles/shell.css";
+import "./styles/topics.css";
 
 document.title = text("app.name");
 
