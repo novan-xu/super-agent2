@@ -300,6 +300,12 @@ const views = {
     targets: { "waiting question": ".wb-question .question-card", "question options": ".wb-question .question-option" },
     prepare: (page) => showBoardCard(page, ".wb-question"),
   },
+  "withdrawn-question": {
+    route: (fixture) => ({ view: "conversations", conversation: fixture.codeTopic }),
+    ready: ".question-card--withdrawn",
+    targets: { ...composer, "withdrawn question": ".question-card--withdrawn", "withdrawal reason": ".question-card--withdrawn [role=status]" },
+    prepare: (page) => showBoardCard(page, ".question-card--withdrawn"),
+  },
   flows: {
     route: { view: "flows" },
     ready: ".flows-list .flows-item",

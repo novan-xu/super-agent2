@@ -69,4 +69,18 @@ describe("question cards", () => {
     expect(host.querySelector<HTMLButtonElement>(".question-card button")?.disabled).toBe(false);
   });
 
+  it("replaces a pending question in the stream with a read-only card and its withdrawal reason", async () => {
+    const render = (entry: QuestionEntry) => {
+      const item: StreamEntry = { position: 1, entry, topic: { id: entry.conversation, title: "Topic", repository: "owner/repo" } };
+      return root.render(<TopicStream streamKey="code" state={null} stream={{ ...initialTopicStream, entries: [item] }} scope={{ kind: "code" }} list={[]} online now={entry.at}
+        following={{ current: true }} hrefOf={() => "#"} open={() => undefined} loadOlder={() => undefined} selectQuote={() => undefined} move={async () => false} openEdit={() => undefined} />);
+    };
+    await act(async () => render(card));
+    expect(host.querySelector("[data-entry=card] fieldset")).not.toBeNull();
+    await act(async () => render({ ...card, answer: { kind: "withdrawn", reason: "范围已经确定", at: 2 } }));
+    const withdrawn = host.querySelector("[data-entry=card] .question-card--withdrawn");
+    expect(withdrawn?.textContent).toContain("选择范围");
+    expect(withdrawn?.querySelector('[role="status"]')?.textContent).toBe("已撤回：范围已经确定");
+    expect(withdrawn?.querySelector("input, button")).toBeNull();
+  });
 });

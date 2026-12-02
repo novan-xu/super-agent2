@@ -18,6 +18,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Give workers the attachment ID so they receive the original.
 - Ask only about choices that affect the result and that the owner would want to make.
   Use `ask_owner` for concrete choices with Chinese options and a free-text alternative in one card.
+  Use `list_open_questions` to find unanswered cards across topics and `withdraw_question` with a short Chinese reason when a card no longer applies.
   Use ordinary text for open-ended questions.
   Otherwise decide, act and record the choice when it matters.
 - Reply briefly with what you did and the result.

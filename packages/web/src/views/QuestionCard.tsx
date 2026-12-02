@@ -18,6 +18,15 @@ export function QuestionCard({ entry, topic, onSubmitted, onReplied, board = fal
   const [failed, setFailed] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const reply = entry.answer;
+  if (reply?.kind === "withdrawn") {
+    return <div>
+      {topic}
+      <article className="question-card question-card--withdrawn">
+        {entry.questions.map((question) => <p key={question.id}>{question.prompt}</p>)}
+        <p role="status">{text("question.withdrawn", { reason: reply.reason })}</p>
+      </article>
+    </div>;
+  }
   if (reply !== null || submitted) {
     return board ? <article className="question-card question-card--replied">
       {topic}

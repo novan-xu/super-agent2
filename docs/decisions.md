@@ -4541,3 +4541,13 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Chosen:** Opening a file from the ticket dialog reveals its workspace preview tab, and browser Back reopens the ticket.
 - **Why:** The preview stays in the resizable workspace and the ticket remains reachable in history.
 - **Other options:** Open a second modal or open a separate browser tab automatically.
+
+## 2026-12-02 — Withdrawing stale question cards (#500)
+
+- **Chosen:** Let the brain withdraw an unanswered card from any active turn without requesting owner confirmation, and offer a paginated list of open cards across topics.
+- **Why:** The brain can find a forgotten card even when it does not know the topic, and it can ask again if the choice becomes relevant.
+- **Other options:** Require explicit confirmation for each withdrawal or expose card states only in individual topic histories.
+
+- **Chosen:** Keep the withdrawn card and its reason in the conversation while dropping it from the workbench's pending cards.
+- **Why:** The owner can see why an earlier question no longer needs an answer.
+- **Other options:** Hide the card from the conversation as soon as it is withdrawn.

@@ -282,7 +282,7 @@ function seedSchedules(hub: Hub, topic: string, now: number): string[] {
   });
 }
 
-function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number): void {
+function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number, showWithdrawal: boolean): void {
   const insertTurn = hub.database.connection.prepare(`INSERT INTO turns
     (id, conversation_id, provider, model, state, started_at, ended_at, reason) VALUES (?, ?, 'gpt', 'layout', ?, ?, ?, ?)`);
   const failed = randomUUID();
@@ -306,6 +306,15 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number)
     id: "report", prompt: "下一步核对哪份记录？", required: true, multiple: false,
     options: [{ id: "latest", label: "本周记录", detail: recordId }, { id: "archive", label: "归档记录" }],
   }]);
+  if (showWithdrawal) {
+    const stale = hub.conversations.askOwner(topic, running, [{
+      id: "checklist", prompt: "还需要为温室巡检拟一份清单吗？", required: true, multiple: false,
+      options: [{ id: "yes", label: "拟一份" }, { id: "no", label: "不需要" }],
+    }]);
+    if (stale === undefined || hub.conversations.withdrawQuestion(stale, "本周的巡检清单已经整理完成。") !== "withdrawn") {
+      throw new Error("Could not seed a withdrawn question");
+    }
+  }
 }
 
 function seedOwnerActions(hub: Hub, ticket: number, stuck: number): void {
@@ -443,7 +452,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const card = hub.chains.cards().find((entry) => entry.ticket.id === startCard);
   if (card === undefined) throw new Error("Could not seed the conversation chain");
   for (const topic of [code, daily]) {
-    seedStreamDetails(hub, topic, detail, now);
+    seedStreamDetails(hub, topic, detail, now, topic === code);
     hub.database.connection.prepare(`INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, created_at, stream_seq)
       VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM conversation_entries WHERE conversation_id = ?), 'chains', ?, ?, ?, (SELECT COALESCE(MAX(stream_seq), 0) + 1 FROM conversation_entries))`)
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);

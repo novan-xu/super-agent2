@@ -92,6 +92,8 @@ export interface ConversationService {
   send(id: string, message: string, attachments?: readonly Attachment[], quotedMessage?: string): OwnerEntry | undefined;
   askOwner(conversation: string, turn: string, questions: readonly Question[]): string | undefined;
   answerQuestions(conversation: string, id: string, answers: readonly QuestionAnswer[]): OwnerEntry | undefined;
+  withdrawQuestion(id: string, reason: string): "withdrawn" | "settled" | "not_found";
+  listOpenQuestions(before: number, limit: number): { questions: OpenQuestion[]; before: number | null };
   readonly topics: TopicContext;
   previewStream(request: StreamPreviewRequest, signal?: AbortSignal): Promise<StreamPreview>;
   sendToStream(topic: string | undefined, message: string, attachments: readonly Attachment[], options?: StreamSendOptions): Promise<StreamEntry | undefined>;
@@ -290,6 +292,8 @@ const SessionRow = z.object({ session: z.string().nullable(), through: z.number(
 const BrainCommandRow = z.object({ conversation_id: z.string(), held: z.number().int(), reported: z.number().int() });
 
 const SeqRow = z.object({ seq: z.number().int() });
+const OpenQuestion = z.object({ card: z.string(), topic: z.string(), title: z.string(), prompt: z.string(), at: z.number().int(), position: z.number().int() });
+type OpenQuestion = z.infer<typeof OpenQuestion>;
 const StreamRow = EntryRow.extend({ stream_seq: z.number().int().positive(), topic_title: z.string(), repository: z.string().nullable(), needs_repository: z.number().int(), system: z.number().int(), code_system: z.number().int(), latest_owner: z.number().nullable() });
 
 function toConversation(row: unknown): Conversation {
@@ -477,6 +481,17 @@ export function createConversationService(options: ConversationServiceOptions): 
   const selectUnanswered = connection.prepare(
     "SELECT * FROM conversation_entries WHERE conversation_id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL ORDER BY seq DESC",
   );
+  const selectOpenQuestions = connection.prepare(`
+    SELECT e.id AS card, c.id AS topic, c.title, json_extract(e.body, '$.questions[0].prompt') AS prompt,
+      e.created_at AS at, e.stream_seq AS position
+    FROM conversation_entries e JOIN conversations c ON c.id = e.conversation_id
+    WHERE e.stream_seq < ? AND e.hidden = 0 AND e.kind = 'question' AND json_extract(e.body, '$.answer') IS NULL
+    ORDER BY e.stream_seq DESC LIMIT ?
+  `);
+  const withdrawQuestion = connection.prepare(`
+    UPDATE conversation_entries SET body = json_set(body, '$.answer', json_object('kind', 'withdrawn', 'reason', ?, 'at', ?))
+    WHERE id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL
+  `);
   const selectTopicPreview = connection.prepare(`
     WITH latest AS (
       SELECT body, created_at FROM conversation_entries
@@ -1652,6 +1667,19 @@ export function createConversationService(options: ConversationServiceOptions): 
     askOwner: (conversation, turn, questions) => {
       if (!known(conversation, turn)) return undefined;
       return addEntry({ conversation, turn, kind: "question", body: { questions, answer: null } });
+    },
+    withdrawQuestion: (id, reason) => {
+      if (withdrawQuestion.run(reason, clock.now(), id).changes === 0) {
+        const row = selectStreamEntry.get(id);
+        return row?.["kind"] === "question" ? "settled" : "not_found";
+      }
+      emitEntry(id);
+      return "withdrawn";
+    },
+    listOpenQuestions: (before, limit) => {
+      const rows = selectOpenQuestions.all(before, limit + 1);
+      const questions = rows.slice(0, limit).map((row) => OpenQuestion.parse(row));
+      return { questions, before: rows.length > limit ? questions.at(-1)?.position ?? null : null };
     },
     answerQuestions: (conversation, id, answers) => {
       const row = selectEntry.get(id);

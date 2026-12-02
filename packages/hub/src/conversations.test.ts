@@ -357,7 +357,7 @@ describe("the hub's tools for the brain", () => {
     const list = (await (await mcp(running, { jsonrpc: "2.0", id: 3, method: "tools/list" })).json()) as {
       result: { tools: { name: string; description: string }[] };
     };
-    expect(list.result.tools.map((tool) => tool.name)).toEqual(["run_command", "read_command", "stop_command", "read_quote", "set_topic_repository", "set_topic_title", "archive_topics", "merge_topics", "handover", "file_issue", "open_ticket", "open_task_ticket", "start_light_task", "answer_light_task", "list_tickets", "read_ticket", "message_worker", "record_decision", "stop_ticket", "open_repair_ticket", "follow_up_ticket", "propose_schedule", "list_schedules", "pause_schedule", "resume_schedule", "delete_schedule", "run_scheduled_light_task", "read_flow", "propose_flow_revision", "arrange_chains", "report_deployment", "proceed_ticket", "set_engine_row", "read_allowance", "recheck_machines", "choose_defaults", "merge_ticket", "guide_ticket", "describe_stuck", "remember", "recall", "forget", "ask_owner", "read_topic_board", "read_topic_history", "search_topic_history", "read_seed_material"]);
+    expect(list.result.tools.map((tool) => tool.name)).toEqual(["run_command", "read_command", "stop_command", "read_quote", "set_topic_repository", "set_topic_title", "archive_topics", "merge_topics", "handover", "file_issue", "open_ticket", "open_task_ticket", "start_light_task", "answer_light_task", "list_tickets", "read_ticket", "message_worker", "record_decision", "stop_ticket", "open_repair_ticket", "follow_up_ticket", "propose_schedule", "list_schedules", "pause_schedule", "resume_schedule", "delete_schedule", "run_scheduled_light_task", "read_flow", "propose_flow_revision", "arrange_chains", "report_deployment", "proceed_ticket", "set_engine_row", "read_allowance", "recheck_machines", "choose_defaults", "merge_ticket", "guide_ticket", "describe_stuck", "remember", "recall", "forget", "ask_owner", "withdraw_question", "list_open_questions", "read_topic_board", "read_topic_history", "search_topic_history", "read_seed_material"]);
     expect(list.result.tools[0]?.description).toContain("in the hub container");
     expect(await (await mcp(running, { jsonrpc: "2.0", id: 4, method: "resources/list" })).json()).toMatchObject({ error: { code: -32601 } });
     expect((await mcp(running, undefined, "GET")).status).toBe(405);
@@ -1937,5 +1937,57 @@ describe("question cards", () => {
     running.conversations.send(topic.id, "我想换一个方案");
     expect(running.conversations.entries(topic.id).find((entry) => entry.id === id)).toMatchObject({ answer: { kind: "message", text: "我想换一个方案" } });
     expect(running.conversations.answerQuestions(topic.id, id, [])).toBeUndefined();
+  });
+
+  it("finds and withdraws a stale card across topics and updates the watching page", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const stale = service.create("旧话题").id;
+    const current = service.create("当前话题").id;
+    const brain = service.attach({ send: () => undefined, close: () => undefined });
+    brain.receive({ type: "hello", protocol: protocolVersion, running: [] });
+    const old = startToolTurn(brain, stale);
+    const card = service.askOwner(stale, old.turn, questions)!;
+    brain.receive({ type: "turn.finished", ...old, outcome: "completed", reason: null });
+    const scope = startToolTurn(brain, current);
+    const answered = service.askOwner(current, scope.turn, questions)!;
+    service.send(current, "已经回答");
+    const newest = service.askOwner(current, scope.turn, questions)!;
+    const call = (name: string, args: Record<string, unknown>) => requestBrainTool(running, name, args, scope);
+    const list = async (args = {}) => JSON.parse((await call("list_open_questions", args)).text) as { questions: { card: string }[]; before: number | null };
+    const first = await list({ limit: 1 });
+    expect(first).toMatchObject({ questions: [{ card: newest, topic: current }], before: expect.any(Number) });
+    expect(await list({ limit: 1, before: first.before })).toMatchObject({
+      questions: [{ card, topic: stale, title: "旧话题", prompt: "选择范围" }], before: null,
+    });
+    expect(service.get(stale)).toMatchObject({ pendingQuestions: [{ id: card }], preview: { awaitingAnswer: true } });
+
+    const { socket, received } = await pageSocket(running);
+    socket.send(JSON.stringify({ type: "watch", conversation: stale, snapshot: true }));
+    await until(() => received.some((message) => message.type === "topic.detail" && message.conversation.id === stale), socket);
+    const reason = "这项工作已经完成";
+    const answer = { kind: "withdrawn", reason, at: clock.now() };
+    expect(await call("withdraw_question", { card, reason: " " })).toMatchObject({ isError: true });
+    expect(await requestBrainTool(running, "withdraw_question", { card, reason })).toMatchObject({ isError: true, text: expect.stringContaining("active topic turn") });
+    expect(await call("withdraw_question", { card: "missing", reason })).toEqual({ isError: true, text: "No such question card." });
+    expect(await call("withdraw_question", { card: answered, reason })).toMatchObject({ isError: true, text: expect.stringContaining("already has an answer") });
+    expect(await call("withdraw_question", { card, reason: `  ${reason}  ` })).toMatchObject({ isError: false });
+    await until(() => received.some((message) => message.type === "entry" && message.entry.id === card && message.entry.kind === "question" && message.entry.answer?.kind === "withdrawn"), socket);
+    expect(received).toContainEqual(expect.objectContaining({ type: "entry", entry: expect.objectContaining({ id: card, answer }) }));
+    expect(received).toContainEqual(expect.objectContaining({ type: "conversation", conversation: expect.objectContaining({ id: stale, preview: expect.objectContaining({ awaitingAnswer: false }) }) }));
+    expect(service.get(stale)?.pendingQuestions).toBeUndefined();
+    expect((await list()).questions.map((question) => question.card)).toEqual([newest]);
+
+    const response = await fetch(`${base(running)}/api/conversations/${stale}/questions`, {
+      method: "POST",
+      headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" },
+      body: JSON.stringify({ id: card, answers: [{ question: "scope", options: ["a"], text: "" }] }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "conflict" });
+    expect(service.entries(stale)).toHaveLength(1);
+    service.send(stale, "继续下一件事");
+    expect(service.entries(stale).find((entry) => entry.id === card)).toMatchObject({ answer });
+    expect(await call("withdraw_question", { card, reason: "其他原因" })).toMatchObject({ isError: true, text: expect.stringContaining("was withdrawn") });
   });
 });

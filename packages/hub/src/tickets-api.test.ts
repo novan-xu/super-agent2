@@ -190,6 +190,8 @@ describe("the brain's ticket tools", () => {
       "recall",
       "forget",
       "ask_owner",
+      "withdraw_question",
+      "list_open_questions",
       "read_topic_board",
       "read_topic_history",
       "search_topic_history",
