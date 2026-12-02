@@ -211,22 +211,36 @@ it("persists a pending recovery when the notice service restarts while the machi
 it("restarts the stability window if a hub restart observes the runner offline", async () => {
   let running = await start();
   running.machines.add({ name: "pc", accessClientId: "pc-client" });
+  const device = createPushDevice();
+  running.push?.subscribe({ endpoint: "http://127.0.0.1:9/device", keys: { p256dh: device.p256dh, auth: device.auth }, applicationServerKey: keys.publicKey }, "http://localhost");
   const link = connect(running, report);
   link.closed();
   clock.advance(600000);
   tick();
+  await running.push?.idle();
+  expect(bodies).toHaveLength(1);
   connect(running, report);
+  expect(running.database.connection.prepare("SELECT recovered_since FROM health_incidents WHERE key = 'machine:pc'").get()?.["recovered_since"]).toBe(clock.now());
   clock.advance(5 * 60000);
   await running.close();
   hub = undefined;
   running = await start();
+  expect(running.runners.statuses().find((machine) => machine.name === "pc")?.online).toBe(false);
+  expect(notices(running, "daily")).toHaveLength(1);
   connect(running, report);
-  clock.advance(10 * 60000);
+  await running.push?.idle();
+  expect(notices(running, "daily")).toHaveLength(1);
+  expect(bodies).toHaveLength(1);
+  clock.advance(15 * 60000 - 1);
   tick();
   expect(notices(running, "daily")).toHaveLength(1);
-  clock.advance(5 * 60000);
+  clock.advance(1);
   tick();
   expect(notices(running, "daily")).toHaveLength(2);
+  expect(notices(running, "daily")[1]).toContain("恢复");
+  expect(notices(running, "code")).toEqual(notices(running, "daily"));
+  expect(running.database.connection.prepare("SELECT * FROM health_incidents WHERE key = 'machine:pc'").get()).toBeUndefined();
+  expect(bodies).toHaveLength(1);
 });
 
 it("starts a fresh grace period after a hub restart when no disconnect was recorded", async () => {
