@@ -75,5 +75,5 @@
 .todo-popup-body { display: grid; gap: var(--space-3); padding: 0 var(--space-4) var(--space-4); }
 .todo-popup-body h2 { font-size: var(--title-section); }
 @media (max-width: 767px) {
-  .todo-popup.ticket-popup { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); }
+  .todo-popup.ticket-popup { width: calc(100% - 24px); max-height: calc(100dvh - 24px); }
 }

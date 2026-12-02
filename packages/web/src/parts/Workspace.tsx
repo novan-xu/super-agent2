@@ -7,7 +7,6 @@ import { followLink } from "./Shell.js";
 
 interface WorkspaceProps {
   readonly workspace: Workspace;
-  readonly status: ReactNode;
   readonly hidden: boolean;
   readonly title: (tab: PageTab) => string;
   readonly layout: (mode: Layout) => void;
@@ -98,7 +97,6 @@ export function DesktopWorkspace(props: WorkspaceProps) {
   };
   return <div className="desktop-workspace" hidden={props.hidden}>
     <div className="workspace-tools">
-      {props.status}
       {(Object.keys(layouts) as Layout[]).map((mode) => <button type="button" className="icon-btn workspace-mode"
         key={mode} aria-label={text(`workspace.layout.${mode}`)} title={text(`workspace.layout.${mode}`)}
         aria-pressed={layout === mode} onClick={() => { drag.current = null; props.layout(mode); }}><LayoutIcon mode={mode} /></button>)}

@@ -1,0 +1,16 @@
+# Third-party notices
+
+## OpenBot
+
+Super Agent adapts interface token values and styles from [OpenBot at commit 5bc376e4d778c0ff98833aae9266706a18f75935](https://github.com/nightly-labs/openbot/tree/5bc376e4d778c0ff98833aae9266706a18f75935).
+OpenBot is licensed under the [PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/).
+
+Required Notice: Copyright 2026 Synthetify Labs spółka z ograniczoną odpowiedzialnością.
+
+Required Notice: For a commercial license, contact licenses@openbot.run.
+
+| Upstream files | Super Agent adaptations |
+| --- | --- |
+| `packages/brand/src/tokens.css`, `packages/brand/src/tokens-light.css` | `packages/web/src/styles/material.css` |
+| `src/renderer/src/styles/app-shell.css`, `packages/ui/src/features/window/page-rail.css`, `packages/ui/src/features/window/PageRail.tsx` | `packages/web/src/styles/shell.css`, `packages/web/src/styles/workspace.css`, `packages/web/src/parts/Shell.tsx`, `packages/web/src/parts/Allowance.tsx` |
+| `packages/ui/src/features/conversation/styles/agent-threads.css` | `packages/web/src/styles/shell.css`, `packages/web/src/styles/workspace.css`, `packages/web/src/styles/page.css` |

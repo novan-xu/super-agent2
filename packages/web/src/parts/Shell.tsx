@@ -1,8 +1,9 @@
 import { text } from "@super-agent2/catalog";
 import { remotePeerPrefix, type PageRoute, type PageView, type PeerStatus } from "@super-agent2/protocol";
-import { type MouseEvent, type ReactNode, useId, useState } from "react";
+import { type MouseEvent, type ReactNode, useId } from "react";
 import type { SocketStatus } from "../hub/socket.js";
 import { Icon, type IconName, Logo } from "./icons.js";
+import { RailPopover } from "./RailPopover.js";
 import type { Navigate } from "./route.js";
 
 interface Destination {
@@ -104,7 +105,7 @@ export interface ShellProps {
   readonly peers?: readonly PeerStatus[];
   readonly hasTransfer?: boolean;
   readonly allowance?: ReactNode;
-  readonly collapsedAllowance?: ReactNode;
+  readonly status?: ReactNode;
   readonly children?: ReactNode;
   readonly content?: ReactNode;
 }
@@ -113,24 +114,24 @@ export function countOf(view: PageView, waiting: number, settingsCount = 0): num
   return view === "tickets" ? waiting : view === "settings" || view === "more" ? settingsCount : 0;
 }
 
-export function HubStatus({ status, linked, model, compact = false }: {
+export function HubStatus({ status, linked, model, rail = false }: {
   readonly status: SocketStatus;
   readonly linked: boolean;
   readonly model: string | null;
-  readonly compact?: boolean;
+  readonly rail?: boolean;
 }) {
   const online = status === "open";
-  if (compact) {
-    const brainOnline = online && linked;
-    const hubDetail = online ? text("hub.online") : text("hub.reconnecting");
-    const brainDetail = brainOnline ? model ?? text("hub.online") : text("brain.offline");
-    return <div className="workspace-status">
-      <span title={`${text("hub.name")} ${hubDetail}`}><i className={`dot ${online ? "dot--ok" : "dot--warn"}`} aria-hidden="true" />
-        <span>{text("hub.name")}</span><span className="sr-only">{hubDetail}</span>
-      </span>
-      <span title={`${text("brain.name")} ${brainDetail}`}><i className={`dot ${brainOnline ? "dot--ok" : "dot--bad"}`} aria-hidden="true" />
-        <span>{text("brain.name")}</span><span className="mono od-truncate">{brainDetail}</span>
-      </span>
+  const brainOnline = online && linked;
+  const hubDetail = online ? text("hub.online") : text("hub.reconnecting");
+  const brainDetail = brainOnline ? model ?? text("hub.online") : text("brain.offline");
+  if (rail) {
+    return <div className="rail-status">
+      <RailPopover label={`${text("hub.name")} ${hubDetail}`} trigger={<><Icon name="hub" /><i className={`dot ${online ? "dot--ok" : "dot--warn"}`} aria-hidden="true" /></>}>
+        <div className="hub-line"><strong>{text("hub.name")}</strong><span>{hubDetail}</span></div>
+      </RailPopover>
+      <RailPopover label={`${text("brain.name")} ${brainDetail}`} trigger={<><Icon name="cpu" /><i className={`dot ${brainOnline ? "dot--ok" : "dot--bad"}`} aria-hidden="true" /></>}>
+        <div className="hub-line"><strong>{text("brain.name")}</strong><span className="mono">{brainDetail}</span></div>
+      </RailPopover>
     </div>;
   }
   return (
@@ -149,19 +150,7 @@ export function HubStatus({ status, linked, model, compact = false }: {
   );
 }
 
-const sidebarKey = "sidebar.collapsed";
-
-function loadCollapsed(): boolean {
-  try { return localStorage.getItem(sidebarKey) === "true"; } catch { return false; }
-}
-
 export function Shell(props: ShellProps) {
-  const [collapsed, setCollapsed] = useState(loadCollapsed);
-  const toggleSidebar = () => {
-    const next = !collapsed;
-    setCollapsed(next);
-    try { localStorage.setItem(sidebarKey, String(next)); } catch {}
-  };
   const destinations = mainDestinations(props.hasTransfer !== false);
   const footDestinations = props.hasPeers ? [remote, ...foot] : foot;
   const solePeer = props.peers?.length === 1 ? props.peers[0] : undefined;
@@ -179,7 +168,7 @@ export function Shell(props: ShellProps) {
       aria-disabled={offline || undefined}
       aria-label={count(destination.view) > 0 ? `${label} ${count(destination.view)}` : label}
       aria-current={active === destination.view ? "page" : undefined}
-      title={destination.label}
+      title={label}
       onClick={destination.view === "remote" && solePeer?.online ? undefined : event => {
         if (offline) event.preventDefault();
         else followLink(event, () => props.navigate(props.destinationOf(destination.view)));
@@ -193,28 +182,26 @@ export function Shell(props: ShellProps) {
     <li key={destination.view}>
       {link(
         destination,
-        "nav-btn",
+        "rail-button",
         <>
           <Icon name={destination.icon} />
-          <span className="nav-label">{destination.label}{destination.view === "remote" && solePeer !== undefined && !solePeer.online ? ` · ${text("remote.offline")}` : ""}</span>
-          {count(destination.view) > 0 ? <span className="count count--hot">{count(destination.view)}</span> : null}
+          {count(destination.view) > 0 ? <span className="rail-badge" aria-hidden="true">{Math.min(count(destination.view), 99)}{count(destination.view) > 99 ? "+" : null}</span> : null}
         </>,
       )}
     </li>
   );
   return (
     <>
-      <div className={collapsed ? "app app--collapsed" : "app"}>
+      <div className="app">
         <nav className="side" aria-label={text("navigation.main")}>
-          <div className="side-head"><div className="brand">
-            <button className="side-toggle brand-toggle" type="button" aria-label={text(collapsed ? "navigation.expandSidebar" : "navigation.collapseSidebar")} title={text(collapsed ? "navigation.expandSidebar" : "navigation.collapseSidebar")} aria-expanded={!collapsed} onClick={toggleSidebar}><Logo size={48} /></button>
-            <span>{text("app.name")}</span>
-          </div></div>
-          <ul className="nav">{destinations.map(navItem)}</ul>
-          <div className="side-allowance-full">{props.allowance}</div>
-          <div className="side-allowance-rings">{props.collapsedAllowance}</div>
+          <div className="rail-brand" title={text("app.name")}><Logo size={20} /></div>
+          <ul className="rail-group">{destinations.map(navItem)}</ul>
           <div className="side-foot">
-            <ul className="nav">{footDestinations.map(navItem)}</ul>
+            <div className="rail-status-group">
+              {props.allowance}
+              {props.status}
+            </div>
+            <ul className="rail-group">{footDestinations.map(navItem)}</ul>
           </div>
         </nav>
         {props.content ?? <PageFrame view={current} subtitle={props.subtitle} fill={props.fill} actions={props.actions} headerTabs={props.headerTabs}>

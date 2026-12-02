@@ -2,11 +2,12 @@ import { text } from "@super-agent2/catalog";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
+import "./styles/material.css";
 import "./styles/prototype.css";
 import "./styles/page.css";
 import "./styles/todos.css";
-import "./styles/material.css";
 import "./styles/workspace.css";
+import "./styles/shell.css";
 
 document.title = text("app.name");
 

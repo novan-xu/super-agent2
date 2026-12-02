@@ -98,7 +98,7 @@ it("shows the global brain model alongside the default workbench and updates it 
     ? Response.json({ conversations: topics, repositories, brain: { linked: true, model: "gpt-current" } })
     : Response.json({}, { status: 404 })));
   await open("/workbench");
-  const brainLine = () => host.querySelector(".workspace-tools .workspace-status .mono")?.textContent;
+  const brainLine = () => host.querySelector(".rail-status .rail-popover-content .mono")?.textContent;
   expect(brainLine()).toBe("gpt-current");
   await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "brain", brain: { linked: true, model: "claude-current" } }); });
   expect(brainLine()).toBe("claude-current");
@@ -109,7 +109,7 @@ it("shows the global brain model alongside the default workbench and updates it 
 
 it("keeps remote navigation in the sidebar as the paired installations change", async () => {
   await open("/code");
-  const remote = () => host.querySelector<HTMLAnchorElement>(`.side a[title="${text("navigation.remote")}"]`);
+  const remote = () => host.querySelector<HTMLAnchorElement>(`.side a[aria-label^="${text("navigation.remote")}"]`);
   const peer = { name: "studio-laptop", online: true };
   expect(remote()).toBeNull();
 
@@ -237,7 +237,7 @@ function replies() {
 }
 
 async function selectTab(label: string) {
-  const link = [...host.querySelectorAll<HTMLAnchorElement>(".side .nav-btn")].find((link) => link.textContent === label)!;
+  const link = [...host.querySelectorAll<HTMLAnchorElement>(".side a")].find((link) => link.getAttribute("title") === label)!;
   await act(async () => link.click());
 }
 
@@ -499,7 +499,7 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   await act(async () => { for (const socket of TestSocket.active) socket.deliver({ type: "memories", memories: [], suggestions }); });
   const memoryLink = () => host.querySelector<HTMLAnchorElement>('.set-nav a[href="/settings/memory"]')!;
   const badges = () => [
-    host.querySelector('.side a[href="/settings"] .count--hot'),
+    host.querySelector('.side a[href="/settings"] .rail-badge'),
     host.querySelector('.tabbar a[href="/more"] .tab-badge'),
     memoryLink().querySelector(".count--hot"),
   ].map((badge) => badge?.textContent ?? null);

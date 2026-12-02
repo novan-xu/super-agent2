@@ -53,7 +53,7 @@ export function accentTokens(accent: AccentChoice, theme: ShownTheme): Record<st
   const rgb = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16));
   const black = [0, 0, 0];
   const white = [255, 255, 255];
-  const ground = theme === "light" ? [246, 245, 243] : [30, 29, 27];
+  const ground = theme === "light" ? [232, 232, 235] : [42, 42, 42];
   const target = theme === "light" ? black : white;
   let meta = rgb;
   for (let step = 0; step <= 100 && contrast(meta, ground) < 4.5; step++) {
@@ -65,7 +65,7 @@ export function accentTokens(accent: AccentChoice, theme: ShownTheme): Record<st
     "--accent-on": contrast(rgb, black) >= contrast(rgb, white) ? "#000000" : "#ffffff",
     "--accent-soft": `rgba(${rgb.join(", ")}, ${theme === "light" ? "0.16" : "0.14"})`,
     "--meta": hex(meta),
-    "--focus-ring": `0 0 0 3px rgba(${rgb.join(", ")}, 0.45)`,
+    "--focus-ring": `0 0 0 1px ${hex(meta)}`,
   };
 }
 
@@ -73,7 +73,7 @@ export function shownTheme(choice: ThemeChoice, prefersLight: boolean): ShownThe
   return choice === "system" ? (prefersLight ? "light" : "dark") : choice;
 }
 export function themeColor(theme: ShownTheme): string {
-  return theme === "light" ? "#f6f5f3" : "#161514";
+  return theme === "light" ? "#ffffff" : "#141414";
 }
 export function attributesOf(storedTheme: string | null, storedAccent: string | null, prefersLight: boolean) {
   const theme = shownTheme(readTheme(storedTheme), prefersLight);
