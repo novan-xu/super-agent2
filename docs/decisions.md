@@ -4959,14 +4959,24 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Why:** Phone pages are now the panel colour from top to bottom, so the browser bar matches the page.
 - **Other options:** Keep the old sheet colours.
 
+## 2026-12-03 — Desktop repository list width (#543)
+
+Save one browser-local width for the desktop repository list across conversation and transfer pages.
+These pages share the list, and a narrower workspace can cap it at half the pane while preserving the saved preference for a wider workspace.
+Other options were to keep a separate width for each page or share the width between devices through hub settings.
+
 ## 2026-12-03 — Native sockets under the peer link
 
 - **Chosen:** Run each end of the peer link's HTTP/2 session on a native loopback TCP socket that the hub joins to the WebSocket stream, accepting only the connection whose source port matches its own client socket.
 - **Why:** Node wraps a non-native stream given to HTTP/2 in an internal adapter that asserts when a write arrives while a shutdown is pending, and on 2026-12-01 that assertion ended a local edition's process.
 - **Other options:** Keep the WebSocket stream and catch the failure, which is thrown from inside Node and cannot be caught per session, or change the stream's end handling, which narrows the window without closing it.
 
-## 2026-12-03 — Desktop repository list width (#543)
+## 2026-12-03 — Brain flow tools across topics (#548)
 
-Save one browser-local width for the desktop repository list across conversation and transfer pages.
-These pages share the list, and a narrower workspace can cap it at half the pane while preserving the saved preference for a wider workspace.
-Other options were to keep a separate width for each page or share the width between devices through hub settings.
+- **Chosen:** Let the brain read and propose revisions of any flow by ID from any topic, superseding the project restriction recorded in Flow canvas and flow conversation (#420).
+- **Why:** The owner discusses flows in other topics and reviews pending revisions on 流程.
+- **Other options:** Keep the project restriction or require moving to the flow's topic before proposing changes.
+
+- **Chosen:** List all flows by default in unassigned topics without a flow and offer `read_flow` with `all: true` when a topic already has a flow or project default.
+- **Why:** This lets the brain discover any flow's ID in the topic where the owner mentions it while preserving the existing defaults.
+- **Other options:** List only flows without a project by default in unassigned topics, or limit discovery across projects to unassigned topics.

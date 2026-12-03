@@ -93,6 +93,10 @@ export function equalSizes(count: number): number[] {
   return Array.from({ length: count }, () => 1 / count);
 }
 
+export function layoutKey(preset: Preset, axis: "columns" | "rows", count: number): string {
+  return `${preset === "flows" ? "flows" : "split"}-${axis}-${count}`;
+}
+
 export const dividerSize = 8;
 
 export function paneMinimum(axis: "columns" | "rows", available: number, count: number): number {
@@ -156,6 +160,16 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
     }
     const sizes = Object.fromEntries(Object.entries(data.sizes).filter(([, ratios]) => ratios.length >= 1 && ratios.length <= 3
       && Math.abs(ratios.reduce((a, b) => a + b, 0) - 1) < 0.0001));
+    const previous = data.preset === "flows" ? data.second : data.preset;
+    for (const axis of ["columns", "rows"] as const) {
+      for (const count of [2, 3]) {
+        const shared = layoutKey(previous, axis, count);
+        const old = sizes[`${previous}-${axis}-${count}`];
+        if (sizes[shared] === undefined && old?.length === count) sizes[shared] = old;
+        delete sizes[`tickets-${axis}-${count}`];
+        delete sizes[`todos-${axis}-${count}`];
+      }
+    }
     const preview = workspace.previews.some((tab) => tab.id === data.preview) ? data.preview : workspace.preview;
     const focused = data.focused === 0 && data.preset === "flows" || data.focused === 2 && !preview ? 1 : data.focused;
     return { ...workspace, preset: data.preset, second: data.preset === "flows" ? data.second : data.preset, sizes, focused, preview, repository: data.repository };

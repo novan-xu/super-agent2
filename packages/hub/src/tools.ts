@@ -814,9 +814,12 @@ function scheduleDefinitions(agentWring: boolean) {
   ];
 }
 
-const ReadFlowArguments = z.strictObject({ flow: FlowId.optional().describe("The flow; leave it out in a flow's own topic") });
+const ReadFlowArguments = z.strictObject({
+  flow: FlowId.optional().describe("Any flow ID, from any topic"),
+  all: z.boolean().optional().describe("List all flows when no ID is given"),
+});
 const ProposeFlowArguments = z.strictObject({
-  flow: FlowId.optional().describe("The flow; leave it out in a flow's own topic"),
+  flow: FlowId.optional().describe("Any flow ID, from any topic; omit it to use the topic's own flow"),
   basedOn: z.number().int().positive().describe("The latest revision number from read_flow"),
   definition: FlowDefinition.optional().describe("The complete new definition"),
   patch: FlowPatch.optional().describe("Changes to the based-on revision instead of a complete definition"),
@@ -827,14 +830,18 @@ function flowDefinitions() {
     {
       name: "read_flow",
       title: "Read a flow",
-      description: "Read a flow of this topic's project with its revisions, its latest definition and validation problems. Without a flow outside a flow topic, list the project's flows.",
+      description: [
+        "Read any flow by ID from any topic, with its revisions, latest definition and validation problems.",
+        "Without an ID, read the topic's own flow, list its project's flows, or list all flows in a topic with neither.",
+        "Pass all: true without an ID to list all flows from any topic.",
+      ].join(" "),
       inputSchema: z.toJSONSchema(ReadFlowArguments, { io: "input" }),
     },
     {
       name: "propose_flow_revision",
       title: "Propose a flow revision",
       description: [
-        "Propose a new revision of a flow in this topic's project, as a complete definition or as a patch on the based-on revision.",
+        "Propose a new revision of any flow by ID from any topic, as a complete definition or as a patch on the based-on revision.",
         "The revision appears on the 流程 canvas as pending. Confirm or discard it with flow_action only when the owner explicitly asks in the current message.",
         "Reply briefly in Chinese with the link and what changed.",
       ].join(" "),
@@ -1239,20 +1246,17 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (flows === undefined) return undefined;
         const turn = name === "read_flow" ? scope : writeTurn();
         if (turn === undefined) return { text: "Flows can be read only in a topic turn.", isError: true };
-        const topic = options.conversations.get(turn.conversation);
-        const own = flows.forTopic(turn.conversation);
         const parsed = name === "read_flow" ? ReadFlowArguments.safeParse(raw) : ProposeFlowArguments.safeParse(raw);
         if (!parsed.success) return invalid(parsed.error);
-        const project = own?.project ?? topic?.repository ?? null;
-        const id = parsed.data.flow ?? own?.id;
+        const all = parsed.data.flow === undefined && "all" in parsed.data && parsed.data.all === true;
+        const id = all ? undefined : parsed.data.flow ?? flows.forTopic(turn.conversation)?.id;
         if (id === undefined) {
-          if (name === "propose_flow_revision" || project === null) return { text: "Name the flow, or use this tool in a flow's own topic or a project topic.", isError: true };
-          return { text: JSON.stringify({ project, flows: flows.list(project) }) };
+          if (name === "propose_flow_revision") return { text: "Give a flow ID when proposing a revision outside the flow's own topic.", isError: true };
+          const project = all ? null : options.conversations.get(turn.conversation)?.repository ?? null;
+          return { text: JSON.stringify({ project, flows: flows.list(project ?? undefined) }) };
         }
         const flow = flows.get(id);
-        if (flow === undefined || (flow.project?.toLowerCase() ?? null) !== (project?.toLowerCase() ?? null)) {
-          return { text: `Flow ${id} is not in this topic's project${project === null ? "" : ` ${project}`}. Only flows of the topic's project can be read or revised here.`, isError: true };
-        }
+        if (flow === undefined) return { text: `There is no flow ${id}.`, isError: true };
         if (name === "read_flow") {
           const latest = flows.revision(id, flow.latestRevision);
           return { text: JSON.stringify({ flow, latest, link: pagePath({ view: "flows", flow: id }) }) };
