@@ -491,7 +491,7 @@ export async function runChanges(git: Git, root: string, manifest: LocalRunManif
   if (workstream !== null && manifest.others.length > 0) {
     const watched = otherFolders(root, workstream).filter((path) => !lockedNow.has(path.toLowerCase()));
     const before = new Set(manifest.others.filter((path) => insideAny(path, watched)));
-    const now = new Set(split(await git.must(["ls-files", "-z", "--others", "--", ...watched.map(literal)], root)));
+    const now = new Set(watched.length === 0 ? [] : split(await git.must(["ls-files", "-z", "--others", "--", ...watched.map(literal)], root)));
     const added = [...now].filter((path) => !before.has(path) && !untracked.added.includes(path));
     const deleted = [...before].filter((path) => !now.has(path) && !untracked.deleted.includes(path));
     untracked.added.push(...added);
@@ -595,7 +595,8 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
     const files = await manifestOf(root, await untrackedFiles(git, root, scope), new Map((cache?.files ?? []).map((entry) => [entry.path, entry])));
     const chosen = given.sources === undefined || given.sources === "all" ? declaration.sources : declaration.sources.filter((source) => (given.sources as readonly string[]).includes(source.name));
     const guarded = await protectedEntries(root, [...protectedPaths(root), ...sourceFiles(root, chosen)], new Map((cache?.protected ?? []).map((entry) => [entry.path, entry])));
-    const others = workstream === null ? [] : split(await git.must(["ls-files", "-z", "--others", "--", ...otherFolders(root, workstream).filter((path) => !scope.others.includes(path)).map(literal)], root));
+    const idle = workstream === null ? [] : otherFolders(root, workstream).filter((path) => !scope.others.includes(path));
+    const others = idle.length === 0 ? [] : split(await git.must(["ls-files", "-z", "--others", "--", ...idle.map(literal)], root));
     const manifest: LocalRunManifest = { schema: localRunSchemaVersion, run, base: prepared.base, workstream, hashLimit: manifestHashLimit, files, protected: guarded, dirty: prepared.dirty, others };
     mkdirSync(join(root, ...localRunManifestFolder.split("/")), { recursive: true });
     writeFileSync(manifestPathOf(root, run), `${JSON.stringify(manifest, null, 2)}\n`);

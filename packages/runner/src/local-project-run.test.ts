@@ -125,7 +125,7 @@ describe("local project runs", () => {
     expect(git("status", "--porcelain")).toBe("");
     expect(summary).toMatchObject({ project: "local:rhino", workstream: "work", folder: `W/runs/${state.run}`, run: state.run, owner: state.ownerChanges, base: state.base, commit: git("rev-parse", "HEAD"), omitted: 0, checks: { passed: true } });
     expect(summary.tracked).toEqual({
-      added: [`.superagent2/manifests/${state.run}.json`, `W/runs/${state.run}/output/result.md`],
+      added: [`W/runs/${state.run}/output/result.md`],
       changed: ["W/docs/log.md", "W/docs/status.md"],
       deleted: ["W/tools/extra.mjs"],
     });
@@ -141,6 +141,7 @@ describe("local project runs", () => {
       "structure", "sentences", "tool-comments", "config-schemas", "decisions", "project-command",
     ]);
     expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`W/runs/${state.run}/run.json`);
+    expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`.superagent2/manifests/${state.run}.json`);
     expect(readRunLock(path, "work")).toBeUndefined();
     expect(localRunText(summary)).toContain(`Commits: ${state.base.slice(0, 12)}..${summary.commit.slice(0, 12)}`);
     expect(localRunText(summary)).toContain("Checks: all 13 passed");

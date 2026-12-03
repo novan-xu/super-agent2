@@ -1036,7 +1036,9 @@ The standard folder structure of a local project, its declaration files and the 
 A local project is one job with one folder per workstream, project-level inputs and shared definitions, and external sources registered by relative path.
 The runner reports the workstreams and sources it reads from each reachable project's declaration, and the hub shows them from that report rather than storing them, so the folder stays the source of truth.
 `POST /api/local-projects/<id>/workstreams` adds a workstream and `PUT /api/local-projects/<id>/sources` replaces the registered sources, each through a machine that reaches the folder and with one commit.
-A task of a local project works in one workstream of the project folder, one at a time per project, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
+A task of a local project works in one workstream of the project folder, or at the project level, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
+Workstreams of one project run in parallel, one task per workstream, and a project-level task runs alone; the hub queues work accordingly and the runner holds one lock per workstream.
+A run works on copies of the registered external sources that the runner makes only when a source changed, and `run.json` names the copy it used.
 A project check runs before each run and a run check after each hand-back, and a failed run check goes back to the worker through the failure loop without a final commit, as described in [its checks section](local-projects.md#checks).
 
 ## Flows
