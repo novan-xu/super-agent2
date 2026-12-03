@@ -57,7 +57,7 @@ it.each([true, false])("pins from the menu, closes locally and opens project cre
     expect(closingMenu?.hasAttribute("inert")).toBe(true);
     expect(closingMenu?.getAttribute("aria-hidden")).toBe("true");
   }
-  const close = host.querySelector<HTMLElement>('[data-repository="org/one"] .repository-tab-close')!;
+  const close = host.querySelector<HTMLElement>('[data-repository="org/one"] .pane-tab-close')!;
   await act(async () => {
     close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
     close.click();

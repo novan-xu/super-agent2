@@ -1230,7 +1230,9 @@ Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent
 OpenBot bot characters and their animations are not used.
 The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
 The icon rail highlights the current preset and opens 工单, 待办 or 流程.
-The second pane of the conversation presets has two permanent tabs, 工单 and 待办, styled with the conversation header's tab shape.
+The second pane of the conversation presets has two permanent tabs, 工单 and 待办.
+The conversation header, the second pane and the preview pane draw their tabs with one shared pane tab row, so the row, tab parts, hover and active states match.
+The selected tab's shape takes the surface of the page below it: the sheet for conversations, 待办 and file previews, and the frame for the 工单 board.
 Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
 Repository rows use the same agent row with the latest preview of the repository's topics and their unread, working and waiting badges summed.
 The active and hover backgrounds of repository, topic and picker rows keep the same inset from both edges of their column, and the row lists hide their scrollbar without reserving room for it.
@@ -1324,6 +1326,7 @@ A changed arrangement cannot be started from its older card.
   A settings section, the remote page and the flow page have a back link to 其他.
   Back from a ticket restores the source page and its repository filter when opened from 工单.
 - On desktop, file previews share a dedicated pane after the preset, with one closable tab per file.
+  A file tab closes from its icon, the Delete or Backspace key or a middle click, like a conversation tab.
   Opening a file that is already open shows the same preview.
   The preview toolbar shows the file name and provides download, browser-tab and group navigation actions, and a close button for the current file.
   Previews stay open across presets until their last tab closes.
