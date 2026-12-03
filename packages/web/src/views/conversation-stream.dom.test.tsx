@@ -323,7 +323,7 @@ it("opens a board card's topic and selects its repository in the conversation an
   const topic = topics[2]!;
   const card = ticket(7, { state: "working", repository: topic.repository, conversation: topic.id, work: workStatus() });
   await act(async () => {
-    for (const socket of TestSocket.active) socket.deliver({ type: "tickets", tickets: [card] });
+    for (const socket of TestSocket.active) socket.deliver({ type: "tickets", tickets: [card], reviews: [] });
   });
   await act(async () => host.querySelector<HTMLAnchorElement>('.wb-slot[data-ticket="7"] .wb-card')!.click());
   expect(host.querySelector(".ticket-popup[open]")).not.toBeNull();
