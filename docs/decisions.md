@@ -4914,3 +4914,26 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Chosen:** Test arrow-key paging and video in web tests, and check the popup, its close paths and the tab paging that skips the image in `pnpm layout` with the existing fixture.
 - **Why:** The fixture delivers one image, and adding more media files would change several existing screenshots without testing more of the layout.
 - **Other options:** Add a second image and a video to the layout fixture.
+
+## 2026-12-03 — Surface hierarchy, one panel and dividers (#534)
+
+- **Chosen:** Map OpenBot's frame, canvas and surface tokens onto `--frame`, `--panel` and `--surface`, retire `--bg` and `--canvas`, and put every page below the tab rows on the panel.
+- **Why:** The page used OpenBot's sheet, which is darker than its canvas in dark mode, so the content looked sunk below its surroundings, while OpenBot steps each level lighter in both themes.
+- **Other options:** Keep the old names and redefine them, which would have left `--bg` and `--canvas` meaning the same colour.
+
+- **Chosen:** Draw the panel behind each pane below its tab row, square the inner corners of side-by-side panes, and draw the 8 px pane divider as a 1 px line on the panel colour.
+- **Why:** Side-by-side panes then read as one panel with a column line, as in OpenBot, while the divider keeps a drag area wide enough for a pointer.
+- **Other options:** Shrink the divider to 1 px and extend its hit area with a pseudo-element, which changes the pane size arithmetic and its tests.
+
+- **Chosen:** Put the 工单 board and the flow canvas on the panel with OpenBot's dot grid, and their cards on the surface.
+- **Why:** The owner asked for the same frame and panel rules on every page, and OpenBot's workflow canvas uses the frame colour, which would hide the panel and the joined tab on the board.
+- **Other options:** Keep OpenBot's frame-coloured workflow canvas inside the panel.
+
+- **Chosen:** Darken the light theme's muted text from `#6b6b70` to `#5e5e63` and its readable text from 60% to 64% black.
+- **Why:** OpenBot's light muted text reaches only 4.33:1 on the frame and 3.94:1 on its selected row, and the owner asked for WCAG AA on every surface.
+- **Other options:** Lighten the selected row, which would break OpenBot's light selected-row colour.
+
+- **Chosen:** Set the browser theme colour to the panel colour.
+- **Why:** Phone pages are now the panel colour from top to bottom, so the browser bar matches the page.
+- **Other options:** Keep the old sheet colours.
+

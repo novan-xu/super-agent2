@@ -7,13 +7,8 @@
   --openbot-accent-strong: rgba(249, 115, 22, 0.34);
   --openbot-text-on-accent: #000000;
 
-  --frame-dark: #0d0d0d;
-  --frame-light: #e8e8eb;
-  --sheet-dark: #141414;
-  --sheet-light: #ffffff;
   --frame: var(--openbot-bg-frame);
-  --canvas: var(--openbot-bg-canvas);
-  --bg: var(--openbot-bg-sheet);
+  --panel: var(--openbot-bg-canvas);
   --surface: var(--openbot-bg-surface);
   --surface-warm: var(--openbot-bg-surface-raised);
   --sunk: var(--openbot-bg-sheet-inset);
@@ -118,6 +113,8 @@
   --openbot-accent-soft: rgba(249, 115, 22, 0.12);
   --openbot-accent-strong: rgba(249, 115, 22, 0.26);
   --openbot-text-on-accent: #000000;
+  --openbot-text-muted: #5e5e63;
+  --openbot-text-readable: rgba(20, 20, 20, 0.64);
   --danger-on: #ffffff;
 }
 

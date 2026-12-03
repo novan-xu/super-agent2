@@ -1228,11 +1228,11 @@ A closing menu plays its exit motion without the menu role, hidden from assistiv
 The web page uses OpenBot's class names (`ui-button`, `z-badge`, `ui-input`, `ui-switch`, `ui-card`, `ui-sliding-tabs`, `ui-confirm-dialog`) instead of the retired Open Design prototype classes, and a static test keeps `prototype.css`, `material.css` and `od-` classes from returning.
 Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent and conversation font size.
 OpenBot bot characters and their animations are not used.
-The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
+The desktop shell uses a permanent icon rail on the frame, and every page below the tab rows sits in one panel, as described in [Surfaces and dividers](#surfaces-and-dividers).
 The icon rail highlights the current preset and opens 工单, 待办 or 流程.
 The second pane of the conversation presets has two permanent tabs, 工单 and 待办.
 The conversation header, the second pane and the preview pane draw their tabs with one shared pane tab row, so the row, tab parts, hover and active states match.
-The selected tab's shape takes the surface of the page below it: the sheet for conversations, 待办 and file previews, and the frame for the 工单 board.
+The selected tab's shape takes the panel's colour and joins the panel below it, so the panel edge is the only boundary between the tab row and the page.
 Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
 Repository rows use the same agent row with the latest preview of the repository's topics and their unread, working and waiting badges summed.
 The active and hover backgrounds of repository, topic and picker rows keep the same inset from both edges of their column, and the row lists hide their scrollbar without reserving room for it.
@@ -1370,6 +1370,51 @@ A changed arrangement cannot be started from its older card.
 - 继续 and 放弃 on a stuck ticket's card each take one press.
   A repair ticket carries a 补救 chip on its card, its row and its page, and its page links to the ticket it repairs; the repaired ticket links to its repair.
 - Everything that showed the issue reviewer, the repairer, LLM verification or Lark is gone.
+
+### Surfaces and dividers
+
+The surfaces follow OpenBot's window frame: a frame, one panel on it, and content one step lighter than the panel.
+In dark mode the frame is the darkest level and each step is lighter, and in light mode the frame is the greyest level and each step is lighter, so the hierarchy is the same in both themes.
+The web page maps OpenBot's tokens onto its own names in `packages/web/src/styles/variables.css`:
+
+| OpenBot token | Super Agent token | Dark | Light | Used for |
+| --- | --- | --- | --- | --- |
+| `--openbot-bg-frame` | `--frame` | `#0d0d0d` | `#e8e8eb` | The window background, the icon rail and every tab row |
+| `--openbot-bg-canvas` | `--panel` | `#1a1a1a` | `#f5f5f6` | The panel below the tab rows, the selected tab's shape, dialogs and every phone page |
+| `--openbot-bg-surface` | `--surface` | `#212121` | `#ffffff` | Brain bubbles, cards, ticket cards, flow nodes, the composer, grouped lists and the selected row in dark mode |
+| `--openbot-bg-surface-raised` | `--surface-warm` | `#242424` | `#fcfcfc` | Table headers, inline code and fields raised inside a card |
+| `--openbot-bg-sheet-inset` | `--sunk` | `#101010` | `#f0f0f2` | Code blocks, raw output and image wells sunk into a bubble or card |
+| `--openbot-bg-control-hover` | `--control-hover` | `#242424` | `#f0f0f2` | Hovered controls |
+| `--openbot-bg-control-active` | `--control-active` | `#2a2a2a` | `#e8e8eb` | Pressed and current controls |
+| `--openbot-hover` | `--hover` | white at 6% | black at 5% | Hovered rows |
+| `--openbot-border` | `--border-soft` | white at 3.5% | black at 7% | The panel outline, column lines, row dividers and the faint ring of cards |
+| `--openbot-border-strong` | `--border` | white at 4.5% | black at 10% | The composer outline and quote marks |
+| `--openbot-data-table-border` | none | `#303030` | `#e3e3e6` | The inner lines of tables in bubbles |
+| `--openbot-text-primary` | `--fg` | `#ffffff` | `#141414` | Body text and titles |
+| `--openbot-text-secondary` | `--fg-2` | `#dcdcdc` | `#3a3a3c` | Tab labels and secondary text |
+| `--openbot-text-muted` | `--muted` | `#979797` | `#5e5e63` | Previews, times and captions |
+| `--openbot-accent` | `--accent` | owner's accent | owner's accent | The owner's bubble, primary buttons and indicators |
+| `--openbot-accent-text` | `--meta` | derived from the accent | derived from the accent | Accent text and the current rail icon |
+
+- The frame holds the window background, the icon rail, the repository list header and the tab row of every pane, with no line between any of them.
+- Everything below the tab rows sits in one panel with a 1 px `--openbot-border` outline and the card radius, starting one pixel above the bottom of the tab row, flush with the rail and 4 px from the right and bottom of the window.
+- The panel reads as one whole: side-by-side panes share it, and only its outer corners are rounded.
+- In a portrait layout each pane is its own panel below its own tab row, and the divider between them lies on the frame.
+- The selected tab takes the panel's colour and flows into the panel, and no line runs under a tab row.
+- Columns inside the panel are separated by a single 1 px `--openbot-border` vertical line with no gutter or shadow: the repository list, the conversation, the second pane, the file preview, the flow list, the flow conversation, the transfer files and the settings navigation.
+- The pane divider keeps its 8 px drag area but draws as that line, which turns to the accent colour on hover, drag or focus.
+- Header rows inside a column, such as the search row and the file preview toolbar, have no bottom border.
+- The 全部 and 未读 strip has one thin full-width underline with the active indicator on it.
+- List rows have no dividers, and the selected row is a filled rounded highlight: the surface in dark mode and 10% of the text colour over the panel in light mode.
+- To-do rows keep their faint inset dividers as the one exception to rows without dividers.
+- Brain bubbles and cards are one step lighter than the panel and have no border, and the owner's bubble uses the accent colour.
+- Tables inside bubbles draw only their inner lines.
+- The composer is a rounded field on the surface with a thin `--openbot-border-strong` outline.
+- The 工单 board and the flow canvas draw OpenBot's dot grid on the panel, and their cards are on the surface.
+- 设置 and 远程控制 put their header, path and close button in the frame row and their navigation and content in the panel.
+- Phones have no frame: the page is the panel and its cards are on the surface.
+- Text on the frame, the panel, the surface, the selected row and pressed controls meets WCAG AA in both themes, so the light theme darkens OpenBot's muted text to `#5e5e63` and its readable text to black at 64%.
+- The accent colour picker changes only the accent tokens and never the neutral levels.
 
 ## Stack
 

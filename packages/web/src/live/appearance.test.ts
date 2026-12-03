@@ -47,9 +47,9 @@ describe("the appearance kept in the browser", () => {
   });
 
   it("is applied as attributes, with the system's preference when it follows the system", () => {
-    expect(script.attributesOf(null, null, true)).toEqual({ theme: "light", accent: "orange", color: "#ffffff" });
-    expect(script.attributesOf("dark", "blue", true)).toEqual({ theme: "dark", accent: "blue", color: "#141414" });
-    expect(script.attributesOf("system", "amber", false)).toEqual({ theme: "dark", accent: "amber", color: "#141414" });
+    expect(script.attributesOf(null, null, true)).toEqual({ theme: "light", accent: "orange", color: "#f5f5f6" });
+    expect(script.attributesOf("dark", "blue", true)).toEqual({ theme: "dark", accent: "blue", color: "#1a1a1a" });
+    expect(script.attributesOf("system", "amber", false)).toEqual({ theme: "dark", accent: "amber", color: "#1a1a1a" });
     expect(script.concernsAppearance(themeKey)).toBe(true);
     expect(script.concernsAppearance(chatFontKey)).toBe(true);
     expect(script.concernsAppearance(null)).toBe(true);
@@ -57,9 +57,9 @@ describe("the appearance kept in the browser", () => {
   });
 });
 
-const ground: Record<"light" | "dark", { readonly bg: string; readonly surface: string }> = {
-  dark: { bg: "#141414", surface: "#212121" },
-  light: { bg: "#ffffff", surface: "#ffffff" },
+const ground: Record<"light" | "dark", { readonly frame: string; readonly panel: string; readonly surface: string }> = {
+  dark: { frame: "#0d0d0d", panel: "#1a1a1a", surface: "#212121" },
+  light: { frame: "#e8e8eb", panel: "#f5f5f6", surface: "#ffffff" },
 };
 
 function channel(value: number): number {
@@ -87,7 +87,8 @@ describe("every accent", () => {
         const fill = values["--openbot-accent"] ?? "";
         const on = values["--openbot-text-on-accent"] ?? "";
         expect(contrast(meta, ground[theme].surface), `${accent} ${theme} text`).toBeGreaterThanOrEqual(4.5);
-        expect(contrast(meta, ground[theme].bg), `${accent} ${theme} text on the page`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(meta, ground[theme].panel), `${accent} ${theme} text on the panel`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(meta, ground[theme].frame), `${accent} ${theme} text on the frame`).toBeGreaterThanOrEqual(4.5);
         expect(contrast(fill, on), `${accent} ${theme} button`).toBeGreaterThanOrEqual(4.5);
         expect(values["--openbot-accent-hover"]).toMatch(/^#[0-9a-f]{6}$/);
         expect(values["--openbot-accent-soft"]).toContain(theme === "light" ? "0.12" : "0.16");

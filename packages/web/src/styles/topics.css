@@ -2,13 +2,14 @@
   --topic-pane-width: 280px;
   position: relative;
   grid-template-columns: var(--topic-pane-width) minmax(0, 1fr);
-  background: var(--canvas);
 }
-.conv--topics > .conv-main { background: var(--bg); }
 .conv--topics .conversation-header { container: conversation-header / inline-size; }
 .conv--topics[data-panel="closed"] { grid-template-columns: minmax(0, 1fr); }
 .conv--topics[data-panel="closed"] > .topic-browser { display: none; }
-.topic-browser.sidebar { min-height: 0; border-inline-end: 1px solid var(--openbot-border); }
+.topic-browser.sidebar { position: relative; min-height: 0; background: transparent; }
+.topic-browser.sidebar::after { content: ""; position: absolute; inset-block: var(--shell-header) 0; inset-inline-end: 0; width: 1px; background: var(--openbot-border); pointer-events: none; }
+.topic-browser > .sidebar-topbar { border-bottom: 0; }
+.topic-browser > .sidebar-search-wrap { padding-top: 11px; }
 .repository-browser-title.sidebar-server-name { display: flex; align-items: center; margin-block: 0; padding-inline: 0; color: var(--openbot-text-primary); font-size: var(--openbot-text-md); font-weight: var(--openbot-weight-medium); line-height: var(--openbot-leading-md); }
 .sidebar-topbar-actions .sidebar-icon-button:disabled { opacity: .45; pointer-events: none; }
 .sidebar-icon-button > .ui-icon { --icon-size: var(--openbot-icon-md); }
@@ -58,10 +59,10 @@
   min-width: 0;
   align-items: center;
   padding: 0 12px 0 8px;
-  border-bottom: 1px solid var(--openbot-border);
-  background: var(--canvas);
+  background: transparent;
+  color: var(--openbot-text-primary);
 }
-.pane-tab-row > .tab-shape { --tab-shape-fill: var(--bg); }
+.pane-tab-row > .tab-shape { --tab-shape-fill: var(--panel); }
 .pane-tab-row .pane-tabs { flex: 1 1 0; }
 .pane-tabs-root { display: contents; }
 .pane-tab.ui-sliding-tabs-trigger { width: auto; min-width: 72px; max-width: 160px; }
@@ -110,7 +111,7 @@
   justify-content: center;
   padding: 0 12px 0 8px;
   border-bottom: 1px solid var(--openbot-border);
-  background: var(--canvas);
+  background: var(--panel);
 }
 .conv--topics .conv-toolbar, .conv--transfer .conv-toolbar { flex-wrap: nowrap; min-height: var(--control-sm); gap: var(--space-1); }
 .conv--topics .conv-toolbar .conv-current { min-width: 0; flex: 1; }
@@ -122,7 +123,7 @@
 .conversation-header-slot { display: contents; }
 .conversation-header .transfer-files-button.conv-pick { padding-inline: var(--openbot-space-2); border-radius: var(--openbot-radius-md); color: var(--openbot-text-secondary); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-regular); }
 .conversation-header .transfer-files-button.conv-pick:hover { color: var(--openbot-text-primary); }
-.workspace-content .fv-header { height: var(--shell-header); flex-wrap: nowrap; padding-block: 0; border-bottom-color: var(--openbot-border); }
+.workspace-content .fv-header { height: var(--shell-header); flex-wrap: nowrap; padding-block: 0; border-bottom: 0; background: transparent; }
 .workspace-content .fv-header strong { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-line-clamp: none; }
 .workspace-content .fv-header .fv-actions { flex: none; flex-wrap: nowrap; }
 
@@ -140,6 +141,7 @@
     z-index: 6;
     inset: 0 auto 0 0;
     width: min(var(--topic-pane-width), 100%);
+    background: var(--panel);
     box-shadow: var(--elev-dialog);
   }
   .conv--topics .conversation-header .topic-panel-toggle { display: grid; }
@@ -147,7 +149,7 @@
 @media (max-width: 767px) {
   .conv--topics[data-phone] { grid-template-columns: minmax(0, 1fr); }
   .conv--topics[data-phone]:not([data-list-only]) > .topic-browser { display: none; }
-  .conv--topics[data-phone] > .topic-browser { border: 0; }
+  .conv--topics[data-phone] > .topic-browser::after { content: none; }
   .conv--topics .conv-toolbar .brain-chip { flex: none; }
   .topic-picker.ui-dialog-content { width: 100%; }
   .composer-foot :is(.composer-button, .composer-action) { width: 36px; height: 36px; }
@@ -172,20 +174,20 @@
 .conv .composer-foot { min-height: var(--control-sm); }
 .conv .composer-foot :is(.ui-icon-button, .ui-button, select.ui-native-select.composer-destination) { height: var(--control-sm); min-height: var(--control-sm); }
 .conv .composer-foot .ui-button-variant-default { border-radius: var(--radius-pill); }
-.conv .composer-quote { padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--border); background: var(--canvas); border-radius: var(--radius-sm); }
+.conv .composer-quote { padding-inline-start: var(--space-2); border-inline-start: 2px solid var(--border); background: var(--panel); border-radius: var(--radius-sm); }
 .chat-message .msg-text, .conv--transfer .msg--me .msg-text { border-radius: var(--radius-bubble); }
 .conv .stream-inner { gap: var(--space-3); }
 .conv .stream-inner .day::before, .conv .stream-inner .day::after { display: none; }
 .conv .stream-inner .day { justify-content: center; }
-.conv--transfer .conv-main { grid-template-rows: minmax(0, 1fr) auto auto; background: var(--bg); }
+.conv--transfer .conv-main { grid-template-rows: minmax(0, 1fr) auto auto; }
 .conv--transfer .conv-main:has(> .conv-bar) { grid-template-rows: auto minmax(0, 1fr) auto auto; }
-.conv--transfer .rail { padding: var(--space-2); background: var(--canvas); }
+.conv--transfer .rail { padding: var(--space-2); border-inline-start-color: var(--openbot-border); background: transparent; }
 .conv--transfer .rail-item:hover { background: var(--hover); }
-.conv--transfer .msg--me .msg-text { background: var(--control-active); }
+.conv--transfer .msg--me .msg-text { background: var(--surface); }
 .transfer-file-row { min-height: 48px; display: flex; align-items: center; gap: var(--space-2); }
 .transfer-file-row > .ui-icon { flex: none; color: var(--muted); }
 .transfer-file-row > span { min-width: 0; }
-.fv-header { min-height: 39px; padding: 0 7px 0 11px; background: var(--canvas); }
+.fv-header { min-height: 39px; padding: 0 7px 0 11px; background: var(--panel); }
 .fv-header strong { font-size: var(--text-sm); font-weight: 600; }
 .fv-header .ui-icon-button { width: var(--control-sm); height: var(--control-sm); }
 

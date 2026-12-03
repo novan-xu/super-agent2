@@ -17,7 +17,7 @@
 @media (max-width: 767px) {
   .tabbar {
     display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: var(--space-1) var(--space-1) calc(var(--space-1) + env(safe-area-inset-bottom));
-    border-top: 1px solid var(--border-soft); background: var(--canvas);
+    border-top: 1px solid var(--border-soft); background: var(--panel);
   }
   .tab { position: relative; display: grid; justify-items: center; gap: 2px; min-height: 46px; padding: 4px 0 2px; border: 0; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; }
   .tab > span { display: block; }
@@ -186,7 +186,7 @@
 .mrow-main { display: grid; gap: var(--space-1); }
 .mrow-text { font-size: var(--text-base); line-height: 1.6; overflow-wrap: anywhere; }
 .mrow-meta { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; color: var(--muted); font-size: var(--text-xs); }
-.mrow-replaces { display: grid; gap: 2px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--bg); color: var(--muted); font-size: var(--text-sm); }
+.mrow-replaces { display: grid; gap: 2px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--panel); color: var(--muted); font-size: var(--text-sm); }
 .mrow-replaces s { color: var(--muted); }
 .mrow-actions { display: flex; gap: var(--space-2); }
 .editor { display: grid; gap: var(--space-3); padding: var(--space-4) var(--space-5); border: 1px solid var(--accent); border-radius: var(--radius-md); background: var(--surface); }

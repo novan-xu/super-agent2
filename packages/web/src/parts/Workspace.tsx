@@ -78,7 +78,8 @@ export function DesktopWorkspace(props: WorkspaceProps) {
         const tabs = slot === 2 ? workspace.previews : slot === 1 && workspace.preset !== "flows" ? [workspace.tickets, workspace.todos] : [];
         const content = props.page(slot, tab);
         return <section key={slot} hidden={hidden} className={hidden ? undefined : "workspace-pane"} style={hidden ? undefined : position}
-          aria-label={text("workspace.pane", { number: index + 1 })} data-focused={slot === workspace.focused}>
+          aria-label={text("workspace.pane", { number: index + 1 })} data-focused={slot === workspace.focused}
+          data-edge={hidden ? undefined : [index === 0 ? "start" : "", index === count - 1 ? "end" : ""].join(" ").trim() || undefined}>
           <div className="workspace-content" id={`${id}-pane-${index}`} aria-label={props.title(tab)} role="region" tabIndex={-1}
             onPointerDownCapture={() => props.focus(slot)} onFocusCapture={() => props.focus(slot)}>
             {tabs.length > 0 ? <SlidingTabs.Root className="preset-page" value={tab.id} onChange={(value) => props.select(slot, value)}>
