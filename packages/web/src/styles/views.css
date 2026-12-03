@@ -16,7 +16,7 @@
 }
 @media (max-width: 767px) {
   .tabbar {
-    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: var(--space-1) var(--space-1) calc(var(--space-1) + env(safe-area-inset-bottom));
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding: var(--space-1) var(--space-1) calc(var(--space-1) + env(safe-area-inset-bottom));
     border-top: 1px solid var(--border-soft); background: var(--canvas);
   }
   .tab { position: relative; display: grid; justify-items: center; gap: 2px; min-height: 46px; padding: 4px 0 2px; border: 0; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; }

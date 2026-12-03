@@ -12,7 +12,7 @@ function topic(id: string, repository: string | null, extra: Partial<Conversatio
   return { id, title: id, repository, updatedAt: 1, topicState: "active", state: "idle", provider: null, createdAt: 0, ...extra };
 }
 
-it("renders All, Daily and the pinned repositories in the owner's order with their status", () => {
+it("renders only the open repository with its status", () => {
   const running = ticket(1, { repository: "org/running", state: "working", work: workStatus() });
   const pending = ticket(2, { repository: "org/waiting" });
   const waiting = { ...initialWaiting, cards: [startCard(2, { ticket: pending })] };
@@ -22,16 +22,12 @@ it("renders All, Daily and the pinned repositories in the owner's order with the
     { id: "org/running", label: "Running", pinned: true },
     { id: "org/waiting", label: "org/waiting", pinned: true },
     { id: "org/closed", label: "org/closed", pinned: false },
-  ]} summary={summary} selected="org/waiting" select={() => undefined} order={async () => true} pin={async () => true} />);
-  expect(html.indexOf(text("workbench.all"))).toBeLessThan(html.indexOf(text("conversation.daily")));
-  expect(html.indexOf(text("conversation.daily"))).toBeLessThan(html.indexOf("org/legacy"));
-  expect(html.indexOf("org/legacy")).toBeLessThan(html.indexOf("Running"));
-  expect(html.indexOf("Running")).toBeLessThan(html.indexOf('data-repository="org/waiting"'));
+  ]} summary={summary} selected="org/waiting" select={() => undefined} pin={async () => true} />);
+  expect(html).toContain("org/waiting");
+  expect(html).not.toContain("org/legacy");
   expect(html).not.toContain("org/closed");
   expect(html).toContain(`aria-label="${text("workbench.mark.waits")}"`);
-  expect(html).toContain(`aria-label="${text("workbench.mark.runs")}"`);
-  expect(html).toContain('data-repository="org/waiting" data-attention="waiting"');
-  expect(html.match(/repository-tab-close/g)).toHaveLength(3);
+  expect(html.match(/repository-tab-close/g)).toHaveLength(1);
   expect(html).toContain(`aria-label="${text("workbench.openRepository")}"`);
 });
 
@@ -51,22 +47,22 @@ it("sums unread messages, working and waiting topics over a repository and keeps
   expect(summarize(undefined, topics, [], initialWaiting, new Set(), unread).unread).toBe(6);
 });
 
-it("shows active local projects as fixed tabs with a local mark", () => {
+it("opens local projects as closable tabs with a local mark", () => {
   const html = renderToStaticMarkup(<RepositoryTabs projects={[
     { id: "org/code", label: "org/code", pinned: true },
-    { id: "local:rhino", label: "Rhino flows", pinned: true, local: true, fixed: true },
-  ]} summary={() => undefined} selected="local:rhino" select={() => undefined} order={async () => true} pin={async () => true} />);
+    { id: "local:rhino", label: "Rhino flows", pinned: true, local: true },
+  ]} summary={() => undefined} selected="local:rhino" select={() => undefined} pin={async () => true} />);
   expect(html.indexOf("org/code")).toBeLessThan(html.indexOf("Rhino flows"));
   expect(html).toContain(`repository-tab-local">${text("workbench.local")}</span>`);
   expect(html).toMatch(/data-repository="local:rhino"[^>]*aria-selected="true"/);
   expect(html.match(/repository-tab-close/g)).toHaveLength(1);
 });
 
-it("shows a selected repository that is not pinned as a tab without a close button", () => {
+it("shows a selected repository that is not pinned as a closable tab", () => {
   const html = renderToStaticMarkup(<RepositoryTabs projects={[
     { id: "org/pinned", label: "org/pinned", pinned: true },
     { id: "org/visiting", label: "Visiting", pinned: false },
-  ]} summary={() => undefined} selected="ORG/VISITING" select={() => undefined} order={async () => true} pin={async () => true} />);
+  ]} summary={() => undefined} selected="ORG/VISITING" select={() => undefined} pin={async () => true} />);
   expect(html).toMatch(/data-repository="org\/visiting"[^>]*aria-selected="true"/);
   expect(html.match(/repository-tab-close/g)).toHaveLength(1);
 });

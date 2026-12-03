@@ -4,7 +4,7 @@ import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App.js";
-import { settingsSnapshot } from "../live/fixtures.js";
+import { settingsSnapshot, ticket, workStatus } from "../live/fixtures.js";
 
 const at = Date.UTC(2026, 10, 19);
 const repositories = ["owner/one", "owner/two"];
@@ -115,9 +115,6 @@ it("keeps remote navigation in the sidebar as the paired installations change", 
 
   await act(async () => TestSocket.current.deliver({ type: "peers", peers: [peer] }));
   expect(remote()?.getAttribute("href")).toBe("/remote/studio-laptop/");
-  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("workspace.layout.columnsTwo")}"]`)!.click());
-  expect(host.querySelector(".workspace-launcher")).not.toBeNull();
-  expect(host.querySelector('.workspace-launcher a[href^="/remote"]')).toBeNull();
 
   await act(async () => TestSocket.current.deliver({ type: "peers", peers: [{ ...peer, online: false }] }));
   expect(remote()?.getAttribute("aria-disabled")).toBe("true");
@@ -142,23 +139,28 @@ it("opens conversation attachments in another pane and reuses an open file tab",
       entry: { id: "files", kind: "owner", conversation: conversation.id, seq: 1, at, text: "Attachments", taken: true, attachments: [image, notes] },
     }]);
   });
-  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("workspace.layout.columnsTwo")}"]`)!.click());
-  const panes = [...host.querySelectorAll(".workspace-pane")];
-  const opener = panes[0]!.querySelector<HTMLAnchorElement>(".att-image")!;
+  const panes = () => [...host.querySelectorAll(".workspace-pane")];
+  const opener = panes()[0]!.querySelector<HTMLAnchorElement>(".att-image")!;
   await act(async () => opener.click());
-  expect(panes[0]?.querySelector(".conv .fv")).toBeNull();
-  expect(panes[0]?.querySelector(".conv")).not.toBeNull();
-  expect(panes[1]?.querySelector(".fv-image")?.getAttribute("alt")).toBe(image.name);
+  expect(panes()[0]?.querySelector(".conv .fv")).toBeNull();
+  expect(panes()[0]?.querySelector(".conv")).not.toBeNull();
+  expect(panes()[2]?.querySelector(".fv-image")?.getAttribute("alt")).toBe(image.name);
   expect(host.querySelector(".workspace-tabs, .workspace-pane-bar, .workspace-tab")).toBeNull();
-  expect(panes[1]?.querySelector(".workspace-content")?.getAttribute("aria-label")).toBe("garden.png · 代码");
-  const files = () => (JSON.parse(localStorage.getItem("desktop.workspace")!) as { panes: { tabs: { path: string }[] }[] }).panes[1]!.tabs.filter((tab) => tab.path.includes("#"));
+  expect(panes()[2]?.querySelector(".workspace-content")?.getAttribute("aria-label")).toBe("garden.png · 对话");
+  const files = () => panes()[2]?.querySelectorAll('.preset-tabs [role="tab"]');
   expect(files()).toHaveLength(1);
   await act(async () => opener.click());
   expect(files()).toHaveLength(1);
-  await act(async () => panes[1]!.querySelector<HTMLButtonElement>(".fv-next")!.click());
-  expect(panes[1]?.querySelector(".fv-header strong")?.textContent).toBe(notes.name);
-  expect(panes[1]?.querySelector(".fv-text")?.textContent).toBe("Greenhouse notes");
-  expect(files()).toHaveLength(1);
+  await act(async () => panes()[2]!.querySelector<HTMLButtonElement>(".fv-next")!.click());
+  expect(panes()[2]?.querySelector(".fv-header strong")?.textContent).toBe(notes.name);
+  expect(panes()[2]?.querySelector(".fv-text")?.textContent).toBe("Greenhouse notes");
+  expect(files()).toHaveLength(2);
+  await act(async () => host.querySelector<HTMLAnchorElement>('.side a[href="/flows"]')!.click());
+  expect(panes()).toHaveLength(2);
+  expect(panes()[1]?.querySelectorAll(".preset-tab")).toHaveLength(2);
+  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".fv-dismiss")!.click());
+  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".fv-dismiss")!.click());
+  expect(panes()).toHaveLength(1);
 });
 
 it("keeps separate drafts and send destinations for a repository topic and a daily topic", async () => {
@@ -227,7 +229,8 @@ function replies() {
 }
 
 async function selectTab(label: string) {
-  const link = [...host.querySelectorAll<HTMLAnchorElement>(".side a")].find((link) => link.getAttribute("title") === label)!;
+  const key = label === text("conversation.daily") ? "daily" : "all";
+  const link = host.querySelector<HTMLAnchorElement>(`.repository-row[data-project="${key}"] a`)!;
   await act(async () => link.click());
 }
 
@@ -294,7 +297,7 @@ describe("switching conversation streams", () => {
     await open("/workbench");
     const [codePane, boardPane] = host.querySelectorAll(".workspace-pane");
     expect(host.querySelector(".workspace-tabs, .workspace-pane-bar, .workspace-tab")).toBeNull();
-    expect(codePane?.querySelector(".workspace-content")?.getAttribute("aria-label")).toBe(text("conversation.code"));
+    expect(codePane?.querySelector(".workspace-content")?.getAttribute("aria-label")).toBe(text("navigation.conversation"));
     expect(codePane?.querySelector(".repository-browser")).not.toBeNull();
     expect(boardPane?.querySelector(".workspace-content")?.getAttribute("aria-label")).toBe(text("navigation.tickets"));
     expect(boardPane?.querySelector(".wb-canvas .wb-toolbar .project-select")).not.toBeNull();
@@ -306,17 +309,46 @@ describe("switching conversation streams", () => {
     expect(location.pathname + location.search).toBe("/tickets?repository=owner%2Fone");
     expect(codePane?.querySelector('.repository-row-link[aria-current="page"]')?.getAttribute("href")).toBe("/code?repository=owner%2Fone");
     expect(codePane?.querySelector('.repository-tab[aria-selected="true"]')?.getAttribute("data-repository")).toBe("owner/one");
-    const dailyTab = codePane!.querySelector<HTMLElement>('.repository-tab[data-key="daily"]')!;
+    const dailyTab = codePane!.querySelector<HTMLElement>('.repository-row[data-project="daily"] a')!;
     await act(async () => { dailyTab.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); dailyTab.click(); });
     expect(location.pathname + location.search).toBe("/daily");
     expect(current()).toBe(text("projects.current", { project: text("conversation.daily") }));
-    const link = host.querySelector<HTMLButtonElement>(".workspace-pane:nth-child(1) .workspace-link")!;
-    expect(link.getAttribute("aria-pressed")).toBe("true");
-    await act(async () => link.click());
-    expect(link.getAttribute("aria-pressed")).toBe("false");
-    await act(async () => codePane!.querySelector<HTMLElement>('.repository-tab[data-key="all"]')!.click());
-    expect(current()).toBe(text("projects.current", { project: text("conversation.daily") }));
+    await selectRepository("");
+    expect(current()).toBe(text("projects.current", { project: text("workbench.all") }));
   });
+});
+
+it("opens a board card's topic and selects its repository in the conversation and the board", async () => {
+  await open("/tickets");
+  const topic = topics[2]!;
+  const card = ticket(7, { state: "working", repository: topic.repository, conversation: topic.id, work: workStatus() });
+  await act(async () => {
+    for (const socket of TestSocket.active) socket.deliver({ type: "tickets", tickets: [card], reviews: [] });
+  });
+  await act(async () => host.querySelector<HTMLAnchorElement>('.wb-slot[data-ticket="7"] .wb-card')!.click());
+  expect(host.querySelector(".ticket-popup[open]")).not.toBeNull();
+  expect(host.querySelector(".conversation-header .topic-current-button")?.getAttribute("title")).toBe(topic.title);
+  expect(host.querySelector('.repository-row-link[aria-current="page"]')?.getAttribute("title")).toBe(topic.repository);
+  expect(host.querySelector(".wb-project")?.getAttribute("title")).toBe(topic.repository);
+});
+
+it("puts the board or to-dos above the conversation in portrait and flows in a single pane", async () => {
+  const original = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = original(query);
+    if (query === "(orientation: portrait)") Object.defineProperty(media, "matches", { value: true });
+    return media;
+  });
+  await open("/");
+  const panes = () => [...host.querySelectorAll<HTMLElement>(".workspace-pane")];
+  for (const view of ["todos", "tickets"]) {
+    await act(async () => host.querySelector<HTMLAnchorElement>(`.side a[href="/${view}"]`)!.click());
+    expect(panes().map((pane) => pane.style.gridRow)).toEqual(["3", "1"]);
+    expect(host.querySelector(".workspace-divider")?.getAttribute("aria-orientation")).toBe("horizontal");
+  }
+  await act(async () => host.querySelector<HTMLAnchorElement>('.side a[href="/flows"]')!.click());
+  expect(panes()).toHaveLength(1);
+  expect(panes()[0]?.querySelector(".flows")).not.toBeNull();
 });
 
 it("groups repositories and updates settings and the ticket repository filter", async () => {
@@ -421,9 +453,9 @@ it("groups repositories and updates settings and the ticket repository filter", 
   expect(location.pathname + location.search).toBe("/settings/repositories");
   expect(host.querySelector(".settings-page-path")).toBeNull();
   expect(titles()).toEqual(["owner/one", archived]);
-  await visit("/code");
+  await visit("/tickets");
   expect(await options()).not.toContain("Short name");
-  expect(host.querySelector(".repository-tab[aria-label=\"Short name\"]")).not.toBeNull();
+  expect(host.querySelector('.repository-row[data-project="repo:owner/empty"]')).not.toBeNull();
   await visit("/settings");
   await visit("/settings/repositories");
   expect(archive().getAttribute("aria-expanded")).toBe("false");
@@ -432,11 +464,21 @@ it("groups repositories and updates settings and the ticket repository filter", 
   expect(snapshot.repositories[1]?.pinned).toBe(false);
   await back();
   expect(titles()).toEqual(["owner/one"]);
-  await visit("/code");
+  await visit("/tickets");
   expect(await options()).toContain("Short name");
   expect(host.querySelector(".repository-tab[aria-label=\"Short name\"]")).toBeNull();
-  await act(async () => host.querySelector<HTMLAnchorElement>('.repository-row[data-project="repo:owner/empty"] a')!.click());
+  expect(host.querySelector('.repository-row[data-project="repo:owner/empty"]')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>(".repository-browser .project-add")!.click());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="menu"] .project-add-option')].find((row) => row.textContent === "Short name")!.click());
   expect(snapshot.repositories[1]?.pinned).toBe(true);
+  expect(host.querySelector('.repository-tab[aria-selected="true"]')?.getAttribute("aria-label")).toBe("Short name");
+  const row = () => host.querySelector('.repository-row[data-project="repo:owner/empty"]');
+  await act(async () => host.querySelector<HTMLElement>('.repository-tab[data-repository="owner/empty"] .repository-tab-close')!.click());
+  expect(snapshot.repositories[1]?.pinned).toBe(true);
+  await act(async () => row()!.querySelector<HTMLElement>("a")!.click());
+  await act(async () => row()!.querySelector<HTMLElement>(".repository-unpin")!.click());
+  expect(snapshot.repositories[1]?.pinned).toBe(false);
+  expect(row()).toBeNull();
   expect(host.querySelector('.repository-tab[aria-selected="true"]')?.getAttribute("aria-label")).toBe("Short name");
 });
 
@@ -562,7 +604,7 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   expect(badges()).toEqual([null, null, null]);
 });
 
-it("uses the six phone destinations and keeps optional pages reachable", async () => {
+it("uses the five phone destinations and keeps optional pages reachable", async () => {
   const matchMedia = window.matchMedia.bind(window);
   vi.spyOn(window, "matchMedia").mockImplementation((query) => {
     const media = matchMedia(query);
@@ -574,7 +616,7 @@ it("uses the six phone destinations and keeps optional pages reachable", async (
   expect(location.pathname).toBe("/more");
   expect(host.querySelector(".workspace-pane")).toBeNull();
   const tabs = [...host.querySelectorAll<HTMLAnchorElement>(".tabbar a")];
-  expect(tabs.map((link) => link.getAttribute("href"))).toEqual(["/todos", "/tickets", "/code", "/daily", "/transfer", "/more"]);
+  expect(tabs.map((link) => link.getAttribute("href"))).toEqual(["/code", "/tickets", "/todos", "/flows", "/more"]);
   const entries = [...host.querySelectorAll<HTMLAnchorElement>(".more-nav a")];
   expect(entries.map((link) => link.getAttribute("href")).sort()).toEqual([
     "/flows", "/remote", ...settingsSections.map((section) => `/settings/${section}`),
@@ -588,7 +630,8 @@ it("uses the six phone destinations and keeps optional pages reachable", async (
   expect(location.pathname).toBe("/settings/models");
   expect(host.querySelector(".settings-page")?.textContent).toContain(text("settings.sectionUnavailable"));
   expect(tabs.at(-1)?.getAttribute("aria-current")).toBe("page");
-  await act(async () => tabs.find((link) => link.getAttribute("href") === "/transfer")!.click());
+  await act(async () => tabs[0]!.click());
+  await act(async () => host.querySelector<HTMLAnchorElement>('.repository-row[data-project="transfer"] a')!.click());
   expect(location.pathname).toBe("/transfer");
   expect(host.querySelector(".main")?.textContent).toContain(text("transfer.unavailable"));
   expect(localStorage.getItem("desktop.workspace")).toBe("desktop-layout");
@@ -648,11 +691,7 @@ it("keeps one page switcher and still reaches every destination the old list foo
   expect(host.querySelector(".topic-scope")).toBeNull();
   expect(host.querySelectorAll(".conv .repository-filter")).toHaveLength(0);
   const rail = [...host.querySelectorAll<HTMLAnchorElement>(".side a")].map((link) => link.getAttribute("href"));
-  for (const destination of ["/code", "/daily"]) expect(rail.filter((href) => href === destination)).toHaveLength(1);
-  const switchers = [...host.querySelectorAll("nav, [role=tablist]")].filter((element) =>
-    [text("conversation.code"), text("conversation.daily")].every((label) => [...element.querySelectorAll("a, button, [role=tab]")].some((item) => item.textContent === label)));
-  expect(switchers.filter((element) => element.closest(".side, .tabbar") === null)).toHaveLength(0);
-
+  for (const destination of ["/code", "/daily", "/transfer"]) expect(rail).not.toContain(destination);
   const all = () => host.querySelector('.repository-row[data-project="all"] a')!;
   expect(location.search).toBe("?repository=owner%2Fone");
   expect(host.querySelector('.repository-row[data-project="repo:owner/one"] a')?.getAttribute("aria-current")).toBe("page");
@@ -674,50 +713,34 @@ it("keeps one page switcher and still reaches every destination the old list foo
   expect(location.pathname).toBe("/code");
 });
 
-it("switches the focused pane's page from the rail in one, two and three panes", async () => {
+it("keeps the conversation, its draft and scroll through every fixed destination", async () => {
   await open("/code");
-  const labels = () => [...host.querySelectorAll(".workspace-pane")].map((pane) => pane.querySelector(":scope > .workspace-content")?.getAttribute("aria-label") ?? null);
-  const rail = (label: string) => host.querySelector<HTMLAnchorElement>(`.side a[title="${label}"]`)!;
-  const focusPane = async (index: number) => act(async () => host.querySelectorAll(".workspace-pane > .workspace-content")[index]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })));
-  const layout = async (mode: "single" | "columnsTwo" | "columnsThree") => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text(`workspace.layout.${mode}`)}"]`)!.click());
-  expect(labels()).toEqual([text("conversation.code")]);
-  await act(async () => rail(text("navigation.tickets")).click());
-  expect(labels()).toEqual([text("navigation.tickets")]);
-  await act(async () => rail(text("conversation.code")).click());
-  expect(labels()).toEqual([text("conversation.code")]);
-  await layout("columnsTwo");
-  expect(labels()).toEqual([text("conversation.code"), text("navigation.tickets")]);
-  await act(async () => rail(text("navigation.tickets")).click());
-  expect(location.pathname).toBe("/tickets");
-  expect(host.querySelector('.workspace-pane[data-focused="true"] > .workspace-content')?.getAttribute("aria-label")).toBe(text("navigation.tickets"));
-  expect(rail(text("navigation.tickets")).getAttribute("aria-current")).toBe("page");
-  expect(rail(text("conversation.code")).hasAttribute("data-shown")).toBe(true);
-  await act(async () => rail(text("navigation.flows")).click());
-  expect(labels()).toEqual([text("conversation.code"), text("navigation.flows")]);
-  expect(rail(text("navigation.tickets")).hasAttribute("data-shown")).toBe(false);
-  await focusPane(0);
-  await act(async () => rail(text("navigation.todos")).click());
-  expect(labels()).toEqual([text("navigation.todos"), text("navigation.flows")]);
-  await layout("single");
-  expect(labels()).toHaveLength(1);
-  await act(async () => rail(text("conversation.daily")).click());
-  expect(location.pathname).toBe("/daily");
-  expect(host.querySelector('.repository-tab[aria-selected="true"]')?.getAttribute("data-key")).toBe("daily");
-  await act(async () => rail(text("conversation.code")).click());
-  expect(location.pathname).toBe("/code");
-  expect(host.querySelector('.repository-tab[aria-selected="true"]')?.getAttribute("data-key")).toBe("all");
-  await layout("columnsThree");
-  expect(labels()).toHaveLength(3);
-  const empty = labels().indexOf(null);
-  if (empty >= 0) {
-    await focusPane(empty);
-    await act(async () => rail(text("navigation.tickets")).click());
-    expect(labels()[empty]).toBe(text("navigation.tickets"));
-  }
-  expect(new Set(labels()).size).toBe(3);
-  await act(async () => rail(text("conversation.code")).click());
-  expect(labels()[0]).toBe(text("conversation.code"));
-  expect(host.querySelector('.workspace-pane[data-focused="true"] > .workspace-content')?.getAttribute("aria-label")).toBe(text("conversation.code"));
+  const input = host.querySelector("textarea")!;
+  const stream = host.querySelector<HTMLElement>(".conv-main .stream")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Unsent");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    stream.scrollTop = 48;
+    stream.dispatchEvent(new Event("scroll"));
+  });
+  const rail = (view: string) => host.querySelector<HTMLAnchorElement>(`.side a[href="/${view}"]`)!;
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>(".preset-tab")];
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["工单", "待办"]);
+  await act(async () => tabs()[1]!.click());
+  expect(rail("todos").getAttribute("aria-current")).toBe("page");
+  expect(host.querySelectorAll(".workspace-pane")).toHaveLength(2);
+  await act(async () => rail("flows").click());
+  expect(host.querySelectorAll(".workspace-pane")).toHaveLength(1);
+  await act(async () => rail("tickets").click());
+  expect(host.querySelectorAll(".workspace-pane")).toHaveLength(2);
+  expect(host.querySelector(".conv-main textarea")).toBe(input);
+  expect(input.value).toBe("Unsent");
+  expect(stream.scrollTop).toBe(48);
+  await act(async () => host.querySelector<HTMLAnchorElement>('.repository-row[data-project="transfer"] a')!.click());
+  expect(location.pathname).toBe("/transfer");
+  expect(host.querySelector(".conv-main[data-transfer]")).not.toBeNull();
+  await selectRepository("");
+  expect(host.querySelector(".conv-main .stream")).not.toBeNull();
 });
 
 it("sends from a repository's stream without choosing a topic", async () => {

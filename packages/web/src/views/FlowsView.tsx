@@ -36,7 +36,6 @@ import { FlowRuns, waitingApproval } from "./FlowRuns.js";
 import { MachineReach } from "./NewProjectDialogs.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, sameRepository } from "./ProjectSelect.js";
-import { PaneLink } from "../parts/Workspace.js";
 
 export interface FlowsViewProps {
   readonly projects: readonly ProjectItem[];
@@ -470,7 +469,6 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             aria-pressed={side === "conversation"} onClick={() => setSide(side === "conversation" ? null : "conversation")}><Icon name="chat" /></button>
         </div>
       </div></>}
-      <PaneLink className="flows-link" />
       </div>
     </header>
     <section className="flows-pane flows-list" id={listId} aria-label={text("flows.list")} data-triggers-only={triggersOnly}>

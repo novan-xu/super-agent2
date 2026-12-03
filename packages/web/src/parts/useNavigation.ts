@@ -1,17 +1,13 @@
 import type { Conversation, PageRoute } from "@super-agent2/protocol";
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { activeTab, closeTab, defaultPages, editTab, freshWorkspace, isWorkspacePage, locateTab, openFileTab, openTab, readWorkspace, restoreAddress, switchLayout, tabKey, writeWorkspace, type Workspace } from "../live/workspace.js";
-import { type CanvasTicket, followProject, openCanvasTicket, type Project, showPage, syncFromPane, togglePaneLink } from "../live/workspace-links.js";
+import { activeTab, freshWorkspace, isWorkspacePage, openFileTab, readWorkspace, restoreAddress, writeWorkspace, type Workspace } from "../live/workspace.js";
+import { type CanvasTicket, followProject, openCanvasTicket, type Project, showPage, syncFromPane } from "../live/workspace-links.js";
 import { type ViewFile, previewFiles } from "../live/file-preview.js";
 import { remoteName } from "./app-path.js";
 import { type Address, type TicketOrigin, addressPath, browserAddress, namedPage, workspaceEntry } from "./route.js";
 
 const desktopQuery = "(min-width: 768px)";
 const isDesktop = () => window.matchMedia(desktopQuery).matches;
-export const defaultWorkspace = () => {
-  const workspace = freshWorkspace();
-  return window.matchMedia("(orientation: portrait)").matches ? switchLayout(workspace, "rowsTwo") : workspace;
-};
 function listenSize(change: () => void) {
   const query = window.matchMedia(desktopQuery);
   query.addEventListener?.("change", change);
@@ -30,7 +26,7 @@ type Update = (workspace: Workspace) => Workspace;
 type HistoryMode = "push" | "replace" | "none";
 interface BrowserEntry {
   readonly tab: string | null;
-  readonly pane: number;
+  readonly preset?: Workspace["preset"];
   readonly files?: readonly ViewFile[] | undefined;
   readonly background?: Address | undefined;
   readonly ticketBack?: true | undefined;
@@ -69,28 +65,27 @@ function writeDesktopAddress(workspace: Workspace, mode: HistoryMode): void {
   const ticketBack = workspace.ticket !== undefined
     && (mode === "push" || browserEntry().ticketBack === true) ? true : undefined;
   writeAddress(workspace.ticket?.address ?? focusedAddress(workspace), mode, {
-    tab: tab?.id ?? null, pane: workspace.focused, files: tab?.previewFiles, origin: workspace.ticket?.origin,
+    tab: tab?.id ?? null, preset: workspace.preset, files: tab?.previewFiles, origin: workspace.ticket?.origin,
     background: workspace.ticket === undefined ? undefined : focusedAddress(workspace), ticketBack,
   });
 }
 
 function restoreEntry(workspace: Workspace, address: Address, entry: Partial<BrowserEntry>): Workspace {
-  const { tab, pane, background, origin, files } = entry;
+  const { preset, background, origin, files } = entry;
   const base = { ...workspace, outside: undefined, ticket: undefined };
-  const restore = (target: Address) => {
-    if (tab === null && typeof pane === "number" && base.panes[pane]?.active === null && target.route.view === "home") {
-      return { ...base, focused: pane };
-    }
-    return restoreAddress(base, target);
-  };
+  const restored = preset === "tickets" || preset === "todos" || preset === "flows"
+    ? showPage(base, base[preset].address) : base;
   if (address.route.view === "ticket" && address.preview === undefined) {
-    return restoreAddress(background === undefined ? base : restore(background), address, origin);
+    return restoreAddress(background === undefined ? restored : restoreAddress(restored, background), address, origin);
   }
-  const next = restore(address);
-  const selected = activeTab(next);
-  const file = address.preview?.file;
-  return file === undefined || selected === undefined || files === undefined ? next
-    : editTab(next, selected.id, (item) => ({ ...item, previewFiles: previewFiles(file, files) }));
+  if (address.preview !== undefined) {
+    const file = address.preview.file;
+    const group = previewFiles(file, files ?? restored.previews.find((tab) => tab.id === file.url)?.previewFiles);
+    const source = { route: address.route };
+    const background = preset === undefined && isWorkspacePage(source) ? restoreAddress(restored, source) : restored;
+    return openFileTab(background, address.route, group, group.findIndex((item) => item.url === file.url));
+  }
+  return restoreAddress(restored, address);
 }
 
 function phonePage(address: Address): PhonePage {
@@ -108,14 +103,14 @@ export function useNavigation(topics: readonly Conversation[]) {
   const [workspace, setWorkspace] = useState(() => {
     if (standalone) return freshWorkspace();
     const stored = readWorkspace(key, storageOf());
-    const entry = workspaceEntry(new URL(window.location.href));
+    const entry = phone.address.preview === undefined ? workspaceEntry(new URL(window.location.href)) : undefined;
     if (!desktop) return stored ?? freshWorkspace();
-    if (stored === undefined && entry !== undefined) return defaultWorkspace();
+    if (stored === undefined && entry !== undefined) return freshWorkspace();
     const settled = (restored: Workspace) => restored.outside === undefined && restored.ticket === undefined ? syncFromPane(restored, restored.focused) : restored;
-    if (stored === undefined) return settled(restoreEntry(freshWorkspace(phone.address), phone.address, browserEntry()));
+    if (stored === undefined) return settled(restoreEntry(freshWorkspace(), phone.address, browserEntry()));
     if (browserEntry().tab === undefined) {
       if (entry === "home") return stored;
-      if (entry === "workbench") return defaultPages(stored);
+      if (entry === "workbench") return showPage(stored, { route: { view: "tickets" } });
     }
     return settled(restoreEntry(stored, phone.address, browserEntry()));
   });
@@ -145,8 +140,7 @@ export function useNavigation(topics: readonly Conversation[]) {
       }
       apply((workspace) => {
         const restored = restoreEntry(workspace, address, browserEntry());
-        const plainWorkspace = workspace.outside === undefined && workspace.ticket === undefined
-          && restored.outside === undefined && restored.ticket === undefined;
+        const plainWorkspace = restored.outside === undefined && restored.ticket === undefined;
         return plainWorkspace ? syncFromPane(restored, restored.focused) : restored;
       }, "none");
       writeDesktopAddress(current.current, "replace");
@@ -163,7 +157,7 @@ export function useNavigation(topics: readonly Conversation[]) {
     previousDesktop.current = desktop;
   }, [apply, desktop, phone.address, standalone]);
 
-  const open = useCallback((requested: Address, options: { replaceTab?: string; replace?: boolean; origin?: TicketOrigin } = {}) => {
+  const open = useCallback((requested: Address, options: { replace?: boolean; origin?: TicketOrigin } = {}) => {
     const address = { ...requested, route: namedPage(requested.route) };
     if (!desktop) {
       const previous = browserAddress();
@@ -171,30 +165,21 @@ export function useNavigation(topics: readonly Conversation[]) {
       const from = options.replace ? entry.from : addressPath(previous);
       const origin = address.route.view === "ticket" ? options.origin ?? (previous.route.view === "ticket" ? entry.origin : undefined) : undefined;
       if (addressPath(address) === addressPath(previous) && origin === entry.origin) return;
-      writeAddress(address, options.replace ? "replace" : "push", { tab: null, pane: 0, from, origin });
+      writeAddress(address, options.replace ? "replace" : "push", { tab: null, from, origin });
       setPhone({ address, origin });
       return;
     }
     apply((state) => {
-      if (!isWorkspacePage(address)) return restoreAddress(state, address, options.origin);
-      if (options.replaceTab !== undefined) {
-        const index = locateTab(state, options.replaceTab);
-        const current = activeTab(state, index);
-        if (current?.id !== options.replaceTab) return state;
-        if (tabKey(current.address) === tabKey(address)) return syncFromPane(openTab(state, address, false), index);
-        state = closeTab(state, index, current.id);
-      }
-      const page = options.replaceTab === undefined ? { ...state, outside: undefined, ticket: undefined } : state;
-      const next = openTab(page, address);
-      return syncFromPane(next, next.focused);
+      const next = restoreAddress(state, address, options.origin);
+      return isWorkspacePage(address) ? syncFromPane(next, next.focused) : next;
     }, options.replace || current.current.ticket !== undefined && address.route.view === "ticket" && address.preview === undefined ? "replace" : "push");
   }, [apply, desktop]);
-  const openPage = useCallback((address: Address, move = false) => {
+  const openPage = useCallback((address: Address) => {
     if (!desktop || !isWorkspacePage(address)) {
       open(address);
       return;
     }
-    apply((state) => showPage(state, address, move));
+    apply((state) => showPage(state, address));
   }, [apply, desktop, open]);
   const shareProject = useCallback((project: Project) => {
     apply((state) => followProject(state, project), desktop ? "replace" : "none");
@@ -211,15 +196,14 @@ export function useNavigation(topics: readonly Conversation[]) {
     if (from !== undefined && (returnToSource || from === addressPath({ route: fallback }))) history.back();
     else open({ route: fallback }, { replace: true });
   }, [open]);
-  const toggleLink = useCallback((pane: number) => {
-    apply((state) => togglePaneLink(state, pane), "replace");
-  }, [apply]);
   const openBoardTicket = useCallback((pane: number | undefined, tab: string | undefined, ticket: CanvasTicket, detail: boolean) => {
     if (pane === undefined || tab === undefined) {
       if (detail) open({ route: { view: "ticket", ticket: ticket.id } }, { origin: "tickets" });
       return;
     }
-    apply((state) => openCanvasTicket(state, pane, tab, ticket, liveTopics.current, detail), detail ? "push" : "replace");
+    const selected = openCanvasTicket(current.current, pane, tab, ticket, liveTopics.current, detail);
+    if (detail && selected.ticket !== undefined) writeDesktopAddress({ ...selected, ticket: undefined }, "replace");
+    apply(() => selected, detail ? "push" : "replace");
   }, [apply, open]);
   const openPreview = useCallback((files: readonly ViewFile[], index: number, pane?: number, update?: string) => {
     const file = files[index];
@@ -228,14 +212,14 @@ export function useNavigation(topics: readonly Conversation[]) {
       apply((state) => {
         const source = pane === undefined ? state.ticket?.address ?? focusedAddress(state) : activeTab(state, pane)?.address;
         if (source === undefined) return state;
-        return openFileTab({ ...state, outside: undefined, ticket: undefined }, source.route, files, index, update);
+        return openFileTab({ ...state, outside: undefined, ticket: undefined }, source.route, files, index);
       }, update === undefined ? "push" : "replace");
       return;
     }
     const address: Address = { ...phone.address, preview: { file, ...(standalone ? { standalone: true } : {}) } };
     const paging = phone.address.preview !== undefined;
     const fromPage = !standalone && (!paging || browserEntry().fromPage) ? true : undefined;
-    writeAddress(address, paging ? "replace" : "push", { tab: null, pane: 0, files, origin: phone.origin, ...(fromPage === undefined ? {} : { fromPage }) });
+    writeAddress(address, paging ? "replace" : "push", { tab: null, files, origin: phone.origin, ...(fromPage === undefined ? {} : { fromPage }) });
     setPhone({ address, files, origin: phone.origin });
   }, [apply, desktop, phone, standalone]);
   const closePreview = useCallback(() => {
@@ -244,5 +228,5 @@ export function useNavigation(topics: readonly Conversation[]) {
     else if (browserEntry().fromPage) history.back();
     else open(address, { replace: true });
   }, [open, phone.address, standalone]);
-  return { desktop, standalone, phone, workspace, apply, open, toggleLink, shareProject, openBoardTicket, openPreview, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket };
+  return { desktop, standalone, phone, workspace, apply, open, shareProject, openBoardTicket, openPreview, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket };
 }

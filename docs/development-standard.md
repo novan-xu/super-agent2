@@ -53,7 +53,7 @@ Omit `--width` to capture both widths, or use `--width desktop` for the desktop 
 The command writes PNGs named `<view>-<width>.png` to `--out`, then falls back to `SUPERAGENT2_ARTIFACTS_DIR` if set, or the current directory.
 Use `--desktop-width` and `--desktop-height` to capture a desktop view at a tablet viewport.
 The desktop `workbench-portrait` capture uses a 900 × 1180 viewport and stacks the conversation below the canvas.
-The desktop `todos-pane` capture splits the workspace into three panes, so 待办 is about 450 px wide.
+The desktop `todos-pane` capture shows 待办 alongside the conversation.
 Use `--page-dir <built page dir>` with `pnpm layout` or `pnpm screenshot` to use a compatible build from another revision with the same sample data and viewport.
 Use `--desktop-width <pixels>` to capture an additional desktop comparison at a specified width.
 Use `--remote-fixture` with `pnpm screenshot` to show the remote-control entry in other views.

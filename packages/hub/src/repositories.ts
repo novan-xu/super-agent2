@@ -163,7 +163,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       return true;
     },
     sweepInactive: () => {
-      const cutoff = clock.now() - 24 * 60 * 60_000;
+      const cutoff = clock.now() - 7 * 24 * 60 * 60_000;
       const inactive = connection.prepare(`
         SELECT r.repository FROM repositories r
         WHERE r.pinned = 1 AND r.pinned_at <= ?

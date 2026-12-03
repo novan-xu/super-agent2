@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { RepositoryTabs } from "./ProjectTabs.js";
 
 const chrome = [process.env.CHROME_BIN, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((path): path is string => path !== undefined && existsSync(path));
@@ -16,8 +16,9 @@ it.skipIf(chrome === undefined)("keeps the repository tabs inside the conversati
   try {
     const css = sheets.map((name) => readFileSync(new URL(`../styles/${name}`, import.meta.url), "utf8")).join("\n");
     const projects = [...Array.from({ length: 18 }, (_, index) => ({ id: `org/repository-with-a-long-name-${index}`, label: `repository-with-a-long-name-${index}`, pinned: true })), { id: "org/spare", label: "spare", pinned: false },
-      { id: "local:greenhouse", label: "Greenhouse controls", pinned: true, local: true, fixed: true }, { id: "local:nursery", label: "Nursery plans", pinned: true, local: true, fixed: true }];
-    const tabs = renderToStaticMarkup(<RepositoryTabs projects={projects} summary={() => undefined} selected="org/repository-with-a-long-name-0" select={() => undefined} pin={async () => true} order={async () => true} />);
+      { id: "local:greenhouse", label: "Greenhouse controls", pinned: true, local: true }, { id: "local:nursery", label: "Nursery plans", pinned: true, local: true }];
+    vi.stubGlobal("localStorage", { getItem: () => JSON.stringify(projects.map((project) => `repo:${project.id}`)) });
+    const tabs = renderToStaticMarkup(<RepositoryTabs projects={projects} summary={() => undefined} selected="org/repository-with-a-long-name-0" select={() => undefined} pin={async () => true} />);
     const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>*, *::before, *::after { transition: none !important; animation: none !important; }</style></head><body><div class="conv conv--topics" data-panel="closed" style="height:200px"><div class="conv-main"><header class="conv-bar conversation-header tab-shape-row"><div class="conversation-heading-group">${tabs}</div><div class="conversation-header-actions"><button class="ui-button ui-button-variant-ghost ui-button-size-sm topic-picker-button">话题</button></div></header></div></div><script>
       const tabs = [...document.querySelectorAll('.repository-tab')];
       const header = document.querySelector('.conversation-header');
@@ -51,5 +52,5 @@ it.skipIf(chrome === undefined)("keeps the repository tabs inside the conversati
     expect(narrow.nameOverflow).toBe("ellipsis");
     expect(narrow.stripScroll).toBeGreaterThan(narrow.stripClient);
     expect(wide.stripScroll - wide.stripClient).toBeLessThan(narrow.stripScroll - narrow.stripClient);
-  } finally { rmSync(directory, { recursive: true, force: true }); rmSync(profiles, { recursive: true, force: true }); }
+  } finally { vi.unstubAllGlobals(); rmSync(directory, { recursive: true, force: true }); rmSync(profiles, { recursive: true, force: true }); }
 });
