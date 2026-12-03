@@ -1,5 +1,7 @@
 import { pageAssetsPath, pageIconsPath, pageRoute, remotePath, themeScriptPath } from "@super-agent2/protocol";
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
+import { connect, createServer, type Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import type { WebSocket } from "ws";
 
 export const peerUpgradeHeader = "x-super-agent2-peer-upgrade";
@@ -80,4 +82,62 @@ export function watchPeer(socket: PeerSocket, check: () => boolean = () => true,
 export function copyBothWays(first: NodeJS.ReadWriteStream, second: NodeJS.ReadWriteStream): void {
   first.pipe(second);
   second.pipe(first);
+}
+
+export function nativeSocket(remote: Duplex): Promise<Socket> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    const waiting: Socket[] = [];
+    let near: Socket | undefined;
+    let done = false;
+    const fail = () => {
+      if (done) return;
+      done = true;
+      server.close();
+      for (const socket of waiting) socket.destroy();
+      near?.destroy();
+      remote.destroy();
+      reject(new Error("The peer stream closed before its loopback socket was ready"));
+    };
+    const pair = () => {
+      if (done || near === undefined || near.connecting) return;
+      const local = near;
+      const far = waiting.find((socket) => socket.remotePort === local.localPort && socket.remoteAddress === local.localAddress);
+      for (const socket of waiting.splice(0)) if (socket !== far) socket.destroy();
+      if (far === undefined) return;
+      done = true;
+      server.close();
+      remote.off("close", fail);
+      local.off("close", fail);
+      far.once("close", () => remote.destroy());
+      remote.once("close", () => far.destroy());
+      copyBothWays(far, remote);
+      resolve(local);
+    };
+    remote.on("error", () => undefined);
+    remote.once("close", fail);
+    server.on("error", fail);
+    server.on("connection", (socket) => {
+      socket.on("error", () => undefined);
+      if (done) {
+        socket.destroy();
+        return;
+      }
+      waiting.push(socket);
+      pair();
+    });
+    server.once("listening", () => {
+      const address = server.address();
+      if (done || address === null || typeof address === "string") {
+        fail();
+        return;
+      }
+      near = connect({ host: "127.0.0.1", port: address.port });
+      near.on("error", () => undefined);
+      near.once("close", fail);
+      near.once("connect", pair);
+    });
+    if (remote.destroyed) fail();
+    else server.listen(0, "127.0.0.1");
+  });
 }

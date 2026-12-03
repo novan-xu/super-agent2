@@ -4959,6 +4959,12 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Why:** Phone pages are now the panel colour from top to bottom, so the browser bar matches the page.
 - **Other options:** Keep the old sheet colours.
 
+## 2026-12-03 — Native sockets under the peer link
+
+- **Chosen:** Run each end of the peer link's HTTP/2 session on a native loopback TCP socket that the hub joins to the WebSocket stream, accepting only the connection whose source port matches its own client socket.
+- **Why:** Node wraps a non-native stream given to HTTP/2 in an internal adapter that asserts when a write arrives while a shutdown is pending, and on 2026-12-01 that assertion ended a local edition's process.
+- **Other options:** Keep the WebSocket stream and catch the failure, which is thrown from inside Node and cannot be caught per session, or change the stream's end handling, which narrows the window without closing it.
+
 ## 2026-12-03 — Desktop repository list width (#543)
 
 Save one browser-local width for the desktop repository list across conversation and transfer pages.
