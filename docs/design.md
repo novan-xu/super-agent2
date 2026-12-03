@@ -1224,24 +1224,30 @@ An inbox file send opens 传输 and includes the file names within the push payl
 
 [OpenBot's implemented source at commit 871cb15c4957683de2a156ada116bfbee5bd7e36](https://github.com/nightly-labs/openbot/tree/871cb15c4957683de2a156ada116bfbee5bd7e36) governs every interface detail, including surfaces, type, controls, tabs and motion.
 Its tokens and primitive styles are ported unchanged into `packages/web/src/styles/openbot`, and its button, switch, sliding-tab, tab-shape and scroll-edge behaviour is ported into `packages/web/src/ui`.
+A closing menu plays its exit motion without the menu role, hidden from assistive technology and out of reach of the pointer and keyboard.
 The web page uses OpenBot's class names (`ui-button`, `z-badge`, `ui-input`, `ui-switch`, `ui-card`, `ui-sliding-tabs`, `ui-confirm-dialog`) instead of the retired Open Design prototype classes, and a static test keeps `prototype.css`, `material.css` and `od-` classes from returning.
 Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent and conversation font size.
 OpenBot bot characters and their animations are not used.
 The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
-Every pane opens with its tab row, and the row below it follows OpenBot's 38 px header with one bottom border in the topic list, the conversation, 工单, 传输 and file previews.
-Pane tabs carry their page icon, OpenBot's tab widths and separators, and the sliding pill as the pane's page switcher.
+Panes have no tab row: each pane's first row is its page's 38 px content header, aligned across panes, in the repository list, the conversation, 工单, 流程, 传输 and file previews.
+The icon rail is the page switcher: it opens a page in the focused pane, marks the focused pane's page as current and marks the pages of the other visible panes in a lighter state.
 Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
-The conversation header uses OpenBot's thread tabs with their minimum widths, edge fades, overflow menu, compact switcher and tab shape.
+Repository rows use the same agent row with the latest preview of the repository's topics and their unread, working and waiting badges summed.
+The active and hover backgrounds of repository, topic and picker rows keep the same inset from both edges of their column, and the row lists hide their scrollbar without reserving room for it.
+The conversation header shows repository tabs in OpenBot's thread-tab style with their edge fades, compact switcher and tab shape: 全部, 日常, the pinned repositories in the owner's order, a tab for a selected repository that is not pinned, and a `+` menu that pins another repository.
+Dragging a tab, or Alt with an arrow key, reorders the pinned repositories, and closing a tab unpins it.
+The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
-It is OpenBot's single-row pill until it holds attachments, a quote or the 全部消息 destination picker, and it takes the card's corners once the draft wraps.
-工单 filters its board with one underline tab row in the page header, where a repository chosen elsewhere but not pinned shows as a tab without a close button.
-The board toolbar is one row: the 等待·执行·验证·合并 legend on the left and the 通知 switch, 编排 and 全部开始 on the right, all at OpenBot's 32 px control height.
+It is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
+工单 has no tab row: a floating OpenBot HUD over the canvas holds the repository dropdown, the 等待·执行·验证·合并 legend, the 通知 switch, 编排, 全部开始 and the pane's link toggle.
+The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部, 日常 and the pinned repositories first, and adds a search field when the list is long.
+The legend is the first part to go in a narrow pane, and below 380 px of canvas width the HUD wraps rather than leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
 The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
 待办 and 流程 lay out by the width of their pane rather than the window.
 待办 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
-The flow's revision and check status floats over the canvas as an OpenBot HUD next to the zoom and node toolbars, and the 全部 tab has no header band.
+The flow's revision and check status floats over the canvas as an OpenBot HUD next to the zoom and node toolbars, and the head of 流程 is a floating bar with the same repository dropdown and the selected flow's toolbar.
 The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
 The 其他 page groups flows, remote access, settings and system status in OpenBot's inset link groups.
 设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
@@ -1272,22 +1278,23 @@ A changed arrangement cannot be started from its older card.
   Timed items use their due time, and one daily push summarizes due and overdue all-day items at the configured time, initially 09:00.
   A timed push links to its task, and the daily push opens 今天.
   The hub claims each reminder before dispatch and catches up on missed due times for up to three hours while the tasks are still open.
-- 流程 is a tabbed project page with the flow list, the canvas editor and each flow's conversation, as described in [Flow editor and conversation](#flow-editor-and-conversation).
-  It reuses the workbench tab strip for repository and local projects, with 全部 first and the open projects after it.
-  The 流程 page keeps its own pinned set and order in the hub's `flow_projects` table, shared with no other page.
-  The `+` menu lists the unpinned projects of both kinds and offers 新仓库项目 and 新本地项目.
+- 流程 is a project page with the flow list, the canvas editor and each flow's conversation, as described in [Flow editor and conversation](#flow-editor-and-conversation).
+  It follows the shared repository selection through the same dropdown as 工单, which lists repositories and local projects after 全部 and 日常.
+  A flow created under 全部 or 日常 has no project, and a flow created under a repository or local project belongs to it.
+  The page no longer uses the separate pins of the hub's `flow_projects` table, which `POST /api/flows/pin` and `POST /api/flows/order` still change.
+  The `+` menu of the repository list on 代码 lists the unpinned repositories and offers 新仓库项目 and 新本地项目.
   `POST /api/repositories` links an existing repository by `owner/name` or creates a private repository under a chosen GitHub account, with the account's GitHub token.
-  `POST /api/flows/pin` and `POST /api/flows/order` change the pinned set.
   新本地项目 posts to `/api/local-projects`, optionally with the scaffold, and then lists the machines that report the folder reachable.
-  Each project tab shows a flow list, a canvas and a conversation pane, each with an empty state until flows exist.
-  On a phone the page shows the tabs and the flow list read-only and hides the canvas and the conversation.
-- 流程 took over 定时: the 全部 tab lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
+  Each project shows a flow list, a canvas and a conversation pane, each with an empty state until flows exist.
+  On a phone the page shows the dropdown and the flow list read-only and hides the canvas and the conversation.
+- 流程 took over 定时: 全部 lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
   `/schedules` opens 流程 with that filter, and an old proposal link opens the flow it became.
   The canvas pauses, resumes and deletes a flow's triggers, and the workbench marks tickets that came from schedules.
-- On desktop the rail is the only switch between 代码, 日常 and 传输.
-  The topic list's top row opens 全部消息, and its filter menu holds the waiting and archived filters, the repository and the order.
-  On phones 代码 and 日常 open their topic lists, and 全部消息 opens the aggregate stream at the same scope.
-  代码 shows all repository topics or the topics in one selected repository.
+- On desktop 代码 and 日常 are one page: 日常 on the rail opens the daily stream, and 代码 opens 全部 from there.
+  The left column of 代码 lists 全部, 日常 and every repository, with a search field, a filter menu for waiting or working repositories and their order, and a `+` menu that pins or creates a repository.
+  Clicking a row selects and pins its repository, and the column stays in step with the header tabs.
+  On phones 代码 opens the repository list, a row opens its stream, and 日常 opens the daily stream.
+  A selected repository shows one continuous stream of its topics, and the composer routes each message to a topic in the background.
   日常 shows daily topics, including System.
   传输 is a private store for device transfers, desktop-agent file sends and light-task file results.
   Each inbox source has a 日常 topic created on first use and restored when a message arrives after archival.
@@ -1295,12 +1302,12 @@ A changed arrangement cannot be started from its older card.
   Each brain answer and each owner message has a small topic label that opens the topic view.
   The label also shows the repository when reading all of 代码.
 - The default desktop layout puts 代码 on the left and 工单 on the right.
-  The workspace has at most one tab each for 代码, 日常, 工单, 待办, 流程 and 传输.
+  The workspace shows at most one of each page: 代码 with 日常, 工单, 待办, 流程 and 传输.
   Opening a topic or repository changes the filter on its existing page.
-  Tabs fill the selected layout left to right in columns and bottom to top in rows.
-  代码 and 日常 share the first pane, followed by 工单, 待办, 流程, 传输 and individual file previews.
-  Extra tabs stack in the last pane.
-  A dragged tab keeps its assigned pane through reloads until the owner moves it back, switches layouts or restores the default layout.
+  Pages fill the selected layout left to right in columns and bottom to top in rows.
+  代码 takes the first pane, followed by 工单, 待办, 流程, 传输 and individual file previews.
+  Pages beyond the layout's panes wait hidden in the last pane until the rail opens them.
+  The rail opens a page in the focused pane or focuses the pane that already shows it, and an empty pane offers a launcher that moves a page into it.
   设置 and 远程控制 open outside the workspace.
   The rail shows separate hub and brain lamps and provider allowance rings below the primary destinations.
   Activating a lamp or ring opens its details beside the rail.
@@ -1310,25 +1317,26 @@ A changed arrangement cannot be started from its older card.
   The rows show the remaining percentage and reset time for each window, with a warning below 30% and a critical state below 10%.
   Desktop ticket details open in a dialog over the workspace and can be shared by URL.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
-  The link button in each pane controls whether its active conversation or 工单 page follows project changes from other linked panes.
-  Each pane remembers its link setting, and 全部 on 工单 leaves the conversation's project in place.
-  A repository selected on 工单 opens the linked conversation's latest active topic or the topic browser if there are no active topics.
+  The link button in the header of 代码, 工单 and 流程 controls whether that pane shares the repository selection with the other linked panes.
+  Each pane remembers its link setting, and the shared selection starts at 全部 and survives reloads.
+  The repository list, the header tabs, the board dropdown and the flows dropdown change the shared selection in both directions and in every layout, and a repository chosen on 工单 or 流程 shows its stream in the linked conversation.
 - On phones the bottom navigation shows 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
   其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.
   A settings section, the remote page and the flow page have a back link to 其他.
   Back from a ticket restores the source page and its repository filter when opened from 工单.
-- On desktop, clicking a file opens an active preview tab at the lowest priority in the current workspace layout.
-  Opening a file that already has a tab selects it.
-  The preview toolbar shows the file name and provides download, browser-tab, and group navigation actions.
+- On desktop, clicking a file opens its preview at the lowest page priority in the current workspace layout, over its source in a single-pane layout.
+  Opening a file that is already open shows the same preview.
+  The preview toolbar shows the file name and provides download, browser-tab and group navigation actions, and a close button that returns the pane to its previous page.
   On phones, the preview fills the screen and Back or the close button returns to the source page.
   Rendered HTML stays inside a sandboxed frame.
-- The topic browser shows recent topics first, with a preview of the latest visible message, 全部 and 未读 tabs, and a filter menu for waiting or archived topics.
-  Archived topics are grouped in a collapsed section.
-  Read positions are stored in the current browser for each installation.
+- The 话题 picker shows the topics of the selected scope with recent topics first, a preview of the latest visible message, a search field, and 全部, 等你 and 已归档 tabs.
+  Read positions are stored in the current browser for each installation, and viewing a stream marks the topics in its scope as read.
   Selecting a topic opens its conversation and sends input directly there.
-  On phones Back returns from a topic to its scoped list and retains the list search and scroll position.
-  The topic browser creates a blank topic in the current scope without starting a brain turn.
-  Topics can be renamed, merged or archived from the list or the topic view.
+  A topic link opens the topic in its repository.
+  On phones the picker is a sheet across the bottom of the screen.
+  On phones Back returns from a topic to its stream and from a stream to the repository list.
+  The picker creates a blank topic in the current scope without starting a brain turn.
+  Topics can be renamed, merged or archived from the picker or the topic view.
 - 工单 shows chains, waiting cards and light tasks with a filter for all projects, daily work or a repository.
   Visible task tickets appear with the repository they concern, including operations in scratch.
   Selecting a ticket highlights its card and opens its associated topic in a linked conversation pane when available.

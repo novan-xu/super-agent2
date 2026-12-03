@@ -204,8 +204,6 @@
 .remote-state { display: inline-flex; align-items: center; gap: var(--space-2); white-space: nowrap; color: var(--muted); }
 .remote-return { max-width: min(232px, 55vw); white-space: nowrap; }
 
-.wb-tabs-scroll, .wb-tabs-scroll:hover { scrollbar-width: none; }
-.wb-tabs-scroll::-webkit-scrollbar { display: none; }
 
 .waiting-stack {
   display: flex;

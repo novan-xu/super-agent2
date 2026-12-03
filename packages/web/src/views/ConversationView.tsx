@@ -1,10 +1,13 @@
 import { ConversationChains } from "./ConversationChains.js";
-import type { WaitingState } from "../live/waiting.js";
+import { initialWaiting, type WaitingState } from "../live/waiting.js";
+import { awaitingTopics, isWaiting, openTickets, summarize } from "../live/repository-summary.js";
+import type { Project } from "../live/workspace-links.js";
+import { PaneLink } from "../parts/Workspace.js";
 import type { Ticket } from "@super-agent2/protocol";
 import { VoiceCall } from "./VoiceCall.js";
 import { text } from "@super-agent2/catalog";
 import { type Conversation, type ConversationEntry, type ReviewedStreamDestination, type StreamEntry as StreamRecord, type StreamPreview, type StreamPreviewRequest, type TopicScope, topicInScope } from "@super-agent2/protocol";
-import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SocketStatus } from "../hub/socket.js";
 import { useFeature } from "../live/features.js";
 import { type ConversationState, isWorking } from "../live/conversation.js";
@@ -14,7 +17,7 @@ import { type DraftDestination, loadComposerDraft, saveComposerDraft, sendAttemp
 import { useTopicReading } from "../live/topic-reading.js";
 import type { TopicStreamState } from "../live/topic-stream.js";
 import { AttachButton, PendingList, useAttachments } from "../parts/Attachments.js";
-import { Spinner } from "../ui/Button.js";
+import { buttonClass, Spinner } from "../ui/Button.js";
 import { Icon } from "../parts/icons.js";
 import { sendsOnEnter } from "../parts/keys.js";
 import { followLink } from "../parts/Shell.js";
@@ -22,7 +25,9 @@ import { centerIn } from "../parts/scroll.js";
 import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
 import { useComposerRows } from "./composer-rows.js";
 
-import { isWaiting, type RepositoryChoice, ThreadShape, ThreadTabs, TopicBrowser, TopicList } from "./TopicBrowser.js";
+import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
+import { type ProjectCreation, type ProjectItem, RepositoryShape, RepositoryTabs } from "./ProjectTabs.js";
+import { projectLabel } from "./ProjectSelect.js";
 import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
 
 const nearBottom = 48;
@@ -243,7 +248,13 @@ interface ConversationBrowser {
   readonly backToList: () => void;
   readonly create: (title: string) => Promise<boolean>;
   readonly repositoryLabel: (repository: string) => string;
-  readonly repositories?: RepositoryChoice | undefined;
+  readonly projects: readonly ProjectItem[];
+  readonly selected: Project;
+  readonly projectHref: (project: Project) => string;
+  readonly choose: (project: Project, pin: boolean) => void;
+  readonly pin: (project: string, pinned: boolean) => Promise<boolean>;
+  readonly order: (projects: readonly string[]) => Promise<boolean>;
+  readonly creations: readonly ProjectCreation[];
 }
 
 export interface ConversationViewProps {
@@ -265,10 +276,7 @@ export interface ConversationViewProps {
   readonly open: (conversation: string) => void;
   readonly streamHref: string;
   readonly openStream: () => void;
-  readonly repositoryFilter?: ReactNode;
   readonly browser?: ConversationBrowser;
-  readonly requestPicker?: boolean | undefined;
-  readonly pickerOpened?: (() => void) | undefined;
   readonly topicActions: TopicActions;
   readonly send: ComposerSend;
   readonly previewStream?: PreviewStream;
@@ -289,45 +297,30 @@ export function ConversationView(props: ConversationViewProps) {
   const [panel, setPanel] = useState<"default" | "open" | "closed">("default");
   const [edit, setEdit] = useState<TopicEdit | null>(null);
   const [creating, setCreating] = useState(false);
-  const [threads, setThreads] = useState<readonly string[]>(() => conversation === null ? [] : [conversation]);
-  const [trail, setTrail] = useState<{ items: readonly string[]; index: number }>({ items: [], index: -1 });
   const draftKey = conversation === null ? `scope:${topicScopeKey(scope)}` : `topic:${conversation}`;
   const selected = list.find((topic) => topic.id === conversation && topic.mergedInto === undefined) ?? state?.conversation;
-  const read = useTopicReading(browser === undefined || state === null ? null : conversation, selected?.preview?.incoming ?? 0);
-  const awaiting = useMemo(() => new Set(props.waiting?.cards.flatMap((card) => card.kind !== "hold" && card.ticket.conversation !== null ? [card.ticket.conversation] : [])), [props.waiting]);
-  const unread = (topic: Conversation) => Math.max(0, (topic.preview?.incoming ?? 0) - (read[topic.id] ?? 0));
+  const waiting = props.waiting ?? initialWaiting;
+  const awaiting = useMemo(() => awaitingTopics(waiting), [waiting]);
+  const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
+    .sort((a, b) => b.updatedAt - a.updatedAt), [list, scope]);
+  const read = useTopicReading(browser === undefined || browser.listOnly ? {}
+    : conversation !== null ? (state === null ? {} : { [conversation]: selected?.preview?.incoming ?? 0 })
+      : stream === null ? {} : Object.fromEntries(filtered.map((topic) => [topic.id, topic.preview?.incoming ?? 0])));
+  const unread = useCallback((topic: Conversation) => Math.max(0, (topic.preview?.incoming ?? 0) - (read[topic.id] ?? 0)), [read]);
+  const tickets = useMemo(() => openTickets(props.tickets ?? [], waiting), [props.tickets, waiting]);
+  const summary = useCallback((project: Project) => summarize(project, list, tickets, waiting, awaiting, unread), [awaiting, list, tickets, unread, waiting]);
   const openEdit = (selection: TopicEdit) => {
     picker.current?.close();
     setEdit(selection);
   };
-  useEffect(() => {
-    if (!props.requestPicker) return;
-    if (browser !== undefined) setPanel("open");
-    else if (picker.current?.open === false) picker.current.showModal();
-    props.pickerOpened?.();
-  }, [browser !== undefined, props.requestPicker, props.pickerOpened]);
   useLayoutEffect(() => {
     if (!movePanelFocus.current) return;
     movePanelFocus.current = false;
     if (panel === "open") document.getElementById(browserId)?.querySelector("input")?.focus();
     else panelButton.current?.focus();
   }, [browserId, panel]);
-  useEffect(() => {
-    if (browser === undefined || conversation === null) return;
-    setThreads((current) => current.includes(conversation) ? current : [...current.slice(-7), conversation]);
-    setTrail((current) => current.items[current.index] === conversation ? current
-      : { items: [...current.items.slice(0, current.index + 1).slice(-31), conversation], index: Math.min(31, current.index + 1) });
-  }, [browser !== undefined, conversation]);
-  const travel = (offset: number) => {
-    const index = trail.index + offset;
-    const destination = trail.items[index];
-    if (destination === undefined) return;
-    setTrail({ ...trail, index });
-    open(destination);
-  };
   const openTopic = (id: string) => {
     picker.current?.close();
-    if (panel === "open") setPanel("default");
     open(id);
   };
   const [quotes, setQuotes] = useState<Readonly<Record<string, QuotePreview | undefined>>>(() => ({
@@ -337,10 +330,6 @@ export function ConversationView(props: ConversationViewProps) {
     setQuotes((all) => ({ ...all, [draftKey]: loadComposerDraft(draftKey).quote }));
   }, [draftKey]);
   const working = state !== null && isWorking(state);
-  const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
-    .sort((a, b) => b.updatedAt - a.updatedAt), [list, scope]);
-  const active = filtered.filter((topic) => topic.topicState !== "archived");
-  const archived = filtered.filter((topic) => topic.topicState === "archived");
   const clearQuote = useCallback((id: string) => {
     setQuotes((all) => {
       if (all[draftKey]?.id !== id) return all;
@@ -368,76 +357,69 @@ export function ConversationView(props: ConversationViewProps) {
     movePanelFocus.current = true;
     setPanel(next);
   };
-  const openPane = () => {
-    if (browser === undefined) picker.current?.showModal();
-    else togglePanel(panel === "open" ? "default" : "open");
+  const choose = (project: Project) => {
+    if (panel === "open") setPanel("default");
+    browser?.choose(project, true);
   };
-  const visibleThreads = (conversation !== null && !threads.includes(conversation) ? [...threads, conversation] : threads)
-    .filter((id) => filtered.some((topic) => topic.id === id) || id === conversation);
-  const closeThread = (id: string) => {
-    setThreads((current) => current.filter((item) => item !== id));
-    if (id !== conversation) return;
-    const index = visibleThreads.indexOf(id);
-    const destination = visibleThreads[index + 1] ?? visibleThreads[index - 1];
-    if (destination === undefined) props.openStream();
-    else open(destination);
-  };
+  const scopeName = browser === undefined ? text("conversation.picker") : projectLabel(browser.selected, browser.projects);
+  const waitingTopics = filtered.filter((topic) => topic.topicState !== "archived" && isWaiting(topic, awaiting)).length;
+  const openPicker = () => { if (picker.current?.open === false) picker.current.showModal(); };
+  const topicButton = conversation === null
+    ? <button type="button" className={buttonClass("ghost", "sm", "topic-picker-button")} aria-haspopup="dialog" title={text("conversation.picker")} onClick={openPicker}>
+      <Icon name="chat" />
+      <span>{text("conversation.picker")}</span>
+      {waitingTopics === 0 ? null : <span className="topic-picker-waiting num" role="img" aria-label={text("conversation.waitingTopics", { count: waitingTopics })}>{waitingTopics}</span>}
+    </button>
+    : <span className="topic-current">
+      <button type="button" className={buttonClass("ghost", "sm", "topic-picker-button topic-current-button")} aria-haspopup="dialog" title={titleOf(selected)}
+        aria-label={text("conversation.currentTopic", { topic: titleOf(selected) })} onClick={openPicker}>
+        <Icon name="chat" />
+        <span className="ui-text-truncate">{titleOf(selected)}</span>
+      </button>
+      <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-current-close" href={props.streamHref}
+        aria-label={text("conversation.backToStream")} title={text("conversation.backToStream")} onClick={(event) => followLink(event, props.openStream)}><Icon name="x" size={14} /></a>
+    </span>;
+  const merging = selected?.mergePending ? <span className="topic-merging" role="status" title={text("conversation.merging")}>
+    <span className="dot dot--warn" aria-label={text("conversation.merging")} />
+  </span> : null;
 
   return (
     <div className={browser === undefined ? "conv" : "conv conv--topics"} data-panel={panel} data-list-only={browser?.listOnly || undefined}
       data-phone={browser?.phone || undefined} onKeyDown={(event) => { if (event.key === "Escape" && panel === "open") togglePanel("default"); }}>
-      {browser === undefined ? null : <TopicBrowser {...listRows} id={browserId} list={filtered}
-        shown={browser.phone ? browser.listOnly : panel !== "closed"}
-        previous={trail.index > 0 ? () => travel(-1) : undefined}
-        next={trail.index >= 0 && trail.index < trail.items.length - 1 ? () => travel(1) : undefined}
-        collapse={browser.phone ? undefined : () => togglePanel("closed")}
-        canCreate={online} create={() => setCreating(true)} streamHref={props.streamHref} openStream={props.openStream}
-        repositories={browser.repositories} />}
+      {browser === undefined ? null : <RepositoryBrowser id={browserId} shown={browser.phone ? browser.listOnly : panel !== "closed"}
+        projects={browser.projects} summary={summary} selected={browser.selected} hrefOf={browser.projectHref} select={choose}
+        pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project, false); })}
+        creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")} now={now} />}
       <div className="conv-main" hidden={browser?.listOnly}>
         {browser?.phone === false ? <header className="conv-bar conversation-header tab-shape-row">
           <div className="conversation-heading-group">
             <button className="sidebar-icon-button topic-panel-toggle" type="button" ref={panelButton}
-              aria-label={text("conversation.showTopics")} title={text("conversation.showTopics")}
-              aria-expanded={panel === "open"} aria-controls={browserId} onClick={openPane}>
+              aria-label={text("projects.show")} title={text("projects.show")}
+              aria-expanded={panel === "open"} aria-controls={browserId} onClick={() => togglePanel(panel === "open" ? "default" : "open")}>
               <Icon name="panel" />
             </button>
-            {conversation === null ? <h2 className="conversation-heading topic-aggregate-title">{text("conversation.openStream")}</h2> : null}
-            <ThreadTabs threads={visibleThreads.map((id) => {
-              const topic = filtered.find((item) => item.id === id) ?? (id === conversation ? selected : undefined);
-              return { id, title: titleOf(topic), unread: topic === undefined ? 0 : unread(topic), working: topic?.state === "working", waiting: topic !== undefined && isWaiting(topic, awaiting) };
-            })} current={conversation} hrefOf={hrefOf} open={openTopic} close={closeThread} openStream={props.openStream} />
+            <RepositoryTabs projects={browser.projects} creations={browser.creations} summary={summary} selected={browser.selected}
+              select={(project) => browser.choose(project, false)} pin={browser.pin} order={browser.order} />
           </div>
           <div className="conversation-header-actions">
-            {selected?.mergePending ? <span className="topic-merging" role="status" title={text("conversation.merging")}>
-              <span className="dot dot--warn" aria-label={text("conversation.merging")} />
-            </span> : null}
+            {merging}
+            {topicButton}
             {conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
+            <PaneLink />
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
-          <ThreadShape />
+          <RepositoryShape />
         </header> : <div className="conv-bar">
           <div className="conv-toolbar">
-            {browser === undefined ? props.repositoryFilter : null}
-            {browser?.phone === true ? (
-              <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon topic-list-back" aria-label={text("conversation.list")} href={browser.listHref}
-                onClick={(event) => followLink(event, browser.backToList)}><Icon name="back" size={16} /></a>
-            ) : <button className="conv-pick" type="button"
-              aria-label={text("conversation.showTopics")} title={text("conversation.showTopics")}
-              aria-haspopup="dialog" onClick={openPane}>
-              <Icon name="panel" size={16} />
-            </button>}
-            {conversation === null ? null : (
-              <div className="conv-current">
-                {browser !== undefined ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" aria-label={text("conversation.backToStream")} href={props.streamHref}
-                  onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>}
-                <h2 className="conv-title ui-text-truncate">{titleOf(selected)}</h2>
-                {selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
-              </div>
-            )}
-            {selected?.mergePending ? <span className="topic-merging" role="status" title={text("conversation.merging")}>
-              <span className="dot dot--warn" aria-label={text("conversation.merging")} />
-            </span> : null}
+            {conversation !== null ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-list-back" aria-label={text("conversation.backToStream")} title={text("conversation.backToStream")}
+              href={props.streamHref} onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>
+              : browser?.phone === true ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon topic-list-back" aria-label={text("projects.list")} title={text("projects.list")} href={browser.listHref}
+                onClick={(event) => followLink(event, browser.backToList)}><Icon name="back" size={16} /></a> : null}
+            <h2 className="conv-title ui-text-truncate">{conversation === null ? scopeName : titleOf(selected)}</h2>
+            {conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
+            {merging}
             <span className="spacer" />
+            {conversation === null ? topicButton : null}
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
         </div>}
@@ -450,24 +432,8 @@ export function ConversationView(props: ConversationViewProps) {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />
       </div>
-      {browser === undefined ? <dialog className="ui-dialog-content ui-confirm-dialog" ref={picker} aria-label={text("conversation.list")}>
-        <div className="dlg-in">
-          <div className="dlg-head">
-            <h2>{text("conversation.list")}</h2>
-            <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.close")} onClick={() => picker.current?.close()}>
-              <Icon name="x" />
-            </button>
-          </div>
-          <div className="topic-picker-list">
-            {filtered.length === 0 ? <p className="rail-empty">{text("conversation.picker.empty")}</p> : null}
-            <TopicList {...listRows} list={active} />
-            {archived.length === 0 ? null : <details className="topic-picker-archived">
-              <summary>{text("conversation.archived")}</summary>
-              <TopicList {...listRows} list={archived} />
-            </details>}
-          </div>
-        </div>
-      </dialog> : null}
+      <TopicPicker {...listRows} dialog={picker} topics={filtered} heading={browser === undefined ? text("conversation.picker") : text("conversation.pickerIn", { project: scopeName })}
+        create={browser === undefined || !online ? undefined : () => { picker.current?.close(); setCreating(true); }} />
       {creating && browser !== undefined ? <NewTopicDialog create={browser.create} done={() => setCreating(false)} /> : null}
       {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)} />}
     </div>

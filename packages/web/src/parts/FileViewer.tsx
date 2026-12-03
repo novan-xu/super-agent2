@@ -60,12 +60,13 @@ function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; sourc
   return <pre className="fv-text">{data}</pre>;
 }
 
-function PreviewContent({ file, files, index, onSelect, close, external }: {
+function PreviewContent({ file, files, index, onSelect, close, dismiss, external }: {
   readonly file: ViewFile;
   readonly files: readonly ViewFile[];
   readonly index: number;
   readonly onSelect: (index: number) => void;
   readonly close: (() => void) | undefined;
+  readonly dismiss: (() => void) | undefined;
   readonly external: string | undefined;
 }) {
   const [mime, setMime] = useState(file.mime);
@@ -94,17 +95,19 @@ function PreviewContent({ file, files, index, onSelect, close, external }: {
         {kind === "html" ? <button className="ui-button ui-button-variant-outline ui-button-size-sm fv-toggle" type="button" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}
         <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-download" href={file.url} download={file.name} aria-label={text("viewer.download")} title={text("viewer.download")}><Icon name="download" /></a>
         {external === undefined ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-external" href={external} target="_blank" rel="noopener noreferrer" aria-label={text("viewer.openTab")} title={text("viewer.openTab")}><Icon name="ext" size={20} /></a>}
+        {dismiss === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-dismiss" type="button" onClick={dismiss} aria-label={text("viewer.close")} title={text("viewer.close")}><Icon name="x" size={16} /></button>}
       </div>
     </header>
     <div className="fv-body">{!mime && kind === "other" ? null : <Content file={file} kind={kind} source={source} />}</div>
   </>;
 }
 
-export function FileViewer({ files, index, onSelect, close, external }: {
+export function FileViewer({ files, index, onSelect, close, dismiss, external }: {
   readonly files: readonly ViewFile[];
   readonly index: number;
   readonly onSelect: (index: number) => void;
   readonly close?: (() => void) | undefined;
+  readonly dismiss?: (() => void) | undefined;
   readonly external?: string | undefined;
 }) {
   const file = files[index]!;
@@ -114,8 +117,9 @@ export function FileViewer({ files, index, onSelect, close, external }: {
   const Host = fullscreen ? "main" : "section";
   return <Host className={fullscreen ? "fv fv--fullscreen" : "fv"} ref={container} tabIndex={fullscreen ? -1 : undefined}
     aria-label={file.name} onKeyDown={(event) => {
-      if (event.key === "Escape" && close !== undefined) { event.preventDefault(); close(); }
+      const leave = close ?? dismiss;
+      if (event.key === "Escape" && leave !== undefined) { event.preventDefault(); leave(); }
     }}>
-    <PreviewContent key={file.url} file={file} files={files} index={index} onSelect={onSelect} close={close} external={external} />
+    <PreviewContent key={file.url} file={file} files={files} index={index} onSelect={onSelect} close={close} dismiss={dismiss} external={external} />
   </Host>;
 }

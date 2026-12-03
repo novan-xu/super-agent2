@@ -37,7 +37,7 @@ export interface Workspace {
   readonly panes: readonly Pane[];
   readonly sizes: Readonly<Partial<Record<Layout, readonly number[]>>>;
   readonly placements: Readonly<Record<string, number>>;
-  readonly topicPicker?: string | undefined;
+  readonly repository?: string | null | undefined;
   readonly outside?: OutsidePage | undefined;
   readonly ticket?: OutsidePage | undefined;
 }
@@ -46,7 +46,7 @@ const storageKey = "desktop.workspace";
 const emptyPane: Pane = { linked: true, tabs: [], active: null };
 const home: Address = { route: { view: "home" } };
 const pagePriorities = new Map<string, number>([
-  ["code", 0], ["daily", 0], ["tickets", 1], ["todos", 2], ["flows", 3], ["transfer", 4],
+  ["code", 0], ["tickets", 1], ["todos", 2], ["flows", 3], ["transfer", 4],
 ]);
 const previewPriority = 5;
 
@@ -55,7 +55,7 @@ function priority(tab: PageTab): number {
 }
 
 export function tabKey({ route, preview }: Address): string {
-  return preview?.file.url ?? (route.view === "home" ? "code" : route.view);
+  return preview?.file.url ?? (route.view === "home" || route.view === "daily" ? "code" : route.view);
 }
 
 export function isWorkspacePage(address: Address): boolean {
@@ -184,11 +184,7 @@ export function closeTab(workspace: Workspace, index: number, id: string): Works
   if (pane === undefined || !pane.tabs.some((tab) => tab.id === id)) return workspace;
   const placements = { ...workspace.placements };
   delete placements[id];
-  return arrange({
-    ...withPane(workspace, index, withoutTab(pane, id)),
-    placements,
-    topicPicker: workspace.topicPicker === id ? undefined : workspace.topicPicker,
-  }, workspace.layout);
+  return arrange({ ...withPane(workspace, index, withoutTab(pane, id)), placements }, workspace.layout);
 }
 
 export function moveTab(workspace: Workspace, id: string, target: number, before?: string): Workspace {
@@ -255,6 +251,7 @@ const saved = z.object({
   panes: z.array(z.object({ linked: z.boolean().optional(), active: z.string().nullable(), tabs: z.array(savedTab) })),
   sizes: z.record(z.string(), z.array(z.number().nonnegative())),
   placements: z.record(z.string(), z.number().int().nonnegative()).optional(),
+  repository: z.string().min(1).nullable().optional(),
 });
 
 function layoutsKeys() {
@@ -265,7 +262,7 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
   try {
     const value = saved.safeParse(JSON.parse(storage?.getItem(storageKey + key) ?? "null"));
     if (!value.success) return undefined;
-    const { layout, focused, panes, sizes, placements } = value.data;
+    const { layout, focused, panes, sizes, placements, repository } = value.data;
     if (panes.length !== layouts[layout].count || focused < 0 || focused >= panes.length) return undefined;
     const seen = new Set<string>();
     const restored = panes.map((pane): Pane => {
@@ -285,7 +282,7 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
       const track = sizes[mode];
       if (track?.length === layouts[mode].count && Math.abs(track.reduce((sum, size) => sum + size, 0) - 1) < 0.0001) validSizes[mode] = track;
     }
-    const workspace: Workspace = { layout, focused, panes: restored, sizes: validSizes, placements: {} };
+    const workspace: Workspace = { layout, focused, panes: restored, sizes: validSizes, placements: {}, ...(repository === undefined ? {} : { repository }) };
     const inSavedOrder = restored.flatMap((pane) => pane.tabs);
     if (placements !== undefined && new Set(inSavedOrder.map((tab) => tabKey(tab.address))).size === inSavedOrder.length) {
       return { ...workspace, placements: Object.fromEntries(Object.entries(placements).filter(([id, index]) => seen.has(id) && index < panes.length)) };
@@ -302,7 +299,7 @@ export function readWorkspace(key: string, storage: Storage | undefined): Worksp
 
 export function writeWorkspace(key: string, workspace: Workspace, storage: Storage | undefined): void {
   try {
-    const { topicPicker: _topicPicker, outside: _outside, ticket: _ticket, ...savedWorkspace } = workspace;
+    const { outside: _outside, ticket: _ticket, ...savedWorkspace } = workspace;
     const panes = workspace.panes.map((pane) => ({ active: pane.active, linked: pane.linked, tabs: pane.tabs.map(({ address, ...tab }) => ({
       ...tab, path: addressPath(address, false),
     })) }));

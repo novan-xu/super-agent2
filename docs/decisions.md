@@ -4727,3 +4727,73 @@ The alternative was to change the conversation background to OpenBot's canvas co
 - **Chosen:** Let wide usage tables scroll sideways inside their card on phones.
 - **Why:** Six numeric columns do not fit 320 px without breaking numbers, and the page itself still never scrolls sideways.
 - **Other options:** Turn each table row into a stacked card on phones.
+
+## 2026-12-02 — Repository-first code page without pane tab rows (#511)
+
+- **Chosen:** Remove the pane tab rows but keep a hidden page stack in each pane, so pages the layout cannot show wait in a pane until the rail opens them.
+- **Why:** Switching layouts and restoring the default layout keep working without a visible tab strip, and each page keeps its route while it is out of sight.
+- **Other options:** Keep only the visible page of each pane and reopen others from their default routes.
+
+- **Chosen:** Let the rail focus a pane that already shows the page and otherwise open or move the page into the focused pane, while the launcher of an empty pane always moves the page into that pane.
+- **Why:** The rail is the only page switcher left, so it must never hide a page the owner can already see, and an empty pane is asking for a page.
+- **Other options:** Always move the page into the focused pane, which would empty the pane it came from.
+
+- **Chosen:** Treat 代码 and 日常 as one page, with the rail's 代码 opening 全部 from 日常.
+- **Why:** 日常 is now a row of the repository list and a tab of the header, so a separate 日常 page would show the same column twice.
+- **Other options:** Keep two pages that could sit in two panes at once.
+
+- **Chosen:** Keep the pane link toggle and show it in the headers of 代码, 工单 and 流程.
+- **Why:** Unlinking is still the only way to look at two repositories side by side, and the toggle belongs next to the control it affects.
+- **Other options:** Remove pane links and always share one selection.
+
+- **Chosen:** Show a repository's stream when another pane selects it, instead of its latest topic or a topic picker.
+- **Why:** The stream is the repository's default view now, and the composer routes messages to topics in the background.
+- **Other options:** Open the latest active topic as before.
+
+- **Chosen:** Let 流程 use the shared repository list and selection, give the flows route a repository parameter, and create flows under 全部 or 日常 without a project.
+- **Why:** The issue asks for one selection across the code column, the header tabs, 工单 and 流程, and separate flow pins would make the dropdown disagree with the other pages.
+- **Other options:** Keep the flow page's own pinned set in `flow_projects`.
+
+- **Chosen:** Float the board toolbar as a sticky HUD in the 38 px header band, hide the legend below 640 px of canvas width and let the HUD wrap below 380 px.
+- **Why:** The dropdown, the 通知 switch, 编排, 全部开始 and the link toggle need about 400 px on one line, and a two-row HUD stays inside the narrowest pane, where one row would overflow it.
+- **Other options:** Turn the actions into icon buttons, or scroll the HUD sideways.
+
+- **Chosen:** Make the head of 流程 a canvas-coloured band holding a floating bar with the repository dropdown and the selected flow's toolbar, without the page heading or kind badge.
+- **Why:** The dropdown names the project, and the band then matches the board's HUD.
+- **Other options:** Keep the heading row above the bar.
+
+- **Chosen:** Mark every topic of a stream as read while the stream is shown.
+- **Why:** The stream shows those topics' messages, so leaving them unread would keep counting messages the owner has seen.
+- **Other options:** Mark only the topics whose messages scrolled into view.
+
+- **Chosen:** Filter the repository list by 全部, 等你 or 进行中 with an order of 置顶顺序, 按最近更新 or 按名称, and move archived topics into the 话题 picker.
+- **Why:** Repositories have no archive of their own, while topics do.
+- **Other options:** Keep the old topic filters on the repository list.
+
+- **Chosen:** Show active local projects as fixed tabs that cannot be unpinned.
+- **Why:** The hub keeps no pin for local projects, and they were already always shown on 流程.
+- **Other options:** Add pins for local projects to the hub.
+
+- **Chosen:** On phones, make 代码 the repository list and 日常 the daily stream.
+- **Why:** The issue replaces the topic list with the repository list on phones, and 日常 is a single stream.
+- **Other options:** Open 日常 on the list with 日常 selected.
+
+- **Chosen:** Move 新仓库项目 and 新本地项目 into the `+` menus of the repository list and the header tabs.
+- **Why:** Those menus are where repositories are pinned now, and 流程 no longer has a tab strip with its own `+`.
+- **Other options:** Keep a creation entry in the flows dropdown.
+
+- **Chosen:** Open a topic linked from 全部 in its repository, so the board follows that repository and keeps the opened ticket selected.
+- **Why:** The header tab then names the topic's repository, and the board stays in step with the conversation as the shared selection requires.
+- **Other options:** Keep the topic under 全部 and leave the board unfiltered.
+
+- **Chosen:** Inset repository, topic and picker rows by 8 px on both sides of their column, with the rows at full width, the scrollbar hidden and no gutter reserved.
+- **Why:** The owner asked for equal insets like OpenBot's agent list, and a reserved gutter would add room on the right only on systems with classic scrollbars, such as Windows at 125% scaling.
+- **Other options:** Keep OpenBot's 4 px list padding with the row's own margins.
+
+- **Chosen:** Give desktop file previews a close button now that their tab is gone.
+- **Why:** Without a tab, the preview had no way back to the pane's previous page.
+- **Other options:** Close previews only with Escape.
+
+- **Chosen:** Drop the menu role from a closing menu panel and make it hidden and inert while its exit motion plays.
+- **Why:** A menu closed by choosing an entry, such as 新仓库项目, stayed a menu in the page until its exit motion ended, so checks and assistive technology found a menu behind the dialog it had opened.
+- **Other options:** Unmount the panel at once and drop the exit motion.

@@ -9,7 +9,7 @@ function render(overrides: Partial<ShellProps> = {}): string {
   const props: ShellProps = {
     route: { view: "code", conversation: "c1" },
     navigate: () => undefined,
-    destinationOf: (view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: view === "code" ? "c1" : null } : view === "tickets" ? { view } : { view },
+    destinationOf: (view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: view === "code" ? "c1" : null } : view === "tickets" ? { view } : view === "flows" ? { view } : { view },
     hrefOf: (view) => view === "code" ? pagePath({ view, conversation: "c1" }) : `/${view}`,
     fill: true,
     toast: null,
@@ -20,6 +20,17 @@ function render(overrides: Partial<ShellProps> = {}): string {
 }
 
 describe("Shell", () => {
+  it("marks the focused pane's page as current and the other visible panes' pages as shown", () => {
+    const html = render({ route: { view: "tickets" }, shown: ["code", "tickets", "flows"] });
+    const rail = html.slice(html.indexOf('class="side'), html.indexOf("</nav>"));
+    const links = [...rail.matchAll(/<a class="rail-button"[^>]*aria-label="([^"]+)"[^>]*>/g)];
+    const state = (label: string) => {
+      const tag = links.find((match) => match[1] === label)?.[0] ?? "";
+      return tag.includes('aria-current="page"') ? "current" : tag.includes("data-shown") ? "shown" : "plain";
+    };
+    expect(["工单", "代码", "流程", "日常", "待办"].map(state)).toEqual(["current", "shown", "shown", "plain", "plain"]);
+  });
+
   it("offers the main destinations in the rail and in the tab bar, in the design's order", () => {
     const html = render();
     const labels = [...html.matchAll(destinations)].map((match) => match[1]);

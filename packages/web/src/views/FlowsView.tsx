@@ -35,15 +35,17 @@ import { FlowProposals } from "./FlowProposals.js";
 import { FlowRuns, waitingApproval } from "./FlowRuns.js";
 import { MachineReach } from "./NewProjectDialogs.js";
 import type { ProjectItem } from "./ProjectTabs.js";
+import { ProjectSelect, sameRepository } from "./ProjectSelect.js";
+import { PaneLink } from "../parts/Workspace.js";
 
 export interface FlowsViewProps {
   readonly projects: readonly ProjectItem[];
-  readonly selected: string | undefined;
+  readonly selected: string | null | undefined;
   readonly localProjects: readonly LocalProject[];
   readonly machines: readonly MachineStatus[];
   readonly flow?: string | undefined;
   readonly selectFlow?: (flow: string | null) => void;
-  readonly openProject?: (project: string) => void;
+  readonly selectProject?: (project: string | null | undefined) => void;
   readonly topicChanged?: (topic: string | null) => void;
   readonly conversation?: ReactNode;
   readonly update?: FlowsUpdate | undefined;
@@ -134,8 +136,9 @@ function TriggerChips({ triggers }: { readonly triggers: readonly FlowTriggerInf
   })}</>;
 }
 
-export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, openProject, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
-  const project = selected === undefined ? undefined : projects.find((row) => row.id.toLowerCase() === selected.toLowerCase());
+export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, selectProject, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
+  const project = typeof selected === "string" ? projects.find((row) => sameRepository(row.id, selected)) ?? { id: selected, label: selected.split("/").at(-1) ?? selected, pinned: false } : undefined;
+  const daily = selected === null;
   const local = project?.local === true ? localProjects.find((row) => row.id === project.id) : undefined;
   const [flows, setFlows] = useState<readonly FlowSummary[]>([]);
   const [allFlows, setAllFlows] = useState<readonly FlowSummary[]>([]);
@@ -166,14 +169,14 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const [triggersOnly, setTriggersOnly] = useState(initialFilter);
   const [deleting, setDeleting] = useState(false);
   useEffect(() => setTriggersOnly(initialFilter), [initialFilter]);
-  const projectUpdate = update !== undefined && (project === undefined || (update.project ?? "").toLowerCase() === project.id.toLowerCase()) ? update : undefined;
+  const projectUpdate = update !== undefined && (daily ? update.project === null : project === undefined || (update.project ?? "").toLowerCase() === project.id.toLowerCase()) ? update : undefined;
   const flowUpdate = update !== undefined && update.flow === flow ? update : undefined;
 
   useEffect(() => {
     let live = true;
-    void (project === undefined ? api.all() : api.flows(project.id)).then((answer) => { if (live && answer.ok) setFlows(answer.value.flows); });
+    void (project === undefined ? api.all() : api.flows(project.id)).then((answer) => { if (live && answer.ok) setFlows(daily ? answer.value.flows.filter((item) => item.project === null) : answer.value.flows); });
     return () => { live = false; };
-  }, [api, project?.id, projectUpdate]);
+  }, [api, daily, project?.id, projectUpdate]);
 
   useEffect(() => {
     let live = true;
@@ -188,7 +191,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (activeFlow.current !== id || request !== loadRequest.current) return;
     if (!answer.ok) { setDetail(null); return; }
     const found = answer.value.flow;
-    if (project !== undefined && found.project !== null && found.project.toLowerCase() !== project.id.toLowerCase()) openProject?.(found.project);
+    if ((project !== undefined || daily) && !sameRepository(found.project, project?.id ?? null)) selectProject?.(found.project);
     const revisions = await Promise.all(found.revisions.map((revision) => api.revision(id, revision.revision)));
     if (activeFlow.current !== id || request !== loadRequest.current) return;
     const map = new Map<number, FlowDefinition>();
@@ -201,7 +204,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       loadedFlow.current = id;
       setBase(found.latestRevision);
     }
-  }, [api, project?.id, openProject]);
+  }, [api, daily, project?.id, selectProject]);
 
   useEffect(() => {
     if (flow === undefined) { loadRequest.current++; setDetail(null); loadedFlow.current = null; setBase(null); dispatch({ type: "load", definition: emptyDefinition }); return; }
@@ -422,11 +425,11 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   return <div className={`flows${detail === null ? " flows--unselected" : ""}`} data-project={project?.id}
     data-list-open={detail === null || listOpen}>
     <header className="flows-head">
-      {detail === null ? (project === undefined ? null : <>
-        <h2 className="ui-text-truncate">{project.label}</h2>
-        <span className="z-badge z-badge-variant-secondary">{text(project.local === true ? "flows.kind.local" : "flows.kind.repository")}</span>
-        {local === undefined ? <span className="z-badge z-badge-variant-secondary badge-mono ui-text-truncate" title={project.id}>{project.id}</span> : <span className="z-badge z-badge-variant-secondary badge-mono ui-text-truncate" title={local.path}><Icon name="folder" />{local.path}</span>}
-      </>) : <><h2 className="flows-phone-title ui-text-truncate">{editor.draft.title}</h2><div className="flows-toolbar" role="group" aria-label={text("flows.toolbar")}>
+      <div className="flows-bar canvas-hud">
+      {selectProject === undefined ? null : <ProjectSelect className="flows-project" projects={projects} selected={selected} select={selectProject} />}
+      {detail === null ? (project === undefined ? null : local === undefined ? <span className="z-badge z-badge-variant-secondary badge-mono ui-text-truncate" title={project.id}>{project.id}</span>
+        : <span className="z-badge z-badge-variant-secondary badge-mono ui-text-truncate" title={local.path}><Icon name="folder" />{local.path}</span>
+      ) : <><h2 className="flows-phone-title ui-text-truncate">{editor.draft.title}</h2><div className="flows-toolbar" role="group" aria-label={text("flows.toolbar")}>
         <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flows-toggle-list" aria-label={text("flows.list")} title={text("flows.list")}
           aria-controls={listId} aria-expanded={listOpen} onClick={() => setListOpen(!listOpen)}><Icon name="panel" />
           {attention ? <span className="flows-attention" aria-hidden="true" /> : null}
@@ -467,6 +470,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             aria-pressed={side === "conversation"} onClick={() => setSide(side === "conversation" ? null : "conversation")}><Icon name="chat" /></button>
         </div>
       </div></>}
+      <PaneLink className="flows-link" />
+      </div>
     </header>
     <section className="flows-pane flows-list" id={listId} aria-label={text("flows.list")} data-triggers-only={triggersOnly}>
       <div className="section-head">
@@ -483,7 +488,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             <span className="flows-item-meta">
               {item.pending > 0 ? <span className="z-badge z-badge-variant-warning-light">{text("flows.state.pending")}</span> : null}
               {item.confirmedRevision === null ? null : <span className="z-badge z-badge-variant-primary-light">{text("flows.revisionLine", { revision: item.confirmedRevision })}</span>}
-              {project === undefined ? <span className="z-badge z-badge-variant-secondary">{item.project === null ? text("flows.daily") : projects.find((row) => row.id.toLowerCase() === item.project!.toLowerCase())?.label ?? item.project}</span> : null}
+              {project === undefined && !daily ? <span className="z-badge z-badge-variant-secondary">{item.project === null ? text("flows.daily") : projects.find((row) => row.id.toLowerCase() === item.project!.toLowerCase())?.label ?? item.project}</span> : null}
               {item.scheduled ? <span className="z-badge z-badge-variant-secondary">{text("flows.scheduled")}</span> : null}
             </span>
             {item.triggers.length === 0 ? null : <span className="flows-trigger-list"><TriggerChips triggers={item.triggers} /></span>}

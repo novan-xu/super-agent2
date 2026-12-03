@@ -66,6 +66,10 @@ function usePhase() {
   const open = useCallback(() => { clear(); setPhase("open"); }, []);
   const close = useCallback(() => {
     clear();
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setPhase("closed");
+      return;
+    }
     setPhase((old) => old === "closed" ? old : "closing");
     timer.current = setTimeout(() => setPhase("closed"), CLOSE_FALLBACK);
   }, []);
@@ -90,18 +94,21 @@ interface PanelProps {
 
 function Panel({ id, root, label, className, phase, anchor, placement, focusFirst, settle, keyDown, children }: PanelProps) {
   const panel = useRef<HTMLDivElement>(null);
-  const [style, setStyle] = useState<CSSProperties>({ position: "fixed", top: 0, left: 0, visibility: "hidden" });
+  const [style, setStyle] = useState<CSSProperties>({ position: "fixed", top: 0, left: 0 });
   useLayoutEffect(() => {
     const element = panel.current;
     const box = anchor();
     if (element === null || box === undefined || phase !== "open") return;
     setStyle(place(element, box, placement));
     const items = itemsOf(element);
-    const target = focusFirst ? items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0] : undefined;
+    const search = element.querySelector<HTMLElement>("[data-menu-search]");
+    const target = search ?? (focusFirst ? items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0] : undefined);
     (target ?? element).focus({ preventScroll: true });
+    items.find((item) => item.getAttribute("aria-checked") === "true")?.scrollIntoView?.({ block: "nearest" });
   }, [phase, anchor, placement, focusFirst]);
-  return createPortal(<div ref={panel} id={id} role="menu" aria-label={label} tabIndex={-1} data-menu-root={root}
-    data-expanded={phase === "open" ? "" : undefined} className={cx("ui-action-menu", className)} style={style}
+  const shown = phase === "open";
+  return createPortal(<div ref={panel} id={id} role={shown ? "menu" : undefined} aria-label={shown ? label : undefined} aria-hidden={shown ? undefined : true} inert={!shown} tabIndex={-1} data-menu-root={root}
+    data-expanded={shown ? "" : undefined} className={cx("ui-action-menu", className)} style={style}
     onKeyDown={keyDown} onAnimationEnd={(event) => { if (event.target === event.currentTarget) settle(); }}>
     {children}
   </div>, document.body);
@@ -173,6 +180,8 @@ export function Menu({ label, trigger, className, placement = "bottom-start", ch
       shut(true);
     } else if (event.key === "Tab") {
       shut(false);
+    } else if (event.target instanceof HTMLInputElement && event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
     } else if (moveFocus(event.currentTarget, event.key)) {
       event.preventDefault();
     }
@@ -183,7 +192,7 @@ export function Menu({ label, trigger, className, placement = "bottom-start", ch
       ref: (element: HTMLButtonElement | null) => { button.current = element; },
       "aria-haspopup": "menu",
       "aria-expanded": phase === "open",
-      "aria-controls": phase === "closed" ? undefined : `${id}-menu`,
+      "aria-controls": phase === "open" ? `${id}-menu` : undefined,
       "data-expanded": phase === "open" ? "" : undefined,
       onClick: (event) => { if (phase === "open") shut(false); else show(event.detail === 0); },
       onKeyDown: (event) => {
@@ -242,6 +251,19 @@ export function MenuRadio({ value, checked, onSelect, closeOnSelect = false, tra
     <span>{children}</span>
     {trailing === undefined ? null : <span className="ui-menu-trailing">{trailing}</span>}
   </div>;
+}
+
+export function MenuSearch({ label, value, change }: { readonly label: string; readonly value: string; readonly change: (value: string) => void }) {
+  return <label className="ui-menu-search search-field">
+    <Icon name="search" />
+    <input type="search" data-menu-search="" aria-label={label} placeholder={label} value={value} onChange={(event) => change(event.target.value)}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return;
+        event.preventDefault();
+        const first = itemsOf(event.currentTarget.closest<HTMLElement>('[role="menu"]'))[0];
+        first?.click();
+      }} />
+  </label>;
 }
 
 export function MenuGroup({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -309,7 +331,7 @@ export function MenuSub({ label, icon, className, children }: {
   const level: Level = { root: parent.root, close: shut, closeAll: parent.closeAll };
   return <>
     <div ref={item} role="menuitem" tabIndex={-1} aria-haspopup="menu" aria-expanded={phase === "open"}
-      aria-controls={phase === "closed" ? undefined : `${id}-menu`} data-expanded={phase === "open" ? "" : undefined}
+      aria-controls={phase === "open" ? `${id}-menu` : undefined} data-expanded={phase === "open" ? "" : undefined}
       onPointerMove={(event) => {
         pointerFocus(event);
         if (phase !== "open" && timer.current === undefined) timer.current = setTimeout(() => { timer.current = undefined; show(false); }, SUB_OPEN_DELAY);

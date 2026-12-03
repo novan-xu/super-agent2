@@ -11,7 +11,7 @@ it("renders labelled icon destinations even with an old sidebar preference", asy
   const root = createRoot(host);
   const props: ShellProps = {
     route: { view: "tickets" }, navigate: () => undefined,
-    destinationOf: (view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: null } : view === "tickets" ? { view } : { view },
+    destinationOf: (view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: null } : view === "tickets" ? { view } : view === "flows" ? { view } : { view },
     hrefOf: (view) => `/${view}`,
     fill: true, toast: null, waiting: 3,
   };

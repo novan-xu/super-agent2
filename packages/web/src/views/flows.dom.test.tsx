@@ -4,9 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Answer } from "../hub/api.js";
-import { initialWaiting } from "../live/waiting.js";
 import { type NewProjectActions, NewLocalProjectDialog, NewRepositoryDialog } from "./NewProjectDialogs.js";
-import { type ProjectItem, ProjectTabs } from "./ProjectTabs.js";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -24,12 +22,6 @@ afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-
-const projects: ProjectItem[] = [
-  { id: "org/running", label: "Running", pinned: true },
-  { id: "org/closed", label: "Closed", pinned: false },
-  { id: "local:garden", label: "Garden", pinned: false, local: true },
-];
 
 async function type(input: HTMLInputElement, value: string) {
   await act(async () => {
@@ -55,34 +47,6 @@ function actions(overrides: Partial<NewProjectActions> = {}): NewProjectActions 
     ...overrides,
   };
 }
-
-it("offers the creation entries beside the unpinned projects of both kinds", async () => {
-  const opened: string[] = [];
-  await act(async () => root.render(<ProjectTabs projects={projects} daily={false} tickets={[]} topics={[]} waiting={initialWaiting} selected={undefined} select={() => undefined}
-    pin={async () => true} order={async () => true}
-    creations={[{ key: "repository", label: text("flows.newRepository"), open: () => opened.push("repository") }, { key: "local", label: text("flows.newLocal"), open: () => opened.push("local") }]} />));
-  expect(host.querySelector(".wb-repo-menu")).toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>(".wb-add")!.click());
-  expect([...host.querySelectorAll(".wb-repo-options .wb-repo-option")].map((option) => option.textContent)).toEqual(["Closed", `Garden${text("workbench.local")}`]);
-  const creations = [...host.querySelectorAll<HTMLButtonElement>(".wb-repo-creations .wb-repo-option")];
-  expect(creations.map((entry) => entry.textContent)).toEqual([text("flows.newRepository"), text("flows.newLocal")]);
-  await act(async () => creations[1]!.click());
-  expect(opened).toEqual(["local"]);
-  expect(host.querySelector(".wb-repo-menu")).toBeNull();
-});
-
-it("pins a project from the menu and closes a tab", async () => {
-  const pin = vi.fn(async () => true);
-  const select = vi.fn();
-  await act(async () => root.render(<ProjectTabs projects={projects} daily={false} tickets={[]} topics={[]} waiting={initialWaiting} selected="org/running" select={select} pin={pin} order={async () => true} />));
-  await act(async () => host.querySelector<HTMLButtonElement>(".wb-add")!.click());
-  await act(async () => host.querySelectorAll<HTMLButtonElement>(".wb-repo-options .wb-repo-option")[1]!.click());
-  expect(pin).toHaveBeenCalledWith("local:garden", true);
-  expect(select).toHaveBeenCalledWith("local:garden");
-  await act(async () => host.querySelector<HTMLButtonElement>(".wb-tab-close")!.click());
-  expect(pin).toHaveBeenCalledWith("org/running", false);
-  expect(select).toHaveBeenLastCalledWith(undefined);
-});
 
 it("links an existing repository by owner and name, and shows why it failed", async () => {
   const done = vi.fn();
