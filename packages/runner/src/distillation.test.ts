@@ -90,7 +90,7 @@ describe("failure keys in run records", () => {
     const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, "W", "runs", state.run, "run.json"), "utf8")));
     expect(record.checks?.passed).toBe(true);
     expect(record.failures?.map((item) => item.key)).toEqual([
-      "writable-paths | agents.md: changed, but it is read-only (agents.md)",
+      expect.stringMatching(/^writable-paths | agents.md: changed, but it is read-only (agents.md); the project level changes only in a project-level task/),
       "status-updated | w/docs/status.md: not updated in the run",
       "log-updated | w/docs/log.md: no entry was appended in the run",
     ]);

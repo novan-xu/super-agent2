@@ -121,12 +121,16 @@ export interface Archived {
 export function archiveRuns(root: string, now: Date, days: number = distilArchiveDays, workstream: string | null = null): { readonly archived: Archived[]; readonly upgradedCheck: boolean } {
   const archive = workstream === null ? distilArchiveFolder : inside(workstream, workstreamArchiveFolder);
   const limit = now.getTime() - days * 86_400_000;
-  const held = Lock.safeParse(readJson(join(root, ".superagent2", "run.lock")));
+  const locks = [join(root, ".superagent2", "run.lock"), ...(existsSync(join(root, ".superagent2", "locks")) ? readdirSync(join(root, ".superagent2", "locks")).filter((name) => name.endsWith(".lock")).map((name) => join(root, ".superagent2", "locks", name)) : [])];
+  const heldRuns = new Set(locks.flatMap((file) => {
+    const held = Lock.safeParse(readJson(file));
+    return held.success ? [held.data.run] : [];
+  }));
   const archived: Archived[] = [];
   const lines = new Map<string, string[]>();
   for (const run of projectRuns(root, workstream)) {
     const ended = Date.parse(run.endedAt);
-    if (Number.isNaN(ended) || ended >= limit || (held.success && held.data.run === run.run)) continue;
+    if (Number.isNaN(ended) || ended >= limit || heldRuns.has(run.run)) continue;
     const month = `${run.run.slice(0, 4)}-${run.run.slice(4, 6)}`;
     const to = `${archive}/${month}/${run.run}`;
     mkdirSync(dirname(fileOf(root, to)), { recursive: true });

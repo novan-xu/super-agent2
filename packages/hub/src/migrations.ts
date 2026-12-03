@@ -1778,6 +1778,10 @@ export const migrations: readonly Migration[] = [
   },
   {
     version: 95,
+    sql: `ALTER TABLE tickets ADD COLUMN workstream TEXT CHECK (workstream IS NULL OR project IS NOT NULL);`,
+  },
+  {
+    version: 96,
     sql: `
       CREATE TABLE peer_handoffs_sent (
         id TEXT PRIMARY KEY,

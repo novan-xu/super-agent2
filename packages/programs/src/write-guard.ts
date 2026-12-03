@@ -6,6 +6,7 @@ import { z } from "zod";
 
 export const writeRootsVariable = "SUPERAGENT2_WRITE_ROOTS";
 export const projectRootVariable = "SUPERAGENT2_PROJECT_ROOT";
+export const workstreamRootVariable = "SUPERAGENT2_WORKSTREAM_ROOT";
 export const writeGuardScript: string = fileURLToPath(import.meta.url);
 export const guardedTools = ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "PowerShell"] as const;
 
@@ -13,6 +14,7 @@ export type WriteEnforcement = "sandbox" | "hook" | "check";
 
 export interface WriteBoundary {
   readonly projectRoot: string;
+  readonly workstreamRoot?: string;
   readonly writeRoots: readonly string[];
   readonly enforcement: WriteEnforcement;
 }
@@ -48,8 +50,12 @@ export function parseWriteRoots(value: string | undefined, platform: NodeJS.Plat
   return value.split(separatorFor(platform)).map((root) => root.trim()).filter((root) => root !== "" && paths.isAbsolute(root)).map((root) => paths.resolve(root));
 }
 
-export function boundaryEnvironment(boundary: Pick<WriteBoundary, "projectRoot" | "writeRoots">, platform: NodeJS.Platform = process.platform): Record<string, string> {
-  return { [writeRootsVariable]: writeRootsValue(boundary.writeRoots, platform), [projectRootVariable]: boundary.projectRoot };
+export function boundaryEnvironment(boundary: Pick<WriteBoundary, "projectRoot" | "writeRoots" | "workstreamRoot">, platform: NodeJS.Platform = process.platform): Record<string, string> {
+  return {
+    [writeRootsVariable]: writeRootsValue(boundary.writeRoots, platform),
+    [projectRootVariable]: boundary.projectRoot,
+    ...(boundary.workstreamRoot === undefined ? {} : { [workstreamRootVariable]: boundary.workstreamRoot }),
+  };
 }
 
 function foldCase(platform: NodeJS.Platform): boolean {

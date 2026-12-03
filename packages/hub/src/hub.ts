@@ -76,7 +76,7 @@ import { ScheduleRefused } from "./schedules.js";
 import { randomUUID as newId } from "node:crypto";
 import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
-import { createLocalProjects, type LocalProjects } from "./local-projects.js";
+import { createLocalProjects, declaredOn, type LocalProjects } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
 import type { ModelLoader } from "./topic-routing.js";
 import { createSettings, type Settings } from "./settings.js";
@@ -749,6 +749,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       tools: createToolServer({
         localProjects,
         ...(peerHandoffs === undefined ? {} : { handoffs: peerHandoffs }),
+        localDeclared: (id) => {
+          const project = localProjects.active(id);
+          return project === undefined ? undefined : declaredOn(project, runners.statuses());
+        },
         commands,
         conversations,
         ...(options.commandShell === undefined ? {} : { commandLocation: options.commandShell.powerShell === undefined ? "the local hub's POSIX shell" : "the local hub's Windows PowerShell" }),

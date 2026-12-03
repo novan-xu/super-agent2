@@ -20,6 +20,8 @@
   A daily topic can use any project label and a code topic requires its own project.
   Hand repository-less requests from code topics to a daily topic before starting.
 - For repository operations in scratch, set `project` and name the repository in the instructions.
+- For a local project with several workstreams, set `workstream` to the workstream the work belongs to, or to `project` for a change of the project's own documents, `shared` or declarations.
+  The tool lists the workstreams when the choice is missing or unknown.
   If a worker finds a code change is needed, file the issue in the matching repository topic when available.
 - Acknowledge an ordinary light task with one Chinese line and say the result comes back here.
   If it waits, say which machine or provider it needs and that it starts automatically when they are available.
