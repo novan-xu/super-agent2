@@ -5,7 +5,7 @@ import { peerLinkPath, peerTokenHeader } from "@super-agent2/protocol";
 import WebSocket, { createWebSocketStream } from "ws";
 import { nasPeer, peerExchangePath, peerUpdatesHeader, serveExchange, type PeerExchange } from "./peer-exchange.js";
 import {
-  copyBothWays, peerFrameLimit, peerApiRequest, peerRequestHeaders, peerResponseHeaders,
+  copyBothWays, nativeSocket, peerFrameLimit, peerApiRequest, peerRequestHeaders, peerResponseHeaders,
   peerSocketPath, peerUpgradeHeader, peerUpgradeHeaders, selectHeaders, watchPeer,
 } from "./peer-wire.js";
 
@@ -109,9 +109,13 @@ export function connectToPeer(config: PeerConnectionConfig, address: AddressInfo
       handshakeTimeout: 10_000, maxPayload: peerFrameLimit, perMessageDeflate: false,
     });
     socket.on("error", () => undefined);
-    socket.once("open", () => {
-      watchPeer(socket);
-      http2.emit("connection", createWebSocketStream(socket));
+    const current = socket;
+    current.once("open", () => {
+      watchPeer(current);
+      nativeSocket(createWebSocketStream(current)).then(
+        (native) => http2.emit("connection", native),
+        () => current.terminate(),
+      );
     });
     socket.once("close", () => {
       if (stopped) return;
