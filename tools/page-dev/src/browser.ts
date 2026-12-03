@@ -39,8 +39,22 @@ const settingsMenu = { "settings menu": ".settings-page-nav", "settings links": 
 const settingsBack = { "settings back link": ".top-back" };
 const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content .todo-quick", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
 
+const previewTimeout = 20_000;
+
+async function previewStep<T>(description: string, action: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([action, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`timed out after ${previewTimeout} ms`)), previewTimeout);
+    })]);
+  } catch (error) {
+    throw new Error(`${description}: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function showFile(page: Page, opener: Locator, kind: "html" | "image" | "text"): Promise<void> {
-  page.setDefaultTimeout(12_000);
   await opener.click();
   if (kind === "html") {
     const preview = page.frameLocator(".fv-html");
@@ -282,7 +296,7 @@ const views = {
   },
   "repository-list": {
     route: { view: "code", conversation: null },
-    ready: ".repository-row-link",
+    ready: '.repository-row[data-project="repo:demo/garden-notes"] .repository-row-link',
     targets: { "repository search": ".repository-browser .topic-search input", "repository rows": ".repository-row-link", "repository filters": ".repository-browser .sidebar-filter-button",
       "add repository": ".repository-browser .project-add", "list tabs": '.repository-browser .topic-list-tabs [role="tab"]' },
     desktop: { "repository tabs": ".conversation-header .repository-tabs", "topic picker": ".topic-picker-button" },
@@ -535,11 +549,11 @@ const views = {
   },
   transfer: {
     route: { view: "transfer" },
-    ready: ".stream .msg-files .z-badge:visible",
-    targets: { ...composer, "transfer attachment": ".msg-files .z-badge" },
+    ready: ".conv--transfer .stream .msg-files a[download]",
+    targets: { ...composer, "transfer attachment": ".conv--transfer .stream .msg-files a[download]" },
     phone: { "recent files button": ".conv-pick" },
     desktop: { "file picker": ".conv-pick" },
-    after: (page, width, { previewName }) => showFile(page, page.locator(".stream").getByText(previewName, { exact: true }), "html"),
+    after: (page, width, { previewName }) => showFile(page, page.locator(".conv--transfer .stream").getByText(previewName, { exact: true }), "html"),
   },
   settings: {
     route: { view: "settings" },
@@ -1241,7 +1255,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     const saved = JSON.parse(localStorage.getItem("desktop.workspace") ?? "{}") as { previews?: unknown[] };
     return saved.previews?.length ?? 0;
   });
-  await previewPane.locator(".fv").waitFor();
+  await previewStep("The file viewer did not appear in the third pane", previewPane.locator(".fv").waitFor());
   if ((name !== "ticket-preview" && !await sourcePane.locator(source).isVisible()) || await sourcePane.locator(".fv").count() > 0
     || !await previewPane.locator(".fv-dismiss").isVisible()) throw new Error("Preview did not leave its source visible in the neighboring pane");
 
@@ -1274,13 +1288,22 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
   if (name === "transfer") {
     const initial = await viewer.boundingBox();
     if (initial === null) throw new Error("Preview has no pane bounds");
-    await page.getByRole("separator").last().press("ArrowLeft");
-    await page.waitForFunction((before) => (document.querySelector(".fv")?.getBoundingClientRect().width ?? 0) > before, initial.width);
+    const divider = page.locator('.workspace-grid > .workspace-divider[aria-orientation="vertical"]').last();
+    await divider.press("ArrowLeft");
+    await previewStep("The separator did not widen the preview pane", page.waitForFunction((before) => {
+      return (document.querySelector(".workspace-pane .fv")?.getBoundingClientRect().width ?? 0) > before;
+    }, initial.width));
     const stored = await page.evaluate(() => localStorage.getItem("desktop.workspace"));
-    const [popup] = await Promise.all([page.waitForEvent("popup"), viewer.locator(".fv-external").click()]);
+    const external = viewer.locator(".fv-external");
+    const href = await external.evaluate((link: HTMLAnchorElement) => link.href);
+    const [popup] = await previewStep("The external preview did not open a browser tab", Promise.all([
+      page.context().waitForEvent("page", { timeout: previewTimeout }), external.click(),
+    ]));
     try {
-      await popup.locator(".fv--fullscreen .fv-header").waitFor({ timeout: 12_000 });
-      await popup.frameLocator(".fv-html").locator("h1").waitFor({ timeout: 12_000 });
+      popup.setDefaultTimeout(previewTimeout);
+      await popup.waitForURL(href, { waitUntil: "domcontentloaded" });
+      await previewStep("The external tab did not display the standalone viewer", popup.locator(".fv--fullscreen .fv-header").waitFor());
+      await previewStep("The external tab did not render the HTML attachment", popup.frameLocator(".fv-html").locator("h1").waitFor());
       if (await popup.locator(".workspace-pane").count() !== 0) throw new Error("New browser tab did not open a standalone preview");
     } finally {
       await popup.close();
@@ -1399,7 +1422,8 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     viewport, colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
-  page.setDefaultTimeout(mode.kind === "screenshot" || name.startsWith("workbench-") || name.startsWith("flows") || name.startsWith("project-") || name.startsWith("new-") || name === "voice" || name === "usage" ? 20_000 : 0);
+  const view: View = views[name];
+  page.setDefaultTimeout(view.after !== undefined || mode.kind === "screenshot" || name.startsWith("workbench-") || name.startsWith("flows") || name.startsWith("project-") || name.startsWith("new-") || name === "voice" || name === "usage" ? 20_000 : 0);
   const pageError = new Promise<never>((_, reject) => {
     page.on("pageerror", reject);
     page.on("crash", () => reject(new Error("Chromium page crashed")));
@@ -1411,7 +1435,6 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });
       else await route.continue();
     });
-    const view: View = views[name];
     const linkedWorkbench = mode.kind === "screenshot" && !phone && name === "workbench-canvas";
     const route = linkedWorkbench ? { view: "home" } as const : typeof view.route === "function" ? view.route(fixture) : view.route;
     const response = await page.goto(url + pagePath(route), { waitUntil: "domcontentloaded" });
@@ -1419,9 +1442,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (linkedWorkbench) await showLinkedWorkbench(page);
     await view.prepare?.(page, width, fixture);
     const ready = typeof view.ready === "function" ? view.ready(width) : view.ready;
-    await page.locator(ready).first().waitFor();
-    await loadImages(page.locator(".att-image img"));
-    await page.evaluate(async () => { await document.fonts.ready; });
+    const readyElement = page.locator(ready).first().waitFor();
+    if (view.after) await previewStep(`The preview source did not become visible (${ready})`, readyElement);
+    else await readyElement;
+    const assets = Promise.all([loadImages(page.locator(".att-image img")), page.evaluate(async () => { await document.fonts.ready; })]);
+    if (view.after) await previewStep("The source images or fonts did not load", assets);
+    else await assets;
     if (mode.kind === "check" && phone && (name === "code" || name === "daily")) await checkConversationStream(page);
     if (mode.kind === "check" && phone && name === "code") {
       const message = page.locator(".stream .msg-text").first();
@@ -1537,7 +1563,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (mode.kind === "check" && phone && name === "more" && issues.length === 0) await checkPhoneNavigation(page, fixture);
     if (mode.kind === "check" && name === "machines" && width === "desktop" && issues.length === 0) await checkLoadSettings(page);
     if (view.after !== undefined && issues.length === 0) {
-      await view.after(page, width, fixture);
+      await previewStep("Could not open and render the file attachment", view.after(page, width, fixture));
       if (mode.kind === "check") issues.push(...await checkLayout(page, width, {
         "file preview": ".fv-body",
         "preview filename": ".fv-header strong",

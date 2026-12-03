@@ -4,7 +4,8 @@
   grid-template-columns: var(--topic-pane-width) minmax(0, 1fr);
   background: var(--canvas);
 }
-.conv--topics > .conv-main { container: conversation-pane / inline-size; background: var(--bg); }
+.conv--topics > .conv-main { background: var(--bg); }
+.conv--topics .conversation-header { container: conversation-header / inline-size; }
 .conv--topics[data-panel="closed"] { grid-template-columns: minmax(0, 1fr); }
 .conv--topics[data-panel="closed"] > .topic-browser { display: none; }
 .topic-browser.sidebar { min-height: 0; border-inline-end: 1px solid var(--openbot-border); }
@@ -83,9 +84,9 @@
 .topic-current-button > span { min-width: 0; }
 .topic-current-close.ui-icon-button { flex: none; width: 24px; height: 24px; min-height: 24px; margin-inline-end: 2px; color: var(--openbot-text-muted); }
 .topic-current-close > .ui-icon { --icon-size: var(--openbot-icon-sm); }
-.topic-picker.ui-dialog-content { width: min(420px, calc(100% - 24px)); height: min(600px, calc(100dvh - 48px)); overflow: hidden; }
+.topic-picker.ui-dialog-content { container-type: inline-size; width: min(420px, calc(100% - 24px)); height: min(600px, calc(100dvh - 48px)); overflow: hidden; }
 .topic-picker[open] { display: flex; }
-.topic-picker-body.sidebar { flex: 1 1 auto; min-height: 0; background: var(--openbot-bg-sheet); }
+.topic-picker-body.sidebar { container-type: normal; flex: 1 1 auto; min-height: 0; background: var(--openbot-bg-sheet); }
 .topic-picker-head.dlg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--openbot-space-2); margin: 0; padding: var(--openbot-space-3) var(--openbot-space-2) 0 var(--openbot-space-4); }
 .topic-picker-head h2 { min-width: 0; margin: 0; font-size: var(--openbot-text-lg); font-weight: var(--openbot-weight-medium); }
 .conversation-header-actions .topic-actions-button { width: var(--control-sm); height: var(--control-sm); min-height: var(--control-sm); }
@@ -114,10 +115,10 @@
 .workspace-content .fv-header strong { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-line-clamp: none; }
 .workspace-content .fv-header .fv-actions { flex: none; flex-wrap: nowrap; }
 
-@container conversation-pane (max-width: 540px) {
-  .conv--topics :is(.stream-inner, .composer-wrap) { padding-inline: var(--space-3); }
+@container workspace-pane (580px < width <= 822px) {
+  .conv--topics:not([data-panel="closed"]) :is(.stream-inner, .composer-wrap) { padding-inline: var(--space-3); }
 }
-@container conversation-pane (min-width: 380px) {
+@container conversation-header (min-width: 380px) {
   .conversation-header .conversation-heading-group:has(.agent-threads-header) { min-width: 200px; }
 }
 @container workspace-pane (max-width: 580px) {
