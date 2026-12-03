@@ -62,6 +62,11 @@ async function verifyRuntime(git: Git, home: string, checkout: string, commit: s
   }
 }
 
+async function removeBuild(git: Git, checkout: string, stage: string): Promise<void> {
+  rmSync(stage, { recursive: true, force: true, maxRetries: 3 });
+  await git.must(["worktree", "prune"], checkout);
+}
+
 export function localBuilder(home: string, checkout: string, environment: Environment, run: ProcessRunner = runProcess) {
   return async (task: TaskAssignment, signal: AbortSignal, log: (output: string) => void): Promise<string> => {
     if (task.checkout === null) throw new Error("The local build names no repository");
@@ -85,7 +90,7 @@ export function localBuilder(home: string, checkout: string, environment: Enviro
     }
     mkdirSync(builds(home), { recursive: true });
     const cleanupGit = gitFor(environment, run);
-    if (existsSync(stage)) await cleanupGit.must(["worktree", "remove", "--force", "--", stage], checkout);
+    if (existsSync(stage)) await removeBuild(cleanupGit, checkout, stage);
     await git.must(["worktree", "add", "--detach", "--quiet", "--", stage, commit], checkout);
     try {
       const env = mergeEnvironment(withoutCredentials(environment), {});
@@ -104,7 +109,7 @@ export function localBuilder(home: string, checkout: string, environment: Enviro
       return commit;
     } catch (error) {
       try {
-        await cleanupGit.must(["worktree", "remove", "--force", "--", stage], checkout);
+        await removeBuild(cleanupGit, checkout, stage);
       } catch (cleanup) {
         throw new Error(`${String(error)}\nCould not remove the failed build: ${String(cleanup)}`);
       }
@@ -148,6 +153,6 @@ export async function fastForwardCheckout(source: LocalSource, home: string, exp
 
 export async function discardBuild(home: string, checkout: string, commit: string, environment: Environment): Promise<void> {
   if (!sha.test(commit) || !existsSync(stamp(home, commit)) || readFileSync(stamp(home, commit), "utf8") !== checkout) return;
-  await gitFor(environment, runProcess).must(["worktree", "remove", "--force", "--", runtime(home, commit)], checkout);
+  await removeBuild(gitFor(environment, runProcess), checkout, runtime(home, commit));
   rmSync(stamp(home, commit));
 }
