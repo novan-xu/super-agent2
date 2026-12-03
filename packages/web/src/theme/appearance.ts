@@ -75,7 +75,7 @@ export function shownTheme(choice: ThemeChoice, prefersLight: boolean): ShownThe
   return choice === "system" ? (prefersLight ? "light" : "dark") : choice;
 }
 export function themeColor(theme: ShownTheme): string {
-  return theme === "light" ? "#ffffff" : "#141414";
+  return theme === "light" ? "#f5f5f6" : "#1a1a1a";
 }
 export function attributesOf(storedTheme: string | null, storedAccent: string | null, prefersLight: boolean) {
   const theme = shownTheme(readTheme(storedTheme), prefersLight);

@@ -40,6 +40,50 @@ function reducedMotion(text: string): string {
   return "";
 }
 
+type Rgb = readonly [number, number, number];
+
+function declarations(blocks: readonly string[]): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const block of blocks) for (const match of block.matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) found.set(match[1]!, match[2]!.trim());
+  return found;
+}
+
+function theme(name: "dark" | "light"): Map<string, string> {
+  const tokens = readFileSync(join(styles, "openbot/tokens.css"), "utf8");
+  const variables = readFileSync(join(styles, "variables.css"), "utf8");
+  const light = ':root[data-theme="light"]';
+  return declarations([...rules(tokens, ":root"), ...rules(variables, ":root"), ...(name === "light" ? [...rules(tokens, light), ...rules(variables, light)] : [])]);
+}
+
+function colour(values: Map<string, string>, name: string, ground?: Rgb): Rgb {
+  const value = values.get(name) ?? "";
+  const reference = /^var\((--[\w-]+)\)$/.exec(value);
+  if (reference !== null) return colour(values, reference[1]!, ground);
+  const hex = /^#([0-9a-f]{6})$/i.exec(value);
+  if (hex !== null) return [0, 2, 4].map((index) => parseInt(hex[1]!.slice(index, index + 2), 16)) as unknown as Rgb;
+  const rgba = /^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/.exec(value);
+  if (rgba === null || ground === undefined) throw new Error(`${name} is not a solid colour: ${value}`);
+  const alpha = Number(rgba[4]);
+  return [1, 2, 3].map((index, channel) => Number(rgba[index]) * alpha + ground[channel]! * (1 - alpha)) as unknown as Rgb;
+}
+
+function mix(top: Rgb, share: number, bottom: Rgb): Rgb {
+  return top.map((value, channel) => value * share + bottom[channel]! * (1 - share)) as unknown as Rgb;
+}
+
+function luminance(rgb: Rgb): number {
+  const [r, g, b] = rgb.map((value) => {
+    const scaled = value / 255;
+    return scaled <= 0.03928 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+}
+
+function contrast(a: Rgb, b: Rgb): number {
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (high! + 0.05) / (low! + 0.05);
+}
+
 describe("the OpenBot style layer", () => {
   it("leaves the Open Design prototype and Material sheets out", () => {
     expect(existsSync(join(styles, "prototype.css"))).toBe(false);
@@ -118,6 +162,50 @@ describe("the OpenBot style layer", () => {
     expect(stream).toContain("animation-timeline: scroll(self block), scroll(self block)");
     expect(stream).toContain("animation-range: 0 var(--stream-fade-size), calc(100% - var(--stream-fade-size)) 100%");
     for (const edge of ["start", "end"]) expect(sheet).toContain(`@property --stream-fade-${edge} { syntax: "<length>"; inherits: false; initial-value: 0px; }`);
+  });
+
+  it("steps the frame, the panel and the surface the way OpenBot does and keeps text readable on each", () => {
+    const variables = rules(readFileSync(join(styles, "variables.css"), "utf8"), ":root").join("");
+    expect(variables).toContain("--frame: var(--openbot-bg-frame);");
+    expect(variables).toContain("--panel: var(--openbot-bg-canvas);");
+    expect(variables).toContain("--surface: var(--openbot-bg-surface);");
+    const sidebar = readFileSync(join(styles, "openbot/sidebar.css"), "utf8");
+    expect(rules(sidebar, ':root[data-theme="light"] .sidebar').join("")).toContain("--sidebar-row-selected: color-mix(in srgb, var(--openbot-text-primary) 10%, var(--openbot-bg-sidebar));");
+    expect(rules(sidebar, ".agent-row-active").join("")).toContain("background: var(--openbot-bg-surface);");
+    for (const name of ["dark", "light"] as const) {
+      const values = theme(name);
+      const [frame, panel, surface] = ["--frame", "--panel", "--surface"].map((level) => colour(values, level));
+      expect(luminance(frame!), name).toBeLessThan(luminance(panel!));
+      expect(luminance(panel!), name).toBeLessThan(luminance(surface!));
+      const selected = name === "light" ? mix(colour(values, "--openbot-text-primary"), 0.1, colour(values, "--openbot-bg-sidebar")) : colour(values, "--openbot-bg-surface");
+      const grounds = { frame, panel, surface, selected, sunk: colour(values, "--sunk"), active: colour(values, "--openbot-bg-control-active") };
+      for (const [ground, rgb] of Object.entries(grounds)) {
+        for (const text of ["--openbot-text-primary", "--openbot-text-secondary", "--openbot-text-muted", "--openbot-text-readable"]) {
+          expect(contrast(colour(values, text, rgb!), rgb!), `${name} ${text} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
+  });
+
+  it("draws the desktop as one frame with a single panel below the tab rows", () => {
+    for (const path of css) expect(readFileSync(path, "utf8"), path).not.toMatch(/var\(--(?:bg|canvas)\)/);
+    const workspace = readFileSync(join(styles, "workspace.css"), "utf8");
+    const panel = rules(workspace, ".workspace-pane > .workspace-content::before").join("");
+    for (const part of ["inset: calc(var(--shell-header) - 1px) 0 0;", "border: 1px solid var(--openbot-border);", "border-radius: var(--radius-card);", "background: var(--panel);"]) expect(panel).toContain(part);
+    expect(rules(workspace, ".desktop-workspace").join("")).not.toContain("background");
+    expect(rules(workspace, ".workspace-divider::after").join("")).toContain("inset-inline: calc(50% - 0.5px);");
+    expect(rules(workspace, ".workspace-divider--columns::before").join("")).toContain("background: var(--panel);");
+    const topics = readFileSync(join(styles, "topics.css"), "utf8");
+    const tabRow = rules(topics, ".pane-tab-row").join("");
+    expect(tabRow).toContain("background: transparent;");
+    expect(tabRow).not.toContain("border-bottom");
+    expect(rules(topics, ".pane-tab-row > .tab-shape").join("")).toContain("--tab-shape-fill: var(--panel);");
+    expect(rules(topics, ".topic-browser > .sidebar-topbar").join("")).toContain("border-bottom: 0;");
+    expect(rules(topics, ".topic-browser.sidebar::after").join("")).toContain("inset-block: var(--shell-header) 0;");
+    const page = readFileSync(join(styles, "page.css"), "utf8");
+    expect(rules(page, ".chat-message.msg--brain .msg-text").join("")).toContain("background: var(--surface);");
+    expect(rules(page, ".chat-message.msg--me .msg-text").join("")).toContain("background: var(--accent);");
+    expect(page).not.toContain(':root[data-theme="light"] .chat-message.msg--brain');
   });
 
   it("closes every rule in every sheet so no selector runs into the next imported sheet", () => {

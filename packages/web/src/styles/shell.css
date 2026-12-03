@@ -107,7 +107,7 @@
   .rail-button[aria-current="page"] { outline: 1px solid Highlight; }
 }
 @media (max-width: 767px) {
-  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; background: var(--canvas); }
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; background: var(--panel); }
   .side { display: none; }
   .side :popover-open { display: none; }
 }
