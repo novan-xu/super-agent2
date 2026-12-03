@@ -4879,6 +4879,20 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Why:** The board pane's header row is its 工单 and 待办 tab row, and the gap the owner asked for means the toolbar no longer lines up with the header rows of other panes.
 - **Other options:** Keep the toolbar band 38 px tall with the HUDs hanging below it, which would leave the check measuring an invisible box.
 
+## 2026-12-02 — Pane tabs match the conversation tabs (#532)
+
+- **Chosen:** Draw the conversation tabs, the 工单 and 待办 tabs and the file tabs with one shared pane tab component and one row style, and check in the browser layout check that their computed styles match in light and dark.
+- **Why:** The owner asked for the pane tabs to look exactly like the conversation tabs, and a shared component keeps them from drifting apart again.
+- **Other options:** Copy the conversation tab styles onto the old preset tab classes.
+
+- **Chosen:** Fill the selected tab's shape with the surface of the page below it, using the frame for the 工单 board, and give the file viewer's toolbar the sheet surface inside a pane.
+- **Why:** The shape joins the selected tab to its page, and a sheet-coloured tab above the dotted board or the grey viewer toolbar ends at a visible edge.
+- **Other options:** Use the sheet fill for every pane, or recolour the top of the board.
+
+- **Chosen:** Close a file tab from its icon on hover, the Delete or Backspace key or a middle click, and keep the icon of a tab that cannot close visible on hover.
+- **Why:** These are the conversation tab's controls, and a tab without a close action showed an empty circle on hover.
+- **Other options:** Keep the separate close button beside each file tab.
+
 ## 2026-12-03 — Notification settings (#529)
 
 - **Chosen:** A 通知 section under the personal settings group holds this device's push switch, the per-kind switches with 待办提醒 and its summary time, and the subscribed devices, replacing the 待办提醒 section and the devices list in 连接.

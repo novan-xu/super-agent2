@@ -1,9 +1,12 @@
 import { text } from "@super-agent2/catalog";
 import { type CSSProperties, type ReactNode, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { activeTab, dividerSize, equalSizes, fitSizes, paneMinimum, resizePanes, type PageTab, type Workspace } from "../live/workspace.js";
+import type { ViewFile } from "../live/file-preview.js";
 import { SlidingTabs } from "../ui/SlidingTabs.js";
-import { TabShape } from "../ui/TabShape.js";
-import { Icon } from "./icons.js";
+import { kindOf } from "./filekind.js";
+import { Icon, type IconName } from "./icons.js";
+import { PaneTab, PaneTabList, PaneTabShape } from "./PaneTabs.js";
+import { iconOf } from "./Shell.js";
 
 interface WorkspaceProps {
   readonly workspace: Workspace;
@@ -15,6 +18,8 @@ interface WorkspaceProps {
   readonly focus: (pane: number) => void;
   readonly page: (pane: number, tab: PageTab) => ReactNode;
 }
+
+const fileIcon = (file: ViewFile): IconName => ["image", "vector", "video"].includes(kindOf(file)) ? "picture" : "doc";
 
 const orientation = () => window.matchMedia("(orientation: portrait)");
 function listenOrientation(change: () => void) {
@@ -78,15 +83,16 @@ export function DesktopWorkspace(props: WorkspaceProps) {
           <div className="workspace-content" id={`${id}-pane-${index}`} aria-label={props.title(tab)} role="region" tabIndex={-1}
             onPointerDownCapture={() => props.focus(slot)} onFocusCapture={() => props.focus(slot)}>
             {tabs.length > 0 ? <SlidingTabs.Root className="preset-page" value={tab.id} onChange={(value) => props.select(slot, value)}>
-              <div className="preset-header tab-shape-row" data-preview-tabs={slot === 2 ? "" : undefined}>
-                <SlidingTabs.List className="preset-tabs" aria-label={text("navigation.main")}>
-                  {tabs.map((item) => <div className="preset-tab-wrap" key={item.id}>
-                    <SlidingTabs.Trigger className="preset-tab" value={item.id}>{item.address.preview?.file.name ?? props.title(item)}</SlidingTabs.Trigger>
-                    {slot === 2 ? <button className="sidebar-icon-button" type="button" aria-label={text("workspace.closeTab", { title: props.title(item) })}
-                      onClick={() => props.close(item.id)}><Icon name="x" size={14} /></button> : null}
-                  </div>)}
-                </SlidingTabs.List>
-                <TabShape selected='.preset-tab[aria-selected="true"]' sized=".preset-tab" scroller=".preset-tabs" />
+              <div className="preset-header pane-tab-row tab-shape-row" data-preview-tabs={slot === 2 ? "" : undefined}>
+                <PaneTabList label={text("navigation.main")}>
+                  {tabs.map((item) => {
+                    const file = item.address.preview?.file;
+                    return <PaneTab key={item.id} value={item.id} className="preset-tab" label={file?.name ?? props.title(item)}
+                      mark={<Icon name={file === undefined ? iconOf(item.id === "todos" ? "todos" : "tickets") : fileIcon(file)} />}
+                      close={slot === 2 ? () => props.close(item.id) : undefined} />;
+                  })}
+                </PaneTabList>
+                <PaneTabShape />
               </div>
               <SlidingTabs.Content className="preset-body" value={tab.id}>{content}</SlidingTabs.Content>
             </SlidingTabs.Root> : content}

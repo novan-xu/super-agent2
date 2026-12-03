@@ -147,7 +147,7 @@ it("opens conversation attachments in another pane and reuses an open file tab",
   expect(panes()[2]?.querySelector(".fv-image")?.getAttribute("alt")).toBe(image.name);
   expect(host.querySelector(".workspace-tabs, .workspace-pane-bar, .workspace-tab")).toBeNull();
   expect(panes()[2]?.querySelector(".workspace-content")?.getAttribute("aria-label")).toBe("garden.png · 对话");
-  const files = () => panes()[2]?.querySelectorAll('.preset-tabs [role="tab"]');
+  const files = () => panes()[2]?.querySelectorAll('[data-preview-tabs] [role="tab"]');
   expect(files()).toHaveLength(1);
   await act(async () => opener.click());
   expect(files()).toHaveLength(1);
@@ -161,6 +161,57 @@ it("opens conversation attachments in another pane and reuses an open file tab",
   await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".fv-dismiss")!.click());
   await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".fv-dismiss")!.click());
   expect(panes()).toHaveLength(1);
+});
+
+it("closes file tabs from their mark, the Delete key and a middle click", async () => {
+  const files = [0, 1, 2].map((index) => ({ id: String(index + 1).repeat(32), name: `notes-${index}.txt`, size: 4, mediaType: "text/plain" }));
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/conversations?all=1" ? Response.json({ conversations: topics, repositories, brain: { linked: true } })
+    : path.startsWith("/api/attachments/") ? new Response("note") : Response.json({}, { status: 404 })));
+  await open("/code");
+  const conversation = topics[1]!;
+  await act(async () => {
+    const watch = lastWatch();
+    if (watch.type !== "watch.stream") throw new Error("Missing conversation stream");
+    showPage(watch.subscription, [{
+      position: 1, topic: { id: conversation.id, title: conversation.title, repository: conversation.repository },
+      entry: { id: "files", kind: "owner", conversation: conversation.id, seq: 1, at, text: "Notes", taken: true, attachments: files },
+    }]);
+  });
+  const panes = () => [...host.querySelectorAll(".workspace-pane")];
+  for (const opener of panes()[0]!.querySelectorAll<HTMLAnchorElement>(".msg-files a[download]")) await act(async () => opener.click());
+  const tabs = () => [...(panes()[2]?.querySelectorAll<HTMLElement>("[data-preview-tabs] .pane-tab") ?? [])];
+  expect(tabs().map((tab) => tab.getAttribute("aria-label"))).toEqual(files.map((file) => file.name));
+  expect(panes()[2]?.querySelector(".preset-header")?.classList.contains("pane-tab-row")).toBe(true);
+  await act(async () => tabs()[0]!.querySelector<HTMLElement>(".pane-tab-close")!.click());
+  expect(tabs().map((tab) => tab.getAttribute("aria-label"))).toEqual(["notes-1.txt", "notes-2.txt"]);
+  await act(async () => tabs()[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true })));
+  expect(tabs().map((tab) => tab.getAttribute("aria-label"))).toEqual(["notes-2.txt"]);
+  await act(async () => tabs()[0]!.dispatchEvent(new MouseEvent("auxclick", { button: 1, bubbles: true })));
+  expect(panes()).toHaveLength(2);
+});
+
+it("draws every pane tab row with the conversation tab parts and switches it by mouse and keyboard", async () => {
+  await open("/code");
+  const rows = () => [...host.querySelectorAll<HTMLElement>(".workspace-pane .pane-tab-row")];
+  expect(rows().map((row) => row.classList.contains("conversation-header") ? "conversation" : row.classList.contains("preset-header") ? "preset" : "other")).toEqual(["conversation", "preset"]);
+  for (const row of rows()) {
+    expect(row.classList.contains("tab-shape-row")).toBe(true);
+    expect(row.querySelector(":scope > .tab-shape")).not.toBeNull();
+    expect(row.querySelector('.pane-tabs .agent-threads-tabs[role="tablist"] > .agent-threads-fill')).not.toBeNull();
+    const selected = row.querySelector('.pane-tab[aria-selected="true"]')!;
+    expect(selected.classList.contains("agent-threads-tab")).toBe(true);
+    expect([...selected.children].map((part) => part.classList[0])).toEqual(["agent-threads-tab-close", "agent-threads-tab-title"]);
+  }
+  const tabs = () => [...rows()[1]!.querySelectorAll<HTMLElement>(".pane-tab")];
+  expect(tabs().map((tab) => tab.querySelector(".pane-tab-mark svg") !== null && tab.querySelector(".pane-tab-close") === null)).toEqual([true, true]);
+  const rail = (view: string) => host.querySelector<HTMLAnchorElement>(`.side a[href="/${view}"]`)!;
+  await act(async () => tabs()[0]!.focus());
+  await act(async () => tabs()[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })));
+  expect(rail("todos").getAttribute("aria-current")).toBe("page");
+  expect(tabs()[1]!.getAttribute("aria-selected")).toBe("true");
+  await act(async () => tabs()[0]!.click());
+  expect(rail("tickets").getAttribute("aria-current")).toBe("page");
+  expect(tabs()[0]!.getAttribute("aria-selected")).toBe("true");
 });
 
 it("keeps separate drafts and send destinations for a repository topic and a daily topic", async () => {
@@ -473,7 +524,7 @@ it("groups repositories and updates settings and the ticket repository filter", 
   expect(snapshot.repositories[1]?.pinned).toBe(true);
   expect(host.querySelector('.repository-tab[aria-selected="true"]')?.getAttribute("aria-label")).toBe("Short name");
   const row = () => host.querySelector('.repository-row[data-project="repo:owner/empty"]');
-  await act(async () => host.querySelector<HTMLElement>('.repository-tab[data-repository="owner/empty"] .repository-tab-close')!.click());
+  await act(async () => host.querySelector<HTMLElement>('.repository-tab[data-repository="owner/empty"] .pane-tab-close')!.click());
   expect(snapshot.repositories[1]?.pinned).toBe(true);
   await act(async () => row()!.querySelector<HTMLElement>("a")!.click());
   await act(async () => row()!.querySelector<HTMLElement>(".repository-unpin")!.click());

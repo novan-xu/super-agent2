@@ -318,7 +318,7 @@ const views = {
     route: (fixture) => ({ view: "conversations", conversation: fixture.codeTopic }),
     ready: ".conv-main .msg-text table",
     targets: composer,
-    desktop: { "canvas tabs": ".preset-tabs", "panes": ".workspace-pane", "pane headers": ".workspace-content :is(.conversation-header, .wb-toolbar-bar)",
+    desktop: { "canvas tabs": ".preset-header .pane-tabs", "panes": ".workspace-pane", "pane headers": ".workspace-content :is(.conversation-header, .wb-toolbar-bar)",
       "split divider": ".workspace-divider", "connection status": ".side .rail-status" },
     prepare: async (page, width) => {
       if (width === "phone") return;
@@ -961,7 +961,7 @@ async function checkDesktopWorkspace(page: Page, fixture: LayoutFixture): Promis
   await nav("/todos").click();
   await expectPages(page, ["code", "todos"]);
   await expectRail(page, "/todos", []);
-  await page.locator(".preset-tabs").getByRole("tab", { name: "工单" }).click();
+  await page.locator(".preset-header").getByRole("tab", { name: "工单" }).click();
   await expectPages(page, ["code", "tickets"]);
   await nav("/flows").click();
   await expectPages(page, ["flows"]);
@@ -1026,6 +1026,7 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
           if (document.documentElement.scrollWidth > innerWidth) issues.push("Workspace overflows narrow desktop");
           return issues;
         });
+        if (label !== "流程") problems.push(...await page.evaluate(paneTabProblems));
         if (problems.length !== 0) throw new Error(`${colorScheme}, ${width}px ${label}:\n${problems.join("\n")}`);
       }
     }
@@ -1145,7 +1146,7 @@ async function checkRepositoryList(page: Page, width: Width): Promise<void> {
     await page.locator(".conv-bar .topic-list-back").click();
   } else {
     const tab = page.locator(`.conversation-header .repository-tab[data-repository="${other}"]`);
-    await tab.locator(".repository-tab-close").click();
+    await tab.locator(".pane-tab-close").click();
     await tab.waitFor({ state: "detached" });
   }
   await field.fill("empty-project");
@@ -1203,7 +1204,7 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   await menu.locator(".project-add-option").filter({ hasText: "empty-project-for-pane-links" }).click();
   await codeProject(other);
   await expectProject(board, other);
-  await code.locator(`.repository-tab[data-repository="${other}"] .repository-tab-close`).click();
+  await code.locator(`.repository-tab[data-repository="${other}"] .pane-tab-close`).click();
   await code.locator(`.repository-tab[data-repository="${other}"]`).waitFor({ state: "detached" });
   const row = code.locator(`.repository-row[data-project="repo:${other}"]`);
   await row.hover();
@@ -1301,6 +1302,9 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     return saved.previews?.length ?? 0;
   });
   await previewStep("The file viewer did not appear in the third pane", previewPane.locator(".fv").waitFor());
+  await page.locator(".workspace-pane .pane-tab-row").nth(2).waitFor();
+  const tabRows = await page.evaluate(paneTabProblems);
+  if (tabRows.length > 0) throw new Error(tabRows.join("\n"));
   if ((name !== "ticket-preview" && !await sourcePane.locator(source).isVisible()) || await sourcePane.locator(".fv").count() > 0
     || !await previewPane.locator(".fv-dismiss").isVisible()) throw new Error("Preview did not leave its source visible in the neighboring pane");
 
@@ -1739,6 +1743,45 @@ function markWorking(message: string, topic: string): string {
   };
   visit(data);
   return JSON.stringify(data);
+}
+
+function paneTabProblems(): string[] {
+  const rows = [...document.querySelectorAll<HTMLElement>(".workspace-pane .pane-tab-row")].filter((row) => row.getClientRects().length > 0);
+  const pick = (element: Element | null | undefined, names: readonly string[]) => {
+    if (element === null || element === undefined) return "missing";
+    const style = getComputedStyle(element);
+    return names.map((name) => `${name} ${style.getPropertyValue(name)}`).join(", ");
+  };
+  const describe = (row: HTMLElement): Record<string, string> => {
+    const tab = row.querySelector('.pane-tab[aria-selected="true"]');
+    const shape = row.querySelector(":scope > .tab-shape");
+    const box = row.getBoundingClientRect();
+    const tabBox = tab?.getBoundingClientRect();
+    const shapeBox = shape?.getBoundingClientRect();
+    const plain = tab?.querySelector(".agent-threads-state") === null;
+    return {
+      row: pick(row, ["height", "padding-left", "background-color", "border-bottom-width", "border-bottom-style", "border-bottom-color"]),
+      tab: pick(tab, ["height", "padding-left", "padding-right", "border-radius", "font-family", "font-size", "font-weight", "line-height", "color", "background-color", "column-gap"]),
+      ...plain ? {
+        mark: pick(tab?.querySelector(".agent-threads-tab-close"), ["width", "height", "border-radius", "background-color"]),
+        icon: pick(tab?.querySelector(".agent-threads-tab-icon"), ["width", "height", "opacity"]),
+      } : {},
+      title: pick(tab?.querySelector(".agent-threads-tab-title"), ["font-size", "font-weight", "color", "text-overflow"]),
+      shape: pick(shape, ["border-top-width", "border-top-color", "border-left-color", "border-top-left-radius", "border-top-right-radius", "border-bottom-width"]),
+      place: tabBox === undefined ? "missing" : `${(tabBox.top - box.top).toFixed(1)} from the top`,
+      ...shapeBox === undefined || tabBox === undefined || shape?.hasAttribute("data-hidden") ? {} : {
+        joins: `${(shapeBox.top - tabBox.top).toFixed(1)} above the tab, ${(shapeBox.bottom - box.bottom).toFixed(1)} below the row`,
+      },
+    };
+  };
+  const described = rows.map(describe);
+  const keys = [...new Set(described.flatMap((row) => Object.keys(row)))];
+  return keys.flatMap((key) => {
+    const found = described.map((row, index) => ({ index, value: row[key] })).filter((row) => row.value !== undefined);
+    const first = found[0];
+    return first === undefined ? [] : found.filter((row) => row.value !== first.value)
+      .map((row) => `pane tab row ${row.index + 1} ${key} is ${row.value}, row ${first.index + 1} has ${first.value}`);
+  });
 }
 
 function headerRowProblems(): string[] {

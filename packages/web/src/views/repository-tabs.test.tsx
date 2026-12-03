@@ -27,7 +27,7 @@ it("renders only the open repository with its status", () => {
   expect(html).not.toContain("org/legacy");
   expect(html).not.toContain("org/closed");
   expect(html).toContain(`aria-label="${text("workbench.mark.waits")}"`);
-  expect(html.match(/repository-tab-close/g)).toHaveLength(1);
+  expect(html.match(/pane-tab-close/g)).toHaveLength(1);
   expect(html).toContain(`aria-label="${text("workbench.openRepository")}"`);
 });
 
@@ -55,7 +55,7 @@ it("opens local projects as closable tabs with a local mark", () => {
   expect(html.indexOf("org/code")).toBeLessThan(html.indexOf("Rhino flows"));
   expect(html).toContain(`repository-tab-local">${text("workbench.local")}</span>`);
   expect(html).toMatch(/data-repository="local:rhino"[^>]*aria-selected="true"/);
-  expect(html.match(/repository-tab-close/g)).toHaveLength(1);
+  expect(html.match(/pane-tab-close/g)).toHaveLength(1);
 });
 
 it("shows a selected repository that is not pinned as a closable tab", () => {
@@ -64,5 +64,5 @@ it("shows a selected repository that is not pinned as a closable tab", () => {
     { id: "org/visiting", label: "Visiting", pinned: false },
   ]} summary={() => undefined} selected="ORG/VISITING" select={() => undefined} pin={async () => true} />);
   expect(html).toMatch(/data-repository="org\/visiting"[^>]*aria-selected="true"/);
-  expect(html.match(/repository-tab-close/g)).toHaveLength(1);
+  expect(html.match(/pane-tab-close/g)).toHaveLength(1);
 });

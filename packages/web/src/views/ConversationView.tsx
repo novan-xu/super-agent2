@@ -16,6 +16,7 @@ import type { TopicStreamState } from "../live/topic-stream.js";
 import { AttachButton, PendingList, useAttachments } from "../parts/Attachments.js";
 import { buttonClass, Spinner } from "../ui/Button.js";
 import { Icon } from "../parts/icons.js";
+import { PaneTabShape } from "../parts/PaneTabs.js";
 import { sendsOnEnter } from "../parts/keys.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
@@ -24,7 +25,7 @@ import { useComposerRows } from "./composer-rows.js";
 
 import { HeaderSlot } from "./header-slot.js";
 import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
-import { type ProjectCreation, type ProjectItem, RepositoryShape, RepositoryTabs, transferRow } from "./ProjectTabs.js";
+import { type ProjectCreation, type ProjectItem, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
 import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
 
@@ -392,7 +393,7 @@ export function ConversationView(props: ConversationViewProps) {
         pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}
         creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")} now={now} />}
       <div className="conv-main" data-transfer={props.transferContent !== undefined || undefined} hidden={browser?.listOnly}>
-        {browser?.phone === false ? <header className="conv-bar conversation-header tab-shape-row">
+        {browser?.phone === false ? <header className="conv-bar conversation-header pane-tab-row tab-shape-row">
           <div className="conversation-heading-group">
             <button className="sidebar-icon-button topic-panel-toggle" type="button" ref={panelButton}
               aria-label={text("projects.show")} title={text("projects.show")}
@@ -408,7 +409,7 @@ export function ConversationView(props: ConversationViewProps) {
             {conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
-          <RepositoryShape />
+          <PaneTabShape />
         </header> : props.transferContent !== undefined ? null : <div className="conv-bar">
           <div className="conv-toolbar">
             {conversation !== null ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-list-back" aria-label={text("conversation.backToStream")} title={text("conversation.backToStream")}
