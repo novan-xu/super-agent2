@@ -106,6 +106,21 @@ Approval sends the short proposal to the NAS, where it becomes a notice for the 
 The NAS brain discusses it with the owner and the standard changes through the usual issue flow.
 The current [development standard](development-standard.md) remains the source of truth.
 
+### Handing off filed issues
+
+When the owner asks in the current message, the brain sends open issues of one repository to a paired installation with `hand_off_to_peer`, together with a short English note of the topic's context.
+The hand-off names only the repository, the issues and the note; it carries no difficulty, platform, chain order or dependencies.
+The tool refuses closed issues, numbers that are not issues of the named repository, started tickets and pending tickets that also cover other issues, and it reads each issue on GitHub before queueing anything.
+The hand-off travels through the durable peer outbox, so it waits during an outage and is recorded once by the receiver.
+A peer that has not announced hand-off support keeps receiving memories and updates while hand-offs stay queued for it.
+
+The receiver checks that one of its GitHub accounts can read the repository.
+If so, it opens a topic for that repository with a notice naming the source, the issues and the note, and its brain opens, arranges and schedules the tickets by its own rules; the cards wait for the receiving owner's start.
+Otherwise it refuses with the reason.
+Either answer goes back through the outbox.
+On acceptance the sender stops the pending tickets it recorded for those issues with the reason 已交给 followed by the peer's name and posts a notice in the sending topic; a ticket started in the meantime stays as it is.
+On refusal the sender posts the reason and its tickets stay pending.
+
 ### Optional integrations
 
 The hub derives integration availability from configuration and publishes it in the settings snapshot alongside the reported brain providers and worker programs.

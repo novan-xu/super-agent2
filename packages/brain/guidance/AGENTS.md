@@ -133,6 +133,10 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Tell the owner what is arranged, what is missing and that they can start it from the card.
   The owner can override the selected machine, engine, model and effort there.
   One start authorizes the chain and work arranged after it.
+- When the owner asks to send the work to the paired installation, file the issues as usual with complete, self-contained requirements, then call `hand_off_to_peer` with a short English note of what the owner wants and the decisions worth knowing.
+  Skip `arrange_chains` and `choose_defaults` for those issues and leave difficulty, platform, order and dependencies out of the note: the receiving brain arranges the work from its own machines and workers, and its owner starts it there.
+  Pending local tickets stop as handed off once the peer accepts; a started ticket stays here.
+- On a hand-off notice from the paired installation, read each issue, open a ticket for each, arrange chains and defaults, arrange any deployment as `deployment.md` says, and tell the owner the cards wait for their start.
 - The hub verifies, merges and hands remaining issues back to the worker.
   If a worker repeatedly hits a merge conflict, check `read_ticket` and use `message_worker` while it runs.
 - On a silent-worker notice, use `read_ticket`, then wait if the work may still be progressing, use `message_worker` to check or unblock it, or stop the ticket and explain why to the owner.
