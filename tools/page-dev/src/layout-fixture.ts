@@ -294,6 +294,7 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
   const reply = hub.conversations.writeConfirmation(topic, failed, markdown);
   hub.conversations.send(topic, "请核对这份记录。", [], reply);
   hub.conversations.writeConfirmation(topic, failed, "我已核对本周的巡检记录。温室北区的浇水已完成，下一步是检查灌溉系统。");
+  hub.conversations.writeConfirmation(topic, failed, "灌溉系统的检查安排在明天上午。");
   hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, "巡检资料已到达。", undefined, "资料收件箱");
   hub.conversations.writeLightQuestion(topic, randomUUID(), "正在核对巡检记录。");

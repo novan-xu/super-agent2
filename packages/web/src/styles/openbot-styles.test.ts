@@ -108,6 +108,18 @@ describe("the OpenBot style layer", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("fades the chat stream on its scroll timeline only where the browser supports it", () => {
+    const sheet = readFileSync(join(styles, "views.css"), "utf8");
+    const start = sheet.indexOf("@supports (animation-timeline: scroll())");
+    expect(start).toBeGreaterThan(0);
+    expect(rules(sheet.slice(0, start), ".conv-main > .stream").join("")).not.toContain("mask-image");
+    const stream = rules(sheet.slice(start), ".conv-main > .stream").join("");
+    expect(stream).toContain("mask-image: linear-gradient(to bottom, transparent, #000 var(--stream-fade-start), #000 calc(100% - var(--stream-fade-end)), transparent)");
+    expect(stream).toContain("animation-timeline: scroll(self block), scroll(self block)");
+    expect(stream).toContain("animation-range: 0 var(--stream-fade-size), calc(100% - var(--stream-fade-size)) 100%");
+    for (const edge of ["start", "end"]) expect(sheet).toContain(`@property --stream-fade-${edge} { syntax: "<length>"; inherits: false; initial-value: 0px; }`);
+  });
+
   it("closes every rule in every sheet so no selector runs into the next imported sheet", () => {
     for (const path of css) {
       const text = readFileSync(path, "utf8");
