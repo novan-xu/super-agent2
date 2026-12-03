@@ -1,19 +1,25 @@
 import { connect, constants, type ClientHttp2Session, type ClientHttp2Stream } from "node:http2";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import { peerTokenHeader, type PeerStatus } from "@super-agent2/protocol";
-import { createWebSocketStream, WebSocketServer } from "ws";
+import { createWebSocketStream, type WebSocket, WebSocketServer } from "ws";
 import { assertionHeader, type AccessVerifier } from "./access.js";
 import { exchangeWithPeer, type PeerExchange } from "./peer-exchange.js";
 import { isolatedPreviewPolicy } from "./html-render.js";
 import type { PeerStore } from "./peer-store.js";
 import {
-  copyBothWays, peerFrameLimit, peerApiRequest, peerRequestHeaders, peerResponseHeaders,
+  copyBothWays, nativeSocket, peerFrameLimit, peerApiRequest, peerRequestHeaders, peerResponseHeaders,
   peerSocketPath, peerUpgradeHeader, peerUpgradeHeaders, safePeerMediaType, selectHeaders, watchPeer,
 } from "./peer-wire.js";
 
 interface Link {
   readonly session: ClientHttp2Session;
+  readonly clientId: string;
+}
+
+interface AdmittedPeer {
+  readonly name: string;
   readonly clientId: string;
 }
 
@@ -82,29 +88,40 @@ export class PeerRelay {
       return;
     }
     this.sockets.handleUpgrade(request, socket, head, (client) => {
-      const session = connect("http://peer", { createConnection: () => createWebSocketStream(client) });
-      session.on("error", () => client.terminate());
-      session.once("close", () => {
-        if (this.links.get(peer.name)?.session !== session) return;
-        this.links.delete(peer.name);
-        this.refresh();
-      });
-      session.once("remoteSettings", () => {
-        if (this.closed || this.options.store.find(peer.name)?.clientId !== peer.clientId) {
-          session.destroy();
-          return;
-        }
-        const prior = this.links.get(peer.name);
-        this.links.set(peer.name, { session, clientId: peer.clientId });
-        prior?.session.destroy();
-        if (this.options.exchange !== undefined) exchangeWithPeer(session, this.options.exchange, { id: peer.clientId, name: peer.name });
-        this.refresh();
-      });
-      client.once("close", () => session.destroy());
       const stop = watchPeer(client, () => !this.closed && this.options.store.find(peer.name)?.clientId === peer.clientId);
       this.watches.add(stop);
       client.once("close", () => this.watches.delete(stop));
+      nativeSocket(createWebSocketStream(client)).then(
+        (native) => this.link(peer, client, native),
+        () => client.terminate(),
+      );
     });
+  }
+
+  private link(peer: AdmittedPeer, client: WebSocket, native: Socket): void {
+    if (this.closed) {
+      native.destroy();
+      return;
+    }
+    const session = connect("http://peer", { createConnection: () => native });
+    session.on("error", () => client.terminate());
+    session.once("close", () => {
+      if (this.links.get(peer.name)?.session !== session) return;
+      this.links.delete(peer.name);
+      this.refresh();
+    });
+    session.once("remoteSettings", () => {
+      if (this.closed || this.options.store.find(peer.name)?.clientId !== peer.clientId) {
+        session.destroy();
+        return;
+      }
+      const prior = this.links.get(peer.name);
+      this.links.set(peer.name, { session, clientId: peer.clientId });
+      prior?.session.destroy();
+      if (this.options.exchange !== undefined) exchangeWithPeer(session, this.options.exchange, { id: peer.clientId, name: peer.name });
+      this.refresh();
+    });
+    native.once("close", () => session.destroy());
   }
 
   availability(name: string): 200 | 404 | 503 {
