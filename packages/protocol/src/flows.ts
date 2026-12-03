@@ -342,7 +342,7 @@ export type FlowDetail = z.infer<typeof FlowDetail>;
 export const FlowList = z.object({ flows: z.array(FlowSummary) });
 export type FlowList = z.infer<typeof FlowList>;
 
-export const FlowCreate = z.strictObject({ project: ProjectName.nullable(), definition: z.unknown() });
+export const FlowCreate = z.strictObject({ project: ProjectName.nullable(), definition: z.unknown(), origin: z.literal("import").optional() });
 export const FlowPropose = z.strictObject({ definition: z.unknown(), basedOn: z.number().int().positive().optional() });
 
 export const FlowsUpdate = z.object({ type: z.literal("flows.changed"), flow: FlowId, project: ProjectName.nullable() });

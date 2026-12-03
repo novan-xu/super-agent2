@@ -253,7 +253,13 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   add("flow_action", "order", "POST", "/api/flows/order", FlowOrderChange.strict(), (_, given) =>
     repositoryChanged(flowProjects?.setOrder(given.projects), () => refusal(409, "pinned_set_changed")), withSettings);
   add("flow_action", "create", "POST", "/api/flows", FlowCreate, (_, given) =>
-    flows === undefined ? missing() : ok({ flow: flows.create(given.project, given.definition) }, 201));
+    flows === undefined ? missing() : ok({ flow: flows.create(given.project, given.definition, given.origin) }, 201));
+  add("topic_action", "open_flow_topic", "POST", "/api/flows/:flow/open", empty, ({ flow }) => {
+    const found = flows?.get(flow);
+    if (found === undefined) return missing();
+    if (found.topic !== null) conversations?.restoreArchived(found.topic);
+    return ok({ flow: found });
+  });
   add("flow_action", "layout", "POST", "/api/flows/:flow/layout", z.strictObject({ node: z.string().min(1).max(200), position: FlowPosition }), ({ flow }, given) => {
     if (flows === undefined) return missing();
     flows.layout(flow, given.node, given.position);

@@ -103,9 +103,24 @@ function usePageController(showFailure: (failure: Failure) => void, notifyTransf
 
 function destinationOf(view: PageView, selection?: Project): PageRoute {
   if (view === "code" || view === "daily" || view === "conversations") return { view, conversation: null };
+  if (view === "flows") return { view };
   if (view === "tickets") return selection === undefined ? { view } : { view, repository: selection };
-  if (view === "flows") return selection === undefined ? { view } : { view, repository: selection };
   return { view };
+}
+
+function readFlowProject(key: string): Project {
+  try {
+    const value: unknown = JSON.parse(storageOf()?.getItem(key) ?? "false");
+    if (value === null || typeof value === "string") return value;
+  } catch {}
+  return undefined;
+}
+
+function saveFlowProject(key: string, project: Project): void {
+  try {
+    if (project === undefined) storageOf()?.removeItem(key);
+    else storageOf()?.setItem(key, JSON.stringify(project));
+  } catch {}
 }
 
 function knownTitle(route: PageRoute, page: PageState): string | undefined {
@@ -327,9 +342,20 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       openBoardTicket(pane, tabId, known ?? { id: ticket, repository: null, conversation: null }, true);
     }
   }, [address.hash, openAddress, openBoardTicket, page.tickets.open, page.waiting.cards, pane, tabId]);
-  const [flowTopic, setFlowTopic] = useState<string | null>(null);
+  const [flowConversation, setFlowConversation] = useState<{ flow: string | undefined; topic: string | null }>();
   const flowId = route.view === "flows" && "flow" in route ? route.flow : undefined;
-  const flowRepository = route.view === "flows" ? route.repository : undefined;
+  const flowTopic = flowConversation?.flow === flowId ? flowConversation?.topic ?? null : null;
+  const setFlowTopic = useCallback((topic: string | null) => setFlowConversation({ flow: flowId, topic }), [flowId]);
+  const flowProjectKey = `flows.project:${remoteName() ?? ""}`;
+  const explicitProject = route.view === "flows" ? route.repository : undefined;
+  const flowRepository = explicitProject === undefined && route.view === "flows" ? readFlowProject(flowProjectKey) : explicitProject;
+  useEffect(() => {
+    if (explicitProject !== undefined) saveFlowProject(flowProjectKey, explicitProject);
+  }, [explicitProject, flowProjectKey]);
+  const chooseFlowProject = useCallback((project: Project, flow?: string) => {
+    saveFlowProject(flowProjectKey, project);
+    navigate({ view: "flows", repository: project, ...(flow === undefined ? {} : { flow }) });
+  }, [flowProjectKey, navigate]);
   const selectFlow = useCallback((flow: string | null) => navigate({ view: "flows", ...(flow === null ? {} : { flow }), ...(flowRepository === undefined ? {} : { repository: flowRepository }) }), [flowRepository, navigate]);
   const [repositoryDialog, setRepositoryDialog] = useState(false);
   const [localDialog, setLocalDialog] = useState(false);
@@ -377,7 +403,6 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   const selectProject = useCallback((project: Project) => {
     if (!desktop) shareProject(project);
     if (route.view === "tickets") changePage({ view: "tickets", repository: project });
-    else if (route.view === "flows") changePage({ view: "flows", ...(project === undefined ? {} : { repository: project }) });
     else changePage(conversationPage(null, workbenchScope(project), undefined, desktop ? undefined : true));
   }, [changePage, desktop, route.view, shareProject]);
   const openCreated = useCallback((id: string) => {
@@ -667,8 +692,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       ) : route.view === "flows" ? (
         <>
           <FlowsView projects={workProjects} selected={flowRepository} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
-            flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={selectProject} topicChanged={setFlowTopic} update={page.flowsChanged}
-            conversation={flowTopic === null ? null : <ConversationView
+            flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged}
+            conversation={flowTopic === null ? null : <ConversationView key={flowTopic}
               mediaOpen={mediaOpen}
               waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}

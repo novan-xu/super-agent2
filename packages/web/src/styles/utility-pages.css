@@ -33,15 +33,6 @@
 .remote-peer-info strong { font-weight: 500; }
 .remote-peer .remote-state { font-size: var(--text-xs); }
 
-.flows-trigger-list { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.flows-trigger { display: inline-flex; align-items: flex-start; gap: var(--space-1-5); min-width: 0; padding: var(--space-1) var(--space-1-5); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--fg-2); font-size: var(--text-xs); }
-.flows-trigger > .ui-icon { flex: none; margin-block-start: 2px; color: var(--muted); }
-.flows-trigger[data-state="active"] > .ui-icon { color: var(--meta); }
-.flows-trigger-copy { display: grid; min-width: 0; overflow-wrap: anywhere; }
-.flows-trigger-detail { color: var(--muted); }
-.flows-list[data-triggers-only="true"] .flows-trigger-list { display: grid; }
-.flows-list[data-triggers-only="true"] .flows-trigger { padding: var(--space-2); background: var(--surface); }
-
 .more-page .more-nav { gap: var(--space-2); }
 .more-page :is(.more-allowance, .hub-card) { border-color: var(--border); border-radius: var(--radius-card); background: transparent; }
 .more-page .settings-link:active { background: var(--control-active); }

@@ -32,8 +32,8 @@ const composer = {
 };
 const conversation = { ...composer, "conversation toolbar": ".conv-toolbar, .conversation-header", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar-bar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
-const flowBar = { "project dropdown": ".flows-project", "flow bar": ".flows-bar" };
-const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
+const flowBar = { "project dropdown": ".flows-project", "project HUD": ".flows-project-hud" };
+const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item" };
 const settingsMenu = { "settings menu": ".settings-page-nav", "settings links": ".settings-modal-nav-item", "close settings": ".settings-page-close" };
 const settingsBack = { "settings back link": ".top-back" };
 const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content > .todo-composer .composer-editor-surface", "add button": ".todo-composer .composer-send", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
@@ -103,6 +103,12 @@ async function checkRepositoryMenu(page: Page): Promise<void> {
   if (problem !== "") throw new Error(problem);
 }
 
+async function renderFlowList(page: Page): Promise<void> {
+  const list = page.locator(".flows-list");
+  await list.locator(".flows-item").first().waitFor({ state: "attached" });
+  await list.screenshot();
+}
+
 async function checkFlowCanvas(page: Page): Promise<void> {
   const canvas = page.locator(".flows-board");
   const list = page.locator(".flows-list");
@@ -112,7 +118,7 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await canvas.locator('.flow-node[data-node="analyze"] .flow-node-note').filter({ hasText: "已汇总温湿度记录并生成图表。" }).waitFor();
   await fits.click();
   const overview = Number.parseInt(await zoom.textContent() ?? "", 10);
-  if (await list.isVisible() || await side.isVisible()) throw new Error("Opening a flow did not give the canvas the workspace");
+  if (!await list.isVisible() || !await side.isVisible()) throw new Error("The flow list and conversation must remain visible beside the canvas");
   const before = await canvas.boundingBox();
   await page.locator(".flow-zoom-in").click();
   await page.waitForFunction((previous) => Number.parseInt(document.querySelector(".flow-hud-zoom output")?.textContent ?? "", 10) > previous, overview);
@@ -127,9 +133,7 @@ async function checkFlowCanvas(page: Page): Promise<void> {
       return box.left >= viewport.left && box.right <= viewport.right && box.top >= viewport.top && box.bottom <= viewport.bottom;
     });
   }, enlarged);
-  const flow = page.locator(".flows-switcher");
-  if (!(await flow.locator("option").allTextContents()).includes("温室巡检周报")) throw new Error("The canvas has no flow selector");
-
+  await page.locator('.flows-head [role="tab"][aria-selected="true"]').filter({ hasText: "温室巡检周报" }).waitFor();
   const source = canvas.locator('.flow-handle[data-node="analyze"][data-side="output"][data-port="summary"]');
   const incompatible = canvas.locator('.flow-handle[data-node="render"][data-side="input"][data-port="report"]');
   const compatible = canvas.locator('.flow-handle[data-node="review"][data-side="input"][data-port="summary"]');
@@ -145,30 +149,66 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await page.mouse.up();
   if (await edges.count() !== edgeCount || await canvas.locator(".flow-edge.has-problem").count() !== 0) throw new Error("An incompatible drag changed the graph");
 
-  await page.locator(".flows-toggle-list").click();
-  await list.locator(".flows-approval").waitFor();
-  await list.locator(".flows-revision").first().waitFor();
-  await page.locator('.flows-side button[aria-label="流程对话"]').click();
+  await page.locator(".flows-activity-button").click();
+  await page.locator(".flows-activity .flows-approval").waitFor();
+  await page.locator(".flows-activity .flows-revision").first().waitFor();
+  await page.keyboard.press("Escape");
   await side.locator(".flows-topic .composer").waitFor();
-  if (before === null || (await canvas.boundingBox())!.width >= before.width) throw new Error("The side panels did not open beside the canvas");
-  await page.locator('.flows-side button[aria-label="流程对话"]').click();
-  await page.locator(".flows-toggle-list").click();
-  await side.waitFor({ state: "hidden" });
-  await list.waitFor({ state: "hidden" });
+  await canvas.locator('.flow-node[data-node="analyze"] .flow-node-head').click();
+  const inspector = canvas.locator(".flow-inspector-overlay");
+  await inspector.waitFor();
+  const panel = await inspector.boundingBox();
+  if (!before || !panel || panel.width === 0 || panel.height === 0 || panel.x < before.x || panel.x + panel.width > before.x + before.width + 1 ||
+      panel.y < before.y || panel.y + panel.height > before.y + before.height + 1) throw new Error("The inspector leaves the canvas");
+  if ((await canvas.boundingBox())!.width !== before.width) throw new Error("Inspecting a node resized the canvas");
+  await page.keyboard.press("Escape");
+  await inspector.waitFor({ state: "detached" });
+  const project = await page.locator(".flows-project").getAttribute("title");
+  const selected = new URL(page.url()).searchParams.get("flow");
+  await page.locator('.side a[title="工单"]').click();
+  await expectProject(page, undefined);
+  await pickProject(page, null);
+  await page.locator('.side a[title="流程"]').click();
+  await expectProject(page, project, ".flows-project");
+  await page.reload();
+  await page.locator(".flows-chat .composer").waitFor();
+  if (new URL(page.url()).searchParams.get("flow") !== selected) throw new Error("Reload lost the selected flow");
+  await expectProject(page, project, ".flows-project");
+  await pickProject(page, null, ".flows-project");
+  await page.reload();
+  await expectProject(page, null, ".flows-project");
+  if (new URL(page.url()).searchParams.get("flow") !== selected) throw new Error("Filtering the list closed the selected flow");
+  await pickProject(page, undefined, ".flows-project");
+  await page.locator('.side a[title="工单"]').click();
+  await expectProject(page, null);
+  await page.locator('.side a[title="流程"]').click();
+  await expectProject(page, undefined, ".flows-project");
+  for (const [side, step] of [["调整流程列表宽度", "ArrowRight"], ["调整对话面板宽度", "ArrowLeft"]] as const) {
+    const divider = page.getByRole("separator", { name: side });
+    const width = Number(await divider.getAttribute("aria-valuenow"));
+    await divider.press(step);
+    await page.reload();
+    await page.waitForFunction(({ side, width }) => {
+      const divider = [...document.querySelectorAll('[role="separator"]')].find((item) => item.getAttribute("aria-label") === side);
+      const pane = document.getElementById(divider?.getAttribute("aria-controls") ?? "");
+      return pane?.getBoundingClientRect().width === width + 24;
+    }, { side, width });
+    await divider.dblclick();
+  }
 }
 
 async function checkFlowPanes(page: Page, width: Width): Promise<void> {
   const problem = await page.evaluate((phone) => {
-    const shown = (selector: string) => document.querySelector(selector)?.getClientRects().length !== 0;
+    const shown = (selector: string) => (document.querySelector(selector)?.getClientRects().length ?? 0) > 0;
     for (const selector of [".flows-list", ".flows-list .flows-item"]) if (!shown(selector)) return `${selector} is hidden`;
     if (phone) {
-      if (document.querySelector(".flows-chat") !== null) return "The conversation pane is present without a selected flow";
+      if (shown(".flows-chat")) return "Phone mode should show the read-only list";
       if (!shown(".flows-readonly")) return "The read-only note is hidden on a phone";
       return "";
     }
     if (!shown(".flows-canvas-empty")) return "The canvas empty state is hidden";
-    if (document.querySelector(".flows-chat") !== null) return "The conversation pane is present without a selected flow";
-    const boxes = [".flows-list", ".flows-canvas"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+    if (!shown(".flows-chat .flows-empty")) return "The empty conversation is hidden";
+    const boxes = [".flows-list", ".flows-canvas", ".flows-chat"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
     if (boxes.some((box, index) => index > 0 && box.left < boxes[index - 1]!.right - 1)) return "The flow panes overlap";
     return "";
   }, width === "phone");
@@ -398,28 +438,29 @@ const views = {
     targets: { ...flowBar, ...flowPanes },
     phone: { "read-only note": ".flows-readonly" },
     desktop: { "canvas pane": ".flows-canvas", "canvas empty state": ".flows-canvas-empty" },
-    prepare: async (page) => {
-      await pickNamedProject(page, "温室控制", ".flows-project");
-      await page.locator(".flows-head .badge-mono").waitFor();
-    },
+    prepare: renderFlowList,
   },
   "flows-empty": {
     route: { view: "flows" },
-    ready: ".flows-canvas-empty, .flows-list .empty",
+    ready: ".flows-list .rail-empty",
     targets: { ...flowBar, "flow list": ".flows-list" },
   },
   "flows-canvas": {
     route: { view: "flows" },
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flow-node",
-    targets: { ...flowBar, "flow header": ".flows-head" },
+    targets: flowBar,
     phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "approval card": ".flows-approval", "approval actions": ".flows-approval .ui-button", "flow runs": ".flows-run" },
     desktop: {
       "canvas toolbar": ".flows-toolbar", "node palette": ".flows-add", "canvas actions": ".flows-actions .ui-button", "revision state": ".flows-status .z-badge",
       "trigger node": ".flow-node[data-node='start']", "input nodes": ".flow-node[data-node='logs'], .flow-node[data-node='limits']",
-      "flow switcher": ".flows-switcher", "side switches": ".flows-side button", "canvas zoom": ".flow-hud-zoom", "fit view": ".flow-fit",
+      "flow tab": ".flows-head [role=tab]", "flow conversation": ".flows-chat .composer", "canvas zoom": ".flow-hud-zoom", "fit view": ".flow-fit",
     },
-    prepare: async (page) => {
+    prepare: async (page, width) => {
       await pickNamedProject(page, "温室控制", ".flows-project");
+      if (width === "desktop") {
+        await page.locator(".flows-item", { hasText: "苗床浇水提醒" }).click();
+        await page.locator('.flows-head [role="tab"][aria-selected="true"]').waitFor();
+      }
       await page.locator(".flows-item", { hasText: "温室巡检周报" }).click();
       await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
     },
@@ -429,15 +470,14 @@ const views = {
     ready: ".flows-proposals .flows-proposal",
     targets: { ...flowBar, "selected flow": ".flows-item[aria-current='true']", "proposal cards": ".flows-proposal", "proposal actions": ".flows-proposal .card-actions .ui-button", "proposal text": ".flows-proposal-body" },
     phone: { "read-only note": ".flows-readonly" },
-    desktop: { "canvas toolbar": ".flows-toolbar", "consolidation entry": ".flows-new-distil" },
+    desktop: { "canvas toolbar": ".flows-toolbar", "flow details": ".flows-activity-button" },
     prepare: async (page, width) => {
       await pickNamedProject(page, "温室控制", ".flows-project");
       await page.locator(".flows-item", { has: page.locator("strong", { hasText: /^整理$/ }) }).click();
       await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
       if (width === "desktop") {
         await page.locator(".flows-toolbar").waitFor();
-        const list = page.locator(".flows-toggle-list");
-        if (await list.isVisible()) await list.click();
+        await page.locator(".flows-activity-button").click();
       }
     },
   },
@@ -475,9 +515,10 @@ const views = {
     route: { view: "schedules" },
     ready: ".flows-filter[aria-pressed='true']",
     targets: { "project dropdown": ".flows-project", "flow list": ".flows-list", "flow items": ".flows-item", "trigger chips": ".flows-trigger", "trigger filter": ".flows-filter" },
-    desktop: { "new flow": ".flows-new" },
+    desktop: { "new flow menu": ".flows-add-menu" },
     prepare: async (page) => {
       await page.waitForURL((url) => url.pathname === "/flows" && url.searchParams.get("filter") === "triggers");
+      await renderFlowList(page);
       await page.locator(".flows-item .flows-trigger").first().waitFor();
     },
   },
@@ -2003,7 +2044,7 @@ const tinyPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 function boardToolbarProblems(): string[] {
   const visible = (element: Element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
   const problems: string[] = [];
-  for (const [selector, area] of [[".wb-toolbar-bar", ".wb-canvas"], [".flows-bar", ".flows"]] as const) {
+  for (const [selector, area] of [[".wb-toolbar-bar", ".wb-canvas"], [".flows-project-hud", ".flows"]] as const) {
     for (const toolbar of [...document.querySelectorAll(selector)].filter(visible)) {
       const name = selector === ".wb-toolbar-bar" ? "board" : "flows";
       const host = toolbar.closest(area)!;
@@ -2084,14 +2125,12 @@ function panePageProblems(index: number): string[] {
     const head = flows.querySelector(".flows-head");
     if (visible(head)) {
       if (head.childElementCount === 0) problems.push("流程 shows an empty header band");
-      const controls = [...head.querySelectorAll(".flows-toolbar > :not(.flows-actions, .flows-side), .flows-actions > *, .flows-side > *")].filter(visible);
-      separate("流程 toolbar", controls);
-      for (const control of controls) if (!inside(box(control), box(head)) || !inside(box(control), area)) problems.push(`流程 toolbar control ${label(control)} leaves its toolbar`);
+      if (!head.querySelector('[role="tablist"]') || head.querySelector("select, .canvas-hud")) problems.push("The flow header must contain only tabs");
     }
     const board = flows.querySelector(".flows-board");
     const column = flows.querySelector(".flows-canvas");
     if (visible(board) && visible(column)) {
-      const huds = [...flows.querySelectorAll(".flow-hud, .flows-canvas > .flows-status")].filter(visible);
+      const huds = [...flows.querySelectorAll(".flow-hud, .flows-status, .flows-controls > .canvas-hud")].filter(visible);
       separate("流程 canvas toolbars", huds);
       for (const hud of huds) {
         if (!inside(box(hud), box(column))) problems.push(`流程 canvas toolbar ${label(hud)} leaves the canvas`);

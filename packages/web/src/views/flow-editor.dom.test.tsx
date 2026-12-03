@@ -12,6 +12,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -152,15 +153,15 @@ const choose = async (select: HTMLSelectElement, value: string) => {
 const problems = () => host.querySelector(".flows-status .z-badge-variant-destructive-light, .flows-status .z-badge-variant-primary-light:last-of-type")?.textContent;
 const selectNode = (node: string) => click(host.querySelector(`.flow-node[data-node='${node}'] .flow-node-head`)!);
 
-it("shows one creation state with an empty floating bar when there are no flows", async () => {
+it("shows the empty canvas and conversation when there are no flows", async () => {
   const fake = fakeApi();
   await act(async () => root.render(<FlowsView projects={[]} selected={undefined} localProjects={[]} machines={[]} api={fake.api} />));
   await settle();
-  expect(host.querySelector(".flows-bar")?.childElementCount).toBe(0);
+  expect(host.querySelector(".flows-head [role=tab]")).toBeNull();
   expect(host.textContent).not.toContain(text("flows.noPinned"));
   expect(host.querySelectorAll(".flows-canvas-empty")).toHaveLength(1);
   expect(host.querySelector(".flows-list .empty")).toBeNull();
-  expect(host.querySelector(".flows-chat")).toBeNull();
+  expect(host.querySelector(".flows-chat")).not.toBeNull();
   await click(host.querySelector(".flows-empty-new")!);
   expect(fake.calls).toContain("create null");
 });
@@ -191,19 +192,15 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   await settle();
   expect(host.textContent).toContain(text("flows.listEmpty"));
   expect(host.querySelectorAll(".flows-canvas-empty")).toHaveLength(1);
-  expect(host.querySelector(".flows-chat")).toBeNull();
+  expect(host.querySelector(".flows-chat")).not.toBeNull();
 
   await click(button(text("flows.new")));
   expect(fake.calls).toEqual(["create local:rhino"]);
   expect(host.querySelector(".flows-item[aria-current='true']")?.textContent).toContain(text("flows.newTitle"));
   expect(topics.at(-1)).toBe("topic-1");
-  expect(host.querySelector(".flows-chat")).toBeNull();
-  expect(host.querySelector(".flows")?.getAttribute("data-list-open")).toBe("false");
-  const discussion = host.querySelector('.flows-side button[aria-label="流程对话"]')!;
-  await click(discussion);
+  expect(host.querySelector(".flows-chat")).not.toBeNull();
   expect(host.querySelector(".flows-chat .topic-stub")?.textContent).toBe("topic");
-  await click(discussion);
-  expect(host.querySelector(".flows-chat")).toBeNull();
+  expect(host.querySelector(".flows-head [role=tab]")?.textContent).toBe(text("flows.newTitle"));
   expect(host.querySelector(".flow-node[data-node='trigger-1']")).not.toBeNull();
 
   for (const kind of flowPaletteKinds) await click(host.querySelector(`.flows-add--${kind}`)!);
@@ -361,8 +358,7 @@ it("lists every flow on the all tab with its triggers, filters by trigger and pa
   await settle();
   const items = [...host.querySelectorAll(".flows-item")];
   expect(items.map((item) => item.querySelector("strong")?.textContent)).toEqual(["Weekly", "Manual"]);
-  expect(items[0]?.textContent).toContain(text("flows.daily"));
-  expect(items[0]?.textContent).toContain(text("flows.scheduled"));
+  expect(items[0]?.closest("section")?.querySelector("h3")?.textContent).toBe(text("flows.daily"));
   expect(items[0]?.querySelector(".flows-trigger")?.textContent).toContain(text("flows.trigger.label.cron", { cron: "0 9 * * 1" }));
   await click(host.querySelector(".flows-filter")!);
   expect([...host.querySelectorAll(".flows-item strong")].map((item) => item.textContent)).toEqual(["Weekly"]);
@@ -380,7 +376,8 @@ it("adds the consolidation flow to a local project and lets the owner accept or 
   const fake = fakeApi();
   await act(async () => root.render(<Page api={fake.api} topics={() => undefined} />));
   await settle();
-  await click(host.querySelector(".flows-new-distil")!);
+  await click(host.querySelector(".flows-add-menu")!);
+  await click(document.querySelector(".flows-new-distil")!);
   expect(fake.calls).toEqual(["create local:rhino"]);
   expect(fake.revisions[0]?.definition).toEqual(distilFlowDefinition());
   expect(host.querySelector(".flows-proposals")?.textContent).toContain(text("flows.proposals.none"));
@@ -537,4 +534,50 @@ it("shows the title of a source flow in another project", async () => {
   expect(host.querySelector(".flow-trigger-label")?.textContent).toContain("「Source flow」结束后");
   await selectNode("start");
   expect(host.querySelector<HTMLSelectElement>("select[name='trigger-flow']")?.selectedOptions[0]?.textContent).toBe("Source flow");
+});
+
+it("groups and searches flows, remembers tabs and follows their topics without deleting a flow", async () => {
+  const fake = fakeApi();
+  await fake.api.create(null, { title: "Weekly", graph: { nodes: [], edges: [] } });
+  const answer = await fake.api.flow(id);
+  if (!answer.ok) throw new Error(answer.error);
+  const flows = [answer.value.flow, { ...answer.value.flow, id: "other", title: "Daily notes", topic: "daily-topic", project: null },
+    { ...answer.value.flow, id: "repo", title: "Publish", topic: "repo-topic", project: "Org/Repo" }];
+  const api: FlowApi = { ...fake.api, all: async () => ({ ok: true, value: { flows } }),
+    flow: async (chosen) => ({ ok: true, value: { flow: flows.find((item) => item.id === chosen)! } }) };
+  function Workspace() {
+    const [flow, setFlow] = useState<string | null>(null);
+    const [topic, setTopic] = useState<string | null>(null);
+    return <FlowsView api={api} selected={undefined} localProjects={[]} machines={[]} projects={[...projects, { id: "org/repo", label: "Website", pinned: true }]}
+      flow={flow ?? undefined} selectFlow={setFlow} topicChanged={setTopic} conversation={<p>{topic}</p>} />;
+  }
+  const render = () => act(async () => root.render(<Workspace />));
+  const tabs = () => [...host.querySelectorAll<HTMLElement>(".flows-head [role=tab]")];
+  await render();
+  expect([...host.querySelectorAll(".flows-group h3")].map((item) => item.textContent)).toEqual(["Rhino", text("flows.daily"), "Website"]);
+  const search = host.querySelector<HTMLInputElement>(".flows-list input[type=search]")!;
+  for (const value of ["website", ""]) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, value);
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelectorAll(".flows-item")).toHaveLength(value ? 1 : 3);
+  }
+  const rows = host.querySelectorAll(".flows-item");
+  await click(rows[0]!);
+  await click(rows[1]!);
+  expect(host.querySelector(".flows-topic")?.textContent).toBe("daily-topic");
+  await click(tabs()[0]!);
+  expect(host.querySelector(".flows-topic")?.textContent).toBe("topic-1");
+  await act(async () => root.render(null));
+  await render();
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["Weekly", "Daily notes"]);
+  await click(tabs()[0]!);
+  await click(tabs()[0]!.querySelector(".pane-tab-close")!);
+  expect(host.querySelector(".flows-topic")?.textContent).toBe("daily-topic");
+  await act(async () => root.render(null));
+  await render();
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["Daily notes"]);
+  expect(host.querySelectorAll(".flows-item")).toHaveLength(3);
+  expect(fake.calls).not.toContain("act delete");
 });

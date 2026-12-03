@@ -107,6 +107,7 @@ export interface ConversationService {
   merge(source: string, destination: string): TopicEdit<string>;
   undoMerge(source: string, destination: string): TopicEdit<string>;
   mergeForBrain(current: string, turn: string, destination: string, sources: readonly string[]): { topic: string; result: string }[] | undefined;
+  restoreArchived(id: string): void;
   archive(id: string): TopicEdit<string>;
   archiveForBrain(id: string, current: string): string;
   archiveIdle(): void;
@@ -1634,6 +1635,10 @@ export function createConversationService(options: ConversationServiceOptions): 
           }
           return result;
         })() : undefined,
+    restoreArchived: (id) => {
+      const topic = get(id);
+      if (topic?.topicState === "archived" && topic.mergedInto === undefined) updateConversation(id, { topic_state: "active" });
+    },
     archive: corrections.archive,
     archiveForBrain: corrections.archiveForBrain,
     archiveIdle: corrections.archiveIdle,

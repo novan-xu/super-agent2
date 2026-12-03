@@ -75,25 +75,6 @@
 @media (max-width: 767px) { .ticket-popup.media-popup { width: 100vw; height: 100dvh; margin: 0; border-radius: 0; } }
 
 
-@container workspace-pane (max-width: 880px) {
-  .flows:not(.flows--unselected) :is(.flows-list, .flows-chat) {
-    position: absolute;
-    z-index: 2;
-    inset-block: 0;
-    width: min(320px, 75%);
-    background: var(--panel);
-    box-shadow: var(--elev-raised);
-  }
-  .flows:not(.flows--unselected) .flows-list { grid-column: 1 / -1; inset-inline-start: 0; }
-  .flows:not(.flows--unselected) .flows-chat { grid-column: 1 / -1; inset-inline-end: 0; }
-}
-
-
-@container workspace-pane (max-width: 560px) {
-  .flows--unselected .flows-list { grid-column: 1 / -1; width: auto; }
-  .flows--unselected .flows-canvas { display: none; }
-}
-
 .preset-page { display: grid; height: 100%; grid-template-rows: auto minmax(0, 1fr); }
 .preset-header { grid-area: 1 / 1; }
 .preset-body.ui-sliding-tabs-content { grid-area: 2 / 1; transform: none; filter: none; will-change: auto; position: relative; min-width: 0; min-height: 0; overflow: hidden; }

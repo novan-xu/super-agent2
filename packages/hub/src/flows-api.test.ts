@@ -170,6 +170,13 @@ describe("flows API", () => {
     const file = (await exported.json()) as FlowExport;
     expect(file).toEqual({ format: "super-agent2/flow", version: 1, flow: { title: "Massing", description: "Site to model", graph: graph() }, source: { flow: flow.id, revision: 1, project: "local:rhino" } });
 
+    const copy = await call("POST", "/api/flows", { project: null, definition: file.flow, origin: "import" });
+    expect(copy.status).toBe(201);
+    const { flow: copied } = await copy.json() as { flow: FlowDetail };
+    expect(copied.topic).not.toBe(flow.topic);
+    expect(copied.revisions[0]).toMatchObject({ origin: "import", basedOn: null, state: "pending" });
+    expect(hub.conversations.get(copied.topic!)?.repository).toBeNull();
+
     const imported = await call("POST", `/api/flows/${flow.id}/import`, { ...file, flow: { ...file.flow, title: "Massing imported" } });
     expect(imported.status).toBe(201);
     const body = (await imported.json()) as { flow: FlowDetail; revision: number };
@@ -220,6 +227,27 @@ describe("flow topics and brain tools", () => {
     const topic = hub.conversations.get(flow.topic!);
     expect(topic).toMatchObject({ title: "Massing", repository: "local:rhino" });
     expect(hub.flows.forTopic(flow.topic!)?.id).toBe(flow.id);
+  });
+
+  it("restores an archived flow topic when its editor is opened", async () => {
+    const flow = await create();
+    expect(hub.conversations.archive(flow.topic!).ok).toBe(true);
+    expect((await call("POST", `/api/flows/${flow.id}/open`, {})).status).toBe(200);
+    expect(hub.conversations.get(flow.topic!)?.topicState).toBe("active");
+  });
+
+  it("gives flows from the same topic distinct conversations and backfills old flows on startup", async () => {
+    const first = await create();
+    const second = hub.flows.create("local:rhino", { title: "Another", graph: graph() }, "brain", first.topic!);
+    expect(second.topic).not.toBe(first.topic);
+    const legacy = await create();
+    hub.database.connection.prepare("UPDATE flows SET topic = NULL WHERE id = ?").run(legacy.id);
+    await hub.close();
+    hub = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, workTicker: () => () => undefined });
+    const listed = hub.flows.list();
+    expect(listed).toHaveLength(3);
+    expect(new Set(listed.map((flow) => flow.topic)).size).toBe(3);
+    for (const flow of listed) expect(hub.conversations.get(flow.topic!)?.repository).toBe(flow.project);
   });
 
   it("reads the flow of its own topic and lists the flows of a project topic", async () => {

@@ -13,7 +13,7 @@ export function ticketTitle(ticket: Pick<CanvasTicket, "code" | "title">): strin
 
 export function projectOf(route: PageRoute): Project | typeof none {
   if (route.view === "daily") return null;
-  if (route.view === "tickets" || route.view === "flows") return route.repository;
+  if (route.view === "tickets") return route.repository;
   if (route.view === "home") return undefined;
   if (route.view !== "code") return none;
   return route.repository;
@@ -32,19 +32,18 @@ export function withProject(address: Address, project: Project): Address {
   const current = projectOf(route);
   if (address.preview !== undefined || current === none || sameProject(current, project)) return address;
   if (route.view === "tickets") return { route: projectRoute({ view: "tickets" } as const, project) };
-  if (route.view === "flows") return { route: projectRoute("filter" in route ? { view: "flows", filter: "triggers" } as const : { view: "flows" } as const, project) };
   return { route: conversationPage(null, workbenchScope(project)) };
 }
 
 export function followProject(workspace: Workspace, project: Project, except?: string): Workspace {
-  const follow = (name: "conversation" | "tickets" | "flows") => {
+  const follow = (name: "conversation" | "tickets") => {
     const tab = workspace[name];
     if (name === except) return tab;
     const address = name === "conversation" && tab.address.route.view === "transfer" && except !== undefined
       ? { route: conversationPage(null, workbenchScope(project)) } : withProject(tab.address, project);
     return address === tab.address ? tab : { ...tab, address };
   };
-  return { ...workspace, conversation: follow("conversation"), tickets: follow("tickets"), flows: follow("flows"), repository: project };
+  return { ...workspace, conversation: follow("conversation"), tickets: follow("tickets"), repository: project };
 }
 
 export function syncFromPane(workspace: Workspace, source: number): Workspace {

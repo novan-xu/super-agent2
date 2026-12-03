@@ -502,34 +502,36 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 
 
 .flows {
-  display: grid;
+  --list-width: min(var(--topic-pane-width, 248px), 25%);
+  --chat-width: min(var(--flow-chat-width, 336px), 35%);
   position: relative;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: grid;
+  grid-template-columns: var(--list-width) minmax(0, 1fr) var(--chat-width);
+  grid-template-rows: var(--shell-header) minmax(0, 1fr);
   height: 100%;
   min-width: 0;
   min-height: 0;
   isolation: isolate;
 }
-@media (min-width: 768px) { .flows:not([data-list-open="true"]) .flows-list { display: none; } }
-.flows-head { display: flex; position: relative; z-index: 3; grid-column: 1 / -1; align-items: center; min-width: 0; min-height: var(--shell-header); padding: 3px var(--openbot-space-2); background: transparent; }
-.flows-bar { flex-wrap: nowrap; }
-.flows-bar .flows-toolbar { flex: 0 1 auto; flex-wrap: nowrap; gap: 2px; }
-.flows-bar .flows-toolbar .flows-actions { gap: 2px; margin-inline-start: 0; }
-.flows-bar :is(.flows-actions, .flows-side) { flex-wrap: nowrap; }
-.flows-bar > .badge-mono.z-badge { height: var(--control-sm); padding-inline: var(--openbot-space-2); background: transparent; color: var(--openbot-text-secondary); }
-.flows-phone-title { display: none; }
-.flows-head h2 { min-width: 0; margin: 0; font-size: var(--text-md); }
-.flows-head .z-badge { flex: none; }
-.flows-head .z-badge.ui-text-truncate { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.flows-pane { display: grid; align-content: start; gap: var(--space-3); min-width: 0; min-height: 0; padding: 16px; overflow-y: auto; }
-.flows-list, .flows-chat { grid-row: 2; background: var(--panel); }
-.flows-list { grid-column: 1; width: 260px; border-inline-end: 1px solid var(--openbot-border); }
-.flows-chat { grid-column: 3; width: 320px; border-inline-start: 1px solid var(--openbot-border); }
+.flows-head { position: relative; grid-area: 1 / 2; }
+.flows-list { grid-area: 1 / 1 / 3; }
+.flows-chat { grid-area: 1 / 3 / 3; }
+.flows-pane { min-width: 0; min-height: 0; }
+.flows .topic-pane-divider { z-index: 5; inset-inline-start: calc(var(--list-width) - 4px); }
+.flows .topic-pane-divider[data-end] { inset-inline-start: auto; inset-inline-end: calc(var(--chat-width) - 4px); }
+.flows-group { margin-block: 10px; }
+.flows-group h3 { margin: 0 8px 4px; font-size: var(--text-sm); font-weight: 500; color: var(--muted); }
+.flows-item { border: 0; background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer; }
+.flows-item .agent-role-badge { flex: none; }
+.flows-project-info { margin: 16px 8px; overflow-wrap: anywhere; font-size: var(--text-sm); color: var(--muted); }
+.flows-project-info summary { cursor: pointer; }
+.flows-project-info .flows-reach { margin-block-start: 8px; }
+.flows-chat-head { display: flex; align-items: center; padding-inline: 12px; font-size: var(--openbot-text-md); font-weight: 500; }
+.flows-chat .flows-topic { border-inline-start: 1px solid var(--openbot-border); }
 .flows-empty .ui-icon { color: var(--muted); }
-.flows-empty { padding: var(--space-8) var(--space-4); }
+.flows-empty { align-content: center; border: 0; padding: var(--space-8) var(--space-4); }
 .flows-readonly { display: none; margin: 0; }
-.flows-schedule-review { display: none; }
+.flows-schedule-review { display: grid; gap: var(--space-2); }
 .flows-reach h3 { margin: 0 0 var(--space-2); font-size: var(--text-base); }
 .flows-reach ul { display: grid; gap: 4px; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
 .flows-reach li { display: flex; align-items: center; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
@@ -541,17 +543,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-field { display: grid; gap: 4px; min-width: 0; }
 .flows-field :is(.ui-input, .ui-textarea, .ui-native-select) { width: 100%; min-width: 0; }
 .flows-check { display: flex; align-items: center; gap: 8px; }
-.flows-list .section-head { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; }
-.flows-list .section-head h2 { margin: 0; white-space: nowrap; }
-.flows-new { margin-inline-start: auto; }
-.flows-new, .flows-new-distil { flex: none; padding-inline: 6px; }
-.flows-filter { padding-inline: 4px; white-space: nowrap; }
-.flows-items, .flows-revisions ol, .flows-problems, .flows-steps { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
-.flows-item { display: grid; gap: var(--space-1); width: 100%; min-width: 0; padding: var(--space-2); border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
-.flows-item:hover { background: var(--control-hover); }
-.flows-item[aria-current="true"] { background: var(--control-active); }
-.flows-item strong { font-size: var(--text-lg); font-weight: 500; }
-.flows-item-meta { display: flex; flex-wrap: wrap; gap: 4px; }
+.flows-revisions ol, .flows-problems, .flows-steps { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .flows-revisions h3 { margin: 0 0 var(--space-2); font-size: var(--text-base); }
 .flows-revision { display: grid; gap: 2px; padding: 6px 0; border-bottom: 1px solid var(--border-soft); font-size: var(--text-sm); }
 .flows-revision-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -561,22 +553,14 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-step-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .flows-canvas { display: flex; flex-direction: column; grid-column: 2; grid-row: 2; padding: 0; gap: 0; overflow: hidden; background: var(--panel); outline: none; }
 .flows-canvas-empty { flex: 1; display: grid; align-content: center; justify-items: center; gap: var(--space-3); padding: var(--space-4); color: var(--muted); text-align: center; }
-.flows-toolbar { display: flex; flex-wrap: wrap; align-items: center; flex: 1; gap: var(--space-1); min-width: 0; }
-.flows-toolbar .flows-switcher { flex: 0 1 280px; width: auto; min-width: 0; max-width: 280px; text-overflow: ellipsis; }
+.flows-overlay-top { z-index: 3; grid-area: 1 / 1; display: grid; gap: 6px; padding: 12px; min-width: 0; pointer-events: none; }
+.flows-controls { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.flows-toolbar { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .flows-toolbar .ui-icon-button { width: var(--control-sm); height: var(--control-sm); }
-.flows-toggle-list { position: relative; }
+.flows-activity-button { position: relative; }
 .flows-attention { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: var(--radius-pill); background: var(--warn-fill); }
-.flows-palette, .flows-actions, .flows-side { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); }
-.flows-toolbar .flows-actions { margin-inline-start: auto; }
-.flows { container: flows / inline-size; }
-@container flows (max-width: 600px) {
-  .flows-bar, .flows-bar .flows-toolbar, .flows-bar :is(.flows-actions, .flows-side) { flex-wrap: wrap; }
-  .flows-toolbar .flows-switcher { flex: 1 1 0; max-width: none; }
-  .flows-toolbar .flows-more { order: 1; }
-  .flows-toolbar .flows-side { order: 2; }
-  .flows-toolbar .flows-actions { order: 3; flex: 1 1 100%; margin-inline-start: 0; }
-}
-.flows-side .ui-icon-button[aria-pressed="true"], .flows-toggle-list[aria-expanded="true"], .flows-toolbar details[open] summary, .flow-hud details[open] summary { background: var(--control-active); color: var(--fg); }
+.flows-palette, .flows-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.flows-toolbar details[open] summary, .flow-hud details[open] summary { background: var(--control-active); color: var(--fg); }
 .flows-more, .flows-module-menu { position: relative; }
 .flows-more summary, .flows-module-menu summary { list-style: none; cursor: pointer; }
 .flows-more summary::-webkit-details-marker, .flows-module-menu summary::-webkit-details-marker { display: none; }
@@ -606,25 +590,28 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-floating-menu .ui-button:hover:not(:disabled) { background: var(--ui-menu-item-hover); }
 .flows-floating-menu .ui-button-variant-destructive { color: var(--openbot-danger-text); }
 .flows-floating-menu :is(.ui-input, .ui-textarea, .ui-native-select) { width: 100%; min-width: 0; }
-.flows-head:empty { display: none; }
-.flows-status { display: flex; flex-wrap: wrap; gap: var(--space-1-5); padding: var(--space-1) var(--space-3); }
+.flows-status { display: flex; align-items: center; flex-wrap: wrap; justify-self: start; gap: 4px; max-width: 100%; }
 .flows-status .z-badge { height: auto; min-height: 22px; white-space: normal; }
-@media (min-width: 768px) {
-  .flows-canvas { position: relative; container: flow-canvas / inline-size; }
-  .flows-canvas > .flows-status { position: absolute; top: var(--openbot-space-4); inset-inline-start: var(--openbot-space-4); z-index: 3; flex-wrap: nowrap; align-items: center; gap: 2px; max-width: calc(100% - var(--openbot-space-8)); height: calc(var(--openbot-control-md) + var(--openbot-space-2)); padding: var(--openbot-space-1); overflow: hidden; border-radius: var(--openbot-radius-lg); background: color-mix(in srgb, var(--openbot-bg-surface-raised) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--openbot-text-primary) 10%, transparent); backdrop-filter: blur(40px) saturate(1.4); animation: flow-hud-in var(--openbot-duration-normal) var(--openbot-ease-out); }
-  .flows-canvas > .flows-status .z-badge { --flows-status-dot: var(--openbot-text-dim); display: block; flex: none; min-width: 0; height: var(--openbot-control-md); min-height: 0; padding-inline: var(--openbot-space-2); overflow: hidden; border-radius: var(--openbot-radius-md); background: transparent; color: var(--openbot-text-secondary); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-medium); line-height: var(--openbot-control-md); text-overflow: ellipsis; white-space: nowrap; }
-  .flows-canvas > .flows-status .z-badge:first-child { flex: 0 1 auto; }
-  .flows-canvas > .flows-status .z-badge::before { display: inline-block; width: 6px; height: 6px; margin-inline-end: var(--openbot-space-1-5); border-radius: var(--openbot-radius-pill); background: var(--flows-status-dot); content: ""; vertical-align: 1px; }
-  .flows-canvas > .flows-status .z-badge-variant-primary-light { --flows-status-dot: var(--openbot-success); }
-  .flows-canvas > .flows-status .z-badge-variant-warning-light { --flows-status-dot: var(--openbot-warning); }
-  .flows-canvas > .flows-status .z-badge-variant-destructive-light { --flows-status-dot: var(--openbot-danger); }
-  .flows-canvas > .flows-status .z-badge + .z-badge { box-shadow: -2px 0 0 -1px color-mix(in srgb, var(--openbot-text-primary) 10%, transparent); }
-  .flows-canvas > .flows-status .ui-button { flex: none; height: var(--openbot-control-md); border: 0; border-radius: var(--openbot-radius-md); background: transparent; }
+.flows-status button { pointer-events: auto; }
+.flows-canvas { position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); container: flow-canvas / inline-size; }
+.flows-board, .flows-canvas-empty { grid-area: 1 / 1 / 3; }
+.flows-overlay-top { anchor-name: --flow-controls; }
+.flows-activity, .flow-inspector-overlay, .flows-run-form { border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--ui-menu-panel-shadow); }
+.flows-activity { display: none; }
+.flows-activity[data-open="true"], .flows-run-form { z-index: 4; grid-area: 2 / 1; align-self: start; justify-self: end; display: grid; gap: var(--space-4); width: min(340px, calc(100% - 16px)); max-height: calc(100% - 12px); margin: 0 8px; padding: 12px; overflow: auto; }
+.flows-activity-heading { display: flex; justify-content: space-between; align-items: center; }
+.flows-activity .flows-inspector { padding: 0; }
+.flow-inspector-overlay {
+  --inspector-top: clamp(104px, var(--node-y), max(104px, calc(100% - 440px)));
+  position: absolute; z-index: 2; top: var(--inspector-top); max-height: calc(100% - var(--inspector-top) - 96px); overflow-y: auto;
 }
-@container flow-canvas (max-width: 560px) {
-  .flows-canvas > .flows-status { flex-wrap: wrap; height: auto; }
-  .flows-canvas > .flows-status .z-badge { flex: 1 1 auto; height: auto; padding-block: var(--openbot-space-1-5); line-height: var(--openbot-leading-sm); white-space: normal; }
+@supports (top: anchor(--flow-controls bottom)) {
+  .flow-inspector-overlay { top: clamp(anchor(--flow-controls bottom), var(--node-y), max(anchor(--flow-controls bottom), calc(100% - 440px))); bottom: 90px; height: max-content; max-height: stretch; }
 }
+.flow-inspector-overlay > button { position: absolute; top: 4px; right: 4px; }
+.flow-inspector-overlay .flows-inspector { padding-top: 12px; }
+.flow-inspector-overlay h3 { padding-inline-end: 22px; }
+.flows-problems--all { grid-area: 2 / 1; align-self: start; z-index: 1; width: fit-content; max-width: 100%; background: var(--panel); }
 .flows-problems { padding: 0 var(--space-3); font-size: var(--text-sm); }
 .flows-problems--all { max-height: 96px; overflow-y: auto; }
 .flows-problems .link { padding: 0; border: 0; background: none; color: var(--danger); font: inherit; text-align: start; cursor: pointer; }
@@ -743,7 +730,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flow-hud .ui-icon-button:disabled { opacity: .4; }
 .flow-hud .flows-palette { flex-wrap: nowrap; gap: 2px; }
 @media (prefers-reduced-motion: reduce) { .flow-hud { animation: none; } .flow-hud .ui-button:active:not(:disabled) { scale: none; } }
-.flows-chat { display: grid; grid-template-rows: minmax(0, 1fr); align-content: stretch; gap: 0; padding: 0; overflow: hidden; }
+.flows-chat { display: grid; grid-template-rows: var(--shell-header) minmax(0, 1fr); align-content: stretch; gap: 0; padding: 0; overflow: hidden; }
 @container flow-board (max-width: 620px) {
   .flow-hud-tools { inset-inline-end: var(--openbot-space-4); left: auto; translate: none; }
 }
@@ -794,13 +781,16 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flow-node.run-waiting .flow-node-run { background: color-mix(in srgb, var(--openbot-warning) 14%, transparent); color: var(--openbot-warning-text); }
 .flow-node.run-failed .flow-node-run, .flow-node.run-rejected .flow-node-run { background: color-mix(in srgb, var(--openbot-danger) 14%, transparent); color: var(--openbot-danger-text); }
 @media (max-width: 767px) {
-  .flows { display: block; overflow-y: auto; }
-  .flows-head { padding: var(--space-2) var(--space-3); }
-  .flows-phone-title { display: block; }
-  .flows .flows-toolbar, .flows-canvas, .flows-chat { display: none; }
-  .flows--unselected .flows-canvas { display: grid; min-height: 240px; }
-  .flows .flows-list { display: grid; width: auto; border: 0; overflow-y: visible; }
-  .flows-readonly { display: block; }
+  .flows { display: flex; flex-direction: column; overflow-y: auto; }
+  .flows .flows-head, .flows .topic-pane-divider, .flows-chat, .flows .flows-toolbar, .flows-status, .flows-board, .flows-problems--all, .flows-empty-new, .flows-description, .flows-activity-heading, .flows .flows-add-menu { display: none; }
+  .flows .flows-list { flex-shrink: 0; }
+  .flows .flows-list::after, .flows .sidebar-topbar { display: none; }
+  .flows .flows-canvas, .flows .flows-controls { display: contents; }
+  .flows-overlay-top { order: -1; padding-block-end: 0; }
+  .flows-project-hud { justify-self: start; }
+  .flows .flows-activity { display: grid; gap: var(--space-3); padding: 12px; }
+  .flows-canvas-empty { display: none; }
+  .flows-readonly { display: block; margin: 8px; }
   .flows-schedule-review { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border-soft); border-radius: var(--radius-md); background: var(--surface); overflow-wrap: anywhere; }
   .flows-schedule-review p { margin: 0; white-space: pre-wrap; }
   .flows-steps { display: grid; }
