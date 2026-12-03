@@ -35,7 +35,7 @@
 }
 @container workspace-pane (max-height: 240px) {
   .workspace-content .main.is-fill { overflow-y: auto; }
-  .workspace-content .main.is-fill > :is(.conv, .flows) { min-height: 210px; }
+  .workspace-content .main.is-fill > :is(.conv, .flows, .todos-page) { min-height: 210px; }
 }
 
 
