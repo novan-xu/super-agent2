@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startingEngineTable, filePartBytes, protocolVersion, ticketReference, type BrainInput, type HubToRunner, type MachineReport, type WorkEvent } from "@super-agent2/protocol";
+import { startingEngineTable, filePartBytes, protocolVersion, PushPayload, ticketReference, type BrainInput, type HubToRunner, type MachineReport, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
+import { createPushDevice, receivePush } from "./push-device.js";
+import { generateVapidKeys } from "./push.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { requestBrainTool } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
@@ -55,10 +57,13 @@ let articleServer: Server;
 let wringUrl: string;
 let replyArticle: RequestListener;
 let articleRequests: { path: string | undefined; authorization: string | undefined }[];
+let pushes: Buffer[];
+const vapid = generateVapidKeys();
 
 async function startHub() {
   hub = await startTestHub({
-    config: { ...testConfig(dataDir), workerSilenceMinutes: 3 }, keySource: staticKeySource(keySet(key)), clock,
+    config: { ...testConfig(dataDir), workerSilenceMinutes: 3, vapid }, keySource: staticKeySource(keySet(key)), clock,
+    pushFetch: (_input, init) => { pushes.push(Buffer.from(init?.body as Uint8Array)); return Promise.resolve(new Response(null, { status: 201 })); },
     workTicker: (tick) => {
       tickWork = tick;
       return () => undefined;
@@ -75,6 +80,7 @@ beforeEach(async () => {
   key = await signingKey("key-1");
   clock = new TestClock();
   articleRequests = [];
+  pushes = [];
   replyArticle = (_request, response) => response.writeHead(404).end();
   articleServer = createServer((request, response) => {
     articleRequests.push({ path: request.url, authorization: request.headers.authorization });
@@ -419,6 +425,41 @@ describe("light tasks", () => {
     expect(hub.tickets.get(ticket.id)?.state).toBe("stopped");
     expect(run.sent).toContainEqual({ type: "work.stop", ticket: ticket.id, save: false, remove: true });
     expect(entries(topic).filter((entry) => entry.kind === "notice")).toMatchObject([{ text: "任务「写一封邮件」已停止。" }]);
+  });
+
+  it("pushes a delivered light task and a worker question only while their categories are on, and not a spoken stop", async () => {
+    const device = createPushDevice();
+    expect(hub.push?.subscribe({ endpoint: "http://127.0.0.1:9/device", keys: { p256dh: device.p256dh, auth: device.auth }, applicationServerKey: vapid.publicKey }, "http://localhost")).toBe("saved");
+    const received = async () => {
+      await hub.push?.idle();
+      return pushes.map((body) => PushPayload.parse(JSON.parse(receivePush(device, body)))).sort((one, other) => one.tag.localeCompare(other.tag));
+    };
+    const { link } = connectBrain();
+    const run = connectRunner();
+    hub.settings.setPushCategories({ lightTasks: false, questions: false });
+    const quiet = await agreed(link, hub.conversations.create().id);
+    run.show(quiet.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    run.show(quiet.id, 1, { kind: "question", id: randomUUID(), text: "收件人是谁？" });
+    run.show(quiet.id, 1, { kind: "delivered", text: "Thank you.", files: [], report });
+    expect(await received()).toEqual([]);
+    hub.settings.setPushCategories({ lightTasks: true, questions: true });
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "收件人是谁？" });
+    run.show(ticket.id, 1, { kind: "delivered", text: "Thank you.", files: [], report });
+    const [question, delivery] = entries(topic).filter((entry) => entry.kind === "notice" || entry.kind === "delivery");
+    expect(await received()).toEqual([
+      { title: "写一封邮件", body: "已完成", url: `/conversations/${topic}?scope=daily&entry=${delivery?.id}`, tag: `light:${ticket.id}` },
+      { title: "有问题等你回答", body: "收件人是谁？", url: `/conversations/${topic}?scope=daily&entry=${question?.id}`, tag: `question:${question?.id}` },
+    ]);
+    const stopped = hub.conversations.create().id;
+    const spoken = await agreed(link, stopped);
+    const stop = turn(link, stopped, [owner(stopped, "不用了，停一下")]);
+    expect((await stop.call("read_ticket", { ticket: ticketReference(spoken) })).isError).toBe(false);
+    expect((await stop.call("stop_ticket", { ticket: ticketReference(spoken), reason: { en: "Stopped", zh: "已停止。" } })).isError).toBe(false);
+    stop.finish();
+    expect(await received()).toHaveLength(2);
   });
 
   it("runs Agent_wring on the worker and only replies with the library result", async () => {

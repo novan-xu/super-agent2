@@ -110,9 +110,6 @@ select.ui-native-select.composer-destination { flex: 0 1 16rem; width: 0; min-wi
 .raw-folder { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; color: var(--fg-2); font-size: var(--text-sm); }
 .raw-folder .ui-icon { flex: none; margin-top: 3px; color: var(--muted); }
 .raw-folder .mono { min-width: 0; overflow-wrap: anywhere; }
-.push-note { display: flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--muted); font-size: var(--text-sm); }
-.push-note .ui-icon { flex: none; color: var(--warn); }
-.section-head .push-note { text-align: right; }
 
 .chain-block { display: grid; gap: var(--space-3); }
 .chain-head { display: flex; align-items: center; gap: var(--space-3); min-height: 32px; }
@@ -406,7 +403,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .wb-start-plan h3 { color: var(--muted); font-size: var(--text-sm); font-weight: 500; }
 .wb-start-plan ol { display: grid; gap: var(--space-1); }
 .canvas-hud { display: flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; padding: 2px; border-radius: var(--openbot-radius-lg); background: color-mix(in srgb, var(--openbot-bg-surface-raised) 75%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--openbot-text-primary) 10%, transparent); -webkit-backdrop-filter: blur(40px) saturate(1.4); backdrop-filter: blur(40px) saturate(1.4); pointer-events: auto; animation: flow-hud-in var(--openbot-duration-normal) var(--openbot-ease-out); }
-.canvas-hud :is(.ui-button, .switch-label, .ui-native-select) { height: var(--control-sm); min-height: var(--control-sm); border-radius: var(--openbot-radius-md); }
+.canvas-hud :is(.ui-button, .ui-native-select) { height: var(--control-sm); min-height: var(--control-sm); border-radius: var(--openbot-radius-md); }
 .canvas-hud .ui-icon-button { width: var(--control-sm); }
 .project-select.ui-button { flex: 0 1 auto; min-width: 0; max-width: 220px; gap: var(--openbot-space-1-5); padding-inline: var(--openbot-space-2) var(--openbot-space-1-5); color: var(--openbot-text-primary); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-medium); }
 .project-select > .ui-icon { --icon-size: var(--openbot-icon-sm); flex: none; color: var(--openbot-text-secondary); }
@@ -421,9 +418,6 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .wb-toolbar-bar { flex-wrap: nowrap; }
 .wb-toolbar-actions.canvas-hud { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .wb-rearrange.ui-button { color: var(--openbot-text-secondary); }
-.wb-push.switch-label { padding-inline: var(--openbot-space-2); border-radius: var(--openbot-radius-pill); }
-.wb-push.switch-label > label { font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); }
-.wb-toolbar-actions .push-note { height: var(--openbot-control-md); }
 @media (max-width: 767px) {
   .wb-grid { grid-template-columns: minmax(0, 1fr); }
   dialog.wb-dialog { position: fixed; width: 100%; max-width: 100%; border-radius: var(--radius-card) var(--radius-card) 0 0; }

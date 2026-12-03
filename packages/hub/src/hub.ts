@@ -35,8 +35,9 @@ import { type ConfirmationLock, createConfirmationLock } from "./lock.js";
 import { localOwnerEmail, loopbackHost, verifyLoopbackOwner } from "./loopback.js";
 import { pageFiles } from "./page.js";
 import { createPushService, type PushService } from "./push-service.js";
+import { flowRunPayload, lightPayload, questionPayload, schedulePayload, ticketPayload, topicAddress } from "./push-payloads.js";
 import { gitHubRelease } from "./release.js";
-import { createHubServer, type HubServer } from "./server.js";
+import { createHubServer, type HubServer, ownerStopReason } from "./server.js";
 import { createWaiting, type Waiting } from "./waiting.js";
 import { createMachineStore, type MachineStore } from "./machines.js";
 import { createRunners, type Runners } from "./runners.js";
@@ -44,7 +45,7 @@ import { type Environment, fixedTargets, localTarget, type Target } from "./targ
 import { createToolServer } from "./tools.js";
 import { commandIssueHost, createIssueFiler, type IssueHost } from "./filing.js";
 import { createFollowUps, createFollowUpRecords } from "./follow-ups.js";
-import { createTicketService, type TicketService, type TicketWork } from "./tickets.js";
+import { createTicketService, type TicketEnd, type TicketService, type TicketWork } from "./tickets.js";
 import { createStartDefaults, type StartDefaults, type SubscriptionAdjustment } from "./defaults.js";
 import { createWorkService, deliveredText, type WorkService } from "./work.js";
 import { createTicketFiles } from "./files.js";
@@ -56,7 +57,7 @@ import { createLightTasks } from "./light-tasks.js";
 import { createSchedules, type Schedules } from "./schedules.js";
 import { type AttachmentStore, attachmentsFolder, createAttachmentStore } from "./attachments.js";
 import { createGitHubApi, type Fetch } from "./github-api.js";
-import { type GeneratedText, ticketReference } from "@super-agent2/protocol";
+import { type GeneratedText, type Ticket, ticketReference } from "@super-agent2/protocol";
 import { createVerification, type MergedPart, type Ticker, type VerificationService } from "./verification.js";
 import { createFailureLoop, type FailureLoop } from "./failure-loop.js";
 import { createDecisionReviews, type DecisionReviews } from "./reviews.js";
@@ -258,7 +259,23 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     stop: (ticket) => work?.stop(ticket),
     reassign: (ticket) => work?.reassign(ticket),
   };
-  const tickets = createTicketService({ database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id) });
+  const ticketEnded = (ticket: Ticket, end: TicketEnd) => {
+    if (push === undefined || ticket.joinedInto !== null || end === "stopped" && ticket.stopReason?.en === ownerStopReason.en) return;
+    if (ticket.light === undefined) {
+      push.notify("tickets", ticketPayload(ticket, end));
+      return;
+    }
+    const flow = flowRuns.flowOf(ticket.id);
+    if (end !== "stopped" || flow === undefined && ticket.scheduleRun === undefined) return;
+    const body = text("push.run.stopped", { reason: ticket.stopReason?.zh ?? text("notice.lightTaskStopped") });
+    const topic = ticket.conversation === null ? undefined : conversations.get(ticket.conversation);
+    if (flow !== undefined) push.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, body, flow, ticket.id));
+    else if (topic !== undefined) push.notify("schedules", lightPayload(ticket, body, topicAddress(topic, `light-ended-${ticket.id}`)));
+  };
+  const tickets = createTicketService({
+    database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id),
+    ended: (ticket, end) => ticketEnded(ticket, end),
+  });
   const repositories = createRepositoryAccounts(database, clock, config.sourceRepository);
   const accountOf = (repository: string) => repositories.accountOf(repository);
   const knownProject = (project: string) => isLocalProjectId(project)
@@ -449,6 +466,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       extraMcp: extraMcp.brain,
       mailReviewEnabled: mailEnabled,
       lightTaskContext: (topic, message) => lightQuestions.context(topic, message),
+      asked: (topic, entry, questions) => push?.notify("questions", questionPayload(questions[0]?.prompt ?? text("push.question.title"), topic, entry)),
       startCards: () => chains?.cards() ?? [],
       database, clock, commands, tickets, memory: memories, archiveMilliseconds: config.topicArchiveMilliseconds, order: () => settings?.brainOrder(),
       routing: {
@@ -513,7 +531,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           const topic = ticket.conversation;
           if (topic === null) return undefined;
           const entry = lightQuestions.ask(ticket.id, attempt, event.id, (id) => told.writeLightQuestion(topic, id, event.text));
-          return entry === undefined ? undefined : () => told.announceEntry(entry);
+          return entry === undefined ? undefined : () => {
+            told.announceEntry(entry);
+            const conversation = told.get(topic);
+            if (conversation !== undefined) push?.notify("questions", questionPayload(event.text, conversation, entry));
+          };
         },
         lightDelivery: (ticket, attempt, event) => {
           if (ticket.conversation === null) throw new Error("A light task must have a conversation.");
@@ -531,6 +553,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           return () => {
             told.announceEntry(entry);
             if (delivered.length > 0) server?.transferChanged();
+            const flow = flowRuns.flowOf(ticket.id);
+            const topic = ticket.conversation === null ? undefined : told.get(ticket.conversation);
+            if (flow !== undefined) push?.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, text("push.run.delivered"), flow, ticket.id));
+            else if (topic !== undefined) push?.notify(ticket.scheduleRun === undefined ? "lightTasks" : "schedules", lightPayload(ticket, event.report.zh || text("push.light.delivered"), topicAddress(topic, entry)));
           };
         },
         report: (report) => loop?.failed(report),
@@ -551,6 +577,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     schedules = createSchedules({
       database, clock, conversations, tickets, chains, owner: ownerEmail, ticker: options.scheduleTicker,
       report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
+      finished: (run) => {
+        const topic = told.get(run.topic);
+        if (topic !== undefined) push?.notify("schedules", schedulePayload(run.title, run.text, topic, run.entry, run.id));
+      },
     });
     const worker = work;
     verification = createVerification({
@@ -672,7 +702,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     push =
       config.vapid === undefined
         ? undefined
-        : createPushService({ database, clock, settings: config.vapid, fetch: options.pushFetch ?? fetch, waiting });
+        : createPushService({ database, clock, settings: config.vapid, fetch: options.pushFetch ?? fetch, waiting, allowed: (category) => current.pushCategories()[category] });
     if (appGateway !== undefined && mailEnabled) {
       const report = options.report ?? ((line: string) => process.stderr.write(`${line}\n`));
       mailTriage = createMailTriage({ database, clock, conversations, push, filter: options.mailFilter ?? codexMailFilter(process.cwd(), environment), memory: () => memories.list().map(({ text }) => text).join("\n"), ticker: options.mailTriageTicker, report });

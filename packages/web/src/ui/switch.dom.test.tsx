@@ -1,7 +1,7 @@
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { Switch, SwitchLabel } from "./Switch.js";
+import { Switch } from "./Switch.js";
 
 let host: HTMLDivElement;
 let root: Root;
@@ -67,13 +67,4 @@ it("springs the thumb across over a few frames otherwise", async () => {
   expect(thumb().style.getPropertyValue("--ui-switch-position")).toBe("0");
   act(() => { vi.runAllTimers(); });
   expect(thumb().style.getPropertyValue("--ui-switch-position")).toBe("1");
-});
-
-it("names the switch with a visible label", async () => {
-  const toggle = vi.fn();
-  await act(async () => root.render(<SwitchLabel label="Push" checked={false} disabled={false} toggle={toggle} />));
-  const label = host.querySelector<HTMLLabelElement>(".switch-label > label:not(.ui-switch)")!;
-  expect(label.getAttribute("for")).toBe(input().id);
-  await act(async () => label.click());
-  expect(toggle).toHaveBeenCalledTimes(1);
 });

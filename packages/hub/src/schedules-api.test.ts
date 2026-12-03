@@ -2,10 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowDetail, protocolVersion, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
+import { type FlowDetail, protocolVersion, PushPayload, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
+import { createPushDevice, receivePush } from "./push-device.js";
+import { generateVapidKeys } from "./push.js";
 import { assertion, keySet, signingKey, staticKeySource, TestClock, testConfig, type SigningKey } from "./testing/access.js";
 import { requestBrainTool } from "./testing/brain-tools.js";
 import { testCredentials } from "./testing/commands.js";
@@ -33,13 +35,16 @@ let dataDir: string;
 let key: SigningKey;
 let clock: TestClock;
 let hub: Hub;
+let pushes: Buffer[];
+const vapid = generateVapidKeys();
 
 async function start() {
   const github = fakeGitHub();
   github.repositories.set(repository, [1, 2, 3].map((number) => ({ number, title: `Work ${number}`, body: "Work on the project.", state: "open", pullRequest: false })));
   hub = await startTestHub({
-    config: { ...testConfig(dataDir), workRequests: { port: 0, directory: dataDir } },
+    config: { ...testConfig(dataDir), workRequests: { port: 0, directory: dataDir }, vapid },
     keySource: staticKeySource(keySet(key)), clock, credentials: testCredentials, targets: [github],
+    pushFetch: (_input, init) => { pushes.push(Buffer.from(init?.body as Uint8Array)); return Promise.resolve(new Response(null, { status: 201 })); },
     scheduleTicker: () => () => undefined,
   });
 }
@@ -48,6 +53,7 @@ beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "hub-schedules-"));
   key = await signingKey("schedule-key");
   clock = new TestClock();
+  pushes = [];
   await start();
 });
 
@@ -235,6 +241,46 @@ describe("scheduled work", () => {
     const result = hub.conversations.entries(topic).findLast((entry) => entry.kind === "delivery");
     expect(result).toMatchObject({ light: true, text: "Free space checked." });
     expect(hub.schedules.history(schedule.id)?.runs).toMatchObject([{ state: "completed", entry: result?.id }]);
+  });
+
+  it("pushes each finished run under 定时任务完成 only while it is on, once per light task or turn", async () => {
+    const device = createPushDevice();
+    expect(hub.push?.subscribe({ endpoint: "http://127.0.0.1:9/device", keys: { p256dh: device.p256dh, auth: device.auth }, applicationServerKey: vapid.publicKey }, "http://localhost")).toBe("saved");
+    const received = async () => {
+      await hub.push?.idle();
+      return pushes.map((body) => PushPayload.parse(JSON.parse(receivePush(device, body)))).sort((one, other) => one.tag.localeCompare(other.tag));
+    };
+    const topic = hub.conversations.create().id;
+    const { link, inputs } = brain();
+    const schedule = await approve(await propose(link, topic, { ...fields, recurrence: { cron: "* * * * *" } }));
+    const mac = runner("mac-mini", ["codex", "claude", "dsh"]);
+    const next = () => fire(hub.schedules.list().schedules.find(({ id }) => id === schedule.id)!, inputs);
+    const deliver = async () => {
+      const run = next();
+      const scheduled = turn(link, topic, run);
+      await openLight(scheduled);
+      scheduled.finish();
+      const ticket = hub.tickets.list().find((item) => item.scheduleRun === run);
+      if (ticket === undefined) throw new Error("The scheduled light task was not opened");
+      mac.link.receive({ type: "work.event", ticket: ticket.id, attempt: 1, seq: 1, at: clock.now(),
+        event: { kind: "delivered", text: "Free space checked.", files: [], report: { en: "120 GB free", zh: "还剩 120 GB" } } });
+      return ticket;
+    };
+    hub.settings.setPushCategories({ schedules: false });
+    await deliver();
+    expect(await received()).toEqual([]);
+    hub.settings.setPushCategories({ schedules: true });
+    const ticket = await deliver();
+    const delivery = hub.conversations.entries(topic).findLast((entry) => entry.kind === "delivery");
+    expect(await received()).toEqual([
+      { title: "检查剩余空间", body: "还剩 120 GB", url: `/conversations/${topic}?scope=daily&entry=${delivery?.id}`, tag: `light:${ticket.id}` },
+    ]);
+    const run = next();
+    const replied = turn(link, topic, run);
+    replied.reply("磁盘空间充足。");
+    replied.finish();
+    expect((await received()).filter((payload) => payload.tag === `schedule:${run}`)).toMatchObject([{ title: "清理 Mac 空间", body: "本次定时回合已完成。" }]);
+    expect(pushes).toHaveLength(2);
   });
 
   it("keeps pending proposals across a restart and removes a discarded proposal without activating it", async () => {

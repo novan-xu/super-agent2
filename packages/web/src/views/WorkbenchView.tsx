@@ -2,14 +2,12 @@ import { text } from "@super-agent2/catalog";
 import { chineseOf, type ChoiceChange, type HoldCard as HoldCardData, type StuckAnswer, type Ticket } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useMemo } from "react";
 import { startView } from "../live/chains.js";
-import { offersSwitch, type PushPhase } from "../live/push.js";
 import { kindKey, ticketGroups, ticketPhase, ticketProblem, whereOf } from "../live/phase.js";
 import type { TicketsState } from "../live/tickets.js";
 import { type Verdict, type WaitingState, useOf, waitingCount } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
-import { SwitchLabel } from "../ui/Switch.js";
 import { HoldCard } from "./HoldCard.js";
 import { StartBlocks } from "./StartCard.js";
 import { StuckCard } from "./StuckCard.js";
@@ -28,8 +26,6 @@ export interface WorkbenchViewProps {
   readonly actions: CardActions;
   readonly focus: string | null;
   readonly focused: () => void;
-  readonly push: PushPhase;
-  readonly togglePush: () => void;
   readonly tickets: TicketsState;
   readonly ticketHref: (ticket: number) => string;
   readonly openTicket: (ticket: number) => void;
@@ -46,16 +42,6 @@ function Card({ card, waiting, actions, focus }: { readonly card: HoldCardData; 
       answer={(verdict) => actions.answer(card.key, verdict)}
     />
   );
-}
-
-function PushSwitch({ phase, toggle }: { readonly phase: PushPhase; readonly toggle: () => void }) {
-  if (phase === "install") {
-    return <span className="push-note">{text("push.install")}</span>;
-  }
-  if (!offersSwitch(phase)) {
-    return null;
-  }
-  return <SwitchLabel label={text("push.label")} checked={phase === "on" || phase === "working"} disabled={phase === "blocked" || phase === "working"} toggle={toggle} />;
 }
 
 function TicketRow({ ticket, known, hrefOf, open, now }: { readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly hrefOf: (ticket: number) => string; readonly open: (ticket: number) => void; readonly now: number }) {
@@ -128,7 +114,7 @@ function Tickets({ tickets, hrefOf, open, now }: { readonly tickets: TicketsStat
   );
 }
 
-export function WorkbenchView({ waiting, actions, focus, focused, push, togglePush, tickets, ticketHref, openTicket, now, allowance }: WorkbenchViewProps) {
+export function WorkbenchView({ waiting, actions, focus, focused, tickets, ticketHref, openTicket, now, allowance }: WorkbenchViewProps) {
   const count = waitingCount(waiting);
   const holds = useMemo(() => waiting.cards.flatMap((card) => (card.kind === "hold" ? [card] : [])), [waiting.cards]);
   const stuck = useMemo(() => waiting.cards.flatMap((card) => (card.kind === "stuck" ? [card] : [])), [waiting.cards]);
@@ -154,15 +140,7 @@ export function WorkbenchView({ waiting, actions, focus, focused, push, togglePu
         <div className="section-head">
           <h2>{text("waiting.title")}</h2>
           {waiting.known ? <span className={count > 0 ? "count count--hot" : "count"}>{count}</span> : null}
-          <span className="spacer" />
-          <PushSwitch phase={push} toggle={togglePush} />
         </div>
-        {push === "blocked" ? (
-          <p className="push-note">
-            <Icon name="alert" />
-            {text("push.blocked")}
-          </p>
-        ) : null}
         {waiting.known && count === 0 ? (
           <div className="empty">
             <Icon name="check" />

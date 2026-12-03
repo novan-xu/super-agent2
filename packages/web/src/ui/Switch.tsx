@@ -167,11 +167,3 @@ export function Switch({ checked, onChange, disabled = false, size = "default", 
     </span>
   </label>;
 }
-
-export function SwitchLabel({ label, checked, disabled, toggle, className }: { readonly label: string; readonly checked: boolean; readonly disabled: boolean; readonly toggle: () => void; readonly className?: string }) {
-  const id = useId();
-  return <span className={cx("switch-label", className)}>
-    <Switch id={id} checked={checked} disabled={disabled} onChange={toggle} />
-    <label htmlFor={id}>{label}</label>
-  </span>;
-}

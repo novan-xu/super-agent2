@@ -16,7 +16,7 @@ function state(...cards: WaitingCard[]): WaitingState {
 
 function render(waiting: WaitingState): string {
   return renderToString(
-    <WorkbenchView waiting={waiting} actions={actions} focus={null} focused={() => undefined} push="hidden" togglePush={() => undefined} tickets={initialTickets} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} now={0} />,
+    <WorkbenchView waiting={waiting} actions={actions} focus={null} focused={() => undefined} tickets={initialTickets} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} now={0} />,
   );
 }
 

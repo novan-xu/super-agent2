@@ -6,6 +6,7 @@ import type {
   MachineRevoked,
   MachineSystem,
   Provider,
+  PushCategoryChange,
   SettingsSnapshot,
   StorageSettings,
   TodoReminderChange,
@@ -22,6 +23,7 @@ export interface SettingsActions {
   readonly setMachineStorage: (name: string, storage: StorageSettings) => Promise<boolean>;
   readonly setMachineLoad: (limits: MachineLoadSettings) => Promise<boolean>;
   readonly setTodoReminders: (change: TodoReminderChange) => Promise<boolean>;
+  readonly setPushCategories: (change: PushCategoryChange) => Promise<boolean>;
   readonly setTickTickSync: (enabled: boolean) => Promise<boolean>;
   readonly setOrder: (role: "brain" | "worker", order: readonly Provider[]) => Promise<boolean>;
   readonly setAccount: (repository: string, account: GitHubAccount) => Promise<boolean>;
