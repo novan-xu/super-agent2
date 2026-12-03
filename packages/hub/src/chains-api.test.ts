@@ -853,14 +853,12 @@ describe("start defaults", () => {
     expect((await cardOf(running, 1)).choice).toMatchObject({ machine: "mini", engine: "codex", model: "gpt-6.1-sol", effort: "high", missing: [] });
   });
 
-  it("saves and clears an optional OpenAI budget without exposing an API line without a key", async () => {
+  it("ignores a saved OpenAI budget and leaves the retired settings route unavailable", async () => {
     const running = await start();
-    const budgetPath = "/api/settings/openai-budget";
-    expect((await ownerSend(running, budgetPath, { budget: 50 }, { method: "PUT" })).status).toBe(200);
-    expect(running.settings.snapshot().openaiBudget).toBe(50);
-    expect((await ownerSend(running, budgetPath, { budget: 0 }, { method: "PUT" })).status).toBe(400);
-    expect((await ownerSend(running, budgetPath, { budget: null }, { method: "PUT" })).status).toBe(200);
-    expect(running.settings.snapshot().openaiBudget).toBeNull();
+    running.database.connection.prepare("INSERT INTO hub_settings (key, value, updated_at) VALUES (?, ?, ?)")
+      .run("openai_monthly_budget", "50", clock.now());
+    expect(running.settings.snapshot()).not.toHaveProperty("openaiBudget");
+    expect((await ownerSend(running, "/api/settings/openai-budget", { budget: 80 }, { method: "PUT" })).status).toBe(404);
     const response = await fetch(`${base(running)}${allowancePath}`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
     expect(await response.json()).not.toHaveProperty("openaiCost");
     expect((await callBrainTool(running, "read_allowance", {})).text).not.toContain("OpenAI API:");

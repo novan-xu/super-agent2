@@ -1,9 +1,9 @@
 import { text } from "@super-agent2/catalog";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { z } from "zod";
 import { appPath } from "../../parts/app-path.js";
 import { ItemGroup, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
-import { Caption, FieldError, type PageContext, PendingChanges, type SettingsActions, useDetailTitle } from "./common.js";
+import { Caption, FieldError, type PageContext, useDetailTitle } from "./common.js";
 
 const UsageReport = z.object({
   daily: z.array(z.object({ day: z.string(), provider: z.string(), input: z.number().nullable(), cacheRead: z.number().nullable(), cacheWrite: z.number().nullable(), output: z.number().nullable(), reasoning: z.number().nullable(), costUsd: z.number().nullable(), attempts: z.number() })),
@@ -19,46 +19,6 @@ const seedDetail = (seed: Seed, index: number) => `seed:${index}:${seed.turn}`;
 
 function number(value: number | null): string {
   return value === null ? "?" : value.toLocaleString();
-}
-
-function OpenAIBudget({ budget, actions }: { readonly budget: number | null; readonly actions: SettingsActions }) {
-  const id = useId();
-  const [saved, setSaved] = useState(budget);
-  const [draft, setDraft] = useState(budget === null ? "" : String(budget));
-  const [invalid, setInvalid] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const current = saved === null ? "" : String(saved);
-  const dirty = draft.trim() !== current;
-  const save = async () => {
-    const value = draft.trim() === "" ? null : Number(draft);
-    if (value !== null && (!Number.isFinite(value) || value <= 0)) { setInvalid(true); return; }
-    setBusy(true);
-    try {
-      const response = await fetch(appPath("/api/settings/openai-budget"), { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ budget: value }) });
-      if (!response.ok) throw new Error("Budget save failed");
-      setSaved(value);
-      setDraft(value === null ? "" : String(value));
-      setInvalid(false);
-      actions.notify(text("usage.budgetSaved"), "success");
-    } catch {
-      actions.notify(text("usage.budgetFailed"), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-  return <SettingsSection title={text("usage.budget")}>
-    <form onSubmit={(event) => { event.preventDefault(); if (dirty && !busy) void save(); }}>
-      <ItemGroup>
-        <SettingsRow title={text("usage.openaiBudget")} labelFor={`${id}-budget`}
-          description={invalid ? <span className="ui-field-error" id={`${id}-error`} role="alert">{text("usage.budgetError")}</span> : undefined}>
-          <input className="ui-input num usage-budget-input" data-size="sm" id={`${id}-budget`} type="number" min="0.01" step="0.01" inputMode="decimal" value={draft} disabled={busy}
-            aria-invalid={invalid || undefined} aria-describedby={invalid ? `${id}-error` : undefined}
-            onChange={(event) => { setDraft(event.target.value); setInvalid(false); }} />
-        </SettingsRow>
-      </ItemGroup>
-    </form>
-    <PendingChanges dirty={dirty} busy={busy} reset={() => { setDraft(current); setInvalid(false); }} save={() => void save()} />
-  </SettingsSection>;
 }
 
 function UsageTable({ title, rows, dated = true }: { readonly title: string; readonly rows: readonly UsageRow[]; readonly dated?: boolean }) {
@@ -130,7 +90,7 @@ function Topics({ topics }: { readonly topics: UsageReport["topics"] }) {
   </SettingsSection>;
 }
 
-export function UsagePage({ budget, actions, page, detail, allowance }: { readonly budget: number | null | undefined; readonly actions: SettingsActions; readonly page: PageContext; readonly detail: string | undefined; readonly allowance?: ReactNode }) {
+export function UsagePage({ page, detail, allowance }: { readonly page: PageContext; readonly detail: string | undefined; readonly allowance?: ReactNode }) {
   const [report, setReport] = useState<UsageReport | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -147,7 +107,6 @@ export function UsagePage({ budget, actions, page, detail, allowance }: { readon
   if (report === null && !failed && detail?.startsWith("seed:")) return <Caption role="status">{text("usage.loading")}</Caption>;
   return <>
     {allowance}
-    {budget === undefined ? null : <OpenAIBudget budget={budget} actions={actions} />}
     {failed ? <FieldError>{text("usage.error")}</FieldError> : report === null ? <Caption role="status">{text("usage.loading")}</Caption> : <>
       <UsageTable title={text("usage.totals")} rows={totalsOf(report)} dated={false} />
       <UsageTable title={text("usage.daily")} rows={report.daily} />

@@ -4823,3 +4823,14 @@ Keeping the call behind a switch or keeping a separate transcript viewer would r
 
 Ignore unknown feature names when reading settings so older peer hubs can still report their supported capabilities during an upgrade.
 The alternative was to reject the entire settings snapshot when a peer reports a feature that this version does not recognize.
+
+## 2026-12-02 — OpenAI API cost and budget removal (#520)
+
+Remove the OpenAI organization cost reader and its monthly budget controls at the owner's request.
+The allowance views and the brain report use subscription readings for GPT, Claude and Antigravity and balance readings for DeepSeek.
+Keep historical monthly budget rows in storage to avoid a migration for an unused preference.
+Keeping the display optional or deleting the obsolete rows were also possible.
+
+Keep environment variables ending in `_ADMIN_KEY` out of the inherited environments for hub commands and local runners.
+This keeps credentials from older installations out of those processes even after the cost reader and its key configuration are removed.
+Deleting only the old filter would let any still-configured key reach those processes.

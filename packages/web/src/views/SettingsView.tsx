@@ -2,7 +2,6 @@ import { text } from "@super-agent2/catalog";
 import type { PageRoute, SettingsSection, SettingsSnapshot, Ticket } from "@super-agent2/protocol";
 import { Fragment, type MouseEvent, type ReactNode, useCallback, useMemo, useState } from "react";
 import type { Appearance } from "../live/appearance.js";
-import { featureEnabled } from "../live/features.js";
 import { firstSection, onlineCount, settingsGroups } from "../live/settings.js";
 import { pagePath } from "../parts/app-path.js";
 import { Icon, type IconName } from "../parts/icons.js";
@@ -118,10 +117,7 @@ export function SettingsView({ section, detail, settings, tickets, appearance, a
     if (phone && settings !== null && !settingsSectionEnabled(active, settings)) return <Caption>{text("settings.sectionUnavailable")}</Caption>;
     if (active === "history") return history;
     if (active === "memory") return memory;
-    if (active === "usage") {
-      const budget = settings === null || !featureEnabled(settings.features, "openaiCosts") ? undefined : settings.openaiBudget ?? null;
-      return <UsagePage budget={budget} actions={actions} page={page} detail={detail} allowance={allowance} />;
-    }
+    if (active === "usage") return <UsagePage page={page} detail={detail} allowance={allowance} />;
     if (active === "appearance") return <AppearancePage appearance={appearance} choose={actions.setAppearance} />;
     if (settings === null) return <Caption role="status">{text("settings.loading")}</Caption>;
     switch (active) {

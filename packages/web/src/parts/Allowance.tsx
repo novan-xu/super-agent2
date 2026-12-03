@@ -32,25 +32,19 @@ function Provider({ provider }: { readonly provider: ProviderView }) {
       <strong className={`allowance-value allowance-text--${window.tone}`}>{remainingLabel(window)}</strong>
       <span className="allowance-reset">{window.resetsAt === null ? null : text("allowance.reset", { time: resetTime(window.resetsAt) })}</span>
     </div>)}
-    {provider.api === undefined ? null : <div className={`allowance-note allowance-text--${provider.api.tone}`}><div>{provider.api.label}</div>{provider.api.detail === null ? null : <div>{provider.api.detail}</div>}</div>}
   </li>;
 }
 function useProviders(report: AllowanceReport | null, now: number): ProviderView[] {
   const features = useContext(FeatureContext);
-  return providersOf(report, now).flatMap((row) => {
-    if (features === undefined || features.workerPrograms.includes(row.id)
-      || features.brainProviders.some((provider) => programForProvider[provider] === row.id)) return [row];
-    return row.id === "codex" && row.api !== undefined && features.enabled.includes("openaiCosts")
-      ? [{ ...row, windows: [], unavailableUntil: undefined, tone: row.api.tone }]
-      : [];
-  });
+  return providersOf(report, now).filter((row) => features === undefined || features.workerPrograms.includes(row.id)
+    || features.brainProviders.some((provider) => programForProvider[provider] === row.id));
 }
 export function AllowanceRings({ report, now }: { readonly report: AllowanceReport | null; readonly now: number }) {
   const providers = useProviders(report, now);
   return providers.length === 0 ? null : <div className="allowance-rings">{providers.map((provider) => {
     const windows = provider.windows.filter((window) => window.remaining !== null).reverse();
     const detail = provider.windows.map((window) => `${text(`allowance.${window.name}`)} ${remainingLabel(window)}`).join("，");
-    const label = [provider.name, unavailableLabel(provider.unavailableUntil), detail || provider.amount || provider.api?.label || text("allowance.unknown")].filter(Boolean).join(" ");
+    const label = [provider.name, unavailableLabel(provider.unavailableUntil), detail || provider.amount || text("allowance.unknown")].filter(Boolean).join(" ");
     return <RailPopover key={provider.id} label={label} ring trigger={<>
       <UsageRings provider={provider} windows={windows} />
       <ProviderLogo provider={provider.id} className="allowance-ring-logo" />
@@ -66,10 +60,10 @@ const center = ring.size / 2;
 const outerRadius = (ring.size - ring.stroke) / 2;
 
 function UsageRings({ provider, windows }: { readonly provider: ProviderView; readonly windows: readonly WindowView[] }) {
-  const hasBalanceOrCost = provider.amount !== null || (provider.windows.length === 0 && provider.api?.tone !== undefined && provider.api.tone !== "unknown");
+  const hasBalance = provider.amount !== null;
   return <svg className="allowance-ring" viewBox={`0 0 ${ring.size} ${ring.size}`} fill="none" strokeWidth={ring.stroke} aria-hidden="true">
-    {windows.length === 0 ? <circle className={hasBalanceOrCost ? "allowance-ring-balance" : "allowance-ring-track"}
-      data-tone={hasBalanceOrCost ? provider.tone : "unknown"} cx={center} cy={center} r={outerRadius} pathLength="100" strokeDasharray={hasBalanceOrCost ? undefined : "4 6"} />
+    {windows.length === 0 ? <circle className={hasBalance ? "allowance-ring-balance" : "allowance-ring-track"}
+      data-tone={hasBalance ? provider.tone : "unknown"} cx={center} cy={center} r={outerRadius} pathLength="100" strokeDasharray={hasBalance ? undefined : "4 6"} />
       : windows.map((window, index) => {
         const radius = outerRadius - index * ring.spacing;
         return <g key={window.name} data-window={window.name}>

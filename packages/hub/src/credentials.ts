@@ -29,11 +29,14 @@ export const secretVariables: readonly string[] = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "ANTHROPIC_API_KEY",
   "OPENAI_API_KEY",
-  "OPENAI_ADMIN_KEY",
   "DEEPSEEK_API_KEY",
   "VAPID_PRIVATE_KEY",
   "SUPER_AGENT_HUB_TOKEN",
 ];
+
+export function isAdminKeyVariable(name: string): boolean {
+  return name.toUpperCase().endsWith("_ADMIN_KEY");
+}
 
 const secretShapes: readonly RegExp[] = [
   /\bgh[pousr]_[A-Za-z0-9]{20,}/,

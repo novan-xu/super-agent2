@@ -1255,7 +1255,7 @@ The 其他 page groups flows, remote access, settings and system status in OpenB
 设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
 Each simple preference is a row with its label and a short description on the left and its control on the right, in OpenBot's cards with inset dividers.
 Machines, repositories, inbox sources, GitHub accounts, brain links, push devices, engine tables and session seeds are link rows that open a sub-page at `/settings/<section>?detail=<item>`, whose header shows the section as a crumb back to the list.
-Edits that are saved together, such as an engine's difficulty table, a machine's storage folders, the load thresholds, a repository alias, the summary time and the OpenAI budget, collect in OpenBot's save bar at the bottom of the page with 还原 and 保存, and switches and selects that save at once stay immediate.
+Edits that are saved together, such as an engine's difficulty table, a machine's storage folders, the load thresholds, a repository alias and the summary time, collect in OpenBot's save bar at the bottom of the page with 还原 and 保存, and switches and selects that save at once stay immediate.
 Invalid values show an inline error under their row, and saved changes and failures show a toast.
 Usage tables and the topic list use the same cards, and wide tables scroll inside their card on phones.
 On phones, 其他 is the settings list, and each section and sub-page opens with a back button in the page header.
@@ -1453,10 +1453,6 @@ The dsh adapter uses its HTTP MCP client.
 Antigravity loads extra servers from a temporary configuration directory passed with `--add-dir`.
 The configuration starts a stdio bridge that authenticates to the HTTP MCP server with the token from its environment.
 The per-session permissions allow calls to the configured MCP servers, and the adapter removes the temporary directory when it closes.
-
-The allowance panel includes OpenAI API month-to-date costs within GPT when the hub has an `OPENAI_ADMIN_KEY`.
-The hub polls organization costs every 15 minutes using the ticket time zone for the month boundary and retains the last successful reading when a request fails.
-An optional USD monthly budget can be set or cleared in usage settings; it is informational and does not restrict API calls.
 
 Pinned workbench repositories are automatically unpinned after seven days without an open ticket, a ticket state change or merge, a topic message, or an owner pin.
 Existing pins keep their activity dates, and automatically unpinned repositories remain available in the catalog and topic routing.

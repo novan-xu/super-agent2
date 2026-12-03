@@ -171,7 +171,6 @@ export const SettingsSnapshot = z.object({
   tickTickSync: TickTickSyncStatus.optional(),
   todoReminders: TodoReminderStatus.optional(),
   features: HubFeatures.optional(),
-  openaiBudget: z.number().positive().nullable().optional(),
   machines: z.array(MachineStatus),
   machineLoad: MachineLoadSettings.optional(),
   canAdd: z.object({ cloudflare: z.boolean(), release: z.boolean() }),

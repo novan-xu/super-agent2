@@ -91,7 +91,6 @@ Composites: `--mat-shadow-control` = hi + drop; `--mat-shadow-sm` = hi + drop-sm
 | Composer toolbar | 40 px desktop, 36 px below 768 px |
 | Track (`.seg`, `.conv-tabs`) | 32 px segments + 3 px padding + 1 px edge |
 | `.wb-mobile-tabs` | 36 px segments + 3 px padding + 1 px edge = 44 px |
-| Settings → 用量 budget field and button | 32 px |
 
 ## Component states
 
@@ -208,4 +207,3 @@ The rings appear in the collapsed sidebar; the expanded sidebar shows meters.
 3. The steer reply's textarea and attach button use `--ctl-h`.
 4. `.add-machine .seg button` is 32 px, so the system switch is 40 px like the machine name field.
 5. The composer toolbar's buttons and destination select are 40 px, and 36 px below 768 px.
-6. Settings → 用量: the budget form uses `.field` and `.btn .btn-sm`, both 32 px high, with the field at its natural width beside its label.

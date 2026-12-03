@@ -196,8 +196,6 @@ export interface HubServerOptions {
   readonly todos?: Todos;
   readonly tickTickSync?: TickTickSync;
   readonly settings?: Settings;
-  readonly openaiCost?: () => import("@super-agent2/protocol").OpenAICost;
-  readonly refreshOpenAICost?: () => void;
   readonly admin?: MachineAdmin;
   readonly repositories?: RepositoryAccounts;
   readonly localProjects?: LocalProjects;
@@ -892,7 +890,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
     if (dsh !== undefined && !unavailable.some((mark) => mark.program === "dsh")) {
       unavailable.push({ program: "dsh", reason: dsh.reason, since: balance.readAt, until: dsh.until, given: dsh.given });
     }
-    return { subscriptions: allowancePrograms.map((program) => subscriptions[program]), balance, unavailable, ...(options.openaiCost === undefined ? {} : { openaiCost: options.openaiCost() }) };
+    return { subscriptions: allowancePrograms.map((program) => subscriptions[program]), balance, unavailable };
   };
 
   const serveDefaults = (response: ServerResponse, path: string, method: string, defaults: StartDefaults): boolean => {
