@@ -1,3 +1,4 @@
+import { kindOf } from "@super-agent2/catalog";
 import { remotePeerRoute } from "@super-agent2/protocol";
 import { z } from "zod";
 
@@ -44,4 +45,23 @@ export function previewFiles(file: ViewFile, candidate: unknown): readonly ViewF
   const peer = remotePeerRoute(file.url)?.name;
   if (!parsed.success || !parsed.data.some((entry) => entry.url === file.url)) return [file];
   return parsed.data.filter((entry) => allowed(entry, peer));
+}
+
+export function isMedia(file: ViewFile): boolean {
+  return ["image", "vector", "video"].includes(kindOf(file));
+}
+
+export interface MediaView {
+  readonly files: readonly ViewFile[];
+  readonly index: number;
+}
+
+export function mediaView(candidate: unknown): MediaView | undefined {
+  const parsed = z.object({ files: viewFiles, index: z.number().int().nonnegative() }).safeParse(candidate);
+  if (!parsed.success) return undefined;
+  const file = parsed.data.files[parsed.data.index];
+  if (file === undefined || !isMedia(file)) return undefined;
+  const files = previewFiles(file, parsed.data.files).filter(isMedia);
+  const index = files.findIndex((item) => item.url === file.url);
+  return index < 0 ? undefined : { files, index };
 }

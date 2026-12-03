@@ -4892,3 +4892,25 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Chosen:** Close a file tab from its icon on hover, the Delete or Backspace key or a middle click, and keep the icon of a tab that cannot close visible on hover.
 - **Why:** These are the conversation tab's controls, and a tab without a close action showed an empty circle on hover.
 - **Other options:** Keep the separate close button beside each file tab.
+
+## 2026-12-03 — Images and videos open in a popup (#533)
+
+- **Chosen:** Decide in the one preview opening path that an image or video opens in a popup, and keep the tab path for every other file.
+- **Why:** The owner asked for images and videos to open in a popup and for other files to keep their tabs, and every attachment, ticket file and transfer file already goes through this path.
+- **Other options:** Change each place that opens a file.
+
+- **Chosen:** Page through only the images and videos of a file set in the popup, and only the other files in a tab.
+- **Why:** Paging from a tab to an image would close the tab and open a popup, and paging from the popup to a document would turn the popup into a tab.
+- **Other options:** Page through the whole set and switch between the popup and a tab while paging.
+
+- **Chosen:** Keep the open popup in its own browser history entry on the same address, so Back or a phone's back gesture closes it and Forward reopens it.
+- **Why:** The owner asked for swipe or Back to close the popup on phones, and the system back gesture already does that without a custom swipe that could fight with scrolling a large image.
+- **Other options:** Add a swipe-down gesture, or keep the popup outside the browser history.
+
+- **Chosen:** Build the popup on the ticket popup's native dialog, with the file viewer's download, browser-tab and close actions in its toolbar, and let an image opened from a ticket popup stack over it.
+- **Why:** The native dialog already gives Esc, backdrop clicks, focus trapping and the closing animation, the browser-tab action is the existing open-in-tab action, and a stacked popup returns to the ticket when it closes.
+- **Other options:** Add a new dialog component, or close the ticket popup before showing the image.
+
+- **Chosen:** Test arrow-key paging and video in web tests, and check the popup, its close paths and the tab paging that skips the image in `pnpm layout` with the existing fixture.
+- **Why:** The fixture delivers one image, and adding more media files would change several existing screenshots without testing more of the layout.
+- **Other options:** Add a second image and a video to the layout fixture.

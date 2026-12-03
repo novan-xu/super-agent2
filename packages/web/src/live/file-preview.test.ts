@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { addressOf, addressPath } from "../parts/route.js";
-import { type ViewFile, previewFiles, previewHash } from "./file-preview.js";
+import { type ViewFile, mediaView, previewFiles, previewHash } from "./file-preview.js";
 
 const file = { url: "/api/tickets/42/files/%E8%AE%B0%E5%BD%95.txt", name: "记录.txt", size: 32, mime: "text/plain" };
 const page = (path: string) => new URL(path, "https://workspace.invalid");
@@ -28,5 +28,20 @@ describe("file preview addresses", () => {
     const other: ViewFile = { ...file, name: "other.txt", url: "/api/tickets/42/files/other.txt" };
     expect(previewFiles(file, [other])).toEqual([file]);
     expect(previewFiles(file, [other, file])).toEqual([other, file]);
+  });
+});
+
+describe("media popup history", () => {
+  const image: ViewFile = { url: "/api/tickets/42/files/cover.png", name: "cover.png", size: 32, mime: "image/png" };
+  const video: ViewFile = { url: "/api/tickets/42/files/tour.mp4", name: "tour.mp4", size: 32, mime: "video/mp4" };
+
+  it("keeps only the images and videos of a saved set", () => {
+    expect(mediaView({ files: [file, image, video], index: 2 })).toEqual({ files: [image, video], index: 1 });
+  });
+
+  it("rejects saved entries that do not point at a media file", () => {
+    for (const candidate of [undefined, { files: [image], index: 1 }, { files: [file, image], index: 0 }, { files: [{ ...image, url: "//example.com/cover.png" }], index: 0 }]) {
+      expect(mediaView(candidate)).toBeUndefined();
+    }
   });
 });
