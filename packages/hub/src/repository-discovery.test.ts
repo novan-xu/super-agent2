@@ -248,7 +248,7 @@ describe("inactive repository pins", () => {
     database.connection.prepare("INSERT INTO conversations (id, title, state, created_at, updated_at, repository) VALUES ('topic', 'topic', 'idle', ?, ?, 'org/message')").run(now, now);
     database.connection.prepare("INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at) VALUES ('entry', 'topic', 1, 'owner', '{}', ?)").run(now);
     repositories.setPinned("org/pin", true);
-    clock.advance(23 * 60 * 60_000);
+    clock.advance((7 * 24 - 1) * 60 * 60_000);
     expect(repositories.sweepInactive()).toBe(1);
     expect(repositories.list().find((row) => row.repository === "org/idle")).toMatchObject({ pinned: false, alias: "Idle" });
     expect(repositories.list().filter((row) => row.pinned).map((row) => row.repository)).toEqual(["org/message", "org/move", "org/open", "org/pin"]);
@@ -260,13 +260,13 @@ describe("inactive repository pins", () => {
     expect(repositories.list().find((row) => row.repository === "org/open")?.pinned).toBe(true);
   });
 
-  it("grants existing pins a full day from migration", () => {
+  it("grants existing pins a full week from migration", () => {
     const old = open(migrations.slice(0, 65));
     old.connection.prepare("INSERT INTO repositories (repository, pinned, listed) VALUES ('org/old', 1, 1)").run();
     old.close();
     opened.pop();
     const repositories = createRepositoryAccounts(open(), clock);
-    clock.advance(23 * 60 * 60_000);
+    clock.advance((7 * 24 - 1) * 60 * 60_000);
     expect(repositories.sweepInactive()).toBe(0);
     clock.advance(60 * 60_000);
     expect(repositories.sweepInactive()).toBe(1);
