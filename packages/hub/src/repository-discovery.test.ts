@@ -260,6 +260,26 @@ describe("inactive repository pins", () => {
     expect(repositories.list().find((row) => row.repository === "org/open")?.pinned).toBe(true);
   });
 
+  it("pins a repository for new work at the end of the order and lets the sweep unpin it", () => {
+    const database = open();
+    const repositories = createRepositoryAccounts(database, clock);
+    repositories.replaceDiscovered(["novan-xu"], [
+      { repository: "org/first", account: "novan-xu", archived: false },
+      { repository: "org/archived", account: "novan-xu", archived: true },
+    ]);
+    expect(repositories.pinForWork("org/first")).toBe(true);
+    expect(repositories.pinForWork("org/second")).toBe(true);
+    expect(repositories.pinForWork("ORG/FIRST")).toBe(false);
+    expect(repositories.pinForWork("org/archived")).toBe(false);
+    expect(repositories.pinForWork("local:notes")).toBe(false);
+    expect(repositories.list().filter((row) => row.pinned).map((row) => [row.repository, row.pinnedOrder])).toEqual([["org/first", 1], ["org/second", 2]]);
+    clock.advance(7 * 24 * 60 * 60_000);
+    expect(repositories.sweepInactive()).toBe(2);
+    expect(repositories.list().some((row) => row.pinned)).toBe(false);
+    expect(repositories.pinForWork("org/first")).toBe(true);
+    expect(repositories.list().find((row) => row.repository === "org/first")).toMatchObject({ pinned: true, pinnedOrder: 1 });
+  });
+
   it("grants existing pins a full week from migration", () => {
     const old = open(migrations.slice(0, 65));
     old.connection.prepare("INSERT INTO repositories (repository, pinned, listed) VALUES ('org/old', 1, 1)").run();

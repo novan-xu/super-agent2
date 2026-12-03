@@ -11,6 +11,7 @@ export interface RepositoryAccounts {
   set(repository: string, account: GitHubAccount): boolean;
   link(repository: string, account: GitHubAccount): void;
   setPinned(repository: string, pinned: boolean): boolean;
+  pinForWork(repository: string): boolean;
   sweepInactive(): number;
   setOrder(repositories: readonly string[]): boolean;
   setAlias(repository: string, alias: string | null): boolean;
@@ -25,6 +26,7 @@ export interface DiscoveredRepository {
 
 const NameRow = z.object({ repository: z.string() });
 const AccountRow = z.object({ repository: z.string(), account: z.string() });
+const PinStateRow = z.object({ repository: z.string(), pinned: z.number(), github_archived: z.number() });
 const CatalogRow = z.object({
   repository: z.string(),
   account: GitHubAccount.nullable(),
@@ -63,6 +65,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
        pinned_order = CASE WHEN excluded.pinned = 0 THEN NULL WHEN repositories.pinned = 1 THEN repositories.pinned_order ELSE excluded.pinned_order END,
        pinned_at = excluded.pinned_at`,
   );
+  const selectPinState = connection.prepare("SELECT repository, pinned, github_archived FROM repositories WHERE repository = ?");
   const linkRow = connection.prepare(
     `INSERT INTO repositories (repository, account, retained) VALUES (?, ?, 1)
      ON CONFLICT (repository) DO UPDATE SET account = excluded.account, retained = 1, github_archived = 0`,
@@ -160,6 +163,14 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       const known = list().find((row) => row.repository.toLowerCase() === key);
       if (known === undefined) return false;
       setPin.run(known.repository, Number(pinned), Number(pinned), pinned ? clock.now() : null);
+      return true;
+    },
+    pinForWork: (repository) => {
+      if (!RepositoryName.safeParse(repository).success) return false;
+      const row = selectPinState.get(repository);
+      const stored = row === undefined ? undefined : PinStateRow.parse(row);
+      if (stored !== undefined && (stored.pinned === 1 || stored.github_archived === 1)) return false;
+      setPin.run(stored?.repository ?? repository, 1, 1, clock.now());
       return true;
     },
     sweepInactive: () => {

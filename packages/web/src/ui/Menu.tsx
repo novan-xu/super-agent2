@@ -95,6 +95,8 @@ interface PanelProps {
 function Panel({ id, root, label, className, phase, anchor, placement, focusFirst, settle, keyDown, children }: PanelProps) {
   const panel = useRef<HTMLDivElement>(null);
   const [style, setStyle] = useState<CSSProperties>({ position: "fixed", top: 0, left: 0 });
+  const initial = useRef<Element | null>(null);
+  const searched = useRef<Element | null>(null);
   useLayoutEffect(() => {
     const element = panel.current;
     const box = anchor();
@@ -104,8 +106,16 @@ function Panel({ id, root, label, className, phase, anchor, placement, focusFirs
     const search = element.querySelector<HTMLElement>("[data-menu-search]");
     const target = search ?? (focusFirst ? items.find((item) => item.getAttribute("aria-checked") === "true") ?? items[0] : undefined);
     (target ?? element).focus({ preventScroll: true });
+    initial.current = document.activeElement;
     items.find((item) => item.getAttribute("aria-checked") === "true")?.scrollIntoView?.({ block: "nearest" });
   }, [phase, anchor, placement, focusFirst]);
+  useLayoutEffect(() => {
+    const element = panel.current;
+    const search = phase === "open" ? element?.querySelector<HTMLElement>("[data-menu-search]") ?? null : null;
+    if (search === searched.current) return;
+    searched.current = search;
+    if (search !== null && (document.activeElement === initial.current || document.activeElement === document.body)) search.focus({ preventScroll: true });
+  });
   const shown = phase === "open";
   return createPortal(<div ref={panel} id={id} role={shown ? "menu" : undefined} aria-label={shown ? label : undefined} aria-hidden={shown ? undefined : true} inert={!shown} tabIndex={-1} data-menu-root={root}
     data-expanded={shown ? "" : undefined} className={cx("ui-action-menu", className)} style={style}

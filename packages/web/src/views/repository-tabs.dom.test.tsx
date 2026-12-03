@@ -86,3 +86,14 @@ it("lists All, Daily and pinned repositories first in the dropdown and searches 
   await act(async () => search.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })));
   expect(select).toHaveBeenCalledWith("org/extra-4");
 });
+
+it("focuses the project search when the list grows past the search threshold while the menu is open", async () => {
+  const few: ProjectItem[] = [{ id: "org/one", label: "org/one", pinned: true }];
+  const many: ProjectItem[] = [...few, ...Array.from({ length: 9 }, (_, index) => ({ id: `org/extra-${index}`, label: `Extra ${index}`, pinned: false }))];
+  await act(async () => root.render(<ProjectSelect projects={few} selected="org/one" select={vi.fn()} />));
+  await act(async () => host.querySelector<HTMLButtonElement>(".project-select")!.click());
+  expect(document.body.querySelector("[data-menu-search]")).toBeNull();
+  await act(async () => root.render(<ProjectSelect projects={many} selected="org/one" select={vi.fn()} />));
+  const search = document.body.querySelector<HTMLInputElement>("[data-menu-search]")!;
+  expect(document.activeElement).toBe(search);
+});

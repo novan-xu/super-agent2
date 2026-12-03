@@ -506,6 +506,12 @@ function atStreamEnd(element: HTMLElement): boolean {
   return streamScrollLimit(element) - element.scrollTop <= 1;
 }
 
+function restoreStreamTop(element: HTMLElement, top: number, following: RefObject<boolean>): number {
+  element.scrollTop = top;
+  following.current &&= element.scrollTop >= top && atStreamEnd(element);
+  return element.scrollTop;
+}
+
 export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const mediaScrollTop = useRef<number | null>(null);
@@ -563,9 +569,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     const top = mediaScrollTop.current;
     if (top === null) return;
     const restore = () => {
-      element.scrollTop = top;
-      restoredScroll.current = { top, applied: element.scrollTop };
-      following.current &&= atStreamEnd(element);
+      restoredScroll.current = { top, applied: restoreStreamTop(element, top, following) };
     };
     older.current = null;
     restore();
@@ -602,15 +606,16 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     }
     const observer = new ResizeObserver((entries) => {
       if (mediaScrollTop.current !== null) {
-        element.scrollTop = mediaScrollTop.current;
-      } else if (following.current && entries.some(({ target }) => target === element)) {
+        restoreStreamTop(element, mediaScrollTop.current, following);
+        return;
+      }
+      const position = restoredScroll.current;
+      const follow = following.current && entries.some(({ target }) => target === element);
+      if (position !== null && element.scrollTop === Math.min(position.applied, streamScrollLimit(element))
+        && (!follow || element.scrollTop < position.top)) {
+        position.applied = restoreStreamTop(element, position.top, following);
+      } else if (follow) {
         element.scrollTop = element.scrollHeight;
-      } else {
-        const position = restoredScroll.current;
-        if (position !== null && element.scrollTop === Math.min(position.applied, streamScrollLimit(element))) {
-          element.scrollTop = position.top;
-          position.applied = element.scrollTop;
-        }
       }
     });
     observer.observe(element);
@@ -633,12 +638,13 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     <div className={stream === null ? "stream" : "stream stream--combined"} ref={scroller} onScroll={(event) => {
       const element = event.currentTarget;
       if (mediaScrollTop.current !== null) {
-        element.scrollTop = mediaScrollTop.current;
+        restoreStreamTop(element, mediaScrollTop.current, following);
         return;
       }
       const position = restoredScroll.current;
       if (position !== null && element.scrollTop === Math.min(position.applied, streamScrollLimit(element))) {
         position.applied = element.scrollTop;
+        following.current &&= position.applied >= position.top;
         return;
       }
       restoredScroll.current = null;
