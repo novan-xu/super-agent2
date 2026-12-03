@@ -32,8 +32,8 @@ export function taskPaths(home: string, ticket: number, repository: string | nul
   return { clone: join(home, "repos", owner, name), worktree: join(home, "worktrees", `${name}-t${folderOf}`), folder, handback: join(folder, "handback.json"), scratch };
 }
 
-export function localTaskPaths(paths: WorkPaths, root: string, run: string): WorkPaths {
-  return { ...paths, worktree: root, scratch: join(root, "runs", run) };
+export function localTaskPaths(paths: WorkPaths, root: string, folder: string): WorkPaths {
+  return { ...paths, worktree: root, scratch: join(root, ...folder.split("/")) };
 }
 
 export function antigravityTaskPaths(paths: WorkPaths, ticket: number): WorkPaths {
@@ -335,6 +335,8 @@ export interface LocalProjectPlace {
   readonly id: string;
   readonly root: string;
   readonly run: string;
+  readonly folder: string;
+  readonly workstream: { readonly id: string; readonly path: string } | null;
 }
 
 export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"], commit: string | null, machine: string | undefined, deployment?: DeploymentFile, project?: LocalProjectPlace): TaskPlace {
@@ -356,13 +358,17 @@ export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"]
 export function localProjectLines(place: TaskPlace): string[] {
   const project = place.project;
   if (project === undefined) return [];
+  const workstream = project.workstream;
+  const docs = workstream === null ? "docs" : `${workstream.path}/docs`;
   return [
     "",
     "# Local project",
     "",
     `You work directly in the local project ${project.id}, whose folder is ${project.root}; it is your working folder.`,
-    `Your run folder is ${place.scratch} (runs/${project.run} in the project): your material is in its input folder and the files you hand back go in its output folder.`,
-    "Read AGENTS.md, docs/status.md and docs/method.md in the project first, and update docs/status.md at the end with where the work stands and where to resume.",
+    ...(workstream === null ? [] : [`You work in its workstream ${workstream.id}, whose folder is ${workstream.path} in the project; change nothing outside that folder except by adding new material under inputs.`]),
+    `Your run folder is ${place.scratch} (${project.folder} in the project): your material is in its input folder and the files you hand back go in its output folder.`,
+    `Read AGENTS.md, docs/status.md, ${docs}/status.md, ${docs}/method.md and ${docs}/log.md in the project first. At the end, update ${docs}/status.md with where the work stands and where to resume${workstream === null ? "" : `, and append one entry at the end of ${docs}/log.md for this run`}.`,
+    "The project-level shared folder, the other workstreams and the registered external sources are for reading only.",
     "The owner's boundary rules:",
     "- Change files offline only inside the project folder. You may read files outside it, and copy them into the folder to change them there, but never change a file outside the folder in place.",
     "- A document the owner has open, for example a model open in Rhino reached through live MCP tools, may be changed live even when its file is outside the folder.",
@@ -374,9 +380,9 @@ export function localProjectLines(place: TaskPlace): string[] {
     "- Under the append-only paths, such as inputs, you may add new files and folders, but never change or delete a file that was there before.",
     "- The protected files keep their content.",
     `- Before you change or delete a binary file outside Git that existed before the run, copy it unchanged to .superagent2/backup/${project.run}/ under the same relative path.`,
-    "- Update docs/status.md.",
-    `- If runs/${project.run}/expected.json lists expected outputs, each exists in the run folder and validates against its schema.`,
-    "- The project check passes: the standard structure is present, Markdown documents have one sentence per line, files in tools have no comments, every JSON file in config validates against the <name>.schema.json beside it, the records in docs/decisions.md have a date, a title and Chosen, Why and Other options bullets, and the declared check command and verification scripts succeed.",
+    `- Update ${docs}/status.md${workstream === null ? "." : `, and append to ${docs}/log.md without changing its earlier entries.`}`,
+    `- If ${project.folder}/expected.json lists expected outputs, each exists in the run folder and validates against its schema.`,
+    "- The project check passes: the standard structure of the project and of every workstream is present, Markdown documents have one sentence per line, files in tools have no comments, every JSON file in config and shared validates against the <name>.schema.json beside it, the records in every decisions.md have a date, a title and Chosen, Why and Other options bullets, and the declared check command and verification scripts succeed.",
     "Fix the work when a check fails; never weaken, skip or change a check.",
     "Do not commit, reset or rewrite the project's Git history yourself.",
   ];

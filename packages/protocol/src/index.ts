@@ -20,6 +20,7 @@ export * from "./flow-watches.js";
 export * from "./holds.js";
 export * from "./history.js";
 export * from "./local-projects.js";
+export * from "./local-workstreams.js";
 export * from "./local-project-files.js";
 export * from "./local-project-runs.js";
 export * from "./memory.js";

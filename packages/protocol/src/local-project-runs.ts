@@ -1,17 +1,30 @@
 import { z } from "zod";
 import { LocalProjectId } from "./repositories.js";
+import { WorkstreamId, WorkstreamPath } from "./local-workstreams.js";
 
 export const localRunLockFile = ".superagent2/run.lock";
 export const localRunManifestFolder = ".superagent2/manifests";
 export const localRunsFolder = "runs";
 export const localRunRecordFile = "run.json";
-export const localRunSchemaVersion = 1;
+export const localRunSchemaVersion = 2;
+export const projectRunsFolder = ".superagent2/runs";
 export const localRunListLimit = 200;
 export const localRunBackupFolder = ".superagent2/backup";
 export const localRunExpectedFile = "expected.json";
 export const localCheckProblemLimit = 20;
 
 export const LocalRunName = z.string().regex(/^[0-9]{8}-[0-9]{4}_[a-z0-9](?:[a-z0-9-]{0,62})$/);
+
+export const RunWorkstream = z.object({ id: WorkstreamId, path: WorkstreamPath });
+export type RunWorkstream = z.infer<typeof RunWorkstream>;
+
+export function runsFolderOf(workstream: { readonly path: string } | null): string {
+  return workstream === null ? projectRunsFolder : `${workstream.path}/${localRunsFolder}`;
+}
+
+export function runFolderPath(workstream: { readonly path: string } | null, run: string): string {
+  return `${runsFolderOf(workstream)}/${run}`;
+}
 
 const Commit = z.string().regex(/^[0-9a-f]{40,64}$/);
 
@@ -64,6 +77,8 @@ export function checkReport(checks: LocalRunChecks): string {
 export const LocalRunSummary = z.object({
   project: LocalProjectId,
   run: LocalRunName,
+  folder: z.string().min(1).optional(),
+  workstream: WorkstreamId.nullable().optional(),
   owner: Commit.nullable(),
   base: Commit,
   commit: Commit,
@@ -125,6 +140,7 @@ export function mergeFailures(earlier: readonly LocalRunFailure[], later: readon
 export const LocalRunRecord = z.object({
   schema: z.literal(localRunSchemaVersion),
   project: LocalProjectId,
+  workstream: WorkstreamId.nullable(),
   run: LocalRunName,
   ticket: z.number().int().positive(),
   reference: z.string().min(1).nullable(),
@@ -166,13 +182,15 @@ function changeLines(heading: string, changes: LocalRunChanges): string[] {
 }
 
 export function localRunText(summary: LocalRunSummary): string {
+  const folder = summary.folder ?? `runs/${summary.run}`;
   return [
-    `Run folder: runs/${summary.run}`,
+    ...(summary.workstream === undefined || summary.workstream === null ? [] : [`Workstream: ${summary.workstream}`]),
+    `Run folder: ${folder}`,
     ...(summary.owner === null ? [] : [`Owner changes committed first: ${shortCommit(summary.owner)}`]),
     `Commits: ${shortCommit(summary.base)}..${shortCommit(summary.commit)}`,
     ...changeLines("Files in Git", summary.tracked),
     ...changeLines("Files outside Git", summary.untracked),
-    ...(summary.omitted === 0 ? [] : [`${summary.omitted} more changes are listed in runs/${summary.run}/run.json.`]),
+    ...(summary.omitted === 0 ? [] : [`${summary.omitted} more changes are listed in ${folder}/run.json.`]),
     ...(summary.checks === undefined ? [] : [`Checks: ${summary.checks.passed ? `all ${summary.checks.results.length} passed` : "failed"}`]),
   ].join("\n");
 }

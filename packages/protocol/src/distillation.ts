@@ -8,6 +8,7 @@ export const distilRepeatThreshold = 2;
 export const distilStatusLimit = 4000;
 export const distilArchiveDays = 30;
 export const distilArchiveFolder = "runs/_archive";
+export const workstreamArchiveFolder = "archive/runs";
 export const distilHistoryLimit = 20_000;
 export const distilCommands = { collect: "superagent2:distil-collect", verify: "superagent2:distil-verify", archive: "superagent2:archive-runs" } as const;
 
@@ -71,6 +72,7 @@ export const DistilFailureClass = z.object({
 export type DistilFailureClass = z.infer<typeof DistilFailureClass>;
 
 export const DistilEvidence = z.object({
+  workstream: z.string().nullable().default(null),
   since: z.number().int().nullable(),
   runs: z.array(DistilRunSummary),
   repeated: z.array(DistilFailureClass),
@@ -174,20 +176,21 @@ export type ProjectEdit = z.infer<typeof ProjectEdit>;
 
 const ensureLine = (text: string) => text.endsWith("\n") ? text : `${text}\n`;
 
-export function projectEditsOf(proposal: DistilProposal): ProjectEdit[] | undefined {
+export function projectEditsOf(proposal: DistilProposal, workstream: string | null = null): ProjectEdit[] | undefined {
+  const at = (path: string) => workstream === null ? path : `${workstream}/${path}`;
   switch (proposal.kind) {
     case "status":
-      return [{ mode: "replace", path: "docs/status.md", text: ensureLine(proposal.content.trim()) }];
+      return [{ mode: "replace", path: at("docs/status.md"), text: ensureLine(proposal.content.trim()) }];
     case "decision":
-      return [{ mode: "append", path: "docs/decisions.md", text: `\n${ensureLine(proposal.record.trim())}` }];
+      return [{ mode: "append", path: at("docs/decisions.md"), text: `\n${ensureLine(proposal.record.trim())}` }];
     case "check":
       return [
-        { mode: "replace", path: proposal.script.path, text: ensureLine(proposal.script.content) },
-        { mode: "append", path: "docs/method.md", text: `- ${proposal.rule}\n` },
+        { mode: "replace", path: at(proposal.script.path), text: ensureLine(proposal.script.content) },
+        { mode: "append", path: at("docs/method.md"), text: `- ${proposal.rule}\n` },
         { mode: "verify", name: proposal.name, command: proposal.command },
       ];
     case "script":
-      return [{ mode: "replace", path: proposal.path, text: ensureLine(proposal.content) }];
+      return [{ mode: "replace", path: at(proposal.path), text: ensureLine(proposal.content) }];
     case "flow-edit":
       return undefined;
   }
@@ -201,6 +204,8 @@ export function editLabel(edit: ProjectEdit): string {
 const draftPrompt = [
   "Distil the project's recent work into proposals the owner approves one by one.",
   "Read the evidence (runs since the last consolidation, their check failures and the repeated failure classes) and the history (the project's flows, approvals and rejections with comments, and failures of flow checks).",
+  "The evidence's workstream is the folder of the workstream this consolidation covers: docs, tools and runs below are that workstream's, and every path in a proposal is relative to that folder.",
+  "Commands of verification scripts run from the project root, so a command names its script with the workstream folder in front, in quotes when the folder has a space.",
   "Read docs/status.md, docs/decisions.md, docs/method.md and the runs the evidence names.",
   "Write the proposals JSON with these proposals, each citing its evidence as run names or run references with short excerpts:",
   "- exactly one `status` proposal: the whole new docs/status.md, short, within the evidence's statusLimit characters, one sentence per line, saying where the work stands and where to resume;",
@@ -262,5 +267,5 @@ export type FlowProposalList = z.infer<typeof FlowProposalList>;
 export const FlowProposalDecision = z.strictObject({ accept: z.boolean() });
 export type FlowProposalDecision = z.infer<typeof FlowProposalDecision>;
 
-export const FlowProposalsEvent = z.object({ kind: z.literal("flow.proposals"), proposals: z.array(DistilProposal).max(20) });
+export const FlowProposalsEvent = z.object({ kind: z.literal("flow.proposals"), proposals: z.array(DistilProposal).max(20), workstream: z.string().min(1).max(120).nullable().optional() });
 export type FlowProposalsEvent = z.infer<typeof FlowProposalsEvent>;

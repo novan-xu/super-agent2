@@ -57,7 +57,7 @@ function applyTask(proposal: DistilProposal, edits: readonly ProjectEdit[], flow
     "Before you started, the runner applied its edits to the project; edits of paths a run may not change were committed as the owner's changes before the run:",
     ...edits.map((edit) => `- ${editLabel(edit)}`),
     "Read the edited files and run the project's check command from .superagent2/check.json.",
-    ...(edits.some((edit) => edit.mode !== "verify" && edit.path === "docs/status.md") ? [] : ["Add one line to docs/status.md that records the accepted proposal."]),
+    ...(edits.some((edit) => edit.mode !== "verify" && /(^|\/)docs\/status\.md$/.test(edit.path)) ? [] : ["Add one line to the status document of the work, docs/status.md, that records the accepted proposal."]),
     "Leave the applied edits as they are; if they make a check fail, explain why in your report instead of changing them.",
   ].join("\n");
 }
@@ -71,11 +71,11 @@ export function createFlowProposals({ database, clock, flows, runs, tickets }: F
   const insertEdits = connection.prepare("INSERT INTO ticket_project_edits (ticket_id, edits) VALUES (?, ?)");
   const selectEdits = connection.prepare("SELECT edits FROM ticket_project_edits WHERE ticket_id = ?");
 
-  const proposalsOf = (ticket: number): DistilProposal[] => {
+  const proposalsOf = (ticket: number): { readonly proposals: DistilProposal[]; readonly workstream: string | null } => {
     const row = EventRow.optional().parse(selectProposals.get(ticket));
-    if (row === undefined) return [];
+    if (row === undefined) return { proposals: [], workstream: null };
     const parsed = FlowProposalsEvent.safeParse(JSON.parse(row.event));
-    return parsed.success ? parsed.data.proposals : [];
+    return parsed.success ? { proposals: parsed.data.proposals, workstream: parsed.data.workstream ?? null } : { proposals: [], workstream: null };
   };
   const referenceOf = (ticket: number | null) => {
     const found = ticket === null ? undefined : tickets.get(ticket);
@@ -86,10 +86,11 @@ export function createFlowProposals({ database, clock, flows, runs, tickets }: F
       const row = DecisionRow.parse(raw);
       return [row.position, row];
     }));
-    return proposalsOf(ticket).map((proposal, index) => {
+    const { proposals, workstream } = proposalsOf(ticket);
+    return proposals.map((proposal, index) => {
       const decision = decisions.get(index);
       return {
-        ticket, reference, index, proposal, edits: projectEditsOf(proposal) ?? [],
+        ticket, reference, index, proposal, edits: projectEditsOf(proposal, workstream) ?? [],
         state: decision === undefined ? "pending" : decision.accepted === 1 ? "accepted" : "declined",
         decidedAt: decision?.decided_at ?? null,
         result: decision === undefined || decision.accepted === 0 ? null : {

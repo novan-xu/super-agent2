@@ -2,13 +2,13 @@ import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { checksOf, type LocalCheckResult, LocalRunName } from "@super-agent2/protocol";
 import { type CommandRunner, projectCheck, runCheck } from "./local-project-check.js";
-import { manifestPathOf, protectedEntries, readManifest, runChanges } from "./local-project-run.js";
+import { logTexts, manifestPathOf, protectedEntries, readManifest, runChanges } from "./local-project-run.js";
 import { type Environment, projectGitProgram, withProjectGit } from "./project-git.js";
 
 export const projectUsage: readonly string[] = [
   "Usage: node packages/runner/dist/main.js project <command>",
   "  check <path>             Run the project check of the local project at <path>",
-  "  run-check <path> <run>   Run the run check of runs/<run> in the local project at <path>",
+  "  run-check <path> <run>   Run the run check of the run <run> in the local project at <path>",
 ];
 
 export interface ProjectCliOptions {
@@ -70,7 +70,8 @@ export async function projectCli(args: readonly string[], options: ProjectCliOpt
       const manifest = readManifest(root, run);
       const changes = await runChanges(git, root, manifest);
       const protectedNow = await protectedEntries(root, manifest.protected.map((entry) => entry.path), new Map(manifest.protected.map((entry) => [entry.path, entry])), manifest.hashLimit);
-      return runCheck({ root, run, manifest, changes, protectedNow, options: checks });
+      const log = await logTexts(git, root, manifest.base, manifest.workstream);
+      return runCheck({ root, run, manifest, changes, protectedNow, options: checks, log });
     });
     checkLines(results).forEach(options.say);
     return checksOf(results).passed ? 0 : 1;

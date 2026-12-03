@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type HubToRunner, type LocalProject, type LocalProjectReach, type MachineReport, protocolVersion, type ScaffoldLocalProject, type ScaffoldResult } from "@super-agent2/protocol";
+import { type ChangeLocalProject, type HubToRunner, type LocalProject, type LocalProjectReach, type MachineReport, type ProjectChangeResult, protocolVersion, type ScaffoldLocalProject, type ScaffoldResult } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Hub } from "./hub.js";
 import type { RunnerLink } from "./runners.js";
@@ -123,5 +123,54 @@ describe("local project scaffolding through the API", () => {
     const response = await pending;
     expect(response.status).toBe(503);
     expect(((await response.json()) as { reason: string }).reason).toContain("pc did not answer");
+  });
+
+  it("scaffolds the workstreams named at creation", async () => {
+    const pc = connect("pc", () => ({ state: "created", commit }));
+    const response = await request("", "POST", { name: "MET", path, scaffold: true, workstreams: [{ name: "01_EPS drawings" }, { id: "stn", name: "Stone surfaces", path: "02_STN surfaces" }] });
+    expect(response.status).toBe(201);
+    expect(pc.asked[0]?.project.workstreams).toEqual([
+      { id: "eps-drawings", name: "01_EPS drawings", path: "01_EPS drawings" },
+      { id: "stn", name: "Stone surfaces", path: "02_STN surfaces" },
+    ]);
+    expect((await request("", "POST", { name: "Other", path: "W:\\Other", workstreams: [{ name: "A" }] })).status).toBe(400);
+    expect((await request("", "POST", { name: "Other", path: "W:\\Other", scaffold: true, workstreams: [{ name: "docs" }] })).status).toBe(400);
+  });
+
+  it("adds a workstream and registers sources on a machine that reaches the project, and shows the declaration", async () => {
+    const created = await request("", "POST", { name: "MET", path });
+    const project = ((await created.json()) as { project: LocalProject }).project;
+    const declared = { workstreams: [{ id: "eps", name: "EPS", path: "EPS" }], sources: [] };
+    hub.machines.add({ name: "pc", accessClientId: "pc.access" });
+    const machine = hub.machines.get("pc");
+    if (machine === undefined) throw new Error("The test machine was not stored");
+    const asked: ChangeLocalProject[] = [];
+    let link: RunnerLink | undefined;
+    const send = (message: HubToRunner) => {
+      if (message.type !== "projects.change") return;
+      asked.push(message);
+      const result: ProjectChangeResult = message.change.kind === "add-workstream"
+        ? { state: "changed", commit, declared: { ...declared, workstreams: [...declared.workstreams, message.change.workstream] } }
+        : { state: "changed", commit, declared: { ...declared, sources: message.change.sources.map(({ name, kind }) => ({ name, kind })) } };
+      queueMicrotask(() => link?.receive({ type: "projects.change.reply", id: message.id, result }));
+    };
+    link = hub.runners.attach(machine, { send, close: () => undefined });
+    link.receive({ type: "hello", protocol: protocolVersion, machine: {
+      hostname: "pc", platform: "win32", release: "1", arch: "x64", user: "owner", slots: { total: 1, free: 1 }, programs: [], allowances: [],
+      localProjects: [{ id: project.id, path, reachable: true, declared }], localProjectChanges: true,
+    }, works: [] });
+    const shown = await request(`/${project.id}`);
+    expect(await shown.json()).toMatchObject({ project: { id: project.id }, declared });
+    const added = await request(`/${project.id}/workstreams`, "POST", { name: "EPS", path: "EPS 2" });
+    expect(added.status).toBe(200);
+    expect(asked[0]?.change).toEqual({ kind: "add-workstream", workstream: { id: "eps-2", name: "EPS", path: "EPS 2" } });
+    expect(await added.json()).toMatchObject({ machine: "pc", commit, declared: { workstreams: [{ id: "eps" }, { id: "eps-2" }] } });
+    expect((await request(`/${project.id}/workstreams`, "POST", { name: "Again", path: "eps" })).status).toBe(409);
+    const sources = [{ name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" }];
+    const registered = await request(`/${project.id}/sources`, "PUT", { sources });
+    expect(registered.status).toBe(200);
+    expect(asked.at(-1)?.change).toEqual({ kind: "set-sources", sources });
+    expect((await request(`/${project.id}/sources`, "PUT", { sources: [{ name: "bad", path: "C:/abs", kind: "file" }] })).status).toBe(400);
+    expect((await request("/local:missing/workstreams", "POST", { name: "A" })).status).toBe(404);
   });
 });

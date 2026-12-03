@@ -90,7 +90,7 @@ import type { FlowProposals } from "./flow-proposals.js";
 import type { ModuleLibrary } from "./module-library.js";
 import type { FlowRuns } from "./flow-runs.js";
 import type { ProjectRepositories } from "./project-repositories.js";
-import type { LocalProjects } from "./local-projects.js";
+import { declaredOn, type LocalProjects } from "./local-projects.js";
 import type { Settings } from "./settings.js";
 import { InboxMessage, type Inbox } from "./inbox.js";
 import { serveInboxMcp } from "./inbox-mcp.js";
@@ -131,7 +131,7 @@ export const modulesPath = "/api/modules";
 const flowRoute = /^\/api\/flows\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/revisions\/([1-9][0-9]{0,8})(?:\/(export))?|\/(runs|proposals))?$/;
 const legacyProposalRoute = /^\/api\/flows\/schedule-proposals\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
 export const localProjectsPath = "/api/local-projects";
-const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold)?$/;
+const localProjectRoute = /^\/api\/local-projects\/(local:[a-z0-9-]{1,63})(\/deactivate|\/scaffold|\/workstreams|\/sources|\/declaration)?$/;
 
 const memoryRoute = /^\/api\/memories\/([1-9][0-9]{0,15})$/;
 
@@ -950,8 +950,12 @@ export function createHubServer(options: HubServerOptions): HubServer {
     const match = localProjectRoute.exec(path);
     if (match === null || match[2] !== undefined) return false;
     const project = projects.get(match[1]!);
-    if (project === undefined) sendJson(response, 404, { error: "not_found" });
-    else sendJson(response, 200, { project });
+    if (project === undefined) {
+      sendJson(response, 404, { error: "not_found" });
+      return true;
+    }
+    const declared = options.runners === undefined ? undefined : declaredOn(project, options.runners.statuses());
+    sendJson(response, 200, { project, ...(declared === undefined ? {} : { declared }) });
     return true;
   };
 
