@@ -827,7 +827,7 @@ async function checkStreamFade(page: Page): Promise<string[]> {
 async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]> {
   return page.evaluate((narrow) => {
     const issues: string[] = [];
-    const bubbles = [...document.querySelectorAll(".stream .chat-message.msg--brain > .msg-text")];
+    const bubbles = [...document.querySelectorAll(".stream .chat-message.msg--brain .msg-text")];
     if (bubbles.length === 0) return ["Brain bubbles are missing"];
     for (const bubble of bubbles) {
       const style = getComputedStyle(bubble);
@@ -1563,6 +1563,20 @@ async function checkConversationStream(page: Page): Promise<void> {
       ];
       for (const selector of required) {
         if (!stream.querySelector(selector)) issues.push(`Stream fixture is missing ${selector}`);
+      }
+      const quoteMessages = [...stream.querySelectorAll(".chat-message.msg--brain:has(.chat-actions .message-quote)")];
+      if (!quoteMessages.some((message) => message.querySelector(".msg-text")?.textContent === "灌溉系统的检查安排在明天上午。")
+        || !quoteMessages.some((message) => message.querySelector(".msg-text pre"))) {
+        issues.push("Stream fixture needs short and long brain bubbles with quote buttons");
+      }
+      for (const message of quoteMessages) {
+        const body = message.querySelector(".msg-text")!;
+        const bubble = body.getBoundingClientRect();
+        const button = message.querySelector(".chat-actions .message-quote")!.getBoundingClientRect();
+        const gap = button.left - bubble.right;
+        if (gap < -0.5 || gap > 8 || Math.abs(button.bottom - bubble.bottom) > 0.5 || button.width < 28 || button.height < 28) {
+          issues.push(`Brain quote button is not beside the bubble's bottom-right corner or is smaller than 28px (${body.textContent?.slice(0, 32)})`);
+        }
       }
       const row = document.createElement("div");
       row.style.width = "200%";

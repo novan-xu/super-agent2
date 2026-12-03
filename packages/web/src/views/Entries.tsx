@@ -80,8 +80,10 @@ const BrainText = memo(function BrainText({
   return (
     <div className="msg msg--brain chat-message">
       {topic}
-      <div className="chat-actions">{action}</div>
-      <TextBody text={entry.text} live={live} />
+      <div className="chat-message-row">
+        <div className="chat-actions">{action}</div>
+        <TextBody text={entry.text} live={live} />
+      </div>
     </div>
   );
 });
@@ -145,7 +147,13 @@ function Notice({ entry, topic, action }: { readonly entry: NoticeEntry; readonl
   if (entry.source !== undefined) {
     return <div className="source-message">
       <div className="source-line">{text("message.fromSource")} <Icon name="inbox" size={14} /> {entry.source} {clockOf(entry.at)} <Icon name="down" size={14} /></div>
-      <div className="msg msg--brain chat-message">{topic}<div className="chat-actions">{action}</div><div className="msg-text msg-plain">{entry.text}</div></div>
+      <div className="msg msg--brain chat-message">
+        {topic}
+        <div className="chat-message-row">
+          <div className="chat-actions">{action}</div>
+          <div className="msg-text msg-plain">{entry.text}</div>
+        </div>
+      </div>
     </div>;
   }
   if (entry.worker === true) {
