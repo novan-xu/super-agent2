@@ -447,7 +447,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 
 
 
-.chat-message { position: relative; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.chat-message { position: relative; min-width: 0; }
 .chat-message .msg-text { box-sizing: border-box; width: fit-content; min-width: 0; max-width: 80%; padding: var(--space-3) var(--space-4); border-radius: 20px; overflow: hidden; }
 .chat-message.msg--me .msg-text { color: var(--accent-on); background: var(--accent); }
 .chat-message.msg--brain .msg-text {

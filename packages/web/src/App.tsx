@@ -139,6 +139,7 @@ interface RoutedPageProps {
   readonly localPins: readonly string[];
   readonly pinProject: (id: string, pinned: boolean) => Promise<boolean>;
   readonly visible?: boolean;
+  readonly mediaOpen: boolean;
   readonly shareProject: (project: Project) => void;
   readonly selectedTicket?: number | undefined;
   readonly pane?: number | undefined;
@@ -241,7 +242,7 @@ export function App() {
     : desktop && pageTitle !== "" ? `${pageTitle} · ${text("app.name")}` : text("app.name");
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { localPins, pinProject, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast };
+  const routed = { localPins, pinProject, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
@@ -295,7 +296,7 @@ export function App() {
   </FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
@@ -612,6 +613,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     >
       {inConversation || inTransfer ? (
         <ConversationView
+          mediaOpen={mediaOpen}
           waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
           conversation={conversationId}
           focusEntry={isTopic ? route.entry : undefined}
@@ -667,6 +669,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           <FlowsView projects={workProjects} selected={flowRepository} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
             flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={selectProject} topicChanged={setFlowTopic} update={page.flowsChanged}
             conversation={flowTopic === null ? null : <ConversationView
+              mediaOpen={mediaOpen}
               waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}

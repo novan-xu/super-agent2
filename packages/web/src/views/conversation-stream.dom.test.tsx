@@ -149,6 +149,45 @@ async function showAttachments(attachments: readonly (typeof media)[keyof typeof
 const popup = () => host.querySelector<HTMLDialogElement>("dialog.media-popup");
 const attachment = (name: string) => [...host.querySelectorAll<HTMLAnchorElement>(".msg-files a[download], .att-image")].find((link) => link.title === name || link.textContent?.includes(name))!;
 
+it("preserves the stream position when it resizes behind a media popup", async () => {
+  let resizeStream: (() => void) | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly resized: () => void) {}
+    observe(element: Element) {
+      if (element.classList.contains("stream")) resizeStream = this.resized;
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  await showAttachments([media.image]);
+  const stream = host.querySelector<HTMLElement>(".conv-main .stream")!;
+  let height = 500;
+  let scrollTop = 0;
+  Object.defineProperties(stream, {
+    scrollHeight: { get: () => 1000 },
+    clientHeight: { get: () => height },
+    scrollTop: { get: () => scrollTop, set: (value: number) => { scrollTop = Math.min(value, 1000 - height); } },
+  });
+  await act(async () => {
+    stream.scrollTop = 480;
+    stream.dispatchEvent(new Event("scroll"));
+    attachment(media.image.name).click();
+  });
+  expect(popup()?.open).toBe(true);
+  height = 440;
+  await act(async () => resizeStream!());
+  expect(stream.scrollTop).toBe(480);
+  await act(async () => {
+    stream.scrollTop = 540;
+    stream.dispatchEvent(new Event("scroll"));
+  });
+  await act(async () => history.back());
+  expect(popup()).toBeNull();
+  expect(stream.scrollTop).toBe(480);
+  await act(async () => resizeStream!());
+  expect(stream.scrollTop).toBe(560);
+});
+
 it("opens images and videos in a popup and other attachments in another pane", async () => {
   await showAttachments([media.image, media.notes, media.photo, media.video]);
   const panes = () => [...host.querySelectorAll(".workspace-pane")];
