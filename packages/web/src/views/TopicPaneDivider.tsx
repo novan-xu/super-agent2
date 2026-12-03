@@ -50,7 +50,7 @@ export function TopicPaneDivider({ controls }: { readonly controls: string }) {
 
   return <div ref={divider} className="topic-pane-divider" role="separator" tabIndex={0}
     aria-label={text("projects.resize")} aria-orientation="vertical" aria-controls={controls}
-    aria-valuemin={minWidth} aria-valuemax={limit} aria-valuenow={width} aria-valuetext={`${width} px`}
+    aria-valuemin={minWidth} aria-valuemax={limit} aria-valuenow={width} aria-valuetext={text("projects.width", { width })}
     data-dragging={preview !== null || undefined}
     onDoubleClick={() => save(defaultWidth)}
     onPointerDown={(event) => {
