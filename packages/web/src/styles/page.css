@@ -425,14 +425,10 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .project-select-empty { margin: 0; padding: var(--openbot-space-1-5) var(--ui-menu-inset); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); }
 .ui-menu-search.search-field { height: var(--openbot-control-md); margin-bottom: var(--ui-menu-padding); }
 .wb-canvas { container: wb-canvas / inline-size; }
-.wb-toolbar { position: sticky; top: calc(var(--space-4) * -1); z-index: 4; display: flex; align-items: center; min-height: var(--shell-header); margin: calc(var(--space-4) * -1) calc(var(--space-4) * -1) var(--space-2); padding: 3px var(--openbot-space-2); pointer-events: none; }
+.wb-toolbar { position: sticky; top: calc(var(--space-4) * -1); z-index: 4; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2); margin: calc(var(--space-4) * -1) calc(var(--space-4) * -1) var(--space-3); padding: var(--space-3) var(--space-3) 0; pointer-events: none; }
 .wb-toolbar-bar { flex-wrap: nowrap; }
-.wb-phase-key { display: flex; flex: 0 1 auto; align-items: center; gap: var(--openbot-space-1-5); min-width: 0; height: var(--control-sm); overflow: hidden; padding-inline: var(--openbot-space-2); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); white-space: nowrap; }
-.wb-phase-key span + span::before { content: "·"; margin-inline-end: var(--openbot-space-1-5); color: var(--openbot-text-dim); }
-.wb-toolbar-actions { display: flex; flex: none; align-items: center; gap: 2px; }
+.wb-toolbar-actions.canvas-hud { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .wb-rearrange.ui-button { color: var(--openbot-text-secondary); }
-@container wb-canvas (max-width: 640px) { .wb-phase-key { display: none; } }
-@container wb-canvas (max-width: 380px) { .wb-toolbar-bar, .wb-toolbar-actions { flex-wrap: wrap; } }
 .wb-push.switch-label { padding-inline: var(--openbot-space-2); border-radius: var(--openbot-radius-pill); }
 .wb-push.switch-label > label { font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); }
 .wb-toolbar-actions .push-note { height: var(--openbot-control-md); }

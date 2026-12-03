@@ -337,8 +337,7 @@ const views = {
   "workbench-canvas": {
     route: { view: "tickets" },
     ready: ".wb-card",
-    targets: { ...canvas, "project dropdown": ".wb-project", "graph gutters": ".wb-gutter" },
-    desktop: { "phase legend": ".wb-phase-key" },
+    targets: { ...canvas, "project dropdown": ".wb-project", "board actions": ".wb-toolbar-actions", "graph gutters": ".wb-gutter" },
   },
   "workbench-portrait": {
     route: { view: "home" },
@@ -965,8 +964,8 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
             const header = pane.querySelector(".preset-header, .conversation-header, .flows-head");
             if (header === null) continue;
             const box = header.getBoundingClientRect();
-            const host = header.closest(".wb-canvas, .flows")?.getBoundingClientRect().width ?? Infinity;
-            const wraps = header.matches(".wb-toolbar") ? host <= 380 : header.matches(".flows-head") && host <= 600;
+            const host = header.closest(".flows")?.getBoundingClientRect().width ?? Infinity;
+            const wraps = header.matches(".flows-head") && host <= 600;
             if (Math.abs(box.top - top) > 0.5 || !wraps && Math.abs(box.height - 38) > 0.5) issues.push(`The first row of a pane spans ${box.top.toFixed(1)}–${box.bottom.toFixed(1)} below a pane starting at ${top.toFixed(1)}`);
           }
           if (document.querySelector(".workspace-tabs, .workspace-tab, .workspace-pane-bar") !== null) issues.push("A pane tab row is still rendered");
@@ -1670,7 +1669,7 @@ function headerRowProblems(): string[] {
   const problems: string[] = [];
   const panes = [...document.querySelectorAll(".workspace-pane")].filter(visible);
   if (document.querySelector(".workspace-tabs, .workspace-tab, .workspace-pane-bar") !== null) problems.push("a pane still renders a tab row");
-  const headers = ".sidebar-topbar, .conversation-header, .wb-toolbar, .flows-head, .conv--transfer .conv-bar, .fv-header";
+  const headers = ".sidebar-topbar, .conversation-header, .flows-head, .conv--transfer .conv-bar, .fv-header";
   const rows = panes.flatMap((pane, index) => {
     const sheet = pane.querySelector(".workspace-content")!;
     const content = { top: sheet.getBoundingClientRect().top + sheet.clientTop };
@@ -1680,8 +1679,8 @@ function headerRowProblems(): string[] {
     return found.map((element) => {
       const box = element.getBoundingClientRect();
       const name = element.classList[0] ?? element.tagName;
-      const host = element.closest(".wb-canvas, .flows")?.getBoundingClientRect().width ?? Infinity;
-      const wraps = element.matches(".wb-toolbar") ? host <= 380 : element.matches(".flows-head") && host <= 600;
+      const host = element.closest(".flows")?.getBoundingClientRect().width ?? Infinity;
+      const wraps = element.matches(".flows-head") && host <= 600;
       if (Math.abs(box.top - content.top) > 0.5) problems.push(`pane ${index + 1} ${name} starts at ${box.top.toFixed(1)}, not at the top of its pane (${content.top.toFixed(1)})`);
       if (!wraps && Math.abs(box.height - 38) > 0.5) problems.push(`pane ${index + 1} ${name} is ${box.height.toFixed(1)}px tall, not 38px`);
       return { pane: index + 1, name, box, wraps };
@@ -1764,10 +1763,8 @@ function boardToolbarProblems(): string[] {
       const host = toolbar.closest(area)!;
       const room = host.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      const controls = [...toolbar.querySelectorAll(":scope > .ui-button, :scope > * > :is(.ui-button, .switch-label, .push-note)")].filter(visible)
+      const controls = [...toolbar.querySelectorAll(":scope > :is(.ui-button, .switch-label, .push-note), :scope > * > :is(.ui-button, .switch-label, .push-note)")].filter(visible)
         .map((element) => ({ name: element.getAttribute("aria-label") ?? (element.textContent?.trim() || element.className), box: element.getBoundingClientRect() }));
-      const legend = toolbar.querySelector(".wb-phase-key");
-      const parts = legend === null || !visible(legend) ? controls : [...controls, { name: "legend", box: legend.getBoundingClientRect() }];
       if (controls.length === 0) problems.push(`the ${name} toolbar has no controls`);
       if (bar.left < room.left - 0.5 || bar.right > room.right + 0.5) problems.push(`the ${name} toolbar (${bar.left.toFixed(1)}–${bar.right.toFixed(1)}) leaves its ${room.width.toFixed(0)}px pane (${room.left.toFixed(1)}–${room.right.toFixed(1)})`);
       if (getComputedStyle(toolbar).backdropFilter === "none") problems.push(`the ${name} toolbar does not float over the canvas`);
@@ -1775,12 +1772,28 @@ function boardToolbarProblems(): string[] {
         if (Math.abs(control.box.height - controls[0]!.box.height) > 0.5) problems.push(`${name} control ${control.name} is ${control.box.height.toFixed(1)}px tall, ${controls[0]!.name} is ${controls[0]!.box.height.toFixed(1)}px`);
       }
       const middle = (box: DOMRect) => box.top + box.height / 2;
-      if (room.width > (name === "board" ? 380 : 600) && parts.some((part) => Math.abs(middle(part.box) - middle(parts[0]!.box)) > 1)) problems.push(`${name} toolbar parts do not share one line in a ${room.width.toFixed(0)}px pane: ${parts.map((part) => `${part.name} ${middle(part.box).toFixed(1)}`).join(", ")}`);
-      if (legend !== null && room.width <= 640 && visible(legend)) problems.push(`the board legend stays in a ${room.width.toFixed(0)}px pane`);
-      for (const part of parts) {
+      if (room.width > (name === "board" ? 380 : 600) && controls.some((part) => Math.abs(middle(part.box) - middle(controls[0]!.box)) > 1)) problems.push(`${name} toolbar parts do not share one line in a ${room.width.toFixed(0)}px pane: ${controls.map((part) => `${part.name} ${middle(part.box).toFixed(1)}`).join(", ")}`);
+      if (name === "board" && bar.top - room.top < 8) problems.push(`a board toolbar group sits ${(bar.top - room.top).toFixed(1)}px below the top of its canvas`);
+      for (const part of controls) {
         if (part.box.left < bar.left - 0.5 || part.box.right > bar.right + 0.5 || part.box.top < bar.top - 0.5 || part.box.bottom > bar.bottom + 0.5) problems.push(`${name} control ${part.name} leaves the toolbar`);
       }
     }
+  }
+  for (const canvas of [...document.querySelectorAll(".wb-canvas")].filter(visible)) {
+    const left = canvas.getBoundingClientRect().left + canvas.clientLeft;
+    const right = left + canvas.clientWidth;
+    const actions = canvas.querySelector(".wb-toolbar-actions");
+    const project = canvas.querySelector(".wb-toolbar-project");
+    if (actions === null || !visible(actions)) {
+      problems.push("the board has no action group");
+      continue;
+    }
+    const end = actions.getBoundingClientRect();
+    if (right - end.right > 16) problems.push(`the board actions end ${(right - end.right).toFixed(1)}px before the right edge of the canvas`);
+    if (project === null || !visible(project)) continue;
+    const start = project.getBoundingClientRect();
+    if (start.left - left > 16) problems.push(`the board repository dropdown starts ${(start.left - left).toFixed(1)}px after the left edge of the canvas`);
+    if (Math.min(start.right, end.right) - Math.max(start.left, end.left) > 0.5 && Math.min(start.bottom, end.bottom) - Math.max(start.top, end.top) > 0.5) problems.push("the board repository dropdown overlaps the board actions");
   }
   return problems;
 }

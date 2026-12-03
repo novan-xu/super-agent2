@@ -1241,9 +1241,9 @@ The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
 It is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
-Below the tabs, a floating OpenBot HUD over the ticket canvas holds the repository dropdown, the 等待·执行·验证·合并 legend, the 通知 switch, 编排 and 全部开始.
+Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and the 通知 switch, 编排 and 全部开始 at the top right.
 The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部, 日常 and the pinned repositories first, and adds a search field when the list is long.
-The legend is the first part to go in a narrow pane, and below 380 px of canvas width the HUD wraps rather than leaving the pane.
+In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
 The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
 待办 and 流程 lay out by the width of their pane rather than the window.
