@@ -4961,6 +4961,6 @@ Deleting only the old filter would let any still-configured key reach those proc
 
 ## 2026-12-03 — Desktop repository list width (#543)
 
-- **Chosen:** Save one browser-local width for the desktop repository list across conversation and transfer pages.
-- **Why:** These pages share the list, and a narrower workspace can cap it at half the pane while preserving the saved preference for a wider workspace.
-- **Other options:** Keep a separate width for each page or share the width between devices through hub settings.
+Save one browser-local width for the desktop repository list across conversation and transfer pages.
+These pages share the list, and a narrower workspace can cap it at half the pane while preserving the saved preference for a wider workspace.
+Other options were to keep a separate width for each page or share the width between devices through hub settings.
