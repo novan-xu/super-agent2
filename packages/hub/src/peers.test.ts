@@ -660,7 +660,7 @@ it("hands filed issues to the paired installation, which arranges them while the
     repository, kind: "feature", title, summary: title,
     issues: [{ repository, number, title, summary: title, url: `https://github.com/${repository}/issues/${number}` }],
   });
-  const notices = (hub: Hub, topic: string) => hub.conversations.entries(topic).filter(({ kind }) => kind === "notice").map(({ text }) => text);
+  const notices = (hub: Hub, topic: string) => hub.conversations.entries(topic).flatMap((entry) => entry.kind === "notice" ? [entry.text] : []);
   const outbox = (hub: Hub) => hub.database.connection.prepare("SELECT target, item, id, payload FROM peer_outbox ORDER BY seq").all();
   const arrivals = (hub: Hub, source: string) => hub.conversations.list().filter(({ title }) => title === `来自${source}的交接`);
 
