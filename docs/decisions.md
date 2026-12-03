@@ -4835,6 +4835,16 @@ Keep environment variables ending in `_ADMIN_KEY` out of the inherited environme
 This keeps credentials from older installations out of those processes even after the cost reader and its key configuration are removed.
 Deleting only the old filter would let any still-configured key reach those processes.
 
+## 2026-12-02 — To-do dividers and bottom add box (#531)
+
+- **Chosen:** Make 待办 a page that fills its frame, scroll only the list, and keep the composer-style add box below the list in the content column.
+- **Why:** The owner asked for the add box at the bottom of the page, styled like the conversation composer, and laying it out like that composer keeps it above the phone tab bar and the on-screen keyboard.
+- **Other options:** Keep the whole page scrolling and make the add box sticky over the list, which needs a background that matches each surface behind it.
+
+- **Chosen:** Disable the round `+` button while the title is empty or a save is running, and show save errors just above the add box.
+- **Why:** This matches the conversation composer's send button, so an empty Enter does nothing instead of raising a browser validation bubble, and the error appears where the owner just typed.
+- **Other options:** Keep the required field with its validation bubble and the errors at the top of the list.
+
 ## 2026-12-02 — Board toolbar groups (#528)
 
 - **Chosen:** Split the board toolbar into a repository dropdown HUD at the top left and an action HUD at the top right, both 12 px below the top of the canvas, and drop the 等待·执行·验证·合并 legend.
