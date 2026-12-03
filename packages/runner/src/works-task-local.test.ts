@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFi
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { projectRootVariable, writeRootsVariable } from "@super-agent2/programs";
-import { LocalRunRecord, localRunLockFile } from "@super-agent2/protocol";
+import { LocalRunRecord } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { taskPaths } from "./task.js";
@@ -55,7 +55,7 @@ describe("a task in a local project", () => {
     expect(prompt).toContain("never change a file outside the folder in place");
     expect(readFileSync(join(runFolder, "input", "notice.txt"), "utf8")).toBe("你好，世界。");
     expect(git(path, "log", "-1", "--format=%s")).toBe(`Owner changes before ${run}`);
-    expect(existsSync(join(path, localRunLockFile))).toBe(true);
+    expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(true);
     writeFileSync(join(runFolder, "output", "result.md"), "Exported.\n");
     writeFileSync(join(runFolder, "output", "layers.pdf"), "drawing");
     writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
@@ -82,7 +82,7 @@ describe("a task in a local project", () => {
     expect(git(path, "log", "--format=%s", "-3").split("\n")).toEqual([`Run ${run}: Export the layers`, `Owner changes before ${run}`, "Create the standard local project structure"]);
     expect(git(path, "status", "--porcelain")).toBe("");
     expect(LocalRunRecord.parse(JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8")))).toMatchObject({ ticket: 70, reference: "ae-2026-11-70", outcome: "done" });
-    expect(existsSync(join(path, localRunLockFile))).toBe(false);
+    expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(false);
     expect(existsSync(join(projectsDir, "_agent"))).toBe(false);
     works.receive({ type: "work.stop", ticket: 70, save: false, remove: true });
     await works.idle();
@@ -108,7 +108,7 @@ describe("a task in a local project", () => {
     expect(reason).toContain("AGENTS.md: changed, but it is read-only (AGENTS.md)");
     expect(reason).toContain("docs/status.md: not updated in the run");
     expect(git(path, "log", "-1", "--format=%s")).toBe("Create the standard local project structure");
-    expect(existsSync(join(path, localRunLockFile))).toBe(true);
+    expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(true);
     works.receive({ type: "work.task", task: { ...localTask(74, path), attempt: 2, note: "Restore AGENTS.md and update the status." } });
     const first = handle;
     await programs.changed.until(() => programs.last() !== first && programs.last().prompts.length === 1);
@@ -121,7 +121,7 @@ describe("a task in a local project", () => {
     handle.emit({ type: "turn.finished", outcome: "completed" });
     expect(await ended(74, 2)).toMatchObject({ kind: "delivered", run: { run, checks: { passed: true } } });
     expect(git(path, "log", "--format=%s", "-2").split("\n")).toEqual([`Run ${run}: Export the layers`, "Create the standard local project structure"]);
-    expect(existsSync(join(path, localRunLockFile))).toBe(false);
+    expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(false);
   });
 
   it("refuses to start a run while the project fails its own check", async () => {
@@ -133,7 +133,7 @@ describe("a task in a local project", () => {
     const refused = await ended(75);
     expect(refused).toMatchObject({ kind: "failed", failure: "prepare" });
     expect(refused.kind === "failed" ? refused.reason : "").toContain("docs/status.md:3:");
-    expect(existsSync(join(path, localRunLockFile))).toBe(false);
+    expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(false);
   });
 
   it("refuses a second ticket while another holds the project, and frees it when the holder is removed", async () => {
@@ -144,10 +144,10 @@ describe("a task in a local project", () => {
     works.receive({ type: "work.task", task: localTask(72, path) });
     const refused = await ended(72);
     expect(refused).toMatchObject({ kind: "failed", failure: "prepare" });
-    expect(refused.kind === "failed" ? refused.reason : "").toContain("Only one task runs in a local project at a time");
+    expect(refused.kind === "failed" ? refused.reason : "").toContain("Only one task runs in a workstream at a time");
     works.receive({ type: "work.stop", ticket: 71, save: false, remove: true });
     await works.idle();
-    expect(existsSync(join(path, localRunLockFile))).toBe(false);
+    expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(false);
     expect(existsSync(join(path, "AGENTS.md"))).toBe(true);
   });
 

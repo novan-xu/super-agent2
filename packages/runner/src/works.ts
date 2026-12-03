@@ -12,6 +12,7 @@ import {
   type ProgramSettings,
   type PromptImage,
   boundaryEnvironment,
+  workstreamRootVariable,
   projectRootVariable,
   type WorkerAdapter,
   writeRootsVariable,
@@ -418,7 +419,7 @@ export function createWorks(options: WorksOptions): Works {
 
   const placeOf = (work: Work, assignment: TaskAssignment) => {
     const local = work.record.local;
-    return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run, folder: runFolderPath(local.workstream, local.run), workstream: local.workstream });
+    return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run, folder: runFolderPath(local.workstream, local.run), workstream: local.workstream, sources: local.sources, notes: local.notes });
   };
 
   const projectGit = <T>(body: (git: Git) => Promise<T>): Promise<T> => {
@@ -815,6 +816,7 @@ export function createWorks(options: WorksOptions): Works {
     const boundary = work.record.kind === "task" ? work.boundary : undefined;
     delete environment[writeRootsVariable];
     delete environment[projectRootVariable];
+    delete environment[workstreamRootVariable];
     if (boundary !== undefined) Object.assign(environment, boundaryEnvironment(boundary));
     const program = find(engineExecutables[task.engine]);
     if (program === undefined) {
@@ -1065,7 +1067,7 @@ ${output}` },
   };
 
   const openRun = async (work: Work, task: TaskAssignment, target: NonNullable<TaskAssignment["localProject"]>): Promise<string | undefined> => {
-    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }) }));
+    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }), ...(target.workstream === undefined ? {} : { workstream: target.workstream }) }));
     if (work.assignment !== task || work.stopping) return undefined;
     if (!opened.ok) {
       await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });
@@ -1084,7 +1086,10 @@ ${output}` },
   const writeBoundary = async (work: Work, task: TaskAssignment, projectRoot: string): Promise<WriteBoundary> => {
     const program = task.engine === "codex" ? find(engineExecutables.codex) : undefined;
     const sandbox = program !== undefined && await probeSandbox(program, mergeEnvironment(clean, {}), projectRoot).catch(() => false);
-    return { projectRoot, writeRoots: localWriteRoots(work.paths), enforcement: writeEnforcement(task.engine, sandbox) };
+    const local = work.record.local;
+    const workstreamRoot = local?.workstream === null || local?.workstream === undefined ? undefined : join(projectRoot, local.workstream.path);
+    const roots = workstreamRoot === undefined || local === null ? localWriteRoots(work.paths) : localWriteRoots(work.paths, undefined, [workstreamRoot, join(projectRoot, "inputs"), join(projectRoot, ".superagent2", "backup", local.run)]);
+    return { projectRoot, ...(workstreamRoot === undefined ? {} : { workstreamRoot }), writeRoots: roots, enforcement: writeEnforcement(task.engine, sandbox) };
   };
 
   const beginTask = async (work: Work, task: TaskAssignment) => {

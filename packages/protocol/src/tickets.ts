@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ScreenshotSet } from "./ui-screenshots.js";
 import { ConversationId } from "./conversations.js";
 import { ProjectName, RepositoryName } from "./repositories.js";
+import { TicketWorkstream } from "./local-workstreams.js";
 import { TicketDecision, TicketReviewCount } from "./decisions.js";
 import { GeneratedText } from "./generated.js";
 import { ProgramId } from "./runner.js";
@@ -211,6 +212,7 @@ export const Ticket = z.object({
   light: LightTaskMode.optional(),
   repository: RepositoryName.nullable(),
   project: ProjectName.optional(),
+  workstream: TicketWorkstream.optional(),
   scheduleRun: z.uuid().optional(),
   issues: z.array(TicketIssue),
   title: GeneratedText,

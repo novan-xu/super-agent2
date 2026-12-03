@@ -33,6 +33,7 @@ export interface TaskTicketRequest {
   readonly materials: readonly TaskMaterial[];
   readonly repository?: string | undefined;
   readonly project?: string | undefined;
+  readonly workstream?: string | undefined;
   readonly commit?: string | undefined;
   readonly deploy?: boolean | undefined;
   readonly after?: readonly number[] | undefined;
@@ -296,6 +297,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
           form: "task",
           repository,
           project: request.project,
+          ...(request.workstream === undefined ? {} : { workstream: request.workstream }),
           issues: [],
           title: request.title,
           summary: request.summary,

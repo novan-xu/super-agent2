@@ -6,8 +6,13 @@ export const printable = (value: string) => !/[\x00-\x1f\x7f]/.test(value);
 
 export const relativeWithSlashes = (path: string) => !path.startsWith("/") && !path.includes("\\") && !/^[A-Za-z]:/.test(path) && !path.startsWith("~");
 
-export const WorkstreamId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/);
+export const projectLevel = "project";
+
+export const WorkstreamId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).refine((id) => id !== projectLevel, { message: `is reserved for project-level work` });
 export type WorkstreamId = z.infer<typeof WorkstreamId>;
+
+export const TicketWorkstream = z.union([WorkstreamId, z.literal(projectLevel)]);
+export type TicketWorkstream = z.infer<typeof TicketWorkstream>;
 
 export const projectLevelFolders: readonly string[] = ["AGENTS.md", "docs", "inputs", "shared", ".superagent2", ".git", ".gitattributes", ".gitignore", "node_modules"];
 
@@ -33,10 +38,15 @@ export const LocalSourcePath = z.string().min(1).max(1000)
 
 export const localSourceKinds = ["file", "folder"] as const;
 
+export const LocalSourceInclude = z.string().min(1).max(200)
+  .refine(printable, { message: "has a control character" })
+  .refine((pattern) => !pattern.startsWith("/") && !pattern.includes("\\") && !pattern.split("/").includes(".."), { message: "is not a pattern inside the folder" });
+
 export const LocalSource = z.strictObject({
   name: LocalSourceName,
   path: LocalSourcePath,
   kind: z.enum(localSourceKinds),
+  include: LocalSourceInclude.optional(),
 });
 export type LocalSource = z.infer<typeof LocalSource>;
 
@@ -73,6 +83,7 @@ export function resolveWorkstream(existing: readonly LocalWorkstream[], given: W
     if (given.id !== undefined) return { ok: false, reason: `The workstream id ${id} is already declared.` };
     id = `${base.slice(0, 36)}-${suffix}`;
   }
+  if (id === projectLevel) id = `${projectLevel}-work`;
   return { ok: true, workstream: { id, name: given.name, path } };
 }
 

@@ -384,7 +384,10 @@ export function runnerOwned(path: string, run: string, workstream: RunWorkstream
     || path.startsWith(`${localRunBackupFolder}/${run}/`);
 }
 
+export const projectLevelWritable: readonly string[] = ["AGENTS.md", "docs/**", "shared/**", ".superagent2/**", ".gitattributes", ".gitignore"];
+
 export function runPatterns(project: LocalProjectFileType, workstream: RunWorkstream | null): { readonly writable: string[]; readonly readOnly: string[]; readonly appendOnly: string[] } {
+  if (workstream === null) return { writable: [...projectLevelWritable], readOnly: [], appendOnly: expandPatterns(project.appendOnly, null) };
   const path = workstream?.path ?? null;
   return { writable: expandPatterns(project.writable, path), readOnly: expandPatterns(project.readOnly, path), appendOnly: expandPatterns(project.appendOnly, path) };
 }
@@ -414,7 +417,8 @@ export function checkRunPaths(project: LocalProjectFileType, run: string, change
         }
         const readOnly = patterns.readOnly.find((pattern) => matchesPattern(path, pattern));
         if (readOnly !== undefined) {
-          problems.push(`${path}: ${word}, but it is read-only (${readOnly})`);
+          const projectPart = workstream !== null && !insideFolder(path, workstream.path);
+          problems.push(`${path}: ${word}, but it is read-only (${readOnly})${projectPart ? "; the project level changes only in a project-level task, so restore it and ask for one in the report" : ""}`);
           continue;
         }
         if (!patterns.writable.some((pattern) => matchesPattern(path, pattern))) problems.push(`${path}: ${word} outside the writable paths`);

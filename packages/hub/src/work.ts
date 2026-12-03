@@ -1,4 +1,4 @@
-import { ticketReference } from "@super-agent2/protocol";
+import { ticketReference, projectLevel } from "@super-agent2/protocol";
 import type { GitHubAccount } from "@super-agent2/protocol";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -112,6 +112,24 @@ export type MessageOutcome = { readonly ok: true; readonly id: string; readonly 
 type DeliveredEvent = Extract<WorkEvent, { readonly kind: "delivered" }>;
 type FinishedEvent = Extract<WorkEvent, { readonly kind: "finished" }>;
 type FileHandback = DeliveredEvent | FinishedEvent;
+
+const HolderRow = z.object({ id: z.number().int(), workstream: z.string().nullable(), state: z.string(), started: z.number().int() });
+
+export function workstreamsConflict(mine: string | null, theirs: string | null): boolean {
+  return mine === null || theirs === null || mine === projectLevel || theirs === projectLevel || mine === theirs;
+}
+
+function holdReason(ticket: Ticket, holder: Ticket): string {
+  const project = ticket.project ?? "";
+  const where = (workstream: string | undefined) => workstream === undefined ? "" : workstream === projectLevel ? " at the project level" : ` in the workstream ${workstream}`;
+  if (holder.workstream === projectLevel) {
+    return `Ticket ${ticketReference(holder)} works at the project level of the local project ${project}. This ticket starts when it finishes, because no workstream runs while the project level changes.`;
+  }
+  if (ticket.workstream === projectLevel) {
+    return `Ticket ${ticketReference(holder)} is running${where(holder.workstream)} of the local project ${project}. This project-level ticket starts when no workstream of the project runs.`;
+  }
+  return `Ticket ${ticketReference(holder)} is running${where(holder.workstream)} of the local project ${project}. This ticket starts when it finishes, because only one task runs in a workstream at a time.`;
+}
 
 function localProjectOf(ticket: Ticket): string | undefined {
   return ticket.repository === null && ticket.project !== undefined && isLocalProjectId(ticket.project) ? ticket.project : undefined;
@@ -277,11 +295,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const updateState = connection.prepare("UPDATE ticket_attempts SET state = ? WHERE ticket_id = ? AND attempt = ?");
   const updateStarted = connection.prepare("UPDATE ticket_attempts SET state = 'preparing', started_at = COALESCE(started_at, ?), unreachable_since = NULL, reason = NULL WHERE ticket_id = ? AND attempt = ?");
   const updateQueueReason = connection.prepare("UPDATE ticket_attempts SET reason = ? WHERE ticket_id = ? AND attempt = ?");
-  const selectProjectHolder = connection.prepare(
-    `SELECT t.id AS id FROM tickets t WHERE t.repository IS NULL AND t.project = ? COLLATE NOCASE AND t.id <> ? AND t.state NOT IN (${finishedTicketStates.map(() => "?").join(", ")})
-      AND EXISTS (SELECT 1 FROM ticket_attempts a WHERE a.ticket_id = t.id AND a.started_at IS NOT NULL)
+  const selectProjectHolders = connection.prepare(
+    `SELECT t.id AS id, t.workstream AS workstream, t.state AS state,
+        EXISTS (SELECT 1 FROM ticket_attempts a WHERE a.ticket_id = t.id AND a.started_at IS NOT NULL) AS started
+      FROM tickets t WHERE t.repository IS NULL AND t.project = ? COLLATE NOCASE AND t.id <> ? AND t.state NOT IN (${finishedTicketStates.map(() => "?").join(", ")})
       AND NOT EXISTS (SELECT 1 FROM ticket_repairs r WHERE r.repairs = t.id)
-      ORDER BY t.id LIMIT 1`,
+      ORDER BY t.id`,
   );
   const moveQueued = connection.prepare("UPDATE ticket_attempts SET machine = ?, reason = NULL WHERE ticket_id = ? AND attempt = ?");
   const updateEnded = connection.prepare("UPDATE ticket_attempts SET state = ?, ended_at = ?, failure = ?, reason = ? WHERE ticket_id = ? AND attempt = ?");
@@ -499,7 +518,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (project === undefined || !project.active) {
         return `The local project ${projectId} of ticket ${ticketReference(ticket)} is not registered or not active`;
       }
-      localProject = { id: project.id, path: project.path };
+      localProject = { id: project.id, path: project.path, ...(ticket.workstream === undefined ? {} : { workstream: ticket.workstream }) };
     }
     const flow = options.flowPlan?.(ticket.id);
     const edits = localProject === undefined ? undefined : options.projectEdits?.(ticket.id);
@@ -551,8 +570,13 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const projectHolder = (ticket: Ticket): Ticket | undefined => {
     const project = localProjectOf(ticket);
     if (project === undefined) return undefined;
-    const row = selectProjectHolder.get(project, ticket.id, ...finishedTicketStates);
-    return row === undefined ? undefined : tickets.get(z.object({ id: z.number().int() }).parse(row).id);
+    const rows = z.array(HolderRow).parse(selectProjectHolders.all(project, ticket.id, ...finishedTicketStates));
+    const mine = ticket.workstream ?? null;
+    const holder = rows.find((row) => {
+      if (row.started === 1) return workstreamsConflict(mine, row.workstream);
+      return mine !== projectLevel && row.workstream === projectLevel && row.id < ticket.id && row.state === "working";
+    });
+    return holder === undefined ? undefined : tickets.get(holder.id);
   };
 
   const startOf = (ticket: Ticket, attempt: Attempt): WorkMessageToRunner | string => {
@@ -646,7 +670,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       const loaded = report?.load?.high === true;
       const holder = projectHolder(ticket);
       const reason = holder !== undefined
-        ? `Ticket ${ticketReference(holder)} is running in the local project ${ticket.project ?? ""}. This ticket starts when it finishes, because only one task runs in a local project at a time.`
+        ? holdReason(ticket, holder)
         : loaded ? `${attempt.machine} is under high load. Work starts when its load falls.` : null;
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));

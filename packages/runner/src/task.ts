@@ -337,6 +337,8 @@ export interface LocalProjectPlace {
   readonly run: string;
   readonly folder: string;
   readonly workstream: { readonly id: string; readonly path: string } | null;
+  readonly sources?: readonly { readonly name: string; readonly path: string; readonly copy: string; readonly kind: string }[];
+  readonly notes?: readonly string[];
 }
 
 export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"], commit: string | null, machine: string | undefined, deployment?: DeploymentFile, project?: LocalProjectPlace): TaskPlace {
@@ -355,6 +357,19 @@ export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"]
   };
 }
 
+function sourceLines(project: LocalProjectPlace): string[] {
+  const sources = project.sources ?? [];
+  const notes = project.notes ?? [];
+  if (sources.length === 0 && notes.length === 0) return [];
+  return [
+    ...(sources.length === 0 ? [] : [
+      "The runner copied the registered external sources into the project for this run; work on these copies and never on the originals:",
+      ...sources.map((source) => `- ${source.name} (${source.kind} ${source.path}): ${source.copy}`),
+    ]),
+    ...notes.map((note) => `- Not copied: ${note}.`),
+  ];
+}
+
 export function localProjectLines(place: TaskPlace): string[] {
   const project = place.project;
   if (project === undefined) return [];
@@ -368,7 +383,10 @@ export function localProjectLines(place: TaskPlace): string[] {
     ...(workstream === null ? [] : [`You work in its workstream ${workstream.id}, whose folder is ${workstream.path} in the project; change nothing outside that folder except by adding new material under inputs.`]),
     `Your run folder is ${place.scratch} (${project.folder} in the project): your material is in its input folder and the files you hand back go in its output folder.`,
     `Read AGENTS.md, docs/status.md, ${docs}/status.md, ${docs}/method.md and ${docs}/log.md in the project first. At the end, update ${docs}/status.md with where the work stands and where to resume${workstream === null ? "" : `, and append one entry at the end of ${docs}/log.md for this run`}.`,
-    "The project-level shared folder, the other workstreams and the registered external sources are for reading only.",
+    workstream === null
+      ? "You work at the project level: change only AGENTS.md, docs, shared and .superagent2, never a workstream folder; new material may be added under inputs."
+      : "The project level (AGENTS.md, docs, shared and .superagent2), the other workstreams and the registered external sources are for reading only; when the project level needs a change, say so in your report so that a project-level task can make it.",
+    ...sourceLines(project),
     "The owner's boundary rules:",
     "- Change files offline only inside the project folder. You may read files outside it, and copy them into the folder to change them there, but never change a file outside the folder in place.",
     "- A document the owner has open, for example a model open in Rhino reached through live MCP tools, may be changed live even when its file is outside the folder.",
