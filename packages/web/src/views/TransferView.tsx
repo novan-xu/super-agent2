@@ -1,11 +1,13 @@
 import { appPath, remoteName } from "../parts/app-path.js";
 import { text as t } from "@super-agent2/catalog";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { z } from "zod";
 import { Attachment, AttachmentUpload, Refusal } from "@super-agent2/protocol";
 import { useAttachments, AttachButton, PendingList, SentAttachments } from "../parts/Attachments.js";
 import { Spinner } from "../ui/Button.js";
 import { useComposerRows } from "./composer-rows.js";
+import { HeaderSlot } from "./header-slot.js";
 import type { Answer } from "../hub/api.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { Icon } from "../parts/icons.js";
@@ -70,6 +72,7 @@ export function TransferView() {
   const following = useRef(true);
   const older = useRef<{ height: number; top: number } | null>(null);
   const preview = useFilePreview();
+  const headerSlot = useContext(HeaderSlot);
   const openFile = (file: Attachment) => {
     picker.current?.close();
     preview?.([{ name: file.name, size: file.size, mime: file.mediaType, url: filePath(file.id) }], 0);
@@ -114,9 +117,10 @@ export function TransferView() {
     if (!window.confirm(t("transfer.deleteConfirm"))) return;
     try { const response = await fetch(appPath(`/api/transfer/${seq}`), { method: "DELETE" }); if (!response.ok) throw new Error(); await load(); } catch { setError(t("transfer.deleteFailed")); }
   };
-  return <div className="conv conv--transfer"><div className="conv-main"><div className="conv-bar">
-    <div className="conv-toolbar"><button className="ui-button ui-button-variant-ghost ui-button-size-sm conv-pick transfer-files-button" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>{t("transfer.recentFiles")}<Icon name="down" size={16} /></button></div>
-  </div>
+  const filesButton = <button className="ui-button ui-button-variant-ghost ui-button-size-sm conv-pick transfer-files-button" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>{t("transfer.recentFiles")}<Icon name="down" size={16} /></button>;
+  return <div className="conv conv--transfer"><div className="conv-main">{headerSlot === null ? <div className="conv-bar">
+    <div className="conv-toolbar">{filesButton}</div>
+  </div> : createPortal(filesButton, headerSlot)}
     <div className="stream" ref={scroller} onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>
       <div className="stream-inner" role="log" aria-label={t("conversation.transfer")}>
       {more && items[0] !== undefined ? <button className="ui-button ui-button-variant-outline ui-button-size-sm stream-older" type="button" onClick={() => { const el = scroller.current; if (el !== null) { following.current = false; older.current = { height: el.scrollHeight, top: el.scrollTop }; } void load(items[0]?.seq); }}>{t("transfer.older")}</button> : null}

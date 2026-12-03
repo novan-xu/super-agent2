@@ -68,19 +68,17 @@ export function TextBody({ text: body, live }: { readonly text: string; readonly
 
 const BrainText = memo(function BrainText({
   entry,
-  lead,
   live,
   topic,
   action,
 }: {
   readonly entry: TextEntry;
-  readonly lead: boolean;
   readonly live: boolean;
   readonly topic?: ReactNode;
   readonly action?: ReactNode;
 }) {
   return (
-    <div className={lead ? "msg msg--brain chat-message" : "msg msg--brain chat-message msg--more"}>
+    <div className="msg msg--brain chat-message">
       {topic}
       <div className="chat-actions">{action}</div>
       <TextBody text={entry.text} live={live} />
@@ -216,7 +214,7 @@ export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move,
               aria-label={text("conversation.move")} title={text("conversation.move")} onClick={move}><Icon name="swap" size={16} /></button>}
           </>} match={match} quoted={quoted} split={split} />;
         case "text":
-          return <BrainText entry={entry} lead={item.lead} live={item.live} topic={topic} action={action} />;
+          return <BrainText entry={entry} live={item.live} topic={topic} action={action} />;
         case "notice":
           return <Notice entry={entry} topic={topic} action={action} />;
         case "delivery":

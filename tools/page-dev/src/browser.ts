@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -554,6 +554,23 @@ const views = {
     desktop: { "file picker": ".conv-pick" },
     after: (page, width, { previewName }) => showFile(page, page.locator(".conv--transfer .stream").getByText(previewName, { exact: true }), "html"),
   },
+  "composer-attachments": {
+    route: { view: "transfer" },
+    ready: '.conv--transfer .composer .composer-attachment[data-kind="file"][data-upload="done"]',
+    targets: {
+      ...composer,
+      "image attachment": '.composer .composer-attachment[data-kind="image"] img',
+      "file attachment": '.composer .composer-attachment[data-kind="file"] .composer-attachment-name',
+      "remove attachment": ".composer .ui-image-remove-button",
+    },
+    prepare: async (page) => {
+      await page.locator('.conv--transfer .composer input[type="file"]').setInputFiles([
+        { name: "greenhouse-north.png", mimeType: "image/png", buffer: await readFile(new URL("../../../packages/web/public/icons/icon-192.png", import.meta.url)) },
+        { name: "irrigation-checklist.txt", mimeType: "text/plain", buffer: Buffer.from("North bed: done\nSouth bed: tomorrow\n") },
+      ]);
+      await page.locator('.conv--transfer .composer .composer-attachment[data-kind="image"]').hover();
+    },
+  },
   settings: {
     route: { view: "settings" },
     ready: (width) => width === "phone" ? ".more-nav" : ".machine-load input",
@@ -740,6 +757,29 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
   });
 }
 
+async function checkStreamFade(page: Page): Promise<string[]> {
+  return page.locator(".conv-main > .stream").first().evaluate(async (stream) => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const range = () => stream.scrollHeight - stream.clientHeight;
+    if (range() < 100) return ["The conversation stream is too short to check its edge fade"];
+    const saved = stream.scrollTop;
+    const issues: string[] = [];
+    for (const [where, place] of [["top", () => 0], ["middle", () => range() / 2], ["bottom", range]] as const) {
+      stream.scrollTop = place();
+      await frame();
+      const style = getComputedStyle(stream);
+      const found = [style.getPropertyValue("--stream-fade-start"), style.getPropertyValue("--stream-fade-end")];
+      const expected = [Math.min(stream.scrollTop, 24), Math.min(range() - stream.scrollTop, 24)];
+      if (found.some((value, index) => !value.endsWith("px") || Math.abs(parseFloat(value) - expected[index]!) > 0.5)) {
+        issues.push(`The stream fade at the ${where} is ${found.join(" ")}, not ${expected.map((value) => `${value}px`).join(" ")}`);
+      }
+    }
+    stream.scrollTop = saved;
+    await frame();
+    return issues;
+  });
+}
+
 async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]> {
   return page.evaluate((narrow) => {
     const issues: string[] = [];
@@ -755,6 +795,16 @@ async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]>
       if (style.backgroundColor === background || style.backgroundColor === "rgba(0, 0, 0, 0)") {
         issues.push("Brain bubble has the same background as its pane");
         break;
+      }
+    }
+    for (const stream of document.querySelectorAll(".stream")) {
+      const messages = [...stream.querySelectorAll(".stream-item .chat-message")].filter((message) => message.getClientRects().length > 0);
+      for (let index = 1; index < messages.length; index++) {
+        const gap = messages[index]!.getBoundingClientRect().top - messages[index - 1]!.getBoundingClientRect().bottom;
+        if (gap < 8) {
+          issues.push(`Consecutive bubbles are ${gap.toFixed(1)}px apart`);
+          break;
+        }
       }
     }
     if (narrow) {
@@ -1482,7 +1532,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
     const checkBubbles = name === "code" || name === "daily";
-    if (mode.kind === "check" && checkBubbles) issues.push(...await checkBrainBubbles(page, phone));
+    if (mode.kind === "check" && checkBubbles) issues.push(...await checkBrainBubbles(page, phone), ...await checkStreamFade(page));
     if (mode.kind === "check" && checkBubbles && !phone) {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.waitForFunction(() => document.documentElement.dataset["theme"] === "dark");
@@ -1629,7 +1679,17 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         });
       }
       const file = join(mode.out, `${name}-${width}.png`);
-      await page.screenshot({ path: file, animations: "disabled" });
+      await page.evaluate(() => {
+        for (const animation of document.getAnimations()) {
+          if (animation.timeline !== document.timeline) continue;
+          try {
+            animation.finish();
+          } catch {
+            animation.cancel();
+          }
+        }
+      });
+      await page.screenshot({ path: file, animations: "allow" });
       process.stdout.write(`Saved ${file}\n`);
     }
   };
@@ -1741,7 +1801,7 @@ function composerProblems(): string[] {
   for (const composer of document.querySelectorAll(".workspace-pane .composer")) {
     if (!visible(composer)) continue;
     const box = composer.getBoundingClientRect();
-    for (const control of composer.querySelectorAll("button, label, select, textarea, .att-item")) {
+    for (const control of composer.querySelectorAll("button, label, select, textarea, .composer-attachment")) {
       if (!visible(control) || control.closest(".sr-only") !== null) continue;
       const part = control.getBoundingClientRect();
       if (part.width === 0) continue;
@@ -1939,7 +1999,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
       { name: "greenhouse-north.png", mimeType: "image/png", buffer: tinyPng },
       { name: "greenhouse-south.png", mimeType: "image/png", buffer: tinyPng },
     ]);
-    await composer.locator(".att-item").nth(1).waitFor();
+    await composer.locator(".composer-attachment").nth(1).waitFor();
     await composer.locator(".composer-send").waitFor();
     problems.push(...(await page.evaluate(composerProblems)).map((problem) => `${paneWidth.toFixed(0)}px pane, two attachments: ${problem}`));
     const header = code.locator(".conversation-header");
