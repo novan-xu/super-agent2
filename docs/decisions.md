@@ -5056,3 +5056,22 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Leave the workstream of flow runs to the flow binding of #559; until then a flow run of a local project uses the only workstream.
 - **Why:** A flow belongs to a workstream, so the binding decides it rather than a per-run field.
 - **Other options:** Add a workstream field to the flow run path now and replace it with the binding later.
+
+## 2026-12-03 — Handing filed issues to a paired installation (#562)
+
+- **Chosen:** The sender stops its pending tickets when the receiver's acceptance arrives, not when the hand-off delivery is acknowledged.
+- **Why:** The receiver must check its GitHub access before it can accept, and a refused hand-off has to leave the sender's tickets pending.
+  The acceptance travels back through the same durable outbox, so it survives an outage like the hand-off itself.
+- **Other options:** Check access inside the delivery acknowledgement, which would hold the exchange on a GitHub request, or stop the tickets on delivery and reopen them on refusal.
+
+- **Chosen:** The stopped ticket keeps the ordinary stopped state with the reason 已交给 followed by the peer's name, and the sender's notice names the stopped tickets but not the receiver's ticket codes.
+- **Why:** The workbench already shows a stop reason, and the receiving brain opens its tickets only after reading the issues, possibly after talking with its owner.
+- **Other options:** A distinct handed-off state with its own workbench treatment, or a second reply carrying the receiver's ticket codes once they exist.
+
+- **Chosen:** The receiver opens a new topic for each hand-off, assigned to the repository and titled after the source installation.
+- **Why:** Each hand-off is a separate need, and a fresh topic keeps its arrangement and the receiving owner's discussion apart from other work on the repository.
+- **Other options:** Post into the repository's most recent topic, which may be about something else.
+
+- **Chosen:** The receiver refuses when none of its GitHub accounts can read the first handed-off issue, whatever the reason the read failed.
+- **Why:** The sender's tickets stay pending and the owner can send the hand-off again, which is simpler than telling a missing permission from a passing outage.
+- **Other options:** Retry failures that do not look like a missing permission before refusing.

@@ -78,6 +78,8 @@ import type { Runners } from "./runners.js";
 import { CallParams, errorBody, handleMcp, type JsonRpcId, resultBody, streamableMcpVersions, type ToolReply } from "./mcp.js";
 import { transferToolDefinitions, type TransferTools } from "./transfer-tools.js";
 import type { OwnerActions } from "./owner-actions.js";
+import { handoffIssueLimit, handoffNoteLimit } from "./peer-exchange.js";
+import type { PeerHandoffs } from "./peer-handoffs.js";
 
 export const supportedMcpVersions = [...streamableMcpVersions, "2024-11-05"] as const;
 
@@ -119,6 +121,34 @@ const ArchiveTopicsArguments = z.strictObject({ topics: z.array(z.string().min(1
 const MergeTopicsArguments = z.strictObject({ destination: ConversationId, sources: z.array(ConversationId).min(1).max(100) });
 
 const CodeKind = z.enum(codeKinds);
+
+const HandoffArguments = z.strictObject({
+  ownerRequested: z.literal(true),
+  peer: z.string().trim().min(1),
+  repository: RepositoryName,
+  issues: z.array(z.number().int().positive()).min(1).max(handoffIssueLimit),
+  note: z.string().trim().min(1).max(handoffNoteLimit),
+});
+
+function handoffDefinition(peers: readonly string[]) {
+  return {
+    name: "hand_off_to_peer",
+    title: "Hand filed issues to a paired installation",
+    description: "Send open issues to a paired installation, whose brain opens, arranges and schedules the tickets there for its owner to start. Call only when the owner asks in the current message, and set ownerRequested to true. Pending local tickets for the issues stop as handed off once the peer accepts; started tickets are refused.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ownerRequested: { type: "boolean", const: true, description: "Set only when the owner asks in the current message to send this work to the other installation." },
+        peer: { type: "string", enum: [...peers], description: "The paired installation" },
+        repository: { type: "string", description: "The repository as owner/name" },
+        issues: { type: "array", items: { type: "integer", minimum: 1 }, minItems: 1, maxItems: handoffIssueLimit, description: "The open issue numbers to hand off" },
+        note: { type: "string", maxLength: handoffNoteLimit, description: "A short English note with the context from this topic: what the owner wants and any decisions worth knowing. Never difficulty, platform, chain order or dependencies." },
+      },
+      required: ["ownerRequested", "peer", "repository", "issues", "note"],
+      additionalProperties: false,
+    },
+  };
+}
 
 const FileArguments = z.object({
   repository: RepositoryName,
@@ -297,6 +327,7 @@ export interface ToolServerOptions {
   readonly todoTools?: TodoToolCall;
   readonly mailTriage?: MailTriage;
   readonly localProjects?: Pick<LocalProjects, "active">;
+  readonly handoffs?: PeerHandoffs;
   readonly localDeclared?: (project: string) => LocalProjectDeclared | undefined;
 }
 
@@ -1748,6 +1779,27 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         : { text: "Transfer tools require the owner's request in an active turn.", isError: true };
       return { status: 200, body: resultBody(id, { content: [{ type: "text", text: result.text }], isError: result.isError }) };
     }
+    if (name === "hand_off_to_peer" && options.handoffs !== undefined && options.tickets !== undefined) {
+      const reply = (text: string, isError: boolean): ToolReply =>
+        ({ status: 200, body: resultBody(id, { content: [{ type: "text", text: clip(text, 60_000) }], isError }) });
+      if (conversation === undefined || turn === undefined || !ownerTurn(conversation, turn, aborted)) {
+        return reply("This tool requires an active owner turn.", true);
+      }
+      if (args["ownerRequested"] !== true) {
+        return reply("Call only when the owner asks in the current message. An active owner turn and ownerRequested: true are required.", true);
+      }
+      const given = HandoffArguments.safeParse(args);
+      if (!given.success) return reply(`The arguments are not valid: ${z.prettifyError(given.error)}`, true);
+      const scope = { conversation, id: turn, available: () => ownerTurn(conversation, turn, aborted) };
+      try {
+        options.tickets.tickets.versions.requireActive(scope);
+        const outcome = await options.handoffs.send(given.data, scope);
+        return outcome.ok ? reply(outcome.text, false) : reply(outcome.reason, true);
+      } catch (error) {
+        if (error instanceof TicketWriteRefused || error instanceof TicketError) return reply(error.message, true);
+        throw error;
+      }
+    }
     if (ownerActions?.definitions.some((tool) => tool.name === name)) {
       const reply = (text: string, isError: boolean): ToolReply =>
         ({ status: 200, body: resultBody(id, { content: [{ type: "text", text: clip(text, 60_000) }], isError }) });
@@ -1912,8 +1964,10 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         }
         const owner = ownerTurn(conversation, turn, aborted);
         const active = providerFor(conversation, turn, aborted) !== undefined;
+        const peers = owner && options.tickets !== undefined ? options.handoffs?.peers() ?? [] : [];
         return [...definitions(gateway, appWritesFor(conversation, turn, aborted) !== undefined, options.transferTools !== undefined && owner),
           ...(owner ? ownerActions?.definitions ?? [] : []),
+          ...(peers.length > 0 ? [handoffDefinition(peers)] : []),
           ...(options.todoTools !== undefined && active ? todoDefinitions(owner) : [])];
       },
       call: (id, params) => call(id, params, conversation, turn, aborted, ownerActions),

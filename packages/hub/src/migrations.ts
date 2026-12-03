@@ -1780,6 +1780,37 @@ export const migrations: readonly Migration[] = [
     version: 95,
     sql: `ALTER TABLE tickets ADD COLUMN workstream TEXT CHECK (workstream IS NULL OR project IS NOT NULL);`,
   },
+  {
+    version: 96,
+    sql: `
+      CREATE TABLE peer_handoffs_sent (
+        id TEXT PRIMARY KEY,
+        peer TEXT NOT NULL,
+        target TEXT NOT NULL,
+        repository TEXT NOT NULL,
+        issues TEXT NOT NULL,
+        tickets TEXT NOT NULL,
+        conversation TEXT,
+        state TEXT NOT NULL DEFAULT 'sent' CHECK (state IN ('sent', 'accepted', 'refused')),
+        reason TEXT,
+        handled INTEGER NOT NULL DEFAULT 0 CHECK (handled IN (0, 1)),
+        created_at INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE peer_handoffs_received (
+        source TEXT NOT NULL,
+        handoff TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        repository TEXT NOT NULL,
+        issues TEXT NOT NULL,
+        note TEXT NOT NULL,
+        state TEXT NOT NULL DEFAULT 'received' CHECK (state IN ('received', 'accepted', 'refused')),
+        reason TEXT,
+        conversation TEXT,
+        received_at INTEGER NOT NULL,
+        PRIMARY KEY (source, handoff)
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

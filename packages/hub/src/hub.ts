@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import { createPeerQueue, nasPeer, sharedUpdateRepository, type PeerExchange } from "./peer-exchange.js";
 import { createPeerUpdates, type PeerUpdates } from "./peer-updates.js";
+import { createPeerHandoffs, type PeerHandoffs } from "./peer-handoffs.js";
 import { receivePrinciple } from "./peer-principles.js";
 import { connectToPeer } from "./peer-link.js";
 import { createPeerStore } from "./peer-store.js";
@@ -209,6 +210,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     : peerStore === undefined ? undefined : createPeerQueue(database, () => peerStore.list().map(({ clientId }) => clientId));
   let peerExchange: PeerExchange | undefined;
   let peerUpdates: PeerUpdates | undefined;
+  let peerHandoffs: PeerHandoffs | undefined;
   const localUpdates = options.localInstallation?.repository.toLowerCase() === sharedUpdateRepository;
   const updateVersion = localUpdates ? options.localInstallation?.commit
     : config.sourceRepository?.toLowerCase() === sharedUpdateRepository ? config.version : undefined;
@@ -443,6 +445,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       queue: peerQueue,
       receive: (source, payload) => {
         if (payload.kind === "update") return peerUpdates?.receive(payload.commit);
+        if (payload.kind === "handoff" || payload.kind === "handoff-reply") return peerHandoffs?.receive(source, payload);
         if (payload.kind === "principle") {
           return peerStore === undefined ? undefined : receivePrinciple({ database, clock, conversations, source, proposal: payload.text, secrets: secrets() });
         }
@@ -662,6 +665,14 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       },
     });
     if (options.localInstallation !== undefined) runners.subscribe(taskTickets.refreshLocal);
+    const issueHost = options.issueHost ?? commandIssueHost({ commands });
+    if (peerQueue !== undefined) {
+      peerHandoffs = createPeerHandoffs({
+        database, clock, queue: peerQueue, tickets, host: issueHost, accountOf, conversations, secrets,
+        peers: () => nas !== undefined ? [{ name: nas.name, target: nas.id }]
+          : peerStore?.list().map(({ name, clientId }) => ({ name, target: clientId })) ?? [],
+      });
+    }
     if (peerQueue !== undefined && updateVersion !== undefined) {
       peerUpdates = createPeerUpdates({
         database, queue: peerQueue, tasks: taskTickets, conversations, running: updateVersion, local: localUpdates,
@@ -737,6 +748,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       todos,
       tools: createToolServer({
         localProjects,
+        ...(peerHandoffs === undefined ? {} : { handoffs: peerHandoffs }),
         localDeclared: (id) => {
           const project = localProjects.active(id);
           return project === undefined ? undefined : declaredOn(project, runners.statuses());
@@ -758,7 +770,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           schedules,
           flows,
           flowAction: (flow, action) => flowAction(flow, action),
-          filer: createIssueFiler({ host: options.issueHost ?? commandIssueHost({ commands }), tickets, database, clock, accountOf }),
+          filer: createIssueFiler({ host: issueHost, tickets, database, clock, accountOf }),
           followUp: createFollowUps({ records: createFollowUpRecords(database), tickets, credentials, accountOf, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase }),
           chains: chains.arranger,
           defaults,
@@ -850,6 +862,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     verification.resume();
     taskTickets.resume();
     peerUpdates?.resume();
+    peerHandoffs?.resume();
     schedules.resume();
     triggers.resume();
     flows.ensureTopics();
@@ -945,6 +958,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           await Promise.all([server.close(), closeWorkRequests?.()]);
         } finally {
           peerUpdates?.close();
+          peerHandoffs?.close();
+          await peerHandoffs?.idle();
           taskTickets.close();
           await taskTickets.idle();
           failures.close();
@@ -977,6 +992,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     await mailIntake?.idle();
     await Promise.allSettled([address === undefined ? undefined : server.close(), closeWorkRequests?.()]);
     peerUpdates?.close();
+    peerHandoffs?.close();
+    await peerHandoffs?.idle();
     taskTickets.close();
     await taskTickets.idle();
     verification.close();
