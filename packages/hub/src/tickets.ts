@@ -283,6 +283,7 @@ export interface TicketServiceOptions {
   readonly topicChanged?: (id: string) => void;
   readonly entryChanged?: (id: string) => void;
   readonly ended?: (ticket: Ticket, end: TicketEnd) => void;
+  readonly worked?: (repository: string) => void;
 }
 
 export type TicketEnd = "merged" | "delivered" | "stopped" | "deployed";
@@ -1025,9 +1026,11 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const changedTopics = new Set<string>();
     const changedEntries: string[] = [];
     const ends = new Map<number, TicketEnd>();
+    const worked = new Set<string>();
     const openTopic = (title: string, repository: string | null) => {
       const id = storeTopic(options.database, clock.now(), title, { repository });
       changedTopics.add(id);
+      if (repository !== null) worked.add(repository);
       return id;
     };
     const chooseTopic = (request: TicketToOpen): string => {
@@ -1040,6 +1043,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       if (request.light === undefined && repository !== null && claimTopic.run(repository, topic, repository).changes > 0) {
         changeTopicHistory.run();
         changedTopics.add(topic);
+        worked.add(repository);
       }
       return topic;
     };
@@ -1088,6 +1092,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         date,
       );
       const id = Number(result.lastInsertRowid);
+      if (request.light === undefined) {
+        const project = ticketProject(request);
+        if (project !== null) worked.add(project);
+      }
       if (run === undefined && formOf(request) === "task" && ticketProject(request) === null && request.light === undefined) {
         const card = `task-card-${id}`;
         insertTaskNotice.run(card, topic, topic, JSON.stringify({ text: text("notice.taskPending", { title: request.title.zh.trim() }), ticket: id, start: true }), now);
@@ -1603,6 +1611,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     for (const topic of changedTopics) {
       options.topicChanged?.(topic);
     }
+    for (const repository of worked) options.worked?.(repository);
     for (const entry of changedEntries) options.entryChanged?.(entry);
     for (const id of [...touched].sort((a, b) => a - b)) {
       const ticket = get(id);

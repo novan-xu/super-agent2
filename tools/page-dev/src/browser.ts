@@ -86,6 +86,7 @@ async function loadImages(images: Locator): Promise<void> {
 }
 
 async function checkRepositoryMenu(page: Page): Promise<void> {
+  await page.locator(".project-select-menu .project-select-list [role=menuitemradio]").nth(29).waitFor({ timeout: 20_000 }).catch(() => undefined);
   const problem = await page.evaluate(() => {
     const menu = document.querySelector<HTMLElement>(".project-select-menu")!;
     const list = menu.querySelector<HTMLElement>(".project-select-list")!;
@@ -1753,6 +1754,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await checkFlowCanvas(page);
       await checkConversationStream(page, page.locator(".flows-chat .stream"), width, false);
     }
+    if (mode.kind === "check") {
+      await loadImages(page.locator(".att-image img"));
+      if (name === "ticket" && !phone) await page.locator(".ticket-jump button").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
+    }
     const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
     const checkBubbles = name === "code" || name === "daily";
@@ -2365,17 +2370,37 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
   let browser: Browser | undefined;
   try {
     const { url, fixture } = await Promise.race([ready, stopped]);
-    browser = await chromium.launch({ executablePath, timeout: 0 });
+    const launch = async () => {
+      browser = await chromium.launch({ executablePath, timeout: 0 });
+      return browser;
+    };
+    await launch();
+    const attempt = async (work: (current: Browser) => Promise<void>): Promise<void> => {
+      for (let tries = 1; ; tries += 1) {
+        const current = browser!.isConnected() ? browser! : await launch();
+        try {
+          await work(current);
+          return;
+        } catch (error) {
+          const lost = !current.isConnected() || error instanceof Error && error.message === "Chromium page crashed";
+          if (!lost || tries >= 3) throw error;
+          const reason = error instanceof Error ? error.message.split(/\r?\n/)[0] : String(error);
+          process.stderr.write(`Chromium was lost (${reason}); relaunching it and repeating the step\n`);
+          if (current.isConnected()) await current.close().catch(() => undefined);
+          await launch();
+        }
+      }
+    };
     if (mode.kind === "check") {
-      await checkMobileShell(browser, url, fixture);
-      await checkWorkspaceStatus(browser, url);
+      await Promise.race([attempt((current) => checkMobileShell(current, url, fixture)), stopped]);
+      await Promise.race([attempt((current) => checkWorkspaceStatus(current, url)), stopped]);
     }
     const failures: string[] = [];
     for (const name of names) {
       for (const width of widths) {
         if (mode.kind === "check") process.stdout.write(`Checking ${name} at ${width} (${viewports[width].width}px)\n`);
         try {
-          await Promise.race([visit(browser, url, fixture, name, width, mode), stopped]);
+          await Promise.race([attempt((current) => visit(current, url, fixture, name, width, mode)), stopped]);
         } catch (error) {
           const failure = error instanceof Error ? error.message : String(error);
           process.stderr.write(failure + "\n");
@@ -2385,14 +2410,14 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
     }
     if (mode.kind === "check") {
       const checks = [
-        [() => checkLegacyScheduleProposals(browser!, url, fixture), "Legacy schedule proposals confirmed at both widths"],
-        [() => checkShellRows(browser!, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
-        [() => checkRowInsets(browser!, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
-        [() => checkPanePages(browser!, url), "待办 and 流程 passed in every split-pane width at 1280px and 1920px"],
+        [(current: Browser) => checkLegacyScheduleProposals(current, url, fixture), "Legacy schedule proposals confirmed at both widths"],
+        [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
+        [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
+        [(current: Browser) => checkPanePages(current, url), "待办 and 流程 passed in every split-pane width at 1280px and 1920px"],
       ] as const;
       for (const [check, passed] of checks) {
         try {
-          await Promise.race([check(), stopped]);
+          await Promise.race([attempt(check), stopped]);
           process.stdout.write(`${passed}\n`);
         } catch (error) {
           failures.push(error instanceof Error ? error.message : String(error));

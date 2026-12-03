@@ -1540,3 +1540,5 @@ The per-session permissions allow calls to the configured MCP servers, and the a
 
 Pinned workbench repositories are automatically unpinned after seven days without an open ticket, a ticket state change or merge, a topic message, or an owner pin.
 Existing pins keep their activity dates, and automatically unpinned repositories remain available in the catalog and topic routing.
+A repository that receives new work is pinned automatically: when a ticket opens for it, a topic is created in it or a topic is assigned to it, the hub pins it at the end of the order with the pin date set to now and tells connected pages as for a manual pin.
+A pinned repository keeps its place, archived GitHub repositories and local projects are never pinned this way, light tasks do not pin, and a repository the owner unpins stays unpinned until the next new ticket or topic assignment.
