@@ -103,6 +103,12 @@ async function checkRepositoryMenu(page: Page): Promise<void> {
   if (problem !== "") throw new Error(problem);
 }
 
+async function renderFlowList(page: Page): Promise<void> {
+  const list = page.locator(".flows-list");
+  await list.locator(".flows-item").first().waitFor({ state: "attached" });
+  await list.screenshot();
+}
+
 async function checkFlowCanvas(page: Page): Promise<void> {
   const canvas = page.locator(".flows-board");
   const list = page.locator(".flows-list");
@@ -432,7 +438,7 @@ const views = {
     targets: { ...flowBar, ...flowPanes },
     phone: { "read-only note": ".flows-readonly" },
     desktop: { "canvas pane": ".flows-canvas", "canvas empty state": ".flows-canvas-empty" },
-
+    prepare: renderFlowList,
   },
   "flows-empty": {
     route: { view: "flows" },
@@ -512,6 +518,7 @@ const views = {
     desktop: { "new flow menu": ".flows-add-menu" },
     prepare: async (page) => {
       await page.waitForURL((url) => url.pathname === "/flows" && url.searchParams.get("filter") === "triggers");
+      await renderFlowList(page);
       await page.locator(".flows-item .flows-trigger").first().waitFor();
     },
   },
