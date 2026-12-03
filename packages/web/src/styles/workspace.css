@@ -51,6 +51,8 @@
 .ticket-popup-close { justify-self: end; margin: var(--space-2) var(--space-3) 0; }
 .ticket-popup-content > .body { background: var(--bg); }
 .ticket-popup-content .page { padding-block-start: var(--space-2); }
+.media-popup .ticket-popup-content { grid-template-rows: minmax(0, 1fr); }
+@media (max-width: 767px) { .ticket-popup.media-popup { width: 100vw; height: 100dvh; margin: 0; border-radius: 0; } }
 
 
 @container workspace-pane (max-width: 880px) {

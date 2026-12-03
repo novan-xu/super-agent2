@@ -1,8 +1,8 @@
 import type { Conversation, PageRoute } from "@super-agent2/protocol";
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { activeTab, freshWorkspace, isWorkspacePage, openFileTab, readWorkspace, restoreAddress, writeWorkspace, type Workspace } from "../live/workspace.js";
 import { type CanvasTicket, followProject, openCanvasTicket, type Project, showPage, syncFromPane } from "../live/workspace-links.js";
-import { type ViewFile, previewFiles } from "../live/file-preview.js";
+import { isMedia, type MediaView, mediaView, type ViewFile, previewFiles } from "../live/file-preview.js";
 import { remoteName } from "./app-path.js";
 import { type Address, type TicketOrigin, addressPath, browserAddress, namedPage, workspaceEntry } from "./route.js";
 
@@ -46,13 +46,18 @@ function browserEntry(): Partial<BrowserEntry> {
   return typeof entry === "object" && entry !== null ? entry : {};
 }
 
+function mediaEntry(): MediaView | undefined {
+  return mediaView(history.state?.superAgentMedia);
+}
+
 function writeAddress(address: Address, mode: HistoryMode, entry?: BrowserEntry): void {
   if (mode === "none") return;
   const path = addressPath(address);
   const same = path === location.pathname + location.search + location.hash;
   const previous = browserEntry();
   if (same && JSON.stringify(previous) === JSON.stringify(entry)) return;
-  if (mode === "replace" || same) history.replaceState({ superAgentPane: entry }, "", path);
+  const media = same ? mediaEntry() : undefined;
+  if (mode === "replace" || same) history.replaceState(media === undefined ? { superAgentPane: entry } : { superAgentPane: entry, superAgentMedia: media }, "", path);
   else history.pushState({ superAgentPane: entry }, "", path);
 }
 
@@ -100,6 +105,7 @@ export function useNavigation(topics: readonly Conversation[]) {
   const [key] = useState(() => remoteName() === undefined ? "" : `:${remoteName()}`);
   const [phone, setPhone] = useState<PhonePage>(() => phonePage(browserAddress()));
   const [standalone] = useState(phone.address.preview?.standalone === true);
+  const [media, setMedia] = useState(() => standalone ? undefined : mediaEntry());
   const [workspace, setWorkspace] = useState(() => {
     if (standalone) return freshWorkspace();
     const stored = readWorkspace(key, storageOf());
@@ -157,7 +163,26 @@ export function useNavigation(topics: readonly Conversation[]) {
     previousDesktop.current = desktop;
   }, [apply, desktop, phone.address, standalone]);
 
+  useEffect(() => {
+    if (standalone) return;
+    const sync = () => setMedia(mediaEntry());
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, [standalone]);
+  const showMedia = useCallback((view: MediaView) => {
+    const state: Record<string, unknown> = typeof history.state === "object" && history.state !== null ? history.state : {};
+    const entry = { ...state, superAgentMedia: view };
+    if (mediaEntry() === undefined) history.pushState(entry, "");
+    else history.replaceState(entry, "");
+    setMedia(view);
+  }, []);
+  const closeMedia = useCallback(() => {
+    if (mediaEntry() !== undefined) history.back();
+    else setMedia(undefined);
+  }, []);
+
   const open = useCallback((requested: Address, options: { replace?: boolean; origin?: TicketOrigin } = {}) => {
+    setMedia(undefined);
     const address = { ...requested, route: namedPage(requested.route) };
     if (!desktop) {
       const previous = browserAddress();
@@ -208,25 +233,31 @@ export function useNavigation(topics: readonly Conversation[]) {
   const openPreview = useCallback((files: readonly ViewFile[], index: number, pane?: number, update?: string) => {
     const file = files[index];
     if (file === undefined) return;
+    if (!standalone && isMedia(file)) {
+      const gallery = files.filter(isMedia);
+      showMedia({ files: gallery, index: gallery.indexOf(file) });
+      return;
+    }
+    const group = standalone ? files : files.filter((item) => !isMedia(item));
     if (desktop && !standalone) {
       apply((state) => {
         const source = pane === undefined ? state.ticket?.address ?? focusedAddress(state) : activeTab(state, pane)?.address;
         if (source === undefined) return state;
-        return openFileTab({ ...state, outside: undefined, ticket: undefined }, source.route, files, index);
+        return openFileTab({ ...state, outside: undefined, ticket: undefined }, source.route, group, group.indexOf(file));
       }, update === undefined ? "push" : "replace");
       return;
     }
     const address: Address = { ...phone.address, preview: { file, ...(standalone ? { standalone: true } : {}) } };
     const paging = phone.address.preview !== undefined;
     const fromPage = !standalone && (!paging || browserEntry().fromPage) ? true : undefined;
-    writeAddress(address, paging ? "replace" : "push", { tab: null, files, origin: phone.origin, ...(fromPage === undefined ? {} : { fromPage }) });
-    setPhone({ address, files, origin: phone.origin });
-  }, [apply, desktop, phone, standalone]);
+    writeAddress(address, paging ? "replace" : "push", { tab: null, files: group, origin: phone.origin, ...(fromPage === undefined ? {} : { fromPage }) });
+    setPhone({ address, files: group, origin: phone.origin });
+  }, [apply, desktop, phone, showMedia, standalone]);
   const closePreview = useCallback(() => {
     const address = { ...phone.address, preview: undefined };
     if (standalone) window.location.replace(addressPath(address));
     else if (browserEntry().fromPage) history.back();
     else open(address, { replace: true });
   }, [open, phone.address, standalone]);
-  return { desktop, standalone, phone, workspace, apply, open, shareProject, openBoardTicket, openPreview, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket };
+  return { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket };
 }

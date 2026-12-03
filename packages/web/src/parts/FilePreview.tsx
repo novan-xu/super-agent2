@@ -1,7 +1,8 @@
 import { createContext, type ReactNode, useContext } from "react";
-import { type ViewFile } from "../live/file-preview.js";
-import { addressPath, type Address } from "./route.js";
+import { type MediaView, type ViewFile } from "../live/file-preview.js";
+import { addressPath, type Address, browserAddress } from "./route.js";
 import { FileViewer } from "./FileViewer.js";
+import { TicketPopup } from "./TicketPopup.js";
 
 type ShowPreview = (files: readonly ViewFile[], index: number) => void;
 const PreviewContext = createContext<ShowPreview | undefined>(undefined);
@@ -27,4 +28,19 @@ export function FilePreviewPage({ address, files, open, close, dismiss }: {
   const group = index < 0 ? [preview.file] : files!;
   const external = preview.standalone ? undefined : addressPath({ ...address, preview: { file: preview.file, standalone: true } });
   return <FileViewer files={group} index={Math.max(0, index)} onSelect={(selected) => open(group, selected)} close={close} dismiss={dismiss} external={external} />;
+}
+
+export function MediaPopup({ view, select, close }: { readonly view: MediaView; readonly select: (index: number) => void; readonly close: () => void }) {
+  const file = view.files[view.index];
+  if (file === undefined) return null;
+  const external = addressPath({ ...browserAddress(), preview: { file, standalone: true } });
+  return <TicketPopup className="media-popup" label={file.name} close={close} closeButton={false} onKeyDown={(event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.target instanceof HTMLMediaElement) return;
+    const next = view.index + (event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0);
+    if (next === view.index || next < 0 || next >= view.files.length) return;
+    event.preventDefault();
+    select(next);
+  }}>
+    {(dismiss) => <FileViewer files={view.files} index={view.index} onSelect={select} dismiss={dismiss} external={external} />}
+  </TicketPopup>;
 }

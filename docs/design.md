@@ -1331,7 +1331,10 @@ A changed arrangement cannot be started from its older card.
   其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.
   A settings section, the remote page and the flow page have a back link to 其他.
   Back from a ticket restores the source page and its repository filter when opened from 工单.
-- On desktop, file previews share a dedicated pane after the preset, with one closable tab per file.
+- Images and videos open in a popup over the current page, and closing it with Esc, the backdrop, the close button or Back returns to the same place without a tab.
+  The popup pages through the images and videos of the same file set with the arrow keys or its arrows, plays a video inline with its controls, offers download and browser-tab actions, and fills the screen on phones.
+  Pages through other files skip the images and videos, and an image tab saved before the popup existed still opens as a tab.
+- On desktop, other file previews share a dedicated pane after the preset, with one closable tab per file.
   A file tab closes from its icon, the Delete or Backspace key or a middle click, like a conversation tab.
   Opening a file that is already open shows the same preview.
   The preview toolbar shows the file name and provides download, browser-tab and group navigation actions, and a close button for the current file.

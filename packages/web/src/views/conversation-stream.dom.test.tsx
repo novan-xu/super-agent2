@@ -123,10 +123,15 @@ it("keeps remote navigation in the sidebar as the paired installations change", 
   expect(remote()?.hasAttribute("aria-disabled")).toBe(false);
 });
 
-it("opens conversation attachments in another pane and reuses an open file tab", async () => {
-  const image = { id: "a".repeat(32), name: "garden.png", size: 42, mediaType: "image/png" };
-  const notes = { id: "b".repeat(32), name: "garden-notes.txt", size: 16, mediaType: "text/plain" };
-  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === `/api/attachments/${notes.id}` ? new Response("Greenhouse notes")
+const media = {
+  image: { id: "a".repeat(32), name: "garden.png", size: 42, mediaType: "image/png" },
+  photo: { id: "c".repeat(32), name: "greenhouse.jpg", size: 42, mediaType: "image/jpeg" },
+  video: { id: "d".repeat(32), name: "tour.mp4", size: 42, mediaType: "video/mp4" },
+  notes: { id: "b".repeat(32), name: "garden-notes.txt", size: 16, mediaType: "text/plain" },
+};
+
+async function showAttachments(attachments: readonly (typeof media)[keyof typeof media][]) {
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === `/api/attachments/${media.notes.id}` ? new Response("Greenhouse notes")
     : path === "/api/conversations?all=1" ? Response.json({ conversations: topics, repositories, brain: { linked: true } })
     : Response.json({}, { status: 404 })));
   await open("/code");
@@ -136,31 +141,111 @@ it("opens conversation attachments in another pane and reuses an open file tab",
     if (watch.type !== "watch.stream") throw new Error("Missing conversation stream");
     showPage(watch.subscription, [{
       position: 1, topic: { id: conversation.id, title: conversation.title, repository: conversation.repository },
-      entry: { id: "files", kind: "owner", conversation: conversation.id, seq: 1, at, text: "Attachments", taken: true, attachments: [image, notes] },
+      entry: { id: "files", kind: "owner", conversation: conversation.id, seq: 1, at, text: "Attachments", taken: true, attachments: [...attachments] },
     }]);
   });
+}
+
+const popup = () => host.querySelector<HTMLDialogElement>("dialog.media-popup");
+const attachment = (name: string) => [...host.querySelectorAll<HTMLAnchorElement>(".msg-files a[download], .att-image")].find((link) => link.title === name || link.textContent?.includes(name))!;
+
+it("opens images and videos in a popup and other attachments in another pane", async () => {
+  await showAttachments([media.image, media.notes, media.photo, media.video]);
   const panes = () => [...host.querySelectorAll(".workspace-pane")];
-  const opener = panes()[0]!.querySelector<HTMLAnchorElement>(".att-image")!;
-  await act(async () => opener.click());
-  expect(panes()[0]?.querySelector(".conv .fv")).toBeNull();
-  expect(panes()[0]?.querySelector(".conv")).not.toBeNull();
-  expect(panes()[2]?.querySelector(".fv-image")?.getAttribute("alt")).toBe(image.name);
-  expect(host.querySelector(".workspace-tabs, .workspace-pane-bar, .workspace-tab")).toBeNull();
-  expect(panes()[2]?.querySelector(".workspace-content")?.getAttribute("aria-label")).toBe("garden.png · 对话");
-  const files = () => panes()[2]?.querySelectorAll('[data-preview-tabs] [role="tab"]');
-  expect(files()).toHaveLength(1);
-  await act(async () => opener.click());
-  expect(files()).toHaveLength(1);
-  await act(async () => panes()[2]!.querySelector<HTMLButtonElement>(".fv-next")!.click());
-  expect(panes()[2]?.querySelector(".fv-header strong")?.textContent).toBe(notes.name);
-  expect(panes()[2]?.querySelector(".fv-text")?.textContent).toBe("Greenhouse notes");
-  expect(files()).toHaveLength(2);
-  await act(async () => host.querySelector<HTMLAnchorElement>('.side a[href="/flows"]')!.click());
+  const stream = host.querySelector<HTMLElement>(".conv-main .stream")!;
+  await act(async () => {
+    stream.scrollTop = 48;
+    stream.dispatchEvent(new Event("scroll"));
+  });
+  const path = location.pathname + location.search + location.hash;
+  await act(async () => attachment(media.image.name).click());
+  expect(popup()?.open).toBe(true);
+  expect(popup()?.getAttribute("aria-label")).toBe(media.image.name);
+  expect(popup()?.querySelector(".fv-image")?.getAttribute("alt")).toBe(media.image.name);
+  expect(popup()?.querySelector(".fv-paging .num")?.textContent).toBe("1 / 3");
+  expect(popup()?.querySelector(".fv-download")?.getAttribute("href")).toBe(`/api/attachments/${media.image.id}`);
+  expect(popup()?.querySelector(".fv-external")?.getAttribute("href")).toMatch(/^\/code#file-view=/);
   expect(panes()).toHaveLength(2);
-  expect(panes()[1]?.querySelectorAll(".preset-tab")).toHaveLength(2);
-  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".fv-dismiss")!.click());
-  await act(async () => panes()[1]!.querySelector<HTMLButtonElement>(".fv-dismiss")!.click());
-  expect(panes()).toHaveLength(1);
+  expect(location.pathname + location.search + location.hash).toBe(path);
+  const key = async (name: string) => act(async () => popup()!.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })));
+  await key("ArrowRight");
+  expect(popup()?.querySelector(".fv-image")?.getAttribute("alt")).toBe(media.photo.name);
+  await key("ArrowRight");
+  const video = popup()?.querySelector("video");
+  expect(video?.hasAttribute("controls")).toBe(true);
+  expect(video?.hasAttribute("playsinline")).toBe(true);
+  await key("ArrowRight");
+  expect(popup()?.querySelector(".fv-paging .num")?.textContent).toBe("3 / 3");
+  await key("ArrowLeft");
+  expect(popup()?.querySelector(".fv-image")?.getAttribute("alt")).toBe(media.photo.name);
+  await act(async () => popup()!.querySelector(".fv")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  expect(popup()).toBeNull();
+  expect(location.pathname + location.search + location.hash).toBe(path);
+  expect(history.state?.superAgentMedia).toBeUndefined();
+  expect(stream.scrollTop).toBe(48);
+  expect(panes()).toHaveLength(2);
+  expect(JSON.parse(localStorage.getItem("desktop.workspace")!).previews).toEqual([]);
+
+  await act(async () => attachment(media.notes.name).click());
+  expect(popup()).toBeNull();
+  expect(panes()[2]?.querySelector(".fv-text")?.textContent).toBe("Greenhouse notes");
+  expect(panes()[2]?.querySelector(".fv-paging")).toBeNull();
+  const files = () => [...(panes()[2]?.querySelectorAll('[data-preview-tabs] [role="tab"]') ?? [])].map((tab) => tab.getAttribute("aria-label"));
+  expect(files()).toEqual([media.notes.name]);
+
+  await act(async () => attachment(media.video.name).click());
+  expect(popup()?.querySelector("video")).not.toBeNull();
+  await act(async () => history.back());
+  expect(popup()).toBeNull();
+  expect(files()).toEqual([media.notes.name]);
+  await act(async () => attachment(media.image.name).click());
+  await act(async () => popup()!.querySelector<HTMLButtonElement>(".fv-dismiss")!.click());
+  expect(popup()).toBeNull();
+  expect(files()).toEqual([media.notes.name]);
+});
+
+it("opens an image in a popup over the phone page and closes it with Back", async () => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const result = matchMedia(query);
+    if (query === "(min-width: 768px)") Object.defineProperty(result, "matches", { value: false });
+    return result;
+  });
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === `/api/attachments/${media.notes.id}` ? new Response("Greenhouse notes")
+    : path === "/api/conversations?all=1" ? Response.json({ conversations: topics, repositories, brain: { linked: true } })
+    : Response.json({}, { status: 404 })));
+  const conversation = topics[1]!;
+  await open(`/code/${conversation.id}`);
+  await act(async () => TestSocket.current.deliver({ type: "topic.detail", requested: conversation.id, conversation, turns: [], entries: [
+    { id: "files", kind: "owner", conversation: conversation.id, seq: 1, at, text: "Attachments", taken: true, attachments: [media.image, media.notes] },
+  ] }));
+  const path = location.pathname + location.search;
+  await act(async () => attachment(media.image.name).click());
+  expect(popup()?.querySelector(".fv-image")?.getAttribute("alt")).toBe(media.image.name);
+  expect(popup()?.querySelector(".fv-paging")).toBeNull();
+  expect(host.querySelector(".fv--fullscreen")).toBeNull();
+  expect(location.pathname + location.search).toBe(path);
+  await act(async () => history.back());
+  expect(popup()).toBeNull();
+  expect(location.pathname + location.search).toBe(path);
+  expect(host.querySelector(".conv-main .stream")).not.toBeNull();
+  await act(async () => attachment(media.notes.name).click());
+  expect(popup()).toBeNull();
+  expect(host.querySelector(".fv--fullscreen .fv-text")?.textContent).toBe("Greenhouse notes");
+});
+
+it("still restores an image tab saved before images opened in a popup", async () => {
+  const file = { name: media.image.name, size: media.image.size, mime: media.image.mediaType, url: `/api/attachments/${media.image.id}` };
+  localStorage.setItem("desktop.workspace", JSON.stringify({
+    preset: "tickets", second: "tickets", focused: 2, sizes: {}, preview: file.url,
+    conversation: "/code", tickets: "/tickets", todos: "/todos", flows: "/flows",
+    previews: [{ path: `/code#file=${encodeURIComponent(JSON.stringify(file))}`, files: [file] }],
+  }));
+  await open("/code");
+  const pane = host.querySelectorAll(".workspace-pane")[2];
+  expect(pane?.querySelector(".fv-image")?.getAttribute("alt")).toBe(media.image.name);
+  expect(pane?.querySelector('[data-preview-tabs] [role="tab"]')?.getAttribute("aria-label")).toBe(media.image.name);
+  expect(popup()).toBeNull();
 });
 
 it("closes file tabs from their mark, the Delete key and a middle click", async () => {

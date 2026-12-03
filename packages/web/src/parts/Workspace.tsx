@@ -1,9 +1,8 @@
 import { text } from "@super-agent2/catalog";
 import { type CSSProperties, type ReactNode, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { activeTab, dividerSize, equalSizes, fitSizes, paneMinimum, resizePanes, type PageTab, type Workspace } from "../live/workspace.js";
-import type { ViewFile } from "../live/file-preview.js";
+import { isMedia, type ViewFile } from "../live/file-preview.js";
 import { SlidingTabs } from "../ui/SlidingTabs.js";
-import { kindOf } from "./filekind.js";
 import { Icon, type IconName } from "./icons.js";
 import { PaneTab, PaneTabList, PaneTabShape } from "./PaneTabs.js";
 import { iconOf } from "./Shell.js";
@@ -19,7 +18,7 @@ interface WorkspaceProps {
   readonly page: (pane: number, tab: PageTab) => ReactNode;
 }
 
-const fileIcon = (file: ViewFile): IconName => ["image", "vector", "video"].includes(kindOf(file)) ? "picture" : "doc";
+const fileIcon = (file: ViewFile): IconName => isMedia(file) ? "picture" : "doc";
 
 const orientation = () => window.matchMedia("(orientation: portrait)");
 function listenOrientation(change: () => void) {

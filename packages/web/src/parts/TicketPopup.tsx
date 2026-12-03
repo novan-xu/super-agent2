@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { type ReactNode, useLayoutEffect, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef } from "react";
 import { Icon } from "./icons.js";
 
 function closingAnimations(element: HTMLDialogElement): Animation[] {
@@ -9,7 +9,14 @@ function closingAnimations(element: HTMLDialogElement): Animation[] {
   return element.getAnimations().filter((animation) => animation.playState !== "finished");
 }
 
-export function TicketPopup({ close, children, label, className }: { readonly close: () => void; readonly children: ReactNode; readonly label?: string; readonly className?: string }) {
+export function TicketPopup({ close, children, label, className, closeButton = true, onKeyDown }: {
+  readonly close: () => void;
+  readonly children: ReactNode | ((dismiss: () => void) => ReactNode);
+  readonly label?: string;
+  readonly className?: string;
+  readonly closeButton?: boolean;
+  readonly onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closing = useRef(false);
   useLayoutEffect(() => {
@@ -35,12 +42,12 @@ export function TicketPopup({ close, children, label, className }: { readonly cl
       event.preventDefault();
       dismiss();
     }}
-    onClick={(event) => { if (event.target === event.currentTarget) dismiss(); }}>
+    onClick={(event) => { if (event.target === event.currentTarget) dismiss(); }} onKeyDown={onKeyDown}>
     <div className="ticket-popup-content workspace-content">
-      <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button ticket-popup-close" aria-label={text("ticket.popupClose")} title={text("ticket.popupClose")} onClick={dismiss}>
+      {closeButton ? <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button ticket-popup-close" aria-label={text("ticket.popupClose")} title={text("ticket.popupClose")} onClick={dismiss}>
         <Icon name="x" />
-      </button>
-      {children}
+      </button> : null}
+      {typeof children === "function" ? children(dismiss) : children}
     </div>
   </dialog>;
 }
