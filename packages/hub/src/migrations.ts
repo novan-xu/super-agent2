@@ -1776,6 +1776,10 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX flows_active_topic ON flows(topic) WHERE deleted = 0 AND topic IS NOT NULL;
     `,
   },
+  {
+    version: 95,
+    sql: `ALTER TABLE tickets ADD COLUMN workstream TEXT CHECK (workstream IS NULL OR project IS NOT NULL);`,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

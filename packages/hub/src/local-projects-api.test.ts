@@ -181,7 +181,7 @@ describe("local folder projects", () => {
     }
     const [first, second] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id]);
-    expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a local project at a time") });
+    expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a workstream at a time") });
     const commit = (digit: string) => digit.repeat(40);
     const run = {
       project: project.id, run: "20261129-0905_export-the-drawings", owner: null, base: commit("a"), commit: commit("b"), omitted: 0,
@@ -197,6 +197,48 @@ describe("local folder projects", () => {
     expect(delivery).toMatchObject({ text: expect.stringContaining(`Commits: ${commit("a").slice(0, 12)}..${commit("b").slice(0, 12)}`) });
     expect(delivery).toMatchObject({ text: expect.stringContaining("+ runs/20261129-0905_export-the-drawings/output/plan.pdf") });
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id, second!.id]);
+  });
+
+  it("runs workstreams side by side, queues within one workstream and around project-level work", async () => {
+    const project = await create();
+    const pc = connect("pc", "win32");
+    const declared = { workstreams: [{ id: "eps", name: "EPS", path: "01_EPS" }, { id: "stn", name: "Stone", path: "02_STN" }], sources: [] };
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true, declared }]);
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const assign = turn(brain, topic, "这个话题属于 MET 项目");
+    await assign.call("set_topic_repository", { repository: project.id });
+    assign.finish();
+    const refusals = turn(brain, topic, "画立面");
+    const unnamed = await refusals.call("start_light_task", { ...writing, project: project.id });
+    expect(unnamed).toMatchObject({ isError: true, text: expect.stringContaining("has the workstreams eps (01_EPS), stn (02_STN)") });
+    const unknown = await refusals.call("start_light_task", { ...writing, project: project.id, workstream: "embeds" });
+    expect(unknown).toMatchObject({ isError: true, text: expect.stringContaining("has no workstream embeds") });
+    refusals.finish();
+    for (const [words, workstream] of [["画立面", "eps"], ["查石材", "stn"], ["再画一次", "eps"], ["改项目文档", "project"], ["石材再查", "stn"]] as const) {
+      const start = turn(brain, topic, words);
+      const started = await start.call("start_light_task", { ...writing, project: project.id, workstream });
+      expect(started.isError, started.text).toBe(false);
+      start.finish();
+    }
+    const [eps, stn, again, level, later] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
+    expect([eps, stn, again, level, later].map((ticket) => ticket?.workstream)).toEqual(["eps", "stn", "eps", "project", "stn"]);
+    expect(tasksTo(pc.sent).map((message) => [message.task.ticket, message.task.localProject?.workstream])).toEqual([[eps!.id, "eps"], [stn!.id, "stn"]]);
+    expect(hub.tickets.get(again!.id)?.work?.reason).toContain(`is running in the workstream eps of the local project ${project.id}`);
+    expect(hub.tickets.get(level!.id)?.work?.reason).toContain("This project-level ticket starts when no workstream of the project runs.");
+    expect(hub.tickets.get(later!.id)?.work?.reason).toContain("is running in the workstream stn");
+    const deliver = async (ticket: number) => {
+      pc.link.receive({ type: "work.event", ticket, attempt: 1, seq: 1, at: clock.now(), event: { kind: "delivered", outcome: "done", text: "Done.", files: [], report: { en: "Done", zh: "完成" } } });
+      await settled();
+    };
+    await deliver(eps!.id);
+    expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([eps!.id, stn!.id, again!.id]);
+    await deliver(again!.id);
+    await deliver(stn!.id);
+    expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([eps!.id, stn!.id, again!.id, level!.id]);
+    expect(hub.tickets.get(later!.id)?.work?.reason).toContain("works at the project level of the local project");
+    await deliver(level!.id);
+    expect(tasksTo(pc.sent).map((message) => message.task.ticket).at(-1)).toBe(later!.id);
   });
 
   it("treats a failed run check as a failure of the worker and keeps the project held", async () => {
@@ -218,7 +260,7 @@ describe("local folder projects", () => {
     pc.link.receive({ type: "work.event", ticket: first!.id, attempt: 1, seq: 1, at: clock.now(), event: { kind: "failed", failure: "run-check", reason } });
     await settled();
     expect(hub.tickets.get(first!.id)).toMatchObject({ state: "working", work: { state: "failed", failure: "run-check", reason } });
-    expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a local project at a time") });
+    expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a workstream at a time") });
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id]);
   });
 

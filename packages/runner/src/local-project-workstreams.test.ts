@@ -1,0 +1,177 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { checkReport, LocalProjectFile, localProjectFile, LocalRunRecord } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { Git } from "./git.js";
+import { finishLocalRun, type LocalRunState, openLocalRun, readRunLock, releaseLocalRun } from "./local-project-run.js";
+import { scaffoldLocalProject } from "./local-project-scaffold.js";
+import { latestCopy } from "./local-project-sources.js";
+import { projectGitProgram, withProjectGit } from "./project-git.js";
+
+const options = { platform: process.platform, environment: process.env };
+const eps = "01_EPS drawings";
+const stn = "02_STN surfaces";
+let root: string;
+let path: string;
+let minute = 0;
+
+function git(...args: string[]): string {
+  return execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: path, encoding: "utf8" }).trim();
+}
+
+function projectGit<T>(body: (given: Git) => Promise<T>): Promise<T> {
+  return withProjectGit(options, projectGitProgram(options) ?? "git", body);
+}
+
+function write(relative: string, content: string): void {
+  const file = join(path, ...relative.split("/"));
+  mkdirSync(join(file, ".."), { recursive: true });
+  writeFileSync(file, content);
+}
+
+function append(relative: string, content: string): void {
+  write(relative, `${readFileSync(join(path, ...relative.split("/")), "utf8")}${content}`);
+}
+
+const open = (ticket: number, workstream: string, title = `Task ${ticket}`) =>
+  projectGit((given) => openLocalRun(given, { target: { id: "local:met", path }, ticket, title, machine: "studio", now: new Date(2026, 11, 3, 9, minute++), workstream }));
+
+async function opened(ticket: number, workstream: string, title?: string): Promise<LocalRunState> {
+  const result = await open(ticket, workstream, title);
+  if (!result.ok) throw new Error(result.reason);
+  return result.state;
+}
+
+const finished = (state: LocalRunState) =>
+  projectGit((given) => finishLocalRun(given, { state, reference: null, title: `Task ${state.ticket}`, outcome: "done", now: new Date(2026, 11, 3, 10, 0), checks: options }));
+
+function workIn(folder: string, text: string): void {
+  write(`${folder}/docs/status.md`, `# Status\n\n${text}\n`);
+  append(`${folder}/docs/log.md`, `\n## 2026-12-03 09:00 — run\n\n${text}\n`);
+}
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "runner-workstreams-"));
+  path = join(root, "met");
+  writeFileSync(join(root, "MET - Wireframe.3dm"), "wireframe v1");
+  mkdirSync(join(root, "Shop DWGs"));
+  writeFileSync(join(root, "Shop DWGs", "A-101.dwg"), "sheet 101");
+  writeFileSync(join(root, "Shop DWGs", "notes.txt"), "not a drawing");
+  const workstreams = [{ id: "eps", name: "EPS drawings", path: eps }, { id: "stn", name: "Stone surfaces", path: stn }];
+  expect((await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).state).toBe("created");
+  const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
+  write(localProjectFile, `${JSON.stringify({ ...file, sources: [
+    { name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" },
+    { name: "shop-dwgs", path: "../Shop DWGs", kind: "folder", include: "*.dwg" },
+  ] }, null, 2)}\n`);
+  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register sources");
+});
+
+afterEach(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+describe("runs in workstreams", () => {
+  it("runs two workstreams at the same time and commits each run with only its own changes", async () => {
+    const first = await opened(1, "eps");
+    const second = await opened(2, "stn");
+    expect(readRunLock(path, "eps")).toMatchObject({ ticket: 1, workstream: "eps" });
+    expect(readRunLock(path, "stn")).toMatchObject({ ticket: 2, workstream: "stn" });
+    workIn(eps, "The elevations are drawn.");
+    write(`${eps}/runs/${first.run}/output/elevation.md`, "Elevation.\n");
+    write("inputs/2026-12-03_eps-survey/points.csv", "x,y\n");
+    workIn(stn, "The surfaces are checked.");
+    write(`${stn}/tools/check-surfaces.mjs`, "process.exitCode = 0;\n");
+    const one = await finished(first);
+    expect(one.ok ? "" : checkReport(one.checks)).toBe("");
+    const firstFiles = git("show", "--name-only", "--format=", "HEAD").split("\n");
+    expect(firstFiles.every((file) => !file.startsWith(stn))).toBe(true);
+    expect(firstFiles).toEqual(expect.arrayContaining([`${eps}/docs/status.md`, `${eps}/runs/${first.run}/run.json`, "inputs/2026-12-03_eps-survey/points.csv"]));
+    expect(git("status", "--porcelain", "--", stn)).not.toBe("");
+    const two = await finished(second);
+    expect(two.ok ? "" : checkReport(two.checks)).toBe("");
+    const secondFiles = git("show", "--name-only", "--format=", "HEAD").split("\n");
+    expect(secondFiles.every((file) => file.startsWith(stn) || file.startsWith(".superagent2/") || file.startsWith("inputs/_sources/"))).toBe(true);
+    expect(secondFiles).toContain(`${stn}/tools/check-surfaces.mjs`);
+    expect(git("status", "--porcelain")).toBe("");
+  });
+
+  it("refuses a second task in the same workstream, holds workstreams off during project-level work, and the reverse", async () => {
+    await opened(1, "eps");
+    const same = await open(2, "eps");
+    expect(same.ok ? "" : same.reason).toContain("Another run holds the workstream eps");
+    const project = await open(3, "project");
+    expect(project.ok ? "" : project.reason).toContain("A project-level task waits until no workstream runs");
+    releaseLocalRun(path, 1);
+    const level = await opened(3, "project");
+    expect(level.workstream).toBeNull();
+    expect(readRunLock(path)).toMatchObject({ ticket: 3, workstream: null });
+    const blocked = await open(4, "stn");
+    expect(blocked.ok ? "" : blocked.reason).toContain("at the project level");
+    write("shared/levels.json", "{}\n");
+    write("shared/levels.schema.json", "{}\n");
+    write("docs/status.md", "# Status\n\nThe levels are shared.\n");
+    const done = await finished(level);
+    expect(done.ok ? "" : checkReport(done.checks)).toBe("");
+    expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toEqual(expect.arrayContaining(["shared/levels.json", `.superagent2/runs/${level.run}/run.json`]));
+    expect((await open(4, "stn")).ok).toBe(true);
+  });
+
+  it("fails a workstream run that writes into another workstream, shared or a registered source", async () => {
+    const state = await opened(1, "eps");
+    workIn(eps, "Done.");
+    write(`${stn}/docs/notes.md`, "Not mine.\n");
+    write("shared/grid.csv", "A,1\n");
+    writeFileSync(join(root, "MET - Wireframe.3dm"), "wireframe changed in place");
+    const result = await finished(state);
+    const report = result.ok ? "" : checkReport(result.checks);
+    expect(report).toContain(`${stn}/docs/notes.md: added, but it belongs to the workstream stn`);
+    expect(report).toContain("shared/grid.csv: added, but it is read-only (shared/**); the project level changes only in a project-level task");
+    expect(report).toContain("MET - Wireframe.3dm: protected, and its content changed during the run");
+  });
+
+  it("copies a source only when it changed and records the copy it used in run.json", async () => {
+    const first = await opened(1, "eps");
+    const wireframe = first.sources.find((source) => source.name === "wireframe");
+    expect(wireframe).toMatchObject({ kind: "file", path: "../MET - Wireframe.3dm", copy: expect.stringMatching(/^inputs\/_sources\/wireframe\/2026-12-03_[0-9a-f]{8}$/), size: 12 });
+    expect(readFileSync(join(path, ...wireframe!.copy.split("/"), "MET - Wireframe.3dm"), "utf8")).toBe("wireframe v1");
+    const drawings = first.sources.find((source) => source.name === "shop-dwgs");
+    expect(drawings?.files).toBe(1);
+    expect(readdirSync(join(path, ...drawings!.copy.split("/"))).sort()).toEqual(["A-101.dwg", "source.json"]);
+    workIn(eps, "First.");
+    const one = await finished(first);
+    expect(one.ok ? "" : checkReport(one.checks)).toBe("");
+    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "runs", first.run, "run.json"), "utf8")));
+    expect(record.sources?.map((source) => source.copy)).toEqual([wireframe!.copy, drawings!.copy]);
+
+    utimesSync(join(root, "MET - Wireframe.3dm"), new Date(2027, 0, 1), new Date(2027, 0, 1));
+    const second = await opened(2, "stn");
+    expect(second.sources.map((source) => source.copy)).toEqual([wireframe!.copy, drawings!.copy]);
+    expect(readdirSync(join(path, "inputs", "_sources", "wireframe"))).toHaveLength(1);
+    workIn(stn, "Second.");
+    expect((await finished(second)).ok).toBe(true);
+
+    writeFileSync(join(root, "MET - Wireframe.3dm"), "wireframe v2 with changes");
+    const third = await opened(3, "eps");
+    const changed = third.sources.find((source) => source.name === "wireframe");
+    expect(changed?.copy).not.toBe(wireframe!.copy);
+    expect(readdirSync(join(path, "inputs", "_sources", "wireframe"))).toHaveLength(2);
+    expect(latestCopy(path, "wireframe")?.copy).toBe(changed?.copy);
+    expect(third.sources.find((source) => source.name === "shop-dwgs")?.copy).toBe(drawings!.copy);
+    workIn(eps, "Third.");
+    const three = await finished(third);
+    expect(three.ok ? "" : checkReport(three.checks)).toBe("");
+    const latest = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "runs", third.run, "run.json"), "utf8")));
+    expect(latest.sources?.find((source) => source.name === "wireframe")).toMatchObject({ copy: changed?.copy, size: 25 });
+    expect(existsSync(join(path, ...wireframe!.copy.split("/"), "MET - Wireframe.3dm"))).toBe(true);
+  });
+
+  it("notes a source it cannot reach without refusing the run", async () => {
+    rmSync(join(root, "Shop DWGs"), { recursive: true });
+    const state = await opened(1, "eps");
+    expect(state.sources.map((source) => source.name)).toEqual(["wireframe"]);
+    expect(state.notes).toEqual(["the source shop-dwgs at ../Shop DWGs cannot be found on this machine"]);
+  });
+});

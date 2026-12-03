@@ -2,10 +2,10 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkReport, LocalRunRecord, localRunLockFile, type LocalRunSummary, localRunText } from "@super-agent2/protocol";
+import { checkReport, LocalRunRecord, type LocalRunSummary, localRunText } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git } from "./git.js";
-import { compareManifests, finishLocalRun, localRunName, type LocalRunState, manifestOf, openLocalRun, readManifest, readRunLock, releaseLocalRun } from "./local-project-run.js";
+import { compareManifests, finishLocalRun, lockPathOf, localRunName, type LocalRunState, manifestOf, openLocalRun, readManifest, readRunLock, releaseLocalRun } from "./local-project-run.js";
 import { projectCheck } from "./local-project-check.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
@@ -69,7 +69,7 @@ describe("local project runs", () => {
     const state = await opened(7);
     expect(state).toMatchObject({ project: "local:rhino", root: path, run: "20261129-0905_export-the-layers", ticket: 7, base: head, ownerChanges: null });
     expect(git("rev-list", "--count", "HEAD")).toBe("1");
-    expect(readRunLock(path)).toMatchObject({ ticket: 7, run: state.run, base: head, machine: "studio" });
+    expect(readRunLock(path, "work")).toMatchObject({ ticket: 7, run: state.run, base: head, machine: "studio" });
     expect(readManifest(path, state.run)).toMatchObject({ run: state.run, base: head, files: [] });
   });
 
@@ -89,14 +89,14 @@ describe("local project runs", () => {
     const first = await opened(7);
     const second = await open(8, "Another task");
     expect(second.ok).toBe(false);
-    expect(second.ok ? "" : second.reason).toContain(localRunLockFile);
+    expect(second.ok ? "" : second.reason).toContain("Only one task runs in a workstream at a time");
     writeFileSync(join(path, "W", "tools", "half.mjs"), "export {};\n");
     const again = await open(7);
     expect(again).toMatchObject({ ok: true, resumed: true, state: { run: first.run, base: first.base, ownerChanges: null } });
     expect(git("rev-list", "--count", "HEAD")).toBe("1");
     expect(releaseLocalRun(path, 8)).toBe(false);
     expect(releaseLocalRun(path, 7)).toBe(true);
-    expect(existsSync(join(path, localRunLockFile))).toBe(false);
+    expect(existsSync(lockPathOf(path, "work"))).toBe(false);
   });
 
   it("commits the run once after its checks pass, writes run.json, lists the changes and releases the lock", async () => {
@@ -125,7 +125,7 @@ describe("local project runs", () => {
     expect(git("status", "--porcelain")).toBe("");
     expect(summary).toMatchObject({ project: "local:rhino", workstream: "work", folder: `W/runs/${state.run}`, run: state.run, owner: state.ownerChanges, base: state.base, commit: git("rev-parse", "HEAD"), omitted: 0, checks: { passed: true } });
     expect(summary.tracked).toEqual({
-      added: [`.superagent2/manifests/${state.run}.json`, `W/runs/${state.run}/output/result.md`],
+      added: [`W/runs/${state.run}/output/result.md`],
       changed: ["W/docs/log.md", "W/docs/status.md"],
       deleted: ["W/tools/extra.mjs"],
     });
@@ -141,7 +141,8 @@ describe("local project runs", () => {
       "structure", "sentences", "tool-comments", "config-schemas", "decisions", "project-command",
     ]);
     expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`W/runs/${state.run}/run.json`);
-    expect(readRunLock(path)).toBeUndefined();
+    expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`.superagent2/manifests/${state.run}.json`);
+    expect(readRunLock(path, "work")).toBeUndefined();
     expect(localRunText(summary)).toContain(`Commits: ${state.base.slice(0, 12)}..${summary.commit.slice(0, 12)}`);
     expect(localRunText(summary)).toContain("Checks: all 13 passed");
   });
@@ -154,7 +155,7 @@ describe("local project runs", () => {
     expect(result.ok ? "" : checkReport(result.checks)).toContain("AGENTS.md: changed, but it is read-only (AGENTS.md)");
     expect(result.ok ? "" : checkReport(result.checks)).toContain("docs/status.md: not updated in the run");
     expect(git("rev-list", "--count", "HEAD")).toBe("1");
-    expect(readRunLock(path)).toMatchObject({ ticket: 7 });
+    expect(readRunLock(path, "work")).toMatchObject({ ticket: 7 });
     expect(LocalRunRecord.parse(JSON.parse(readFileSync(join(path, "W", "runs", state.run, "run.json"), "utf8"))).checks?.passed).toBe(false);
     writeFileSync(join(path, "AGENTS.md"), git("show", "HEAD:AGENTS.md") + "\n");
     writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nFixed.\n");
@@ -179,7 +180,7 @@ describe("local project runs", () => {
       target: { id: "local:rhino", path }, ticket: 7, title: "t", machine: null, now: at, precheck: () => projectCheck(path, options),
     }));
     expect(refused.ok ? "" : refused.reason).toContain("docs/status.md:3:");
-    expect(readRunLock(path)).toBeUndefined();
+    expect(readRunLock(path, "work")).toBeUndefined();
     expect(git("rev-list", "--count", "HEAD")).toBe("1");
   });
 
@@ -191,7 +192,7 @@ describe("local project runs", () => {
     expect(existsSync(join(plain, ".superagent2"))).toBe(false);
     const other = await projectGit((given) => openLocalRun(given, { target: { id: "local:other", path }, ticket: 1, title: "t", machine: null, now: at }));
     expect(other.ok ? "" : other.reason).toContain("belongs to the local project local:rhino");
-    expect(readRunLock(path)).toBeUndefined();
+    expect(readRunLock(path, "work")).toBeUndefined();
   });
 
   it("works in the only workstream, and needs a named one when the project has several or none", async () => {
@@ -207,7 +208,7 @@ describe("local project runs", () => {
     writeFileSync(declaration, JSON.stringify({ ...file, workstreams: [] }));
     const none = await open(8);
     expect(none.ok ? "" : none.reason).toContain("declares no workstream yet");
-    expect(readRunLock(path)).toBeUndefined();
+    expect(readRunLock(path, "work")).toBeUndefined();
   });
 
   it("compares manifests by content when the hash is known and by time otherwise", async () => {

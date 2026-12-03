@@ -179,11 +179,11 @@ describe("the run check", () => {
     write(`${eps}/config/extra.json`, "{}\n");
     write(`${stn}/runs/note.md`, "Other workstream.\n");
     expect(failures(await checkRun(state))["writable-paths"]).toEqual([
-      "AGENTS.md: changed, but it is read-only (AGENTS.md)",
+      "AGENTS.md: changed, but it is read-only (AGENTS.md); the project level changes only in a project-level task, so restore it and ask for one in the report",
       "01_EPS drawings/config/extra.json: added, but it is read-only (01_EPS drawings/config/**)",
       "02_STN surfaces/runs/note.md: added, but it belongs to the workstream stn, and a run changes only its own workstream",
       "notes.txt: added outside the writable paths",
-      "shared/levels.csv: added, but it is read-only (shared/**)",
+      "shared/levels.csv: added, but it is read-only (shared/**); the project level changes only in a project-level task, so restore it and ask for one in the report",
     ]);
   });
 

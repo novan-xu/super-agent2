@@ -9,8 +9,8 @@ import type { WorkPaths } from "./workplace.js";
 
 export type SandboxProbe = (program: string, environment: Readonly<Record<string, string | undefined>>, projectRoot: string) => Promise<boolean>;
 
-export function localWriteRoots(paths: WorkPaths, temp: string = tmpdir()): string[] {
-  const roots = [paths.worktree, paths.folder, paths.artifacts?.path, temp].filter((root): root is string => root !== undefined && root !== "").map((root) => resolve(root));
+export function localWriteRoots(paths: WorkPaths, temp: string = tmpdir(), project: readonly string[] = [paths.worktree]): string[] {
+  const roots = [...project, paths.folder, paths.artifacts?.path, temp].filter((root): root is string => root !== undefined && root !== "").map((root) => resolve(root));
   return roots.filter((root, index) => roots.findIndex((other) => other.toLowerCase() === root.toLowerCase()) === index);
 }
 

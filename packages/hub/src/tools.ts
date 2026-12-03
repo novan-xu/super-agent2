@@ -44,6 +44,7 @@ import {
   taskKinds,
   isPrivateAppTool,
   isTodoTool,
+  TicketWorkstream, type LocalProjectDeclared, projectLevel,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { AppGateway } from "./app-gateway.js";
@@ -156,6 +157,7 @@ const TaskArguments = z.object({
   material: z.array(MaterialArgument).optional(),
   repository: RepositoryName.optional(),
   project: ProjectName.optional(),
+  workstream: TicketWorkstream.optional(),
   commit: z.union([z.literal(mergedCommit), CommitRef]).optional(),
   deploy: z.boolean().optional(),
   after: z.array(TicketReference).optional(),
@@ -295,6 +297,7 @@ export interface ToolServerOptions {
   readonly todoTools?: TodoToolCall;
   readonly mailTriage?: MailTriage;
   readonly localProjects?: Pick<LocalProjects, "active">;
+  readonly localDeclared?: (project: string) => LocalProjectDeclared | undefined;
 }
 
 export interface TicketTools {
@@ -643,6 +646,7 @@ function ticketDefinitions(agentWring: boolean) {
           material: materialSchema,
           repository: { type: "string", description: "The repository as owner/name, when the task needs a checkout of it" },
           project: { type: "string", description: "The related repository as owner/name, or a local project as local:<slug>, when the task needs no checkout" },
+          workstream: { type: "string", description: "For a local project, the workstream id the work runs in, or \"project\" for a project-level task that changes only the project root (AGENTS.md, docs, shared, .superagent2) and waits until no workstream runs; may be left out when the project has exactly one workstream" },
           commit: { type: "string", description: `SHA, branch, or "${mergedCommit}" for the preceding chain's final merge commit. If omitted, use the default branch at start, or "${mergedCommit}" for a deployment after its code chain.` },
           deploy: { type: "boolean", description: `Deploy the repository by its ${deploymentFile}, or build the local installation when this is its own repository` },
           after: { type: "array", items: ticketCodeSchema("Ticket to wait for until merged or done. A dependency already started does not authorize this task.") },
@@ -1144,6 +1148,25 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       ? { text: `There is no active local project ${project}. Nothing was changed.`, isError: true }
       : undefined;
 
+  const chosenWorkstream = (project: string | undefined, given: string | undefined): { readonly ok: true; readonly workstream?: string } | { readonly ok: false; readonly result: ToolResult } => {
+    const refuse = (text: string) => ({ ok: false as const, result: { text: `${text} Nothing was changed.`, isError: true } });
+    if (project === undefined || !isLocalProjectId(project)) {
+      return given === undefined ? { ok: true } : refuse("A workstream applies only to a local project.");
+    }
+    if (given === projectLevel) return { ok: true, workstream: given };
+    const declared = options.localDeclared?.(project);
+    const ids = declared?.workstreams.map((item) => `${item.id} (${item.path})`).join(", ") ?? "";
+    if (given !== undefined) {
+      if (declared !== undefined && !declared.workstreams.some((item) => item.id === given)) return refuse(`The local project ${project} has no workstream ${given}; its workstreams are ${ids === "" ? "none" : ids}.`);
+      return { ok: true, workstream: given };
+    }
+    if (declared === undefined) return { ok: true };
+    if (declared.workstreams.length === 1) return { ok: true, workstream: declared.workstreams[0]!.id };
+    return refuse(declared.workstreams.length === 0
+      ? `The local project ${project} has no workstream yet; add one with hub_settings add_local_workstream, or pass workstream "project" for project-level work.`
+      : `The local project ${project} has the workstreams ${ids}; pass workstream with one of their ids, or "project" for project-level work.`);
+  };
+
   const refusedLocalProject = (raw: unknown, tool: string): ToolResult | undefined => {
     const given = z.object({ repository: z.string() }).safeParse(raw);
     const reason = given.success ? localProjectRefusal(given.data.repository, tool) : undefined;
@@ -1202,6 +1225,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         }
         const unknown = unknownLocalProject(parsed.data.project);
         if (unknown !== undefined) return unknown;
+        const stream = chosenWorkstream(parsed.data.project, parsed.data.workstream);
+        if (!stream.ok) return stream.result;
         const material = materialsOf(parsed.data.material ?? []);
         if (!material.ok) return material.result;
         const turn = writeTurn();
@@ -1212,6 +1237,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           kind: parsed.data.kind,
           repository: parsed.data.repository,
           project: parsed.data.project,
+          ...(stream.workstream === undefined ? {} : { workstream: stream.workstream }),
           commit: parsed.data.commit,
           deploy: parsed.data.deploy,
           after: parsed.data.after?.map(resolve),
@@ -1344,9 +1370,11 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (request.mode === "agent_wring" && !agentWring) return { text: "Agent_wring is unavailable on this installation.", isError: true };
         const unknownProject = unknownLocalProject(request.project);
         if (unknownProject !== undefined) return unknownProject;
+        const stream = chosenWorkstream(request.project, request.workstream);
+        if (!stream.ok) return stream.result;
         const chosen = materialsOf(material ?? []);
         if (!chosen.ok) return chosen.result;
-        const ticket = tools.light.scheduled({ ...request, materials: chosen.materials }, writeTurn());
+        const ticket = tools.light.scheduled({ ...request, ...(stream.workstream === undefined ? {} : { workstream: stream.workstream }), materials: chosen.materials }, writeTurn());
         return { text: `The light task is ready for this run. ${pinText(ticket)}Its result arrives in the topic after the turn.` };
       }
       case "start_light_task": {
@@ -1357,9 +1385,11 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (request.mode === "agent_wring" && !agentWring) return { text: "Agent_wring is unavailable on this installation.", isError: true };
         const unknownProject = unknownLocalProject(request.project);
         if (unknownProject !== undefined) return unknownProject;
+        const stream = chosenWorkstream(request.project, request.workstream);
+        if (!stream.ok) return stream.result;
         const chosen = materialsOf(material ?? []);
         if (!chosen.ok) return chosen.result;
-        const ticket = tools.light.start({ ...request, materials: chosen.materials }, writeTurn());
+        const ticket = tools.light.start({ ...request, ...(stream.workstream === undefined ? {} : { workstream: stream.workstream }), materials: chosen.materials }, writeTurn());
         const reason = ticket.work?.state === "queued" ? ticket.work.reason : ticket.startBlock?.pinned ? ticket.startBlock.en : null;
         return { text: `Light task ${ticketReference(ticket)} (internal only) is ${ticket.work?.state === "queued" ? "queued" : ticket.state}. ${pinText(ticket)}${reason ? `${reason} ` : ""}Acknowledge in one short Chinese line that the result comes back here. ${ticket.state === "waiting" ? "Say it starts automatically when the required machine and provider are available." : ""}` };
       }

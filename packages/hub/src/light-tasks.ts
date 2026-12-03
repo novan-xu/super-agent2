@@ -1,4 +1,4 @@
-import { GeneratedText, LightTaskMode, Platform, Difficulty, ProjectName, TaskMaterial, MachineName, ProgramId, type Ticket } from "@super-agent2/protocol";
+import { GeneratedText, LightTaskMode, Platform, Difficulty, ProjectName, TaskMaterial, MachineName, ProgramId, type Ticket, TicketWorkstream } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { HubDatabase } from "./database.js";
 import { ownerConfirmation } from "./owner-confirmation.js";
@@ -11,6 +11,7 @@ export const LightTaskRequest = z.strictObject({
   task: z.string().trim().min(1),
   kind: z.enum(["writing", "operation"]),
   project: ProjectName.optional(),
+  workstream: TicketWorkstream.describe("For a local project, the workstream id the work runs in, or \"project\" for a project-level task that changes only the project root (AGENTS.md, docs, shared, .superagent2) and waits until no workstream runs; may be left out when the project has exactly one workstream").optional(),
   materials: z.array(TaskMaterial),
   mode: LightTaskMode.default("transfer"),
   platform: Platform.default("any"),
@@ -27,7 +28,7 @@ export function createLightTasks(database: HubDatabase, tickets: TicketService, 
   const open = (request: LightTaskRequest, turn: TicketTurn, dispatch = false) =>
     tickets.change((writes) => {
       const ticket = writes.open({
-        form: "task", light: request.mode, repository: null, project: request.project, issues: [], title: request.title, summary: request.summary,
+        form: "task", light: request.mode, repository: null, project: request.project, ...(request.workstream === undefined ? {} : { workstream: request.workstream }), issues: [], title: request.title, summary: request.summary,
         kind: request.kind, conversation: turn.conversation, task: { task: request.task, materials: request.materials },
       });
       writes.state(ticket, { kind: request.kind, difficulty: request.difficulty, difficultyReason: request.reason, platform: request.platform });

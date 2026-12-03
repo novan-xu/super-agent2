@@ -54,6 +54,7 @@ import {
   ProgramId,
   WorkStatus,
   TaskMaterial,
+  isLocalProjectId, TicketWorkstream,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -91,6 +92,7 @@ export interface TicketToOpen {
   readonly deploymentTargets?: readonly string[] | undefined;
   readonly repository: string | null;
   readonly project?: string | undefined;
+  readonly workstream?: string | undefined;
   readonly issues: readonly TicketIssue[];
   readonly title: GeneratedText;
   readonly summary: GeneratedText;
@@ -302,6 +304,7 @@ const TicketRow = z.object({
   engine_pin: z.string().nullable(),
   repository: z.string().nullable(),
   project: z.string().nullable(),
+  workstream: z.string().nullable().default(null),
   schedule_run: z.string().nullable(),
   kind: z.string(),
   title_en: z.string(),
@@ -707,8 +710,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const selectByIssue = connection.prepare("SELECT DISTINCT ticket_id FROM ticket_issues WHERE repository = ? AND number = ? ORDER BY ticket_id");
   const selectWaitingFor = connection.prepare("SELECT ticket_id FROM ticket_waits WHERE waits_for = ? ORDER BY ticket_id");
   const insertTicket = connection.prepare(
-    `INSERT INTO tickets (form, light, required_machine, deployment_targets, repository, project, schedule_run, kind, title_en, title_zh, summary_en, summary_zh, difficulty, platform, state, conversation_id, created_at, updated_at, code, code_date)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
+    `INSERT INTO tickets (form, light, required_machine, deployment_targets, repository, project, workstream, schedule_run, kind, title_en, title_zh, summary_en, summary_zh, difficulty, platform, state, conversation_id, created_at, updated_at, code, code_date)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
   );
   const insertIssue = connection.prepare(
     "INSERT INTO ticket_issues (ticket_id, position, repository, number, url, title_en, title_zh, summary_en, summary_zh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -803,6 +806,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       light: value.light ?? undefined,
       repository: value.repository,
       ...(value.project === null ? {} : { project: value.project }),
+      ...(value.workstream === null ? {} : { workstream: value.workstream }),
       ...(value.schedule_run === null ? {} : { scheduleRun: value.schedule_run }),
       issues,
       title: { en: value.title_en, zh: value.title_zh },
@@ -945,6 +949,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     if (request.project !== undefined && (form !== "task" || request.repository !== null || !ProjectName.safeParse(request.project).success)) {
       throw new TicketError("Use project as owner/name or local:<slug> for a task ticket without a checkout.");
     }
+    if (request.workstream !== undefined && (request.project === undefined || !isLocalProjectId(request.project) || !TicketWorkstream.safeParse(request.workstream).success)) {
+      throw new TicketError("A workstream needs a local project and a workstream id or project.");
+    }
     if (request.task !== undefined && form !== "task") {
       throw new TicketError("Only a task ticket has a task");
     }
@@ -1077,6 +1084,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         request.deploymentTargets === undefined ? null : JSON.stringify(request.deploymentTargets),
         request.repository,
         request.project ?? null,
+        request.workstream ?? null,
         run?.id ?? null,
         request.kind,
         request.title.en.trim(),
@@ -1206,6 +1214,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           form: old.form,
           repository: old.repository,
           project: old.project,
+          workstream: old.workstream,
           issues: old.issues.filter((issue) => !merged.has(issue.number)),
           title: old.title,
           summary: old.summary,

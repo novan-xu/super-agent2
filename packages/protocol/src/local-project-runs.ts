@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { LocalProjectId } from "./repositories.js";
-import { WorkstreamId, WorkstreamPath } from "./local-workstreams.js";
+import { localSourceKinds, LocalSourceName, WorkstreamId, WorkstreamPath } from "./local-workstreams.js";
 
 export const localRunLockFile = ".superagent2/run.lock";
+export const localRunLocksFolder = ".superagent2/locks";
 export const localRunManifestFolder = ".superagent2/manifests";
 export const localRunsFolder = "runs";
 export const localRunRecordFile = "run.json";
@@ -16,6 +17,39 @@ export const localCheckProblemLimit = 20;
 export const LocalRunName = z.string().regex(/^[0-9]{8}-[0-9]{4}_[a-z0-9](?:[a-z0-9-]{0,62})$/);
 
 export const RunWorkstream = z.object({ id: WorkstreamId, path: WorkstreamPath });
+
+const Sha256 = z.string().regex(/^[0-9a-f]{64}$/);
+
+export const LocalSourceFile = z.object({
+  path: z.string().min(1),
+  size: z.number().int().nonnegative(),
+  modified: z.number().int(),
+  hash: Sha256,
+});
+export type LocalSourceFile = z.infer<typeof LocalSourceFile>;
+
+export const LocalSourceCopy = z.object({
+  name: LocalSourceName,
+  path: z.string().min(1),
+  kind: z.enum(localSourceKinds),
+  copy: z.string().min(1),
+  copiedAt: z.iso.datetime({ offset: true }),
+  hash: Sha256,
+  files: z.array(LocalSourceFile),
+});
+export type LocalSourceCopy = z.infer<typeof LocalSourceCopy>;
+
+export const LocalSourceUse = z.object({
+  name: LocalSourceName,
+  path: z.string().min(1),
+  kind: z.enum(localSourceKinds),
+  hash: Sha256,
+  copy: z.string().min(1),
+  files: z.number().int().nonnegative(),
+  size: z.number().int().nonnegative().optional(),
+  modified: z.number().int().optional(),
+});
+export type LocalSourceUse = z.infer<typeof LocalSourceUse>;
 export type RunWorkstream = z.infer<typeof RunWorkstream>;
 
 export function runsFolderOf(workstream: { readonly path: string } | null): string {
@@ -153,6 +187,7 @@ export const LocalRunRecord = z.object({
   untracked: LocalRunChanges,
   checks: LocalRunChecks.optional(),
   failures: z.array(LocalRunFailure).max(localRunFailureLimit).optional(),
+  sources: z.array(LocalSourceUse).max(100).optional(),
 });
 export type LocalRunRecord = z.infer<typeof LocalRunRecord>;
 
