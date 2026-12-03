@@ -1,9 +1,31 @@
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { LocalProjectProblem, LocalProjectReach, LocalProjectTarget } from "@super-agent2/protocol";
+import { type LocalProjectDeclared, localProjectFile, type LocalProjectProblem, type LocalProjectReach, type LocalProjectTarget, readLocalProjectFile } from "@super-agent2/protocol";
 import { absoluteOn } from "./storage.js";
 
 export type PathProbe = (path: string) => Promise<LocalProjectProblem | undefined>;
+
+export type DeclaredReader = (path: string) => Promise<LocalProjectDeclared | undefined>;
+
+export function systemDeclaredReader(limit = 5000): DeclaredReader {
+  return async (path) => {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), limit);
+    });
+    const read = readFile(join(path, ...localProjectFile.split("/")), "utf8").then((text) => {
+      const file = readLocalProjectFile(text);
+      return file === undefined ? undefined : { workstreams: file.workstreams.map(({ id, name, path: folder }) => ({ id, name, path: folder })), sources: file.sources.map(({ name, kind }) => ({ name, kind })) };
+    }, () => undefined);
+    try {
+      return await Promise.race([read, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
 
 const probeFile = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./local-project-probe.ts" : "./local-project-probe.js", import.meta.url));
 
@@ -29,6 +51,7 @@ export function systemPathProbe(limit = 5000): PathProbe {
 export interface LocalProjectReachOptions {
   readonly platform: NodeJS.Platform;
   readonly probe: PathProbe;
+  readonly declared?: DeclaredReader;
   readonly changed: () => void;
   readonly log?: (line: string) => void;
 }
@@ -39,9 +62,10 @@ export interface LocalProjectReaches {
   report(): LocalProjectReach[];
 }
 
-export async function reachOf(target: LocalProjectTarget, platform: NodeJS.Platform, probe: PathProbe): Promise<LocalProjectReach> {
+export async function reachOf(target: LocalProjectTarget, platform: NodeJS.Platform, probe: PathProbe, declaredReader?: DeclaredReader): Promise<LocalProjectReach> {
   const problem = absoluteOn(platform, target.path) ? await probe(target.path) : "not-absolute";
-  return { id: target.id, path: target.path, reachable: problem === undefined, ...(problem === undefined ? {} : { problem }) };
+  const declared = problem === undefined && declaredReader !== undefined ? await declaredReader(target.path) : undefined;
+  return { id: target.id, path: target.path, reachable: problem === undefined, ...(problem === undefined ? {} : { problem }), ...(declared === undefined ? {} : { declared }) };
 }
 
 export function createLocalProjectReaches(options: LocalProjectReachOptions): LocalProjectReaches {
@@ -51,7 +75,7 @@ export function createLocalProjectReaches(options: LocalProjectReachOptions): Lo
   const refresh = async (): Promise<void> => {
     const current = ++reading;
     const asked = targets;
-    const read = await Promise.all(asked.map((target) => reachOf(target, options.platform, options.probe)));
+    const read = await Promise.all(asked.map((target) => reachOf(target, options.platform, options.probe, options.declared)));
     if (current !== reading) return;
     if (JSON.stringify(read) === JSON.stringify(reaches)) return;
     const before = new Map(reaches.map((reach) => [`${reach.id}\n${reach.path}`, reach.reachable]));

@@ -12,7 +12,6 @@ import {
   failureKey,
   FlowRunPlan,
   LocalCheckFile,
-  localCheckScript,
   LocalRunRecord,
   type LocalRunFailure,
   projectEditsOf,
@@ -48,14 +47,19 @@ async function opened(ticket: number, edits?: Parameters<typeof openLocalRun>[1]
 const finished = (state: LocalRunState) =>
   projectGit((given) => finishLocalRun(given, { state, reference: "AE-2026-11-29", title: "Distil the runs", outcome: "done", now: new Date(2026, 10, 29, 9, 40), checks: options }));
 
+function appendLog(): void {
+  const log = join(path, "W", "docs", "log.md");
+  writeFileSync(log, `${readFileSync(log, "utf8")}\n## 2026-11-29 09:05 — distil\n\nDone.\n`);
+}
+
 function failure(check: string, line: string): LocalRunFailure {
   return { check, key: failureKey(check, line), line };
 }
 
 function seedRun(run: string, endedAt: string, failures: readonly LocalRunFailure[] = []): void {
-  mkdirSync(join(path, "runs", run, "output"), { recursive: true });
-  writeFileSync(join(path, "runs", run, "run.json"), `${JSON.stringify({ run, title: `Run ${run.slice(14)}`, outcome: "done", endedAt, failures }, null, 2)}\n`);
-  writeFileSync(join(path, "runs", run, "output", "notes.md"), `Notes of ${run}.\n`);
+  mkdirSync(join(path, "W", "runs", run, "output"), { recursive: true });
+  writeFileSync(join(path, "W", "runs", run, "run.json"), `${JSON.stringify({ run, title: `Run ${run.slice(14)}`, outcome: "done", endedAt, failures }, null, 2)}\n`);
+  writeFileSync(join(path, "W", "runs", run, "output", "notes.md"), `Notes of ${run}.\n`);
 }
 
 const sentences = (line: number) => failure("sentences", `docs/status.md:${line}: more than one sentence on a line`);
@@ -63,7 +67,7 @@ const sentences = (line: number) => failure("sentences", `docs/status.md:${line}
 beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "runner-distil-"));
   path = join(root, "rhino");
-  const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path }, options);
+  const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, options);
   expect(result.state).toBe("created");
 });
 
@@ -78,15 +82,17 @@ describe("failure keys in run records", () => {
     const failed = await finished(state);
     expect(failed.ok).toBe(false);
     writeFileSync(join(path, "AGENTS.md"), git("show", "HEAD:AGENTS.md") + "\n");
-    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nFixed.\n");
+    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nFixed.\n");
+    appendLog();
     const again = await opened(7);
     const passed = await finished(again);
     expect(passed.ok ? "" : checkReport(passed.checks)).toBe("");
-    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, "runs", state.run, "run.json"), "utf8")));
+    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, "W", "runs", state.run, "run.json"), "utf8")));
     expect(record.checks?.passed).toBe(true);
     expect(record.failures?.map((item) => item.key)).toEqual([
       "writable-paths | agents.md: changed, but it is read-only (agents.md)",
-      "status-updated | docs/status.md: not updated in the run",
+      "status-updated | w/docs/status.md: not updated in the run",
+      "log-updated | w/docs/log.md: no entry was appended in the run",
     ]);
   });
 });
@@ -98,7 +104,7 @@ describe("collecting the evidence", () => {
     seedRun("20261102-0900_export", "2026-11-02T09:30:00.000Z", [sentences(7), failure("decisions", "docs/decisions.md:4: a record heading needs a date")]);
     seedRun("20261110-0900_tidy", "2026-11-10T09:30:00.000Z");
     const history: DistilHistory = { project: "local:rhino", since: Date.parse("2026-09-15T00:00:00.000Z"), flows: [], approvals: [], failures: [] };
-    const evidence = collectEvidence(path, history);
+    const evidence = collectEvidence(path, history, "W");
     expect(evidence.runs.map((run) => run.run)).toEqual(["20261001-0900_survey", "20261102-0900_export", "20261110-0900_tidy"]);
     expect(evidence.repeated).toEqual([{
       key: "sentences | docs/status.md:#: more than one sentence on a line", check: "sentences",
@@ -106,13 +112,15 @@ describe("collecting the evidence", () => {
     }]);
     expect(evidence.documents.status).toBeGreaterThan(0);
     expect(evidence.verifyNames).toEqual([]);
-    expect(collectEvidence(path, { ...history, since: null }).repeated[0]?.runs).toHaveLength(3);
+    expect(evidence.workstream).toBe("W");
+    expect(collectEvidence(path, { ...history, since: null }, "W").repeated[0]?.runs).toHaveLength(3);
+    expect(collectEvidence(path, history).runs).toEqual([]);
   });
 
   it("checks the proposals against the twice rule and the project's formats", () => {
     seedRun("20261001-0900_survey", "2026-10-01T09:30:00.000Z", [sentences(3)]);
     seedRun("20261102-0900_export", "2026-11-02T09:30:00.000Z", [sentences(7), failure("decisions", "docs/decisions.md:4: bad heading")]);
-    const evidence: DistilEvidence = collectEvidence(path, undefined);
+    const evidence: DistilEvidence = collectEvidence(path, undefined, "W");
     const runs = ["20261001-0900_survey", "20261102-0900_export"];
     const proposals: DistilProposal[] = [
       { kind: "status", title: "Status", content: "# Status\n\nThe survey and the export are done. Resume with the plans.\n", evidence: { runs, excerpts: [] } },
@@ -142,15 +150,16 @@ describe("the consolidation flow", () => {
 
   it("proposes a check for the failure two runs share and a status update, then archives the old runs and passes the run check", async () => {
     seedRun("20261001-0900_survey", "2026-10-01T09:30:00.000Z", [sentences(3)]);
-    writeFileSync(join(path, "runs", "20261001-0900_survey", "output", "plan.pdf"), "a drawing outside Git");
+    writeFileSync(join(path, "W", "runs", "20261001-0900_survey", "output", "plan.pdf"), "a drawing outside Git");
     seedRun("20261102-0900_export", "2026-11-02T09:30:00.000Z", [sentences(7)]);
     seedRun("20261110-0900_tidy", "2026-11-10T09:30:00.000Z", [failure("verify:units", "Unit mismatch in layer 4")]);
     const state = await opened(9);
     expect(git("log", "-1", "--format=%s")).toBe(`Owner changes before ${state.run}`);
     const history: DistilHistory = { project: "local:rhino", since: null, flows: [], approvals: [], failures: [] };
     const plan = FlowRunPlan.parse({ flow: "00000000-0000-4000-8000-000000000001", revision: 1, project: "local:rhino", definition: distilFlowDefinition(), inputs: { history: JSON.stringify(history) } });
-    const place: FlowPlace = { root: path, artifacts: join(path, "runs", state.run, "flow"), output: join(path, "runs", state.run, "output"), local: true };
-    const advance = (given: FlowRunState) => advanceFlow(plan, given, place, withFlowBuiltins(unknown, () => now), {}, () => `00000000-0000-4000-8000-00000000000${++ids}`);
+    const place: FlowPlace = { root: path, artifacts: join(path, "W", "runs", state.run, "flow"), output: join(path, "W", "runs", state.run, "output"), local: true };
+    const environment = { SUPERAGENT2_WORKSTREAM: "work", SUPERAGENT2_WORKSTREAM_ROOT: join(path, "W") };
+    const advance = (given: FlowRunState) => advanceFlow(plan, given, place, withFlowBuiltins(unknown, () => now), environment, () => `00000000-0000-4000-8000-00000000000${++ids}`);
     const handBack = (proposals: readonly DistilProposal[]) => {
       writeFileSync(join(nodeFolder(place, "draft"), "proposals.json"), JSON.stringify({ proposals }));
       writeFileSync(handbackPath(place, "draft"), JSON.stringify({ outcome: "done", report: "Drafted." }));
@@ -170,7 +179,7 @@ describe("the consolidation flow", () => {
     step = await advance({ ...step.state, current: "draft" });
     expect(step.step).toMatchObject({ kind: "agent", node: "draft" });
     expect(step.step.kind === "agent" ? step.step.prompt : "").toContain("propose a check for it");
-    expect(existsSync(join(path, "runs", "20261001-0900_survey"))).toBe(true);
+    expect(existsSync(join(path, "W", "runs", "20261001-0900_survey"))).toBe(true);
 
     const check: DistilProposal = {
       kind: "check", title: "Check sentences before the end", failure: evidence.repeated[0]!.key, name: "status-sentences", command: "node tools/status-sentences.mjs",
@@ -181,13 +190,13 @@ describe("the consolidation flow", () => {
     step = await advance({ ...step.state, current: "draft" });
     expect(step.step).toMatchObject({ kind: "finished", proposals: DistilProposals.parse({ proposals: [status, check] }).proposals });
 
-    expect(existsSync(join(path, "runs", "20261001-0900_survey"))).toBe(false);
-    expect(readFileSync(join(path, "runs", "_archive", "2026-10", "20261001-0900_survey", "output", "plan.pdf"), "utf8")).toBe("a drawing outside Git");
-    expect(readFileSync(join(path, "runs", "_archive", "2026-10", "summary.md"), "utf8")).toContain("- `20261001-0900_survey` finished: Run survey. Failed checks: `sentences | docs/status.md:#: more than one sentence on a line`.");
-    expect(existsSync(join(path, "runs", "20261102-0900_export"))).toBe(true);
-    expect(readFileSync(join(path, "tools", "check.mjs"), "utf8")).toBe(localCheckScript);
+    expect(existsSync(join(path, "W", "runs", "20261001-0900_survey"))).toBe(false);
+    expect(readFileSync(join(path, "W", "archive", "runs", "2026-10", "20261001-0900_survey", "output", "plan.pdf"), "utf8")).toBe("a drawing outside Git");
+    expect(readFileSync(join(path, "W", "archive", "runs", "2026-10", "summary.md"), "utf8")).toContain("- `20261001-0900_survey` finished: Run survey. Failed checks: `sentences | docs/status.md:#: more than one sentence on a line`.");
+    expect(existsSync(join(path, "W", "runs", "20261102-0900_export"))).toBe(true);
 
-    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nThe consolidation ran.\n");
+    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe consolidation ran.\n");
+    appendLog();
     const result = await finished(state);
     expect(result.ok ? "" : checkReport(result.checks)).toBe("");
   });
@@ -196,12 +205,12 @@ describe("the consolidation flow", () => {
     seedRun("20261001-0900_survey", "2026-10-01T09:30:00.000Z");
     seedRun("20261105-0900_export", "2026-11-05T09:30:00.000Z");
     writeFileSync(join(path, ".superagent2", "run.lock"), JSON.stringify({ run: "20261001-0900_survey" }));
-    expect(archiveRuns(path, now, 30).archived).toEqual([]);
+    expect(archiveRuns(path, now, 30, "W").archived).toEqual([]);
     rmSync(join(path, ".superagent2", "run.lock"));
-    expect(archiveRuns(path, now, 30).archived).toEqual([{ run: "20261001-0900_survey", to: "runs/_archive/2026-10/20261001-0900_survey" }]);
-    expect(archiveRuns(path, now, 30).archived).toEqual([]);
-    expect(archiveRuns(path, now, 7).archived.map((item) => item.run)).toEqual(["20261105-0900_export"]);
-    expect(readFileSync(join(path, "runs", "_archive", "2026-11", "summary.md"), "utf8")).toContain("- `20261105-0900_export` finished: Run export.");
+    expect(archiveRuns(path, now, 30, "W").archived).toEqual([{ run: "20261001-0900_survey", to: "W/archive/runs/2026-10/20261001-0900_survey" }]);
+    expect(archiveRuns(path, now, 30, "W").archived).toEqual([]);
+    expect(archiveRuns(path, now, 7, "W").archived.map((item) => item.run)).toEqual(["20261105-0900_export"]);
+    expect(readFileSync(join(path, "W", "archive", "runs", "2026-11", "summary.md"), "utf8")).toContain("- `20261105-0900_export` finished: Run export.");
   });
 });
 
@@ -212,19 +221,20 @@ describe("applying an accepted proposal", () => {
       { kind: "status", title: "Status", content: "# Status\n\nThe survey is done.\n", evidence: { runs, excerpts: [] } },
       { kind: "decision", title: "Units", record: "## 2026-11-29 — Units\n\n- **Chosen:** Millimetres.\n- **Why:** The drawings use them.\n- **Other options:** Metres.", evidence: { runs, excerpts: [] } },
       {
-        kind: "check", title: "Units", failure: "verify:units | unit mismatch", name: "units", command: "node tools/units.mjs",
+        kind: "check", title: "Units", failure: "verify:units | unit mismatch", name: "units", command: "node W/tools/units.mjs",
         script: { path: "tools/units.mjs", content: "process.exitCode = 0;\n" }, rule: "Every layer uses millimetres.", evidence: { runs, excerpts: [] },
       },
     ];
-    const edits = proposals.flatMap((proposal) => projectEditsOf(proposal) ?? []);
+    const edits = proposals.flatMap((proposal) => projectEditsOf(proposal, "W") ?? []);
     const state = await opened(11, edits);
     expect(state.ownerChanges).not.toBeNull();
-    expect(git("show", "--name-only", "--format=", state.ownerChanges!).split("\n").sort()).toEqual([".superagent2/check.json", "docs/decisions.md", "docs/method.md"]);
-    expect(readFileSync(join(path, "docs", "decisions.md"), "utf8")).toContain("\n\n## 2026-11-29 — Units\n");
-    expect(readFileSync(join(path, "docs", "method.md"), "utf8").endsWith("- Every layer uses millimetres.\n")).toBe(true);
-    expect(LocalCheckFile.parse(JSON.parse(readFileSync(join(path, ".superagent2", "check.json"), "utf8"))).verify).toEqual([{ name: "units", command: "node tools/units.mjs" }]);
-    expect(git("diff", "--name-only")).toBe("docs/status.md");
-    expect(git("ls-files", "--others", "--exclude-standard").split("\n")).toContain("tools/units.mjs");
+    expect(git("show", "--name-only", "--format=", state.ownerChanges!).split("\n").sort()).toEqual([".superagent2/check.json", "W/docs/decisions.md", "W/docs/method.md"]);
+    expect(readFileSync(join(path, "W", "docs", "decisions.md"), "utf8")).toContain("\n\n## 2026-11-29 — Units\n");
+    expect(readFileSync(join(path, "W", "docs", "method.md"), "utf8").endsWith("- Every layer uses millimetres.\n")).toBe(true);
+    expect(LocalCheckFile.parse(JSON.parse(readFileSync(join(path, ".superagent2", "check.json"), "utf8"))).verify).toEqual([{ name: "units", command: "node W/tools/units.mjs" }]);
+    expect(git("diff", "--name-only")).toBe("W/docs/status.md");
+    expect(git("ls-files", "--others", "--exclude-standard").split("\n")).toContain("W/tools/units.mjs");
+    appendLog();
     const again = await opened(11, edits);
     expect(again.base).toBe(state.base);
     const result = await finished(again);

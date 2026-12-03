@@ -1048,7 +1048,10 @@ Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`
 代码 shows active local projects after the open repositories with a 本地 mark.
 
 The standard folder structure of a local project, its declaration files and the scaffold that creates it are specified in [local-projects.md](local-projects.md).
-A task of a local project works in the project folder, one at a time per project, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
+A local project is one job with one folder per workstream, project-level inputs and shared definitions, and external sources registered by relative path.
+The runner reports the workstreams and sources it reads from each reachable project's declaration, and the hub shows them from that report rather than storing them, so the folder stays the source of truth.
+`POST /api/local-projects/<id>/workstreams` adds a workstream and `PUT /api/local-projects/<id>/sources` replaces the registered sources, each through a machine that reaches the folder and with one commit.
+A task of a local project works in one workstream of the project folder, one at a time per project, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
 A project check runs before each run and a run check after each hand-back, and a failed run check goes back to the worker through the failure loop without a final commit, as described in [its checks section](local-projects.md#checks).
 
 ## Flows
@@ -1130,8 +1133,8 @@ An approval pauses the run, posts a notice in the flow's topic, sends a push not
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
 A repository project has no project folder in a run, so its project paths resolve in the run's scratch folder and project outputs arrive as files.
-In a local project the worker then gets one last turn to update `docs/status.md`.
-When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `runs/<run>/expected.json`, so the run check from the local project rules verifies them.
+In a local project the worker then gets one last turn to update the workstream's `docs/status.md` and append to its `docs/log.md`.
+When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `expected.json` in the run folder, so the run check from the local project rules verifies them.
 
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
 The 流程 page lists the flow's runs with their approval card and colours the canvas nodes by the selected run's states as they change.
@@ -1167,11 +1170,12 @@ It follows the promotion ladder from run records to the project's status and dec
 The model, the proposal formats and the template live in `packages/protocol/src/distillation.ts`.
 
 A run of 整理 receives the flow history from the hub as a JSON input: the project's flows with their nodes, the approvals and rejections with their comments, and the failures of flow checks, all since the last finished consolidation of that flow and bounded to 20,000 characters.
-Its first script step, a runner built-in, reads the run records of the project's runs since then and lists the failure classes that two or more runs share.
+A run of 整理 works in one workstream, like every local project run, and its first script step, a runner built-in, reads the run records of that workstream's runs since then and lists the failure classes that two or more runs share.
+The paths in its proposals are relative to the workstream folder, and the hub prefixes them with the folder when it turns an accepted proposal into edits.
 A failure class is keyed by the failing check's name and its first problem line, normalised for numbers, run names, hashes, slashes, case and spacing, and the run check stores the keys of every failing attempt in `run.json`.
-The agent step drafts the proposals with their evidence, and a built-in check refuses them, sending them back to the agent, unless there is exactly one new `docs/status.md` within 4,000 characters, one new check for every repeated failure class and no check for a failure that happened once, as the development standard's fifth principle requires.
+The agent step drafts the proposals with their evidence, and a built-in check refuses them, sending them back to the agent, unless there is exactly one new `docs/status.md` of the workstream within 4,000 characters, one new check for every repeated failure class and no check for a failure that happened once, as the development standard's fifth principle requires.
 The check also applies the project's decision format, one sentence per line and no comments in scripts, and refuses evidence that names runs the input does not list.
-A built-in script then moves the run folders that ended more than 30 days ago to `runs/_archive/<yyyy-MM>/` with a one-line summary per run, so the runs a worker reads stay few.
+A built-in script then moves the run folders of the workstream that ended more than 30 days ago to `<workstream>/archive/runs/<yyyy-MM>/` with a one-line summary per run, so the runs a worker reads stay few.
 
 The proposals arrive as cards on 流程 once the run is delivered, and each one is a status, a decision record, a check with its script, command and rule, a script for a repeated procedure, or a patch of one of the project's flows.
 Declining a card changes nothing.

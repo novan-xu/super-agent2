@@ -1,7 +1,7 @@
 import {
   AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
-  LocalProjectChange, LocalProjectCreate, MachineAddRequest, MachineLoadSettings, MachineName, MemoryText,
+  type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
@@ -15,7 +15,7 @@ import type { OwnerProof } from "./access.js";
 import type { StartOutcome } from "./chains.js";
 import { FlowRefused } from "./flows.js";
 import { InboxName } from "./inbox.js";
-import { type LocalProjectOutcome, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
+import { changeOnMachine, type LocalProjectOutcome, type ProjectChangeOutcome, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
 import { ModuleRefused } from "./module-library.js";
 import type { HubServerOptions } from "./server.js";
 import { TicketWriteRefused, type TicketTurn } from "./ticket-versions.js";
@@ -375,7 +375,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     return runners?.setStorage(name.data, given) ? ok(given) : missing();
   });
 
-  const scaffold = (target: { readonly id: string; readonly name: string; readonly path: string; readonly machines: readonly string[] | null }) =>
+  const scaffold = (target: { readonly id: string; readonly name: string; readonly path: string; readonly machines: readonly string[] | null; readonly workstreams?: LocalWorkstream[] }) =>
     runners === undefined ? Promise.resolve({ ok: false as const, status: 503 as const, reason: "No machine can be reached." })
       : scaffoldOnMachine(target, runners.statuses(), (machine, project) => runners.scaffold(machine, project));
   const scaffoldFailure = (outcome: Extract<ScaffoldOutcome, { ok: false }>) =>
@@ -384,12 +384,18 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     : refusal(outcome.status, outcome.status === 404 ? "not_found" : "conflict", { reason: outcome.reason });
   add("hub_settings", "create_local_project", "POST", "/api/local-projects", LocalProjectCreate, async (_, given) => {
     if (localProjects === undefined) return missing();
-    if (given.scaffold !== true) return projectReply(localProjects.create(given), 201);
+    if (given.scaffold !== true) {
+      if (given.workstreams !== undefined && given.workstreams.length > 0) return refusal(400, "bad_request", { reason: "Workstreams are created by the scaffold; ask for scaffold as well." });
+      return projectReply(localProjects.create(given), 201);
+    }
+    const workstreams = resolveWorkstreams(given.workstreams ?? []);
+    if (!workstreams.ok) return refusal(400, "bad_request", { reason: workstreams.reason });
     const chosen = localProjects.idFor(given);
     if (!chosen.ok) return refusal(chosen.status, "conflict", { reason: chosen.reason });
-    const outcome = await scaffold({ id: chosen.id, name: given.name, path: given.path, machines: given.machines ?? null });
+    const outcome = await scaffold({ id: chosen.id, name: given.name, path: given.path, machines: given.machines ?? null, workstreams: workstreams.workstreams });
     if (!outcome.ok) return scaffoldFailure(outcome);
-    const created = localProjects.create({ ...given, slug: chosen.id.slice("local:".length) });
+    const { workstreams: _named, ...registered } = given;
+    const created = localProjects.create({ ...registered, slug: chosen.id.slice("local:".length) });
     return created.ok ? ok({ project: created.project, scaffold: { machine: outcome.machine, ...outcome.result } }, 201) : projectReply(created);
   });
   add("hub_settings", "edit_local_project", "PATCH", "/api/local-projects/:project", LocalProjectChange, ({ project }, given) =>
@@ -400,6 +406,26 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     const outcome = await scaffold(active);
     return outcome.ok ? ok({ project: active, scaffold: { machine: outcome.machine, ...outcome.result } }) : scaffoldFailure(outcome);
   }, { ignoreBody: true });
+  const changeReply = (project: LocalProject, outcome: ProjectChangeOutcome) => outcome.ok
+    ? ok({ project, machine: outcome.machine, commit: outcome.commit, declared: outcome.declared })
+    : refusal(outcome.status, outcome.status === 409 ? "refused" : "unavailable", { reason: outcome.reason, ...(outcome.machine === undefined ? {} : { machine: outcome.machine }) });
+  const changeProject = (project: LocalProject, change: Parameters<typeof changeOnMachine>[2]) =>
+    runners === undefined ? Promise.resolve<ProjectChangeOutcome>({ ok: false, status: 503, reason: "No machine can be reached." })
+      : changeOnMachine(project, runners.statuses(), change, (machine, target, request) => runners.changeProject(machine, target, request));
+  add("hub_settings", "add_local_workstream", "POST", "/api/local-projects/:project/workstreams", WorkstreamCreate, async ({ project }, given) => {
+    const active = localProjects?.active(project);
+    if (active === undefined) return missing();
+    const outcome = await changeProject(active, (declared) => {
+      const resolved = resolveWorkstream(declared?.workstreams ?? [], given);
+      return resolved.ok ? { kind: "add-workstream", workstream: resolved.workstream } : resolved.reason;
+    });
+    return changeReply(active, outcome);
+  });
+  add("hub_settings", "set_local_sources", "PUT", "/api/local-projects/:project/sources", LocalSourcesChange, async ({ project }, given) => {
+    const active = localProjects?.active(project);
+    if (active === undefined) return missing();
+    return changeReply(active, await changeProject(active, () => ({ kind: "set-sources", sources: given.sources })));
+  });
   add("hub_settings", "deactivate_local_project", "POST", "/api/local-projects/:project/deactivate", empty, ({ project }) =>
     localProjects === undefined ? missing() : projectReply(localProjects.deactivate(project)), { ignoreBody: true });
 

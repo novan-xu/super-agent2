@@ -12,6 +12,7 @@ import {
   type RunCheck,
   type StorageSettings,
   type LocalProjectTarget,
+  type ChangeLocalProject,
   type ScaffoldLocalProject,
   type FlowWatch,
 } from "@super-agent2/protocol";
@@ -58,6 +59,7 @@ export interface RunnerLinkOptions {
   readonly setStorage?: (settings: StorageSettings) => void;
   readonly setLocalProjects?: (projects: readonly LocalProjectTarget[]) => void;
   readonly scaffold?: (request: ScaffoldLocalProject) => void;
+  readonly changeProject?: (request: ChangeLocalProject) => void;
   readonly setFlowWatches?: (watches: readonly FlowWatch[]) => void;
 }
 
@@ -207,6 +209,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         if (message.type === "storage.set") { options.setStorage?.(message.settings); return; }
         if (message.type === "projects.set") { options.setLocalProjects?.(message.projects); return; }
         if (message.type === "projects.scaffold") { options.scaffold?.(message); return; }
+        if (message.type === "projects.change") { options.changeProject?.(message); return; }
         if (message.type === "flow.watches") { options.setFlowWatches?.(message.watches); return; }
         if (message.type === "check.run" || message.type === "check.cancel") { options.check?.(message); return; }
         options.works?.()?.receive(message);

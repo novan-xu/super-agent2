@@ -5001,6 +5001,32 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** Those are not new work in a repository, and local pins are not held by the hub.
 - **Other options:** Pin for every topic or light task that names a repository, or mirror the rule for local projects on the device.
 
+## 2026-12-03 — Local project structure 2 (#557)
+
+- **Chosen:** Redefine a local project as one job with one folder per workstream, project-level `inputs` and `shared`, and external sources registered by relative path, as structure version 2, and drop version 1 from the scaffold, the checks and the runs.
+- **Why:** The owner found the first structure unfit for real local work, and no local project was registered on the owner's installations, so a migration and two code paths would serve nobody.
+- **Other options:** Keep reading version 1 beside version 2, or migrate version 1 declarations automatically.
+
+- **Chosen:** Express per-workstream path rules with a `{workstream}` placeholder in the declaration's patterns, and refuse every change in another workstream's folder regardless of the patterns.
+- **Why:** One declaration then covers every workstream, and adding a workstream needs no edit of the rules.
+- **Other options:** List the patterns once per declared workstream, which grows the declaration and must be kept in step with the workstream list.
+
+- **Chosen:** Keep the standard check script in `.superagent2/check.mjs` and declare `node .superagent2/check.mjs`.
+- **Why:** The project level has no `tools` folder in the new layout, and `.superagent2` is read-only for workstream runs, so no run can weaken the check.
+- **Other options:** Add a project-level `tools` folder for it, or copy the script into every workstream.
+
+- **Chosen:** Apply the schema rule of `config` to JSON files in `shared` as well, and treat a registered source that cannot be found as a warning in the structure check's note while a source of the wrong kind fails it.
+- **Why:** `shared` holds definitions every workstream reads, like `config` does for one workstream, and a share that is offline on one machine should not block work on it.
+- **Other options:** Leave `shared` unchecked, or fail the check on every missing source.
+
+- **Chosen:** Read workstreams and sources from the runner's report of each reachable project's declaration, and change them through runner operations that commit only `.superagent2/project.json` and the new workstream folder.
+- **Why:** The folder stays the source of truth, and the owner's other uncommitted work is not swept into those commits.
+- **Other options:** Store workstreams in the hub database and push them to the folder.
+
+- **Chosen:** Until runs name a workstream, a run of a project with exactly one workstream works in it and other projects refuse the run, and the consolidation flow works on the run's workstream with proposal paths relative to it.
+- **Why:** This keeps local runs and 整理 consistent with the new structure while the per-workstream runs are built.
+- **Other options:** Keep runs at the project root until then, which the new structure no longer has.
+
 ## 2026-12-03 — Handing filed issues to a paired installation (#562)
 
 - **Chosen:** The sender stops its pending tickets when the receiver's acceptance arrives, not when the hand-off delivery is acknowledged.

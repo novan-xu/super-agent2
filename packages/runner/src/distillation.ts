@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import {
   distilArchiveDays,
   distilArchiveFolder,
+  expandPatterns,
   distilCommands,
   DistilEvidence,
   DistilHistory,
@@ -10,11 +11,8 @@ import {
   DistilProposals,
   type DistilRunSummary,
   distilStatusLimit,
-  legacyLocalCheckScripts,
   localCheckFile,
   LocalCheckFile,
-  localCheckScript,
-  localCheckScriptPath,
   type LocalProjectFile,
   LocalRunFailure,
   LocalRunName,
@@ -22,6 +20,7 @@ import {
   localRunsFolder,
   type ProjectEdit,
   repeatedFailures,
+  workstreamArchiveFolder,
 } from "@super-agent2/protocol";
 import { findSentenceLines } from "@super-agent2/sentence-lines";
 import { checkText } from "@super-agent2/zero-comment";
@@ -54,8 +53,17 @@ function lengthOf(root: string, path: string): number {
   return existsSync(file) ? readFileSync(file, "utf8").length : 0;
 }
 
-export function projectRuns(root: string): DistilRunSummary[] {
-  const folder = join(root, localRunsFolder);
+const inside = (workstream: string | null, path: string) => workstream === null ? path : `${workstream}/${path}`;
+
+export function workstreamOfEnvironment(root: string, env: Readonly<Record<string, string | undefined>>): string | null {
+  const given = env["SUPERAGENT2_WORKSTREAM_ROOT"];
+  if (given === undefined || given === "") return null;
+  const path = relative(root, given).replace(/\\/g, "/");
+  return path === "" || path.startsWith("..") ? null : path;
+}
+
+export function projectRuns(root: string, workstream: string | null = null): DistilRunSummary[] {
+  const folder = fileOf(root, inside(workstream, localRunsFolder));
   if (!existsSync(folder)) return [];
   return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isDirectory() && LocalRunName.safeParse(entry.name).success).flatMap((entry) => {
     const parsed = RunRecord.safeParse(readJson(join(folder, entry.name, localRunRecordFile)));
@@ -63,18 +71,19 @@ export function projectRuns(root: string): DistilRunSummary[] {
   }).sort((a, b) => a.run.localeCompare(b.run));
 }
 
-export function collectEvidence(root: string, history: DistilHistory | undefined): DistilEvidence {
+export function collectEvidence(root: string, history: DistilHistory | undefined, workstream: string | null = null): DistilEvidence {
   const since = history?.since ?? null;
-  const runs = projectRuns(root).filter((run) => since === null || Date.parse(run.endedAt) > since);
+  const runs = projectRuns(root, workstream).filter((run) => since === null || Date.parse(run.endedAt) > since);
   const sources = [
     ...runs.map((run) => ({ run: run.run, failures: run.failures })),
     ...(history?.failures ?? []).map((item) => ({ run: item.run, failures: [item.failure] })),
   ];
   return {
+    workstream,
     since,
     runs,
     repeated: repeatedFailures(sources),
-    documents: { status: lengthOf(root, "docs/status.md"), decisions: lengthOf(root, "docs/decisions.md"), method: lengthOf(root, "docs/method.md") },
+    documents: { status: lengthOf(root, inside(workstream, "docs/status.md")), decisions: lengthOf(root, inside(workstream, "docs/decisions.md")), method: lengthOf(root, inside(workstream, "docs/method.md")) },
     statusLimit: distilStatusLimit,
     verifyNames: (readProjectDeclaration(root).check?.verify ?? []).map((script) => script.name),
   };
@@ -109,34 +118,29 @@ export interface Archived {
   readonly to: string;
 }
 
-export function archiveRuns(root: string, now: Date, days: number = distilArchiveDays): { readonly archived: Archived[]; readonly upgradedCheck: boolean } {
+export function archiveRuns(root: string, now: Date, days: number = distilArchiveDays, workstream: string | null = null): { readonly archived: Archived[]; readonly upgradedCheck: boolean } {
+  const archive = workstream === null ? distilArchiveFolder : inside(workstream, workstreamArchiveFolder);
   const limit = now.getTime() - days * 86_400_000;
   const held = Lock.safeParse(readJson(join(root, ".superagent2", "run.lock")));
   const archived: Archived[] = [];
   const lines = new Map<string, string[]>();
-  for (const run of projectRuns(root)) {
+  for (const run of projectRuns(root, workstream)) {
     const ended = Date.parse(run.endedAt);
     if (Number.isNaN(ended) || ended >= limit || (held.success && held.data.run === run.run)) continue;
     const month = `${run.run.slice(0, 4)}-${run.run.slice(4, 6)}`;
-    const to = `${distilArchiveFolder}/${month}/${run.run}`;
+    const to = `${archive}/${month}/${run.run}`;
     mkdirSync(dirname(fileOf(root, to)), { recursive: true });
-    renameSync(join(root, localRunsFolder, run.run), fileOf(root, to));
+    renameSync(fileOf(root, inside(workstream, `${localRunsFolder}/${run.run}`)), fileOf(root, to));
     archived.push({ run: run.run, to });
     const failures = run.failures.length === 0 ? "" : ` Failed checks: ${run.failures.map((failure) => `\`${failure.key.replaceAll("`", "'")}\``).join(", ")}.`;
     lines.set(month, [...(lines.get(month) ?? []), `- \`${run.run}\` ${run.outcome === "done" ? "finished" : "failed"}: ${run.title.replace(/\s+/g, " ").trim()}.${failures}`]);
   }
   for (const [month, added] of lines) {
-    const summary = fileOf(root, `${distilArchiveFolder}/${month}/summary.md`);
+    const summary = fileOf(root, `${archive}/${month}/summary.md`);
     const before = existsSync(summary) ? readFileSync(summary, "utf8") : `# Runs of ${month}\n\nThe runs of this month were archived here, and each line summarises one of them.\n\n`;
     writeFileSync(summary, `${before}${before.endsWith("\n") ? "" : "\n"}${added.join("\n")}\n`, "utf8");
   }
-  let upgradedCheck = false;
-  const script = fileOf(root, localCheckScriptPath);
-  if (archived.length > 0 && existsSync(script) && legacyLocalCheckScripts.includes(readFileSync(script, "utf8").replace(/\r\n/g, "\n"))) {
-    writeFileSync(script, localCheckScript, "utf8");
-    upgradedCheck = true;
-  }
-  return { archived, upgradedCheck };
+  return { archived, upgradedCheck: false };
 }
 
 function outcome(code: number, lines: readonly string[]): CommandOutcome {
@@ -146,10 +150,11 @@ function outcome(code: number, lines: readonly string[]): CommandOutcome {
 export function runFlowBuiltin(command: string, root: string, env: Readonly<Record<string, string>>, now: Date): CommandOutcome | undefined {
   const name = command.trim();
   const history = DistilHistory.safeParse(readJson(env["FLOW_INPUT_HISTORY"]));
+  const workstream = workstreamOfEnvironment(root, env);
   if (name === distilCommands.collect) {
     const output = env["FLOW_OUTPUT_EVIDENCE"];
     if (output === undefined) return outcome(2, ["The collect step needs an output port named evidence."]);
-    const evidence = collectEvidence(root, history.success ? history.data : undefined);
+    const evidence = collectEvidence(root, history.success ? history.data : undefined, workstream);
     mkdirSync(dirname(output), { recursive: true });
     writeFileSync(output, `${JSON.stringify(evidence, null, 2)}\n`, "utf8");
     return outcome(0, [`Collected ${evidence.runs.length} runs and ${evidence.repeated.length} repeated failure classes.`]);
@@ -163,7 +168,7 @@ export function runFlowBuiltin(command: string, root: string, env: Readonly<Reco
   if (name === distilCommands.archive) {
     const days = Number(env["FLOW_PARAM_DAYS"] ?? distilArchiveDays);
     if (!Number.isInteger(days) || days < 1) return outcome(2, ["The days parameter must be a whole number of at least 1."]);
-    const result = archiveRuns(root, now, days);
+    const result = archiveRuns(root, now, days, workstream);
     const output = env["FLOW_OUTPUT_ARCHIVED"];
     if (output !== undefined) {
       mkdirSync(dirname(output), { recursive: true });
@@ -178,22 +183,24 @@ export function withFlowBuiltins(run: CommandRunner, now: () => Date): CommandRu
   return async (command, cwd, env) => runFlowBuiltin(command, cwd, env, now()) ?? run(command, cwd, env);
 }
 
-export function runMayChange(project: LocalProjectFile | undefined, path: string, exists: boolean): boolean {
+export function runMayChange(project: LocalProjectFile | undefined, path: string, exists: boolean, workstream: string | null = null): boolean {
   if (project === undefined) return false;
-  if (project.appendOnly.some((pattern) => matchesPattern(path, pattern))) return !exists;
-  if (project.readOnly.some((pattern) => matchesPattern(path, pattern))) return false;
-  return project.writable.some((pattern) => matchesPattern(path, pattern));
+  const other = project.workstreams.find((item) => item.path !== workstream && path.toLowerCase().startsWith(`${item.path.toLowerCase()}/`));
+  if (other !== undefined) return false;
+  if (expandPatterns(project.appendOnly, workstream).some((pattern) => matchesPattern(path, pattern))) return !exists;
+  if (expandPatterns(project.readOnly, workstream).some((pattern) => matchesPattern(path, pattern))) return false;
+  return expandPatterns(project.writable, workstream).some((pattern) => matchesPattern(path, pattern));
 }
 
-export function editStage(root: string, edit: ProjectEdit): "owner" | "run" {
+export function editStage(root: string, edit: ProjectEdit, workstream: string | null = null): "owner" | "run" {
   if (edit.mode === "verify") return "owner";
-  return runMayChange(readProjectDeclaration(root).project, edit.path, existsSync(fileOf(root, edit.path))) ? "run" : "owner";
+  return runMayChange(readProjectDeclaration(root).project, edit.path, existsSync(fileOf(root, edit.path)), workstream) ? "run" : "owner";
 }
 
-export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], stage: "owner" | "run"): string[] {
+export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], stage: "owner" | "run", workstream: string | null = null): string[] {
   const applied: string[] = [];
   for (const edit of edits) {
-    if (editStage(root, edit) !== stage) continue;
+    if (editStage(root, edit, workstream) !== stage) continue;
     if (edit.mode === "verify") {
       const path = fileOf(root, localCheckFile);
       const parsed = LocalCheckFile.safeParse(readJson(path));

@@ -13,8 +13,8 @@ import { type Prober, probePrograms, programDefinitions, systemProber } from "./
 import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps } from "./program-update.js";
 import { createUpdater, systemSteps, type Updater, type UpdateSteps } from "./update.js";
 import { MachineStorage } from "./storage.js";
-import { createLocalProjectReaches, type PathProbe, systemPathProbe } from "./local-projects.js";
-import { scaffoldLocalProject } from "./local-project-scaffold.js";
+import { createLocalProjectReaches, type PathProbe, systemDeclaredReader, systemPathProbe } from "./local-projects.js";
+import { changeLocalProject, scaffoldLocalProject } from "./local-project-scaffold.js";
 import { createWorks, type WorkMessage, type Works, type WorksOptions } from "./works.js";
 
 export interface RunnerServiceOptions {
@@ -98,7 +98,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       }
     });
   };
-  const localProjects = createLocalProjectReaches({ platform, probe: options.pathProbe ?? systemPathProbe(), changed: () => bound?.update(), log });
+  const localProjects = createLocalProjectReaches({ platform, probe: options.pathProbe ?? systemPathProbe(), ...(options.pathProbe === undefined ? { declared: systemDeclaredReader() } : {}), changed: () => bound?.update(), log });
   const folderWatches = createFolderWatches({
     file: join(files.home, "flow-watches.json"), platform, log,
     send: (message) => bound?.send(message),
@@ -152,6 +152,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     storage: storageReport,
     localProjects: localProjects.report(),
     localProjectScaffold: true as const,
+    localProjectChanges: true as const,
     load,
     ...(options.version === undefined ? {} : { version: options.version }),
   });
@@ -165,6 +166,14 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       void scaffoldLocalProject(request.project, { platform, environment: options.environment }).then((result) => {
         log(`Scaffolding ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
         bound?.send({ type: "projects.scaffold.reply", id: request.id, result });
+        void localProjects.refresh();
+      });
+    },
+    changeProject: (request) => {
+      log(`Changing the local project ${request.project.id} at ${request.project.path}: ${request.change.kind}`);
+      void changeLocalProject(request.project, request.change, { platform, environment: options.environment }).then((result) => {
+        log(`Changing ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
+        bound?.send({ type: "projects.change.reply", id: request.id, result });
         void localProjects.refresh();
       });
     },

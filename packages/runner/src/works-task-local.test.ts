@@ -17,9 +17,14 @@ function prepared(ticket: number): string {
 async function project(): Promise<string> {
   const path = join(realpathSync(scratch), "Projects", "rhino");
   mkdirSync(join(path, ".."), { recursive: true });
-  const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path }, { platform: process.platform, environment: process.env });
+  const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform, environment: process.env });
   expect(result.state).toBe("created");
   return path;
+}
+
+function appendLog(path: string): void {
+  const log = join(path, "W", "docs", "log.md");
+  writeFileSync(log, `${readFileSync(log, "utf8")}\n## 2026-11-29 09:05 — export\n\nThe layers were exported.\n`);
 }
 
 function git(path: string, ...args: string[]): string {
@@ -32,27 +37,29 @@ const localTask = (ticket: number, path: string) =>
 describe("a task in a local project", () => {
   it("works in the project folder inside a run folder, commits the run and reports the changes", async () => {
     const path = await project();
-    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nThe owner edited this.\n");
+    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe owner edited this.\n");
     const projectsDir = join(realpathSync(scratch), "Shared projects");
     const works = start({ storage: () => ({ projectsDir }) });
     works.receive({ type: "work.task", task: localTask(70, path) });
     const handle = await programs.prompted(1);
-    const run = readdirSync(join(path, "runs")).find((name) => name !== ".gitkeep") ?? "";
+    const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
     expect(run).toMatch(/^[0-9]{8}-[0-9]{4}_export-the-layers$/);
-    const runFolder = join(path, "runs", run);
+    const runFolder = join(path, "W", "runs", run);
     expect(handle.options.workspace).toBe(path);
     const prompt = handle.prompts[0] ?? "";
     expect(prompt).toContain(`Project folder: ${path}`);
     expect(prompt).toContain(`Run folder: ${runFolder}`);
     expect(prompt).toContain(`Output folder: ${join(runFolder, "output")}`);
-    expect(prompt).toContain("Read AGENTS.md, docs/status.md and docs/method.md in the project first");
+    expect(prompt).toContain("Read AGENTS.md, docs/status.md, W/docs/status.md, W/docs/method.md and W/docs/log.md in the project first");
+    expect(prompt).toContain("You work in its workstream work, whose folder is W in the project");
     expect(prompt).toContain("never change a file outside the folder in place");
     expect(readFileSync(join(runFolder, "input", "notice.txt"), "utf8")).toBe("你好，世界。");
     expect(git(path, "log", "-1", "--format=%s")).toBe(`Owner changes before ${run}`);
     expect(existsSync(join(path, localRunLockFile))).toBe(true);
     writeFileSync(join(runFolder, "output", "result.md"), "Exported.\n");
     writeFileSync(join(runFolder, "output", "layers.pdf"), "drawing");
-    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
+    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
+    appendLog(path);
     const handback = taskPaths(home, 70).handback;
     writeFileSync(handback, JSON.stringify({ report: summary, text: "result.md", files: ["layers.pdf"] }));
     handle.emit({ type: "turn.finished", outcome: "completed" });
@@ -64,10 +71,12 @@ describe("a task in a local project", () => {
       files: [{ name: "layers.pdf", size: 7 }],
       run: {
         project: "local:rhino",
+        workstream: "work",
+        folder: `W/runs/${run}`,
         run,
         commit: git(path, "rev-parse", "HEAD"),
-        tracked: { changed: ["docs/status.md"] },
-        untracked: { added: [`runs/${run}/output/layers.pdf`], changed: [], deleted: [] },
+        tracked: { changed: ["W/docs/log.md", "W/docs/status.md"] },
+        untracked: { added: [`W/runs/${run}/output/layers.pdf`], changed: [], deleted: [] },
       },
     });
     expect(git(path, "log", "--format=%s", "-3").split("\n")).toEqual([`Run ${run}: Export the layers`, `Owner changes before ${run}`, "Create the standard local project structure"]);
@@ -89,7 +98,7 @@ describe("a task in a local project", () => {
     let handle = await programs.prompted(1);
     expect(handle.prompts[0]).toContain("never change or delete a file that was there before");
     expect(handle.prompts[0]).toContain("copy it unchanged to .superagent2/backup/");
-    const run = readdirSync(join(path, "runs")).find((name) => name !== ".gitkeep") ?? "";
+    const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
     writeFileSync(join(path, "AGENTS.md"), "# Rewritten\n");
     writeFileSync(taskPaths(home, 74).handback, JSON.stringify({ report: summary }));
     handle.emit({ type: "turn.finished", outcome: "completed" });
@@ -104,9 +113,10 @@ describe("a task in a local project", () => {
     const first = handle;
     await programs.changed.until(() => programs.last() !== first && programs.last().prompts.length === 1);
     handle = programs.last();
-    expect(handle.prompts[0]).toContain(`Run folder: ${join(path, "runs", run)}`);
+    expect(handle.prompts[0]).toContain(`Run folder: ${join(path, "W", "runs", run)}`);
     writeFileSync(join(path, "AGENTS.md"), `${git(path, "show", "HEAD:AGENTS.md")}\n`);
-    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
+    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
+    appendLog(path);
     writeFileSync(taskPaths(home, 74).handback, JSON.stringify({ report: summary }));
     handle.emit({ type: "turn.finished", outcome: "completed" });
     expect(await ended(74, 2)).toMatchObject({ kind: "delivered", run: { run, checks: { passed: true } } });
@@ -116,7 +126,7 @@ describe("a task in a local project", () => {
 
   it("refuses to start a run while the project fails its own check", async () => {
     const path = await project();
-    writeFileSync(join(path, "docs", "status.md"), "# Status\n\nOne sentence. Another one.\n");
+    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nOne sentence. Another one.\n");
     execFileSync("git", ["-c", "safe.directory=*", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Owner"], { cwd: path });
     const works = start();
     works.receive({ type: "work.task", task: localTask(75, path) });
