@@ -1243,6 +1243,9 @@ The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
 It is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
+Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
+Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.
+A conversation or transfer stream fades over 24 px at an edge only while more of it lies beyond that edge.
 Below the tabs, a floating OpenBot HUD over the ticket canvas holds the repository dropdown, the 等待·执行·验证·合并 legend, the 通知 switch, 编排 and 全部开始.
 The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部, 日常 and the pinned repositories first, and adds a search field when the list is long.
 The legend is the first part to go in a narrow pane, and below 380 px of canvas width the HUD wraps rather than leaving the pane.
@@ -1304,6 +1307,7 @@ A changed arrangement cannot be started from its older card.
   A selected repository shows one continuous stream of its topics, and the composer routes each message to a topic in the background.
   日常 shows daily topics, including System.
   传输 is a private store for device transfers, desktop-agent file sends and light-task file results.
+  Its recent files sit in a rail beside the stream in a wide pane, and otherwise the 最近文件 button in the header row opens them, or in a bar above the stream on phones.
   Each inbox source has a 日常 topic created on first use and restored when a message arrives after archival.
   Its messages are labelled with the source, available in topic history, and never start a brain turn or enter routing.
   Each brain answer and each owner message has a small topic label that opens the topic view.

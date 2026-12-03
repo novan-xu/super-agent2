@@ -16,7 +16,7 @@ a.tab { color: var(--muted); }
 .conv-pick:hover { border-color: var(--accent); }
 .conv-pick .ui-icon { color: var(--muted); }
 @media (min-width: 1100px) {
-  .conv--transfer .conv-pick { display: none; }
+  .transfer-files-button { display: none; }
 }
 @media (max-width: 767px) {
   .conv-bar { gap: var(--space-1); }
@@ -43,7 +43,6 @@ a.tab { color: var(--muted); }
 .conv--transfer dialog.ui-confirm-dialog .conv-list { max-height: 60dvh; overflow-y: auto; }
 
 .msg-plain { white-space: pre-wrap; }
-.msg--more { margin-top: calc(var(--space-3) * -1); }
 .msg-who .dot { width: 7px; height: 7px; }
 .conv-main > .stream, .conv-main > .stream > .stream-inner { overflow-x: clip; }
 .stream--combined { overflow-anchor: none; }
@@ -254,13 +253,6 @@ a.back:hover { text-decoration: none; }
 
 .lrow-side > .chain-numbers { display: flex; justify-content: flex-end; column-gap: var(--space-3); }
 
-.att-item { position: relative; max-width: min(100%, 260px); overflow: hidden; }
-.att-item::after { content: ""; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--att-progress, 0%); background: var(--accent); transition: width var(--motion-fast) var(--ease-standard); }
-.att-item--done::after { content: none; }
-.att-item--failed { border-color: transparent; background: var(--warn-soft); color: var(--warn); }
-.att-item--failed::after { content: none; }
-.att-item--uploading .att-thumb { opacity: .6; }
-.att-thumb { width: 20px; height: 20px; flex: none; border-radius: 4px; object-fit: cover; }
 .att-name { min-width: 0; }
 .msg-files .z-badge { height: auto; min-height: 22px; justify-content: flex-start; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .msg-files .z-badge .num { white-space: nowrap; }
@@ -271,8 +263,8 @@ a.back:hover { text-decoration: none; }
 .steer .reply .ui-icon-button { align-self: flex-end; min-height: var(--ctl-h); }
 .work-msg .msg-attachments { margin-top: var(--space-1); }
 .conv-main, .composer, .msg, .steer { grid-template-columns: minmax(0, 1fr); }
-.att-item, .msg-attachments .z-badge { max-width: 100%; }
-.att-item .att-name, .msg-attachments .att-name { overflow: hidden; text-overflow: ellipsis; }
+.msg-attachments .z-badge { max-width: 100%; }
+.msg-attachments .att-name { overflow: hidden; text-overflow: ellipsis; }
 
 .brain-status { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--muted); font-size: var(--text-xs); }
 .brain-status + .brain-status { margin-top: calc(-1 * var(--space-3)); }

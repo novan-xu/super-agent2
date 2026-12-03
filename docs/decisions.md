@@ -4845,6 +4845,30 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Why:** This matches the conversation composer's send button, so an empty Enter does nothing instead of raising a browser validation bubble, and the error appears where the owner just typed.
 - **Other options:** Keep the required field with its validation bubble and the errors at the top of the list.
 
+## 2026-12-02 — Chat page polish (#527, #530)
+
+- **Chosen:** On a computer the transfer page puts its 最近文件 button in the conversation header row, shown only while the recent files rail is hidden, and keeps its own bar above the stream only on phones, which have no header row.
+- **Why:** The nested bar was an empty strip with its own border under the tab row whenever the rail was visible, and a second row under the header in a narrow pane.
+- **Other options:** Hide the nested bar only while the rail is visible, which keeps the extra row in narrow panes; drop the button and leave the recent files unreachable without the rail.
+
+- **Chosen:** The conversation and transfer streams fade over 24 px at an edge while more of the stream lies beyond it, driven by the stream's own scroll timeline, and show no mask in a browser without scroll timelines.
+- **Why:** It is the technique of OpenBot's scroll edges and of the settings page, and a fade at an edge already scrolled to its end would hide the newest message above the composer.
+- **Other options:** The earlier fixed mask at both edges, which also faded the first and last message; a scroll listener in script that sets the mask.
+
+- **Chosen:** Screenshots finish time-based animations themselves and capture with scroll-driven animations running.
+- **Why:** Playwright's disabled animations also stop scroll timelines, so captures hid the stream and settings fades the owner sees.
+- **Other options:** Keep Playwright's disabled animations and leave every scroll fade out of the screenshots.
+
+- **Chosen:** Consecutive answers from the brain keep the stream's 12 px gap like every other bubble.
+- **Why:** A negative margin from the time answers were plain text pulled a following answer up against the one before it once answers became bubbles.
+- **Other options:** A smaller gap between answers of the same turn, which the owner's 8 to 12 px reference would also allow.
+
+- **Chosen:** A file waiting in a composer is an OpenBot attachment bubble: a 52 px thumbnail for an image, or a 220 px tile with an icon and the name for any other file, 44 px tall on phones, with a thin progress line while it uploads and a red edge and retry button when it fails.
+  The remove button sits on the bubble's corner, appears on hover or focus on a computer, and stays visible on touch screens.
+  The ticket reply box uses the same bubbles.
+- **Why:** The owner asked for bubbles like OpenBot's, with a thumbnail for an image and an icon and name for other files, and the owner's interface rule leaves out the size OpenBot shows under the name.
+- **Other options:** Show the size under the name as OpenBot does; keep the remove button always visible on a computer.
+
 ## 2026-12-02 — Pane tabs match the conversation tabs (#532)
 
 - **Chosen:** Draw the conversation tabs, the 工单 and 待办 tabs and the file tabs with one shared pane tab component and one row style, and check in the browser layout check that their computed styles match in light and dark.

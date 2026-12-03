@@ -23,6 +23,7 @@ import { centerIn } from "../parts/scroll.js";
 import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
 import { useComposerRows } from "./composer-rows.js";
 
+import { HeaderSlot } from "./header-slot.js";
 import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
 import { type ProjectCreation, type ProjectItem, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
@@ -295,6 +296,7 @@ export function ConversationView(props: ConversationViewProps) {
   const [panel, setPanel] = useState<"default" | "open" | "closed">("default");
   const [edit, setEdit] = useState<TopicEdit | null>(null);
   const [creating, setCreating] = useState(false);
+  const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
   const draftKey = conversation === null ? `scope:${topicScopeKey(scope)}` : `topic:${conversation}`;
   const selected = list.find((topic) => topic.id === conversation && topic.mergedInto === undefined) ?? state?.conversation;
   const waiting = props.waiting ?? initialWaiting;
@@ -403,7 +405,7 @@ export function ConversationView(props: ConversationViewProps) {
           </div>
           <div className="conversation-header-actions">
             {merging}
-            {props.transferContent === undefined ? topicButton : null}
+            {props.transferContent === undefined ? topicButton : <span className="conversation-header-slot" ref={setHeaderSlot} />}
             {conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
@@ -422,7 +424,7 @@ export function ConversationView(props: ConversationViewProps) {
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
         </div>}
-        {props.transferContent ?? <>
+        {props.transferContent === undefined ? <>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} stopTicket={props.stopTicket} />
@@ -431,7 +433,7 @@ export function ConversationView(props: ConversationViewProps) {
           routing={conversation === null && props.previewStream !== undefined ? {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />
-        </>}
+        </> : <HeaderSlot.Provider value={browser?.phone === false ? headerSlot : null}>{props.transferContent}</HeaderSlot.Provider>}
       </div>
       <TopicPicker {...listRows} dialog={picker} topics={filtered} heading={browser === undefined ? text("conversation.picker") : text("conversation.pickerIn", { project: scopeName })}
         create={browser === undefined || !online ? undefined : () => { picker.current?.close(); setCreating(true); }} />
