@@ -150,9 +150,9 @@ const popup = () => host.querySelector<HTMLDialogElement>("dialog.media-popup");
 const attachment = (name: string) => [...host.querySelectorAll<HTMLAnchorElement>(".msg-files a[download], .att-image")].find((link) => link.title === name || link.textContent?.includes(name))!;
 
 async function resizableMediaStream() {
-  let resizeStream: (() => void) | undefined;
+  let resizeStream: ((entries: { readonly target: Element }[]) => void) | undefined;
   vi.stubGlobal("ResizeObserver", class {
-    constructor(private readonly resized: () => void) {}
+    constructor(private readonly resized: (entries: { readonly target: Element }[]) => void) {}
     observe(element: Element) {
       if (element.classList.contains("stream")) resizeStream = this.resized;
     }
@@ -168,7 +168,7 @@ async function resizableMediaStream() {
     clientHeight: { get: () => height },
     scrollTop: { get: () => scrollTop, set: (value: number) => { scrollTop = Math.min(value, 1000 - height); } },
   });
-  return { stream, resize: () => resizeStream!(), setHeight: (value: number) => { height = value; } };
+  return { stream, resize: () => resizeStream!([{ target: stream }]), setHeight: (value: number) => { height = value; stream.scrollTop = scrollTop; } };
 }
 
 it("preserves the stream position when it resizes behind a media popup", async () => {
@@ -218,6 +218,27 @@ it.each([
     resize();
   });
   expect(stream.scrollTop).toBe(afterResize);
+});
+
+it.each([false, true])("recovers the reading position after a viewport clamp around Back (after frame: %s)", async (afterFrame) => {
+  const { stream, resize, setHeight } = await resizableMediaStream();
+  await act(async () => {
+    stream.scrollTop = 458;
+    stream.dispatchEvent(new Event("scroll"));
+    attachment(media.image.name).click();
+  });
+  if (!afterFrame) setHeight(560);
+  await act(async () => history.back());
+  await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  if (afterFrame) setHeight(560);
+  expect(stream.scrollTop).toBe(440);
+  await act(async () => {
+    stream.dispatchEvent(new Event("scroll"));
+    resize();
+    setHeight(500);
+    resize();
+  });
+  expect(stream.scrollTop).toBe(458);
 });
 
 it("opens images and videos in a popup and other attachments in another pane", async () => {

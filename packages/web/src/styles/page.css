@@ -448,6 +448,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 
 
 .chat-message { position: relative; min-width: 0; }
+.chat-message-row { display: contents; }
 .chat-message .msg-text { box-sizing: border-box; width: fit-content; min-width: 0; max-width: 80%; padding: var(--space-3) var(--space-4); border-radius: 20px; overflow: hidden; }
 .chat-message.msg--me .msg-text { color: var(--accent-on); background: var(--accent); }
 .chat-message.msg--brain .msg-text {
@@ -477,8 +478,9 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
   .chat-message:hover .chat-actions, .chat-message:focus-within .chat-actions, .chat-message:hover .chat-meta .message-quote, .chat-message:focus-within .chat-meta .message-quote { opacity: 1; }
 }
 @media (max-width: 600px) {
-  .chat-message .msg-text { max-width: 85%; }
-  .chat-actions { position: static; order: 1; justify-self: start; }
+  .chat-message.msg--me .msg-text { max-width: 85%; }
+  .chat-message-row { display: flex; align-items: flex-end; gap: var(--space-1); min-width: 0; }
+  .chat-actions { position: static; order: 1; flex: none; }
 }
 
 .conversation-chains { max-width: 100%; min-width: 0; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
