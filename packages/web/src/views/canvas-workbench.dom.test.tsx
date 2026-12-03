@@ -54,6 +54,17 @@ describe("chain canvas actions", () => {
     expect(button()?.disabled).toBe(true);
   });
 
+  it("keeps the repository dropdown and the board actions in separate groups without a phase legend", async () => {
+    const cards = [startCard(3, { ticket: { repository: "org/one" } })];
+    await act(async () => root.render(<CanvasWorkbench {...props} waiting={{ ...initialWaiting, known: true, cards }} selectRepository={noop} projects={[]} />));
+    const groups = [...host.querySelectorAll(".wb-toolbar > .canvas-hud")];
+    expect(groups.map((group) => group.classList.contains("wb-toolbar-project") ? "project" : group.classList.contains("wb-toolbar-actions") ? "actions" : "other")).toEqual(["project", "actions"]);
+    expect(groups[0]!.querySelector(".project-select")).not.toBeNull();
+    expect([...groups[1]!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["编排", "全部开始 1"]);
+    expect(host.querySelector(".wb-toolbar")?.textContent).not.toMatch(/等待|执行|验证|合并/);
+    expect([...host.querySelectorAll(".wb-phases")].map((phases) => phases.getAttribute("aria-label"))).toContain("执行");
+  });
+
   it("starts rearrangement from the board", async () => {
     const rearrange = vi.fn().mockResolvedValue(true);
     await act(async () => root.render(<CanvasWorkbench {...props} rearrange={rearrange} />));

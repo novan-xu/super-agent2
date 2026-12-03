@@ -4869,6 +4869,16 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Why:** The owner asked for bubbles like OpenBot's, with a thumbnail for an image and an icon and name for other files, and the owner's interface rule leaves out the size OpenBot shows under the name.
 - **Other options:** Show the size under the name as OpenBot does; keep the remove button always visible on a computer.
 
+## 2026-12-02 — Board toolbar groups (#528)
+
+- **Chosen:** Split the board toolbar into a repository dropdown HUD at the top left and an action HUD at the top right, both 12 px below the top of the canvas, and drop the 等待·执行·验证·合并 legend.
+- **Why:** The owner asked for the actions to sit apart from the repository control at the top right, for space above the toolbar, and found the legend unclear; the phase bars on each card keep their labels for assistive technology.
+- **Other options:** Keep one HUD in the 38 px header band, or keep the legend and hide it on narrow panes.
+
+- **Chosen:** Stop treating the board toolbar as a pane header row in `pnpm layout`, and check instead that each group sits at least 8 px below the canvas top, that the groups keep to their corners and that they never overlap.
+- **Why:** The board pane's header row is its 工单 and 待办 tab row, and the gap the owner asked for means the toolbar no longer lines up with the header rows of other panes.
+- **Other options:** Keep the toolbar band 38 px tall with the HUDs hanging below it, which would leave the check measuring an invisible box.
+
 ## 2026-12-02 — Pane tabs match the conversation tabs (#532)
 
 - **Chosen:** Draw the conversation tabs, the 工单 and 待办 tabs and the file tabs with one shared pane tab component and one row style, and check in the browser layout check that their computed styles match in light and dark.

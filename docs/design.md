@@ -1246,9 +1246,9 @@ It is OpenBot's single-row pill until it holds attachments, a quote or a stream'
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
 Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.
 A conversation or transfer stream fades over 24 px at an edge only while more of it lies beyond that edge.
-Below the tabs, a floating OpenBot HUD over the ticket canvas holds the repository dropdown, the 等待·执行·验证·合并 legend, the 通知 switch, 编排 and 全部开始.
+Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and the 通知 switch, 编排 and 全部开始 at the top right.
 The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部, 日常 and the pinned repositories first, and adds a search field when the list is long.
-The legend is the first part to go in a narrow pane, and below 380 px of canvas width the HUD wraps rather than leaving the pane.
+In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
 The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
 待办 and 流程 lay out by the width of their pane rather than the window.
