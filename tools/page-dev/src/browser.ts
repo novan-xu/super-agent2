@@ -40,6 +40,10 @@ const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-conten
 
 const previewTimeout = 20_000;
 
+function closedPage(page: Page, error: unknown): boolean {
+  return page.isClosed() || error instanceof Error && /disposed|has been closed/i.test(error.message);
+}
+
 async function previewStep<T>(description: string, action: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -1422,8 +1426,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
   const openView = async () => {
     if (mode.kind === "screenshot" && (name === "usage" || name === "more")) await prepareAllowanceScreenshot(page);
     if (name === "flows-empty") await page.route("**/api/flows", async (route) => {
-      if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });
-      else await route.continue();
+      try {
+        if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });
+        else await route.continue();
+      } catch (error) {
+        if (!closedPage(page, error)) throw error;
+      }
     });
     const linkedWorkbench = mode.kind === "screenshot" && !phone && name === "workbench-canvas";
     const route = linkedWorkbench ? { view: "home" } as const : typeof view.route === "function" ? view.route(fixture) : view.route;
@@ -1637,6 +1645,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
   } catch (error) {
     throw new Error(`${name} at ${width} (${viewport.width}px)\n${error instanceof Error ? error.message : String(error)}`);
   } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.context().close();
   }
 }
@@ -1910,10 +1919,14 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
     server.onMessage((message) => route.send(typeof message === "string" ? markWorking(message, topic) : message));
   });
   await page.route("**/api/**", async (route) => {
-    const response = await route.fetch();
-    const type = response.headers()["content-type"] ?? "";
-    if (!type.includes("json")) return route.fulfill({ response });
-    return route.fulfill({ response, body: markWorking(await response.text(), topic) });
+    try {
+      const response = await route.fetch();
+      const type = response.headers()["content-type"] ?? "";
+      if (!type.includes("json")) return await route.fulfill({ response });
+      return await route.fulfill({ response, body: markWorking(await response.text(), topic) });
+    } catch (error) {
+      if (!closedPage(page, error)) throw error;
+    }
   });
   const problems: string[] = [];
   const panes = page.locator(".workspace-pane");
@@ -1962,6 +1975,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
       if (box !== null && box.x + box.width > headerBox.x + headerBox.width + 0.5) problems.push(`A header control leaves the ${paneWidth.toFixed(0)}px conversation header`);
     }
   } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await page.close();
   }
   if (problems.length > 0) throw new Error(`Shell rows:\n${problems.join("\n")}`);
