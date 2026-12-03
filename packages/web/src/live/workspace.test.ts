@@ -1,6 +1,6 @@
 import type { PageRoute } from "@super-agent2/protocol";
 import { expect, it } from "vitest";
-import { activeTab, closePreviewTab, freshWorkspace, openFileTab, readWorkspace, restoreAddress, writeWorkspace } from "./workspace.js";
+import { activeTab, closePreviewTab, freshWorkspace, layoutKey, openFileTab, readWorkspace, restoreAddress, writeWorkspace } from "./workspace.js";
 const code: PageRoute = { view: "code", conversation: "garden" };
 const flows: PageRoute = { view: "flows" };
 const transfer: PageRoute = { view: "transfer" };
@@ -22,6 +22,37 @@ it("opens old saved layouts in the default tickets preset", () => {
   const cache = storage();
   cache.setItem("desktop.workspace", JSON.stringify({ layout: "rowsThree", panes: [], focused: 2 }));
   expect(readWorkspace("", cache)).toEqual(freshWorkspace());
+});
+
+it("shares sizes across the two tabs and restores them independently of flows", () => {
+  const cache = storage();
+  let workspace = freshWorkspace();
+  for (const axis of ["columns", "rows"] as const) {
+    for (const count of [2, 3]) {
+      const sizes = count === 2 ? [0.6, 0.4] : [0.5, 0.3, 0.2];
+      workspace = { ...workspace, sizes: { ...workspace.sizes, [layoutKey("tickets", axis, count)]: sizes } };
+      workspace = restoreAddress(workspace, { route: { view: "todos" } });
+      expect(workspace.sizes[layoutKey(workspace.preset, axis, count)]).toEqual(sizes);
+      workspace = restoreAddress(workspace, { route: { view: "tickets" } });
+      expect(workspace.sizes[layoutKey(workspace.preset, axis, count)]).toEqual(sizes);
+      expect(layoutKey("flows", axis, count)).not.toBe(layoutKey(workspace.preset, axis, count));
+    }
+  }
+  writeWorkspace("", workspace, cache);
+  expect(readWorkspace("", cache)?.sizes).toEqual(workspace.sizes);
+});
+
+it("migrates the last active tab's sizes without overwriting shared sizes", () => {
+  const cache = storage();
+  const workspace = { ...freshWorkspace(), preset: "flows" as const, second: "todos" as const, sizes: {
+    "tickets-columns-2": [0.7, 0.3], "todos-columns-2": [0.4, 0.6],
+    "todos-rows-3": [0.2, 0.3, 0.5], "split-rows-3": [0.3, 0.3, 0.4], "flows-columns-2": [0.8, 0.2],
+  } };
+  writeWorkspace("", workspace, cache);
+  const restored = readWorkspace("", cache)!;
+  expect(restored.sizes).toEqual({ "split-columns-2": [0.4, 0.6], "split-rows-3": [0.3, 0.3, 0.4], "flows-columns-2": [0.8, 0.2] });
+  writeWorkspace("", restored, cache);
+  expect(readWorkspace("", cache)?.sizes).toEqual(restored.sizes);
 });
 
 it("retains the current conversation and preview group across presets and reloads", () => {

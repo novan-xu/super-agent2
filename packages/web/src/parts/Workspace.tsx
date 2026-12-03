@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import { type CSSProperties, type ReactNode, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { activeTab, dividerSize, equalSizes, fitSizes, paneMinimum, resizePanes, type PageTab, type Workspace } from "../live/workspace.js";
+import { activeTab, dividerSize, equalSizes, fitSizes, layoutKey, paneMinimum, resizePanes, type PageTab, type Workspace } from "../live/workspace.js";
 import { isMedia, type ViewFile } from "../live/file-preview.js";
 import { SlidingTabs } from "../ui/SlidingTabs.js";
 import { Icon, type IconName } from "./icons.js";
@@ -39,7 +39,7 @@ export function DesktopWorkspace(props: WorkspaceProps) {
   const count = slots.length;
   const horizontal = !portrait;
   const axis = horizontal ? "columns" : "rows";
-  const layout = `${workspace.preset}-${axis}-${count}`;
+  const layout = layoutKey(workspace.preset, axis, count);
   const grid = useRef<HTMLDivElement>(null);
   const [length, setLength] = useState(0);
   const drag = useRef<{ index: number; pointer: number; start: number; sizes: readonly number[] } | null>(null);
