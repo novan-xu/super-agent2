@@ -447,18 +447,16 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 
 
 
-.chat-message { position: relative; min-width: 0; }
-.chat-message-row { display: contents; }
-.chat-message .msg-text { box-sizing: border-box; width: fit-content; min-width: 0; max-width: 80%; padding: var(--space-3) var(--space-4); border-radius: 20px; overflow: hidden; }
+.chat-message { min-width: 0; }
+.chat-message-row { display: flex; align-items: flex-end; gap: var(--space-1); min-width: 0; }
+.chat-message .msg-text { box-sizing: border-box; width: fit-content; min-width: 0; max-width: 90%; padding: var(--space-3) var(--space-4); border-radius: 20px; overflow: hidden; }
 .chat-message.msg--me .msg-text { color: var(--accent-on); background: var(--accent); }
 .chat-message.msg--brain .msg-text {
-  max-width: min(80%, 720px);
   padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: var(--radius-bubble);
   background: var(--surface);
 }
-.chat-message.msg--brain .msg-text:has(pre, table) { max-width: min(100%, max(720px, 70%), 1200px); }
 .chat-message.msg--brain .msg-text :is(th, td) { overflow-wrap: normal; }
 .chat-message .msg-text img { max-width: 100%; height: auto; }
 .chat-message .msg-text pre, .chat-message .msg-text table { max-width: 100%; overflow-x: auto; }
@@ -466,7 +464,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .chat-meta { min-width: 0; max-width: 100%; }
 .chat-meta > .dot { flex: none; }
 .chat-meta:empty, .chat-actions:empty { display: none; }
-.chat-actions { position: absolute; left: min(80%, 100%); bottom: 0; }
+.chat-actions { order: 1; flex: none; }
 .chat-message > .topic-label { justify-self: start; }
 .chat-meta .topic-split-slot { width: auto; height: auto; }
 .chat-meta .topic-split { min-height: 28px; }
@@ -476,11 +474,6 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 @media (hover: hover) {
   .chat-actions, .chat-meta .message-quote { opacity: 0; }
   .chat-message:hover .chat-actions, .chat-message:focus-within .chat-actions, .chat-message:hover .chat-meta .message-quote, .chat-message:focus-within .chat-meta .message-quote { opacity: 1; }
-}
-@media (max-width: 600px) {
-  .chat-message.msg--me .msg-text { max-width: 85%; }
-  .chat-message-row { display: flex; align-items: flex-end; gap: var(--space-1); min-width: 0; }
-  .chat-actions { position: static; order: 1; flex: none; }
 }
 
 .conversation-chains { max-width: 100%; min-width: 0; gap: var(--space-2); padding: var(--space-2) var(--space-3); }
