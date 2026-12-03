@@ -1229,17 +1229,19 @@ The web page uses OpenBot's class names (`ui-button`, `z-badge`, `ui-input`, `ui
 Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent and conversation font size.
 OpenBot bot characters and their animations are not used.
 The desktop shell uses a permanent icon rail and separate frame, canvas and sheet surfaces.
-Panes have no tab row: each pane's first row is its page's 38 px content header, aligned across panes, in the repository list, the conversation, 工单, 流程, 传输 and file previews.
-The icon rail is the page switcher: it opens a page in the focused pane, marks the focused pane's page as current and marks the pages of the other visible panes in a lighter state.
+The icon rail highlights the current preset and opens 工单, 待办 or 流程.
+The second pane of the conversation presets has two permanent tabs, 工单 and 待办, styled with the conversation header's tab shape.
 Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
 Repository rows use the same agent row with the latest preview of the repository's topics and their unread, working and waiting badges summed.
 The active and hover backgrounds of repository, topic and picker rows keep the same inset from both edges of their column, and the row lists hide their scrollbar without reserving room for it.
-The conversation header shows repository tabs in OpenBot's thread-tab style with their edge fades, compact switcher and tab shape: 全部, 日常, the pinned repositories in the owner's order, a tab for a selected repository that is not pinned, and a `+` menu that pins another repository.
-Dragging a tab, or Alt with an arrow key, reorders the pinned repositories, and closing a tab unpins it.
+Selecting a repository row opens or selects its tab in the conversation header.
+The browser remembers open tabs separately for each installation, and closing a tab leaves the repository pinned.
+Drag a pinned repository row or use Alt with the up or down arrow key to reorder the pins.
+The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
 It is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
-工单 has no tab row: a floating OpenBot HUD over the canvas holds the repository dropdown, the 等待·执行·验证·合并 legend, the 通知 switch, 编排, 全部开始 and the pane's link toggle.
+Below the tabs, a floating OpenBot HUD over the ticket canvas holds the repository dropdown, the 等待·执行·验证·合并 legend, the 通知 switch, 编排 and 全部开始.
 The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部, 日常 and the pinned repositories first, and adds a search field when the list is long.
 The legend is the first part to go in a narrow pane, and below 380 px of canvas width the HUD wraps rather than leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
@@ -1248,7 +1250,7 @@ The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion,
 待办 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
 The flow's revision and check status floats over the canvas as an OpenBot HUD next to the zoom and node toolbars, and the head of 流程 is a floating bar with the same repository dropdown and the selected flow's toolbar.
-The phone tab bar opens 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
+The phone tab bar opens 对话, 工单, 待办, 流程 and 其他 in that order.
 The 其他 page groups flows, remote access, settings and system status in OpenBot's inset link groups.
 设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
 Each simple preference is a row with its label and a short description on the left and its control on the right, in OpenBot's cards with inset dividers.
@@ -1290,10 +1292,11 @@ A changed arrangement cannot be started from its older card.
 - 流程 took over 定时: 全部 lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
   `/schedules` opens 流程 with that filter, and an old proposal link opens the flow it became.
   The canvas pauses, resumes and deletes a flow's triggers, and the workbench marks tickets that came from schedules.
-- On desktop 代码 and 日常 are one page: 日常 on the rail opens the daily stream, and 代码 opens 全部 from there.
-  The left column of 代码 lists 全部, 日常 and every repository, with a search field, a filter menu for waiting or working repositories and their order, and a `+` menu that pins or creates a repository.
-  Clicking a row selects and pins its repository, and the column stays in step with the header tabs.
-  On phones 代码 opens the repository list, a row opens its stream, and 日常 opens the daily stream.
+- The conversation column starts with permanent 全部, 日常 and 传输 rows, followed by pinned projects.
+  The search and activity filters apply to projects and leave the three permanent rows available.
+  The column and header each have a `+` menu for pinning and opening a project or creating one.
+  Local project pins are stored on the device for the selected installation.
+  On phones 对话 opens this list, and choosing a row opens its stream or the transfer page.
   A selected repository shows one continuous stream of its topics, and the composer routes each message to a topic in the background.
   日常 shows daily topics, including System.
   传输 is a private store for device transfers, desktop-agent file sends and light-task file results.
@@ -1301,13 +1304,10 @@ A changed arrangement cannot be started from its older card.
   Its messages are labelled with the source, available in topic history, and never start a brain turn or enter routing.
   Each brain answer and each owner message has a small topic label that opens the topic view.
   The label also shows the repository when reading all of 代码.
-- The default desktop layout puts 代码 on the left and 工单 on the right.
-  The workspace shows at most one of each page: 代码 with 日常, 工单, 待办, 流程 and 传输.
-  Opening a topic or repository changes the filter on its existing page.
-  Pages fill the selected layout left to right in columns and bottom to top in rows.
-  代码 takes the first pane, followed by 工单, 待办, 流程, 传输 and individual file previews.
-  Pages beyond the layout's panes wait hidden in the last pane until the rail opens them.
-  The rail opens a page in the focused pane or focuses the pane that already shows it, and an empty pane offers a launcher that moves a page into it.
+- The default desktop preset displays the conversation beside 工单.
+  工单 and 待办 share the second pane on the right in landscape and above the conversation in portrait.
+  流程 occupies one pane, and returning to 工单 or 待办 restores the conversation.
+  The draggable dividers remember their positions for each destination, orientation and pane count.
   设置 and 远程控制 open outside the workspace.
   The rail shows separate hub and brain lamps and provider allowance rings below the primary destinations.
   Activating a lamp or ring opens its details beside the rail.
@@ -1317,16 +1317,16 @@ A changed arrangement cannot be started from its older card.
   The rows show the remaining percentage and reset time for each window, with a warning below 30% and a critical state below 10%.
   Desktop ticket details open in a dialog over the workspace and can be shared by URL.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
-  The link button in the header of 代码, 工单 and 流程 controls whether that pane shares the repository selection with the other linked panes.
-  Each pane remembers its link setting, and the shared selection starts at 全部 and survives reloads.
-  The repository list, the header tabs, the board dropdown and the flows dropdown change the shared selection in both directions and in every layout, and a repository chosen on 工单 or 流程 shows its stream in the linked conversation.
-- On phones the bottom navigation shows 待办, 工单, 代码, 日常, 传输 and 其他 in that order.
+  The repository list, header tabs, board and flows dropdowns share the same selection in both directions.
+  Selecting a ticket opens its topic in the conversation and selects the corresponding repository on the board.
+- On phones the bottom navigation shows 对话, 工单, 待办, 流程 and 其他 in that order.
   其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.
   A settings section, the remote page and the flow page have a back link to 其他.
   Back from a ticket restores the source page and its repository filter when opened from 工单.
-- On desktop, clicking a file opens its preview at the lowest page priority in the current workspace layout, over its source in a single-pane layout.
+- On desktop, file previews share a dedicated pane after the preset, with one closable tab per file.
   Opening a file that is already open shows the same preview.
-  The preview toolbar shows the file name and provides download, browser-tab and group navigation actions, and a close button that returns the pane to its previous page.
+  The preview toolbar shows the file name and provides download, browser-tab and group navigation actions, and a close button for the current file.
+  Previews stay open across presets until their last tab closes.
   On phones, the preview fills the screen and Back or the close button returns to the source page.
   Rendered HTML stays inside a sandboxed frame.
 - The 话题 picker shows the topics of the selected scope with recent topics first, a preview of the latest visible message, a search field, and 全部, 等你 and 已归档 tabs.
@@ -1339,8 +1339,8 @@ A changed arrangement cannot be started from its older card.
   Topics can be renamed, merged or archived from the picker or the topic view.
 - 工单 shows chains, waiting cards and light tasks with a filter for all projects, daily work or a repository.
   Visible task tickets appear with the repository they concern, including operations in scratch.
-  Selecting a ticket highlights its card and opens its associated topic in a linked conversation pane when available.
-  Its detail opens as a tab in the neighboring pane, or in 工单's pane in a single-pane layout.
+  Selecting a ticket highlights its card and opens its associated topic in the desktop conversation pane.
+  Its detail opens in the ticket dialog.
   A pending ticket opens its start controls in a dialog.
   The canvas groups connected tickets by their dependencies and recomputes a snake layout and arrows on resize.
   The phase bar maps waiting to 等待, working to 执行, verifying to 验证, and merged to 合并.
@@ -1458,5 +1458,5 @@ The allowance panel includes OpenAI API month-to-date costs within GPT when the 
 The hub polls organization costs every 15 minutes using the ticket time zone for the month boundary and retains the last successful reading when a request fails.
 An optional USD monthly budget can be set or cleared in usage settings; it is informational and does not restrict API calls.
 
-Pinned workbench repositories are automatically unpinned after 24 hours without an open ticket, a ticket state change or merge, a topic message, or an owner pin.
-Existing pins receive 24 hours from the migration, and automatically unpinned repositories remain available in the catalog and topic routing.
+Pinned workbench repositories are automatically unpinned after seven days without an open ticket, a ticket state change or merge, a topic message, or an owner pin.
+Existing pins keep their activity dates, and automatically unpinned repositories remain available in the catalog and topic routing.

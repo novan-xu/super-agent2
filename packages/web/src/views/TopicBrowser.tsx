@@ -9,7 +9,7 @@ import { cx } from "../ui/cx.js";
 import { Menu, MenuRadio, MenuSeparator, MenuSub } from "../ui/Menu.js";
 import { SlidingTabs } from "../ui/SlidingTabs.js";
 import { clockOf, dayLabel } from "./Entries.js";
-import { type ProjectCreation, ProjectAddMenu, type ProjectItem, projectKey } from "./ProjectTabs.js";
+import { type ProjectCreation, ProjectAddMenu, type ProjectItem, projectKey, transferRow } from "./ProjectTabs.js";
 import { sameRepository } from "./ProjectSelect.js";
 import { TopicActionButton, type TopicEdit, titleOf } from "./TopicActions.js";
 
@@ -125,19 +125,46 @@ interface Row {
   readonly project: Project;
   readonly label: string;
   readonly local: boolean;
-  readonly pinned: boolean;
   readonly summary: RepositorySummary;
 }
 
-function RepositoryRow({ row, selected, href, select, now }: { readonly row: Row; readonly selected: boolean; readonly href: string; readonly select: () => void; readonly now: number }) {
+interface RepositoryRowProps {
+  readonly row: Row;
+  readonly selected: boolean;
+  readonly href: string;
+  readonly select: () => void;
+  readonly now: number;
+  readonly unpin: (project: string) => void;
+  readonly reorder: (target: string, offset: number) => void;
+  readonly drag: RefObject<string | null>;
+}
+
+function RepositoryRow({ row, selected, href, select, now, unpin, reorder, drag }: RepositoryRowProps) {
+  const project = row.project;
+  const pinned = typeof project === "string" && project !== transferRow;
+  const draggable = pinned && !row.local;
   const { summary } = row;
   const status = statusText(summary.waiting, summary.working, summary.unread);
   const latest = summary.latest;
-  return <li className="sidebar-agent-item repository-row" data-project={projectKey(row.project)}>
+  return <li className="sidebar-agent-item repository-row" data-project={projectKey(row.project)} draggable={draggable}
+    onDragStart={(event) => {
+      if (!draggable) return;
+      drag.current = project;
+      event.dataTransfer.setData("text/plain", project);
+      event.dataTransfer.effectAllowed = "move";
+    }}
+    onDragEnd={() => { drag.current = null; }}
+    onDragOver={(event) => { if (draggable && drag.current !== null) event.preventDefault(); }}
+    onDrop={(event) => { if (draggable && drag.current !== null) { event.preventDefault(); reorder(project, 0); drag.current = null; } }}>
     <a className={cx("agent-row repository-row-link", selected && "agent-row-active")} href={href} aria-current={selected ? "page" : undefined}
-      title={typeof row.project === "string" ? row.project : row.label} onClick={(event) => followLink(event, select)}>
+      onKeyDown={(event) => {
+        if (draggable && event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+          event.preventDefault();
+          reorder(project, event.key === "ArrowUp" ? -1 : 1);
+        }
+      }} draggable={false} title={pinned ? project : row.label} onClick={(event) => followLink(event, select)}>
       <span className="agent-row-avatar topic-avatar">
-        <span className="topic-avatar-mark" aria-hidden="true"><Icon name={row.project === null ? "calendar" : row.project === undefined ? "chat" : row.local ? "folder" : "repo"} /></span>
+        <span className="topic-avatar-mark" aria-hidden="true"><Icon name={row.project === transferRow ? "clip" : row.project === null ? "calendar" : row.project === undefined ? "chat" : row.local ? "folder" : "repo"} /></span>
         <RowStatus waiting={summary.waiting} working={summary.working} unread={summary.unread} />
       </span>
       <span className="agent-row-copy">
@@ -152,6 +179,8 @@ function RepositoryRow({ row, selected, href, select, now }: { readonly row: Row
       </span>
       {status === null ? null : <span className="sr-only">{status}</span>}
     </a>
+    {pinned ? <button type="button" className="sidebar-icon-button repository-unpin" aria-label={text("repositories.unpinLabel", { repository: row.label })}
+      title={text("repositories.unpinLabel", { repository: row.label })} onClick={() => unpin(project)}><Icon name="x" size={14} /></button> : null}
   </li>;
 }
 
@@ -164,12 +193,14 @@ export interface RepositoryBrowserProps {
   readonly hrefOf: (project: Project) => string;
   readonly select: (project: Project) => void;
   readonly pin: (project: string) => void;
+  readonly unpin: (project: string) => void;
+  readonly saveOrder: (names: readonly string[]) => void;
   readonly creations: readonly ProjectCreation[];
   readonly collapse?: (() => void) | undefined;
   readonly now: number;
 }
 
-export function RepositoryBrowser({ id, shown, projects, summary, selected, hrefOf, select, pin, creations, collapse, now }: RepositoryBrowserProps) {
+export function RepositoryBrowser({ id, shown, projects, summary, selected, hrefOf, select, pin, unpin, saveOrder, creations, collapse, now }: RepositoryBrowserProps) {
   const [search, setSearch] = useState("");
   const [reading, setReading] = useState<"all" | "unread">("all");
   const [show, setShow] = useState<Show>("any");
@@ -177,17 +208,20 @@ export function RepositoryBrowser({ id, shown, projects, summary, selected, href
   const scroll = useRef<HTMLDivElement>(null);
   const top = useRef(0);
   const query = search.trim().toLocaleLowerCase();
+  const drag = useRef<string | null>(null);
   const rows = useMemo<Row[]>(() => {
     const fixed: Row[] = [
-      { project: undefined, label: text("workbench.all"), local: false, pinned: true, summary: summary(undefined) },
-      { project: null, label: text("conversation.daily"), local: false, pinned: true, summary: summary(null) },
+      { project: undefined, label: text("workbench.all"), local: false, summary: summary(undefined) },
+      { project: null, label: text("conversation.daily"), local: false, summary: summary(null) },
+      { project: transferRow, label: text("conversation.transfer"), local: false, summary: { waiting: false, working: false, unread: 0, tickets: 0, latest: undefined } },
     ];
     const latest = (row: Row) => row.summary.latest === undefined ? 0 : activityOf(row.summary.latest);
-    const own = projects.map((item, index) => ({ index, row: { project: item.id, label: item.label, local: item.local === true, pinned: item.pinned || item.fixed === true, summary: summary(item.id) } }));
-    const sorted = [...own].sort((a, b) => order === "title" ? a.row.label.localeCompare(b.row.label, "zh-CN")
-      : order === "recent" ? latest(b.row) - latest(a.row) || a.row.label.localeCompare(b.row.label, "zh-CN")
-        : Number(b.row.pinned) - Number(a.row.pinned) || (a.row.pinned ? a.index - b.index : latest(b.row) - latest(a.row) || a.row.label.localeCompare(b.row.label, "zh-CN")));
-    return [...fixed, ...sorted.map(({ row }) => row)];
+    const own = projects.filter((item) => item.pinned).map((item) => ({
+      project: item.id, label: item.label, local: item.local === true, summary: summary(item.id),
+    }));
+    if (order === "title") own.sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
+    if (order === "recent") own.sort((a, b) => latest(b) - latest(a) || a.label.localeCompare(b.label, "zh-CN"));
+    return [...fixed, ...own];
   }, [order, projects, summary]);
   const counts: Record<Show, number> = {
     any: rows.length,
@@ -195,11 +229,21 @@ export function RepositoryBrowser({ id, shown, projects, summary, selected, href
     working: rows.filter((row) => row.summary.working).length,
   };
   const matching = rows.filter((row) => {
+    if (row.project === transferRow || typeof row.project !== "string") return true;
     if (reading === "unread" && row.summary.unread === 0) return false;
     if (show === "waiting" && !row.summary.waiting) return false;
     if (show === "working" && !row.summary.working) return false;
     return query === "" || [row.label, typeof row.project === "string" ? row.project : ""].some((value) => value.toLocaleLowerCase().includes(query));
   });
+  const reorder = (target: string, offset: number) => {
+    const names = projects.filter((item) => item.pinned && !item.local).map((item) => item.id);
+    const from = names.indexOf(offset === 0 ? drag.current ?? "" : target);
+    const to = names.indexOf(target) + offset;
+    if (from < 0 || to < 0 || to >= names.length || from === to) return;
+    names.splice(to, 0, names.splice(from, 1)[0]!);
+    setOrder("pinned");
+    saveOrder(names);
+  };
   const unreadCount = rows.filter((row) => typeof row.project === "string" && row.summary.unread > 0).length;
   useLayoutEffect(() => {
     if (shown && scroll.current !== null) scroll.current.scrollTop = top.current;
@@ -235,10 +279,10 @@ export function RepositoryBrowser({ id, shown, projects, summary, selected, href
         <div className="topic-browser-scroll repository-browser-scroll" ref={scroll} onScroll={(event) => {
           if (event.currentTarget.clientHeight > 0) top.current = event.currentTarget.scrollTop;
         }}>
-          {matching.length === 0 ? <p className="rail-empty">{text("projects.none")}</p> : null}
           <ul className="topic-rows repository-rows">
             {matching.map((row) => <RepositoryRow key={projectKey(row.project)} row={row} selected={sameRepository(selected, row.project)}
-              href={hrefOf(row.project)} select={() => select(row.project)} now={now} />)}
+              href={hrefOf(row.project)} select={() => select(row.project)} now={now} drag={drag}
+              unpin={unpin} reorder={reorder} />)}
           </ul>
         </div>
       </SlidingTabs.Content>

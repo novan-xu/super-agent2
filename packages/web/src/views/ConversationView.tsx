@@ -2,12 +2,11 @@ import { ConversationChains } from "./ConversationChains.js";
 import { initialWaiting, type WaitingState } from "../live/waiting.js";
 import { awaitingTopics, isWaiting, openTickets, summarize } from "../live/repository-summary.js";
 import type { Project } from "../live/workspace-links.js";
-import { PaneLink } from "../parts/Workspace.js";
 import type { Ticket } from "@super-agent2/protocol";
 import { VoiceCall } from "./VoiceCall.js";
 import { text } from "@super-agent2/catalog";
 import { type Conversation, type ConversationEntry, type ReviewedStreamDestination, type StreamEntry as StreamRecord, type StreamPreview, type StreamPreviewRequest, type TopicScope, topicInScope } from "@super-agent2/protocol";
-import { type KeyboardEvent, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type KeyboardEvent, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SocketStatus } from "../hub/socket.js";
 import { useFeature } from "../live/features.js";
 import { type ConversationState, isWorking } from "../live/conversation.js";
@@ -26,7 +25,7 @@ import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
 import { useComposerRows } from "./composer-rows.js";
 
 import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
-import { type ProjectCreation, type ProjectItem, RepositoryShape, RepositoryTabs } from "./ProjectTabs.js";
+import { type ProjectCreation, type ProjectItem, RepositoryShape, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
 import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
 
@@ -242,6 +241,8 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
 }
 
 interface ConversationBrowser {
+  readonly visible: boolean;
+  readonly openTransfer: () => void;
   readonly phone: boolean;
   readonly listOnly: boolean;
   readonly listHref: string;
@@ -251,13 +252,14 @@ interface ConversationBrowser {
   readonly projects: readonly ProjectItem[];
   readonly selected: Project;
   readonly projectHref: (project: Project) => string;
-  readonly choose: (project: Project, pin: boolean) => void;
+  readonly choose: (project: Project) => void;
   readonly pin: (project: string, pinned: boolean) => Promise<boolean>;
   readonly order: (projects: readonly string[]) => Promise<boolean>;
   readonly creations: readonly ProjectCreation[];
 }
 
 export interface ConversationViewProps {
+  readonly transferContent?: ReactNode;
   readonly waiting?: WaitingState;
   readonly tickets?: readonly Ticket[];
   readonly stopTicket?: (ticket: number) => Promise<boolean>;
@@ -303,7 +305,7 @@ export function ConversationView(props: ConversationViewProps) {
   const awaiting = useMemo(() => awaitingTopics(waiting), [waiting]);
   const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
     .sort((a, b) => b.updatedAt - a.updatedAt), [list, scope]);
-  const read = useTopicReading(browser === undefined || browser.listOnly ? {}
+  const read = useTopicReading(browser === undefined || !browser.visible || browser.listOnly ? {}
     : conversation !== null ? (state === null ? {} : { [conversation]: selected?.preview?.incoming ?? 0 })
       : stream === null ? {} : Object.fromEntries(filtered.map((topic) => [topic.id, topic.preview?.incoming ?? 0])));
   const unread = useCallback((topic: Conversation) => Math.max(0, (topic.preview?.incoming ?? 0) - (read[topic.id] ?? 0)), [read]);
@@ -359,8 +361,10 @@ export function ConversationView(props: ConversationViewProps) {
   };
   const choose = (project: Project) => {
     if (panel === "open") setPanel("default");
-    browser?.choose(project, true);
+    if (project === transferRow) browser?.openTransfer();
+    else browser?.choose(project);
   };
+  const selectedRow = props.transferContent === undefined ? browser?.selected : transferRow;
   const scopeName = browser === undefined ? text("conversation.picker") : projectLabel(browser.selected, browser.projects);
   const waitingTopics = filtered.filter((topic) => topic.topicState !== "archived" && isWaiting(topic, awaiting)).length;
   const openPicker = () => { if (picker.current?.open === false) picker.current.showModal(); };
@@ -387,10 +391,10 @@ export function ConversationView(props: ConversationViewProps) {
     <div className={browser === undefined ? "conv" : "conv conv--topics"} data-panel={panel} data-list-only={browser?.listOnly || undefined}
       data-phone={browser?.phone || undefined} onKeyDown={(event) => { if (event.key === "Escape" && panel === "open") togglePanel("default"); }}>
       {browser === undefined ? null : <RepositoryBrowser id={browserId} shown={browser.phone ? browser.listOnly : panel !== "closed"}
-        projects={browser.projects} summary={summary} selected={browser.selected} hrefOf={browser.projectHref} select={choose}
-        pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project, false); })}
+        projects={browser.projects} summary={summary} selected={selectedRow} hrefOf={browser.projectHref} unpin={(id) => void browser.pin(id, false)} saveOrder={browser.order} select={choose}
+        pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}
         creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")} now={now} />}
-      <div className="conv-main" hidden={browser?.listOnly}>
+      <div className="conv-main" data-transfer={props.transferContent !== undefined || undefined} hidden={browser?.listOnly}>
         {browser?.phone === false ? <header className="conv-bar conversation-header tab-shape-row">
           <div className="conversation-heading-group">
             <button className="sidebar-icon-button topic-panel-toggle" type="button" ref={panelButton}
@@ -398,18 +402,17 @@ export function ConversationView(props: ConversationViewProps) {
               aria-expanded={panel === "open"} aria-controls={browserId} onClick={() => togglePanel(panel === "open" ? "default" : "open")}>
               <Icon name="panel" />
             </button>
-            <RepositoryTabs projects={browser.projects} creations={browser.creations} summary={summary} selected={browser.selected}
-              select={(project) => browser.choose(project, false)} pin={browser.pin} order={browser.order} />
+            <RepositoryTabs projects={browser.projects} creations={browser.creations} summary={summary} selected={selectedRow}
+              select={choose} pin={browser.pin} />
           </div>
           <div className="conversation-header-actions">
             {merging}
-            {topicButton}
+            {props.transferContent === undefined ? topicButton : null}
             {conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
-            <PaneLink />
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
           <RepositoryShape />
-        </header> : <div className="conv-bar">
+        </header> : props.transferContent !== undefined ? null : <div className="conv-bar">
           <div className="conv-toolbar">
             {conversation !== null ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-list-back" aria-label={text("conversation.backToStream")} title={text("conversation.backToStream")}
               href={props.streamHref} onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>
@@ -423,6 +426,7 @@ export function ConversationView(props: ConversationViewProps) {
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
         </div>}
+        {props.transferContent ?? <>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} stopTicket={props.stopTicket} />
@@ -431,6 +435,7 @@ export function ConversationView(props: ConversationViewProps) {
           routing={conversation === null && props.previewStream !== undefined ? {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />
+        </>}
       </div>
       <TopicPicker {...listRows} dialog={picker} topics={filtered} heading={browser === undefined ? text("conversation.picker") : text("conversation.pickerIn", { project: scopeName })}
         create={browser === undefined || !online ? undefined : () => { picker.current?.close(); setCreating(true); }} />

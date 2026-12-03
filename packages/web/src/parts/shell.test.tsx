@@ -20,21 +20,21 @@ function render(overrides: Partial<ShellProps> = {}): string {
 }
 
 describe("Shell", () => {
-  it("marks the focused pane's page as current and the other visible panes' pages as shown", () => {
-    const html = render({ route: { view: "tickets" }, shown: ["code", "tickets", "flows"] });
+  it("marks the preset when the conversation has focus", () => {
+    const html = render({ route: { view: "code", conversation: null }, preset: "tickets" });
     const rail = html.slice(html.indexOf('class="side'), html.indexOf("</nav>"));
     const links = [...rail.matchAll(/<a class="rail-button"[^>]*aria-label="([^"]+)"[^>]*>/g)];
     const state = (label: string) => {
       const tag = links.find((match) => match[1] === label)?.[0] ?? "";
       return tag.includes('aria-current="page"') ? "current" : tag.includes("data-shown") ? "shown" : "plain";
     };
-    expect(["工单", "代码", "流程", "日常", "待办"].map(state)).toEqual(["current", "shown", "shown", "plain", "plain"]);
+    expect(["工单", "代码", "流程", "日常", "待办"].map(state)).toEqual(["current", "plain", "plain", "plain", "plain"]);
   });
 
   it("offers the main destinations in the rail and in the tab bar, in the design's order", () => {
     const html = render();
     const labels = [...html.matchAll(destinations)].map((match) => match[1]);
-    expect(labels).toEqual(["工单", "代码", "日常", "传输", "待办", "流程", "设置", "待办", "工单", "代码", "日常", "传输", "其他"]);
+    expect(labels).toEqual(["工单", "待办", "流程", "设置", "对话", "工单", "待办", "流程", "其他"]);
     expect(html).not.toContain('href="/schedules"');
     expect(html).toContain('href="/flows"');
     expect(html).toContain('href="/code/c1"');
@@ -46,7 +46,7 @@ describe("Shell", () => {
     const html = render({ hasPeers: true });
     const rail = html.match(/<nav class="side"[\s\S]*?<nav class="tabbar"/)?.[0] ?? "";
     const labels = [...rail.matchAll(/<a class="rail-button"[^>]*aria-label="([^\"]+)"/g)].map((match) => match[1]);
-    expect(labels).toEqual(["工单", "代码", "日常", "传输", "待办", "流程", "远程控制", "设置"]);
+    expect(labels).toEqual(["工单", "待办", "流程", "远程控制", "设置"]);
     expect(rail.indexOf('aria-label="远程控制"')).toBeLessThan(rail.indexOf('aria-label="设置"'));
     const withoutPeers = render().match(/<div class="side-foot">([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect(withoutPeers).not.toContain("远程控制");
@@ -76,7 +76,7 @@ describe("Shell", () => {
       [...render({ route: { view: "ticket", ticket: 4 }, ...overrides }).matchAll(destinations)].filter((match) => match[2] !== undefined).map((match) => match[1]);
     expect(marked({})).toEqual(["工单", "工单"]);
     expect(marked({ ticketFrom: "history" })).toEqual(["设置", "其他"]);
-    expect(marked({ ticketFrom: "flows" })).toEqual(["流程", "其他"]);
+    expect(marked({ ticketFrom: "flows" })).toEqual(["流程", "流程"]);
     expect(render({ route: { view: "ticket", ticket: 4 }, ticketFrom: "history" })).toContain("<h1>设置</h1>");
   });
 

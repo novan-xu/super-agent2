@@ -9,6 +9,7 @@ let host: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
+  localStorage.clear();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   host = document.createElement("div");
   document.body.append(host);
@@ -28,70 +29,14 @@ const pinned: ProjectItem[] = [{ id: "org/one", label: "org/one", pinned: true }
 const tabs = () => [...host.querySelectorAll<HTMLElement>(".repository-tab")];
 const menuItems = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(`[role="menu"] ${selector}`)];
 
-it("selects with a click, reorders by dragging or with Alt and the arrow keys, and keeps All and Daily first", async () => {
-  const select = vi.fn();
-  const order = vi.fn(async () => true);
-  await act(async () => root.render(<RepositoryTabs projects={pinned} summary={() => undefined} selected={undefined} select={select} pin={async () => true} order={order} />));
-  const buttons = tabs();
-  expect(buttons.map((button) => button.textContent)).toEqual([text("workbench.all"), text("conversation.daily"), "org/one", "org/two"]);
-  buttons[2]!.setPointerCapture = vi.fn();
-  await act(async () => {
-    buttons[2]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1, button: 0, clientX: 100 }));
-    buttons[2]!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 1, clientX: 100 }));
-    buttons[2]!.click();
-  });
-  expect(select).toHaveBeenCalledWith("org/one");
-  select.mockClear();
-  await act(async () => {
-    buttons[2]!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 2, button: 0, clientX: 100 }));
-    buttons[2]!.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerId: 2, clientX: 400 }));
-  });
-  expect(tabs().map((button) => button.textContent)).toEqual([text("workbench.all"), text("conversation.daily"), "org/two", "org/one"]);
-  await act(async () => {
-    buttons[2]!.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerId: 2, clientX: 400 }));
-    buttons[2]!.click();
-  });
-  expect(select).not.toHaveBeenCalled();
-  expect(order).toHaveBeenCalledWith(["org/two", "org/one"]);
-  order.mockClear();
-  await act(async () => buttons[0]!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, altKey: true, key: "ArrowRight" })));
-  expect(order).not.toHaveBeenCalled();
-  await act(async () => buttons[3]!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, altKey: true, key: "ArrowLeft" })));
-  expect(order).toHaveBeenCalledWith(["org/two", "org/one"]);
-  await act(async () => buttons[1]!.click());
-  expect(select).toHaveBeenLastCalledWith(null);
-});
-
-it("starts touch reordering only after a long press", async () => {
-  vi.useFakeTimers();
-  const order = vi.fn(async () => true);
-  await act(async () => root.render(<RepositoryTabs projects={pinned} summary={() => undefined} selected={undefined} select={() => undefined} pin={async () => true} order={order} />));
-  const button = tabs()[2]!;
-  button.setPointerCapture = vi.fn();
-  await act(async () => {
-    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 1, clientX: 100 }));
-    button.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "touch", pointerId: 1, clientX: 120 }));
-    vi.advanceTimersByTime(500);
-    button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 1, clientX: 400 }));
-  });
-  expect(order).not.toHaveBeenCalled();
-  await act(async () => {
-    button.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 2, clientX: 100 }));
-    vi.advanceTimersByTime(500);
-    button.dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "touch", pointerId: 2, clientX: 400 }));
-    button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, pointerType: "touch", pointerId: 2, clientX: 400 }));
-  });
-  expect(order).toHaveBeenCalledWith(["org/two", "org/one"]);
-});
-
-it.each([true, false])("pins, unpins and opens project creation with reduced motion set to %s", async (reducedMotion) => {
+it.each([true, false])("pins from the menu, closes locally and opens project creation with reduced motion set to %s", async (reducedMotion) => {
   vi.useFakeTimers();
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: reducedMotion && query === "(prefers-reduced-motion: reduce)" }));
   const pin = vi.fn(async () => true);
   const select = vi.fn();
   const opened: string[] = [];
   const projects: ProjectItem[] = [...pinned, { id: "org/closed", label: "Closed", pinned: false }, { id: "local:garden", label: "Garden", pinned: false, local: true }];
-  await act(async () => root.render(<RepositoryTabs projects={projects} summary={() => undefined} selected="org/one" select={select} pin={pin} order={async () => true}
+  await act(async () => root.render(<RepositoryTabs projects={projects} summary={() => undefined} selected="org/one" select={select} pin={pin}
     creations={[{ key: "repository", label: text("flows.newRepository"), open: () => opened.push("repository") }, { key: "local", label: text("flows.newLocal"), open: () => opened.push("local") }]} />));
   const add = host.querySelector<HTMLButtonElement>(".project-add")!;
   await act(async () => add.click());
@@ -117,10 +62,8 @@ it.each([true, false])("pins, unpins and opens project creation with reduced mot
     close.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
     close.click();
   });
-  expect(pin).toHaveBeenCalledWith("org/one", false);
+  expect(pin).not.toHaveBeenCalledWith("org/one", false);
   expect(select).toHaveBeenLastCalledWith(undefined);
-  await act(async () => host.querySelector<HTMLElement>('[data-repository="org/two"]')!.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Delete" })));
-  expect(pin).toHaveBeenCalledWith("org/two", false);
 });
 
 it("lists All, Daily and pinned repositories first in the dropdown and searches a long list", async () => {

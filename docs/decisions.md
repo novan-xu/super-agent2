@@ -4797,3 +4797,17 @@ The alternative was to change the conversation background to OpenBot's canvas co
 - **Chosen:** Drop the menu role from a closing menu panel and make it hidden and inert while its exit motion plays.
 - **Why:** A menu closed by choosing an entry, such as 新仓库项目, stayed a menu in the page until its exit motion ended, so checks and assistive technology found a menu behind the dialog it had opened.
 - **Other options:** Unmount the panel at once and drop the exit motion.
+
+## 2026-12-02 — Fixed workspace destinations (#516)
+
+- **Chosen:** Keep the board's current repository when opening 传输, and let a subsequent selection in the board dropdown return the conversation to that stream.
+- **Why:** File transfers have no repository to use as a board filter.
+- **Other options:** Reset the board to 全部 on every visit to transfers.
+
+- **Chosen:** Offer active local projects in the conversation's `+` menu and remember their pins per browser and installation.
+- **Why:** The hub stores pin order for GitHub repositories, while a local project also needs a way to reopen its conversation through the list.
+- **Other options:** Keep every local project permanently visible or introduce hub-side local project pins.
+
+- **Chosen:** Remember divider sizes separately for each preset, orientation and preview pane count.
+- **Why:** Opening a file or rotating a tablet changes the available space and the number of tracks to resize.
+- **Other options:** Reset to equal sizes on every layout change or reuse a single ratio across orientations.

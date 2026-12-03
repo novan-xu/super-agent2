@@ -17,7 +17,6 @@ import { StartCard } from "./StartCard.js";
 import { StuckCard } from "./StuckCard.js";
 import { engineName, TicketCodeLabel } from "./TicketParts.js";
 import type { CardActions } from "./WorkbenchView.js";
-import { PaneLink } from "../parts/Workspace.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect } from "./ProjectSelect.js";
 
@@ -139,7 +138,6 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
             <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm wb-rearrange" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
             {startable.length === 0 ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm wb-start-all" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}
           </div>
-          <PaneLink className="wb-link" />
         </div>
       </div>
       {props.push === "blocked" ? <p className="push-note">{text("push.blocked")}</p> : null}

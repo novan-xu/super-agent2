@@ -17,7 +17,7 @@ it("renders labelled icon destinations even with an old sidebar preference", asy
   };
   await act(async () => root.render(<Shell {...props} />));
   const links = [...host.querySelectorAll(".side a")];
-  expect(links).toHaveLength(7);
+  expect(links).toHaveLength(4);
   expect(links.every((link) => link.hasAttribute("title") && link.hasAttribute("aria-label"))).toBe(true);
   expect(host.querySelector(".side .rail-badge")?.textContent).toBe("3");
   expect(host.querySelector(".rail-brand button, .side .nav-label")).toBeNull();

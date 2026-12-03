@@ -1,26 +1,14 @@
-.desktop-workspace { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--canvas); }
+.desktop-workspace { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; background: var(--canvas); }
 .desktop-workspace[hidden] { display: none; }
 .desktop-outside { display: grid; min-width: 0; min-height: 0; padding: var(--space-1) var(--space-1) var(--space-1) 0; background: var(--canvas); }
 .desktop-outside > .body { border: 1px solid var(--border-soft); border-radius: var(--radius-lg); overflow: hidden; }
-.workspace-tools { display: flex; min-width: 0; align-items: center; justify-content: flex-end; min-height: var(--shell-header); gap: var(--space-1); padding: var(--space-1) var(--space-3); }
-.workspace-tools .workspace-mode { display: grid; flex: none; place-items: center; width: var(--control-sm); height: var(--control-sm); min-height: var(--control-sm); color: var(--muted); }
-.workspace-mode[aria-pressed="true"] { color: var(--fg); background: var(--control-active); }
-.workspace-options { position: relative; }
-.workspace-options summary { cursor: pointer; list-style: none; }
-.workspace-options summary::-webkit-details-marker { display: none; }
-.workspace-options button { position: absolute; top: calc(100% + 4px); right: 0; z-index: 6; white-space: nowrap; background: var(--surface); box-shadow: var(--elev-raised); }
 .workspace-grid { display: grid; min-width: 0; min-height: 0; margin: 4px; }
 .workspace-pane { container: workspace-pane / size; display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; }
-.workspace-link.ui-icon-button { flex: none; width: var(--control-sm); height: var(--control-sm); min-height: var(--control-sm); color: var(--muted); }
-.workspace-link.ui-icon-button[aria-pressed="true"] { color: var(--meta); background: var(--accent-soft); }
 .workspace-pane > .workspace-content { position: relative; border: 1px solid var(--border-soft); border-radius: var(--radius-lg); background: var(--bg); transition: border-color var(--openbot-duration-hover) var(--openbot-ease-out); }
 .workspace-grid:has(> .workspace-divider) > .workspace-pane[data-focused="true"] > .workspace-content { border-color: var(--openbot-border-strong); }
 .workspace-content { min-width: 0; min-height: 0; overflow: hidden; }
 .workspace-content > .body { height: 100%; }
 .workspace-content:focus { outline: none; }
-.workspace-launcher { display: grid; align-content: center; justify-items: center; gap: 8px; height: 100%; padding: 10px; overflow: auto; text-align: center; }
-.workspace-launcher > span { color: var(--muted); font-size: var(--text-sm); }
-.workspace-launcher > div { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
 .workspace-divider { position: relative; touch-action: none; }
 .workspace-divider--columns { cursor: col-resize; }
 .workspace-divider--rows { cursor: row-resize; }
@@ -82,3 +70,13 @@
   .flows--unselected .flows-list { grid-column: 1 / -1; width: auto; }
   .flows--unselected .flows-canvas { display: none; }
 }
+
+.preset-page { display: grid; height: 100%; grid-template-rows: auto minmax(0, 1fr); }
+.preset-header { grid-area: 1 / 1; position: relative; min-width: 0; background: var(--canvas); }
+.preset-tabs { width: 100%; max-width: 100%; background: transparent; box-shadow: none; border-radius: 0; display: flex; overflow-x: auto; align-items: stretch; height: var(--shell-header); padding: 0 var(--space-2); }
+.preset-tabs > .ui-sliding-tabs-pill { display: none; }
+.preset-tab-wrap { display: flex; align-items: center; flex: none; z-index: 1; }
+.preset-tab { padding: 0 var(--space-3); height: 100%; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
+.preset-tab[aria-selected="true"] { color: var(--fg); }
+.preset-body.ui-sliding-tabs-content { grid-area: 2 / 1; transform: none; filter: none; will-change: auto; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+.preset-body > .body { height: 100%; }

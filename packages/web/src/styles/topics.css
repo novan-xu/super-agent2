@@ -176,3 +176,10 @@
 .fv-header { min-height: 39px; padding: 0 7px 0 11px; background: var(--canvas); }
 .fv-header strong { font-size: var(--text-sm); font-weight: 600; }
 .fv-header .ui-icon-button { width: var(--control-sm); height: var(--control-sm); }
+
+.repository-row { position: relative; }
+.repository-unpin { position: absolute; inset-block-start: 2px; inset-inline-end: 0; opacity: 0; background: var(--surface); }
+.repository-row:is(:hover, :focus-within) .repository-unpin { opacity: 1; }
+@media (hover: none) { .repository-unpin { opacity: 1; top: 50%; transform: translateY(-50%); } .repository-row:has(.repository-unpin) .agent-row { padding-inline-end: var(--space-8); } }
+.conv-main[data-transfer] { grid-template-rows: auto minmax(0, 1fr); }
+.conv[data-phone] > .conv-main[data-transfer] { grid-template-rows: minmax(0, 1fr); }

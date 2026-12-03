@@ -14,27 +14,16 @@ interface Destination {
 
 const transfer: Destination = { view: "transfer", icon: "clip", label: text("conversation.transfer") };
 const tickets: Destination = { view: "tickets", icon: "inbox", label: text("navigation.tickets") };
-const code: Destination = { view: "code", icon: "chat", label: text("conversation.code") };
+const code: Destination = { view: "code", icon: "chat", label: text("navigation.conversation") };
 const daily: Destination = { view: "daily", icon: "calendar", label: text("conversation.daily") };
 const todos: Destination = { view: "todos", icon: "todos", label: text("navigation.todos") };
 const more: Destination = { view: "more", icon: "more", label: text("navigation.more") };
-const main: readonly Destination[] = [
-  tickets, code, daily, transfer, todos,
-  { view: "flows", icon: "flow", label: text("navigation.flows") },
-];
-const phoneDestinations = [todos, tickets, code, daily, transfer, more];
+const flows: Destination = { view: "flows", icon: "flow", label: text("navigation.flows") };
+const main = [tickets, todos, flows];
+const phoneDestinations = [code, tickets, todos, flows, more];
 
 const remote: Destination = { view: "remote", icon: "screen", label: text("navigation.remote") };
 const foot: readonly Destination[] = [{ view: "settings", icon: "gear", label: text("navigation.settings") }];
-
-function mainDestinations(hasTransfer: boolean): readonly Destination[] {
-  const available = hasTransfer ? main : main.filter(({ view }) => view !== "transfer");
-  return available;
-}
-
-export function workspaceDestinations(hasTransfer: boolean): readonly Destination[] {
-  return mainDestinations(hasTransfer);
-}
 
 export function viewOf(route: PageRoute, ticketFrom: PageView = "tickets"): PageView {
   if (route.view === "home") return "code";
@@ -44,11 +33,11 @@ export function viewOf(route: PageRoute, ticketFrom: PageView = "tickets"): Page
 }
 
 export function iconOf(view: PageView): IconName {
-  return (view === "remote" ? remote : view === "more" ? more : [...main, ...foot].find((destination) => destination.view === view))?.icon ?? "doc";
+  return (view === "remote" ? remote : view === "more" ? more : [...main, code, daily, transfer, ...foot].find((destination) => destination.view === view))?.icon ?? "doc";
 }
 
 export function titleOf(view: PageView): string {
-  return (view === "remote" ? remote : view === "more" ? more : [...main, ...foot].find((destination) => destination.view === view))?.label ?? "";
+  return (view === "remote" ? remote : view === "more" ? more : [...main, code, daily, transfer, ...foot].find((destination) => destination.view === view))?.label ?? "";
 }
 
 export function followLink(event: MouseEvent, go: () => void): void {
@@ -103,7 +92,7 @@ export function PageFrame({ view, bare = false, heading, back, subtitle, fill, a
 
 export interface ShellProps {
   readonly route: PageRoute;
-  readonly shown?: readonly PageView[];
+  readonly preset?: PageView | undefined;
   readonly ticketFrom?: PageView;
   readonly navigate: Navigate;
   readonly destinationOf: (view: PageView) => PageRoute;
@@ -117,7 +106,6 @@ export interface ShellProps {
   readonly settingsCount?: number;
   readonly hasPeers?: boolean;
   readonly peers?: readonly PeerStatus[];
-  readonly hasTransfer?: boolean;
   readonly allowance?: ReactNode;
   readonly status?: ReactNode;
   readonly children?: ReactNode;
@@ -165,13 +153,12 @@ export function HubStatus({ status, linked, model, rail = false }: {
 }
 
 export function Shell(props: ShellProps) {
-  const destinations = mainDestinations(props.hasTransfer !== false);
   const footDestinations = props.hasPeers ? [remote, ...foot] : foot;
   const solePeer = props.peers?.length === 1 ? props.peers[0] : undefined;
   const current = viewOf(props.route, props.ticketFrom);
-  const phoneCurrent = phoneDestinations.some(({ view }) => view === current) ? current : "more";
+  const phoneCurrent = current === "daily" || current === "transfer" ? "code" : phoneDestinations.some(({ view }) => view === current) ? current : "more";
   const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount);
-  const link = (destination: Destination, className: string, inner: ReactNode, active = current) => {
+  const link = (destination: Destination, className: string, inner: ReactNode, active = props.preset ?? current) => {
     const offline = destination.view === "remote" && solePeer !== undefined && !solePeer.online;
     const label = offline ? `${destination.label} · ${text("remote.offline")}` : destination.label;
     return (
@@ -182,7 +169,6 @@ export function Shell(props: ShellProps) {
       aria-disabled={offline || undefined}
       aria-label={count(destination.view) > 0 ? `${label} ${count(destination.view)}` : label}
       aria-current={active === destination.view ? "page" : undefined}
-      data-shown={active !== destination.view && props.shown?.includes(destination.view) ? "" : undefined}
       title={label}
       onClick={destination.view === "remote" && solePeer?.online ? undefined : event => {
         if (offline) event.preventDefault();
@@ -210,7 +196,7 @@ export function Shell(props: ShellProps) {
       <div className="app">
         <nav className="side" aria-label={text("navigation.main")}>
           <div className="rail-brand" title={text("app.name")}><Logo size={20} /></div>
-          <ul className="rail-group">{destinations.map(navItem)}</ul>
+          <ul className="rail-group">{main.map(navItem)}</ul>
           <div className="side-foot">
             <div className="rail-status-group">
               {props.allowance}
