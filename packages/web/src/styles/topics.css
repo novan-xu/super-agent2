@@ -109,8 +109,11 @@
 .conv--topics .conv-toolbar .conv-current .conv-title { flex: 1; font-size: var(--text-md); font-weight: 600; }
 .conv--topics .conv-toolbar .topic-actions-button { width: var(--control-sm); height: var(--control-sm); }
 .topic-list-back { flex: none; }
-.conv--transfer .transfer-files-button.conv-pick { min-height: var(--openbot-control-sm); height: var(--openbot-control-sm); gap: var(--openbot-space-1); border: 0; background: transparent; font-weight: var(--openbot-weight-medium); }
-.conv--transfer .transfer-files-button.conv-pick:hover { background: var(--openbot-bg-control-hover); }
+.transfer-files-button.conv-pick { min-height: var(--openbot-control-sm); height: var(--openbot-control-sm); gap: var(--openbot-space-1); border: 0; background: transparent; font-weight: var(--openbot-weight-medium); }
+.transfer-files-button.conv-pick:hover { background: var(--openbot-bg-control-hover); }
+.conversation-header-slot { display: contents; }
+.conversation-header .transfer-files-button.conv-pick { padding-inline: var(--openbot-space-2); border-radius: var(--openbot-radius-md); color: var(--openbot-text-secondary); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-regular); }
+.conversation-header .transfer-files-button.conv-pick:hover { color: var(--openbot-text-primary); }
 .workspace-content .fv-header { height: var(--shell-header); flex-wrap: nowrap; padding-block: 0; border-bottom-color: var(--openbot-border); }
 .workspace-content .fv-header strong { display: block; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; -webkit-line-clamp: none; }
 .workspace-content .fv-header .fv-actions { flex: none; flex-wrap: nowrap; }
@@ -166,7 +169,8 @@
 .conv .stream-inner { gap: var(--space-3); }
 .conv .stream-inner .day::before, .conv .stream-inner .day::after { display: none; }
 .conv .stream-inner .day { justify-content: center; }
-.conv--transfer .conv-main { grid-template-rows: auto minmax(0, 1fr) auto auto; background: var(--bg); }
+.conv--transfer .conv-main { grid-template-rows: minmax(0, 1fr) auto auto; background: var(--bg); }
+.conv--transfer .conv-main:has(> .conv-bar) { grid-template-rows: auto minmax(0, 1fr) auto auto; }
 .conv--transfer .rail { padding: var(--space-2); background: var(--canvas); }
 .conv--transfer .rail-item:hover { background: var(--hover); }
 .conv--transfer .msg--me .msg-text { background: var(--control-active); }

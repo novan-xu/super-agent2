@@ -6,6 +6,7 @@ import { attachmentPath, hubApi } from "../hub/api.js";
 import { sizeOf } from "../live/size.js";
 import { nameOf, upload, type UploadApi } from "../live/upload.js";
 import { Icon } from "./icons.js";
+import { buttonClass } from "../ui/Button.js";
 
 export type PendingState = "uploading" | "done" | "failed";
 
@@ -199,26 +200,31 @@ export function PendingList({ attaching }: { readonly attaching: Attaching }) {
     return null;
   }
   return (
-    <div className="att">
+    <div className="composer-attachments">
       {attaching.items.map((item) => {
-        const share = item.file.size === 0 ? 1 : item.received / item.file.size;
+        const share = item.state === "done" || item.file.size === 0 ? 1 : Math.min(1, item.received / item.file.size);
         return (
-          <span
+          <div
             key={item.key}
-            className={`z-badge z-badge-variant-secondary att-item att-item--${item.state}`}
-            style={{ "--att-progress": `${Math.round((item.state === "done" ? 1 : share) * 100)}%` } as Record<string, string>}
+            className="composer-attachment ui-removable-image"
+            data-kind={item.preview === null ? "file" : "image"}
+            data-upload={item.state}
+            title={item.name}
+            style={{ "--att-progress": share.toFixed(3) } as Record<string, string>}
           >
-            {item.preview === null ? <Icon name="clip" /> : <img className="att-thumb" src={item.preview} alt="" />}
-            <span className="ui-text-truncate att-name">{item.name}</span>
+            <span className="composer-attachment-preview">
+              {item.preview === null ? <Icon name="doc" /> : <img src={item.preview} alt={item.name} />}
+            </span>
+            {item.preview === null ? <span className="composer-attachment-name">{item.name}</span> : null}
             {item.state === "failed" ? (
-              <button type="button" aria-label={text("attach.retry", { name: item.name })} title={text("attach.retry", { name: item.name })} onClick={() => attaching.retry(item.key)}>
-                <Icon name="alert" size={12} />
+              <button className={buttonClass("ghost", "icon-xs", "ui-icon-button composer-upload-retry")} type="button" aria-label={text("attach.retry", { name: item.name })} title={text("attach.retry", { name: item.name })} onClick={() => attaching.retry(item.key)}>
+                <Icon name="alert" />
               </button>
             ) : null}
-            <button type="button" aria-label={text("attach.remove", { name: item.name })} onClick={() => attaching.remove(item.key)}>
-              <Icon name="x" size={12} />
+            <button className={buttonClass("destructive-ghost", "icon-xs", "ui-icon-button ui-image-remove-button")} type="button" aria-label={text("attach.remove", { name: item.name })} title={text("attach.remove", { name: item.name })} onClick={() => attaching.remove(item.key)}>
+              <Icon name="x" />
             </button>
-          </span>
+          </div>
         );
       })}
     </div>
