@@ -601,6 +601,34 @@ describe("the other settings", () => {
     expect(ordered(restarted.settings.snapshot())).toEqual(["org/second", "org/first"]);
   });
 
+  it("pins a repository when a ticket opens or a topic is assigned, and leaves manual unpins until new work", async () => {
+    const running = await start();
+    const title = { en: "Example work", zh: "示例工单" };
+    const open = (repository: string, number: number) => running.tickets.open({
+      repository, kind: "feature", title, summary: title,
+      issues: [{ repository, number, url: `https://github.com/${repository}/issues/${number}`, title, summary: title }],
+    });
+    const pinned = () => running.settings.snapshot().repositories.filter((row) => row.pinned).sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0)).map((row) => row.repository);
+    const updates: SettingsSnapshot[] = [];
+    const unsubscribe = running.settings.subscribe((snapshot) => updates.push(snapshot));
+    open("org/first", 1);
+    expect(pinned()).toEqual(["org/first"]);
+    await Promise.resolve();
+    expect(updates.at(-1)?.repositories.find((row) => row.repository === "org/first")?.pinned).toBe(true);
+    open("org/second", 1);
+    open("org/first", 2);
+    expect(pinned()).toEqual(["org/first", "org/second"]);
+    running.conversations.create("Topic", false, { kind: "repository", repository: "org/third" });
+    expect(pinned()).toEqual(["org/first", "org/second", "org/third"]);
+    expect(running.repositories.setPinned("org/first", false)).toBe(true);
+    expect(pinned()).toEqual(["org/second", "org/third"]);
+    running.conversations.create("Daily", false, { kind: "daily" });
+    expect(pinned()).toEqual(["org/second", "org/third"]);
+    open("org/first", 3);
+    expect(pinned()).toEqual(["org/second", "org/third", "org/first"]);
+    unsubscribe();
+  });
+
   it("validates, publishes and persists repository aliases", async () => {
     const running = await start();
     const path = "/api/repositories/alias";

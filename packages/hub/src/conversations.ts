@@ -203,6 +203,7 @@ export interface ConversationServiceOptions {
   readonly routing?: RoutingOptions;
   readonly lightTaskContext?: (topic: string, message: string) => string;
   readonly asked?: (topic: Conversation, entry: string, questions: readonly Question[]) => void;
+  readonly worked?: (repository: string) => void;
 }
 
 export interface MemoryBriefing {
@@ -914,8 +915,11 @@ export function createConversationService(options: ConversationServiceOptions): 
     sendToBrain({ type: "input", conversation: row.conversation_id, input });
   };
 
-  const openTopic = (at: number, title: string, scope: TopicScope, repository: string | null, titleOrigin: TitleOrigin = "automatic") =>
-    storeTopic(options.database, at, title, { repository, needsRepository: scope.kind === "code" && repository === null, titleOrigin });
+  const openTopic = (at: number, title: string, scope: TopicScope, repository: string | null, titleOrigin: TitleOrigin = "automatic") => {
+    const id = storeTopic(options.database, at, title, { repository, needsRepository: scope.kind === "code" && repository === null, titleOrigin });
+    if (repository !== null) options.worked?.(repository);
+    return id;
+  };
 
   const createMoveDestination = (id: string, at: number, title?: string) => {
     const row = EntryRow.parse(selectEntry.get(id));
@@ -1317,6 +1321,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       ...(scope?.kind === "code" ? { needsRepository: true } : {}),
       ...(scope?.kind === "repository" ? { repository: scope.repository } : {}),
     });
+    if (scope?.kind === "repository") options.worked?.(scope.repository);
     const conversation = get(id);
     if (conversation === undefined) {
       throw new Error(`Conversation ${id} was not stored`);
@@ -1768,6 +1773,7 @@ export function createConversationService(options: ConversationServiceOptions): 
         return "Topic has tickets belonging to a different repository or no repository.";
       }
       changeTopicHistory.run();
+      if (repository !== null) options.worked?.(repository);
       announce(target);
       return undefined;
     },

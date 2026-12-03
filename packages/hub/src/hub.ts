@@ -277,8 +277,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const tickets = createTicketService({
     database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id),
     ended: (ticket, end) => ticketEnded(ticket, end),
+    worked: (repository) => workStarted(repository),
   });
   const repositories = createRepositoryAccounts(database, clock, config.sourceRepository);
+  const workStarted = (repository: string) => {
+    if (repositories.pinForWork(repository)) settingsChanged();
+  };
   const accountOf = (repository: string) => repositories.accountOf(repository);
   const knownProject = (project: string) => isLocalProjectId(project)
     ? localProjects.active(project)?.id
@@ -325,6 +329,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     problems: (definition) => moduleLibrary?.problems(definition) ?? [],
     topic: (title, project) => {
       const id = storeTopic(database, clock.now(), title, { repository: project });
+      if (project !== null) workStarted(project);
       queueMicrotask(() => conversations?.announce(id));
       return id;
     },
@@ -471,6 +476,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       lightTaskContext: (topic, message) => lightQuestions.context(topic, message),
       asked: (topic, entry, questions) => push?.notify("questions", questionPayload(questions[0]?.prompt ?? text("push.question.title"), topic, entry)),
       startCards: () => chains?.cards() ?? [],
+      worked: workStarted,
       database, clock, commands, tickets, memory: memories, archiveMilliseconds: config.topicArchiveMilliseconds, order: () => settings?.brainOrder(),
       routing: {
         primary: config.routingPrimary,

@@ -4991,6 +4991,16 @@ Moving schedule deliveries to the new conversations would have changed where exi
 The list’s add menu imports an export as a new flow in the filtered project, and the canvas menu imports it as a revision of the open flow.
 Keeping both entry points lets the owner copy a flow or update one without creating a temporary empty flow.
 
+## 2026-12-03 — Pin a repository when new work starts in it (#561)
+
+- **Chosen:** Pin a repository automatically, at the end of the order and dated now, when a ticket opens for it, a topic is created in it or a topic is assigned to it, and do nothing for a repository that is already pinned or archived on GitHub.
+- **Why:** Pins then follow activity in both directions together with the seven-day sweep, and a pinned repository keeps its place.
+- **Other options:** Pin continuously while a repository has open work, which would undo a manual unpin, or refresh the pin date of an already pinned repository.
+
+- **Chosen:** Leave light tasks, scheduled topics, peer principle topics and rearrange topics out of auto-pinning, and leave local project pins, which are stored on the device, unchanged.
+- **Why:** Those are not new work in a repository, and local pins are not held by the hub.
+- **Other options:** Pin for every topic or light task that names a repository, or mirror the rule for local projects on the device.
+
 ## 2026-12-03 — Handing filed issues to a paired installation (#562)
 
 - **Chosen:** The sender stops its pending tickets when the receiver's acceptance arrives, not when the hand-off delivery is acknowledged.

@@ -86,6 +86,7 @@ async function loadImages(images: Locator): Promise<void> {
 }
 
 async function checkRepositoryMenu(page: Page): Promise<void> {
+  await page.locator(".project-select-menu .project-select-list [role=menuitemradio]").nth(29).waitFor({ timeout: 20_000 }).catch(() => undefined);
   const problem = await page.evaluate(() => {
     const menu = document.querySelector<HTMLElement>(".project-select-menu")!;
     const list = menu.querySelector<HTMLElement>(".project-select-list")!;
@@ -1370,13 +1371,16 @@ async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promi
   const place = () => page.evaluate(() => ({ url: location.href, scroll: [...document.querySelectorAll(".stream")].map((stream) => stream.scrollTop) }));
   const before = await place();
   const reopen = async () => {
+    await opener.scrollIntoViewIfNeeded();
+    const position = await place();
     await opener.click();
     await popup.locator(".fv-image").waitFor();
+    return position;
   };
-  const closed = async (how: string) => {
+  const closed = async (how: string, position: Awaited<ReturnType<typeof place>>) => {
     await previewStep(`${how} did not close the media popup`, popup.waitFor({ state: "detached", timeout: previewTimeout }));
     const after = await place();
-    if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error(`${how} did not return to the same page and scroll position (${JSON.stringify({ before, after })})`);
+    if (JSON.stringify(after) !== JSON.stringify(position)) throw new Error(`${how} did not return to the same page and scroll position (${JSON.stringify({ before: position, after })})`);
     if (await page.locator(".workspace-pane .fv, .fv--fullscreen").count() !== 0 || await savedPreviews(page) !== 0) throw new Error("Opening an image created a preview tab");
   };
   const fit = await popup.evaluate((element, phone) => {
@@ -1391,18 +1395,19 @@ async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promi
     if (!await popup.locator(action).isVisible()) throw new Error(`Media popup is missing ${action}`);
   }
   await page.keyboard.press("Escape");
-  await closed("Escape");
-  await reopen();
+  await closed("Escape", before);
+  const backPosition = await reopen();
   await page.goBack();
-  await closed("Back");
+  await closed("Back", backPosition);
+  const forwardPosition = await place();
   await page.goForward();
   await popup.locator(".fv-image").waitFor();
   await popup.locator(".fv-dismiss").click();
-  await closed("The close button");
+  await closed("The close button", forwardPosition);
   if (width === "phone") return;
-  await reopen();
+  const backdropPosition = await reopen();
   await page.mouse.click(4, 4);
-  await closed("The backdrop");
+  await closed("The backdrop", backdropPosition);
 }
 
 async function checkFilePreview(page: Page, width: Width, name: FileViewName, fixture: LayoutFixture): Promise<void> {
@@ -1532,14 +1537,18 @@ async function checkStartActions(page: Page, selector: string): Promise<void> {
   await check(["放弃", "开始"]);
 }
 
-async function checkConversationStream(page: Page): Promise<void> {
+async function checkConversationStream(page: Page, stream: Locator, width: Width, aggregate: boolean): Promise<void> {
+  await stream.locator(".chat-message .msg-text table").first().waitFor();
   const problems: string[] = [];
-  for (const width of [390, 375]) {
-    await page.setViewportSize({ width, height: 844 });
-    const issues = await page.locator(".stream").evaluate((stream) => {
+  for (const pixels of width === "phone" ? [390, 375] : [1440, 1280]) {
+    await page.setViewportSize({ width: pixels, height: viewports[width].height });
+    const issues = await stream.evaluate((stream, aggregate) => {
       const issues: string[] = [];
       const left = stream.getBoundingClientRect().left + stream.clientLeft;
       const right = left + stream.clientWidth;
+      const inner = stream.querySelector(".stream-inner")!;
+      const innerStyle = getComputedStyle(inner);
+      const bubbleCap = 0.9 * (inner.clientWidth - parseFloat(innerStyle.paddingLeft) - parseFloat(innerStyle.paddingRight));
       if (stream.scrollWidth > stream.clientWidth) issues.push(`.stream scrollWidth ${stream.scrollWidth} > clientWidth ${stream.clientWidth}`);
       for (const element of stream.querySelectorAll("*")) {
         const box = element.getBoundingClientRect();
@@ -1557,32 +1566,47 @@ async function checkConversationStream(page: Page): Promise<void> {
         }
         issues.push(`${path.join(" > ")} spans ${box.left.toFixed(1)}..${box.right.toFixed(1)} outside .stream ${left}..${right}`);
       }
-      const required = [
-        ".day", ".msg--me .topic-label", ".sent-quote", ".chat-meta button[aria-haspopup]", ".chat-actions button", ".att-image img",
-        ".msg-text pre", ".msg-text table", ".msg-text li code", ".msg-text li a", ".sysline--note", ".delivery .msg-files",
-        ".msg--brain .msg-who a.message-quote", ".conversation-chains .start-actions", ".question-card", ".brain-status", ".sysline-reason",
-      ];
-      for (const selector of required) {
+      const required = aggregate ? [
+        ".day", ".msg--me .topic-label", ".sent-quote", ".att-image img", ".msg-text li code", ".msg-text li a",
+        ".sysline--note", ".delivery .msg-files", ".msg--brain .msg-who a.message-quote", ".conversation-chains .start-actions",
+        ".question-card", ".brain-status", ".sysline-reason",
+      ] : [];
+      for (const selector of [...required, ".chat-message.msg--me:has(.msg-text) .chat-meta .message-quote:not([aria-haspopup])", ".chat-meta button[aria-haspopup]"]) {
         if (!stream.querySelector(selector)) issues.push(`Stream fixture is missing ${selector}`);
       }
-      const quoteMessages = [...stream.querySelectorAll(".chat-message.msg--brain:has(.chat-actions .message-quote)")];
-      if (!quoteMessages.some((message) => message.querySelector(".msg-text")?.textContent === "灌溉系统的检查安排在明天上午。")
-        || !quoteMessages.some((message) => message.querySelector(".msg-text pre"))) {
-        issues.push("Stream fixture needs short and long brain bubbles with quote buttons");
+      const brainQuote = ".chat-actions .message-quote";
+      if (aggregate && ![...stream.querySelectorAll(`.chat-message:has(${brainQuote}) .msg-text`)].some((body) => body.textContent === "灌溉系统的检查安排在明天上午。")) {
+        issues.push("Stream fixture needs a short brain bubble with a quote button");
       }
-      for (const message of quoteMessages) {
-        const body = message.querySelector(".msg-text")!;
+      for (const tag of ["pre", "table"]) {
+        const blocks = [...stream.querySelectorAll(`.chat-message:has(${brainQuote}) .msg-text ${tag}`)];
+        if (!blocks.some((block) => block.scrollWidth > block.clientWidth && getComputedStyle(block).overflowX === "auto")) {
+          issues.push(`Wide brain ${tag} cannot scroll inside its bubble`);
+        }
+      }
+      for (const body of stream.querySelectorAll(".chat-message .msg-text")) {
+        const message = body.closest(".chat-message")!;
         const bubble = body.getBoundingClientRect();
-        const button = message.querySelector(".chat-actions .message-quote")!.getBoundingClientRect();
-        const gap = button.left - bubble.right;
-        if (gap < -0.5 || gap > 8 || Math.abs(button.bottom - bubble.bottom) > 0.5 || button.width < 28 || button.height < 28) {
-          issues.push(`Brain quote button is not beside the bubble's bottom-right corner or is smaller than 28px (${body.textContent?.slice(0, 32)})`);
+        const label = body.textContent?.slice(0, 32);
+        if (bubble.width > bubbleCap + 0.5) issues.push(`Bubble width ${bubble.width}px exceeds the 90% cap of ${bubbleCap}px (${label})`);
+        if (body.scrollWidth > body.clientWidth) issues.push(`Content overflows its bubble (${label})`);
+        for (const action of message.querySelectorAll(".chat-meta button.message-quote, .chat-actions button.message-quote")) {
+          const button = action.getBoundingClientRect();
+          if (action.closest(".chat-actions")) {
+            const gap = button.left - bubble.right;
+            if (gap < -0.5 || gap > 8 || Math.abs(button.bottom - bubble.bottom) > 0.5 || button.width < 28 || button.height < 28) {
+              issues.push(`Brain quote button is not beside the bubble's bottom-right corner or is smaller than 28px (${label})`);
+            }
+          } else if (button.left < bubble.right - 0.5 && button.right > bubble.left + 0.5
+            && button.top < bubble.bottom - 0.5 && button.bottom > bubble.top + 0.5) {
+            issues.push(`Owner action overlaps its bubble (${label})`);
+          }
         }
       }
       const row = document.createElement("div");
       row.style.width = "200%";
       row.textContent = "Oversized conversation item";
-      stream.querySelector(".stream-inner")!.append(row);
+      inner.append(row);
       try {
         stream.scrollLeft = 100;
         if (stream.scrollWidth > stream.clientWidth || stream.scrollLeft !== 0) issues.push("An oversized row can widen the conversation stream");
@@ -1591,16 +1615,16 @@ async function checkConversationStream(page: Page): Promise<void> {
         stream.scrollLeft = 0;
       }
       return issues;
-    });
-    problems.push(...issues.map((issue) => `${width}px: ${issue}`));
-    if (!issues.length) {
-      for (const button of await page.locator(".stream .chat-actions button, .stream .chat-meta button").all()) {
+    }, aggregate);
+    problems.push(...issues.map((issue) => `${pixels}px: ${issue}`));
+    if (aggregate && width === "phone" && issues.length === 0) {
+      for (const button of await stream.locator(".chat-actions button, .chat-meta button").all()) {
         await button.click({ trial: true });
       }
     }
   }
+  await page.setViewportSize(viewports[width]);
   if (problems.length) throw new Error(problems.join("\n"));
-  await page.setViewportSize(viewports.phone);
 }
 
 async function checkTopicLabelAlignment(page: Page): Promise<void> {
@@ -1687,7 +1711,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (view.after) await previewStep("The source images or fonts did not load", assets);
     else await assets;
     if (mode.kind === "check" && name === "code") await checkTopicLabelAlignment(page);
-    if (mode.kind === "check" && phone && (name === "code" || name === "daily")) await checkConversationStream(page);
+    if (mode.kind === "check" && (name === "code" || name === "daily" || name === "pane-layout")) {
+      await checkConversationStream(page, page.locator(".stream"), width, name !== "pane-layout");
+    }
     if (mode.kind === "check" && phone && name === "code") {
       const message = page.locator(".stream .msg-text").first();
       const composer = page.locator(".composer textarea").first();
@@ -1726,6 +1752,11 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (mode.kind === "check" && name === "flows-canvas" && !phone) {
       await page.locator(".flow-hud-zoom output").waitFor();
       await checkFlowCanvas(page);
+      await checkConversationStream(page, page.locator(".flows-chat .stream"), width, false);
+    }
+    if (mode.kind === "check") {
+      await loadImages(page.locator(".att-image img"));
+      if (name === "ticket" && !phone) await page.locator(".ticket-jump button").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
     }
     const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
@@ -1863,14 +1894,16 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           await page.locator(".allowance-rings .rail-popover-content:popover-open").waitFor();
         }
       }
-      if (name === "daily" || name === "code") {
-        const owner = page.locator(".stream .chat-message.msg--me").filter({ hasText: "请核对这份记录。" }).first();
-        await owner.evaluate((entry) => {
-          const stream = entry.closest(".stream")!;
-          stream.scrollTop += entry.getBoundingClientRect().top - stream.getBoundingClientRect().top - 24;
+      if (name === "daily" || name === "code" || name === "pane-layout" || (name === "flows-canvas" && !phone)) {
+        const table = page.locator(".stream .chat-message .msg-text table").first();
+        await table.evaluate((element) => {
+          const stream = element.closest(".stream")!;
+          const bubble = element.closest(".msg-text")!;
+          stream.scrollTop += bubble.getBoundingClientRect().bottom - stream.getBoundingClientRect().bottom + 24;
         });
+        if (!phone) await table.hover();
       }
-      if (name === "remote-conversation" || name === "pane-layout") {
+      if (name === "remote-conversation") {
         const delivery = page.locator(".stream .delivery").first();
         await delivery.evaluate((entry) => {
           const stream = entry.closest(".stream")!;
@@ -2337,17 +2370,37 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
   let browser: Browser | undefined;
   try {
     const { url, fixture } = await Promise.race([ready, stopped]);
-    browser = await chromium.launch({ executablePath, timeout: 0 });
+    const launch = async () => {
+      browser = await chromium.launch({ executablePath, timeout: 0 });
+      return browser;
+    };
+    await launch();
+    const attempt = async (work: (current: Browser) => Promise<void>): Promise<void> => {
+      for (let tries = 1; ; tries += 1) {
+        const current = browser!.isConnected() ? browser! : await launch();
+        try {
+          await work(current);
+          return;
+        } catch (error) {
+          const lost = !current.isConnected() || error instanceof Error && error.message === "Chromium page crashed";
+          if (!lost || tries >= 3) throw error;
+          const reason = error instanceof Error ? error.message.split(/\r?\n/)[0] : String(error);
+          process.stderr.write(`Chromium was lost (${reason}); relaunching it and repeating the step\n`);
+          if (current.isConnected()) await current.close().catch(() => undefined);
+          await launch();
+        }
+      }
+    };
     if (mode.kind === "check") {
-      await checkMobileShell(browser, url, fixture);
-      await checkWorkspaceStatus(browser, url);
+      await Promise.race([attempt((current) => checkMobileShell(current, url, fixture)), stopped]);
+      await Promise.race([attempt((current) => checkWorkspaceStatus(current, url)), stopped]);
     }
     const failures: string[] = [];
     for (const name of names) {
       for (const width of widths) {
         if (mode.kind === "check") process.stdout.write(`Checking ${name} at ${width} (${viewports[width].width}px)\n`);
         try {
-          await Promise.race([visit(browser, url, fixture, name, width, mode), stopped]);
+          await Promise.race([attempt((current) => visit(current, url, fixture, name, width, mode)), stopped]);
         } catch (error) {
           const failure = error instanceof Error ? error.message : String(error);
           process.stderr.write(failure + "\n");
@@ -2357,14 +2410,14 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
     }
     if (mode.kind === "check") {
       const checks = [
-        [() => checkLegacyScheduleProposals(browser!, url, fixture), "Legacy schedule proposals confirmed at both widths"],
-        [() => checkShellRows(browser!, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
-        [() => checkRowInsets(browser!, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
-        [() => checkPanePages(browser!, url), "待办 and 流程 passed in every split-pane width at 1280px and 1920px"],
+        [(current: Browser) => checkLegacyScheduleProposals(current, url, fixture), "Legacy schedule proposals confirmed at both widths"],
+        [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
+        [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
+        [(current: Browser) => checkPanePages(current, url), "待办 and 流程 passed in every split-pane width at 1280px and 1920px"],
       ] as const;
       for (const [check, passed] of checks) {
         try {
-          await Promise.race([check(), stopped]);
+          await Promise.race([attempt(check), stopped]);
           process.stdout.write(`${passed}\n`);
         } catch (error) {
           failures.push(error instanceof Error ? error.message : String(error));
