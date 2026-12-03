@@ -19,7 +19,7 @@ import { addressOf, addressPath, conversationPage, type Address, type Navigate, 
 import { followLink, HubStatus, PageFrame, Shell, type Toast, titleOf as viewTitle, viewOf } from "./parts/Shell.js";
 import { TicketPopup } from "./parts/TicketPopup.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
-import { FilePreviewPage, FilePreviewProvider } from "./parts/FilePreview.js";
+import { FilePreviewPage, FilePreviewProvider, MediaPopup } from "./parts/FilePreview.js";
 import { storageOf, useNavigation } from "./parts/useNavigation.js";
 import { activeTab, closePreviewTab, type PageTab } from "./live/workspace.js";
 import { type Project, ticketTitle } from "./live/workspace-links.js";
@@ -175,7 +175,7 @@ export function App() {
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   const controller = usePageController(showFailure, true);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
-  const { desktop, standalone, phone, workspace, apply, open, shareProject, openBoardTicket, openPreview, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation(page.list);
+  const { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation(page.list);
   const selection = workspace.repository;
   const routeOf = useCallback((view: PageView) => destinationOf(view, selection), [selection]);
   const hrefOf = useCallback((view: PageView) => pagePath(routeOf(view)), [routeOf]);
@@ -290,6 +290,7 @@ export function App() {
       </FilePreviewProvider>
     </TicketPopup>}
     {fullscreenPreview === undefined ? null : <FilePreviewPage address={phone.address} files={phone.files} open={openPreview} close={closePreview} />}
+    {media === undefined ? null : <MediaPopup view={media} select={(index) => showMedia({ files: media.files, index })} close={closeMedia} />}
   </FeatureContext.Provider>;
 }
 

@@ -1272,9 +1272,57 @@ function checkLayout(page: Page, width: Width, targets: LayoutTargets): Promise<
   return page.evaluate(layoutProblems, { width: page.viewportSize()?.width ?? viewports[width].width, targets });
 }
 
+const savedPreviews = (page: Page) => page.evaluate(() => {
+  const saved = JSON.parse(localStorage.getItem("desktop.workspace") ?? "{}") as { previews?: unknown[] };
+  return saved.previews?.length ?? 0;
+});
+
+async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promise<void> {
+  const popup = page.locator("dialog.media-popup");
+  const place = () => page.evaluate(() => ({ url: location.href, scroll: [...document.querySelectorAll(".stream")].map((stream) => stream.scrollTop) }));
+  const before = await place();
+  const reopen = async () => {
+    await opener.click();
+    await popup.locator(".fv-image").waitFor();
+  };
+  const closed = async (how: string) => {
+    await previewStep(`${how} did not close the media popup`, popup.waitFor({ state: "detached", timeout: previewTimeout }));
+    if (JSON.stringify(await place()) !== JSON.stringify(before)) throw new Error(`${how} did not return to the same page and scroll position`);
+    if (await page.locator(".workspace-pane .fv, .fv--fullscreen").count() !== 0 || await savedPreviews(page) !== 0) throw new Error("Opening an image created a preview tab");
+  };
+  const fit = await popup.evaluate((element, phone) => {
+    const bounds = element.getBoundingClientRect();
+    const viewer = element.querySelector(".fv")?.getBoundingClientRect();
+    const filled = viewer !== undefined && viewer.width === bounds.width && viewer.height === bounds.height;
+    if (phone) return filled && bounds.top === 0 && bounds.left === 0 && bounds.width === innerWidth && bounds.height === innerHeight;
+    return filled && bounds.top > 0 && bounds.left > 0 && bounds.right < innerWidth && bounds.bottom < innerHeight;
+  }, width === "phone");
+  if (!fit) throw new Error(width === "phone" ? "Media popup did not fill the phone screen" : "Media popup did not sit inside the desktop window");
+  for (const action of [".fv-download", ".fv-external", ".fv-dismiss"]) {
+    if (!await popup.locator(action).isVisible()) throw new Error(`Media popup is missing ${action}`);
+  }
+  await page.keyboard.press("Escape");
+  await closed("Escape");
+  await reopen();
+  await page.goBack();
+  await closed("Back");
+  await page.goForward();
+  await popup.locator(".fv-image").waitFor();
+  await popup.locator(".fv-dismiss").click();
+  await closed("The close button");
+  if (width === "phone") return;
+  await reopen();
+  await page.mouse.click(4, 4);
+  await closed("The backdrop");
+}
+
 async function checkFilePreview(page: Page, width: Width, name: FileViewName, fixture: LayoutFixture): Promise<void> {
   const source = name === "ticket-preview" ? ".timeline" : ".stream";
   const viewer = page.locator(".fv");
+  if (name === "daily-preview") {
+    await checkMediaPopup(page, width, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.image }));
+    return;
+  }
   if (width === "phone") {
     const full = await viewer.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
@@ -1297,10 +1345,6 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
   const panes = page.locator(".workspace-pane");
   const previewPane = panes.nth(2);
   const sourcePane = panes.first();
-  const savedPreviews = () => page.evaluate(() => {
-    const saved = JSON.parse(localStorage.getItem("desktop.workspace") ?? "{}") as { previews?: unknown[] };
-    return saved.previews?.length ?? 0;
-  });
   await previewStep("The file viewer did not appear in the third pane", previewPane.locator(".fv").waitFor());
   await page.locator(".workspace-pane .pane-tab-row").nth(2).waitFor();
   const tabRows = await page.evaluate(paneTabProblems);
@@ -1314,25 +1358,38 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await page.locator(".ticket-popup[open] .timeline").waitFor();
     await page.goForward();
     await viewer.locator(".fv-text").waitFor();
+    await page.goBack();
+    const ticket = page.locator(".ticket-popup[open]:not(.media-popup)");
+    await ticket.locator(".timeline .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.image }).first().click();
+    await page.locator("dialog.media-popup .fv-image").waitFor();
+    if (await savedPreviews(page) !== 1) throw new Error("Opening an image from a ticket created a tab");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.media-popup").waitFor({ state: "detached" });
+    if (!await ticket.locator(".timeline").isVisible()) throw new Error("Closing an image opened from a ticket closed the ticket");
   }
   if (name === "code-preview") {
     const opener = panes.first().locator(source).locator(".msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html });
     await opener.click();
-    if (await savedPreviews() !== 1) throw new Error("Opening the same file created another tab");
+    if (await savedPreviews(page) !== 1) throw new Error("Opening the same file created another tab");
     await viewer.locator(".fv-toggle").click();
     await viewer.locator(".fv-text").filter({ hasText: /<!doctype html>/ }).waitFor();
     await viewer.locator(".fv-next").click();
-    await viewer.locator(".fv-image").waitFor();
-    await viewer.locator(".fv-next").click();
     await viewer.locator(".fv-text").filter({ hasText: /本周温室维护记录/ }).waitFor();
+    if (await viewer.locator(".fv-next").isEnabled()) throw new Error("Preview paging reached an image in the pane");
     await page.reload();
     await viewer.locator(".fv-text").filter({ hasText: /本周温室维护记录/ }).waitFor();
     await viewer.locator(".fv-prev").click();
-    await viewer.locator(".fv-image").waitFor();
-    if (await savedPreviews() !== 3) throw new Error("Preview paging did not keep one tab per file");
-    for (let left = 3; left > 0; left--) await viewer.locator(".fv-dismiss").click();
+    await page.frameLocator(".workspace-pane .fv-html").locator("h1").waitFor();
+    if (await savedPreviews(page) !== 2) throw new Error("Preview paging did not keep one tab per file");
+    const image = panes.first().locator(source).locator(".msg-files a[download]").filter({ hasText: fixture.deliveredPreview.image });
+    await image.click();
+    await page.locator("dialog.media-popup .fv-image").waitFor();
+    if (await savedPreviews(page) !== 2) throw new Error("Opening an image beside file tabs created a tab");
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.media-popup").waitFor({ state: "detached" });
+    for (let left = 2; left > 0; left--) await viewer.locator(".fv-dismiss").click();
     await previewPane.locator(".fv").waitFor({ state: "detached" });
-    if (await savedPreviews() !== 0) throw new Error("Closing the preview left it in the pane");
+    if (await savedPreviews(page) !== 0) throw new Error("Closing the preview left it in the pane");
   }
   if (name === "transfer") {
     const initial = await viewer.boundingBox();
