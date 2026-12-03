@@ -388,7 +388,7 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules, ru
       <TextField label={text("flows.field.description")} multiline value={draft.description ?? ""} commit={(description) => dispatch({ type: "describe", title: draft.title, description })} />
       {local ? <>
         <TextField label={text("flows.field.workstream")} name="flow-workstream" value={draft.workstream ?? ""} commit={(value) => dispatch({ type: "workstream", workstream: value.trim() === "" ? undefined : value.trim() })} />
-        <p className="muted">{text("flows.field.workstreamHint")}</p>
+        <p className="muted">{text("flows.field.workstreamHint", { project: "project" })}</p>
       </> : null}
       <p className="muted">{text("flows.select")}</p>
     </div>;

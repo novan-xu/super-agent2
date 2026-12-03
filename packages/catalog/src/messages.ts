@@ -192,7 +192,7 @@ export const messages = {
   "flows.field.sourceName": "外部来源名称",
   "flows.field.triggerSource": "监视登记的外部来源（可选，填名称）",
   "flows.field.workstream": "工作线",
-  "flows.field.workstreamHint": "填工作线标识；填 project 表示项目级；留空时项目只有一条工作线才能运行。路径以 / 开头表示项目根目录，否则相对工作线文件夹。",
+  "flows.field.workstreamHint": "填工作线标识；填 {project} 表示项目级；留空时项目只有一条工作线才能运行。路径以 / 开头表示项目根目录，否则相对工作线文件夹。",
   "flows.workstream.badge": "工作线 {workstream}",
   "flows.workstream.project": "项目级",
   "flows.rule.workstream": "工作线不存在",
