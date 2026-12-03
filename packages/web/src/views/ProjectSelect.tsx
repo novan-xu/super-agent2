@@ -6,6 +6,7 @@ import { buttonClass } from "../ui/Button.js";
 import { cx } from "../ui/cx.js";
 import { Menu, MenuRadio, MenuSearch, MenuSeparator } from "../ui/Menu.js";
 import type { ProjectItem } from "./ProjectTabs.js";
+import { shortRepositoryName } from "./RepositoryFilter.js";
 
 const SEARCH_FROM = 8;
 
@@ -16,7 +17,7 @@ export function sameRepository(left: Project, right: Project): boolean {
 export function projectLabel(project: Project, projects: readonly ProjectItem[]): string {
   if (project === undefined) return text("workbench.all");
   if (project === null) return text("conversation.daily");
-  return projects.find((row) => sameRepository(row.id, project))?.label ?? project.split("/").at(-1) ?? project;
+  return projects.find((row) => sameRepository(row.id, project))?.label ?? shortRepositoryName(project);
 }
 
 export function ProjectSelect({ projects, selected, select, daily = true, className }: {

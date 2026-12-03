@@ -61,7 +61,7 @@ describe("the conversation page", () => {
     const button = '<button class="topic-split" type="button">新话题</button>';
     const html = renderStream([opened, joined, another]);
     expect(html.split(button)).toHaveLength(2);
-    expect(html).toContain(`owner/project</span></a><span class="topic-split-slot">${button}`);
+    expect(html).toContain(`${button}</span><a class="topic-label`);
     expect(html).toMatch(/class="topic-split-slot">.*Joined by routing/);
     expect(renderStream([opened, joined, another, later])).not.toContain(button);
     expect(renderStream([opened, { ...joined, latestOwner: false }])).not.toContain(button);

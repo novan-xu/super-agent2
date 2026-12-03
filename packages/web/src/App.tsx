@@ -30,7 +30,8 @@ import { type TopicActions, titleOf as topicTitle } from "./views/TopicActions.j
 import { HistoryView } from "./views/HistoryView.js";
 import { type MemoryActions, MemoryView } from "./views/MemoryView.js";
 import { type TicketActions, TicketView } from "./views/TicketView.js";
-import { repositoryOptions } from "./views/RepositoryFilter.js";
+import { repositoryOptions, shortRepositoryName } from "./views/RepositoryFilter.js";
+import { projectLabel } from "./views/ProjectSelect.js";
 import { type ProjectItem, transferRow } from "./views/ProjectTabs.js";
 import { FlowsView } from "./views/FlowsView.js";
 import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDialogs.js";
@@ -368,7 +369,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     const locals = new Set(page.settings?.localProjects?.filter((project) => project.active).map((project) => project.id.toLowerCase()));
     return repositories.map(({ repository, label }) => {
       const key = repository.toLowerCase();
-      return { id: repository, label: label === repository ? repository.split("/").at(-1) ?? repository : label, pinned: configured.get(key) === true || locals.has(key) && localPins.includes(key), local: locals.has(key) };
+      return { id: repository, label: label === repository ? shortRepositoryName(repository) : label, pinned: configured.get(key) === true || locals.has(key) && localPins.includes(key), local: locals.has(key) };
     });
   }, [localPins, page.settings, repositories]);
   const codeSelection: Project = route.view === "daily" ? null : codeRepository;
@@ -628,7 +629,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           openStream={openStream}
           transferContent={inTransfer ? (transferAvailable ? <TransferView /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
           browser={{ visible, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
-            repositoryLabel: (repository) => repositories.find((project) => project.repository === repository)?.label.split("/").at(-1) ?? repository.split("/").at(-1) ?? repository,
+            repositoryLabel: (repository) => projectLabel(repository, workProjects),
             projects: workProjects, selected: codeSelection, projectHref, choose: selectProject, pin: pinProject,
             order: (projects) => controller.setRepositoryOrder(projects), creations: projectCreations }}
           send={send}

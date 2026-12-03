@@ -11,6 +11,7 @@ import { SlidingTabs } from "../ui/SlidingTabs.js";
 import { clockOf, dayLabel } from "./Entries.js";
 import { type ProjectCreation, ProjectAddMenu, type ProjectItem, projectKey, transferRow } from "./ProjectTabs.js";
 import { sameRepository } from "./ProjectSelect.js";
+import { shortRepositoryName } from "./RepositoryFilter.js";
 import { TopicActionButton, type TopicEdit, titleOf } from "./TopicActions.js";
 
 export { isWaiting };
@@ -79,7 +80,7 @@ export function TopicList({ list, current, hrefOf, open, now, scope, edit, await
             <span className="agent-row-heading">
               <span className="agent-row-title">
                 <span className="agent-row-name"><strong dir="auto">{titleOf(topic)}</strong></span>
-                {repository === null ? null : <span className="z-badge z-badge-variant-default agent-role-badge topic-row-repository"><span dir="auto">{repositoryLabel?.(repository) ?? repository.split("/").at(-1)}</span></span>}
+                {repository === null ? null : <span className="z-badge z-badge-variant-default agent-role-badge topic-row-repository"><span dir="auto">{repositoryLabel?.(repository) ?? shortRepositoryName(repository)}</span></span>}
               </span>
               <RowEnd waiting={waiting} at={activityOf(topic)} now={now} />
             </span>

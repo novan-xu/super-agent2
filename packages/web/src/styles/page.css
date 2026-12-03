@@ -53,7 +53,7 @@ a.tab { color: var(--muted); }
 .topic-tone-1 { --topic-tone: var(--success); }
 .topic-tone-2 { --topic-tone: var(--warn); }
 .topic-tone-3 { --topic-tone: var(--danger); }
-.topic-repo { color: var(--muted); }
+.topic-repo { flex: none; max-width: 50%; color: var(--muted); }
 .msg--me .msg-who { max-width: 100%; }
 .topic-split-slot { flex: none; width: 3.5rem; height: 44px; }
 .topic-split { width: 100%; height: 100%; border: 0; border-radius: var(--radius-sm); background: none; color: var(--accent); font-size: var(--text-xs); white-space: nowrap; cursor: pointer; }
@@ -447,7 +447,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 
 
 
-.chat-message { position: relative; min-width: 0; }
+.chat-message { position: relative; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .chat-message .msg-text { box-sizing: border-box; width: fit-content; min-width: 0; max-width: 80%; padding: var(--space-3) var(--space-4); border-radius: 20px; overflow: hidden; }
 .chat-message.msg--me .msg-text { color: var(--accent-on); background: var(--accent); }
 .chat-message.msg--brain .msg-text {
@@ -462,10 +462,11 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .chat-message .msg-text img { max-width: 100%; height: auto; }
 .chat-message .msg-text pre, .chat-message .msg-text table { max-width: 100%; overflow-x: auto; }
 .chat-meta, .chat-actions { display: flex; align-items: center; gap: var(--space-1); color: var(--muted); font-size: var(--text-xs); }
+.chat-meta { min-width: 0; max-width: 100%; }
+.chat-meta > .dot { flex: none; }
 .chat-meta:empty, .chat-actions:empty { display: none; }
 .chat-actions { position: absolute; left: min(80%, 100%); bottom: 0; }
-.chat-message .topic-label { justify-self: start; }
-.chat-message.msg--me .topic-label { justify-self: end; }
+.chat-message > .topic-label { justify-self: start; }
 .chat-meta .topic-split-slot { width: auto; height: auto; }
 .chat-meta .topic-split { min-height: 28px; }
 .chat-meta .topic-split-slot:empty { display: none; }
@@ -477,7 +478,6 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 }
 @media (max-width: 600px) {
   .chat-message .msg-text { max-width: 85%; }
-  .chat-meta { min-width: 0; max-width: 100%; }
   .chat-actions { position: static; order: 1; justify-self: start; }
 }
 

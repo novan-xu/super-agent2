@@ -1167,6 +1167,53 @@ async function checkRepositoryList(page: Page, width: Width): Promise<void> {
   if ((await keys()).length !== first.length) throw new Error("Clearing the repository filter did not restore every row");
 }
 
+async function checkRepositoryListResize(page: Page, width: Width): Promise<void> {
+  const divider = page.getByRole("separator", { name: "调整仓库列表宽度" });
+  if (width === "phone") {
+    if (await divider.count() !== 0) throw new Error("Phone repository list has a resize separator");
+    return;
+  }
+  const list = page.locator(".repository-browser:visible");
+  const expectWidth = async (expected: number) => {
+    await page.waitForFunction((value) => {
+      const divider = document.querySelector(".topic-pane-divider");
+      const pane = document.getElementById(divider?.getAttribute("aria-controls") ?? "");
+      return divider?.getAttribute("aria-valuenow") === String(value) && pane?.getBoundingClientRect().width === value;
+    }, expected);
+  };
+  const drag = async (delta: number, expected: number) => {
+    const box = (await divider.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + 100;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + delta, y, { steps: 5 });
+    await expectWidth(expected);
+    await page.mouse.up();
+  };
+  await expectWidth(280);
+  const limit = Math.min(480, Math.floor(await list.evaluate((element) => element.parentElement!.clientWidth) / 2));
+  if (await divider.getAttribute("aria-valuemax") !== String(limit)) throw new Error("Repository divider does not reflect the available width");
+  await drag(32, Math.min(312, limit));
+  await drag(500, limit);
+  await drag(180 - limit, 200);
+  await divider.press("ArrowRight");
+  await expectWidth(224);
+  await page.reload();
+  await expectWidth(224);
+  await list.locator('button[aria-label="收起仓库列表"]').click();
+  await divider.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "显示仓库列表" }).click();
+  await expectWidth(224);
+  await list.locator('.repository-row[data-project="transfer"] .repository-row-link').click();
+  await page.waitForURL("**/transfer");
+  await expectWidth(224);
+  await divider.dblclick();
+  await expectWidth(280);
+  await page.reload();
+  await expectWidth(280);
+}
+
 async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise<void> {
   page.setDefaultTimeout(10_000);
   const code = page.locator(".workspace-pane").nth(0);
@@ -1500,6 +1547,23 @@ async function checkConversationStream(page: Page): Promise<void> {
   await page.setViewportSize(viewports.phone);
 }
 
+async function checkTopicLabelAlignment(page: Page): Promise<void> {
+  for (const own of [true, false]) {
+    const label = page.locator(`.stream .chat-message.msg--${own ? "me" : "brain"} .topic-label`)
+      .filter({ has: page.locator(".topic-repo", { hasText: "花园笔记" }) }).first();
+    const aligned = await label.evaluate((element, own) => {
+      const box = element.getBoundingClientRect();
+      const stream = element.closest(".stream")!.getBoundingClientRect();
+      const bubble = element.closest(".chat-message")!.querySelector(".msg-text")!.getBoundingClientRect();
+      const title = element.firstElementChild!;
+      return box.left >= stream.left && box.right <= stream.right && box.bottom <= bubble.top
+        && Math.abs(own ? box.right - bubble.right : box.left - bubble.left) < 1
+        && title.clientWidth > 0 && title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === "ellipsis";
+    }, own);
+    if (!aligned) throw new Error(`The long ${own ? "owner" : "brain"} topic label does not truncate above its message`);
+  }
+}
+
 async function checkLoadSettings(page: Page): Promise<void> {
   const form = page.locator(".machine-load");
   const cpu = form.locator('input[type="number"]').first();
@@ -1566,6 +1630,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     const assets = Promise.all([loadImages(page.locator(".att-image img")), page.evaluate(async () => { await document.fonts.ready; })]);
     if (view.after) await previewStep("The source images or fonts did not load", assets);
     else await assets;
+    if (mode.kind === "check" && name === "code") await checkTopicLabelAlignment(page);
     if (mode.kind === "check" && phone && (name === "code" || name === "daily")) await checkConversationStream(page);
     if (mode.kind === "check" && phone && name === "code") {
       const message = page.locator(".stream .msg-text").first();
@@ -1673,7 +1738,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (!phone) await checkDesktopWorkspace(page, fixture);
     }
     if (mode.kind === "check" && name === "topics" && issues.length === 0) await checkTopicPicker(page, width, fixture);
-    if (mode.kind === "check" && name === "repository-list" && issues.length === 0) await checkRepositoryList(page, width);
+    if (mode.kind === "check" && name === "repository-list" && issues.length === 0) {
+      await checkRepositoryList(page, width);
+      await checkRepositoryListResize(page, width);
+    }
     if (mode.kind === "check" && name === "linked-panes" && issues.length === 0) {
       if (phone && await page.locator(".workspace-link").count() !== 0) issues.push("Pane links are visible on phone");
       if (!phone) await checkLinkedWorkspace(page, fixture);

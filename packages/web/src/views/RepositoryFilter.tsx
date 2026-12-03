@@ -5,6 +5,10 @@ export interface ProjectOption {
   readonly label: string;
 }
 
+export function shortRepositoryName(repository: string): string {
+  return repository.split("/").at(-1) ?? repository;
+}
+
 export function repositoryOptions(
   configured: readonly RepositoryAccount[],
   locals: readonly LocalProject[],

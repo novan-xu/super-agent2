@@ -338,7 +338,7 @@ function seedOwnerActions(hub: Hub, ticket: number, stuck: number): void {
 
 export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceTransfer: boolean): Promise<LayoutFixture> {
   const now = Date.now();
-  const code = storeTopic(hub.database, now, "温室维护工具和每周工作安排及长期计划", { repository: repositories[0] });
+  const code = storeTopic(hub.database, now, "温室维护工具和每周工作安排及长期计划，包括灌溉检查、设备清点、温湿度记录和下个月的巡检日程", { repository: repositories[0], titleOrigin: "automatic" });
   const daily = storeTopic(hub.database, now, "花园日常安排和每周工作计划与维护记录");
   const icon = await readFile(join(pageDir, "icons", "icon-512.png"));
   const { attachment } = hub.attachments.create({ name: "garden-notes.png", size: icon.length, mediaType: "image/png" });
@@ -462,6 +462,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
+  hub.repositories.setAlias(repositories[0], "花园笔记");
   seedPreviewDelivery(hub, detail, [code, daily], icon, now);
   hub.repositories.link("demo/empty-project-for-pane-links", "novan-xu");
   const legacyScheduleProposals = seedSchedules(hub, code, now);

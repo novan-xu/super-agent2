@@ -376,6 +376,25 @@ async function selectRepository(repository: string) {
 }
 
 describe("switching conversation streams", () => {
+  it("labels code stream topics with their alias, short name, local name, or pending status", async () => {
+    await open("/conversations");
+    const pending = { ...topics[0]!, id: "pending", needsRepository: true as const };
+    const local = { ...topics[0]!, id: "local", repository: "local:plant-log" };
+    await act(async () => {
+      TestSocket.current.deliver({ type: "settings", settings: settingsSnapshot({
+        repositories: [{ repository: "owner/one", alias: "Garden / Notes", account: "novan-xu", chosen: false, pinned: true }],
+        localProjects: [{ id: "local:plant-log", name: "Plant Log", path: "/projects/plant-log", machines: null, active: true, createdAt: at, updatedAt: at }],
+      }) });
+      showPage(lastWatch().subscription, [
+        first, second, record(local, 4, "Local reply"),
+        { ...record(pending, 5, "Pending reply"), topic: { id: pending.id, title: pending.title, repository: null, needsRepository: true } },
+      ]);
+    });
+    expect([...log().querySelectorAll(".topic-label .topic-repo")].map((label) => label.textContent)).toEqual([
+      "Garden / Notes", "two", "Plant Log", text("conversation.repository.pending"),
+    ]);
+  });
+
   it("discards previous subscriptions and renders each entry once, even when it is replayed at a new position", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await open("/conversations");

@@ -38,17 +38,17 @@ const OwnerMessage = memo(function OwnerMessage({ entry, topic, action, match, q
   return (
     <div className="msg msg--me chat-message">
       <div className="chat-meta">
-        {topic}
+        {entry.taken ? null : (
+          <span className="dot dot--mute" role="img" aria-label={text("message.waiting")} title={text("message.waiting")} />
+        )}
+        {action}
         <span className="topic-split-slot">
           {split === undefined ? null : <button className="topic-split" type="button" disabled={splitting} onClick={async () => {
             setSplitting(true);
             if (!await split()) setSplitting(false);
           }}>{text("conversation.newTopic")}</button>}
         </span>
-        {entry.taken ? null : (
-          <span className="dot dot--mute" role="img" aria-label={text("message.waiting")} title={text("message.waiting")} />
-        )}
-        {action}
+        {topic}
       </div>
       {quoted}
       {entry.text === "" ? null : <div className="msg-text msg-plain">{entry.text}</div>}
