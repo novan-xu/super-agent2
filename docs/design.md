@@ -1206,7 +1206,7 @@ Proper nouns and technical terms may stay as they are.
 - Hub notices without a ticket, such as new-model notices, go to a shared System topic created on first use in 日常.
   New-model notices link to Settings → Models and tell the brain the reported efforts, machines and current row.
 - Machine and provider problem notices appear in both the 日常 System topic and a separate repository-free 代码 System topic.
-  An incident sends one push when it starts and one notice in each topic when it recovers, without starting a brain turn.
+  An incident sends one push when it starts and another when it recovers, and one notice in each topic for both, without starting a brain turn.
   Incident state and both notices are stored together so a hub restart does not repeat them.
   A disconnected machine and a persistently overloaded service have a ten-minute grace period; program probe failures and other provider problems are reported immediately.
   If the hub starts with no recorded disconnect for an offline machine, it starts that machine’s grace period then because the last report is not a heartbeat.
@@ -1219,6 +1219,21 @@ The notification for a held operation names where it runs and the command, cut v
 The brain's memory suggestions wait in 记忆, not in 等你, and send no notification.
 An inbox message sends a push with the source and the beginning of its text, opening that source's 日常 topic.
 An inbox file send opens 传输 and includes the file names within the push payload budget.
+
+设置 → 通知 holds this device's push switch, one switch for each kind of push, and the list of subscribed devices.
+The kinds are one installation-wide hub setting at `/api/settings/push-categories`, all on by default, which the brain can also change through `hub_settings`.
+The hub checks the kind before it sends and takes every push from the event that posts its notice, never from message text.
+- 等你处理 covers held operations, start cards, stuck tickets and flow approvals.
+  Turning it back on does not send what arrived while it was off.
+- 问题卡片 covers the brain's question cards and a light task's worker questions.
+- 工单完成 covers a ticket that merges, delivers, deploys, or stops after it started, unless the owner stopped it.
+- 定时任务完成 covers the result of each light task a schedule run started, the end of a run that started no work or failed, and a flow run that finishes or fails.
+- 轻任务完成 covers a light task delivered outside schedules and flows.
+- 系统消息 covers machine and provider problems and their recoveries.
+- 收件和传输 covers inbox messages and inbox file sends.
+- 待办提醒 keeps its own switch and the daily summary time.
+
+Each push has a short Chinese title and body cut to the push budget, opens its ticket, topic message or flow, and carries a stable tag so a newer push about the same item replaces the older one.
 
 ## Interface
 
@@ -1246,7 +1261,7 @@ It is OpenBot's single-row pill until it holds attachments, a quote or a stream'
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
 Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.
 A conversation or transfer stream fades over 24 px at an edge only while more of it lies beyond that edge.
-Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and the 通知 switch, 编排 and 全部开始 at the top right.
+Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and 编排 and 全部开始 at the top right.
 The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部, 日常 and the pinned repositories first, and adds a search field when the list is long.
 In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
@@ -1283,7 +1298,7 @@ A changed arrangement cannot be started from its older card.
   交给大脑 creates a new 日常 topic with the to-do as its first owner message, links it, and completes the to-do in the same database transaction.
   The hub persists the hand-off origin and adds a brain-only notice to the first message directing the brain to discuss requirements and a plan before opening work, until the owner agrees in that topic.
   Reopening the to-do from 已完成 keeps the link, and later clicks open the linked topic.
-  With web push configured, 待办提醒 in 设置 controls to-do notifications for subscribed devices.
+  With web push configured, 待办提醒 in 设置 → 通知 controls to-do notifications for subscribed devices.
   Timed items use their due time, and one daily push summarizes due and overdue all-day items at the configured time, initially 09:00.
   A timed push links to its task, and the daily push opens 今天.
   The hub claims each reminder before dispatch and catches up on missed due times for up to three hours while the tasks are still open.

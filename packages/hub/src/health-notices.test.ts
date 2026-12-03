@@ -59,7 +59,7 @@ function notices(running: Hub, scope: "daily" | "code"): string[] {
   return running.conversations.stream(undefined, undefined, { kind: scope }).entries.flatMap(({ entry }) => entry.kind === "notice" && entry.text.includes("问题") ? [entry.text] : []);
 }
 
-it("delivers one problem and recovery in both views, one push, and survives a restart", async () => {
+it("delivers one problem and recovery in both views, one push each, and survives a restart", async () => {
   let running = await start();
   running.machines.add({ name: "pc", accessClientId: "pc-client" });
   const device = createPushDevice();
@@ -88,7 +88,11 @@ it("delivers one problem and recovery in both views, one push, and survives a re
   expect(notices(running, "daily")).toHaveLength(2);
   expect(notices(running, "code")).toEqual(notices(running, "daily"));
   expect(notices(running, "daily").at(-1)).toContain("恢复");
-  expect(bodies).toHaveLength(1);
+  await running.push?.idle();
+  expect(bodies).toHaveLength(2);
+  const recovery = PushPayload.parse(JSON.parse(receivePush(device, bodies[1]!)));
+  expect(recovery.body).toContain("恢复");
+  expect(recovery.url).toMatch(/^\/conversations\//);
 });
 
 it("excludes limits, delays overload and offline incidents, and recovers once", async () => {

@@ -2,6 +2,7 @@ import { text } from "@super-agent2/catalog";
 import type { PageRoute, SettingsSection, SettingsSnapshot, Ticket } from "@super-agent2/protocol";
 import { Fragment, type MouseEvent, type ReactNode, useCallback, useMemo, useState } from "react";
 import type { Appearance } from "../live/appearance.js";
+import type { PushPhase } from "../live/push.js";
 import { firstSection, onlineCount, settingsGroups } from "../live/settings.js";
 import { pagePath } from "../parts/app-path.js";
 import { Icon, type IconName } from "../parts/icons.js";
@@ -13,7 +14,7 @@ import { Caption, DetailTitleProvider, type PageContext, type PageLink, type Set
 import { ConnectionsPage } from "./settings/ConnectionsPage.js";
 import { MachinesPage } from "./settings/MachinesPage.js";
 import { ModelsPage } from "./settings/ModelsPage.js";
-import { RemindersPage } from "./settings/RemindersPage.js";
+import { NotificationsPage } from "./settings/NotificationsPage.js";
 import { RepositoriesPage } from "./settings/RepositoriesPage.js";
 import { UsagePage } from "./settings/UsagePage.js";
 
@@ -36,6 +37,8 @@ export interface SettingsViewProps {
   readonly close?: ReactNode;
   readonly pageActions?: ReactNode;
   readonly titleChanged?: (title: string | null) => void;
+  readonly push?: PushPhase;
+  readonly togglePush?: () => void;
 }
 
 export const sectionIcons: Readonly<Record<SettingsSection, IconName>> = {
@@ -47,7 +50,7 @@ export const sectionIcons: Readonly<Record<SettingsSection, IconName>> = {
   usage: "hub",
   history: "history",
   memory: "memory",
-  "todo-reminders": "bell",
+  notifications: "bell",
 };
 
 export function settingsRoute(section: SettingsSection | null, detail?: string): PageRoute {
@@ -56,14 +59,14 @@ export function settingsRoute(section: SettingsSection | null, detail?: string):
 }
 
 export function settingsSectionEnabled(section: SettingsSection, settings: SettingsSnapshot | null): boolean {
-  if (section === "todo-reminders") return settings?.todoReminders !== undefined;
+  if (section === "notifications") return settings?.pushCategories !== undefined;
   const features = settings?.features;
   if (features === undefined && settings !== null) return true;
   if (section === "models") return !!features && (features.workerPrograms.length > 0 || features.brainProviders.length > 0);
   if (section === "connections") return !!features && (
     features.brainProviders.length > 0 || settings?.accounts.some((account) => account.configured) === true
     || settings?.tickTickSync !== undefined
-    || features.enabled.some((feature) => feature === "inboxSources" || feature === "appGateway" || feature === "push")
+    || features.enabled.some((feature) => feature === "inboxSources" || feature === "appGateway")
   );
   return true;
 }
@@ -97,7 +100,7 @@ function SettingsNav({ settings, active, counts, link }: {
   </nav>;
 }
 
-export function SettingsView({ section, detail, settings, tickets, appearance, actions, navigate, now, history, memory, allowance, sectionCounts, phone = false, close, pageActions, titleChanged }: SettingsViewProps) {
+export function SettingsView({ section, detail, settings, tickets, appearance, actions, navigate, now, history, memory, allowance, sectionCounts, phone = false, close, pageActions, titleChanged, push = "hidden", togglePush }: SettingsViewProps) {
   const active = section ?? firstSection;
   const [detailTitle, setDetailTitle] = useState<string | null>(null);
   const showTitle = useCallback((title: string | null) => {
@@ -129,8 +132,9 @@ export function SettingsView({ section, detail, settings, tickets, appearance, a
         return <RepositoriesPage settings={settings} actions={actions} page={page} detail={detail} />;
       case "connections":
         return <ConnectionsPage settings={settings} actions={actions} page={page} detail={detail} now={now} />;
-      case "todo-reminders":
-        return settings.todoReminders === undefined ? null : <RemindersPage settings={settings.todoReminders} actions={actions} />;
+      case "notifications":
+        return settings.pushCategories === undefined ? null
+          : <NotificationsPage settings={settings} actions={actions} page={page} detail={detail} now={now} push={push} togglePush={togglePush ?? (() => undefined)} />;
     }
   };
   const crumb = phone || detailTitle === null ? null : { title: sectionTitle, ...link(active) };

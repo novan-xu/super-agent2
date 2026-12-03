@@ -14,7 +14,7 @@ const props: CanvasWorkbenchProps = {
   tickets: [first, second, third], waiting: { ...initialWaiting, known: true, cards: [start] },
   actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop }, repository: undefined,
   openTicket: noop, ticketHref: (id) => `/tickets/${id}`,
-  focus: null, focused: noop, push: "hidden", togglePush: noop, rearrange: async () => true, rearranging: false,
+  focus: null, focused: noop, rearrange: async () => true, rearranging: false,
 };
 
 describe("workbench canvas", () => {

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { text } from "@super-agent2/catalog";
-import { ScheduleFields, ScheduleState, TicketState, type ScheduleList, type ScheduleRun, type ScheduleAction, type ScheduleRecurrence } from "@super-agent2/protocol";
+import { openTicketStates, ScheduleFields, ScheduleState, TicketState, type ScheduleList, type ScheduleRun, type ScheduleAction, type ScheduleRecurrence } from "@super-agent2/protocol";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import type { Chains } from "./chains.js";
@@ -35,6 +35,14 @@ const maxBatchRequests = 60;
 const maxBatchBytes = 48 * 1024;
 type WorkRequestResult = { id: string } | { error: "no_active_schedule" | "idempotency_conflict" | "rate_limited" | "queue_full" };
 
+export interface FinishedRun {
+  readonly id: string;
+  readonly title: string;
+  readonly text: string;
+  readonly topic: string;
+  readonly entry: string;
+}
+
 interface ScheduleOptions {
   readonly database: HubDatabase;
   readonly clock: Clock;
@@ -44,6 +52,7 @@ interface ScheduleOptions {
   readonly owner: string;
   readonly ticker?: Ticker | undefined;
   readonly report: (line: string) => void;
+  readonly finished?: (run: FinishedRun) => void;
 }
 
 export class ScheduleRefused extends Error {
@@ -73,7 +82,7 @@ function runPrompt(id: string, fields: ScheduleFields): string {
   ].join("\n");
 }
 
-export function createSchedules({ database, clock, conversations, tickets, chains, owner, ticker, report }: ScheduleOptions) {
+export function createSchedules({ database, clock, conversations, tickets, chains, owner, ticker, report, finished: told }: ScheduleOptions) {
   const { connection, ticketTimeZone: timeZone } = database;
   const confirmation = ownerConfirmation(database);
   const selectAll = connection.prepare("SELECT * FROM schedules WHERE state <> 'deleted' ORDER BY confirmed_at DESC, rowid DESC");
@@ -114,6 +123,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
   const runTickets = connection.prepare(`SELECT id, title_zh AS title, light IS NOT NULL AS light, state FROM tickets
     WHERE schedule_run = ? AND joined_into IS NULL ORDER BY id`);
   const stagedLight = connection.prepare("SELECT id FROM tickets WHERE schedule_run = ? AND state = 'pending' AND light IS NOT NULL");
+  const openRunTicket = connection.prepare(`SELECT 1 FROM tickets WHERE schedule_run = ? AND joined_into IS NULL AND state IN (${openTicketStates.map((state) => `'${state}'`).join(", ")}) LIMIT 1`);
   const pendingVisible = connection.prepare("SELECT id FROM tickets WHERE schedule_run = ? AND state = 'pending' AND light IS NULL");
   const inFlight = connection.prepare(`SELECT 1 FROM schedule_runs r WHERE r.schedule = ? AND (
     r.state = 'pending' OR EXISTS (SELECT 1 FROM tickets WHERE schedule_run = r.id AND state IN ('waiting', 'working', 'verifying'))
@@ -239,18 +249,22 @@ export function createSchedules({ database, clock, conversations, tickets, chain
         for (const id of unused) writes.move(id, "stopped", { en: "The scheduled turn did not start this task.", zh: text("schedule.notice.discardedTask") });
       });
       const notice = state === "completed" && run.reply !== null ? undefined : randomUUID();
+      const key = started !== undefined && started > 0 ? "schedule.notice.incomplete"
+        : state === "completed" ? "schedule.notice.completed"
+          : state === "cancelled" ? "schedule.notice.cancelled" : "schedule.notice.failed";
       transaction(() => {
-        if (notice !== undefined) {
-          const key = started !== undefined && started > 0 ? "schedule.notice.incomplete"
-            : state === "completed" ? "schedule.notice.completed"
-              : state === "cancelled" ? "schedule.notice.cancelled" : "schedule.notice.failed";
-          conversations.writePromptNotice(notice, run.topic, text(key));
-        }
+        if (notice !== undefined) conversations.writePromptNotice(notice, run.topic, text(key));
         finish.run(state, notice ?? run.reply, run.id);
         completeOnce.run(run.schedule, run.revision);
       });
       if (notice !== undefined) conversations.publishPromptNotice(notice);
       tickets.announce(pendingVisible.all(run.id).map((row) => z.number().parse(row.id)));
+      if (state === "completed" && openRunTicket.get(run.id) !== undefined) continue;
+      const schedule = rowOf(run.schedule);
+      told?.({
+        id: run.id, title: schedule === undefined ? conversations.get(run.topic)?.title ?? text("push.category.schedules") : fieldsOf(schedule).title,
+        text: text(key), topic: run.topic, entry: notice ?? run.reply ?? run.entry,
+      });
     }
   };
 

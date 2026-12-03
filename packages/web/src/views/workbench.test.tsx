@@ -4,7 +4,6 @@ import type { WaitingCard } from "@super-agent2/protocol";
 import { holdCard, startCard, ticket, workStatus } from "../live/fixtures.js";
 import { initialTickets, receiveTickets, type TicketsState } from "../live/tickets.js";
 import { type WaitingState, waitingReducer, initialWaiting } from "../live/waiting.js";
-import type { PushPhase } from "../live/push.js";
 import { type CardActions, WorkbenchView } from "./WorkbenchView.js";
 
 const actions: CardActions = { stop: async () => true, answer: () => undefined, start: () => undefined, choose: () => undefined, answerStuck: () => undefined };
@@ -13,9 +12,9 @@ function state(...cards: WaitingCard[]): WaitingState {
   return waitingReducer(initialWaiting, { type: "snapshot", cards });
 }
 
-function render(waiting: WaitingState, push: PushPhase = "hidden", focus: string | null = null, tickets: TicketsState = initialTickets): string {
+function render(waiting: WaitingState, focus: string | null = null, tickets: TicketsState = initialTickets): string {
   return renderToString(
-    <WorkbenchView waiting={waiting} actions={actions} focus={focus} focused={() => undefined} push={push} togglePush={() => undefined} tickets={tickets} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} now={0} />,
+    <WorkbenchView waiting={waiting} actions={actions} focus={focus} focused={() => undefined} tickets={tickets} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} now={0} />,
   );
 }
 
@@ -94,53 +93,27 @@ describe("工作台", () => {
   });
 
   it("marks the card a notification opened", () => {
-    const html = render(state(holdCard("a1"), holdCard("b2", { at: 2000 })), "hidden", "hold:a1");
+    const html = render(state(holdCard("a1"), holdCard("b2", { at: 2000 })), "hold:a1");
     expect(html.match(/wcard--focus/g)).toHaveLength(1);
     expect(html).toMatch(/wcard--focus" id="card-hold:a1"/);
   });
 });
 
-describe("the notification switch", () => {
-  it("is not offered unless push can work", () => {
-    for (const phase of ["checking", "hidden"] as const) {
-      expect(render(state(), phase)).not.toContain('role="switch"');
-    }
-  });
-
-  it("is on or off as the device is", () => {
-    expect(render(state(), "off")).toMatch(/role="switch"(?![^>]*checked)/);
-    expect(render(state(), "on")).toMatch(/role="switch"[^>]*checked=""/);
-  });
-
-  it("cannot be pressed when the browser has refused, and says what to do", () => {
-    const html = render(state(), "blocked");
-    expect(html).toContain("disabled");
-    expect(html).toContain("浏览器拒绝了通知，请在系统设置里允许后再打开");
-  });
-
-  it("asks an iPhone to add the page to its home screen", () => {
-    const html = render(state(), "install");
-    expect(html).toContain("先把本页添加到主屏幕，才能收到通知");
-    expect(html).not.toContain('role="switch"');
-  });
-});
-
 describe("the open tickets in 工作台", () => {
   it("shows no count and no rows before the hub has sent them", () => {
-    const html = render(state(), "hidden", null, initialTickets);
+    const html = render(state(), null, initialTickets);
     expect(html).toContain("工单");
     expect(html).not.toContain("没有进行中的工单");
     expect(html).not.toContain("lrow");
   });
 
   it("says so when there are none", () => {
-    expect(render(state(), "hidden", null, receiveTickets([]))).toContain("没有进行中的工单");
+    expect(render(state(), null, receiveTickets([]))).toContain("没有进行中的工单");
   });
 
   it("shows each ticket's Chinese title, repository, kind and state, and no English", () => {
     const html = render(
       state(),
-      "hidden",
       null,
       receiveTickets([ticket(1, { state: "waiting", title: { en: "Print a greeting", zh: "启动时打印问候" } }), ticket(2, { state: "working", kind: "fix", work: workStatus() })]),
     );
@@ -159,7 +132,6 @@ describe("the open tickets in 工作台", () => {
   it("groups the tickets by repository, a task ticket with its repository's, and task tickets without one in a group of their own, last", () => {
     const html = render(
       state(),
-      "hidden",
       null,
       receiveTickets([
         ticket(1, { state: "working", repository: "novan-xu/zeta", work: workStatus() }),
@@ -177,14 +149,13 @@ describe("the open tickets in 工作台", () => {
   });
 
   it("links each row to the ticket's own address", () => {
-    const html = render(state(), "hidden", null, receiveTickets([ticket(7, { state: "working", work: workStatus() })]));
+    const html = render(state(), null, receiveTickets([ticket(7, { state: "working", work: workStatus() })]));
     expect(html).toContain('href="/tickets/7"');
   });
 
   it("says plainly when a ticket failed, could not begin, or cannot be reached, with what the hub recorded", () => {
     const html = render(
       state(),
-      "hidden",
       null,
       receiveTickets([
         ticket(1, { state: "working", work: workStatus({ state: "failed", failure: "program", reason: "exit code 3" }) }),
@@ -204,7 +175,6 @@ describe("the open tickets in 工作台", () => {
   it("says what a waiting ticket waits for", () => {
     const html = render(
       state(),
-      "hidden",
       null,
       receiveTickets([
         ticket(1, { state: "working", title: { en: "First", zh: "先做的事" }, work: workStatus() }),
@@ -217,7 +187,7 @@ describe("the open tickets in 工作台", () => {
   });
 
   it("comes below the 等你 row", () => {
-    const html = render(state(holdCard("a1")), "hidden", null, receiveTickets([ticket(1, { state: "working" })]));
+    const html = render(state(holdCard("a1")), null, receiveTickets([ticket(1, { state: "working" })]));
     expect(html.indexOf("等你")).toBeLessThan(html.indexOf("工单"));
     expect(html.indexOf("gh repo delete")).toBeLessThan(html.indexOf("工作 1"));
   });
@@ -248,7 +218,7 @@ describe("start cards in 工作台", () => {
     expect(text(card)).toContain("|补救|");
     expect(card).toContain("换个更强的模型做一直失败的那一步");
     expect(text(render(state(startCard(1, { ticket: pair }))))).not.toContain("补救");
-    const row = render(state(), "hidden", null, receiveTickets([ticket(2, { state: "waiting", repairs: 5 }), ticket(3, { state: "working", work: workStatus() })]));
+    const row = render(state(), null, receiveTickets([ticket(2, { state: "waiting", repairs: 5 }), ticket(3, { state: "working", work: workStatus() })]));
     expect(row.match(/补救/g)).toHaveLength(1);
   });
 
@@ -345,7 +315,7 @@ describe("start cards in 工作台", () => {
   });
 
   it("leaves pending tickets out of the ticket list, since they are start cards", () => {
-    const html = render(state(startCard(1)), "hidden", null, receiveTickets([ticket(1), ticket(2, { state: "working" })]));
+    const html = render(state(startCard(1)), null, receiveTickets([ticket(1), ticket(2, { state: "working" })]));
     expect(html.match(/class="lrow"/g)).toHaveLength(1);
   });
 });

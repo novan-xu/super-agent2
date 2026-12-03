@@ -14,12 +14,39 @@ export interface NotifierOptions {
   readonly store: SubscriptionStore;
   readonly sender: PushSender;
   readonly vapidKey: string;
+  readonly allowed?: () => boolean;
 }
 
 const ellipsis = "…";
 
 export function fitsPush(payload: PushPayload): boolean {
   return Buffer.byteLength(JSON.stringify(payload), "utf8") <= maximumPlaintext;
+}
+
+const titleLength = 80;
+const bodyLength = 160;
+
+function clip(value: string, length: number): string {
+  const characters = [...value];
+  return characters.length <= length ? value : `${characters.slice(0, length - 1).join("")}${ellipsis}`;
+}
+
+export function fitted(payload: PushPayload): PushPayload {
+  const shaped = { ...payload, title: clip(payload.title, titleLength), body: clip(payload.body, bodyLength) };
+  if (fitsPush(shaped)) return shaped;
+  const characters = [...shaped.body];
+  const clipped = (count: number): PushPayload => ({ ...shaped, body: `${characters.slice(0, count).join("")}${ellipsis}` });
+  let low = 0;
+  let high = characters.length - 1;
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (fitsPush(clipped(middle))) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return clipped(low);
 }
 
 export function holdPayload(key: string, target: string, command: string): PushPayload {
@@ -114,7 +141,7 @@ export function createNotifier(options: NotifierOptions): Notifier {
 
   const unsubscribe = options.waiting.subscribe((cards) => {
     const present = new Set(noticeKeys(cards));
-    const arrived = closed ? [] : arrivals(known, cards);
+    const arrived = closed || options.allowed?.() === false ? [] : arrivals(known, cards);
     known.clear();
     for (const key of present) {
       known.add(key);

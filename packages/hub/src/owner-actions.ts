@@ -2,11 +2,11 @@ import {
   AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   LocalProjectChange, LocalProjectCreate, MachineAddRequest, MachineLoadSettings, MachineName, MemoryText,
-  ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
+  ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
   TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
-  WorkerMessage, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
+  WorkerMessage, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
 } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { Readable } from "node:stream";
@@ -308,6 +308,11 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   add("hub_settings", "todo_reminders", "PUT", todoReminderSettingsPath, TodoReminderChange, (_, given) => {
     if (settings === undefined || push === undefined) return missing();
     settings.setTodoReminders(given);
+    return ok(settings.snapshot());
+  });
+  add("hub_settings", "push_categories", "PUT", pushCategorySettingsPath, PushCategoryChange, (_, given) => {
+    if (settings === undefined || push === undefined) return missing();
+    settings.setPushCategories(given);
     return ok(settings.snapshot());
   });
   add("hub_settings", "ticktick_sync", "PUT", tickTickSyncPath, TickTickSyncChange, (_, given) => {
