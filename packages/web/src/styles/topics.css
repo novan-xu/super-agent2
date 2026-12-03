@@ -52,24 +52,32 @@
 .topic-row:is(:hover, :focus-within) .topic-actions-button { display: inline-flex; }
 .topic-row:is(:hover, :focus-within) :is(.agent-row-time, .agent-row-wait-chip) { visibility: hidden; }
 .topic-row:has(.topic-actions-button:hover) .agent-row:not(.agent-row-active) { background: var(--openbot-bg-control-hover); }
-.conv--topics .conversation-header {
-  position: relative;
+.pane-tab-row, .workspace-content .pane-tab-row {
+  display: flex;
+  height: var(--shell-header);
   min-width: 0;
-  flex-direction: row;
   align-items: center;
-  gap: 0;
   padding: 0 12px 0 8px;
   border-bottom: 1px solid var(--openbot-border);
   background: var(--canvas);
 }
-.conv--topics .conversation-header > .tab-shape { --tab-shape-fill: var(--bg); }
+.pane-tab-row > .tab-shape { --tab-shape-fill: var(--bg); }
+.pane-tab-row .pane-tabs { flex: 1 1 0; }
+.pane-tabs-root { display: contents; }
+.pane-tab.ui-sliding-tabs-trigger { width: auto; min-width: 72px; max-width: 160px; }
+.pane-tab:hover .pane-tab-mark { background: transparent; }
+.pane-tab:hover .pane-tab-mark > .agent-threads-tab-icon { opacity: 0.7; }
+.pane-tab:hover .pane-tab-mark > .agent-threads-tab-icon:has(.agent-threads-state) { opacity: 1; }
+.conv--topics .conversation-header {
+  position: relative;
+  flex-direction: row;
+  gap: 0;
+}
 .conversation-heading { margin: 0; min-width: 0; padding-inline: 4px; overflow: hidden; color: var(--openbot-text-primary); font-size: var(--openbot-text-md); font-weight: var(--openbot-weight-medium); line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
 .conversation-header .topic-panel-toggle { display: none; flex: 0 0 28px; }
 .conv--topics[data-panel="closed"] .conversation-header .topic-panel-toggle { display: grid; }
-.conversation-header .agent-threads-header { flex: 1 1 0; }
 .conversation-header-actions { flex: 0 1 auto; min-width: 0; gap: var(--openbot-space-1); }
 .conversation-header-actions > :not(.topic-current) { flex: none; }
-.repository-tabs .agent-threads-tab.ui-sliding-tabs-trigger { width: auto; min-width: 72px; max-width: 160px; }
 .repository-tabs .repository-tab.ui-sliding-tabs-trigger:has(.repository-tab-local) { min-width: 108px; max-width: 196px; }
 .repository-tab-local.z-badge { flex: none; height: 16px; padding: 0 4px; font-size: var(--openbot-text-xs); }
 .repository-tabs .project-add > .ui-icon { --icon-size: var(--openbot-icon-md); }

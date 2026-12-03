@@ -7,8 +7,8 @@ import { buttonClass } from "../ui/Button.js";
 import { cx } from "../ui/cx.js";
 import { Menu, MenuItem, MenuSearch, MenuSeparator } from "../ui/Menu.js";
 import { SlidingTabs } from "../ui/SlidingTabs.js";
-import { TabShape } from "../ui/TabShape.js";
 import { remoteName } from "../parts/app-path.js";
+import { PaneTab, PaneTabList } from "../parts/PaneTabs.js";
 import { sameRepository } from "./ProjectSelect.js";
 
 export interface ProjectItem {
@@ -105,38 +105,22 @@ export function RepositoryTabs({ projects, creations = [], summary, selected, se
     setBusy(true);
     try { if (await pin(id, true)) select(id); } finally { setBusy(false); }
   };
-  return <div className="agent-threads-header repository-tabs" data-mode="tabs">
-    <div className="agent-threads-tabs-area">
-      <SlidingTabs.Root className="agent-threads-tabs-root" value={current} activationMode="manual" onChange={(id) => select(valueOf(id))}>
-        <SlidingTabs.List listRef={strip} className="agent-threads-tabs" indicatorClassName="agent-threads-fill" aria-label={text("conversation.repository")}>
-          {keys.map((id) => {
-            const value = valueOf(id);
-            const project = projects.find((item) => sameRepository(item.id, value));
-            const label = value === undefined ? text("workbench.all") : value === null ? text("conversation.daily") : value === transferRow
-              ? text("conversation.transfer") : project?.label ?? value.split("/").at(-1) ?? value;
-            const status = value === transferRow ? undefined : summary(value);
-            const closable = keys.length > 1 || value !== undefined;
-            return <SlidingTabs.Trigger key={id} value={id} className="agent-threads-tab repository-tab" title={project?.id ?? label} aria-label={label}
-              data-repository={project?.id} data-attention={status?.waiting ? "waiting" : undefined}
-              onAuxClick={(event) => { if (closable && event.button === 1) { event.preventDefault(); close(id); } }}
-              onKeyDown={(event) => { if (closable && ["Backspace", "Delete"].includes(event.key)) { event.preventDefault(); close(id); } }}>
-              <span className={cx("agent-threads-tab-close", closable ? "repository-tab-close" : "repository-tab-mark")}
-                title={closable ? text("workspace.closeTab", { title: label }) : undefined}
-                onClick={(event) => { if (closable) { event.stopPropagation(); close(id); } }}>
-                <span className="agent-threads-tab-icon"><TabMark project={value} summary={status} /></span>
-                {closable ? <span className="agent-threads-tab-x"><Icon name="x" size={14} /></span> : null}
-              </span>
-              <span className="agent-threads-tab-title">{label}</span>
-              {project?.local ? <span className="z-badge z-badge-variant-secondary repository-tab-local">{text("workbench.local")}</span> : null}
-            </SlidingTabs.Trigger>;
-          })}
-        </SlidingTabs.List>
-      </SlidingTabs.Root>
-    </div>
-    <ProjectAddMenu className={buttonClass("ghost", "icon-sm", "agent-threads-icon-button")} projects={projects} creations={creations} busy={busy} pin={(id) => void add(id)} />
-  </div>;
-}
-
-export function RepositoryShape() {
-  return <TabShape selected='.repository-tab[aria-selected="true"]' sized=".agent-threads-tabs, .repository-tab, .repository-switcher" scroller=".agent-threads-tabs" />;
+  return <SlidingTabs.Root className="pane-tabs-root" value={current} activationMode="manual" onChange={(id) => select(valueOf(id))}>
+    <PaneTabList className="repository-tabs" listRef={strip} label={text("conversation.repository")}
+      trailing={<ProjectAddMenu className={buttonClass("ghost", "icon-sm", "agent-threads-icon-button")} projects={projects} creations={creations} busy={busy} pin={(id) => void add(id)} />}>
+      {keys.map((id) => {
+        const value = valueOf(id);
+        const project = projects.find((item) => sameRepository(item.id, value));
+        const label = value === undefined ? text("workbench.all") : value === null ? text("conversation.daily") : value === transferRow
+          ? text("conversation.transfer") : project?.label ?? value.split("/").at(-1) ?? value;
+        const status = value === transferRow ? undefined : summary(value);
+        const closable = keys.length > 1 || value !== undefined;
+        return <PaneTab key={id} value={id} className="repository-tab" label={label} title={project?.id ?? label}
+          data-repository={project?.id} data-attention={status?.waiting ? "waiting" : undefined}
+          mark={<TabMark project={value} summary={status} />} close={closable ? () => close(id) : undefined}>
+          {project?.local ? <span className="z-badge z-badge-variant-secondary repository-tab-local">{text("workbench.local")}</span> : null}
+        </PaneTab>;
+      })}
+    </PaneTabList>
+  </SlidingTabs.Root>;
 }
