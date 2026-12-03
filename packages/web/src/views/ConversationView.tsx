@@ -498,14 +498,18 @@ interface TopicStreamProps {
   readonly repositoryLabel?: ((repository: string) => string) | undefined;
 }
 
+function streamScrollLimit(element: HTMLElement): number {
+  return Math.max(0, element.scrollHeight - element.clientHeight);
+}
+
 function atStreamEnd(element: HTMLElement): boolean {
-  return element.scrollHeight - element.clientHeight - element.scrollTop <= 1;
+  return streamScrollLimit(element) - element.scrollTop <= 1;
 }
 
 export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const mediaScrollTop = useRef<number | null>(null);
-  const restoredScrollTop = useRef<number | null>(null);
+  const restoredScroll = useRef<{ readonly top: number; applied: number } | null>(null);
   const older = useRef<{ readonly height: number; readonly top: number } | null>(null);
   const focused = useRef<string | undefined>(undefined);
   const [submittedQuestions, setSubmittedQuestions] = useState<ReadonlySet<string>>(() => new Set());
@@ -544,7 +548,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
   useLayoutEffect(() => {
     following.current = true;
     mediaScrollTop.current = null;
-    restoredScrollTop.current = null;
+    restoredScroll.current = null;
     older.current = null;
     focused.current = undefined;
   }, [following, streamKey]);
@@ -560,7 +564,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     if (top === null) return;
     const restore = () => {
       element.scrollTop = top;
-      restoredScrollTop.current = element.scrollTop;
+      restoredScroll.current = { top, applied: element.scrollTop };
       following.current &&= atStreamEnd(element);
     };
     older.current = null;
@@ -596,14 +600,21 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     if (element === null || typeof ResizeObserver === "undefined") {
       return;
     }
-    const observer = new ResizeObserver(() => {
+    const observer = new ResizeObserver((entries) => {
       if (mediaScrollTop.current !== null) {
         element.scrollTop = mediaScrollTop.current;
-      } else if (following.current) {
+      } else if (following.current && entries.some(({ target }) => target === element)) {
         element.scrollTop = element.scrollHeight;
+      } else {
+        const position = restoredScroll.current;
+        if (position !== null && element.scrollTop === Math.min(position.applied, streamScrollLimit(element))) {
+          element.scrollTop = position.top;
+          position.applied = element.scrollTop;
+        }
       }
     });
     observer.observe(element);
+    if (element.firstElementChild !== null) observer.observe(element.firstElementChild);
     return () => observer.disconnect();
   }, [following]);
 
@@ -625,8 +636,12 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
         element.scrollTop = mediaScrollTop.current;
         return;
       }
-      if (element.scrollTop === restoredScrollTop.current) return;
-      restoredScrollTop.current = null;
+      const position = restoredScroll.current;
+      if (position !== null && element.scrollTop === Math.min(position.applied, streamScrollLimit(element))) {
+        position.applied = element.scrollTop;
+        return;
+      }
+      restoredScroll.current = null;
       following.current = element.scrollHeight - element.scrollTop - element.clientHeight < nearBottom;
     }}>
       <div className="stream-inner" role="log" aria-label={text("conversation.stream")}>

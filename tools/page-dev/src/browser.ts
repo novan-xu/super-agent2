@@ -1375,7 +1375,8 @@ async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promi
   };
   const closed = async (how: string) => {
     await previewStep(`${how} did not close the media popup`, popup.waitFor({ state: "detached", timeout: previewTimeout }));
-    if (JSON.stringify(await place()) !== JSON.stringify(before)) throw new Error(`${how} did not return to the same page and scroll position`);
+    const after = await place();
+    if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error(`${how} did not return to the same page and scroll position (${JSON.stringify({ before, after })})`);
     if (await page.locator(".workspace-pane .fv, .fv--fullscreen").count() !== 0 || await savedPreviews(page) !== 0) throw new Error("Opening an image created a preview tab");
   };
   const fit = await popup.evaluate((element, phone) => {
