@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LocalSourceName, TicketWorkstream } from "./local-workstreams.js";
 import { ProjectName, RepositoryName } from "./repositories.js";
 import { WorkSourceName } from "./work-sources.js";
 
@@ -21,6 +22,16 @@ export const FlowJsonSchema = z.record(z.string(), z.json()).refine((schema) => 
 export type FlowJsonSchema = z.infer<typeof FlowJsonSchema>;
 export const FlowProjectPath = z.string().trim().min(1).max(400)
   .refine((path) => !/^(?:[A-Za-z]:|[\\/])/.test(path) && !path.split(/[\\/]/).some((part) => part === ".." || part === ""), { message: "must be a relative path inside the project" });
+export const FlowWorkPath = z.string().trim().min(1).max(400)
+  .refine((path) => !/^(?:[A-Za-z]:|\\|\/\/)/.test(path) && path !== "/" && !path.replace(/^\//, "").split(/[\\/]/).some((part) => part === ".." || part === ""), { message: "must be a relative path inside the workstream, or start with / for the project root" });
+export const FlowRootPath = z.string().trim().min(1).max(1000)
+  .refine((path) => !/^(?:[A-Za-z]:|[\\/])/.test(path) && !path.split(/[\\/]/).some((part) => part === ""), { message: "must be a path relative to the project root" });
+
+export function workPath(projectRoot: string, workstreamRoot: string | undefined, path: string): { readonly base: string; readonly parts: string[] } {
+  const atRoot = path.startsWith("/") || workstreamRoot === undefined;
+  return { base: atRoot ? projectRoot : workstreamRoot, parts: path.replace(/^\//, "").split(/[\\/]/) };
+}
+
 const Title = z.string().trim().min(1).max(120);
 const Note = z.string().trim().max(2000);
 const Command = z.string().trim().min(1).max(4000);
@@ -48,7 +59,7 @@ export const FlowTrigger = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("once"), at: z.number().int().positive().max(8_640_000_000_000_000) }),
   z.strictObject({ type: z.literal("service"), source: WorkSourceName }),
   z.strictObject({
-    type: z.literal("folder"), path: FlowProjectPath, pattern: z.string().trim().min(1).max(100).refine((value) => !/[\\/]/.test(value), { message: "matches direct children only" }),
+    type: z.literal("folder"), path: FlowWorkPath, source: LocalSourceName.optional(), pattern: z.string().trim().min(1).max(100).refine((value) => !/[\\/]/.test(value), { message: "matches direct children only" }),
     items: z.enum(["folders", "files", "both"]),
   }),
   z.strictObject({ type: z.literal("flow"), flow: FlowId, on: z.enum(["success", "end"]) }),
@@ -56,7 +67,8 @@ export const FlowTrigger = z.discriminatedUnion("type", [
 export type FlowTrigger = z.infer<typeof FlowTrigger>;
 
 export const FlowInputSource = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("project-path"), path: FlowProjectPath }),
+  z.strictObject({ type: z.literal("project-path"), path: FlowWorkPath }),
+  z.strictObject({ type: z.literal("project-source"), name: LocalSourceName }),
   z.strictObject({ type: z.literal("parameters"), schema: FlowJsonSchema, value: z.json().optional() }),
   z.strictObject({ type: z.literal("owner"), ask: z.string().trim().min(1).max(2000), attachment: z.boolean().optional() }),
   z.strictObject({ type: z.literal("live-document"), application: z.string().trim().min(1).max(60) }),
@@ -65,7 +77,7 @@ export const FlowInputSource = z.discriminatedUnion("type", [
 export type FlowInputSource = z.infer<typeof FlowInputSource>;
 
 export const FlowOutputDestination = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("project-path"), path: FlowProjectPath }),
+  z.strictObject({ type: z.literal("project-path"), path: FlowWorkPath }),
   z.strictObject({ type: z.literal("transfer") }),
   z.strictObject({ type: z.literal("topic") }),
   z.strictObject({ type: z.literal("mail-draft"), to: z.string().trim().min(1).max(320).optional(), subject: z.string().trim().min(1).max(200).optional() }),
@@ -119,12 +131,21 @@ export type FlowEdge = z.infer<typeof FlowEdge>;
 export const FlowGraph = z.strictObject({ nodes: z.array(FlowNode).max(200), edges: z.array(FlowEdge).max(1000) });
 export type FlowGraph = z.infer<typeof FlowGraph>;
 
-export const FlowDefinition = z.strictObject({ title: Title, description: z.string().trim().max(4000).optional(), graph: FlowGraph });
+export const FlowDefinition = z.strictObject({ title: Title, description: z.string().trim().max(4000).optional(), workstream: TicketWorkstream.optional(), graph: FlowGraph });
+
+export function flowSources(definition: Pick<FlowDefinition, "graph">): string[] {
+  const names = definition.graph.nodes.flatMap((node) => {
+    if (node.kind === "input" && node.source.type === "project-source") return [node.source.name];
+    if (node.kind === "trigger" && node.trigger.type === "folder" && node.trigger.source !== undefined) return [node.trigger.source];
+    return [];
+  });
+  return [...new Set(names)];
+}
 export type FlowDefinition = z.infer<typeof FlowDefinition>;
 
 export const flowRules = [
   "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module",
+  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module", "workstream", "source",
 ] as const;
 export const FlowRule = z.enum(flowRules);
 export type FlowRule = z.infer<typeof FlowRule>;
@@ -323,6 +344,7 @@ export type FlowTriggerInfo = z.infer<typeof FlowTriggerInfo>;
 export const FlowSummary = z.object({
   id: FlowId,
   project: ProjectName.nullable(),
+  workstream: TicketWorkstream.nullable().optional(),
   title: z.string(),
   description: z.string(),
   latestRevision: z.number().int().positive(),
@@ -353,6 +375,7 @@ export type FlowsUpdate = z.infer<typeof FlowsUpdate>;
 export const FlowPatch = z.strictObject({
   title: Title.optional(),
   description: z.string().trim().max(4000).optional(),
+  workstream: TicketWorkstream.optional(),
   addNodes: z.array(FlowNode).max(50).optional(),
   replaceNodes: z.array(FlowNode).max(50).optional(),
   removeNodes: z.array(FlowNodeId).max(50).optional(),
@@ -391,9 +414,10 @@ export function applyFlowPatch(definition: FlowDefinition, patch: FlowPatch): { 
     ...(patch.addEdges ?? []),
   ];
   const description = patch.description ?? definition.description;
+  const workstream = patch.workstream ?? definition.workstream;
   return {
     ok: true,
-    definition: { title: patch.title ?? definition.title, ...(description === undefined ? {} : { description }), graph: { nodes, edges } },
+    definition: { title: patch.title ?? definition.title, ...(description === undefined ? {} : { description }), ...(workstream === undefined ? {} : { workstream }), graph: { nodes, edges } },
   };
 }
 

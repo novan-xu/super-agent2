@@ -5075,3 +5075,29 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** The receiver refuses when none of its GitHub accounts can read the first handed-off issue, whatever the reason the read failed.
 - **Why:** The sender's tickets stay pending and the owner can send the hand-off again, which is simpler than telling a missing permission from a passing outage.
 - **Other options:** Retry failures that do not look like a missing permission before refusing.
+
+## 2026-12-03 — Flows per workstream, source inputs and archive cleanup (#559)
+
+- **Chosen:** Bind a flow to its workstream with a `workstream` field in the flow definition, so revisions, `read_flow`, `propose_flow_revision` and exports carry it, and validate it against the workstreams the runners report.
+- **Why:** The binding then follows the flow's history and needs no separate store or tool argument.
+- **Other options:** A column on the flow beside its revisions, which revisions and exports would not carry.
+
+- **Chosen:** Resolve project paths of a flow relative to its workstream folder, with a leading `/` for the project root.
+- **Why:** Flows mostly work inside their workstream, and the project level stays reachable without a second field.
+- **Other options:** A separate `scope` field on each path.
+
+- **Chosen:** Let a folder trigger name a registered folder source, resolve the watched folder on the hub from the runners' report of the declaration, and copy for a flow run only the sources its inputs and folder triggers name.
+- **Why:** The runner watcher stays unchanged, and a flow run does not copy models it does not read.
+- **Other options:** Resolve sources on the runner, or copy every source for every flow run.
+
+- **Chosen:** Propose deletions from the archive step of 整理 as one card with every file listed, apply an accepted deletion as listed file deletions committed as the owner's changes, and refuse in the runner to delete logs, run records, summaries, the archive index, decision records and Markdown in archives.
+- **Why:** The owner approves exactly what goes, and the never-delete rule holds even for a hand-made proposal.
+- **Other options:** Delete automatically after the threshold, or apply deletions as a workstream run, which the append-only inputs rule would refuse for source copies.
+
+- **Chosen:** Record when each run folder is archived in `archive/archived.json` and judge other archived files by their modification time.
+- **Why:** Moving a folder keeps its files' times, so the archive time needs its own record.
+- **Other options:** Judge every file by its modification time, which would delete freshly archived old runs too early.
+
+- **Chosen:** Keep the editor's workstream a text field, and group the 流程 list by project and workstream.
+- **Why:** The hub reports workstreams only while a machine reaches the folder, and a text field works offline while the hub validates the name.
+- **Other options:** A menu filled from the declaration report, which is empty when no machine is online.

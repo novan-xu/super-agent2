@@ -198,7 +198,7 @@ export const TaskAssignment = z.object({
   checkout: TaskCheckout.nullable().default(null),
   localProject: LocalProjectTarget.extend({ workstream: TicketWorkstream.optional() }).optional(),
   flow: FlowRunPlan.optional(),
-  edits: z.array(ProjectEdit).max(20).optional(),
+  edits: z.array(ProjectEdit).max(2100).optional(),
   deploys: z.boolean().default(false),
   localBuild: z.literal(true).optional(),
   engine: WorkEngine,

@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { FlowId, FlowNodeId, FlowPortName, FlowProjectPath } from "./flows.js";
+import { FlowId, FlowNodeId, FlowPortName, FlowRootPath } from "./flows.js";
 import { LocalProjectPath } from "./local-projects.js";
 import { LocalProjectId } from "./repositories.js";
 
 export const FlowTriggerPortValue = z.union([
-  z.strictObject({ path: FlowProjectPath }),
+  z.strictObject({ path: FlowRootPath }),
   z.strictObject({ text: z.string().max(8000) }),
   z.strictObject({ json: z.json() }),
 ]);
@@ -31,7 +31,7 @@ export const FlowWatch = z.object({
   node: FlowNodeId,
   project: LocalProjectId,
   root: LocalProjectPath,
-  path: FlowProjectPath,
+  path: FlowRootPath,
   pattern: z.string().min(1).max(100),
   items: z.enum(flowWatchItems),
 });
@@ -44,7 +44,7 @@ export function flowWatchKey(watch: Omit<FlowWatch, "key">): string {
 export const SetFlowWatches = z.object({ type: z.literal("flow.watches"), watches: z.array(FlowWatch).max(200) });
 export type SetFlowWatches = z.infer<typeof SetFlowWatches>;
 
-export const FlowArrival = z.object({ type: z.literal("flow.arrival"), key: z.string().min(1).max(1200), flow: FlowId, node: FlowNodeId, item: FlowProjectPath });
+export const FlowArrival = z.object({ type: z.literal("flow.arrival"), key: z.string().min(1).max(1200), flow: FlowId, node: FlowNodeId, item: FlowRootPath });
 export type FlowArrival = z.infer<typeof FlowArrival>;
 
 export function nameMatcher(pattern: string, caseless: boolean): (name: string) => boolean {

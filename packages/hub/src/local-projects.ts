@@ -12,6 +12,7 @@ import {
   type LocalProjectTarget,
   type ProjectChangeResult,
   reachesLocalProject,
+  projectLevel,
   localProjectAllows,
   type MachineStatus,
   type ScaffoldResult,
@@ -176,6 +177,18 @@ export function declaredOn(project: Pick<LocalProject, "id" | "path" | "machines
     if (declared !== undefined) return declared;
   }
   return undefined;
+}
+
+export function projectWatchPath(declared: LocalProjectDeclared | undefined, workstream: string | undefined, source: string | undefined, path: string): string | undefined {
+  const inner = path.replace(/^\/+/, "");
+  const join = (base: string) => [base, inner].filter((part) => part !== "" && part !== ".").join("/").replace(/\/\.(?=\/|$)/g, "");
+  if (source !== undefined) {
+    const found = declared?.sources.find((item) => item.name === source);
+    return found?.path === undefined || found.kind !== "folder" ? undefined : join(found.path);
+  }
+  if (path.startsWith("/") || workstream === undefined || workstream === projectLevel) return join("");
+  const folder = declared?.workstreams.find((item) => item.id === workstream)?.path;
+  return folder === undefined ? undefined : join(folder);
 }
 
 export async function changeOnMachine(

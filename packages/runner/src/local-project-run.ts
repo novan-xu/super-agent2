@@ -523,6 +523,14 @@ function ownerScope(root: string, workstream: RunWorkstream | null, applied: rea
   return [workstream.path, "inputs", ...applied].filter((path) => existsSync(join(root, ...path.split("/")))).map(literal);
 }
 
+async function stageRemovals(git: Git, root: string, applied: readonly string[]): Promise<string[]> {
+  const removed = applied.filter((path) => !existsSync(join(root, ...path.split("/"))));
+  for (let start = 0; start < removed.length; start += 100) {
+    await git.must(["rm", "--cached", "--quiet", "--ignore-unmatch", "--", ...removed.slice(start, start + 100).map(literal)], root);
+  }
+  return removed.map(literal);
+}
+
 async function dirtyOutside(git: Git, root: string, base: string, workstream: RunWorkstream, locked: readonly string[]): Promise<DirtyEntry[]> {
   const paths = split(await git.must(["diff", "--name-only", "--no-renames", "-z", base, "--", ".", excluded(workstream.path), ...locked.map(excluded)], root)).filter((path) => !isRunnerPath(path));
   const entries: DirtyEntry[] = [];
@@ -584,8 +592,9 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
       const applied = applyProjectEdits(root, edits, "owner", workstream?.path ?? null);
       const specs = ownerScope(root, workstream, applied);
       await stage(git, root, specs, limit);
+      const removals = await stageRemovals(git, root, applied);
       let ownerChanges: string | null = earlier?.ownerChanges ?? null;
-      if (await commitStaged(git, root, specs, `Owner changes before ${run}`)) ownerChanges = await head(git, root);
+      if (await commitStaged(git, root, [...specs, ...removals], `Owner changes before ${run}`)) ownerChanges = await head(git, root);
       const base = await head(git, root);
       const dirty = workstream === null ? [] : await dirtyOutside(git, root, base, workstream, scopeOf(root, workstream, given.ticket).others);
       return { ownerChanges, base, dirty };

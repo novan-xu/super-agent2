@@ -13,6 +13,7 @@ import {
   type FlowRevisionSummary,
   type FlowSummary,
   type FlowTriggerInfo,
+  type LocalProjectDeclared, isLocalProjectId, flowSources, projectLevel,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -43,6 +44,37 @@ interface FlowOptions {
   readonly confirmed?: ((flow: { readonly id: string; readonly project: string | null; readonly topic: string | null }, definition: FlowDefinition) => void) | undefined;
   readonly removed?: ((id: string) => void) | undefined;
   readonly problems?: ((definition: FlowDefinition) => FlowProblem[]) | undefined;
+  readonly declared?: ((project: string) => LocalProjectDeclared | undefined) | undefined;
+}
+
+export function bindingProblems(definition: FlowDefinition, project: string | null, declared: LocalProjectDeclared | undefined): FlowProblem[] {
+  const problems: FlowProblem[] = [];
+  const local = project !== null && isLocalProjectId(project);
+  const sources = flowSources(definition);
+  if (!local) {
+    if (definition.workstream !== undefined) problems.push({ rule: "workstream", message: "Only a flow of a local project belongs to a workstream." });
+    for (const name of sources) problems.push({ rule: "source", message: `Only a local project has registered sources, so the source ${name} cannot be used.` });
+    return problems;
+  }
+  if (declared === undefined) return problems;
+  const workstream = definition.workstream;
+  if (workstream !== undefined && workstream !== projectLevel && !declared.workstreams.some((item) => item.id === workstream)) {
+    const ids = declared.workstreams.map((item) => item.id).join(", ");
+    problems.push({ rule: "workstream", message: `The local project ${project} has no workstream ${workstream}; its workstreams are ${ids === "" ? "none" : ids}, or project for project-level work.` });
+  }
+  for (const node of definition.graph.nodes) {
+    const name = node.kind === "input" && node.source.type === "project-source" ? node.source.name
+      : node.kind === "trigger" && node.trigger.type === "folder" ? node.trigger.source : undefined;
+    if (name === undefined) continue;
+    const found = declared.sources.find((item) => item.name === name);
+    if (found === undefined) {
+      const names = declared.sources.map((item) => item.name).join(", ");
+      problems.push({ rule: "source", node: node.id, message: `Node ${node.id} uses the source ${name}, which ${project} does not register; its sources are ${names === "" ? "none" : names}.` });
+    } else if (node.kind === "trigger" && found.kind !== "folder") {
+      problems.push({ rule: "source", node: node.id, message: `Trigger ${node.id} watches the source ${name}, which is a file, not a folder.` });
+    }
+  }
+  return problems;
 }
 
 export interface Flows {
@@ -64,7 +96,7 @@ export interface Flows {
   ensureTopics(): void;
 }
 
-export function createFlows({ database, clock, owner, project, topic, describe, confirmed: onConfirmed, removed, problems: problemsOf }: FlowOptions): Flows {
+export function createFlows({ database, clock, owner, project, topic, describe, confirmed: onConfirmed, removed, problems: problemsOf, declared }: FlowOptions): Flows {
   const { connection } = database;
   const selectFlow = connection.prepare("SELECT * FROM flows WHERE id = ? AND deleted = 0");
   const selectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 ORDER BY created_at, rowid");
@@ -146,6 +178,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     return {
       id: row.id,
       project: row.project,
+      workstream: definition.workstream ?? null,
       title: definition.title,
       description: definition.description ?? "",
       latestRevision: revisions.at(-1)!.revision,
@@ -163,9 +196,10 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     const revisions = revisionsOf(id);
     return { ...summary(row, revisions), revisions: revisions.map((revision) => summaryOf(revision, row.confirmed_revision)) };
   };
-  const valid = (value: unknown, runnable = false): FlowDefinition => {
+  const valid = (value: unknown, runnable = false, owner: string | null | undefined = undefined): FlowDefinition => {
     const checked = checkFlowDefinition(value, { runnable });
-    const problems = !checked.ok ? checked.problems : runnable ? problemsOf?.(checked.definition) ?? [] : [];
+    const bound = !checked.ok || owner === undefined ? [] : bindingProblems(checked.definition, owner, owner === null ? undefined : declared?.(owner));
+    const problems = !checked.ok ? checked.problems : [...bound, ...(runnable ? problemsOf?.(checked.definition) ?? [] : [])];
     if (!checked.ok || problems.length > 0) throw new FlowRefused(`The flow is not valid: ${problems.map((problem) => `${problem.rule}: ${problem.message}`).join(" ")}`, "invalid", problems);
     return checked.definition;
   };
@@ -173,7 +207,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     z.object({ revision: z.number().int() }).parse(insertRevision.get(id, id, JSON.stringify(definition), basedOn, origin, clock.now())).revision;
 
   const propose = (id: string, value: unknown, origin: FlowOrigin, basedOn?: number) => {
-    const definition = valid(value);
+    const definition = valid(value, false, flowRow(id).project);
     const result = transaction(() => {
       const row = flowRow(id);
       const last = revisionsOf(id).at(-1)!;
@@ -226,7 +260,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     create: (name, value, origin = "editor", given) => {
       const resolved = name === null ? null : project(name);
       if (resolved === undefined) throw new FlowRefused(`Project ${name} is not registered.`, "not_found");
-      const definition = valid(value);
+      const definition = valid(value, false, resolved);
       const id = randomUUID();
       transaction(() => {
         const now = clock.now();
@@ -249,7 +283,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
         const found = revisionRow(id, revision);
         const state = stateOf(found, row.confirmed_revision);
         if (state !== "pending") throw new FlowRefused(`Revision ${revision} is ${state} and cannot be confirmed.`, "conflict");
-        const definition = valid(definitionOf(found), true);
+        const definition = valid(definitionOf(found), true, row.project);
         const now = clock.now();
         confirmRevision.run(now, owner, id, revision);
         setConfirmed.run(revision, now, id);

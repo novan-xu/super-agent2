@@ -93,7 +93,7 @@ export async function scaffoldLocalProject(target: ScaffoldTarget, options: Scaf
 }
 
 export function declaredOf(file: Pick<LocalProjectFile, "workstreams" | "sources">): LocalProjectDeclared {
-  return { workstreams: file.workstreams.map(({ id, name, path }) => ({ id, name, path })), sources: file.sources.map(({ name, kind }) => ({ name, kind })) };
+  return { workstreams: file.workstreams.map(({ id, name, path }) => ({ id, name, path })), sources: file.sources.map(({ name, kind, path }) => ({ name, kind, path })) };
 }
 
 function emptyFolder(path: string): boolean {

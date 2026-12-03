@@ -34,6 +34,7 @@ export type FlowEditAction =
   | { readonly type: "connect"; readonly from: FlowEndpoint; readonly to: FlowEndpoint }
   | { readonly type: "disconnect"; readonly edge: number }
   | { readonly type: "describe"; readonly title: string; readonly description: string }
+  | { readonly type: "workstream"; readonly workstream: string | undefined }
   | { readonly type: "select"; readonly selected: FlowSelection }
   | { readonly type: "delete" }
   | { readonly type: "undo" }
@@ -123,8 +124,8 @@ function keepValidEdges(nodes: readonly FlowNode[], edges: readonly FlowEdge[]):
   });
 }
 
-function change(state: FlowEditor, graph: FlowGraph, selected: FlowSelection = state.selected, title = state.draft.title, description = state.draft.description): FlowEditor {
-  const draft: FlowDefinition = { title, ...(description === undefined || description === "" ? {} : { description }), graph };
+function change(state: FlowEditor, graph: FlowGraph, selected: FlowSelection = state.selected, title = state.draft.title, description = state.draft.description, workstream = state.draft.workstream): FlowEditor {
+  const draft: FlowDefinition = { title, ...(description === undefined || description === "" ? {} : { description }), ...(workstream === undefined ? {} : { workstream }), graph };
   return { draft, past: [...state.past, state.draft].slice(-historyLimit), future: [], selected, dirty: true };
 }
 
@@ -180,6 +181,11 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       return change(state, { nodes: graph.nodes, edges: graph.edges.filter((_, index) => index !== action.edge) }, null);
     case "describe":
       return change(state, graph, state.selected, action.title, action.description);
+    case "workstream": {
+      const { workstream: _previous, ...rest } = state.draft;
+      const draft: FlowDefinition = action.workstream === undefined ? rest : { ...rest, workstream: action.workstream };
+      return { draft, past: [...state.past, state.draft].slice(-historyLimit), future: [], selected: state.selected, dirty: true };
+    }
     case "select":
       return { ...state, selected: action.selected };
     case "delete": {

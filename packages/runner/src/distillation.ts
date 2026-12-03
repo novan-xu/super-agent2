@@ -1,8 +1,16 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import {
+  archiveIndexFile,
+  type DeletionFile,
+  deletionFileLimit,
+  deletionGroups,
   distilArchiveDays,
   distilArchiveFolder,
+  distilDeleteDays,
+  type DistilProposal,
+  neverDeleted,
+  sourceCopiesFolder,
   expandPatterns,
   distilCommands,
   DistilEvidence,
@@ -36,6 +44,11 @@ const RunRecord = z.object({
 });
 
 const Lock = z.object({ run: z.string() });
+
+const ArchiveIndex = z.object({ entries: z.array(z.object({ path: z.string().min(1), archivedAt: z.string() })).default([]) });
+type ArchiveIndex = z.infer<typeof ArchiveIndex>;
+
+const UsedSources = z.object({ endedAt: z.string(), sources: z.array(z.object({ copy: z.string() })).default([]) });
 
 const fileOf = (root: string, path: string) => join(root, ...path.split("/"));
 
@@ -139,12 +152,106 @@ export function archiveRuns(root: string, now: Date, days: number = distilArchiv
     const failures = run.failures.length === 0 ? "" : ` Failed checks: ${run.failures.map((failure) => `\`${failure.key.replaceAll("`", "'")}\``).join(", ")}.`;
     lines.set(month, [...(lines.get(month) ?? []), `- \`${run.run}\` ${run.outcome === "done" ? "finished" : "failed"}: ${run.title.replace(/\s+/g, " ").trim()}.${failures}`]);
   }
+  if (workstream !== null && archived.length > 0) {
+    const indexPath = fileOf(root, inside(workstream, archiveIndexFile));
+    const index = readArchiveIndex(indexPath);
+    writeFileSync(indexPath, `${JSON.stringify({ entries: [...index.entries, ...archived.map((item) => ({ path: item.to, archivedAt: now.toISOString() }))] }, null, 2)}\n`, "utf8");
+  }
   for (const [month, added] of lines) {
     const summary = fileOf(root, `${archive}/${month}/summary.md`);
     const before = existsSync(summary) ? readFileSync(summary, "utf8") : `# Runs of ${month}\n\nThe runs of this month were archived here, and each line summarises one of them.\n\n`;
     writeFileSync(summary, `${before}${before.endsWith("\n") ? "" : "\n"}${added.join("\n")}\n`, "utf8");
   }
   return { archived, upgradedCheck: false };
+}
+
+function readArchiveIndex(path: string): ArchiveIndex {
+  const parsed = ArchiveIndex.safeParse(readJson(path));
+  return parsed.success ? parsed.data : { entries: [] };
+}
+
+function filesUnder(root: string, folder: string): string[] {
+  const start = fileOf(root, folder);
+  if (!existsSync(start)) return [];
+  const found: string[] = [];
+  const visit = (relative: string) => {
+    for (const entry of readdirSync(fileOf(root, relative), { withFileTypes: true })) {
+      const path = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) visit(path);
+      else if (entry.isFile()) found.push(path);
+    }
+  };
+  visit(folder);
+  return found.sort();
+}
+
+function sizeOf(root: string, path: string): number {
+  try {
+    return lstatSync(fileOf(root, path)).size;
+  } catch {
+    return 0;
+  }
+}
+
+function runRecords(root: string): string[] {
+  const workstreams = readProjectDeclaration(root).project?.workstreams ?? [];
+  return workstreams.flatMap((item) => [
+    ...filesUnder(root, `${item.path}/${localRunsFolder}`),
+    ...filesUnder(root, `${item.path}/${workstreamArchiveFolder}`),
+  ]).filter((path) => path.endsWith(`/${localRunRecordFile}`));
+}
+
+export function deletionCandidates(root: string, workstream: string, now: Date, days: number = distilDeleteDays): DeletionFile[] {
+  const limit = now.getTime() - days * 86_400_000;
+  const index = readArchiveIndex(fileOf(root, inside(workstream, archiveIndexFile)));
+  const archivedAt = (path: string): number => {
+    const entry = index.entries.filter((item) => path === item.path || path.startsWith(`${item.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
+    if (entry !== undefined) return Date.parse(entry.archivedAt);
+    try {
+      return lstatSync(fileOf(root, path)).mtimeMs;
+    } catch {
+      return now.getTime();
+    }
+  };
+  const files: DeletionFile[] = [];
+  for (const path of filesUnder(root, inside(workstream, "archive"))) {
+    if (neverDeleted(path) !== undefined || path.endsWith("/.gitkeep")) continue;
+    const at = archivedAt(path);
+    if (Number.isNaN(at) || at >= limit) continue;
+    files.push({ path, size: sizeOf(root, path), reason: `archived ${new Date(at).toISOString().slice(0, 10)}` });
+  }
+  const used = new Set<string>();
+  for (const record of runRecords(root)) {
+    const parsed = UsedSources.safeParse(readJson(fileOf(root, record)));
+    if (!parsed.success || Date.parse(parsed.data.endedAt) < limit) continue;
+    for (const source of parsed.data.sources) used.add(source.copy);
+  }
+  const copies = fileOf(root, sourceCopiesFolder);
+  if (existsSync(copies)) {
+    for (const name of readdirSync(copies, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()) {
+      const folders = readdirSync(join(copies, name), { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.endsWith(".partial")).map((entry) => entry.name);
+      const dated = folders.map((folder) => {
+        const record = z.object({ copiedAt: z.string() }).safeParse(readJson(join(copies, name, folder, "source.json")));
+        return { folder, copiedAt: record.success ? Date.parse(record.data.copiedAt) : 0 };
+      }).sort((a, b) => a.copiedAt - b.copiedAt);
+      const latest = dated.at(-1)?.folder;
+      for (const { folder, copiedAt } of dated) {
+        const copy = `${sourceCopiesFolder}/${name}/${folder}`;
+        if (folder === latest || used.has(copy) || copiedAt >= limit) continue;
+        for (const path of filesUnder(root, copy)) {
+          if (neverDeleted(path) !== undefined) continue;
+          files.push({ path, size: sizeOf(root, path), reason: `source copy unused for ${days} days and not the latest` });
+        }
+      }
+    }
+  }
+  return files.slice(0, deletionFileLimit);
+}
+
+export function deletionProposal(root: string, workstream: string, now: Date, days: number = distilDeleteDays): DistilProposal | undefined {
+  const files = deletionCandidates(root, workstream, now, days);
+  if (files.length === 0) return undefined;
+  return { kind: "deletion", title: `Delete ${files.length} old archived files and unused source copies`, olderThanDays: days, groups: deletionGroups(files), files };
 }
 
 function outcome(code: number, lines: readonly string[]): CommandOutcome {
@@ -172,13 +279,23 @@ export function runFlowBuiltin(command: string, root: string, env: Readonly<Reco
   if (name === distilCommands.archive) {
     const days = Number(env["FLOW_PARAM_DAYS"] ?? distilArchiveDays);
     if (!Number.isInteger(days) || days < 1) return outcome(2, ["The days parameter must be a whole number of at least 1."]);
+    const deleteDays = Number(env["FLOW_PARAM_DELETEDAYS"] ?? distilDeleteDays);
+    if (!Number.isInteger(deleteDays) || deleteDays < 1) return outcome(2, ["The deleteDays parameter must be a whole number of at least 1."]);
     const result = archiveRuns(root, now, days, workstream);
     const output = env["FLOW_OUTPUT_ARCHIVED"];
     if (output !== undefined) {
       mkdirSync(dirname(output), { recursive: true });
       writeFileSync(output, `${JSON.stringify(result, null, 2)}\n`, "utf8");
     }
-    return outcome(0, [`Archived ${result.archived.length} runs older than ${days} days.`]);
+    const deletion = workstream === null ? undefined : deletionProposal(root, workstream, now, deleteDays);
+    const proposals = env["FLOW_OUTPUT_PROPOSALS"];
+    if (proposals !== undefined) {
+      const given = DistilProposals.safeParse(readJson(env["FLOW_INPUT_PROPOSALS"]));
+      const kept = given.success ? given.data.proposals : [];
+      mkdirSync(dirname(proposals), { recursive: true });
+      writeFileSync(proposals, `${JSON.stringify({ proposals: deletion === undefined ? kept : [...kept, deletion] }, null, 2)}\n`, "utf8");
+    }
+    return outcome(0, [`Archived ${result.archived.length} runs older than ${days} days.`, deletion === undefined ? "Nothing is old enough to propose for deletion." : `Proposed deleting ${deletion.kind === "deletion" ? deletion.files.length : 0} files older than ${deleteDays} days.`]);
   }
   return undefined;
 }
@@ -197,7 +314,7 @@ export function runMayChange(project: LocalProjectFile | undefined, path: string
 }
 
 export function editStage(root: string, edit: ProjectEdit, workstream: string | null = null): "owner" | "run" {
-  if (edit.mode === "verify") return "owner";
+  if (edit.mode === "verify" || edit.mode === "delete") return "owner";
   return runMayChange(readProjectDeclaration(root).project, edit.path, existsSync(fileOf(root, edit.path)), workstream) ? "run" : "owner";
 }
 
@@ -213,6 +330,14 @@ export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], s
       if (verify.some((script) => script.name === edit.name)) continue;
       writeFileSync(path, `${JSON.stringify({ ...parsed.data, verify: [...verify, { name: edit.name, command: edit.command }] }, null, 2)}\n`, "utf8");
       applied.push(localCheckFile);
+      continue;
+    }
+    if (edit.mode === "delete") {
+      const kept = neverDeleted(edit.path);
+      if (kept !== undefined) throw new Error(`${edit.path} is ${kept}, which is never deleted.`);
+      const target = fileOf(root, edit.path);
+      if (existsSync(target)) rmSync(target, { force: true });
+      applied.push(edit.path);
       continue;
     }
     const file = fileOf(root, edit.path);

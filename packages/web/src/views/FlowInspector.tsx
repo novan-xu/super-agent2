@@ -43,6 +43,7 @@ export interface FlowInspectorProps {
   readonly run?: FlowRun | undefined;
   readonly modules?: FlowModuleTools | undefined;
   readonly flows?: readonly FlowChoice[] | undefined;
+  readonly local?: boolean | undefined;
 }
 
 function changeLine(changes: ModuleDiff["inputs"]): string {
@@ -207,6 +208,10 @@ function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigg
       change={(type) => change(defaultTrigger(type, flows))} />
     {trigger.type === "folder" ? <>
       <TextField label={text("flows.field.folderPath")} name="trigger-path" value={trigger.path} commit={(path) => change({ ...trigger, path: path.trim() })} />
+      <TextField label={text("flows.field.triggerSource")} name="trigger-source" value={trigger.source ?? ""} commit={(value) => {
+        const { source: _source, ...rest } = trigger;
+        change(value.trim() === "" ? rest : { ...rest, source: value.trim() });
+      }} />
       <TextField label={text("flows.field.pattern")} name="trigger-pattern" value={trigger.pattern} commit={(pattern) => change({ ...trigger, pattern: pattern.trim() })} />
       <Choice label={text("flows.field.items")} name="trigger-items" value={trigger.items} options={["folders", "files", "both"] as const}
         labelOf={(items) => text(`flows.items.${items}`)} change={(items) => change({ ...trigger, items })} />
@@ -230,10 +235,11 @@ function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigg
 
 function SourceFields({ source, change }: { readonly source: FlowInputSource; readonly change: (source: FlowInputSource) => void }) {
   return <>
-    <Choice label={text("flows.field.sourceType")} value={source.type} options={["project-path", "parameters", "owner", "live-document", "flow-history"] as const}
+    <Choice label={text("flows.field.sourceType")} value={source.type} options={["project-path", "project-source", "parameters", "owner", "live-document", "flow-history"] as const}
       labelOf={(type) => text(`flows.source.${type}`)}
-      change={(type) => change(type === "project-path" ? { type, path: "inputs/file" } : type === "parameters" ? { type, schema: { type: "object" } }
-        : type === "owner" ? { type, ask: "Provide the material." } : type === "flow-history" ? { type } : { type, application: "rhino" })} />
+      change={(type) => change(type === "project-path" ? { type, path: "inputs/file" } : type === "project-source" ? { type, name: "wireframe" } : type === "parameters" ? { type, schema: { type: "object" } }
+        : type === "owner" ? { type, ask: "Provide the material." } : type === "flow-history" ? { type } : { type: "live-document", application: "rhino" })} />
+    {source.type === "project-source" ? <TextField label={text("flows.field.sourceName")} value={source.name} commit={(name) => change({ type: "project-source", name: name.trim() })} /> : null}
     {source.type === "project-path" ? <TextField label={text("flows.field.path")} value={source.path} commit={(path) => change({ type: "project-path", path })} /> : null}
     {source.type === "parameters" ? <TextField label={text("flows.field.schema")} multiline value={JSON.stringify(source.schema, null, 2)}
       commit={(value) => { const schema = parseJson(value); if (schema !== undefined) change({ ...source, schema: schema as never }); }} /> : null}
@@ -365,7 +371,7 @@ function Connections({ draft, node, dispatch }: { readonly draft: FlowDefinition
   </fieldset>;
 }
 
-export function FlowInspector({ draft, selected, problems, dispatch, modules, run, flows = [] }: FlowInspectorProps) {
+export function FlowInspector({ draft, selected, problems, dispatch, modules, run, flows = [], local = false }: FlowInspectorProps) {
   if (selected !== null && "edge" in selected) {
     const edge = draft.graph.edges[selected.edge];
     if (edge === undefined) return null;
@@ -380,6 +386,10 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules, ru
       <h3>{text("flows.flowSettings")}</h3>
       <TextField label={text("flows.field.title")} name="flow-title" value={draft.title} commit={(title) => dispatch({ type: "describe", title, description: draft.description ?? "" })} />
       <TextField label={text("flows.field.description")} multiline value={draft.description ?? ""} commit={(description) => dispatch({ type: "describe", title: draft.title, description })} />
+      {local ? <>
+        <TextField label={text("flows.field.workstream")} name="flow-workstream" value={draft.workstream ?? ""} commit={(value) => dispatch({ type: "workstream", workstream: value.trim() === "" ? undefined : value.trim() })} />
+        <p className="muted">{text("flows.field.workstreamHint", { project: "project" })}</p>
+      </> : null}
       <p className="muted">{text("flows.select")}</p>
     </div>;
   }

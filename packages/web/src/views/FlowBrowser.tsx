@@ -24,14 +24,15 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
 }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
-  const groups = new Map<string | null, FlowSummary[]>();
+  const groups = new Map<string, FlowSummary[]>();
   for (const flow of flows) {
     const project = flow.project?.toLowerCase() ?? null;
+    const key = `${project ?? ""}|${flow.workstream ?? ""}`;
     if (triggersOnly && flow.triggers.length === 0) continue;
     if (!`${flow.title} ${flow.description} ${flow.project ?? ""} ${projectLabel(project, projects)}`.toLocaleLowerCase().includes(needle)) continue;
-    const group = groups.get(project) ?? [];
+    const group = groups.get(key) ?? [];
     group.push(flow);
-    groups.set(project, group);
+    groups.set(key, group);
   }
   return <aside id={id} className="flows-list topic-browser sidebar" aria-label={text("flows.list")}>
     <div className="sidebar-topbar"><h2 className="repository-browser-title sidebar-server-name">{text("flows.listTitle")}</h2></div>
@@ -51,8 +52,8 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
       </Menu>
     </div>
     <div className="topic-browser-scroll">
-      {[...groups].map(([project, rows]) => <section key={project ?? ""} className="flows-group">
-        <h3>{projectLabel(rows[0]!.project, projects)}</h3>
+      {[...groups].map(([key, rows]) => <section key={key} className="flows-group">
+        <h3>{projectLabel(rows[0]!.project, projects)}{rows[0]!.workstream ? <span className="flows-group-workstream muted"> · {rows[0]!.workstream === "project" ? text("flows.workstream.project") : text("flows.workstream.badge", { workstream: rows[0]!.workstream })}</span> : null}</h3>
         <ul className="topic-rows">{rows.map((flow) => <li key={flow.id} className="sidebar-agent-item">
           <button type="button" className={`flows-item agent-row${current === flow.id ? " agent-row-active" : ""}`} aria-current={current === flow.id ? "true" : undefined} onClick={() => select(flow.id)}>
             <span className="agent-row-avatar"><span className="topic-avatar-mark"><Icon name="flow" /></span></span>

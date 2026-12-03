@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { storeTopic, type Hub, type HubOptions } from "@super-agent2/hub";
-import { AttachmentUpload, defaultModuleLibrary, type ModuleManifest, moduleNode, distilFlowDefinition, type DistilProposal, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
+import { AttachmentUpload, defaultModuleLibrary, type ModuleManifest, moduleNode, deletionGroups, distilFlowDefinition, type DistilProposal, scheduleDefinition, type FlowDefinition, type FlowGraph, type MachineReport, nextTodoDay, protocolVersion, type ScheduleFields, startingEngineTable, todoDay } from "@super-agent2/protocol";
 import type { WorkEvent } from "@super-agent2/protocol";
 import { demoTargetName } from "./harness.js";
 
@@ -172,9 +172,10 @@ function seedFlows(hub: Hub, project: string): void {
 function seedFolderTriggers(hub: Hub, project: string, weekly: string): void {
   const drawings = hub.flows.create(project, {
     title: "图纸到达",
+    workstream: "drawings",
     graph: {
       nodes: [
-        { id: "arrived", kind: "trigger", title: "新图纸文件夹", trigger: { type: "folder", path: "inputs", pattern: "????-??-??_*", items: "folders" }, outputs: [{ name: "item", kind: "folder" }] },
+        { id: "arrived", kind: "trigger", title: "新图纸文件夹", trigger: { type: "folder", path: ".", source: "shop-dwgs", pattern: "????-??-??_*", items: "folders" }, outputs: [{ name: "item", kind: "folder" }] },
         { id: "read", kind: "agent", title: "核对图纸", prompt: "Compare the received drawings with the model.", inputs: [{ name: "drawings", kind: "folder" }], outputs: [{ name: "notes", kind: "text" }] },
         { id: "tell", kind: "output", title: "发到流程对话", destination: { type: "topic" }, inputs: [{ name: "notes", kind: "text" }] },
       ],
@@ -232,7 +233,7 @@ function seedModules(hub: Hub, project: string): void {
 }
 
 function seedProposals(hub: Hub, project: string, weekly: string, insert: ReturnType<Hub["database"]["connection"]["prepare"]>): void {
-  const distil = hub.flows.create(project, distilFlowDefinition());
+  const distil = hub.flows.create(project, distilFlowDefinition("reports"));
   hub.flows.confirm(distil.id, 1);
   const run = hub.flowRuns.start(distil.id, {});
   hub.tickets.change((writes) => writes.move(run.id, "working"));
@@ -253,7 +254,13 @@ function seedProposals(hub: Hub, project: string, weekly: string, insert: Return
       patch: { addNodes: [{ id: "notify", kind: "output", title: "发到流程对话", destination: { type: "topic" }, inputs: [{ name: "summary", kind: "text" }] }], addEdges: [{ from: { node: "review", port: "summary" }, to: { node: "notify", port: "summary" } }] },
     },
   ];
-  insert.run(run.id, 1, Date.now(), JSON.stringify({ kind: "flow.proposals", proposals }));
+  const removable = [
+    { path: "reports/archive/runs/2026-07/20260707-0830_weekly-report/output/greenhouse.3dm", size: 48_234_496, reason: "archived 2026-08-12" },
+    { path: "reports/archive/runs/2026-07/20260714-0830_weekly-report/output/greenhouse.3dm", size: 48_512_000, reason: "archived 2026-08-19" },
+    { path: "inputs/_sources/wireframe/2026-06-02_3f9a1c07/Greenhouse - Wireframe.3dm", size: 104_857_600, reason: "source copy unused for 90 days and not the latest" },
+  ];
+  proposals.push({ kind: "deletion", title: "Delete 3 old archived files and unused source copies", olderThanDays: 90, groups: deletionGroups(removable), files: removable });
+  insert.run(run.id, 1, Date.now(), JSON.stringify({ kind: "flow.proposals", proposals, workstream: "reports" }));
   hub.flowProposals.decide(run.id, 2, false);
 }
 

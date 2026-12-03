@@ -7,10 +7,25 @@ export const distilFlowTitle = "整理";
 export const distilRepeatThreshold = 2;
 export const distilStatusLimit = 4000;
 export const distilArchiveDays = 30;
+export const distilDeleteDays = 90;
+export const archiveIndexFile = "archive/archived.json";
 export const distilArchiveFolder = "runs/_archive";
 export const workstreamArchiveFolder = "archive/runs";
 export const distilHistoryLimit = 20_000;
 export const distilCommands = { collect: "superagent2:distil-collect", verify: "superagent2:distil-verify", archive: "superagent2:archive-runs" } as const;
+export const deletionFileLimit = 2000;
+
+export function neverDeleted(path: string): string | undefined {
+  const lower = path.toLowerCase();
+  const name = lower.split("/").at(-1) ?? lower;
+  if (name === "run.json") return "a run record";
+  if (name === "summary.md") return "an archive summary";
+  if (name === "archived.json") return "the archive index";
+  if (name === "decisions.md" || lower.includes("/decisions/")) return "a decision record";
+  if (/(^|\/)docs\/log\.md$/.test(lower)) return "the work log";
+  if (/(^|\/)archive\//.test(lower) && name.endsWith(".md")) return "a Markdown log in an archive";
+  return undefined;
+}
 
 export const DistilHistoryFlow = z.object({
   id: FlowId,
@@ -71,6 +86,25 @@ export const DistilFailureClass = z.object({
 });
 export type DistilFailureClass = z.infer<typeof DistilFailureClass>;
 
+export const DeletionFile = z.strictObject({ path: FlowProjectPath, size: z.number().int().nonnegative(), reason: z.string().min(1).max(200) });
+export type DeletionFile = z.infer<typeof DeletionFile>;
+export const DeletionGroup = z.strictObject({ folder: z.string().min(1).max(400), files: z.number().int().nonnegative(), bytes: z.number().int().nonnegative() });
+export type DeletionGroup = z.infer<typeof DeletionGroup>;
+
+export function deletionGroups(files: readonly DeletionFile[]): DeletionGroup[] {
+  const groups = new Map<string, DeletionGroup>();
+  for (const file of files) {
+    const parts = file.path.split("/");
+    const at = parts.indexOf("_sources");
+    const archive = parts.indexOf("archive");
+    const depth = at >= 0 ? at + 3 : archive >= 0 ? Math.min(parts.length - 1, archive + 3) : parts.length - 1;
+    const folder = parts.slice(0, Math.max(1, depth)).join("/");
+    const found = groups.get(folder) ?? { folder, files: 0, bytes: 0 };
+    groups.set(folder, { folder, files: found.files + 1, bytes: found.bytes + file.size });
+  }
+  return [...groups.values()].sort((a, b) => a.folder.localeCompare(b.folder));
+}
+
 export const DistilEvidence = z.object({
   workstream: z.string().nullable().default(null),
   since: z.number().int().nullable(),
@@ -122,6 +156,10 @@ export const DistilProposal = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("script"), title: Title, path: ToolPath, content: z.string().min(1).max(20_000), description: OneLine, evidence: DistilEvidenceRef }),
   z.strictObject({ kind: z.literal("flow-edit"), title: Title, flow: FlowId, patch: FlowPatch, evidence: DistilEvidenceRef }),
+  z.strictObject({
+    kind: z.literal("deletion"), title: Title, olderThanDays: z.number().int().positive(),
+    groups: z.array(DeletionGroup).max(deletionFileLimit), files: z.array(DeletionFile).min(1).max(deletionFileLimit),
+  }),
 ]);
 export type DistilProposal = z.infer<typeof DistilProposal>;
 
@@ -139,6 +177,10 @@ export function distilProblems(proposals: readonly DistilProposal[], evidence: D
   const paths = new Set<string>();
   proposals.forEach((proposal, index) => {
     const label = `Proposal ${index + 1} (${proposal.kind})`;
+    if (proposal.kind === "deletion") {
+      problems.push(`${label} is a deletion, which only the archive step proposes.`);
+      return;
+    }
     for (const run of proposal.evidence.runs) if (!known.has(run)) problems.push(`${label} cites ${run}, which is not a run in the evidence.`);
     if (proposal.kind === "check") {
       const found = repeated.get(proposal.failure);
@@ -171,6 +213,7 @@ export const ProjectEdit = z.discriminatedUnion("mode", [
   z.strictObject({ mode: z.literal("replace"), path: FlowProjectPath, text: z.string().max(20_000) }),
   z.strictObject({ mode: z.literal("append"), path: FlowProjectPath, text: z.string().min(1).max(20_000) }),
   z.strictObject({ mode: z.literal("verify"), name: LocalVerifyName, command: OneLine }),
+  z.strictObject({ mode: z.literal("delete"), path: FlowProjectPath }),
 ]);
 export type ProjectEdit = z.infer<typeof ProjectEdit>;
 
@@ -193,11 +236,14 @@ export function projectEditsOf(proposal: DistilProposal, workstream: string | nu
       return [{ mode: "replace", path: at(proposal.path), text: ensureLine(proposal.content) }];
     case "flow-edit":
       return undefined;
+    case "deletion":
+      return proposal.files.map((file) => ({ mode: "delete" as const, path: file.path }));
   }
 }
 
 export function editLabel(edit: ProjectEdit): string {
   if (edit.mode === "verify") return `.superagent2/check.json: add the verification script ${edit.name} running \`${edit.command}\``;
+  if (edit.mode === "delete") return `${edit.path}: deleted`;
   return `${edit.path}: ${edit.mode === "replace" ? "replaced" : "appended to"}`;
 }
 
@@ -216,11 +262,12 @@ const draftPrompt = [
   "Propose nothing without evidence, and leave the project files unchanged: the owner's acceptance applies each proposal.",
 ].join("\n");
 
-export function distilFlowDefinition(): FlowDefinition {
+export function distilFlowDefinition(workstream?: string): FlowDefinition {
   const json = (name: string) => ({ name, kind: "json" as const });
   return {
     title: distilFlowTitle,
-    description: "Distils the runs since the last consolidation into proposals for the status, decisions, checks, scripts and flows, and archives old runs.",
+    description: "Distils the workstream's runs since the last consolidation into proposals for the status, decisions, checks, scripts and flows, archives old runs, and proposes deleting old archived files and unused source copies.",
+    ...(workstream === undefined ? {} : { workstream }),
     graph: {
       nodes: [
         { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" }, position: { x: 24, y: 24 } },
@@ -228,8 +275,8 @@ export function distilFlowDefinition(): FlowDefinition {
         { id: "collect", kind: "script", title: "Collect runs", command: distilCommands.collect, inputs: [json("history")], outputs: [json("evidence")], position: { x: 264, y: 184 } },
         { id: "draft", kind: "agent", title: "Draft proposals", prompt: draftPrompt, inputs: [json("evidence"), json("history")], outputs: [json("proposals")], position: { x: 504, y: 104 } },
         { id: "verify", kind: "check", title: "Check proposals", command: distilCommands.verify, pass: { exitCode: 0 }, inputs: [json("proposals"), json("evidence"), json("history")], outputs: [json("proposals")], position: { x: 744, y: 104 } },
-        { id: "archive", kind: "script", title: "Archive old runs", command: distilCommands.archive, parameters: { days: String(distilArchiveDays) }, inputs: [json("proposals")], outputs: [json("archived")], position: { x: 984, y: 24 } },
-        { id: "cards", kind: "output", title: "Proposal cards", destination: { type: "proposals" }, inputs: [json("proposals")], position: { x: 984, y: 184 } },
+        { id: "archive", kind: "script", title: "Archive old runs", command: distilCommands.archive, parameters: { days: String(distilArchiveDays), deleteDays: String(distilDeleteDays) }, inputs: [json("proposals")], outputs: [json("proposals"), json("archived")], position: { x: 984, y: 24 } },
+        { id: "cards", kind: "output", title: "Proposal cards", destination: { type: "proposals" }, inputs: [json("proposals")], position: { x: 1224, y: 104 } },
       ],
       edges: [
         { from: { node: "history", port: "history" }, to: { node: "collect", port: "history" } },
@@ -239,7 +286,7 @@ export function distilFlowDefinition(): FlowDefinition {
         { from: { node: "collect", port: "evidence" }, to: { node: "verify", port: "evidence" } },
         { from: { node: "history", port: "history" }, to: { node: "verify", port: "history" } },
         { from: { node: "verify", port: "proposals" }, to: { node: "archive", port: "proposals" } },
-        { from: { node: "verify", port: "proposals" }, to: { node: "cards", port: "proposals" } },
+        { from: { node: "archive", port: "proposals" }, to: { node: "cards", port: "proposals" } },
       ],
     },
   };

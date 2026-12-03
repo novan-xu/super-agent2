@@ -76,7 +76,7 @@ import { ScheduleRefused } from "./schedules.js";
 import { randomUUID as newId } from "node:crypto";
 import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
-import { createLocalProjects, declaredOn, type LocalProjects } from "./local-projects.js";
+import { createLocalProjects, declaredOn, type LocalProjects, projectWatchPath } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
 import type { ModelLoader } from "./topic-routing.js";
 import { createSettings, type Settings } from "./settings.js";
@@ -291,6 +291,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   let flowTriggers: FlowTriggers | undefined;
   const flows = createFlows({
     database, clock, owner: ownerEmail, project: knownProject,
+    declared: (id) => {
+      const found = localProjects.active(id);
+      return found === undefined ? undefined : declaredOn(found, runners.statuses());
+    },
     describe: (id, confirmed) => {
       if (confirmed === undefined || !isBrainFlow(confirmed.graph)) return { scheduled: false, triggers: flowTriggers?.info(id, confirmed) ?? [] };
       const status = schedules?.status(id);
@@ -360,6 +364,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     },
     changed: (flow) => flows.announce(flow),
     projectOf: (flow) => flows.get(flow)?.project,
+    workstreamOf: (flow) => flows.confirmed(flow)?.definition.workstream,
+    watchPath: (project, workstream, source, path) => {
+      const found = localProjects.active(project);
+      const declared = found === undefined ? undefined : declaredOn(found, runners.statuses());
+      return projectWatchPath(declared, workstream, source, path);
+    },
     projectPath: (project) => localProjects.active(project)?.path,
     watchesChanged: () => runners.flowWatchesChanged(),
     ticker: options.scheduleTicker,

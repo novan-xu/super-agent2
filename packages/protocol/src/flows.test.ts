@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  flowSources,
+  workPath,
   scheduleDefinition,
   scheduleOfDefinition,
   isBrainFlow,
@@ -93,7 +95,7 @@ describe("flow schemas", () => {
       { id: "x", kind: "trigger", title: "X", trigger: { type: "cron", cron: "every day" } },
       { id: "x", kind: "input", title: "X", source: { type: "project-path", path: "../secret" }, outputs: [] },
       { id: "x", kind: "input", title: "X", source: { type: "project-path", path: "C:\\data" }, outputs: [] },
-      { id: "x", kind: "input", title: "X", source: { type: "project-path", path: "/etc/passwd" }, outputs: [] },
+      { id: "x", kind: "input", title: "X", source: { type: "project-path", path: "../etc/passwd" }, outputs: [] },
       { id: "x", kind: "agent", title: "X", prompt: "", inputs: [], outputs: [] },
       { id: "x", kind: "agent", title: "X", prompt: "Go", inputs: [{ name: "Bad-Name", kind: "file" }], outputs: [] },
       { id: "x", kind: "agent", title: "X", prompt: "Go", inputs: [], outputs: [{ name: "a", kind: "video" }] },
@@ -122,7 +124,7 @@ describe("flow validation rules", () => {
   it("names every rule in the closed list", () => {
     expect([...flowRules]).toEqual([
       "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module",
+      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module", "workstream", "source",
     ]);
   });
 
@@ -294,5 +296,23 @@ describe("scheduled flows", () => {
     expect(rulesOf(extra, false)).toEqual(["brain-flow"]);
     const mail = { ...definition.graph, nodes: definition.graph.nodes.map((node) => node.kind === "output" ? { ...node, destination: { type: "transfer" as const } } : node) };
     expect(rulesOf(mail, false)).toEqual(["brain-flow"]);
+  });
+});
+
+describe("flows bound to workstreams", () => {
+  it("accepts workspace paths with a project-root prefix, source inputs and folder triggers on sources", () => {
+    expect(FlowNode.safeParse({ id: "grid", kind: "input", title: "Grid", source: { type: "project-path", path: "/shared/grid.json" }, outputs: [] }).success).toBe(true);
+    expect(FlowNode.safeParse({ id: "grid", kind: "input", title: "Grid", source: { type: "project-path", path: "//server/share" }, outputs: [] }).success).toBe(false);
+    expect(FlowNode.safeParse({ id: "model", kind: "input", title: "Model", source: { type: "project-source", name: "wireframe" }, outputs: [] }).success).toBe(true);
+    expect(FlowNode.safeParse({ id: "when", kind: "trigger", title: "When", trigger: { type: "folder", path: ".", source: "shop-dwgs", pattern: "*.dwg", items: "files" } }).success).toBe(true);
+    expect(workPath("P:/met", "P:/met/01_EPS", "deliverables/a.txt")).toEqual({ base: "P:/met/01_EPS", parts: ["deliverables", "a.txt"] });
+    expect(workPath("P:/met", "P:/met/01_EPS", "/inputs/a.txt")).toEqual({ base: "P:/met", parts: ["inputs", "a.txt"] });
+    expect(workPath("P:/met", undefined, "inputs/a.txt")).toEqual({ base: "P:/met", parts: ["inputs", "a.txt"] });
+    const graph = { nodes: [
+      { id: "model", kind: "input" as const, title: "Model", source: { type: "project-source" as const, name: "wireframe" }, outputs: [] },
+      { id: "when", kind: "trigger" as const, title: "When", trigger: { type: "folder" as const, path: ".", source: "shop-dwgs", pattern: "*", items: "files" as const } },
+    ], edges: [] };
+    expect(flowSources({ graph })).toEqual(["wireframe", "shop-dwgs"]);
+    expect(applyFlowPatch({ title: "T", graph }, { workstream: "eps" })).toMatchObject({ ok: true, definition: { workstream: "eps" } });
   });
 });

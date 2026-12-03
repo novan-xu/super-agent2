@@ -50,6 +50,7 @@ function previewOf(node: FlowNode, flows: FlowCanvasProps["flows"]): string {
     case "input": {
       const source = node.source;
       if (source.type === "project-path") return source.path;
+      if (source.type === "project-source") return source.name;
       if (source.type === "owner") return source.ask;
       if (source.type === "live-document") return source.application;
       return text(`flows.source.${source.type}`);
