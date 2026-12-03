@@ -5026,3 +5026,33 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Until runs name a workstream, a run of a project with exactly one workstream works in it and other projects refuse the run, and the consolidation flow works on the run's workstream with proposal paths relative to it.
 - **Why:** This keeps local runs and 整理 consistent with the new structure while the per-workstream runs are built.
 - **Other options:** Keep runs at the project root until then, which the new structure no longer has.
+
+## 2026-12-03 — Local project runs per workstream (#558)
+
+- **Chosen:** Name the workstream on the ticket as a workstream identifier or `project` for project-level work, default to the only workstream when the brain names none, and let a ticket without a known workstream wait for every other ticket of its project.
+- **Why:** Workstreams of one job then run in parallel while a project-level change still runs alone, and old or unchecked tickets stay safe.
+- **Other options:** Encode the workstream in the project name, or always require the brain to name it.
+
+- **Chosen:** A workstream task that arrives after a waiting project-level task waits behind it.
+- **Why:** Otherwise a stream of workstream tasks could keep a project-level task waiting indefinitely.
+- **Other options:** Let workstream tasks pass a waiting project-level task.
+
+- **Chosen:** Commit the owner's changes before a run and the run itself only for the workstream folder, the project's `inputs` and the run's own manifest and backups, name each committed file explicitly, and serialise the Git operations of one repository on a machine with retries when another machine holds the index lock.
+- **Why:** Another workstream's uncommitted work never enters a run's commit, and two runs never write the index together.
+- **Other options:** One shared lock for the whole repository during a whole run, which would serialise the work again.
+
+- **Chosen:** New inputs that two open runs add at the project level are committed by the run that finishes first, and the documentation asks runs to add inputs in new dated folders.
+- **Why:** Inputs are append-only, so the only effect is which commit records the file, and tracking who added each input would need hooks into every write.
+- **Other options:** Leave project-level inputs uncommitted until a project-level task commits them.
+
+- **Chosen:** Copy every registered source for a task before the worker starts, only when its content changed since the latest copy, hash files only when size or modification time differ, link or copy unchanged files of a folder source from the latest copy, and note an unreachable source for the worker instead of refusing the run.
+- **Why:** A 100 MB model is then neither hashed nor copied on every run, and a share that is offline on one machine does not block work that may not need it.
+- **Other options:** Copy only the sources a task names, which the brain cannot know in advance, or refuse a run when a source is unreachable.
+
+- **Chosen:** Add every file of the registered sources to the run's protected files, so a change in place fails the run check.
+- **Why:** This reuses the existing protected check, and sources are never written offline by a run.
+- **Other options:** A separate source check.
+
+- **Chosen:** Leave the workstream of flow runs to the flow binding of #559; until then a flow run of a local project uses the only workstream.
+- **Why:** A flow belongs to a workstream, so the binding decides it rather than a per-run field.
+- **Other options:** Add a workstream field to the flow run path now and replace it with the binding later.
