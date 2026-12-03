@@ -16,6 +16,8 @@ import {
   type LocalProjectTarget,
   type FlowArrival,
   type FlowWatch,
+  type LocalProjectChangeRequest,
+  type ProjectChangeResult,
   type ScaffoldResult,
   type ScaffoldTarget,
   type FilePart,
@@ -59,6 +61,7 @@ export interface Runners {
   setFlowWatches(source: (machine: string) => FlowWatch[], arrived: (machine: string, arrival: FlowArrival) => void): void;
   flowWatchesChanged(): void;
   scaffold(machine: string, project: ScaffoldTarget): Promise<ScaffoldResult | undefined>;
+  changeProject(machine: string, project: LocalProjectTarget, change: LocalProjectChangeRequest): Promise<ProjectChangeResult | undefined>;
   setLoadSettings(settings: MachineLoadSettings): void;
   admit(identity: Identity, token: string | undefined): Machine | undefined;
   admitLocal(token: string | undefined): Machine | undefined;
@@ -100,6 +103,7 @@ export function createRunners(options: RunnersOptions): Runners {
   let checks: ((machine: string, message: CheckReply) => void) | undefined;
   let localProjects: ((machine: string) => LocalProjectTarget[]) | undefined;
   const scaffolds = new Map<string, { name: string; finish: (result?: ScaffoldResult) => void }>();
+  const changes = new Map<string, { name: string; finish: (result?: ProjectChangeResult) => void }>();
   let flowWatches: ((machine: string) => FlowWatch[]) | undefined;
   let arrivals: ((machine: string, arrival: FlowArrival) => void) | undefined;
   const sendProjects = (link: Link) => {
@@ -273,6 +277,21 @@ export function createRunners(options: RunnersOptions): Runners {
         link.connection.send({ type: "projects.scaffold", id, project });
       });
     },
+    changeProject: (machine, project, change) => {
+      const link = links.get(machine);
+      if (link?.report?.localProjectChanges !== true) return Promise.resolve(undefined);
+      const id = randomUUID();
+      return new Promise<ProjectChangeResult | undefined>((resolve) => {
+        const finish = (result?: ProjectChangeResult) => {
+          clearTimeout(timer);
+          changes.delete(id);
+          resolve(result);
+        };
+        const timer = setTimeout(() => finish(), options.scaffoldMilliseconds ?? 120_000);
+        changes.set(id, { name: machine, finish });
+        link.connection.send({ type: "projects.change", id, project, change });
+      });
+    },
     setLocalProjects: (source) => {
       localProjects = source;
       for (const link of links.values()) sendProjects(link);
@@ -359,6 +378,11 @@ export function createRunners(options: RunnersOptions): Runners {
             if (pending?.name === machine.name) pending.finish(message.result);
             return;
           }
+          if (message.type === "projects.change.reply") {
+            const pending = changes.get(message.id);
+            if (pending?.name === machine.name) pending.finish(message.result);
+            return;
+          }
           if (message.type === "check.reply") {
             checks?.(machine.name, message);
             return;
@@ -376,6 +400,7 @@ export function createRunners(options: RunnersOptions): Runners {
             tellWork((bound) => bound.closed(machine.name));
             left(link);
             for (const pending of [...scaffolds.values()]) if (pending.name === machine.name) pending.finish();
+            for (const pending of [...changes.values()]) if (pending.name === machine.name) pending.finish();
           }
           announce();
         },
@@ -400,6 +425,7 @@ export function createRunners(options: RunnersOptions): Runners {
       clearTimeout(fallbackTimer);
       for (const refresh of refreshes.values()) refresh.finish();
       for (const pending of [...scaffolds.values()]) pending.finish();
+      for (const pending of [...changes.values()]) pending.finish();
       listeners.clear();
       for (const link of [...links.values()]) {
         drop(link, runnerCloseCodes.closing, "hub closing");

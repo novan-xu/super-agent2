@@ -9,6 +9,9 @@ import {
   LocalProjectFile,
   localProjectFileFor,
   localProjectTemplate,
+  expandPatterns,
+  resolveWorkstreams,
+  workstreamSlug,
   readLocalProjectFile,
   LocalProjectCreate,
   LocalProjectId,
@@ -100,29 +103,67 @@ describe("local project reach", () => {
 });
 
 describe("local project files", () => {
+  const workstreams = [{ id: "eps", name: "EPS drawings", path: "01_EPS drawings" }];
+
   it("validates the template's project and check declarations", () => {
-    const files = new Map(localProjectTemplate({ id: "local:rhino", name: "Rhino" }).map((file) => [file.path, file.content]));
+    const files = new Map(localProjectTemplate({ id: "local:met", name: "MET", workstreams }).map((file) => [file.path, file.content]));
     const declared = readLocalProjectFile(files.get(localProjectFile)!);
-    expect(declared).toMatchObject({ schema: 1, id: "local:rhino", name: "Rhino", protected: [], largeFileBytes: 5 * 1024 * 1024 });
+    expect(declared).toMatchObject({ schema: 2, id: "local:met", name: "MET", workstreams, sources: [], protected: [], largeFileBytes: 5 * 1024 * 1024 });
     expect(declared?.binaryPatterns).toEqual(expect.arrayContaining(["*.3dm", "*.dwg", "*.pdf", "*.zip"]));
-    expect(LocalCheckFile.parse(JSON.parse(files.get(localCheckFile)!))).toEqual({ command: "node tools/check.mjs" });
+    expect(declared?.readOnly).toEqual(expect.arrayContaining(["AGENTS.md", "docs/**", "shared/**", ".superagent2/**"]));
+    expect(declared?.appendOnly).toEqual(["inputs/**", "{workstream}/inputs/**"]);
+    expect(LocalCheckFile.parse(JSON.parse(files.get(localCheckFile)!))).toEqual({ command: "node .superagent2/check.mjs" });
     expect([...files.values()].every((content) => !content.includes("\r"))).toBe(true);
-    expect([...files.keys()]).toEqual(expect.arrayContaining(["AGENTS.md", "docs/status.md", "docs/decisions.md", "docs/method.md", ".gitattributes", ".gitignore", "tools/check.mjs", "inputs/.gitkeep"]));
+    expect([...files.keys()]).toEqual(expect.arrayContaining([
+      "AGENTS.md", "docs/status.md", "docs/decisions.md", ".gitattributes", ".gitignore", ".superagent2/check.mjs", "inputs/.gitkeep", "shared/.gitkeep",
+      "01_EPS drawings/docs/status.md", "01_EPS drawings/docs/decisions.md", "01_EPS drawings/docs/method.md", "01_EPS drawings/docs/log.md",
+      "01_EPS drawings/inputs/.gitkeep", "01_EPS drawings/config/.gitkeep", "01_EPS drawings/tools/.gitkeep", "01_EPS drawings/runs/.gitkeep", "01_EPS drawings/deliverables/.gitkeep", "01_EPS drawings/archive/.gitkeep",
+    ]));
   });
 
-  it("rejects declarations that leave the folder or are not plain patterns", () => {
-    const valid = localProjectFileFor({ id: "local:rhino", name: "Rhino" });
+  it("expands the workstream placeholder only for a run of that workstream", () => {
+    const file = localProjectFileFor({ id: "local:met", name: "MET", workstreams });
+    expect(expandPatterns(file.appendOnly, "01_EPS drawings")).toEqual(["inputs/**", "01_EPS drawings/inputs/**"]);
+    expect(expandPatterns(file.appendOnly, null)).toEqual(["inputs/**"]);
+  });
+
+  it("accepts sources outside the folder and refuses any other pattern that leaves it", () => {
+    const valid = localProjectFileFor({ id: "local:met", name: "MET", workstreams });
+    expect(LocalProjectFile.safeParse({ ...valid, sources: [{ name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" }, { name: "shop-dwgs", path: "../../../04-Shop-DWGs", kind: "folder" }] }).success).toBe(true);
+    expect(LocalProjectFile.safeParse({ ...valid, sources: [{ name: "abs", path: "V:/MET/model.3dm", kind: "file" }] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, sources: [{ name: "a", path: "x", kind: "file" }, { name: "a", path: "y", kind: "file" }] }).success).toBe(false);
     expect(LocalProjectFile.safeParse({ ...valid, writable: ["../other/**"] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, appendOnly: ["{workstream}/../x/**"] }).success).toBe(false);
     expect(LocalProjectFile.safeParse({ ...valid, writable: ["/etc/**"] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, writable: ["{other}/**"] }).success).toBe(false);
     expect(LocalProjectFile.safeParse({ ...valid, readOnly: ["C:/inputs/**"] }).success).toBe(false);
     expect(LocalProjectFile.safeParse({ ...valid, readOnly: ["inputs\\**"] }).success).toBe(false);
     expect(LocalProjectFile.safeParse({ ...valid, binaryPatterns: ["!keep.pdf"] }).success).toBe(false);
-    expect(LocalProjectFile.safeParse({ ...valid, protected: ["V:\\Shared\\standards.xlsx", "config/layers.json"] }).success).toBe(true);
+    expect(LocalProjectFile.safeParse({ ...valid, protected: ["V:\\Shared\\standards.xlsx", "../standards/layers.json"] }).success).toBe(true);
     expect(LocalProjectFile.safeParse({ ...valid, extra: true }).success).toBe(false);
-    expect(LocalProjectFile.safeParse({ ...valid, schema: 2 }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, schema: 1 }).success).toBe(false);
     expect(readLocalProjectFile("not json")).toBeUndefined();
-    expect(LocalCheckFile.safeParse({ command: "node tools/check.mjs", platform: "windows" }).success).toBe(true);
+    expect(LocalCheckFile.safeParse({ command: "node .superagent2/check.mjs", platform: "windows" }).success).toBe(true);
     expect(LocalCheckFile.safeParse({ command: "", platform: "windows" }).success).toBe(false);
-    expect(LocalCheckFile.safeParse({ command: "node tools/check.mjs", platform: "linux" }).success).toBe(false);
+    expect(LocalCheckFile.safeParse({ command: "node .superagent2/check.mjs", platform: "linux" }).success).toBe(false);
+  });
+
+  it("validates workstreams and derives their identifiers from names", () => {
+    const valid = localProjectFileFor({ id: "local:met", name: "MET", workstreams });
+    expect(LocalProjectFile.safeParse({ ...valid, workstreams: [...workstreams, { id: "eps", name: "Again", path: "Other" }] }).success).toBe(false);
+    expect(LocalProjectFile.safeParse({ ...valid, workstreams: [...workstreams, { id: "two", name: "Again", path: "01_eps DRAWINGS" }] }).success).toBe(false);
+    for (const path of ["docs", "Inputs", "shared", ".superagent2", "a/b", "trailing ", "x."]) {
+      expect(LocalProjectFile.safeParse({ ...valid, workstreams: [{ id: "bad", name: "Bad", path }] }).success, path).toBe(false);
+    }
+    expect(workstreamSlug("02_STN surfaces")).toBe("stn-surfaces");
+    expect(workstreamSlug("嵌件")).toBe("workstream");
+    const resolved = resolveWorkstreams([{ name: "02_STN surfaces" }, { name: "STN surfaces", path: "03 STN" }, { id: "embed", name: "Embed take-off" }]);
+    expect(resolved).toEqual({ ok: true, workstreams: [
+      { id: "stn-surfaces", name: "02_STN surfaces", path: "02_STN surfaces" },
+      { id: "stn-surfaces-2", name: "STN surfaces", path: "03 STN" },
+      { id: "embed", name: "Embed take-off", path: "Embed take-off" },
+    ] });
+    expect(resolveWorkstreams([{ name: "A" }, { name: "a" }])).toMatchObject({ ok: false });
+    expect(resolveWorkstreams([{ id: "x", name: "A" }, { id: "x", name: "B" }])).toMatchObject({ ok: false });
   });
 });

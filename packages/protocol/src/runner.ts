@@ -7,7 +7,7 @@ import { SetRunnerStorage, StorageReport, StorageSettings } from "./storage.js";
 import { AttachmentPart, FetchAttachment, FetchFile, FilePart, MessageWork, RunnerWorkEvent, StartTask, StartWork, StopWork, SyncWork, WorkHeld } from "./work.js";
 import { RepositoryName } from "./repositories.js";
 import { FlowArrival, SetFlowWatches } from "./flow-watches.js";
-import { LocalProjectReach, ScaffoldLocalProject, ScaffoldReply, SetLocalProjects } from "./local-projects.js";
+import { ChangeLocalProject, ChangeLocalProjectReply, LocalProjectReach, ScaffoldLocalProject, ScaffoldReply, SetLocalProjects } from "./local-projects.js";
 
 export const runnerLinkPath = "/runner/link";
 export const runnerReleasePath = "/runner/release";
@@ -108,6 +108,7 @@ export const MachineReport = z.object({
   storage: StorageReport.optional(),
   localProjects: z.array(LocalProjectReach).max(500).optional(),
   localProjectScaffold: z.literal(true).optional(),
+  localProjectChanges: z.literal(true).optional(),
   version: Revision.optional(),
 });
 export type MachineReport = z.infer<typeof MachineReport>;
@@ -137,7 +138,7 @@ export type CheckResult = z.infer<typeof CheckResult>;
 export const CheckReply = z.object({ type: z.literal("check.reply"), id: z.string().uuid(), result: CheckResult });
 export type CheckReply = z.infer<typeof CheckReply>;
 
-export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, RunnerWorkEvent, FilePart, FetchAttachment, CheckReply, ScaffoldReply, FlowArrival]);
+export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, RunnerWorkEvent, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
 export type RunnerToHub = z.infer<typeof RunnerToHub>;
 
 export const RunnerWelcome = z.object({
@@ -163,7 +164,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, SetLocalProjects, ScaffoldLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

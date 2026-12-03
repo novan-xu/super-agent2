@@ -28,6 +28,7 @@ import {
   type FlowRunPlan,
   isNativeImage,
   localRunExpectedFile,
+  runFolderPath,
   parseFlowApproval,
   type MessageWork,
   storedName,
@@ -417,7 +418,7 @@ export function createWorks(options: WorksOptions): Works {
 
   const placeOf = (work: Work, assignment: TaskAssignment) => {
     const local = work.record.local;
-    return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run });
+    return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run, folder: runFolderPath(local.workstream, local.run), workstream: local.workstream });
   };
 
   const projectGit = <T>(body: (git: Git) => Promise<T>): Promise<T> => {
@@ -570,7 +571,7 @@ export function createWorks(options: WorksOptions): Works {
       let run;
       if (local !== null) {
         const assignment = work.assignment;
-        emit(work, { kind: "phase", phase: "checking", detail: `Running the run check of ${local.project} on runs/${local.run}` });
+        emit(work, { kind: "phase", phase: "checking", detail: `Running the run check of ${local.project} on ${runFolderPath(local.workstream, local.run)}` });
         let finished;
         try {
           finished = await projectGit((git) => finishLocalRun(git, { state: local, reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()), checks: checkOptions }));
@@ -578,7 +579,7 @@ export function createWorks(options: WorksOptions): Works {
           return { ok: true, event: { kind: "failed", failure: "prepare", reason: `The worker handed back, but the run in ${local.root} could not be recorded: ${messageOf(error)}` } };
         }
         if (!finished.ok) {
-          return { ok: true, event: { kind: "failed", failure: "run-check", reason: `The run check of runs/${local.run} in ${local.root} failed, so the run was not committed. Fix the work, never the checks, and hand back again:\n${checkReport(clipChecks(finished.checks))}` } };
+          return { ok: true, event: { kind: "failed", failure: "run-check", reason: `The run check of ${runFolderPath(local.workstream, local.run)} in ${local.root} failed, so the run was not committed. Fix the work, never the checks, and hand back again:\n${checkReport(clipChecks(finished.checks))}` } };
         }
         run = finished.summary;
       }
@@ -632,6 +633,12 @@ export function createWorks(options: WorksOptions): Works {
     };
   };
 
+  const localFlowEnvironment = (work: Work): Record<string, string> => {
+    const local = work.record.local;
+    if (local === null) return {};
+    return { SUPERAGENT2_PROJECT_ROOT: local.root, ...(local.workstream === null ? {} : { SUPERAGENT2_WORKSTREAM: local.workstream.id, SUPERAGENT2_WORKSTREAM_ROOT: join(local.root, local.workstream.path) }) };
+  };
+
   const flowNudges = new Map<number, { node: string; count: number }>();
 
   const flowCheck = async (work: Work, assignment: TaskAssignment, given: FlowRunPlan) => {
@@ -652,7 +659,7 @@ export function createWorks(options: WorksOptions): Works {
     emit(work, { kind: "phase", phase: "checking", detail: "Advancing the flow" });
     let advanced;
     try {
-      advanced = await advanceFlow(plan, state, where, withFlowBuiltins(checkOptions.runCommand ?? defaultCommandRunner, () => new Date(now())), Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, string] => entry[1] !== undefined)), randomUUID);
+      advanced = await advanceFlow(plan, state, where, withFlowBuiltins(checkOptions.runCommand ?? defaultCommandRunner, () => new Date(now())), { ...Object.fromEntries(Object.entries(clean).filter((entry): entry is [string, string] => entry[1] !== undefined)), ...localFlowEnvironment(work) }, randomUUID);
     } catch (error) {
       await end(work, { kind: "failed", failure: "task-failed", reason: `The flow could not advance: ${messageOf(error)}` });
       return;
@@ -701,7 +708,7 @@ export function createWorks(options: WorksOptions): Works {
     if (local !== null && !advanced.state.wrapped) {
       work.record = { ...work.record, flow: { ...advanced.state, wrapped: true } };
       save(work);
-      startTurn(work, "[flow] Every step of the flow is done. Update docs/status.md in the project with the result of this run and where to resume, then end your turn. Do not write a hand-back file; the runner does that.");
+      startTurn(work, `[flow] Every step of the flow is done. Update ${local.workstream === null ? "docs" : `${local.workstream.path}/docs`}/status.md in the project with the result of this run and where to resume${local.workstream === null ? "" : `, and append an entry for this run at the end of ${local.workstream.path}/docs/log.md`}, then end your turn. Do not write a hand-back file; the runner does that.`);
       return;
     }
     mkdirSync(where.output, { recursive: true });
@@ -728,7 +735,7 @@ export function createWorks(options: WorksOptions): Works {
         work.record = { ...work.record, flow: FlowRunState.parse({ done: [], failed: null }) };
         save(work);
       }
-      if (outcome.event.kind === "delivered" && step.proposals !== null) emit(work, { kind: "flow.proposals", proposals: step.proposals });
+      if (outcome.event.kind === "delivered" && step.proposals !== null) emit(work, { kind: "flow.proposals", proposals: step.proposals, workstream: work.record.local?.workstream?.path ?? null });
       await end(work, outcome.event);
       return;
     }
@@ -1064,7 +1071,7 @@ ${output}` },
       await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });
       return undefined;
     }
-    const located = localTaskPaths(work.paths, target.path, opened.state.run);
+    const located = localTaskPaths(work.paths, target.path, runFolderPath(opened.state.workstream, opened.state.run));
     work.paths = task.engine === "antigravity" ? antigravityTaskPaths(located, task.ticket) : located;
     work.record = { ...work.record, local: opened.state, workspace: locationOf(work.paths) };
     save(work);
@@ -1516,7 +1523,7 @@ ${output}` },
       } catch (error) {
         log(`Could not release the run lock at ${local.root}: ${messageOf(error)}`);
       }
-      emit(work, { kind: "phase", phase: "removed", detail: `Left the local project folder ${local.root} and its run folder runs/${local.run} in place` });
+      emit(work, { kind: "phase", phase: "removed", detail: `Left the local project folder ${local.root} and its run folder ${runFolderPath(local.workstream, local.run)} in place` });
       rmSync(work.paths.folder, { recursive: true, force: true });
       if (works.get(ticket) === work) {
         works.delete(ticket);

@@ -6,7 +6,12 @@ import {
   LocalProjectId,
   localProjectMachines,
   localProjectPrefix,
+  type LocalProjectChangeRequest,
+  type LocalProjectDeclared,
   type LocalProjectReporter,
+  type LocalProjectTarget,
+  type ProjectChangeResult,
+  reachesLocalProject,
   localProjectAllows,
   type MachineStatus,
   type ScaffoldResult,
@@ -160,6 +165,50 @@ export function createLocalProjects(database: HubDatabase, clock: Clock): LocalP
   };
 }
 
+export type ProjectChangeOutcome =
+  | { readonly ok: true; readonly machine: string; readonly commit: string; readonly declared: LocalProjectDeclared }
+  | { readonly ok: false; readonly status: 409 | 503; readonly reason: string; readonly machine?: string };
+
+export function declaredOn(project: Pick<LocalProject, "id" | "path" | "machines" | "active">, statuses: readonly MachineStatus[]): LocalProjectDeclared | undefined {
+  for (const status of statuses) {
+    if (!reachesLocalProject(project, status)) continue;
+    const declared = status.report?.localProjects?.find((reach) => reach.id === project.id && reach.path === project.path)?.declared;
+    if (declared !== undefined) return declared;
+  }
+  return undefined;
+}
+
+export async function changeOnMachine(
+  project: Pick<LocalProject, "id" | "path" | "machines" | "active">,
+  statuses: readonly MachineStatus[],
+  change: (declared: LocalProjectDeclared | undefined) => LocalProjectChangeRequest | string,
+  send: (machine: string, project: LocalProjectTarget, change: LocalProjectChangeRequest) => Promise<ProjectChangeResult | undefined>,
+): Promise<ProjectChangeOutcome> {
+  const candidates = statuses.filter((status) => status.report?.localProjectChanges === true && reachesLocalProject(project, status)).sort((a, b) => a.name.localeCompare(b.name));
+  const reasons: string[] = [];
+  for (const status of candidates) {
+    const declared = status.report?.localProjects?.find((reach) => reach.id === project.id && reach.path === project.path)?.declared;
+    const request = change(declared);
+    if (typeof request === "string") return { ok: false, status: 409, reason: request, machine: status.name };
+    const result = await send(status.name, { id: project.id, path: project.path }, request);
+    if (result === undefined) {
+      reasons.push(`${status.name} did not answer`);
+      continue;
+    }
+    if (result.state === "changed") return { ok: true, machine: status.name, commit: result.commit, declared: result.declared };
+    if (result.state === "unavailable") {
+      reasons.push(`${status.name}: ${result.reason}`);
+      continue;
+    }
+    return { ok: false, status: 409, reason: result.reason, machine: status.name };
+  }
+  return {
+    ok: false,
+    status: 503,
+    reason: candidates.length === 0 ? "No online machine that reaches this local project can change it." : `No machine could change the project: ${reasons.join("; ")}.`,
+  };
+}
+
 export interface ScaffoldPlace {
   readonly machine: string;
   readonly result: ScaffoldResult;
@@ -180,7 +229,7 @@ export async function scaffoldOnMachine(
     .filter((status) => reachOf(status)?.problem !== "not-absolute")
     .sort((a, b) => Number(reachOf(b)?.reachable === true) - Number(reachOf(a)?.reachable === true) || a.name.localeCompare(b.name));
   const reasons: string[] = [];
-  const project = { id: target.id, name: target.name, path: target.path };
+  const project = { id: target.id, name: target.name, path: target.path, ...(target.workstreams === undefined || target.workstreams.length === 0 ? {} : { workstreams: target.workstreams }) };
   for (const status of candidates) {
     const result = await send(status.name, project);
     if (result === undefined) {

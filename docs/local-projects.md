@@ -1,37 +1,49 @@
 # Local project structure
 
-This document specifies the standard structure of a local folder project, version 1.
-The structure was defined from first principles with the owner and folds in the [development standard](development-standard.md).
-The schemas live in `packages/protocol/src/local-project-files.ts`, and the templates the scaffold writes come from the same module.
+This document specifies the standard structure of a local folder project, version 2.
+Version 1 described one subject of work per project; the owner replaced it with a structure drawn from real local work, where one project is one job that holds several workstreams.
+The schemas live in `packages/protocol/src/local-project-files.ts` and `packages/protocol/src/local-workstreams.ts`, and the templates the scaffold writes come from the same modules.
 
 ## Layout
 
 ```text
-AGENTS.md                    short advice; names the check command; links to docs
-docs/status.md               where the work stands, where to resume, open items
-docs/decisions.md            decision records: date, title, chosen, why, other options; newest last
-docs/method.md               how the work is done; ends with the closed list of enforced rules
-inputs/<date>_<label>/       received material; append-only: new material arrives as new files
-config/                      parameters and mappings the work reads; every JSON file has a schema
-tools/                       project-specific scripts and their tests
-runs/<yyyyMMdd-HHmm>_<name>/ one folder per run, with run.json (inputs, outputs, summary)
-runs/_archive/<yyyy-MM>/     run folders moved by a consolidation, with a summary.md of one line per run
-deliverables/                promoted results, copied only from runs whose checks passed
-.superagent2/project.json    project identity, writable, read-only and append-only paths, protected files
-.superagent2/check.json      the project check command and verification scripts
-.gitattributes / .gitignore  LF for text; large binaries excluded
+AGENTS.md                                project background and advice; names the check command
+docs/status.md                           where the whole job stands
+docs/decisions.md                        project-level decision records
+inputs/<date>_<label>/                   received material for the whole job; append-only; read by every workstream
+inputs/_sources/<name>/<date>_<hash8>/   copies of registered external sources, written by the runner
+shared/                                  definitions every workstream reads, such as grids, levels, layer mappings and seed files
+.superagent2/project.json                project identity, workstreams, external sources, path rules, protected paths
+.superagent2/check.json                  the project check command and verification scripts
+.superagent2/check.mjs                   the standard check script the template declares
+.gitattributes / .gitignore              LF for text; large binaries excluded
+<workstream>/
+  docs/status.md                         where the workstream stands and where to resume
+  docs/decisions.md                      the workstream's decision records
+  docs/method.md                         how the work is done, ending with the enforced rules
+  docs/log.md                            dated work log, one entry appended per run, never cleaned
+  inputs/<date>_<label>/                 material received for this workstream; append-only
+  config/                                parameters the workstream reads; every JSON file has a schema
+  tools/                                 the workstream's scripts and their tests
+  runs/<yyyyMMdd-HHmm>_<name>/           one folder per run, with run.json
+  deliverables/                          promoted results, copied only from runs whose checks passed
+  archive/                               kept history: archived runs and adopted leftovers, cleaned periodically except logs
 ```
 
-`inputs`, `config`, `runs` and `deliverables` start with an empty `.gitkeep` so that Git keeps them.
+A workstream is one kind of work in the job, such as elevation and plan drawings, stone surface checks or an embed take-off, and the workstreams of a project run at the same time.
+A workstream folder is a first-level folder of the project and may have any name, such as `02_STN surfaces`, while its identifier is a short slug used everywhere else.
+The project-level `inputs` and `shared` folders, and each workstream's `inputs`, `config`, `tools`, `runs`, `deliverables` and `archive`, start with an empty `.gitkeep` so that Git keeps them.
 
 ## Principles
 
-- Files the owner edits (`AGENTS.md`, `config`, `docs/decisions.md`) are kept apart from generated files (`runs`).
+- Material and definitions that several workstreams read belong to the project level, and everything one workstream does stays in its folder.
+- Files the owner edits (`AGENTS.md`, `shared`, `config`, decision records) are kept apart from generated files (`runs`).
 - Inputs never change after they arrive, and every run is self-contained in its run folder.
+- External material that the team works on elsewhere, such as the wireframe model or the project drawings, is registered as a source and read in place; a run works on a copy.
 - Content holds no machine names and no absolute machine-local paths.
-- One project is one subject of work, and a project may read other projects' folders but never writes them.
 - Rules that must hold live in `.superagent2/project.json` and are enforced by code, while `AGENTS.md` is advice only.
-- Documents are one sentence per line, `tools` holds no comments, everything is in English, and line endings are LF.
+- Documents are one sentence per line, `tools` holds no comments, everything is in English, and line endings are LF; these rules apply to project-level and workstream documents and tools alike.
+- The logs, `docs/log.md`, every `run.json` and the archive summaries, are never cleaned, so that the work can be traced.
 
 ## Project declaration
 
@@ -39,28 +51,41 @@ deliverables/                promoted results, copied only from runs whose check
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | The structure version, `1` |
+| `schema` | The structure version, `2` |
 | `id` | The project identifier, `local:<slug>`, as registered in the hub |
 | `name` | The display name |
-| `writable` | Path patterns relative to the project root that a run may change |
-| `readOnly` | Path patterns relative to the project root that a run never changes |
-| `appendOnly` | Path patterns where a run may add files but never changes or deletes one that existed before; `inputs/**` when absent |
+| `workstreams` | The workstreams as `{ id, name, path }`, where `path` is a first-level folder of the project and `id` a slug unique in the project |
+| `sources` | The registered external sources as `{ name, path, kind }`, where `kind` is `file` or `folder` |
+| `writable` | Path patterns that a run may change |
+| `readOnly` | Path patterns that a run never changes |
+| `appendOnly` | Path patterns where a run may add files but never changes or deletes one that existed before |
 | `protected` | Paths, absolute or relative, inside or outside the folder, whose content must not change |
 | `binaryPatterns` | File patterns kept out of Git and marked binary |
 | `largeFileBytes` | The size above which a file is kept out of Git, 5 MiB by default |
 
-Path patterns use forward slashes, never start with `/` or a drive letter, and never contain `..`.
-The template makes `docs/status.md`, `tools`, `runs` and `deliverables` writable, `AGENTS.md`, `docs/decisions.md`, `docs/method.md`, `config` and `.superagent2` read-only, and `inputs` append-only.
-A declaration written before `appendOnly` existed reads as `inputs/**`, and an append-only pattern takes precedence over a read-only one, so such a project still accepts new inputs.
+Path patterns are relative to the project root, use forward slashes, never start with `/` or a drive letter, and never contain `..`.
+A pattern may contain the placeholder `{workstream}`, which stands for the folder of the workstream a run works in, so one declaration covers every workstream and a new workstream needs no new patterns.
+For a run without a workstream, patterns with the placeholder do not apply.
+The template makes each workstream's `docs/status.md`, `docs/log.md`, `tools`, `runs`, `deliverables` and `archive` writable, the project root's `AGENTS.md`, `docs`, `shared` and `.superagent2` and each workstream's `docs/decisions.md`, `docs/method.md` and `config` read-only, and `inputs/**` and `{workstream}/inputs/**` append-only.
+Folders of other workstreams are never changed by a run, whatever the patterns say.
+An append-only pattern takes precedence over a read-only one.
 The default binary patterns are `*.3dm`, `*.3dmbak`, `*.dwg`, `*.dxf`, `*.pdf`, `*.xlsx`, `*.docx`, `*.png`, `*.jpg` and `*.zip`.
 The writable, read-only and protected rules are enforced by the run checks, and this structure only declares them.
+
+A source path is relative to the project root and may leave the project folder with `..`, such as `../MET - Wireframe.3dm` or `../../../04-Shop-DWGs`, but is never absolute.
+Sources and protected paths are the only paths that may leave the project folder.
+Workstream folders cannot use the project-level names `AGENTS.md`, `docs`, `inputs`, `shared`, `.superagent2`, `.git`, `.gitattributes`, `.gitignore` or `node_modules`, start or end with a space or a dot, or contain a path separator.
+
+A declaration with another `schema` is not a valid structure 2 project.
+No local project existed on the owner's installations when version 2 replaced version 1, so version 1 is not read and has no migration.
 
 ## Check declaration
 
 `.superagent2/check.json` holds one `command`, run from the project root, and an optional `platform` of `windows`, `macos` or `any`.
 It may also list up to 20 `verify` scripts, each with a `name`, a `command` and an optional `platform`, which the run check runs after every run.
 A verification script is deterministic, may read a live model through MCP tools without changing it, and fails the run by exiting non-zero.
-The template declares `node tools/check.mjs`, which checks that the standard paths exist, that every JSON file in `.superagent2` and `config` parses, that every JSON file in `config` has a `<name>.schema.json` beside it, and that every run folder outside `runs/_archive` has a `run.json` that parses.
+The template declares `node .superagent2/check.mjs`, which checks that the standard paths of the project and of every declared workstream exist, that every JSON file in `.superagent2`, `shared` and each workstream's `config` parses, that every JSON file in `shared` and `config` has a `<name>.schema.json` beside it, and that every run folder in a workstream's `runs` has a `run.json` that parses.
+The script lives in `.superagent2` rather than in a workstream's `tools`, so that it belongs to the project level and no workstream run can change it.
 
 ## Git
 
@@ -71,16 +96,29 @@ Binaries stay out of Git, and Git LFS is not used.
 ## Scaffold
 
 Creating a local project with `scaffold: true` on `POST /api/local-projects`, or calling `POST /api/local-projects/<id>/scaffold` for a registered one, asks a runner to create the structure.
+The creation may name `workstreams` as a list of `{ name, id?, path? }`; the folder defaults to the name and the identifier to a slug of the name without a leading number, such as `stn-surfaces` for `02_STN surfaces`.
 The hub asks online machines that are allowed for the project and support scaffolding, starting with those that report the path reachable, and moves on when a machine cannot reach the path.
-The runner creates the folder when its parent exists, writes the folders and templates, runs `git init`, and makes one commit as `Super Agent <superagent2@local.invalid>`.
+The runner creates the folder when its parent exists, writes the project level and the named workstreams from the templates, runs `git init`, and makes one commit as `Super Agent <superagent2@local.invalid>`.
 Git runs with an empty profile, so the machine's own Git configuration, hooks and signing do not apply to that commit.
 A non-empty folder is refused and left unchanged unless it already has a valid `.superagent2/project.json` with the same identifier, which counts as already scaffolded.
 A failure after writing removes what the scaffold wrote, and the project is registered only after a successful scaffold.
-Adopting an existing non-empty folder is not supported.
+
+### Workstreams and sources
+
+`POST /api/local-projects/<id>/workstreams` with `{ name, id?, path? }` adds a workstream to a scaffolded project, and the brain's `hub_settings` action `add_local_workstream` does the same.
+A machine that reaches the folder writes the workstream from the template, adds it to `.superagent2/project.json`, and commits only those paths as `Add the workstream <name>`, leaving any other uncommitted work of the owner as it is.
+It refuses an identifier or a folder the project already declares, and a folder that already exists and is not empty; adopting existing folders is a separate operation.
+`PUT /api/local-projects/<id>/sources` with `{ sources }`, or the action `set_local_sources`, replaces the registered sources in the same way and commits `.superagent2/project.json` alone.
+The owner may also edit the declaration by hand, and the next run commits that edit as the owner's changes.
+
+The runner reads the declaration of every reachable project with a time limit and reports its workstreams and source names with the project's reach.
+`GET /api/local-projects/<id>` adds that report as `declared` when an online machine has one, so the folder stays the source of truth and the hub stores no copy.
 
 ## Runs
 
 A light task or task ticket whose project is a local project runs on a machine that reaches the folder, with the project folder as the worker's working folder.
+Each run works in one workstream of the project.
+A run in a project with exactly one workstream works in it, and a project with no workstream, or with several when the run names none, refuses the run before anything changes.
 The hub sends the project's identifier and registered path with the task, and refuses to start it when the project is not registered or not active.
 
 ### One task at a time
@@ -96,22 +134,22 @@ The runner releases it after recording the run, or when the hub removes the tick
 ### Before the worker starts
 
 The runner refuses a folder that is not a Git repository with a commit, and changes nothing in it; the owner scaffolds the project or runs `git init` and commits first.
-It also refuses a folder whose `.superagent2/project.json` is invalid or names another project.
-It then takes the lock, chooses the run folder `runs/<yyyyMMdd-HHmm>_<slug>/` from the machine's local time and the ticket title, and commits any uncommitted changes as `Owner changes before <run>`.
-It records a manifest of every file that Git does not track, with its size, modification time and SHA-256 hash, in `.superagent2/manifests/<run>.json`.
+It also refuses a folder whose `.superagent2/project.json` is missing, invalid, names another project or has no workstream for the run.
+It then takes the lock, chooses the run folder `<workstream>/runs/<yyyyMMdd-HHmm>_<slug>/` from the machine's local time and the ticket title, unique across the project, and commits any uncommitted changes as `Owner changes before <run>`.
+It records a manifest of every file that Git does not track, with its size, modification time and SHA-256 hash, and the run's workstream, in `.superagent2/manifests/<run>.json`.
 Files above 64 MiB are recorded without a hash.
-The material of the task goes in `runs/<run>/input` and the files the worker hands back in `runs/<run>/output`.
+The material of the task goes in the run folder's `input` and the files the worker hands back in its `output`.
 
 ### After the worker hands back
 
 The runner stages every change, leaving newly added files above `largeFileBytes` out of Git, and lists the added, changed and deleted files in Git against the working tree and the commit the run started from.
 It compares a new scan of the files outside Git with the manifest, reusing a recorded hash when the size and modification time are unchanged, and lists the added, changed and deleted ones.
-It writes `runs/<run>/run.json` and runs the run check described below.
+It writes `run.json` in the run folder and runs the run check described below.
 Only when the run check passes does it record the results in `run.json`, commit everything as `Run <run>: <title>` and release the lock.
-`run.json` holds the project, the run, the ticket and its reference, the title, the start and end, the outcome, the owner-changes commit and the commit the run started from, and both change lists.
+`run.json`, with `schema` 2, holds the project, the workstream, the run, the ticket and its reference, the title, the start and end, the outcome, the owner-changes commit and the commit the run started from, and both change lists.
 It also lists in `failures` every check that failed in any attempt of the run, with the check's name, its first problem line and a failure key made of the two, normalised for numbers, run names, hashes, slashes, case and spacing, so that a consolidation can tell when the same failure happened in two runs.
 The run commit is the commit that adds `run.json`, because a file cannot name the commit that contains it.
-The result in the topic lists the run folder, the commit range and the changed files.
+The result in the topic lists the workstream, the run folder, the commit range and the changed files.
 A ticket that runs again after handing back keeps its run folder and starts from the last commit.
 
 Every Git command of a run uses an empty profile, the author `Super Agent <superagent2@local.invalid>`, no hooks and no signing, as the scaffold does.
@@ -119,7 +157,9 @@ The hub's removal of a finished ticket releases the lock and leaves the project 
 
 ### Boundary rules told to the worker
 
-The worker is told the project folder and the run folder, and to read `AGENTS.md`, `docs/status.md` and `docs/method.md` first and update `docs/status.md` at the end.
+The worker is told the project folder, its workstream and the run folder, and to read `AGENTS.md`, the project's `docs/status.md` and the workstream's `docs/status.md`, `docs/method.md` and `docs/log.md` first.
+At the end it updates the workstream's `docs/status.md` and appends one entry for the run at the end of its `docs/log.md`.
+The project level, `shared`, the other workstreams and the registered sources are for reading only.
 Offline changes happen only inside the project folder.
 Files outside may be read, and copied into the folder and changed there, but are never changed offline in place.
 A document the owner has open, such as a Rhino model reached through live MCP tools, may be changed live even when its file is outside the folder.
@@ -128,14 +168,15 @@ The worker does not commit or rewrite the project's history itself.
 ### Accepted consolidation proposals
 
 A light task that applies a consolidation proposal the owner accepted carries its edits: replacing a file, appending to one, or adding a verification script to `.superagent2/check.json`.
-The runner applies edits to paths a run may not change, judged by `.superagent2/project.json`, before the owner-changes commit, so they are committed as the owner's changes, and the other edits right after the run starts, where the run check sees them.
+The runner applies edits to paths a run may not change, judged by `.superagent2/project.json` for the run's workstream, before the owner-changes commit, so they are committed as the owner's changes, and the other edits right after the run starts, where the run check sees them.
 An append that is already in the file and a verification script that is already declared are not applied twice.
 
 ### Archived runs
 
-The consolidation flow moves the folders of runs that ended more than 30 days ago, by the end time in their `run.json`, from `runs/` to `runs/_archive/<yyyy-MM>/`, never the run that holds the lock.
-It appends one line per run to `runs/_archive/<yyyy-MM>/summary.md` with the title, the outcome and the failure keys.
-When the project still has the standard `tools/check.mjs` from before archives existed, it replaces it with the current one, which skips `runs/_archive`; a changed script stays as it is.
+The consolidation flow works on the workstream of its run, which the runner gives the flow's commands in `SUPERAGENT2_WORKSTREAM` and `SUPERAGENT2_WORKSTREAM_ROOT`.
+It reads the workstream's runs and documents, and the paths in its proposals are relative to the workstream folder.
+It moves the folders of runs that ended more than 30 days ago, by the end time in their `run.json`, from `<workstream>/runs/` to `<workstream>/archive/runs/<yyyy-MM>/`, never the run that holds the lock.
+It appends one line per run to `<workstream>/archive/runs/<yyyy-MM>/summary.md` with the title, the outcome and the failure keys.
 
 ### Write boundary
 
@@ -185,11 +226,11 @@ The runner reports the attempt as failed with the kind `run-check` and the check
 The worker fixes the work and never weakens or skips a check.
 The final run commit, and any later copy into `deliverables`, happen only after the run check passes, and `run.json` holds the results of every check.
 
-A run declares expected outputs in `runs/<run>/expected.json` as `{"outputs": [{"path": "output/<file>", "schema": "<path in the project>"}]}`, with paths of outputs relative to the run folder and an optional JSON Schema.
+A run declares expected outputs in `expected.json` in its run folder as `{"outputs": [{"path": "output/<file>", "schema": "<path in the project>"}]}`, with paths of outputs relative to the run folder and an optional JSON Schema.
 Flows write this file in a later phase, and a run without it has no expected outputs.
 
 A worker backs up a binary file outside Git before it changes or deletes it, by copying it unchanged to `.superagent2/backup/<run>/` under the same relative path.
-The runner's own files, `runs/<run>/run.json`, `.superagent2/manifests/<run>.json`, the lock and the run's backups, are exempt from the path rules.
+The runner's own files, the run's `run.json`, `.superagent2/manifests/<run>.json`, the lock and the run's backups, are exempt from the path rules.
 
 JSON Schemas are validated with Ajv, using draft 2020-12 or 2019-09 when the schema's `$schema` names it and draft-07 otherwise.
 
@@ -197,18 +238,20 @@ JSON Schemas are validated with Ajv, using draft 2020-12 or 2019-09 when the sch
 
 This list is closed; anything else a project needs goes in its check command or its verification scripts.
 
-1. `writable-paths`: every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and a `writable` pattern.
+1. `writable-paths`: no changed path is in another workstream's folder, and every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and a `writable` pattern, with `{workstream}` standing for the run's workstream folder.
 2. `protected`: every protected path has the same content hash, or without a hash the same size and modification time, as before the run.
 3. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`, or, when it was deleted from a run folder, at the same place in that run's archived folder.
-4. `run-record`: `runs/<run>/run.json` exists and is a complete record of this run.
-5. `status-updated`: `docs/status.md` changed in the run.
-6. `expected-outputs`: every output the run declares exists and validates against its schema.
-7. `verify:<name>`: every verification script in `.superagent2/check.json` exits with zero.
-8. `structure`: the standard paths exist and `.superagent2/project.json` and `.superagent2/check.json` are valid.
-9. `sentences`: Markdown documents in `AGENTS.md`, `docs`, `tools` and `config` are one sentence per line.
-10. `tool-comments`: files in `tools` have no comments.
-11. `config-schemas`: every JSON file in `config` validates against the `<name>.schema.json` beside it.
-12. `decisions`: every record in `docs/decisions.md` is headed `## <yyyy-mm-dd> — <title>` and holds one or more choices as `- **Chosen:**`, `- **Why:**` and `- **Other options:**` bullets in that order.
-13. `project-command`: the command in `.superagent2/check.json` exits with zero, unless its platform differs from the machine's.
+4. `run-record`: the run's `run.json` exists and is a complete record of this run and its workstream.
+5. `status-updated`: the workstream's `docs/status.md` changed in the run.
+6. `log-updated`: the workstream's `docs/log.md` changed in the run, and its content before the run is still its beginning, so entries are only appended.
+7. `expected-outputs`: every output the run declares exists and validates against its schema.
+8. `verify:<name>`: every verification script in `.superagent2/check.json` exits with zero; it receives `SUPERAGENT2_RUN`, `SUPERAGENT2_RUN_FOLDER`, `SUPERAGENT2_WORKSTREAM` and `SUPERAGENT2_WORKSTREAM_ROOT`.
+9. `structure`: the standard paths of the project and of every declared workstream exist, `.superagent2/project.json` and `.superagent2/check.json` are valid, and every registered source is a file or folder of its declared kind; a source that cannot be found on the machine, such as one on an unreachable share, is a warning in the check's note rather than a failure.
+10. `sentences`: Markdown documents in `AGENTS.md`, `docs` and `shared`, and in each workstream's `docs`, `tools` and `config`, are one sentence per line.
+11. `tool-comments`: files in each workstream's `tools` have no comments.
+12. `config-schemas`: every JSON file in `shared` and in each workstream's `config` validates against the `<name>.schema.json` beside it.
+13. `decisions`: every record in the project's and each workstream's `docs/decisions.md` is headed `## <yyyy-mm-dd> — <title>` and holds one or more choices as `- **Chosen:**`, `- **Why:**` and `- **Other options:**` bullets in that order.
+14. `project-command`: the command in `.superagent2/check.json` exits with zero, unless its platform differs from the machine's.
 
-The project check is checks 8 to 13, and the run check is all of them.
+The project check is checks 9 to 14, and the run check is all of them.
+Every problem names its file relative to the project root, so a problem in a workstream starts with that workstream's folder, followed by the line where it has one.

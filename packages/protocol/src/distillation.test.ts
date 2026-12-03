@@ -51,7 +51,7 @@ describe("the twice rule", () => {
 
   it("requires one status proposal, a check for every repeated class and a check only for a repeated class", () => {
     const evidence: DistilEvidence = {
-      since: null, statusLimit: 4000, verifyNames: ["units"], documents: { status: 10, decisions: 10, method: 10 },
+      workstream: null, since: null, statusLimit: 4000, verifyNames: ["units"], documents: { status: 10, decisions: 10, method: 10 },
       runs: ["a", "b", "c"].map((run) => ({ run, title: run, outcome: "done" as const, endedAt: "2026-11-01T00:00:00.000Z", failures: [] })),
       repeated: [{ key: "sentences | x", check: "sentences", runs: [{ run: "a", line: "x" }, { run: "b", line: "x" }] }],
     };
@@ -86,6 +86,7 @@ describe("the consolidation flow and its proposals", () => {
     const evidence = { runs: ["a"], excerpts: [] };
     expect(projectEditsOf({ kind: "status", title: "S", content: "# Status\n\nDone.", evidence })).toEqual([{ mode: "replace", path: "docs/status.md", text: "# Status\n\nDone.\n" }]);
     expect(projectEditsOf({ kind: "decision", title: "D", record: "## 2026-11-29 — D", evidence })).toEqual([{ mode: "append", path: "docs/decisions.md", text: "\n## 2026-11-29 — D\n" }]);
+    expect(projectEditsOf({ kind: "decision", title: "D", record: "## 2026-11-29 — D", evidence }, "01_EPS drawings")).toEqual([{ mode: "append", path: "01_EPS drawings/docs/decisions.md", text: "\n## 2026-11-29 — D\n" }]);
     expect(projectEditsOf({ kind: "check", title: "C", failure: "k", name: "early", command: "node tools/early.mjs", script: { path: "tools/early.mjs", content: "x" }, rule: "R.", evidence })).toEqual([
       { mode: "replace", path: "tools/early.mjs", text: "x\n" },
       { mode: "append", path: "docs/method.md", text: "- R.\n" },
