@@ -19,7 +19,6 @@ export function configuredFeatures({ config, environment, appGateway, mailIntake
     oauthMcp: config.accessMcpAudience !== undefined,
     deviceTransfer: config.deviceTransfer === true,
     push: config.vapid !== undefined,
-    voice: !!environment.OPENAI_API_KEY?.trim(),
     officePreviews: config.converterUrl !== undefined,
     openaiCosts: !!environment.OPENAI_ADMIN_KEY?.trim(),
     appGateway,

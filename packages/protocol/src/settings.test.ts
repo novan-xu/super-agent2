@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { type MachineChoice, startingEngineTable } from "./defaults.js";
+import { HubFeatures } from "./features.js";
 import { fullOrder, ProviderOrderChange, pushServiceOf, tableCells, unofferedChanges, withCell } from "./settings.js";
+
+it("keeps supported features when a hub advertises an unrecognized feature", () => {
+  const features = { enabled: ["push", "unknown-feature", "officePreviews"], workerPrograms: ["codex"], brainProviders: ["gpt"], extraMcp: [] };
+  expect(HubFeatures.parse(features)).toEqual({ ...features, enabled: ["push", "officePreviews"] });
+});
 
 describe("provider orders", () => {
   it("completes older orders and preserves specified positions", () => {

@@ -5,7 +5,6 @@ import { receivePrinciple } from "./peer-principles.js";
 import { connectToPeer } from "./peer-link.js";
 import { createPeerStore } from "./peer-store.js";
 import { createOpenAICosts } from "./openai-costs.js";
-import { createVoice } from "./voice.js";
 import { codexMailFilter, type MailFilter } from "./mail-filter.js";
 import { extraMcpFromEnvironment } from "./extra-mcp.js";
 import { configuredFeatures } from "./features.js";
@@ -109,7 +108,6 @@ export interface HubOptions {
   readonly forgeFetch?: Fetch;
   readonly moduleForge?: (library: string) => ModuleForge | string;
   readonly gitHubBase?: string;
-  readonly liveFetch?: typeof fetch;
   readonly verificationTicker?: Ticker;
   readonly workTicker?: Ticker;
   readonly workSchedule?: (drain: () => void) => void;
@@ -744,12 +742,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       admin,
       repositories,
       localProjects,
-      ...(enabled.includes("voice") ? { voice: createVoice({
-        clock, conversations, topics: conversations.topics, repositories, credentials,
-        fetch: options.forgeFetch ?? fetch, base: options.gitHubBase,
-        apiKey: environment.OPENAI_API_KEY, model: environment.HUB_VOICE_DELEGATION_MODEL?.trim() || undefined,
-        liveFetch: options.liveFetch,
-      }) } : {}),
       refreshRepositories: repositoryDiscovery.refresh,
       flowProjects,
       flows,

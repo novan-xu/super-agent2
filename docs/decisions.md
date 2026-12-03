@@ -3799,6 +3799,8 @@ Other options were keeping receipts indefinitely or adopting the inbox's per-pro
 
 ## GPT-Live voice calls (#289)
 
+The owner retired this feature in #519.
+
 ### WebRTC negotiation
 
 The owner-only hub endpoint exchanges the browser's SDP using GPT-Live's `POST /v1/live/sessions`.
@@ -4811,3 +4813,13 @@ The alternative was to change the conversation background to OpenBot's canvas co
 - **Chosen:** Remember divider sizes separately for each preset, orientation and preview pane count.
 - **Why:** Opening a file or rotating a tablet changes the available space and the number of tracks to resize.
 - **Other options:** Reset to equal sizes on every layout change or reuse a single ratio across orientations.
+
+## 2026-12-02 — Voice call removal (#519)
+
+Remove the GPT-Live calling interface, hub endpoints and delegated actions at the owner's request.
+Confirmed call summaries remain ordinary conversation messages, and historical transcript data stays in storage without special rendering.
+The owner tried the feature and found it unnecessary.
+Keeping the call behind a switch or keeping a separate transcript viewer would retain parts of the retired feature.
+
+Ignore unknown feature names when reading settings so older peer hubs can still report their supported capabilities during an upgrade.
+The alternative was to reject the entire settings snapshot when a peer reports a feature that this version does not recognize.

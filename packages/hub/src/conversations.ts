@@ -153,7 +153,6 @@ interface OwnerMessageSource {
 }
 
 interface StreamSendOptions extends OwnerMessageSource {
-  readonly voiceTranscript?: string | undefined;
   readonly quotedMessage?: string | undefined;
   readonly scope?: TopicScope | undefined;
   readonly newTopic?: true | undefined;
@@ -173,8 +172,8 @@ export type SendOutcome = { readonly ok: true; readonly item: StreamEntry } | { 
 const notFound: SendOutcome = { ok: false, error: "not_found" };
 const conflict: SendOutcome = { ok: false, error: "conflict" };
 
-function sameMessage(stored: { readonly text: string; readonly attachments: readonly { readonly id: string }[]; readonly quote: string | null; readonly voiceTranscript?: string | undefined; readonly delegated?: boolean | undefined }, request: OwnerSend): boolean {
-  return (stored.delegated === true) === (request.delegated === true) && stored.text === request.text && stored.voiceTranscript === request.voiceTranscript && stored.quote === (request.quotedMessage ?? null)
+function sameMessage(stored: { readonly text: string; readonly attachments: readonly { readonly id: string }[]; readonly quote: string | null; readonly delegated?: boolean | undefined }, request: OwnerSend): boolean {
+  return (stored.delegated === true) === (request.delegated === true) && stored.text === request.text && stored.quote === (request.quotedMessage ?? null)
     && stored.attachments.length === request.attachments.length
     && stored.attachments.every((attachment, index) => attachment.id === request.attachments[index]?.id);
 }
@@ -286,14 +285,13 @@ const Body = z.looseObject({
   output: z.string().optional(),
   state: z.string().optional(),
   possibleMatch: z.string().optional(),
-  voiceTranscript: z.string().optional(),
   destination: z.string().optional(),
   start: z.boolean().optional(),
   questionResponse: z.object({ card: z.string(), answers: QuestionAnswers }).optional(),
 });
 
 const PendingInput = z.object({ id: z.string(), created_at: z.number().int(), body: z.string() });
-const PendingBody = z.object({ delegated: z.boolean().optional(), ownerSession: OwnerSession.optional(), message: z.string(), attachments: z.array(Attachment), scope: TopicScope, voiceTranscript: z.string().optional() });
+const PendingBody = z.object({ delegated: z.boolean().optional(), ownerSession: OwnerSession.optional(), message: z.string(), attachments: z.array(Attachment), scope: TopicScope });
 
 const SessionRow = z.object({ session: z.string().nullable(), through: z.number().int(), memory_seen: z.number().int(), memory_offered: z.number().int(), board_seen: z.number().int() });
 
@@ -356,7 +354,6 @@ function toEntry(row: EntryRow): ConversationEntry {
       return ConversationEntry.parse({
         ...base, kind: "owner", text: body.text, attachments: body.attachments ?? [], taken: row.taken === 1,
         placement: row.placement ?? "owner",
-        ...(body.voiceTranscript === undefined ? {} : { voiceTranscript: body.voiceTranscript }),
         ...(row.quote_id === null ? {} : { quotedMessage: row.quote_id }),
         ...(body.possibleMatch === undefined ? {} : { possibleMatch: body.possibleMatch }),
       });
@@ -414,18 +411,13 @@ function deliveryHistory(entry: DeliveryEntry, reference: string | undefined): s
   return `[hub] The result of ${task} (${entry.title.en}) was delivered to the owner here.${report}${files}${entry.text === null ? "" : `\n${entry.text}`}`;
 }
 
-function ownerPrompt(message: string, transcript: string | undefined) {
-  return transcript === undefined ? message
-    : `${message}\n\n<details><summary>Voice call transcript (reference only)</summary>\n\n${transcript.replace(/<\/details>/gi, "&lt;/details&gt;")}\n\n</details>`;
-}
-
 function historyItem(raw: unknown, reference: (id: number) => string | undefined): HistoryItem {
   const row = EntryRow.parse(raw);
   const entry = toEntry(row);
   const provider = row.provider === null ? null : Provider.parse(row.provider);
   switch (entry.kind) {
     case "owner":
-      return { kind: "owner", text: ownerPrompt(entry.text, entry.voiceTranscript), attachments: forBrain(entry.attachments) };
+      return { kind: "owner", text: entry.text, attachments: forBrain(entry.attachments) };
     case "chains":
       return { kind: "notice", text: "[hub] Start cards were shown to the owner." };
     case "question":
@@ -1403,7 +1395,7 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const writeOwner = (
     conversation: Conversation, message: string, attachments: readonly Attachment[],
-    { quotedMessage, possibleMatch, voiceTranscript, id, at, origin, markQuestions = true, delegated, ownerSession }: OwnerMessageSource & { origin?: "todo"; voiceTranscript?: string | undefined; quotedMessage?: string | undefined; possibleMatch?: string | undefined; id?: string; at?: number; markQuestions?: boolean } = {},
+    { quotedMessage, possibleMatch, id, at, origin, markQuestions = true, delegated, ownerSession }: OwnerMessageSource & { origin?: "todo"; quotedMessage?: string | undefined; possibleMatch?: string | undefined; id?: string; at?: number; markQuestions?: boolean } = {},
   ): string => {
     activateOwnerTopic.run(clock.now(), titleOf(message, attachments), conversation.id);
     if (markQuestions) answerByMessage(conversation.id, message);
@@ -1411,14 +1403,14 @@ export function createConversationService(options: ConversationServiceOptions): 
       ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }),
       ...(quotedMessage === undefined ? {} : { quote: quotedMessage }),
       conversation: conversation.id, kind: "owner", turn: null,
-      body: { text: message, attachments, possibleMatch, voiceTranscript, origin, delegated: delegated === true ? true : undefined, ownerSession },
-      prompt: ownerPrompt(message, voiceTranscript) + (delegated === true
+      body: { text: message, attachments, possibleMatch, origin, delegated: delegated === true ? true : undefined, ownerSession },
+      prompt: message + (delegated === true
         ? "\n[hub] The brain relayed this message on the owner's behalf. It carries no new owner confirmation."
         : "") + (origin === "todo" ? "\n[hub] This message was handed off from a to-do. Discuss the requirements and a plan with the owner before filing issues or opening any code ticket, visible task ticket, or light task; proceed only after the owner agrees in this topic." : ""),
     });
   };
 
-  const sendDirect = (topic: string | undefined, message: string, attachments: readonly Attachment[], quotedMessage?: string, id?: string, voiceTranscript?: string, source: OwnerMessageSource = {}): StreamEntry | undefined => {
+  const sendDirect = (topic: string | undefined, message: string, attachments: readonly Attachment[], quotedMessage?: string, id?: string, source: OwnerMessageSource = {}): StreamEntry | undefined => {
     const explicit = topic === undefined ? undefined : get(topic);
     if (topic !== undefined && explicit === undefined) {
       return undefined;
@@ -1428,7 +1420,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       return undefined;
     }
     const conversation = explicit ?? (quote === undefined ? undefined : get(quote.conversation));
-    return conversation === undefined ? undefined : publishOwner(writeOwner(conversation, message, attachments, { ...source, quotedMessage, voiceTranscript, ...(id === undefined ? {} : { id }) }));
+    return conversation === undefined ? undefined : publishOwner(writeOwner(conversation, message, attachments, { ...source, quotedMessage, ...(id === undefined ? {} : { id }) }));
   };
 
   const routingCandidate = (topic: string | undefined, scope: TopicScope, allowArchived = false): Conversation | undefined => {
@@ -1451,7 +1443,7 @@ export function createConversationService(options: ConversationServiceOptions): 
   };
 
   const placeOwner = (
-    id: string, at: number, { message, attachments, scope, voiceTranscript, delegated, ownerSession }: z.infer<typeof PendingBody>, conversation: Conversation | undefined,
+    id: string, at: number, { message, attachments, scope, delegated, ownerSession }: z.infer<typeof PendingBody>, conversation: Conversation | undefined,
     { repository, proposal, ownerChanged = false, pending, record, origin }: {
       repository: string | null; proposal?: RoutingProposal | undefined; ownerChanged?: boolean; pending?: Routing; record?: (topic: string) => void; origin?: "todo";
     },
@@ -1466,7 +1458,7 @@ export function createConversationService(options: ConversationServiceOptions): 
         const topic = openTopic(at, titleOf(message, attachments), scope, repository);
         conversation = toConversation(selectConversation.get(topic));
       }
-      writeOwner(conversation, message, attachments, { id, at, voiceTranscript, possibleMatch: match?.id, origin, delegated, ownerSession });
+      writeOwner(conversation, message, attachments, { id, at, possibleMatch: match?.id, origin, delegated, ownerSession });
       if (proposal !== undefined) router.record(id, conversation.id, scope.kind, proposal, at, { ownerChanged, ownerPlaced: pending === undefined });
       if (pending !== undefined) deletePending.run(id);
       record?.(conversation.id);
@@ -1494,13 +1486,13 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const streamSend = async (
     id: string, topic: string | undefined, message: string, attachments: readonly Attachment[],
-    { quotedMessage, scope = { kind: "daily" } as const, newTopic, proposal, voiceTranscript, delegated, ownerSession }: StreamSendOptions = {},
+    { quotedMessage, scope = { kind: "daily" } as const, newTopic, proposal, delegated, ownerSession }: StreamSendOptions = {},
   ): Promise<StreamEntry | undefined> => {
     if (!newTopic && proposal === undefined && (topic !== undefined || quotedMessage !== undefined)) {
-      return sendDirect(topic, message, attachments, quotedMessage, id, voiceTranscript, { delegated, ownerSession });
+      return sendDirect(topic, message, attachments, quotedMessage, id, { delegated, ownerSession });
     }
     const at = clock.now();
-    const body = { message, attachments: [...attachments], scope, voiceTranscript, delegated, ownerSession };
+    const body = { message, attachments: [...attachments], scope, delegated, ownerSession };
     if (newTopic || proposal !== undefined) {
       const destination = newTopic ? undefined : routingCandidate(topic, scope, proposal?.reopen === true && topic === proposal.decided.topic);
       if (!newTopic && destination === undefined) return undefined;
@@ -1527,13 +1519,13 @@ export function createConversationService(options: ConversationServiceOptions): 
       const item = toStreamEntry(row);
       const { entry } = item;
       const same = entry.kind === "owner"
-        && sameMessage({ text: entry.text, attachments: entry.attachments, quote: entry.quotedMessage ?? null, voiceTranscript: entry.voiceTranscript, delegated: JSON.parse(StreamRow.parse(row).body).delegated === true }, request)
+        && sameMessage({ text: entry.text, attachments: entry.attachments, quote: entry.quotedMessage ?? null, delegated: JSON.parse(StreamRow.parse(row).body).delegated === true }, request)
         && (named === undefined || corrections.resolve(named) === corrections.resolve(entry.conversation));
       return same ? { ok: true, item } : conflict;
     }
     const routing = routingSends.get(id);
     if (routing !== undefined) {
-      const same = named === undefined && sameMessage({ text: routing.body.message, attachments: routing.body.attachments, quote: null, voiceTranscript: routing.body.voiceTranscript, delegated: routing.body.delegated }, request);
+      const same = named === undefined && sameMessage({ text: routing.body.message, attachments: routing.body.attachments, quote: null, delegated: routing.body.delegated }, request);
       return same ? routing.result.then((item): SendOutcome => (item === undefined ? notFound : { ok: true, item })) : conflict;
     }
     return undefined;
@@ -1547,7 +1539,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     const id = request.id ?? randomUUID();
     const item = request.conversation === undefined
       ? await streamSend(id, request.topic, request.text, request.attachments, request)
-      : sendDirect(request.conversation, request.text, request.attachments, request.quotedMessage, id, request.voiceTranscript, request);
+      : sendDirect(request.conversation, request.text, request.attachments, request.quotedMessage, id, request);
     return item === undefined ? notFound : { ok: true, item };
   };
 

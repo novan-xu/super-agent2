@@ -5,8 +5,8 @@ import {
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
-  TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope, VoiceConfirmation, VoiceOffer,
-  VoiceToolCall, WorkerMessage, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
+  TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
+  WorkerMessage, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
 } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { Readable } from "node:stream";
@@ -31,7 +31,7 @@ const groups = {
   todo_action: "Create, edit, remove, reorder or hand off a to-do, or create, edit or reorder a to-do list.",
   topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf or answer a question card.",
   transfer_action: "Publish text or an attachment held by the hub to the transfer page, delete a transfer entry, or stage and upload file chunks.",
-  device_action: "Manage inbox sources, browser push subscriptions and voice sessions, or stage and upload attachments.",
+  device_action: "Manage inbox sources and browser push subscriptions, or stage and upload attachments.",
   remember_owner: "Add a memory the owner explicitly asks to store directly, with the given scope.",
 } as const;
 
@@ -174,7 +174,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
 
   const { admin, attachments, chains, commands, conversations, defaults, flowAction, flowProjects, flowProposals, flowRuns, flows,
     inbox, localProjects, loop, memories, modules, projectRepositories, push, repositories, reviews, runners, schedules, settings,
-    tickets, tickTickSync, todos, voice, waiting, work } = options;
+    tickets, tickTickSync, todos, waiting, work } = options;
   const attachmentChoice = (ids: readonly string[]) => ids.length === 0 ? { ok: true as const, attachments: [] } : attachments?.choose(ids);
   const messageSource = (context: Context) => context.source === "brain" ? { delegated: true }
     : { ownerSession: { subject: context.owner, origin: context.origin } };
@@ -503,16 +503,6 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     settings?.changed();
     return ok({ subscribed: false });
   }, { enabled: () => push !== undefined });
-
-  const voiceAccess = { access: "json" as const, limit: 128_000 };
-  add("device_action", "open_voice", "POST", "/api/voice/session", VoiceOffer, (_, input, ctx) =>
-    voice === undefined ? refusal(503, "unavailable") : ctx.owner === "" ? refusal(403, "forbidden") : voice.open(ctx.owner, input), voiceAccess);
-  add("device_action", "voice_tool", "POST", "/api/voice/:call/tool", VoiceToolCall, ({ call }, input, ctx) =>
-    voice === undefined ? missing() : ctx.owner === "" ? refusal(403, "forbidden") : voice.tool(ctx.owner, call, input), voiceAccess);
-  add("device_action", "confirm_voice", "POST", "/api/voice/:call/confirm", VoiceConfirmation, ({ call }, input, ctx) =>
-    voice === undefined ? missing() : ctx.owner === "" ? refusal(403, "forbidden") : voice.confirm(ctx.owner, call, input, messageSource(ctx)), { ...voiceAccess, limit: 3_200_000 });
-  add("device_action", "end_voice", "POST", "/api/voice/:call/end", empty, ({ call }, _, ctx) =>
-    voice === undefined ? missing() : ctx.owner === "" ? refusal(403, "forbidden") : voice.end(ctx.owner, call), { ...voiceAccess, ignoreBody: true });
 
   const uploadInput = z.strictObject({ offset: z.number().int().nonnegative(), data: z.base64() });
   const registerFiles = (group: Group, transfer: boolean) => {
