@@ -1248,6 +1248,8 @@ Ticket cards use OpenBot's workflow card ring, selection outline, arrival and pr
 The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
 待办 and 流程 lay out by the width of their pane rather than the window.
 待办 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
+Faint inset dividers separate its rows and hide beside a hovered, focused or drop-target row.
+Its add box is the conversation composer's single-row pill with a round `+` button, fixed at the bottom of the list column above the phone tab bar while the list scrolls above it, and hidden on a single to-do, an unavailable list and while loading.
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
 The flow's revision and check status floats over the canvas as an OpenBot HUD next to the zoom and node toolbars, and the head of 流程 is a floating bar with the same repository dropdown and the selected flow's toolbar.
 The phone tab bar opens 对话, 工单, 待办, 流程 and 其他 in that order.

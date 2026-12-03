@@ -188,6 +188,40 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
   </ul>;
 }
 
+function TodoComposer({ busy, add }: {
+  readonly busy: boolean;
+  readonly add: (title: string) => Promise<boolean>;
+}) {
+  const [title, setTitle] = useState("");
+  const field = useRef<HTMLInputElement>(null);
+  const empty = title.trim() === "";
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const submitted = title.trim();
+    if (submitted === "" || busy) return;
+    void add(submitted).then((added) => {
+      if (!added) return;
+      setTitle((current) => current.trim() === submitted ? "" : current);
+      field.current?.focus();
+    });
+  };
+  return <div className="composer-wrap todo-composer">
+    <form className="composer" data-compact="true" onSubmit={submit}>
+      <label className="composer-input-label">
+        <input ref={field} className="composer-editor-surface" name="title" value={title} placeholder={text("todo.quickAdd")} aria-label={text("todo.quickAdd")}
+          maxLength={240} autoComplete="off" onChange={(event) => setTitle(event.target.value)} />
+      </label>
+      <div className="composer-foot composer-toolbar">
+        <div className="composer-primary-actions">
+          <button className="composer-action composer-send" type="submit" aria-label={text("todo.quickAdd")} title={text("todo.quickAdd")} disabled={empty || busy}>
+            <Icon name="plus" />
+          </button>
+        </div>
+      </div>
+    </form>
+  </div>;
+}
+
 function ListManager({ lists, busy, error, apply, dialogRef, close }: {
   readonly lists: readonly TodoList[];
   readonly busy: boolean;
@@ -322,21 +356,17 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
     onClick: (event: React.MouseEvent) => followLink(event, () => choose(view)),
     "aria-current": current ? "page" as const : undefined,
   });
-  const add = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const title = read(new FormData(form), "title").trim();
-    if (!available || title === "" || today === "") return;
+  const add = async (title: string) => {
+    if (!available || today === "") return false;
     const fields = quickTodo(title, selection, today);
     const key = JSON.stringify(fields);
     const id = draft.current?.key === key ? draft.current.id : crypto.randomUUID();
     draft.current = { key, id };
-    void apply(() => todoApi.add({ ...fields, id })).then((added) => {
-      if (added === undefined) return;
-      draft.current = null;
-      form.reset();
-      if (selection === "completed") choose("inbox");
-    });
+    const added = await apply(() => todoApi.add({ ...fields, id }));
+    if (added === undefined) return false;
+    draft.current = null;
+    if (selection === "completed") choose("inbox");
+    return true;
   };
   return <div className="page todos-page">
     <div className="todo-layout">
@@ -365,21 +395,20 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
       </aside>
       <section className="todo-content" aria-labelledby="todo-view-title">
         <h2 id="todo-view-title" className="todo-heading" data-detail={focused !== undefined}>{focused !== undefined ? text("todo.details") : typeof selection === "string" ? text(`todo.view.${selection}`) : selectedList?.name ?? text("todo.lists")}</h2>
-        {focused === undefined && available && data !== null ? <form className="todo-quick" onSubmit={add}>
-          <input className="ui-input" data-size="md" name="title" placeholder={text("todo.quickAdd")} aria-label={text("todo.quickAdd")} required maxLength={240} disabled={busy} />
-          <button className="ui-button ui-button-variant-default ui-button-size-icon ui-icon-button" type="submit" aria-label={text("todo.quickAdd")} title={text("todo.quickAdd")} disabled={busy}><Icon name="plus" /></button>
-        </form> : null}
         {loadFailed ? <div className="todo-error" role="alert">{text("todo.loadFailed")} <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={refresh}>{text("todo.retry")}</button></div> : null}
+        <div className="todo-scroll">
+          {loading ? (loadFailed ? null : <div className="empty" role="status">{text("todo.loading")}</div>)
+            : focused !== undefined && selected === undefined ? <div className="empty">{text("todo.unavailable")}</div>
+            : !available ? <div className="empty">{text("todo.listUnavailable")}</div>
+            : groups.every(({ todos }) => todos.length === 0) ? <div className="empty todo-empty"><Icon name={typeof selection === "string" ? viewIcons[selection] : "folder"} />{text("todo.empty")}</div>
+            : groups.map(({ date, todos }) => <div className="todo-group" key={date ?? "open"}>
+              {date === null ? null : <h3>{dateLabel(date)}</h3>}
+              <TodoRows rows={todos} lists={lists} today={today} groupDate={date} busy={busy}
+                setEditing={setEditing} apply={apply} navigate={navigate} topicRoute={topicRoute} />
+            </div>)}
+        </div>
         {error === null || managing || editingTodo !== undefined ? null : <p className="todo-error" role="alert">{error}</p>}
-        {loading ? (loadFailed ? null : <div className="empty" role="status">{text("todo.loading")}</div>)
-          : focused !== undefined && selected === undefined ? <div className="empty">{text("todo.unavailable")}</div>
-          : !available ? <div className="empty">{text("todo.listUnavailable")}</div>
-          : groups.every(({ todos }) => todos.length === 0) ? <div className="empty todo-empty"><Icon name={typeof selection === "string" ? viewIcons[selection] : "folder"} />{text("todo.empty")}</div>
-          : groups.map(({ date, todos }) => <div className="todo-group" key={date ?? "open"}>
-            {date === null ? null : <h3>{dateLabel(date)}</h3>}
-            <TodoRows rows={todos} lists={lists} today={today} groupDate={date} busy={busy}
-              setEditing={setEditing} apply={apply} navigate={navigate} topicRoute={topicRoute} />
-          </div>)}
+        {focused === undefined && available && data !== null ? <TodoComposer busy={busy} add={add} /> : null}
       </section>
     </div>
     {editingTodo === undefined ? null : <TicketPopup className="todo-popup" label={text("todo.details")} close={() => { setEditing(null); setError(null); }}>

@@ -601,7 +601,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       view={inMore ? "more" : viewOf(route, origin)}
       desktop={desktop}
       onClick={linkedClick}
-      fill={inConversation || inTransfer || inWorkbench || inFlows || inSettings}
+      fill={inConversation || inTransfer || inWorkbench || inFlows || inSettings || route.view === "todos"}
       bare={desktop && inSettings}
       back={desktop && inSettings ? undefined : back ?? backToMore}
       heading={!desktop && section !== null ? (phoneSettingsDetail ? settingsTitle : null) ?? text(`settings.section.${section}`) : undefined}

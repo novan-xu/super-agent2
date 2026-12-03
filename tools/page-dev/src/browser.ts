@@ -36,7 +36,7 @@ const flowBar = { "project dropdown": ".flows-project", "flow bar": ".flows-bar"
 const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item", "flow header": ".flows-head" };
 const settingsMenu = { "settings menu": ".settings-page-nav", "settings links": ".settings-modal-nav-item", "close settings": ".settings-page-close" };
 const settingsBack = { "settings back link": ".top-back" };
-const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content .todo-quick", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
+const todoTargets = { "to-do views": ".todo-views a", "quick add": ".todo-content > .todo-composer .composer-editor-surface", "add button": ".todo-composer .composer-send", "to-do rows": ".todo-row", "list management": ".todo-list-manage" };
 
 const previewTimeout = 20_000;
 
