@@ -1,9 +1,10 @@
 import { text } from "@super-agent2/catalog";
-import type { PageRoute, SettingsSnapshot } from "@super-agent2/protocol";
+import { defaultPushCategorySettings, type PageRoute, type SettingsSnapshot } from "@super-agent2/protocol";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { settingsSnapshot } from "../live/fixtures.js";
+import type { PushPhase } from "../live/push.js";
 import { type SettingsActions, SettingsView } from "./SettingsView.js";
 
 const at = Date.UTC(2026, 11, 2);
@@ -20,6 +21,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
     setMachineStorage: vi.fn(async () => true),
     setMachineLoad: vi.fn(async () => true),
     setTodoReminders: vi.fn(async () => true),
+    setPushCategories: vi.fn(async () => true),
     setTickTickSync: vi.fn(async () => true),
     setOrder: vi.fn(async () => true),
     setAccount: vi.fn(async () => true),
@@ -32,17 +34,20 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
   };
 }
 
-function Harness({ start, settings, actions, phone = false }: { readonly start: PageRoute; readonly settings: SettingsSnapshot; readonly actions: SettingsActions; readonly phone?: boolean }) {
+function Harness({ start, settings, actions, phone = false, push, togglePush }: {
+  readonly start: PageRoute; readonly settings: SettingsSnapshot; readonly actions: SettingsActions; readonly phone?: boolean;
+  readonly push?: PushPhase | undefined; readonly togglePush?: (() => void) | undefined;
+}) {
   const [route, setRoute] = useState(start);
   const section = route.view === "settings" && "section" in route ? route.section : null;
   const detail = route.view === "settings" && "detail" in route ? route.detail : undefined;
   return <SettingsView phone={phone} section={section} detail={detail} settings={settings} tickets={[]} sectionCounts={{ memory: 2 }}
     appearance={{ theme: "system", accent: "orange", chatFont: "standard" }} actions={actions} memory={null} now={at}
-    navigate={(next) => { routes.push(next); setRoute(next); }} />;
+    navigate={(next) => { routes.push(next); setRoute(next); }} push={push} togglePush={togglePush} />;
 }
 
-async function show(start: PageRoute, settings: SettingsSnapshot, actions = actionsWith(), phone = false) {
-  await act(async () => root.render(<Harness start={start} settings={settings} actions={actions} phone={phone} />));
+async function show(start: PageRoute, settings: SettingsSnapshot, actions = actionsWith(), phone = false, push?: PushPhase, togglePush?: () => void) {
+  await act(async () => root.render(<Harness start={start} settings={settings} actions={actions} phone={phone} push={push} togglePush={togglePush} />));
   return actions;
 }
 
@@ -150,12 +155,59 @@ it("collects threshold edits in the save bar, resets them, flags an invalid pair
   expect(actions.notify).toHaveBeenCalledWith(text("settings.saved"), "success");
 });
 
+const notifications = (overrides: Partial<SettingsSnapshot> = {}) => settingsSnapshot({
+  todoReminders: { enabled: false, summaryTime: "08:00", timeZone: "Asia/Shanghai" },
+  pushCategories: { ...defaultPushCategorySettings, tickets: false },
+  devices: [{ id: "a1b2c3", service: "apple", createdAt: at }],
+  ...overrides,
+});
+const switchNamed = (label: string) => [...host.querySelectorAll<HTMLElement>(".ui-switch-field")]
+  .find((field) => field.querySelector(".ui-switch-label")?.textContent === label)?.querySelector<HTMLInputElement>('input[role="switch"]') ?? null;
+
 it("applies a switch at once without the save bar", async () => {
-  const actions = await show({ view: "settings", section: "todo-reminders" }, settingsSnapshot({
-    todoReminders: { enabled: false, summaryTime: "08:00", timeZone: "Asia/Shanghai" },
-  }));
-  await act(async () => host.querySelector<HTMLInputElement>('.ui-switch-field input[role="switch"]')!.click());
+  const actions = await show({ view: "settings", section: "notifications" }, notifications());
+  await act(async () => switchNamed(text("push.category.todos"))!.click());
   expect(actions.setTodoReminders).toHaveBeenCalledWith({ enabled: true });
   await frame();
   expect(saveBar()).toBeNull();
+});
+
+it("lists this device, every push category, the to-do summary time and the subscribed devices under 通知", async () => {
+  const toggle = vi.fn();
+  const actions = await show({ view: "settings", section: "notifications" }, notifications(), actionsWith(), false, "off", toggle);
+  expect([...host.querySelectorAll(".ui-switch-field .ui-switch-label")].map((label) => label.textContent)).toEqual([
+    text("push.device"), text("push.category.waiting"), text("push.category.questions"), text("push.category.tickets"), text("push.category.schedules"),
+    text("push.category.lightTasks"), text("push.category.system"), text("push.category.inbox"), text("push.category.todos"),
+  ]);
+  expect(switchNamed(text("push.category.waiting"))!.checked).toBe(true);
+  expect(switchNamed(text("push.category.tickets"))!.checked).toBe(false);
+  expect(host.querySelector<HTMLInputElement>('input[type="time"]')!.value).toBe("08:00");
+  expect(host.textContent).toContain(text("connections.devices"));
+  expect(host.textContent).toContain(text("device.apple"));
+  await act(async () => switchNamed(text("push.category.tickets"))!.click());
+  expect(actions.setPushCategories).toHaveBeenCalledWith({ tickets: true });
+  await act(async () => switchNamed(text("push.device"))!.click());
+  expect(toggle).toHaveBeenCalledOnce();
+});
+
+it("shows the device switch only where push can work, and says what to do when it cannot", async () => {
+  for (const phase of ["checking", "hidden"] as const) {
+    await show({ view: "settings", section: "notifications" }, notifications(), actionsWith(), false, phase);
+    expect(switchNamed(text("push.device"))).toBeNull();
+  }
+  await show({ view: "settings", section: "notifications" }, notifications(), actionsWith(), false, "on");
+  expect(switchNamed(text("push.device"))!.checked).toBe(true);
+  await show({ view: "settings", section: "notifications" }, notifications(), actionsWith(), false, "blocked");
+  expect(switchNamed(text("push.device"))!.disabled).toBe(true);
+  expect(host.textContent).toContain(text("push.blocked"));
+  await show({ view: "settings", section: "notifications" }, notifications(), actionsWith(), false, "install");
+  expect(switchNamed(text("push.device"))).toBeNull();
+  expect(host.textContent).toContain(text("push.install"));
+});
+
+it("opens a subscribed device from 通知 and no longer lists devices under 连接", async () => {
+  await show({ view: "settings", section: "notifications", detail: "device:a1b2c3" }, notifications());
+  expect(host.textContent).toContain("a1b2c3");
+  await show({ view: "settings", section: "connections" }, notifications());
+  expect(host.textContent).not.toContain(text("connections.devices"));
 });

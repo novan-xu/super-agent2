@@ -4878,3 +4878,25 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Chosen:** Stop treating the board toolbar as a pane header row in `pnpm layout`, and check instead that each group sits at least 8 px below the canvas top, that the groups keep to their corners and that they never overlap.
 - **Why:** The board pane's header row is its 工单 and 待办 tab row, and the gap the owner asked for means the toolbar no longer lines up with the header rows of other panes.
 - **Other options:** Keep the toolbar band 38 px tall with the HUDs hanging below it, which would leave the check measuring an invisible box.
+
+## 2026-12-03 — Notification settings (#529)
+
+- **Chosen:** A 通知 section under the personal settings group holds this device's push switch, the per-kind switches with 待办提醒 and its summary time, and the subscribed devices, replacing the 待办提醒 section and the devices list in 连接.
+- **Why:** The owner asked for one place to decide what reaches the phone, and the device switch and the device list belong next to those choices rather than on the board and among the connections.
+- **Other options:** Keep 待办提醒 as its own section and add only the new switches; keep the devices in 连接.
+
+- **Chosen:** Store the kinds as one installation-wide hub setting, all on by default, and check it in the push service before each send.
+- **Why:** Every subscribed device shares one hub, so a per-device choice would need the hub to remember each browser's preferences and would still send the same events.
+- **Other options:** Store the choice per subscription, so a phone and a computer could differ.
+
+- **Chosen:** Add a 收件和传输 kind for inbox messages and inbox file sends, which already pushed before this change.
+- **Why:** They fit none of the owner's seven kinds, and leaving them unswitchable would make the section look complete while one kind of push could not be turned off.
+- **Other options:** Fold them into 系统消息; leave them always on.
+
+- **Chosen:** A light task pushes only when it delivers, a ticket pushes when it stops only after it started and when the owner did not stop it, and a schedule's light-task results push under 定时任务完成 instead of 轻任务完成.
+- **Why:** The owner listed light tasks as delivered only, a stop the owner asked for or a ticket that never started tells the owner nothing new, and a scheduled result belongs with the schedule.
+- **Other options:** Push every stop; push a scheduled light task under both kinds.
+
+- **Chosen:** Machine and provider recoveries now push under 系统消息 as well as problems.
+- **Why:** The owner listed offline and recovered among the system messages, and with a switch the owner can silence both.
+- **Other options:** Keep pushing problems only.

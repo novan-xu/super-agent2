@@ -282,7 +282,10 @@ export interface TicketServiceOptions {
   readonly machines?: () => readonly MachineStatus[];
   readonly topicChanged?: (id: string) => void;
   readonly entryChanged?: (id: string) => void;
+  readonly ended?: (ticket: Ticket, end: TicketEnd) => void;
 }
+
+export type TicketEnd = "merged" | "delivered" | "stopped" | "deployed";
 
 export class TicketError extends Error {}
 
@@ -1021,6 +1024,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const touched = new Set<number>();
     const changedTopics = new Set<string>();
     const changedEntries: string[] = [];
+    const ends = new Map<number, TicketEnd>();
     const openTopic = (title: string, repository: string | null) => {
       const id = storeTopic(options.database, clock.now(), title, { repository });
       changedTopics.add(id);
@@ -1251,6 +1255,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       },
       deployed: (id) => {
         if (updateDeployed.run(clock.now(), id).changes > 0) {
+          ends.set(id, "deployed");
           touch(id);
         }
       },
@@ -1274,6 +1279,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         if (finishedTicketStates.includes(to)) {
           updateEnded.run(now, id);
         }
+        if (to === "merged" || to === "delivered" || to === "stopped" && current.state !== "pending" && current.state !== "waiting") ends.set(id, to);
         touched.add(id);
         return existing(id);
       },
@@ -1602,6 +1608,15 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       const ticket = get(id);
       if (ticket !== undefined) {
         announce(ticket);
+      }
+    }
+    for (const [id, end] of ends) {
+      const ticket = get(id);
+      if (ticket === undefined) continue;
+      try {
+        options.ended?.(ticket, end);
+      } catch {
+        continue;
       }
     }
     return result;

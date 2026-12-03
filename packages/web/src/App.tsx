@@ -561,6 +561,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       setMachineStorage: (name, storage) => controller.setMachineStorage(name, storage),
       setMachineLoad: (limits) => controller.setMachineLoad(limits),
       setTodoReminders: (settings) => controller.setTodoReminders(settings),
+      setPushCategories: (change) => controller.setPushCategories(change),
       setTickTickSync: (enabled) => controller.setTickTickSync(enabled),
       setOrder: (role, order) => controller.setOrder(role, order),
       setAccount: (repository, account) => controller.setAccount(repository, account),
@@ -653,8 +654,6 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
             openLinked={openLinked}
             focus={address.card ?? null}
             focused={focusCard}
-            push={pushEnabled ? push : "hidden"}
-            togglePush={togglePush}
             rearrange={rearrange}
             rearranging={rearranging}
             projects={workProjects}
@@ -706,6 +705,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           close={desktop ? back : undefined}
           pageActions={desktop && (newMemory !== null || remoteReturn !== null) ? <>{remoteReturn}{newMemory}</> : undefined}
           titleChanged={setSettingsTitle}
+          push={pushEnabled ? push : "hidden"}
+          togglePush={togglePush}
           sectionCounts={settingsCounts}
           settings={page.settings}
           tickets={page.tickets.open}

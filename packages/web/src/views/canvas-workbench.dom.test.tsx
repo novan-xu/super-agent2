@@ -12,7 +12,7 @@ const props: CanvasWorkbenchProps = {
   tickets: [first, second], waiting: { ...initialWaiting, known: true },
   actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop }, repository: undefined,
   openTicket: noop, ticketHref: (id) => `/tickets/${id}`,
-  focus: null, focused: noop, push: "hidden", togglePush: noop, rearrange: async () => true, rearranging: false,
+  focus: null, focused: noop, rearrange: async () => true, rearranging: false,
 };
 let host: HTMLDivElement;
 let root: Root;
@@ -61,7 +61,8 @@ describe("chain canvas actions", () => {
     expect(groups.map((group) => group.classList.contains("wb-toolbar-project") ? "project" : group.classList.contains("wb-toolbar-actions") ? "actions" : "other")).toEqual(["project", "actions"]);
     expect(groups[0]!.querySelector(".project-select")).not.toBeNull();
     expect([...groups[1]!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["编排", "全部开始 1"]);
-    expect(host.querySelector(".wb-toolbar")?.textContent).not.toMatch(/等待|执行|验证|合并/);
+    expect(host.querySelector(".wb-toolbar")?.textContent).not.toMatch(/等待|执行|验证|合并|通知/);
+    expect(host.querySelector('.wb-toolbar [role="switch"]')).toBeNull();
     expect([...host.querySelectorAll(".wb-phases")].map((phases) => phases.getAttribute("aria-label"))).toContain("执行");
   });
 

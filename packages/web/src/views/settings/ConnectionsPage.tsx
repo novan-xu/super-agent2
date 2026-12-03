@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import type { Device, Provider, SettingsSnapshot, TickTickSyncStatus } from "@super-agent2/protocol";
+import type { Provider, SettingsSnapshot, TickTickSyncStatus } from "@super-agent2/protocol";
 import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { featureEnabled } from "../../live/features.js";
 import { type InboxCredentials, inboxTestCommand } from "../../live/inbox.js";
@@ -28,7 +28,6 @@ const newInboxSource = "inbox:+new";
 const inboxDetail = (id: string) => `inbox:${id}`;
 const accountDetail = (account: string) => `github:${account}`;
 const brainDetail = (provider: Provider) => `brain:${provider}`;
-const deviceDetail = (id: string) => `device:${id}`;
 
 function useInboxSources(enabled: boolean): InboxSources {
   const [sources, setSources] = useState<readonly InboxSource[] | null>(null);
@@ -304,25 +303,6 @@ function BrainDetail({ row, settings, now }: { readonly row: ProviderRow; readon
   </SettingsSection>;
 }
 
-function Devices({ devices, page, now }: { readonly devices: readonly Device[]; readonly page: PageContext; readonly now: number }) {
-  return <SettingsSection title={text("connections.devices")} actions={<span className="settings-link-value num">{devices.length}</span>}>
-    {devices.length === 0 ? <Caption>{text("connections.noDevices")}</Caption> : <ItemGroup>
-      {devices.map((device) => <SettingsLinkRow key={device.id} link={page.at(deviceDetail(device.id))} label={text("settings.open", { name: text(`device.${device.service}`) })}
-        media={<Dot tone="ok" />} title={text(`device.${device.service}`)} description={text("connections.since", { time: momentOf(device.createdAt, now) })} />)}
-    </ItemGroup>}
-  </SettingsSection>;
-}
-
-function DeviceDetail({ device, now }: { readonly device: Device; readonly now: number }) {
-  useDetailTitle(text(`device.${device.service}`));
-  return <SettingsSection title={text("connections.status")}>
-    <ItemGroup>
-      <SettingsRow title={text("connections.subscribed")}><span className="settings-row-value">{momentOf(device.createdAt, now)}</span></SettingsRow>
-      <SettingsRow title={text("connections.deviceId")}><span className="settings-row-value mono settings-row-id">{device.id}</span></SettingsRow>
-    </ItemGroup>
-  </SettingsSection>;
-}
-
 export function ConnectionsPage({ settings, actions, page, detail, now }: {
   readonly settings: SettingsSnapshot;
   readonly actions: SettingsActions;
@@ -340,14 +320,11 @@ export function ConnectionsPage({ settings, actions, page, detail, now }: {
   if (account !== undefined) return <GitHubAccountDetail key={account.account} account={account} settings={settings} />;
   const brain = brainRowsOf(settings).find((row) => detail === brainDetail(row.provider));
   if (brain !== undefined) return <BrainDetail key={brain.provider} row={brain} settings={settings} now={now} />;
-  const device = featureEnabled(settings.features, "push") ? settings.devices.find((item) => detail === deviceDetail(item.id)) : undefined;
-  if (device !== undefined) return <DeviceDetail key={device.id} device={device} now={now} />;
   return <>
     {inbox.available ? <InboxSourceList inbox={inbox} page={page} /> : null}
     <AppGateway settings={settings} />
     {settings.tickTickSync === undefined ? null : <TickTickSync sync={settings.tickTickSync} now={now} actions={actions} page={page} />}
     <GitHubAccounts settings={settings} page={page} />
     <BrainLinks settings={settings} page={page} now={now} />
-    {featureEnabled(settings.features, "push") ? <Devices devices={settings.devices} page={page} now={now} /> : null}
   </>;
 }

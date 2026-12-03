@@ -20,6 +20,7 @@ import {
   type StoredWorkEvent,
   type StuckAnswer,
   type TodoReminderChange,
+  type PushCategoryChange,
   type TopicMove,
   type TopicScope,
   topicInScope,
@@ -301,6 +302,10 @@ export class PageController {
 
   setTodoReminders(change: TodoReminderChange): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setTodoReminders(change));
+  }
+
+  setPushCategories(change: PushCategoryChange): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setPushCategories(change));
   }
 
   setTickTickSync(enabled: boolean): Promise<boolean> {

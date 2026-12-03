@@ -1,4 +1,5 @@
 import type { CommandRecord, Conversation, ConversationList, OwnerEntry, Ticket, TicketHistory } from "@super-agent2/protocol";
+import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import type { Answer, Failure, HubApi } from "./api.js";
 import { holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
@@ -64,6 +65,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     setMachineStorage: (name, storage) => answer(`setMachineStorage ${name}`, storage),
     setMachineLoad: (machineLoad) => answer("setMachineLoad", settingsSnapshot({ machineLoad })),
     setTodoReminders: (change) => answer("setTodoReminders", settingsSnapshot({ todoReminders: { enabled: true, summaryTime: "09:00", timeZone: "UTC", ...change } })),
+    setPushCategories: (change) => answer("setPushCategories", settingsSnapshot({ pushCategories: { ...defaultPushCategorySettings, ...change } })),
     setTickTickSync: (enabled) => answer("setTickTickSync", settingsSnapshot({ tickTickSync: { enabled, state: enabled ? "ready" : "off", lastSync: null, log: [] } })),
     setOrder: (role, order) => answer(`setOrder ${role} ${order.join(",")}`, settingsSnapshot(role === "brain" ? { brain: { linked: true, order: [...order], providers: [] } } : { workerOrder: [...order] })),
     setAccount: (repository, account) => answer(`setAccount ${repository} ${account}`, settingsSnapshot()),

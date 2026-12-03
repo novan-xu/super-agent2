@@ -686,10 +686,10 @@ const views = {
     targets: { "to-do popup": ".todo-popup[open]", "to-do title": ".todo-popup input[name=title]", "to-do actions": ".todo-editor-actions button" },
     prepare: async (page) => { await page.locator(".todo-title").click(); },
   },
-  "todo-reminders": {
-    route: { view: "settings", section: "todo-reminders" },
-    ready: ".todo-reminder-settings input[type=time]",
-    targets: { "reminder switch": ".todo-reminder-settings .ui-switch", "summary time": ".todo-reminder-settings input[type=time]" },
+  notifications: {
+    route: { view: "settings", section: "notifications" },
+    ready: ".push-device .ui-switch",
+    targets: { "device switch": ".push-device .ui-switch", "category switches": ".push-categories .ui-switch", "summary time": ".push-categories input[type=time]" },
     phone: settingsBack,
     desktop: settingsMenu,
   },
@@ -1458,6 +1458,14 @@ async function checkLoadSettings(page: Page): Promise<void> {
   if (await cpu.inputValue() !== "75") throw new Error("The saved load threshold was lost on reload");
 }
 
+function offerPush(): void {
+  const registration = { pushManager: { getSubscription: async () => null } };
+  const worker = { register: async () => registration, ready: Promise.resolve(registration), addEventListener: () => undefined, removeEventListener: () => undefined };
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: worker });
+  Object.defineProperty(window, "PushManager", { configurable: true, value: class {} });
+  Object.defineProperty(window, "Notification", { configurable: true, value: { permission: "default", requestPermission: async () => "default" } });
+}
+
 async function visit(browser: Browser, url: string, fixture: LayoutFixture, name: ViewName, width: Width, mode: Mode): Promise<void> {
   const phone = width === "phone";
   const desktopViewport = name === "workbench-portrait" ? { width: 900, height: 1180 } : viewports.desktop;
@@ -1475,6 +1483,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
   });
   const openView = async () => {
     if (mode.kind === "screenshot" && (name === "usage" || name === "more")) await prepareAllowanceScreenshot(page);
+    if (name === "notifications") await page.addInitScript(offerPush);
     if (name === "flows-empty") await page.route("**/api/flows", async (route) => {
       try {
         if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });
@@ -1832,7 +1841,7 @@ function boardToolbarProblems(): string[] {
       const host = toolbar.closest(area)!;
       const room = host.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      const controls = [...toolbar.querySelectorAll(":scope > :is(.ui-button, .switch-label, .push-note), :scope > * > :is(.ui-button, .switch-label, .push-note)")].filter(visible)
+      const controls = [...toolbar.querySelectorAll(":scope > .ui-button, :scope > * > .ui-button")].filter(visible)
         .map((element) => ({ name: element.getAttribute("aria-label") ?? (element.textContent?.trim() || element.className), box: element.getBoundingClientRect() }));
       if (controls.length === 0) problems.push(`the ${name} toolbar has no controls`);
       if (bar.left < room.left - 0.5 || bar.right > room.right + 0.5) problems.push(`the ${name} toolbar (${bar.left.toFixed(1)}–${bar.right.toFixed(1)}) leaves its ${room.width.toFixed(0)}px pane (${room.left.toFixed(1)}–${room.right.toFixed(1)})`);
@@ -2092,7 +2101,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
   const scratch = resolve(process.env.SUPERAGENT2_ARTIFACTS_DIR || tmpdir());
   await mkdir(scratch, { recursive: true });
   const data = await mkdtemp(join(scratch, "page-layout-"));
-  const push = names.includes("connections") || names.includes("todo-reminders") || (!minimalIntegrations && names.includes("settings"));
+  const push = names.includes("notifications") || (!minimalIntegrations && names.includes("settings"));
   const child = fork(fileURLToPath(new URL("cli.js", import.meta.url)), [
     "--port", "0", "--data", data, "--brain", "none", "--push", push ? "generated" : "none", "--layout-fixture",
     ...(names.includes("connections") ? ["--ticktick-fixture"] : []),

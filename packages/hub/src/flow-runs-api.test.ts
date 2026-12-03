@@ -1,9 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
+import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Hub } from "./hub.js";
+import { createPushDevice, receivePush } from "./push-device.js";
+import { generateVapidKeys } from "./push.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { startTestHub } from "./testing/http.js";
 
@@ -39,13 +41,17 @@ let clock: TestClock;
 let key: SigningKey;
 let hub: Hub;
 let tickWork: () => void;
+let pushes: Buffer[];
+const vapid = generateVapidKeys();
 
 beforeEach(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "hub-flow-runs-"));
   key = await signingKey("key-1");
   clock = new TestClock();
+  pushes = [];
   hub = await startTestHub({
-    config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock,
+    config: { ...testConfig(dataDir), vapid }, keySource: staticKeySource(keySet(key)), clock,
+    pushFetch: (_input, init) => { pushes.push(Buffer.from(init?.body as Uint8Array)); return Promise.resolve(new Response(null, { status: 201 })); },
     workTicker: (tick) => {
       tickWork = tick;
       return () => undefined;
@@ -173,5 +179,37 @@ describe("flow runs", () => {
     expect(hub.flowRuns.plan(next.ticket)).toMatchObject({ completed: ["start", "brief"], artifactsFrom: "/runs/r1/flow", inputs: { brief: "Thank the gardener." } });
     expect((await call("POST", `/api/flows/runs/${run.ticket}/resume`, {})).status).toBe(409);
     expect(sent.length).toBeGreaterThan(0);
+  });
+
+  it("pushes a finished or failed run under 定时任务完成 only while it is on, and not the owner's own stop", async () => {
+    const device = createPushDevice();
+    expect(hub.push?.subscribe({ endpoint: "http://127.0.0.1:9/device", keys: { p256dh: device.p256dh, auth: device.auth }, applicationServerKey: vapid.publicKey }, "http://localhost")).toBe("saved");
+    const received = async () => {
+      await hub.push?.idle();
+      return pushes.map((body) => PushPayload.parse(JSON.parse(receivePush(device, body)))).sort((one, other) => one.tag.localeCompare(other.tag));
+    };
+    const flow = confirmedFlow();
+    const { show } = connectRunner();
+    const begin = async () => {
+      const run = await startRun(flow);
+      tickWork();
+      show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+      return run;
+    };
+    const deliver = (run: FlowRun) => show(run.ticket, 1, { kind: "delivered", text: "Dear gardener", files: [], report: { en: "Sent", zh: "已发送" } });
+    hub.settings.setPushCategories({ schedules: false });
+    deliver(await begin());
+    expect(await received()).toEqual([]);
+    hub.settings.setPushCategories({ schedules: true });
+    const done = await begin();
+    deliver(done);
+    const failed = await begin();
+    hub.tickets.stop(failed.ticket, { en: "The check kept failing", zh: "检查一直失败" });
+    const owned = await begin();
+    expect((await call("POST", `/api/tickets/${owned.ticket}/stop`, {})).status).toBe(202);
+    expect(await received()).toEqual([
+      { title: "Letter", body: "运行完成", url: `/flows?flow=${flow}`, tag: `flow-run:${done.ticket}` },
+      { title: "Letter", body: "运行失败：检查一直失败", url: `/flows?flow=${flow}`, tag: `flow-run:${failed.ticket}` },
+    ]);
   });
 });

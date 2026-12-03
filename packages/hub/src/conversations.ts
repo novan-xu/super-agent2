@@ -201,6 +201,7 @@ export interface ConversationServiceOptions {
   readonly order?: () => readonly Provider[] | undefined;
   readonly routing?: RoutingOptions;
   readonly lightTaskContext?: (topic: string, message: string) => string;
+  readonly asked?: (topic: Conversation, entry: string, questions: readonly Question[]) => void;
 }
 
 export interface MemoryBriefing {
@@ -1669,7 +1670,10 @@ export function createConversationService(options: ConversationServiceOptions): 
     },
     askOwner: (conversation, turn, questions) => {
       if (!known(conversation, turn)) return undefined;
-      return addEntry({ conversation, turn, kind: "question", body: { questions, answer: null } });
+      const entry = addEntry({ conversation, turn, kind: "question", body: { questions, answer: null } });
+      const topic = get(conversation);
+      if (topic !== undefined) options.asked?.(topic, entry, questions);
+      return entry;
     },
     withdrawQuestion: (id, reason) => {
       if (withdrawQuestion.run(reason, clock.now(), id).changes === 0) {

@@ -4,13 +4,11 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { canvasOf, type CanvasChain, type CanvasSection } from "../live/canvas.js";
 import { graphOf, type GraphRow } from "../live/canvas-graph.js";
 import { canStartCard } from "../live/choice.js";
-import { offersSwitch, type PushPhase } from "../live/push.js";
 import { kindKey, phaseLooks, ticketPhase, whereOf } from "../live/phase.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
-import { SwitchLabel } from "../ui/Switch.js";
 import { HoldCard } from "./HoldCard.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { StartCard } from "./StartCard.js";
@@ -36,8 +34,6 @@ export interface CanvasWorkbenchProps {
   readonly ticketHref: (ticket: number) => string;
   readonly focus: string | null;
   readonly focused: (repository: string | null | undefined, ticket?: number) => void;
-  readonly push: PushPhase;
-  readonly togglePush: () => void;
   readonly rearrange: () => Promise<boolean>;
   readonly rearranging: boolean;
 }
@@ -132,12 +128,10 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
           <ProjectSelect className="wb-project" projects={props.projects ?? []} selected={repository} select={props.selectRepository} />
         </div>}
         <div className="wb-toolbar-bar wb-toolbar-actions canvas-hud">
-          {offersSwitch(props.push) ? <SwitchLabel className="wb-push" label={text("push.label")} checked={props.push === "on" || props.push === "working"} disabled={props.push === "blocked" || props.push === "working"} toggle={props.togglePush} /> : props.push === "install" ? <p className="push-note">{text("push.install")}</p> : null}
           <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm wb-rearrange" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
           {startable.length === 0 ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm wb-start-all" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}
         </div>
       </div>
-      {props.push === "blocked" ? <p className="push-note">{text("push.blocked")}</p> : null}
       {section("running")}
       {ownerCards.length + questionCards.length + canvas.waits.length === 0 ? null : <section className="wb-owner wb-section">
         <h2>{text("waiting.title")}</h2>

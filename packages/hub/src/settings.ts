@@ -4,6 +4,7 @@ import {
   type BrainSettings,
   type Device,
   defaultMachineLoadSettings,
+  defaultPushCategorySettings,
   defaultTodoReminderSettings,
   type EngineTable,
   type HubFeatures,
@@ -13,6 +14,8 @@ import {
   MachineLoadSettings,
   Provider,
   ProviderOrderChange,
+  type PushCategoryChange,
+  PushCategorySettings,
   pushServiceOf,
   type SettingsSnapshot,
   startingBrainOrder,
@@ -45,6 +48,8 @@ export interface Settings {
   setLoadSettings(settings: MachineLoadSettings): void;
   todoReminders(): TodoReminderSettings;
   setTodoReminders(change: TodoReminderChange): void;
+  pushCategories(): PushCategorySettings;
+  setPushCategories(change: PushCategoryChange): void;
   changed(): void;
   subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void;
   close(): void;
@@ -70,6 +75,7 @@ export interface SettingsOptions {
 const orderKeys = { brain: "brain_order", worker: "worker_order" };
 const loadKey = "machine_load";
 const reminderKey = "todo_reminders";
+const categoryKey = "push_categories";
 
 const ValueRow = z.object({ value: z.string() });
 const DeviceRow = z.object({ endpoint: z.string(), created_at: z.number().int() });
@@ -139,6 +145,17 @@ export function createSettings(options: SettingsOptions): Settings {
     }
   };
 
+  const pushCategories = (): PushCategorySettings => {
+    const row = selectSetting.get(categoryKey);
+    if (row === undefined) return defaultPushCategorySettings;
+    try {
+      const stored = PushCategorySettings.partial().safeParse(JSON.parse(ValueRow.parse(row).value));
+      return stored.success ? { ...defaultPushCategorySettings, ...stored.data } : defaultPushCategorySettings;
+    } catch {
+      return defaultPushCategorySettings;
+    }
+  };
+
   const snapshot = (): SettingsSnapshot => {
     const conversations = options.conversations();
     const subscriptions = options.defaults.subscriptions();
@@ -161,7 +178,7 @@ export function createSettings(options: SettingsOptions): Settings {
       subscriptions: [subscriptions.codex, subscriptions.claude],
       unavailable: options.defaults.unavailable(),
       devices: devices(),
-      ...(options.pushKey === undefined ? {} : { todoReminders: { ...todoReminders(), timeZone: options.database.ticketTimeZone } }),
+      ...(options.pushKey === undefined ? {} : { todoReminders: { ...todoReminders(), timeZone: options.database.ticketTimeZone }, pushCategories: pushCategories() }),
       ...(appGateway === undefined ? {} : { appGateway }),
       ...(tickTickSync === undefined ? {} : { tickTickSync }),
       ...(features === undefined ? {} : { features }),
@@ -229,6 +246,11 @@ export function createSettings(options: SettingsOptions): Settings {
     todoReminders,
     setTodoReminders: (change) => {
       upsertSetting.run(reminderKey, JSON.stringify({ ...todoReminders(), ...change }), options.clock.now());
+      changed();
+    },
+    pushCategories,
+    setPushCategories: (change) => {
+      upsertSetting.run(categoryKey, JSON.stringify({ ...pushCategories(), ...change }), options.clock.now());
       changed();
     },
     changed,

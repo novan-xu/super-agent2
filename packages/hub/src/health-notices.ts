@@ -62,7 +62,7 @@ export function createHealthNotices(options: {
         candidates.set(`provider:${mark.program}`, { kind: "provider", description: oneLine(`${mark.program}: ${mark.reason || "unavailable"}`), delay: mark.category === "overload" || overloadWords.test(mark.reason) ? grace : 0 });
       }
       const existing = new Map(all.all().map((row) => { const value = Incident.parse(row); return [value.key, value] as const; }));
-      const notices: { result: ReturnType<ConversationService["writeHealthNotice"]>; message: string; key: string; start: boolean }[] = [];
+      const notices: { result: ReturnType<ConversationService["writeHealthNotice"]>; message: string; key: string }[] = [];
       db.exec("BEGIN IMMEDIATE");
       try {
         for (const [key, candidate] of candidates) {
@@ -73,7 +73,7 @@ export function createHealthNotices(options: {
           if (old?.recovered_since !== null && old?.recovered_since !== undefined) pendingRecovery.run(null, key);
           if (active && old?.active !== 1) {
             const message = text("notice.healthProblem", { description: candidate.description });
-            notices.push({ result: options.conversations.writeHealthNotice(message), message, key, start: true });
+            notices.push({ result: options.conversations.writeHealthNotice(message), message, key });
           }
         }
         for (const [key, old] of existing) {
@@ -91,7 +91,7 @@ export function createHealthNotices(options: {
           remove.run(key);
           if (old.active === 1) {
             const message = text("notice.healthRecovered", { description: old.description });
-            notices.push({ result: options.conversations.writeHealthNotice(message), message, key, start: false });
+            notices.push({ result: options.conversations.writeHealthNotice(message), message, key });
           }
         }
         db.exec("COMMIT");
@@ -101,7 +101,7 @@ export function createHealthNotices(options: {
       }
       for (const notice of notices) {
         options.conversations.publishHealthNotice(notice.result);
-        if (notice.start && notice.result.topics[0] !== undefined) options.push?.health(notice.message, notice.result.topics[0], notice.key);
+        if (notice.result.topics[0] !== undefined) options.push?.health(notice.message, notice.result.topics[0], notice.key, notice.result.entries[0]);
       }
     } catch (error) {
       options.report(`Checking machine and provider health failed: ${String(error)}`);

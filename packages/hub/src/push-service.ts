@@ -1,7 +1,8 @@
-import { pagePath, type PushPayload, type PushSubscriptionRequest } from "@super-agent2/protocol";
+import { text } from "@super-agent2/catalog";
+import { pagePath, type PushCategory, type PushPayload, type PushSubscriptionRequest } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
-import { createNotifier, fitsPush, type Notifier } from "./notifier.js";
+import { createNotifier, fitsPush, fitted, type Notifier } from "./notifier.js";
 import { createPushSender, type VapidKeys } from "./push.js";
 import { acceptableSubscription, createSubscriptionStore } from "./subscriptions.js";
 import type { Waiting } from "./waiting.js";
@@ -18,8 +19,9 @@ export interface PushService {
   unsubscribe(endpoint: string): boolean;
   inbox(source: string, message: string, topic: string): void;
   transfer(source: string, files: readonly string[], entry: number): void;
-  health(message: string, topic: string, key: string): void;
+  health(message: string, topic: string, key: string, entry?: string): void;
   flow(title: string, message: string, url: string, tag: string): void;
+  notify(category: PushCategory, payload: PushPayload): void;
   hasSubscribers(): boolean;
   todo(payload: PushPayload): Promise<void>;
   idle(): Promise<void>;
@@ -32,6 +34,7 @@ export interface PushServiceOptions {
   readonly settings: PushSettings;
   readonly fetch: typeof fetch;
   readonly waiting: Waiting;
+  readonly allowed?: (category: PushCategory) => boolean;
 }
 
 export function createPushService(options: PushServiceOptions): PushService {
@@ -44,11 +47,13 @@ export function createPushService(options: PushServiceOptions): PushService {
     clock: options.clock,
     stopped: stopping.signal,
   });
+  const allowed = (category: PushCategory) => options.allowed?.(category) ?? true;
   const notifier: Notifier = createNotifier({
     waiting: options.waiting,
     store,
     sender,
     vapidKey: options.settings.publicKey,
+    allowed: () => allowed("waiting"),
   });
   const pending = new Set<Promise<void>>();
   const send = (payload: PushPayload) => {
@@ -74,16 +79,21 @@ export function createPushService(options: PushServiceOptions): PushService {
     unsubscribe: (endpoint) => store.remove(endpoint),
     hasSubscribers: () => store.list(options.settings.publicKey).length > 0,
     todo: send,
-    health: (message, topic, key) => {
-      send({ title: "System", body: [...message].slice(0, 160).join(""), url: pagePath({ view: "conversations", conversation: topic, scope: { kind: "daily" } }), tag: `health:${key}` });
+    notify: (category, payload) => {
+      if (allowed(category)) void send(fitted(payload));
+    },
+    health: (message, topic, key, entry) => {
+      if (!allowed("system")) return;
+      void send(fitted({ title: text("push.system.title"), body: message, url: pagePath({ view: "conversations", conversation: topic, scope: { kind: "daily" }, ...(entry === undefined ? {} : { entry }) }), tag: `health:${key}` }));
     },
     flow: (title, message, url, tag) => {
-      send({ title, body: [...message].slice(0, 160).join(""), url, tag });
+      if (allowed("waiting")) void send(fitted({ title, body: message, url, tag }));
     },
     inbox: (source, message, topic) => {
-      send({ title: source, body: [...message].slice(0, 160).join(""), url: pagePath({ view: "conversations", conversation: topic, scope: { kind: "daily" } }), tag: `inbox:${topic}` });
+      if (allowed("inbox")) void send(fitted({ title: source, body: message, url: pagePath({ view: "conversations", conversation: topic, scope: { kind: "daily" } }), tag: `inbox:${topic}` }));
     },
     transfer: (source, files, entry) => {
+      if (!allowed("inbox")) return;
       const names = files.map((name) => [...name]);
       const payload = (limit: number): PushPayload => ({
         title: source,

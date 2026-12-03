@@ -50,7 +50,7 @@ export function unofferedChanges(next: EngineTable, current: EngineTable, machin
   );
 }
 
-export const settingsSections = ["machines", "repositories", "models", "appearance", "connections", "usage", "history", "memory", "todo-reminders"] as const;
+export const settingsSections = ["machines", "repositories", "models", "appearance", "connections", "usage", "history", "memory", "notifications"] as const;
 export const SettingsSection = z.enum(settingsSections);
 export type SettingsSection = z.infer<typeof SettingsSection>;
 
@@ -133,6 +133,26 @@ export type PushServiceName = z.infer<typeof PushServiceName>;
 export const Device = z.object({ id: z.string().min(1), service: PushServiceName, createdAt: z.number().int() });
 export type Device = z.infer<typeof Device>;
 
+export const pushCategories = ["waiting", "questions", "tickets", "schedules", "lightTasks", "system", "inbox"] as const;
+export const PushCategory = z.enum(pushCategories);
+export type PushCategory = z.infer<typeof PushCategory>;
+export const PushCategorySettings = z.strictObject({
+  waiting: z.boolean(),
+  questions: z.boolean(),
+  tickets: z.boolean(),
+  schedules: z.boolean(),
+  lightTasks: z.boolean(),
+  system: z.boolean(),
+  inbox: z.boolean(),
+});
+export type PushCategorySettings = z.infer<typeof PushCategorySettings>;
+export const defaultPushCategorySettings: PushCategorySettings = {
+  waiting: true, questions: true, tickets: true, schedules: true, lightTasks: true, system: true, inbox: true,
+};
+export const PushCategoryChange = PushCategorySettings.partial().refine((given) => Object.keys(given).length > 0);
+export type PushCategoryChange = z.infer<typeof PushCategoryChange>;
+export const pushCategorySettingsPath = "/api/settings/push-categories";
+
 export function pushServiceOf(endpoint: string): PushServiceName {
   let host: string;
   try {
@@ -170,6 +190,7 @@ export type AppGatewayStatus = z.infer<typeof AppGatewayStatus>;
 export const SettingsSnapshot = z.object({
   tickTickSync: TickTickSyncStatus.optional(),
   todoReminders: TodoReminderStatus.optional(),
+  pushCategories: PushCategorySettings.optional(),
   features: HubFeatures.optional(),
   machines: z.array(MachineStatus),
   machineLoad: MachineLoadSettings.optional(),
