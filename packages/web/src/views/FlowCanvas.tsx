@@ -25,6 +25,7 @@ export interface FlowCanvasProps {
   readonly saveLayout: (node: string, position: Point) => void;
   readonly dispatch: (action: FlowEditAction) => void;
   readonly tools?: ReactNode;
+  readonly inspector?: ReactNode;
 }
 
 const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
@@ -90,7 +91,7 @@ function Ports({ node, side, connected, pending }: {
   </ul>;
 }
 
-export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, dispatch, saveLayout, flows, tools }: FlowCanvasProps) {
+export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, dispatch, saveLayout, flows, tools, inspector }: FlowCanvasProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
@@ -249,6 +250,13 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
   };
   const pendingStart = pending === null ? undefined : endpoint(pending.from, "output");
 
+  const anchor = selected !== null && "node" in selected && positions.has(selected.node) ? shownPosition(selected.node) : undefined;
+  const panelWidth = Math.max(0, Math.min(320, size.width - 16));
+  const nodeX = anchor === undefined ? size.width : camera.x + anchor.x * camera.scale;
+  const right = nodeX + nodeWidth * camera.scale + 8;
+  const panelX = Math.max(8, Math.min(size.width - panelWidth - 8, right + panelWidth + 8 <= size.width ? right : nodeX - panelWidth - 8));
+  const panelY = anchor === undefined ? 0 : camera.y + anchor.y * camera.scale;
+
   return <div className="flows-board">
     <div className="flow-viewport" ref={viewport} data-panning={panning || undefined} tabIndex={0} aria-label={text("flows.canvas")}
       onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
@@ -320,6 +328,11 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
         })}
       </div>
     </div>
+    {inspector == null ? null : <aside className="flow-inspector-overlay" aria-label={text("flows.inspector")}
+      style={{ left: panelX, width: panelWidth, "--node-y": `${panelY}px` } as CSSProperties}>
+      <button type="button" className="sidebar-icon-button" aria-label={text("flows.form.close")} onClick={() => dispatch({ type: "select", selected: null })}><Icon name="x" /></button>
+      {inspector}
+    </aside>}
     <div className="flow-hud flow-hud-zoom" role="group" aria-label={text("flows.zoom")}>
       <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flow-zoom-out" aria-label={text("flows.zoomOut")} title={text("flows.zoomOut")} disabled={camera.scale <= minScale} onClick={() => zoomFromCenter(1 / zoomStep)}><Icon name="minus" /></button>
       <output>{Math.round(camera.scale * 100)}%</output>

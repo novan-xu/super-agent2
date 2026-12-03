@@ -71,7 +71,10 @@ describe("workspace links", () => {
     expect(activeTab(selected, 1)?.selectedTicket).toBe(7);
     expect(selected.ticket).toEqual({ origin: "tickets", address: { route: { view: "ticket", ticket: 7 } } });
     const flows = showPage(selected, { route: { view: "flows" } });
-    expect(flows.flows.address.route).toEqual({ view: "flows", repository });
+    expect(flows.flows.address.route).toEqual({ view: "flows" });
+    const filtered = change(flows, 1, { view: "flows", repository: second });
+    expect(filtered.repository).toBe(repository);
+    expect(followProject(filtered, null).flows.address.route).toEqual({ view: "flows", repository: second });
     expect(showPage(flows, { route: { view: "todos" } }).conversation).toBe(selected.conversation);
   });
 });

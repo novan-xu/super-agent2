@@ -1764,6 +1764,18 @@ export const migrations: readonly Migration[] = [
     version: 93,
     sql: `ALTER TABLE health_incidents ADD COLUMN recovered_since INTEGER;`,
   },
+  {
+    version: 94,
+    sql: `
+      ALTER TABLE flows ADD COLUMN schedule_topic TEXT;
+      UPDATE flows SET schedule_topic = topic, topic = NULL
+      WHERE deleted = 0 AND topic IS NOT NULL AND rowid NOT IN (
+        SELECT min(f.rowid) FROM flows f JOIN conversations c ON c.id = f.topic
+        WHERE f.deleted = 0 AND f.project = coalesce(c.repository, '') COLLATE NOCASE AND c.merged_into IS NULL GROUP BY f.topic
+      );
+      CREATE UNIQUE INDEX flows_active_topic ON flows(topic) WHERE deleted = 0 AND topic IS NOT NULL;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

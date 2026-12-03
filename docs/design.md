@@ -491,7 +491,7 @@ Service-triggered schedules use `{ "trigger": "<source>" }` and have no next run
 A single run uses an absolute timestamp and keeps its history after completion.
 The schedule records who confirmed its plan and when.
 
-During an active owner turn, the brain calls `propose_schedule` with an English instruction, which creates a flow in the turn's topic or a pending revision of the schedule's flow, and briefly links to it on 流程.
+During an active owner turn, the brain calls `propose_schedule` with an English instruction, which creates a flow or a pending revision of the schedule's flow, and briefly links to it on 流程.
 The owner confirms, edits and confirms, or discards the pending revision on the canvas.
 The hub applies a confirmed revision as a new schedule or revision and posts a confirmation notice in the flow's topic.
 `list_schedules` reads the schedules and the flows with pending revisions, and `pause_schedule`, `resume_schedule` and `delete_schedule` act on a flow's triggers by its ID, whether the brain or a worker runs its step.
@@ -1075,16 +1075,23 @@ The hub sends `flows.changed` with the flow and its project on the live connecti
 
 ### Flow editor and conversation
 
-On a desktop, 流程 shows the project's flows, a canvas of the selected flow and a side pane that switches between the node settings and the flow's conversation.
+On a desktop, 流程 keeps a searchable flow list on the left, the selected flow's canvas in the middle and its conversation on the right.
+The list groups flows under their project alias or 日常 and can show only flows with triggers.
+Selecting a flow opens its address and selects its header tab, including when a link points outside the current project filter.
+Open flow tabs and the two adjustable column widths are remembered per installation, and closing a tab leaves its flow in the list.
+Opening a flow restores its archived topic.
 The canvas adds nodes of every kind from a palette, moves them, connects an output port to an input port by dragging, and deletes the selection, with undo and redo in the page.
-The settings pane edits the selected node's title, prompt, command, trigger, source, destination, ports and connections, or the flow's title and description.
+A floating inspector beside the selected node edits its title, prompt, command, trigger, source, destination, ports and connections and closes on Escape or deselection.
+The canvas details panel holds the flow title and description, run history, approvals, schedule review, proposals and revisions.
 The page runs the same validation as the hub and marks the nodes and edges a problem concerns.
 Saving proposes a revision based on the revision the canvas loaded, and confirm and discard act on the latest pending revision.
 The revision history shows each revision's state, origin and a summary of the nodes and edges it added, removed or changed.
 A pending revision is shown with the nodes and edges it adds or changes highlighted against the confirmed revision.
 A phone shows the flow list and each flow as its steps in run order with their ports, read-only.
 
-Each flow has its own topic in its project, created with the flow.
+Each flow has its own topic in its project.
+A schedule flow can reuse its proposing topic when it belongs to the same project and no other flow owns it.
+Schedule notices and scheduled work keep their originating topic when the editor needs a separate conversation.
 In any topic turn the brain can read or propose a revision of any flow by ID.
 Without an ID, `read_flow` reads the topic's own flow, lists the flows of the topic's project, or lists all flows in a topic with neither.
 Passing `all: true` without an ID lists all flows from any topic.
@@ -1273,7 +1280,8 @@ The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion,
 Faint inset dividers separate its rows and hide beside a hovered, focused or drop-target row.
 Its add box is the conversation composer's single-row pill with a round `+` button, fixed at the bottom of the list column above the phone tab bar while the list scrolls above it, and hidden on a single to-do, an unavailable list and while loading.
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
-The flow's revision and check status floats over the canvas as an OpenBot HUD next to the zoom and node toolbars, and the head of 流程 is a floating bar with the same repository dropdown and the selected flow's toolbar.
+Only the shared pane tab row sits above the flow canvas.
+The project dropdown floats at the top left and the save, review, run, details and more actions float at the top right, with zoom and node tools at the bottom.
 The phone tab bar opens 对话, 工单, 待办, 流程 and 其他 in that order.
 The 其他 page groups flows, remote access, settings and system status in OpenBot's inset link groups.
 设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
@@ -1305,7 +1313,8 @@ A changed arrangement cannot be started from its older card.
   A timed push links to its task, and the daily push opens 今天.
   The hub claims each reminder before dispatch and catches up on missed due times for up to three hours while the tasks are still open.
 - 流程 is a project page with the flow list, the canvas editor and each flow's conversation, as described in [Flow editor and conversation](#flow-editor-and-conversation).
-  It follows the shared repository selection through the same dropdown as 工单, which lists repositories and local projects after 全部 and 日常.
+  Its project dropdown lists repositories and local projects after 全部 and 日常 and remembers its own selection per installation.
+  The flow list’s add menu creates flows or imports an exported flow into the selected project.
   A flow created under 全部 or 日常 has no project, and a flow created under a repository or local project belongs to it.
   The page no longer uses the separate pins of the hub's `flow_projects` table, which `POST /api/flows/pin` and `POST /api/flows/order` still change.
   The `+` menu of the repository list on 代码 lists the unpinned repositories and offers 新仓库项目 and 新本地项目.
@@ -1342,7 +1351,7 @@ A changed arrangement cannot be started from its older card.
   The rows show the remaining percentage and reset time for each window, with a warning below 30% and a critical state below 10%.
   Desktop ticket details open in a dialog over the workspace and can be shared by URL.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
-  The repository list, header tabs, board and flows dropdowns share the same selection in both directions.
+  The conversation repository list, its header tabs and the board dropdown share the same selection in both directions.
   Selecting a ticket opens its topic in the conversation and selects the corresponding repository on the board.
 - On phones the bottom navigation shows 对话, 工单, 待办, 流程 and 其他 in that order.
   其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.

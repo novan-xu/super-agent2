@@ -78,7 +78,11 @@ describe("moving schedules into flows", () => {
     expect(started.flows.get("20000000-0000-4000-8000-000000000003")).toBeUndefined();
 
     const proposed = started.flows.get("30000000-0000-4000-8000-000000000002")!;
-    expect(proposed).toMatchObject({ project: "owner/backups", topic: "10000000-0000-4000-8000-000000000001", confirmedRevision: null, pending: 1, scheduled: false });
+    expect(proposed).toMatchObject({ project: "owner/backups", confirmedRevision: null, pending: 1, scheduled: false });
+    expect(proposed.topic).not.toBe(flow.topic);
+    expect(started.conversations.get(proposed.topic!)?.repository).toBe("owner/backups");
+    started.flows.confirm(proposed.id, 1);
+    expect(started.schedules.list().schedules.find(({ id }) => id === proposed.id)?.topic).toBe(flow.topic);
     expect(started.database.connection.prepare("SELECT count(*) AS count FROM schedule_proposals").get()).toEqual({ count: 0 });
   });
 

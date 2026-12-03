@@ -4980,3 +4980,13 @@ Other options were to keep a separate width for each page or share the width bet
 - **Chosen:** List all flows by default in unassigned topics without a flow and offer `read_flow` with `all: true` when a topic already has a flow or project default.
 - **Why:** This lets the brain discover any flow's ID in the topic where the owner mentions it while preserving the existing defaults.
 - **Other options:** List only flows without a project by default in unassigned topics, or limit discovery across projects to unassigned topics.
+
+## 2026-12-03 — Flow tabs and conversations (#544)
+
+A schedule flow reuses its proposing topic when that topic belongs to the same project and is available.
+When another flow already owns the topic, the hub creates an editor conversation and keeps the original topic for schedule notices and execution.
+On upgrade, the first eligible flow keeps a shared topic so existing discussions remain accessible, and the other flows get their own topics.
+Moving schedule deliveries to the new conversations would have changed where existing scheduled work appears.
+
+The list’s add menu imports an export as a new flow in the filtered project, and the canvas menu imports it as a revision of the open flow.
+Keeping both entry points lets the owner copy a flow or update one without creating a temporary empty flow.
