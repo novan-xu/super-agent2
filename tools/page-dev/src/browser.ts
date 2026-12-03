@@ -337,7 +337,6 @@ const views = {
         await page.locator('.tabbar a[href="/tickets"]').click();
         return;
       }
-      await page.setViewportSize({ width: 900, height: 1180 });
       const canvas = page.locator(".wb-canvas");
       const conversation = page.locator(".conv");
       await showLinkedWorkbench(page);
@@ -517,13 +516,13 @@ const views = {
   },
   "code-preview": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
-    ready: ".msg-files .z-badge",
+    ready: ".stream .msg-files .z-badge:visible",
     targets: {},
     after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.html }), "html"),
   },
   "daily-preview": {
     route: { view: "daily", conversation: null },
-    ready: ".msg-files .z-badge",
+    ready: ".stream .msg-files .z-badge:visible",
     targets: {},
     prepare: openAggregateOnPhone,
     after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.image }), "image"),
@@ -536,7 +535,7 @@ const views = {
   },
   transfer: {
     route: { view: "transfer" },
-    ready: ".msg-files .z-badge",
+    ready: ".stream .msg-files .z-badge:visible",
     targets: { ...composer, "transfer attachment": ".msg-files .z-badge" },
     phone: { "recent files button": ".conv-pick" },
     desktop: { "file picker": ".conv-pick" },
@@ -636,7 +635,12 @@ const views = {
     ready: ".todo-row",
     targets: { ...todoTargets, "hand-off": ".todo-topic .ui-button", "source topic": ".todo-source-topic" },
     desktop: { "panes": ".workspace-pane" },
-
+    prepare: async (page, width) => {
+      if (width === "desktop") {
+        await page.locator('.repository-row[data-project="repo:demo/garden-notes"]').waitFor();
+        await page.locator(".conv-main .stream .msg-text").first().waitFor();
+      }
+    },
   },
   "todos-planned": {
     route: { view: "todos", selection: "planned" },
@@ -938,9 +942,9 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
           const issues: string[] = [];
           const rail = document.querySelector(".side")!.getBoundingClientRect();
           const status = document.querySelector(".rail-status")?.getBoundingClientRect();
-          const tools = document.querySelector(".workspace-grid")!.getBoundingClientRect();
+          const grid = document.querySelector(".workspace-grid")!.getBoundingClientRect();
           if (rail.width !== 52 || status === undefined || status.right > rail.right || status.top < innerHeight / 2
-            || rail.right > tools.left || document.querySelector(".conv-toolbar .brain-chip")) issues.push("Rail or connection status is misplaced");
+            || rail.right > grid.left || document.querySelector(".conv-toolbar .brain-chip")) issues.push("Rail or connection status is misplaced");
           for (const conversation of document.querySelectorAll(".conv--topics:not([data-panel=closed])")) {
             if (conversation.getBoundingClientRect().width <= 581) continue;
             const list = conversation.querySelector(".repository-browser")!.getBoundingClientRect();
@@ -1388,9 +1392,9 @@ async function checkLoadSettings(page: Page): Promise<void> {
 
 async function visit(browser: Browser, url: string, fixture: LayoutFixture, name: ViewName, width: Width, mode: Mode): Promise<void> {
   const phone = width === "phone";
-  const viewport = mode.kind !== "screenshot" || phone ? viewports[width]
-    : name === "workbench-portrait" ? { width: mode.desktopWidth ?? 900, height: mode.desktopHeight ?? 1180 }
-      : { width: mode.desktopWidth ?? viewports.desktop.width, height: mode.desktopHeight ?? viewports.desktop.height };
+  const desktopViewport = name === "workbench-portrait" ? { width: 900, height: 1180 } : viewports.desktop;
+  const viewport = phone ? viewports.phone : mode.kind === "check" ? desktopViewport
+    : { width: mode.desktopWidth ?? desktopViewport.width, height: mode.desktopHeight ?? desktopViewport.height };
   const page = await browser.newPage({
     viewport, colorScheme: mode.kind === "screenshot" ? mode.theme : "light", reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC",
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
@@ -1743,7 +1747,7 @@ function boardToolbarProblems(): string[] {
       const host = toolbar.closest(area)!;
       const room = host.getBoundingClientRect();
       const bar = toolbar.getBoundingClientRect();
-      const controls = [...toolbar.querySelectorAll(":scope > :is(.ui-button, .workspace-link), :scope > * > :is(.ui-button, .switch-label, .push-note)")].filter(visible)
+      const controls = [...toolbar.querySelectorAll(":scope > .ui-button, :scope > * > :is(.ui-button, .switch-label, .push-note)")].filter(visible)
         .map((element) => ({ name: element.getAttribute("aria-label") ?? (element.textContent?.trim() || element.className), box: element.getBoundingClientRect() }));
       const legend = toolbar.querySelector(".wb-phase-key");
       const parts = legend === null || !visible(legend) ? controls : [...controls, { name: "legend", box: legend.getBoundingClientRect() }];

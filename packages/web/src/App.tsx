@@ -220,13 +220,6 @@ export function App() {
   const focus = useCallback((index: number) => {
     apply((state) => state.focused === index ? state : { ...state, focused: index }, "replace");
   }, [apply]);
-  const primaryTab = activeTab(workspace, 0);
-  const primaryIdle = standalone || desktop && (primaryTab === undefined || primaryTab.address.preview !== undefined);
-  useEffect(() => {
-    if (!primaryIdle) return;
-    controller.open(null);
-    void controller.openTicket(null);
-  }, [controller, primaryIdle]);
   const previewVisible = standalone || (desktop
     ? workspace.previews.length > 0
     : phone.address.preview !== undefined);
@@ -357,9 +350,9 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     [route.view, codePage, codeRepository]);
   const scope = useMemo(() => scopeOfTopic(selectedTopic, conversationId !== null && preferredScope?.kind === "code" ? undefined : preferredScope), [conversationId, selectedTopic, preferredScope]);
   useEffect(() => {
-    if (!isTopic || conversationId === null || selectedTopic === undefined || preferredScope === scope) return;
+    if (!visible || !isTopic || conversationId === null || selectedTopic === undefined || preferredScope === scope) return;
     navigate(conversationPage(conversationId, scope, route.entry), true);
-  }, [conversationId, isTopic, navigate, preferredScope, route, scope, selectedTopic]);
+  }, [conversationId, isTopic, navigate, preferredScope, route, scope, selectedTopic, visible]);
   const listRoute = useMemo<PageRoute>(() => route.view === "daily" ? { view: "code", conversation: null } : conversationPage(null, scope), [route.view, scope]);
   const streamRoute = useMemo(() => conversationPage(null, scope, undefined, desktop ? undefined : true), [desktop, scope]);
   const repositories = useMemo(() => {
@@ -449,10 +442,10 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
 
   useEffect(() => {
     const redirect = page.topicRedirect;
-    if (redirect !== null && redirect.from === conversationId) {
+    if (visible && redirect !== null && redirect.from === conversationId) {
       navigate(conversationPage(redirect.to.id, scopeOfTopic(redirect.to, preferredScope)), true);
     }
-  }, [conversationId, navigate, page.topicRedirect, preferredScope]);
+  }, [conversationId, navigate, page.topicRedirect, preferredScope, visible]);
 
   const topicActions = useMemo<TopicActions>(() => ({
     rename: (source: string, title: string) => controller.renameTopic(source, title),
