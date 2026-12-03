@@ -1,8 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FlowDetail, FlowExport, FlowGraph, FlowProblem, FlowRevision } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { FlowDetail, FlowExport, FlowGraph, FlowList, FlowProblem, FlowRevision } from "@super-agent2/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { storeTopic } from "./conversations.js";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
@@ -224,6 +224,7 @@ describe("flow topics and brain tools", () => {
 
   it("reads the flow of its own topic and lists the flows of a project topic", async () => {
     const flow = await create();
+    const dailyFlow = hub.flows.create(null, { title: "Daily", graph: graph() });
     const brain = attachBrain(hub);
     const own = await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, flow.topic!));
     expect(own.isError, own.text).toBe(false);
@@ -233,23 +234,48 @@ describe("flow topics and brain tools", () => {
     expect(read.latest.definition.graph).toEqual(graph());
     expect(read.link).toBe(`/flows?flow=${flow.id}`);
     const projectTopic = storeTopic(hub.database, clock.now(), "Rhino", { repository: "local:rhino" });
-    const listed = JSON.parse((await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, projectTopic))).text) as { flows: FlowDetail[] };
+    const listed = JSON.parse((await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, projectTopic))).text) as FlowList;
     expect(listed.flows.map((item) => item.id)).toEqual([flow.id]);
+    const dailyTopic = hub.conversations.create().id;
+    for (const [topic, args] of [[dailyTopic, {}], [projectTopic, { all: true }], [flow.topic!, { all: true }]] as const) {
+      const result = await requestBrainTool(hub, "read_flow", args, startToolTurn(brain, topic));
+      expect(result.isError, result.text).toBe(false);
+      const all = JSON.parse(result.text) as FlowList;
+      expect(all.flows.map((item) => item.id)).toEqual([flow.id, dailyFlow.id]);
+    }
   });
 
-  it("refuses flows of another project", async () => {
-    const flow = await create();
-    hub.localProjects.create({ slug: "garden", name: "Garden", path: join(dataDir, "garden") });
+  it.each(["owner/rhino", null])("reads and proposes a pending revision of a flow in %s from another repository", async (project) => {
+    hub.repositories.link("owner/rhino", "novan-xu");
+    hub.repositories.link("owner/garden", "novan-xu");
+    const definition = { title: "Routine", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } };
+    const flow = hub.flows.create(project, definition);
+    expect((await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {})).status).toBe(200);
     const brain = attachBrain(hub);
-    const elsewhere = storeTopic(hub.database, clock.now(), "Garden", { repository: "local:garden" });
-    const read = await requestBrainTool(hub, "read_flow", { flow: flow.id }, startToolTurn(brain, elsewhere));
-    expect(read).toMatchObject({ isError: true });
-    expect(read.text).toContain("not in this topic's project local:garden");
-    const daily = hub.conversations.create().id;
-    expect(await requestBrainTool(hub, "read_flow", { flow: flow.id }, startToolTurn(brain, daily))).toMatchObject({ isError: true });
-    const proposed = await requestBrainTool(hub, "propose_flow_revision", { flow: flow.id, basedOn: 1, patch: { addNodes: [agentStep] } }, startToolTurn(brain, elsewhere));
-    expect(proposed.isError).toBe(true);
-    expect(hub.flows.get(flow.id)?.latestRevision).toBe(1);
+    const elsewhere = storeTopic(hub.database, clock.now(), "Garden", { repository: "owner/garden" });
+    const turn = startToolTurn(brain, elsewhere);
+    const read = await requestBrainTool(hub, "read_flow", { flow: flow.id }, turn);
+    expect(read.isError, read.text).toBe(false);
+    expect(JSON.parse(read.text)).toMatchObject({
+      flow: { id: flow.id, project, latestRevision: 1 },
+      latest: { revision: 1, definition, state: "confirmed" },
+      link: `/flows?flow=${flow.id}`,
+    });
+
+    const changed = vi.fn();
+    const stop = hub.flows.subscribe(changed);
+    const proposed = await requestBrainTool(hub, "propose_flow_revision", { flow: flow.id, basedOn: 1, patch: { title: "Revised routine" } }, turn);
+    stop();
+    expect(proposed.isError, proposed.text).toBe(false);
+    expect(proposed.text).toContain(`[流程](/flows?flow=${flow.id})`);
+    expect(changed).toHaveBeenCalledExactlyOnceWith(flow.id, project);
+
+    const fromFlowTopic = await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, flow.topic!));
+    expect(fromFlowTopic.isError, fromFlowTopic.text).toBe(false);
+    expect(JSON.parse(fromFlowTopic.text)).toMatchObject({
+      flow: { id: flow.id, confirmedRevision: 1, latestRevision: 2, pending: 1 },
+      latest: { revision: 2, origin: "brain", basedOn: 1, state: "pending", definition: { ...definition, title: "Revised routine" } },
+    });
   });
 
   it("proposes a patch as a pending brain revision that only the owner confirms", async () => {

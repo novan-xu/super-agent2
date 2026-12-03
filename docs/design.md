@@ -1085,9 +1085,11 @@ A pending revision is shown with the nodes and edges it adds or changes highligh
 A phone shows the flow list and each flow as its steps in run order with their ports, read-only.
 
 Each flow has its own topic in its project, created with the flow.
-In a topic turn the brain calls `read_flow` for the flow of its own topic, or for a flow or the list of flows of the topic's project.
-`propose_flow_revision` takes a complete definition or a patch that adds, replaces and removes nodes and edges, applied to the revision it names, and records a pending revision with the brain as its origin.
-Both tools refuse flows outside the topic's project, and no tool confirms a revision.
+In any topic turn the brain can read or propose a revision of any flow by ID.
+Without an ID, `read_flow` reads the topic's own flow, lists the flows of the topic's project, or lists all flows in a topic with neither.
+Passing `all: true` without an ID lists all flows from any topic.
+`propose_flow_revision` defaults to the topic's own flow and takes a complete definition or a patch that adds, replaces and removes nodes and edges on the revision it names.
+It records a pending revision with the brain as its origin and links to the target flow on 流程 for owner review.
 
 ### Flow runs
 
