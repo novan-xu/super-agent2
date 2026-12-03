@@ -17,7 +17,7 @@ export function systemDeclaredReader(limit = 5000): DeclaredReader {
     });
     const read = readFile(join(path, ...localProjectFile.split("/")), "utf8").then((text) => {
       const file = readLocalProjectFile(text);
-      return file === undefined ? undefined : { workstreams: file.workstreams.map(({ id, name, path: folder }) => ({ id, name, path: folder })), sources: file.sources.map(({ name, kind }) => ({ name, kind })) };
+      return file === undefined ? undefined : { workstreams: file.workstreams.map(({ id, name, path: folder }) => ({ id, name, path: folder })), sources: file.sources.map(({ name, kind, path: place }) => ({ name, kind, path: place })) };
     }, () => undefined);
     try {
       return await Promise.race([read, late]);

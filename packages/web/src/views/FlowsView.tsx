@@ -446,7 +446,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   };
   const runBadge = runs.some(waitingApproval) ? text("flows.run.node.waiting") : runs[0]?.state === "stopped" ? text("ticket.state.stopped")
     : runs[0]?.state === "working" ? text("ticket.state.working") : undefined;
-  const inspector = <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} run={canvasRun}
+  const inspector = <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} run={canvasRun} local={project?.local === true}
     flows={allFlows.filter((item) => item.id !== detail?.id).map((item) => ({ id: item.id, title: item.title }))} />;
   return <div className="flows" data-project={project?.id}>
     <FlowBrowser id={listId} flows={flows} projects={projects} current={flow} select={pick} triggersOnly={triggersOnly} toggleFilter={() => setTriggersOnly(!triggersOnly)}
@@ -539,7 +539,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
               </li>)}
             </ol>
           </section>
-          <div className="flows-description"><FlowInspector draft={editor.draft} selected={null} problems={problems} dispatch={dispatch} /></div>
+          <div className="flows-description"><FlowInspector draft={editor.draft} selected={null} problems={problems} dispatch={dispatch} local={project?.local === true} /></div>
         </div>
         {runForm === null ? null : <form className="flows-run-form" onSubmit={(event) => { event.preventDefault(); void startRun(runForm); }}>
           <strong>{text("flows.run.inputsTitle")}</strong>

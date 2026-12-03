@@ -55,6 +55,13 @@ describe("the flow editor", () => {
     expect(removed.selected).toBeNull();
   });
 
+  it("binds the flow to a workstream and keeps the binding through later edits", () => {
+    const bound = run(editorOf(empty), { type: "workstream", workstream: "eps" }, { type: "describe", title: "Renamed", description: "About" }, { type: "add", kind: "trigger", title: "Start" });
+    expect(bound.draft).toMatchObject({ title: "Renamed", workstream: "eps" });
+    expect(run(bound, { type: "workstream", workstream: undefined }).draft.workstream).toBeUndefined();
+    expect(run(bound, { type: "undo" }, { type: "undo" }, { type: "undo" }).draft.workstream).toBeUndefined();
+  });
+
   it("undoes content changes without undoing a drag", () => {
     let state = run(editorOf(empty), { type: "add", kind: "trigger", title: "Start" }, { type: "describe", title: "Renamed", description: "About" });
     state = run(state, { type: "drag", node: "trigger-1", position: { x: 50.4, y: 60 } }, { type: "drag", node: "trigger-1", position: { x: 300.6, y: 90 } });

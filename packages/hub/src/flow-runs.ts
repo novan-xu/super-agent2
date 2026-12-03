@@ -12,6 +12,7 @@ import {
   type Ticket,
   WorkEvent,
   isBrainFlow,
+  isLocalProjectId,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -165,7 +166,8 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
       }
       return tickets.change((writes) => {
         const id = writes.open({
-          form: "task", light: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }), issues: [],
+          form: "task", light: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }),
+          ...(detail.project !== null && isLocalProjectId(detail.project) && definition.workstream !== undefined ? { workstream: definition.workstream } : {}), issues: [],
           title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
           summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
           kind: "operation", conversation: topic,

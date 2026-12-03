@@ -525,6 +525,9 @@ A run that cannot start, for example because an input needs the owner's text, po
 Pausing, resuming and deleting a flow apply to all its triggers, keep a paused flow paused across new revisions, and delete the flow with its triggers.
 
 A folder trigger names a path inside a local project, a pattern for its direct children with `?` for one character and `*` for any, and whether folders, files or both count; a project that is not local refuses it when the revision is confirmed.
+The path is relative to the flow's workstream folder, or to the project root when it starts with `/` or the flow has no workstream.
+A folder trigger may instead name a registered folder source, such as `shop-dwgs`, and then its path is relative to that source's folder, so new drawings arriving where the team keeps them start a check flow.
+The hub resolves the watched folder from the declaration the runners report and sends it relative to the project root, leaving `..` for a source outside the folder, and the arrived item reaches the run as that relative path.
 The hub sends the active folder triggers as watches to every runner that may work in the project, with the hub's `flow.watches` message, again whenever a trigger or the project registry changes.
 The runner polls each watched folder every 30 seconds while it is connected, since network shares do not deliver change notifications reliably, and keeps the items it has seen per watch in `flow-watches.json` in its home folder.
 The first observation of a watch takes every item there as seen, so material that was there before the trigger does not start runs.
@@ -1107,6 +1110,9 @@ It records a pending revision with the brain as its origin and links to the targ
 
 The owner runs the confirmed revision of a flow with 运行 on the canvas, giving the text of any input that asks the owner at run time.
 A run is a light task in the flow's topic and project, recorded in `flow_runs` with the flow, the revision and the inputs, and it starts without a separate 开始.
+A flow of a local project belongs to one workstream, or to the project level, named by `workstream` in its definition, so a revision changes it like any other part, `read_flow` shows it and `propose_flow_revision` sets it.
+Its runs are runs of that workstream, with the workstream on the ticket, and the hub refuses a revision that names a workstream or source the runners do not report from the project's declaration.
+The flow settings on the canvas edit the workstream, and the 流程 list groups a project's flows by workstream.
 The work assignment carries the run plan: the revision's definition, the inputs, the nodes already finished and the folder of earlier artifacts.
 
 The runner walks the graph in its run order inside one worker session.
@@ -1119,6 +1125,8 @@ A failing script fails the run, and a failing check sends its output back to the
 An approval pauses the run, posts a notice in the flow's topic, sends a push notification, and shows the summary, the text inputs and up to four images of at most 512 KiB on the 流程 page.
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
+In a local project, project paths of inputs and outputs are relative to the flow's workstream folder, and a path that starts with `/` is relative to the project root, so a flow reads project-level `inputs` and `shared` as `/inputs/...` and `/shared/...` and writes inside its workstream.
+An input of the kind `project-source` names a registered source and resolves to the copy the runner made for the run, and a flow run copies only the sources its inputs and folder triggers name.
 A repository project has no project folder in a run, so its project paths resolve in the run's scratch folder and project outputs arrive as files.
 In a local project the worker then gets one last turn to update the workstream's `docs/status.md` and append to its `docs/log.md`.
 When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `expected.json` in the run folder, so the run check from the local project rules verifies them.
@@ -1163,6 +1171,9 @@ A failure class is keyed by the failing check's name and its first problem line,
 The agent step drafts the proposals with their evidence, and a built-in check refuses them, sending them back to the agent, unless there is exactly one new `docs/status.md` of the workstream within 4,000 characters, one new check for every repeated failure class and no check for a failure that happened once, as the development standard's fifth principle requires.
 The check also applies the project's decision format, one sentence per line and no comments in scripts, and refuses evidence that names runs the input does not list.
 A built-in script then moves the run folders of the workstream that ended more than 30 days ago to `<workstream>/archive/runs/<yyyy-MM>/` with a one-line summary per run, so the runs a worker reads stay few.
+The same step proposes deleting files in the workstream's `archive` that were archived more than 90 days ago and source copies in `inputs/_sources` that no run used in 90 days and that are not the latest copy of their source, as one deletion card grouped by folder with the full file list.
+Both thresholds are parameters of the step, `days` and `deleteDays`, which the owner changes on the canvas.
+Logs, run records, archive summaries, decision records and Markdown files in an archive are never listed, and the runner refuses to delete them even when asked.
 
 The proposals arrive as cards on 流程 once the run is delivered, and each one is a status, a decision record, a check with its script, command and rule, a script for a repeated procedure, or a patch of one of the project's flows.
 Declining a card changes nothing.

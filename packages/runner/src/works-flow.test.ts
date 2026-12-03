@@ -97,7 +97,7 @@ describe("a flow run in a local project", () => {
         { id: "pack", kind: "script", title: "Pack", command: "pack", inputs: [{ name: "final", kind: "text" }], outputs: [{ name: "file", kind: "file" }] },
         { id: "verify", kind: "check", title: "Verify", command: "verify", pass: { exitCode: 0 }, inputs: [{ name: "file", kind: "file" }], outputs: [{ name: "file", kind: "file" }] },
         { id: "review", kind: "approval", title: "Review", summary: "Read it.", inputs: [{ name: "file", kind: "file" }], outputs: [{ name: "file", kind: "file" }] },
-        { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "W/deliverables/report.txt" }, inputs: [{ name: "file", kind: "file" }] },
+        { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "deliverables/report.txt" }, inputs: [{ name: "file", kind: "file" }] },
       ],
       edges: [
         { from: { node: "draft", port: "report" }, to: { node: "pack", port: "final" } },

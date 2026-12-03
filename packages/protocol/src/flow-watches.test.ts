@@ -25,6 +25,8 @@ describe("folder and flow triggers", () => {
     expect(flowWatchKey(watch)).not.toBe(flowWatchKey({ ...watch, pattern: "????-*" }));
     expect(parseTriggerValue(JSON.stringify({ item: { path: "inputs/a" }, note: { text: "x" } }))).toEqual({ item: { path: "inputs/a" }, note: { text: "x" } });
     expect(parseTriggerValue("not json")).toBeUndefined();
-    expect(parseTriggerValue(JSON.stringify({ item: { path: "../escape" } }))).toBeUndefined();
+    expect(parseTriggerValue(JSON.stringify({ item: { path: "../Shop DWGs/A-102.dwg" } }))).toEqual({ item: { path: "../Shop DWGs/A-102.dwg" } });
+    expect(parseTriggerValue(JSON.stringify({ item: { path: "/escape" } }))).toBeUndefined();
+    expect(parseTriggerValue(JSON.stringify({ item: { path: "C:/escape" } }))).toBeUndefined();
   });
 });

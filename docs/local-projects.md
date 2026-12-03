@@ -194,7 +194,11 @@ The worker does not commit or rewrite the project's history itself.
 
 ### Accepted consolidation proposals
 
-A light task that applies a consolidation proposal the owner accepted carries its edits: replacing a file, appending to one, or adding a verification script to `.superagent2/check.json`.
+A light task that applies a consolidation proposal the owner accepted carries its edits: replacing a file, appending to one, adding a verification script to `.superagent2/check.json`, or deleting a file listed in an accepted deletion proposal.
+It runs in the workstream of the consolidation run that made the proposal.
+Deletions are applied before the owner-changes commit, which records the removal of the listed files in Git, and nothing else is deleted.
+The runner refuses to delete `docs/log.md`, any `run.json`, archive summaries and index, decision records and Markdown files in an archive, so the run does not start when a deletion names one.
+Each `run.json` keeps the hash of every source copy the run used, so traceability survives the deletion of an old copy.
 The runner applies edits to paths a run may not change, judged by `.superagent2/project.json` for the run's workstream, before the owner-changes commit, so they are committed as the owner's changes, and the other edits right after the run starts, where the run check sees them.
 An append that is already in the file and a verification script that is already declared are not applied twice.
 
@@ -203,7 +207,15 @@ An append that is already in the file and a verification script that is already 
 The consolidation flow works on the workstream of its run, which the runner gives the flow's commands in `SUPERAGENT2_WORKSTREAM` and `SUPERAGENT2_WORKSTREAM_ROOT`.
 It reads the workstream's runs and documents, and the paths in its proposals are relative to the workstream folder.
 It moves the folders of runs that ended more than 30 days ago, by the end time in their `run.json`, from `<workstream>/runs/` to `<workstream>/archive/runs/<yyyy-MM>/`, never the run that holds the lock.
-It appends one line per run to `<workstream>/archive/runs/<yyyy-MM>/summary.md` with the title, the outcome and the failure keys.
+It appends one line per run to `<workstream>/archive/runs/<yyyy-MM>/summary.md` with the title, the outcome and the failure keys, and records each archived folder with the time it was archived in `<workstream>/archive/archived.json`.
+
+### Archive cleanup
+
+Each workstream keeps its `archive` for the record, and the consolidation flow proposes cleaning it periodically; nothing is deleted until the owner accepts the proposal.
+A file in the workstream's `archive` is proposed for deletion when it was archived longer ago than `deleteDays`, 90 by default, judged by `archived.json` and otherwise by the file's modification time.
+A copy in `inputs/_sources/<name>/` is proposed for deletion when it is older than `deleteDays`, no run of any workstream that ended within that time used it, and it is not the latest copy of its source.
+`docs/log.md`, every `run.json`, archive summaries, `archived.json`, decision records and Markdown files in an archive are never proposed.
+The proposal lists up to 2,000 files with their sizes and reasons, grouped by folder with the total size, and declining it changes nothing.
 
 ### Write boundary
 

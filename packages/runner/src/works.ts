@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   antigravityAdapter,
   claudeAdapter,
@@ -29,6 +29,7 @@ import {
   type FlowRunPlan,
   isNativeImage,
   localRunExpectedFile,
+  flowSources,
   runFolderPath,
   parseFlowApproval,
   type MessageWork,
@@ -626,11 +627,17 @@ export function createWorks(options: WorksOptions): Works {
   const flowPlace = (work: Work, assignment: TaskAssignment): FlowPlace => {
     const local = work.record.local;
     const scratch = scratchFolder(work.paths);
+    const sources = local === null ? undefined : Object.fromEntries(local.sources.map((source) => [
+      source.name,
+      source.kind === "file" ? join(local.root, ...source.copy.split("/"), basename(source.path)) : join(local.root, ...source.copy.split("/")),
+    ]));
     return {
       root: local !== null ? local.root : assignment.checkout === null ? scratch : work.paths.worktree,
       artifacts: join(scratch, "flow"),
       output: outputFolder(work.paths),
       local: local !== null,
+      ...(local?.workstream === null || local?.workstream === undefined ? {} : { workstreamRoot: join(local.root, local.workstream.path) }),
+      ...(sources === undefined ? {} : { sources }),
     };
   };
 
@@ -1067,7 +1074,7 @@ ${output}` },
   };
 
   const openRun = async (work: Work, task: TaskAssignment, target: NonNullable<TaskAssignment["localProject"]>): Promise<string | undefined> => {
-    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }), ...(target.workstream === undefined ? {} : { workstream: target.workstream }) }));
+    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }), ...(target.workstream === undefined ? {} : { workstream: target.workstream }), ...(task.flow === undefined ? {} : { sources: flowSources(task.flow.definition) }) }));
     if (work.assignment !== task || work.stopping) return undefined;
     if (!opened.ok) {
       await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });

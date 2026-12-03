@@ -17,6 +17,7 @@ import {
   type FlowNodeState,
   type FlowTriggerPortValue,
   parseTriggerValue,
+  workPath,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { CommandRunner } from "./local-project-check.js";
@@ -40,6 +41,13 @@ export interface FlowPlace {
   readonly artifacts: string;
   readonly output: string;
   readonly local: boolean;
+  readonly workstreamRoot?: string | undefined;
+  readonly sources?: Readonly<Record<string, string>> | undefined;
+}
+
+export function placedPath(place: FlowPlace, path: string): string {
+  const { base, parts } = workPath(place.root, place.workstreamRoot, path);
+  return join(base, ...parts);
 }
 
 export interface FlowNodeChange {
@@ -158,7 +166,8 @@ function triggerPort(plan: FlowRunPlan, node: FlowNode, port: string): FlowTrigg
 }
 
 function inputSourcePath(plan: FlowRunPlan, place: FlowPlace, node: FlowNode, port: FlowOutputPort): string {
-  if (node.kind === "input" && node.source.type === "project-path") return join(place.root, ...node.source.path.split(/[\\/]/));
+  if (node.kind === "input" && node.source.type === "project-path") return placedPath(place, node.source.path);
+  if (node.kind === "input" && node.source.type === "project-source") return place.sources?.[node.source.name] ?? join(nodeFolder(place, node.id), "missing-source");
   const value = triggerPort(plan, node, port.name);
   if (value !== undefined && "path" in value) return join(place.root, ...value.path.split(/[\\/]/));
   return fixedPath(place, node.id, port);
@@ -210,6 +219,12 @@ function materialize(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): strin
     if (node.kind === "input" && node.source.type === "project-path") {
       const problem = portProblem(path, port, `${node.id}.${port.name}`);
       if (problem !== undefined) return `The project path ${node.source.path} of input ${node.id} is not usable: ${problem}`;
+      continue;
+    }
+    if (node.kind === "input" && node.source.type === "project-source") {
+      if (place.sources?.[node.source.name] === undefined) return `The registered source ${node.source.name} of input ${node.id} was not copied for this run, so the flow cannot read it.`;
+      const problem = portProblem(path, port, `${node.id}.${port.name}`);
+      if (problem !== undefined) return `The copy of the source ${node.source.name} for input ${node.id} is not usable: ${problem}`;
       continue;
     }
     mkdirSync(dirname(path), { recursive: true });
@@ -337,7 +352,7 @@ function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { 
     }
     const isFolder = statSync(source).isDirectory();
     if (destination.type === "project-path" && place.local) {
-      const target = join(place.root, ...destination.path.split(/[\\/]/));
+      const target = placedPath(place, destination.path);
       mkdirSync(isFolder ? target : dirname(target), { recursive: true });
       if (isFolder) cpSync(source, target, { recursive: true });
       else copyFileSync(source, target);

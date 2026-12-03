@@ -34,6 +34,8 @@ interface FlowTriggerOptions {
   readonly report: (line: string) => void;
   readonly projectOf?: ((flow: string) => string | null | undefined) | undefined;
   readonly projectPath?: ((project: string) => string | undefined) | undefined;
+  readonly workstreamOf?: ((flow: string) => string | undefined) | undefined;
+  readonly watchPath?: ((project: string, workstream: string | undefined, source: string | undefined, path: string) => string | undefined) | undefined;
   readonly watchesChanged?: (() => void) | undefined;
 }
 
@@ -51,7 +53,7 @@ export interface FlowTriggers {
   close(): void;
 }
 
-export function createFlowTriggers({ database, clock, runs, definition, notice, changed, ticker, report, projectOf, projectPath, watchesChanged }: FlowTriggerOptions): FlowTriggers {
+export function createFlowTriggers({ database, clock, runs, definition, notice, changed, ticker, report, projectOf, projectPath, workstreamOf, watchPath = (_project, _workstream, _source, path) => path.replace(/^\//, ""), watchesChanged }: FlowTriggerOptions): FlowTriggers {
   const { connection, ticketTimeZone } = database;
   const selectFlow = connection.prepare("SELECT * FROM flow_triggers WHERE flow = ? ORDER BY rowid");
   const deleteFlow = connection.prepare("DELETE FROM flow_triggers WHERE flow = ?");
@@ -162,7 +164,9 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
     const project = projectOf?.(row.flow);
     const root = project === null || project === undefined ? undefined : projectPath?.(project);
     if (project === null || project === undefined || root === undefined) return [];
-    const watch = { flow: row.flow, node: row.node, project, root, path: node.trigger.path, pattern: node.trigger.pattern, items: node.trigger.items };
+    const path = watchPath(project, workstreamOf?.(row.flow), node.trigger.source, node.trigger.path);
+    if (path === undefined) return [];
+    const watch = { flow: row.flow, node: row.node, project, root, path, pattern: node.trigger.pattern, items: node.trigger.items };
     return [{ ...watch, key: flowWatchKey(watch) }];
   });
 

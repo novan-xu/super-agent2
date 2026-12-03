@@ -55,7 +55,7 @@ export type LocalProjectTarget = z.infer<typeof LocalProjectTarget>;
 
 export const LocalProjectDeclared = z.object({
   workstreams: z.array(LocalWorkstream).max(50),
-  sources: z.array(z.object({ name: z.string(), kind: z.enum(["file", "folder"]) })).max(100),
+  sources: z.array(z.object({ name: z.string(), kind: z.enum(["file", "folder"]), path: z.string().optional() })).max(100),
 });
 export type LocalProjectDeclared = z.infer<typeof LocalProjectDeclared>;
 
