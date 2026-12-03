@@ -25,8 +25,10 @@ import { useComposerRows } from "./composer-rows.js";
 
 import { HeaderSlot } from "./header-slot.js";
 import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
+import { TopicPaneDivider } from "./TopicPaneDivider.js";
 import { type ProjectCreation, type ProjectItem, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
+import { shortRepositoryName } from "./RepositoryFilter.js";
 import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
 
 const nearBottom = 48;
@@ -34,8 +36,10 @@ const previewDelay = 250;
 
 type TopicHeading = StreamRecord["topic"];
 
-function repositoryOf(topic: TopicHeading | undefined): string | null {
-  return topic?.system === true ? null : topic?.repository ?? (topic?.needsRepository === true ? text("conversation.repository.pending") : null);
+function repositoryName(topic: TopicHeading | undefined, label: (repository: string) => string): string | null {
+  if (topic === undefined || topic.system === true) return null;
+  if (topic.repository !== null) return label(topic.repository);
+  return topic.needsRepository === true ? text("conversation.repository.pending") : null;
 }
 
 interface ComposerProps {
@@ -257,6 +261,7 @@ interface ConversationBrowser {
 }
 
 export interface ConversationViewProps {
+  readonly mediaOpen?: boolean;
   readonly transferContent?: ReactNode;
   readonly waiting?: WaitingState;
   readonly tickets?: readonly Ticket[];
@@ -392,6 +397,7 @@ export function ConversationView(props: ConversationViewProps) {
         projects={browser.projects} summary={summary} selected={selectedRow} hrefOf={browser.projectHref} unpin={(id) => void browser.pin(id, false)} saveOrder={browser.order} select={choose}
         pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}
         creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")} now={now} />}
+      {browser?.phone === false && panel !== "closed" ? <TopicPaneDivider controls={browserId} /> : null}
       <div className="conv-main" data-transfer={props.transferContent !== undefined || undefined} hidden={browser?.listOnly}>
         {browser?.phone === false ? <header className="conv-bar conversation-header pane-tab-row tab-shape-row">
           <div className="conversation-heading-group">
@@ -426,7 +432,7 @@ export function ConversationView(props: ConversationViewProps) {
         </div>}
         {props.transferContent === undefined ? <>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry}
-          following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote}
+          following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} stopTicket={props.stopTicket} />
         <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
           quote={quotes[draftKey]} clearQuote={clearQuote}
@@ -469,6 +475,7 @@ function toneOf(id: string): number {
 }
 
 interface TopicStreamProps {
+  readonly mediaOpen?: boolean;
   readonly waiting?: WaitingState | undefined;
   readonly tickets?: readonly Ticket[] | undefined;
   readonly stopTicket?: (ticket: number) => Promise<boolean>;
@@ -488,10 +495,12 @@ interface TopicStreamProps {
   readonly selectQuote: (entry: VisibleEntry) => void;
   readonly move: TopicActions["move"];
   readonly openEdit: (topic: TopicEdit) => void;
+  readonly repositoryLabel?: ((repository: string) => string) | undefined;
 }
 
-export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, stopTicket }: TopicStreamProps) {
+export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
+  const mediaScrollTop = useRef<number | null>(null);
   const older = useRef<{ readonly height: number; readonly top: number } | null>(null);
   const focused = useRef<string | undefined>(undefined);
   const [submittedQuestions, setSubmittedQuestions] = useState<ReadonlySet<string>>(() => new Set());
@@ -529,6 +538,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
 
   useLayoutEffect(() => {
     following.current = true;
+    mediaScrollTop.current = null;
     older.current = null;
     focused.current = undefined;
   }, [following, streamKey]);
@@ -537,13 +547,21 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     if (element === null) {
       return;
     }
+    if (mediaOpen) {
+      mediaScrollTop.current ??= element.scrollTop;
+      return;
+    }
+    const restored = mediaScrollTop.current;
+    mediaScrollTop.current = null;
     if (older.current !== null && !stream?.loading) {
       element.scrollTop = older.current.top + element.scrollHeight - older.current.height;
       older.current = null;
+    } else if (restored !== null) {
+      element.scrollTop = restored;
     } else if (following.current) {
       element.scrollTop = element.scrollHeight;
     }
-  }, [items, stream?.loading, following, streamKey]);
+  }, [items, stream?.loading, following, streamKey, mediaOpen]);
 
   useLayoutEffect(() => {
     if (focusEntry === undefined || focused.current === focusEntry) return;
@@ -560,7 +578,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
       return;
     }
     const observer = new ResizeObserver(() => {
-      if (following.current) {
+      if (mediaScrollTop.current === null && following.current) {
         element.scrollTop = element.scrollHeight;
       }
     });
@@ -570,16 +588,18 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
 
   const topicLabel = (id: string) => {
     const topic = topics.get(id);
+    const repository = scope.kind === "code" ? repositoryName(topic, repositoryLabel) : null;
     return (
       <a className={`topic-label topic-tone-${toneOf(id)}`} href={hrefOf(id)} onClick={(event) => followLink(event, () => open(id))}>
         <span className="ui-text-truncate">{titleOf(topic)}</span>
-        {scope.kind === "code" && repositoryOf(topic) !== null ? <span className="topic-repo ui-text-truncate">{repositoryOf(topic)}</span> : null}
+        {repository === null ? null : <span className="topic-repo ui-text-truncate">{repository}</span>}
       </a>
     );
   };
 
   return (
     <div className={stream === null ? "stream" : "stream stream--combined"} ref={scroller} onScroll={(event) => {
+      if (mediaScrollTop.current !== null) return;
       const element = event.currentTarget;
       following.current = element.scrollHeight - element.scrollTop - element.clientHeight < nearBottom;
     }}>

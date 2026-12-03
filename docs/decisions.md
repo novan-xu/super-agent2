@@ -4959,6 +4959,12 @@ Deleting only the old filter would let any still-configured key reach those proc
 - **Why:** Phone pages are now the panel colour from top to bottom, so the browser bar matches the page.
 - **Other options:** Keep the old sheet colours.
 
+## 2026-12-03 — Desktop repository list width (#543)
+
+Save one browser-local width for the desktop repository list across conversation and transfer pages.
+These pages share the list, and a narrower workspace can cap it at half the pane while preserving the saved preference for a wider workspace.
+Other options were to keep a separate width for each page or share the width between devices through hub settings.
+
 ## 2026-12-03 — Native sockets under the peer link
 
 - **Chosen:** Run each end of the peer link's HTTP/2 session on a native loopback TCP socket that the hub joins to the WebSocket stream, accepting only the connection whose source port matches its own client socket.

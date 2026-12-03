@@ -624,6 +624,8 @@ export const messages = {
   "projects.list": "仓库列表",
   "projects.show": "显示仓库列表",
   "projects.hide": "收起仓库列表",
+  "projects.resize": "调整仓库列表宽度",
+  "projects.width": "{width} 像素",
   "projects.search": "搜索仓库",
   "projects.none": "没有匹配的仓库",
   "projects.select": "选择仓库",

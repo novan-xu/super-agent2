@@ -149,6 +149,45 @@ async function showAttachments(attachments: readonly (typeof media)[keyof typeof
 const popup = () => host.querySelector<HTMLDialogElement>("dialog.media-popup");
 const attachment = (name: string) => [...host.querySelectorAll<HTMLAnchorElement>(".msg-files a[download], .att-image")].find((link) => link.title === name || link.textContent?.includes(name))!;
 
+it("preserves the stream position when it resizes behind a media popup", async () => {
+  let resizeStream: (() => void) | undefined;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(private readonly resized: () => void) {}
+    observe(element: Element) {
+      if (element.classList.contains("stream")) resizeStream = this.resized;
+    }
+    unobserve() {}
+    disconnect() {}
+  });
+  await showAttachments([media.image]);
+  const stream = host.querySelector<HTMLElement>(".conv-main .stream")!;
+  let height = 500;
+  let scrollTop = 0;
+  Object.defineProperties(stream, {
+    scrollHeight: { get: () => 1000 },
+    clientHeight: { get: () => height },
+    scrollTop: { get: () => scrollTop, set: (value: number) => { scrollTop = Math.min(value, 1000 - height); } },
+  });
+  await act(async () => {
+    stream.scrollTop = 480;
+    stream.dispatchEvent(new Event("scroll"));
+    attachment(media.image.name).click();
+  });
+  expect(popup()?.open).toBe(true);
+  height = 440;
+  await act(async () => resizeStream!());
+  expect(stream.scrollTop).toBe(480);
+  await act(async () => {
+    stream.scrollTop = 540;
+    stream.dispatchEvent(new Event("scroll"));
+  });
+  await act(async () => history.back());
+  expect(popup()).toBeNull();
+  expect(stream.scrollTop).toBe(480);
+  await act(async () => resizeStream!());
+  expect(stream.scrollTop).toBe(560);
+});
+
 it("opens images and videos in a popup and other attachments in another pane", async () => {
   await showAttachments([media.image, media.notes, media.photo, media.video]);
   const panes = () => [...host.querySelectorAll(".workspace-pane")];
@@ -376,6 +415,25 @@ async function selectRepository(repository: string) {
 }
 
 describe("switching conversation streams", () => {
+  it("labels code stream topics with their alias, short name, local name, or pending status", async () => {
+    await open("/conversations");
+    const pending = { ...topics[0]!, id: "pending", needsRepository: true as const };
+    const local = { ...topics[0]!, id: "local", repository: "local:plant-log" };
+    await act(async () => {
+      TestSocket.current.deliver({ type: "settings", settings: settingsSnapshot({
+        repositories: [{ repository: "owner/one", alias: "Garden / Notes", account: "novan-xu", chosen: false, pinned: true }],
+        localProjects: [{ id: "local:plant-log", name: "Plant Log", path: "/projects/plant-log", machines: null, active: true, createdAt: at, updatedAt: at }],
+      }) });
+      showPage(lastWatch().subscription, [
+        first, second, record(local, 4, "Local reply"),
+        { ...record(pending, 5, "Pending reply"), topic: { id: pending.id, title: pending.title, repository: null, needsRepository: true } },
+      ]);
+    });
+    expect([...log().querySelectorAll(".topic-label .topic-repo")].map((label) => label.textContent)).toEqual([
+      "Garden / Notes", "two", "Plant Log", text("conversation.repository.pending"),
+    ]);
+  });
+
   it("discards previous subscriptions and renders each entry once, even when it is replayed at a new position", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     await open("/conversations");

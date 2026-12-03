@@ -30,7 +30,8 @@ import { type TopicActions, titleOf as topicTitle } from "./views/TopicActions.j
 import { HistoryView } from "./views/HistoryView.js";
 import { type MemoryActions, MemoryView } from "./views/MemoryView.js";
 import { type TicketActions, TicketView } from "./views/TicketView.js";
-import { repositoryOptions } from "./views/RepositoryFilter.js";
+import { repositoryOptions, shortRepositoryName } from "./views/RepositoryFilter.js";
+import { projectLabel } from "./views/ProjectSelect.js";
 import { type ProjectItem, transferRow } from "./views/ProjectTabs.js";
 import { FlowsView } from "./views/FlowsView.js";
 import { NewLocalProjectDialog, NewRepositoryDialog } from "./views/NewProjectDialogs.js";
@@ -138,6 +139,7 @@ interface RoutedPageProps {
   readonly localPins: readonly string[];
   readonly pinProject: (id: string, pinned: boolean) => Promise<boolean>;
   readonly visible?: boolean;
+  readonly mediaOpen: boolean;
   readonly shareProject: (project: Project) => void;
   readonly selectedTicket?: number | undefined;
   readonly pane?: number | undefined;
@@ -240,7 +242,7 @@ export function App() {
     : desktop && pageTitle !== "" ? `${pageTitle} · ${text("app.name")}` : text("app.name");
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { localPins, pinProject, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast };
+  const routed = { localPins, pinProject, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
@@ -294,7 +296,7 @@ export function App() {
   </FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
@@ -368,7 +370,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     const locals = new Set(page.settings?.localProjects?.filter((project) => project.active).map((project) => project.id.toLowerCase()));
     return repositories.map(({ repository, label }) => {
       const key = repository.toLowerCase();
-      return { id: repository, label: label === repository ? repository.split("/").at(-1) ?? repository : label, pinned: configured.get(key) === true || locals.has(key) && localPins.includes(key), local: locals.has(key) };
+      return { id: repository, label: label === repository ? shortRepositoryName(repository) : label, pinned: configured.get(key) === true || locals.has(key) && localPins.includes(key), local: locals.has(key) };
     });
   }, [localPins, page.settings, repositories]);
   const codeSelection: Project = route.view === "daily" ? null : codeRepository;
@@ -611,6 +613,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     >
       {inConversation || inTransfer ? (
         <ConversationView
+          mediaOpen={mediaOpen}
           waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
           conversation={conversationId}
           focusEntry={isTopic ? route.entry : undefined}
@@ -628,7 +631,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           openStream={openStream}
           transferContent={inTransfer ? (transferAvailable ? <TransferView /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
           browser={{ visible, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
-            repositoryLabel: (repository) => repositories.find((project) => project.repository === repository)?.label.split("/").at(-1) ?? repository.split("/").at(-1) ?? repository,
+            repositoryLabel: (repository) => projectLabel(repository, workProjects),
             projects: workProjects, selected: codeSelection, projectHref, choose: selectProject, pin: pinProject,
             order: (projects) => controller.setRepositoryOrder(projects), creations: projectCreations }}
           send={send}
@@ -666,6 +669,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           <FlowsView projects={workProjects} selected={flowRepository} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
             flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={selectProject} topicChanged={setFlowTopic} update={page.flowsChanged}
             conversation={flowTopic === null ? null : <ConversationView
+              mediaOpen={mediaOpen}
               waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}
