@@ -498,9 +498,14 @@ interface TopicStreamProps {
   readonly repositoryLabel?: ((repository: string) => string) | undefined;
 }
 
+function atStreamEnd(element: HTMLElement): boolean {
+  return element.scrollHeight - element.clientHeight - element.scrollTop <= 1;
+}
+
 export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const mediaScrollTop = useRef<number | null>(null);
+  const restoredScrollTop = useRef<number | null>(null);
   const older = useRef<{ readonly height: number; readonly top: number } | null>(null);
   const focused = useRef<string | undefined>(undefined);
   const [submittedQuestions, setSubmittedQuestions] = useState<ReadonlySet<string>>(() => new Set());
@@ -539,38 +544,52 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
   useLayoutEffect(() => {
     following.current = true;
     mediaScrollTop.current = null;
+    restoredScrollTop.current = null;
     older.current = null;
     focused.current = undefined;
   }, [following, streamKey]);
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element === null) {
-      return;
-    }
+    if (element === null) return;
     if (mediaOpen) {
       mediaScrollTop.current ??= element.scrollTop;
+      following.current &&= atStreamEnd(element);
       return;
     }
-    const restored = mediaScrollTop.current;
-    mediaScrollTop.current = null;
+    const top = mediaScrollTop.current;
+    if (top === null) return;
+    const restore = () => {
+      element.scrollTop = top;
+      restoredScrollTop.current = element.scrollTop;
+      following.current &&= atStreamEnd(element);
+    };
+    older.current = null;
+    restore();
+    const frame = requestAnimationFrame(() => {
+      restore();
+      mediaScrollTop.current = null;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [mediaOpen, following, streamKey]);
+  useLayoutEffect(() => {
+    const element = scroller.current;
+    if (element === null || mediaScrollTop.current !== null) return;
     if (older.current !== null && !stream?.loading) {
       element.scrollTop = older.current.top + element.scrollHeight - older.current.height;
       older.current = null;
-    } else if (restored !== null) {
-      element.scrollTop = restored;
     } else if (following.current) {
       element.scrollTop = element.scrollHeight;
     }
-  }, [items, stream?.loading, following, streamKey, mediaOpen]);
+  }, [items, stream?.loading, following, streamKey]);
 
   useLayoutEffect(() => {
-    if (focusEntry === undefined || focused.current === focusEntry) return;
+    if (mediaOpen || focusEntry === undefined || focused.current === focusEntry) return;
     const entry = scroller.current?.querySelector(`[data-entry="${CSS.escape(focusEntry)}"]`);
     if (!(entry instanceof HTMLElement)) return;
     following.current = false;
     focused.current = focusEntry;
     centerIn(entry, scroller.current);
-  }, [focusEntry, items, following, streamKey]);
+  }, [focusEntry, items, following, streamKey, mediaOpen]);
 
   useEffect(() => {
     const element = scroller.current;
@@ -578,7 +597,9 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
       return;
     }
     const observer = new ResizeObserver(() => {
-      if (mediaScrollTop.current === null && following.current) {
+      if (mediaScrollTop.current !== null) {
+        element.scrollTop = mediaScrollTop.current;
+      } else if (following.current) {
         element.scrollTop = element.scrollHeight;
       }
     });
@@ -599,8 +620,13 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
 
   return (
     <div className={stream === null ? "stream" : "stream stream--combined"} ref={scroller} onScroll={(event) => {
-      if (mediaScrollTop.current !== null) return;
       const element = event.currentTarget;
+      if (mediaScrollTop.current !== null) {
+        element.scrollTop = mediaScrollTop.current;
+        return;
+      }
+      if (element.scrollTop === restoredScrollTop.current) return;
+      restoredScrollTop.current = null;
       following.current = element.scrollHeight - element.scrollTop - element.clientHeight < nearBottom;
     }}>
       <div className="stream-inner" role="log" aria-label={text("conversation.stream")}>

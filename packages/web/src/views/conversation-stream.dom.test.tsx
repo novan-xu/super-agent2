@@ -149,7 +149,7 @@ async function showAttachments(attachments: readonly (typeof media)[keyof typeof
 const popup = () => host.querySelector<HTMLDialogElement>("dialog.media-popup");
 const attachment = (name: string) => [...host.querySelectorAll<HTMLAnchorElement>(".msg-files a[download], .att-image")].find((link) => link.title === name || link.textContent?.includes(name))!;
 
-it("preserves the stream position when it resizes behind a media popup", async () => {
+async function resizableMediaStream() {
   let resizeStream: (() => void) | undefined;
   vi.stubGlobal("ResizeObserver", class {
     constructor(private readonly resized: () => void) {}
@@ -168,14 +168,19 @@ it("preserves the stream position when it resizes behind a media popup", async (
     clientHeight: { get: () => height },
     scrollTop: { get: () => scrollTop, set: (value: number) => { scrollTop = Math.min(value, 1000 - height); } },
   });
+  return { stream, resize: () => resizeStream!(), setHeight: (value: number) => { height = value; } };
+}
+
+it("preserves the stream position when it resizes behind a media popup", async () => {
+  const { stream, resize, setHeight } = await resizableMediaStream();
   await act(async () => {
     stream.scrollTop = 480;
     stream.dispatchEvent(new Event("scroll"));
     attachment(media.image.name).click();
   });
   expect(popup()?.open).toBe(true);
-  height = 440;
-  await act(async () => resizeStream!());
+  setHeight(440);
+  await act(async () => resize());
   expect(stream.scrollTop).toBe(480);
   await act(async () => {
     stream.scrollTop = 540;
@@ -184,8 +189,35 @@ it("preserves the stream position when it resizes behind a media popup", async (
   await act(async () => history.back());
   expect(popup()).toBeNull();
   expect(stream.scrollTop).toBe(480);
-  await act(async () => resizeStream!());
+  await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await act(async () => {
+    stream.scrollTop = 550;
+    stream.dispatchEvent(new Event("scroll"));
+    resize();
+  });
   expect(stream.scrollTop).toBe(560);
+});
+
+it.each([
+  { before: 458, afterResize: 458 },
+  { before: 500, afterResize: 598 },
+])("handles a resize delivered after Back at scrollTop $before", async ({ before, afterResize }) => {
+  const { stream, resize, setHeight } = await resizableMediaStream();
+  await act(async () => {
+    stream.scrollTop = before;
+    stream.dispatchEvent(new Event("scroll"));
+    attachment(media.image.name).click();
+  });
+  await act(async () => history.back());
+  expect(popup()).toBeNull();
+  expect(stream.scrollTop).toBe(before);
+  await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await act(async () => {
+    stream.dispatchEvent(new Event("scroll"));
+    setHeight(402);
+    resize();
+  });
+  expect(stream.scrollTop).toBe(afterResize);
 });
 
 it("opens images and videos in a popup and other attachments in another pane", async () => {
