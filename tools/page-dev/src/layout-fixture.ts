@@ -45,6 +45,7 @@ const repositories = [
 ] as const;
 const catalog = [...Array.from({ length: 31 }, (_, index) => `demo/catalog-repository-${String(index + 1).padStart(2, "0")}`), "demo/a-catalog-repository-with-a-long-name-for-menu-layout-testing"];
 const paragraph = "这份笔记记录了花园的工作安排、每周的维护计划以及需要在下一次会议上讨论的事项。";
+const ownerMessage = `${paragraph} https://example.com/${"long-unbroken-path-".repeat(12)}`;
 const previewName = `garden-notes-${"weekly-maintenance-and-work-schedule-".repeat(3)}preview.html`;
 const deliveredPreview = { html: "greenhouse-schedule.html", image: "greenhouse-cover.png", notes: "greenhouse-notes.txt" };
 const recordId = "GreenhouseMaintenanceRecord".repeat(4);
@@ -130,6 +131,9 @@ function seedFlows(hub: Hub, project: string): void {
   const first: FlowDefinition = { title: "温室巡检周报", description: "每周汇总传感器记录，生成并交付巡检周报。", graph: confirmed };
   const weekly = hub.flows.create(project, first);
   hub.flows.confirm(weekly.id, 1);
+  if (weekly.topic === null) throw new Error("Could not seed the flow conversation");
+  hub.conversations.send(weekly.topic, ownerMessage, []);
+  hub.conversations.writeConfirmation(weekly.topic, randomUUID(), markdown);
   const proposed: FlowDefinition = {
     ...first,
     graph: {
@@ -346,7 +350,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   if (!saved.ok) throw new Error("Could not seed the layout image");
 
   for (const topic of [code, daily]) {
-    hub.conversations.send(topic, `${paragraph} https://example.com/${"long-unbroken-path-".repeat(12)}`, [attachment]);
+    hub.conversations.send(topic, ownerMessage, [attachment]);
   }
   hub.memories.add(paragraph.repeat(4));
   hub.memories.remember({ text: "温室巡检结束后，把照片和湿度记录一并归档。", conversation: daily });
