@@ -16,6 +16,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -59,11 +60,12 @@ it("jumps straight to the new side when motion is reduced", async () => {
 });
 
 it("springs the thumb across over a few frames otherwise", async () => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame", "performance"] });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
   await act(async () => root.render(<Owned changes={[]} />));
   await act(async () => input().click());
   expect(thumb().style.getPropertyValue("--ui-switch-position")).toBe("0");
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 600)); });
+  act(() => { vi.runAllTimers(); });
   expect(thumb().style.getPropertyValue("--ui-switch-position")).toBe("1");
 });
 
