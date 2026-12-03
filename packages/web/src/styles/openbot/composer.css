@@ -86,7 +86,7 @@
 }
 
 .composer-button,
-.voice-button {
+.composer-action {
   display: grid;
   width: 28px;
   height: 28px;
@@ -116,7 +116,7 @@
 }
 
 .composer-button svg,
-.voice-button svg {
+.composer-action svg {
   width: 16px;
   height: 16px;
 }
@@ -125,17 +125,12 @@
   animation: ui-spin 720ms linear infinite;
 }
 
-.voice-button {
+.composer-action {
   background: var(--openbot-text-primary);
   color: var(--openbot-bg-sidebar);
 }
 
-.voice-button-active {
-  background: var(--openbot-text-primary);
-  color: var(--openbot-bg-sidebar);
-}
-
-.voice-button:hover:not(:disabled) {
+.composer-action:hover:not(:disabled) {
   background: color-mix(in srgb, var(--openbot-text-primary) 84%, var(--openbot-bg-sidebar));
   color: var(--openbot-bg-sidebar);
 }

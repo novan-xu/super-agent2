@@ -10,7 +10,6 @@ import { chromium, type Browser, type Locator, type Page, type WebSocketRoute } 
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import type { LayoutFixture } from "./layout-fixture.js";
-import { prepareVoiceFixture } from "./voice-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof viewports;
@@ -623,12 +622,6 @@ const views = {
     targets: { "usage tables": ".settings-table-scroll" },
     phone: settingsBack,
     desktop: settingsMenu,
-  },
-  voice: {
-    route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
-    ready: ".voice-summary",
-    targets: { "call dialog": ".voice-dialog[open]", "voice transcript": ".voice-transcript", "call actions": ".voice-actions button", "call review": ".voice-summary" },
-    prepare: async (page) => { await page.locator(".voice-control button:enabled").first().click(); },
   },
   memory: {
     route: { view: "settings", section: "memory" },
@@ -1423,13 +1416,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
   const view: View = views[name];
-  page.setDefaultTimeout(view.after !== undefined || mode.kind === "screenshot" || name.startsWith("workbench-") || name.startsWith("flows") || name.startsWith("project-") || name.startsWith("new-") || name === "voice" || name === "usage" ? 20_000 : 0);
+  page.setDefaultTimeout(view.after !== undefined || mode.kind === "screenshot" || name.startsWith("workbench-") || name.startsWith("flows") || name.startsWith("project-") || name.startsWith("new-") || name === "usage" ? 20_000 : 0);
   const pageError = new Promise<never>((_, reject) => {
     page.on("pageerror", reject);
     page.on("crash", () => reject(new Error("Chromium page crashed")));
   });
   const openView = async () => {
-    if (name === "voice") await prepareVoiceFixture(page);
     if (mode.kind === "screenshot" && (name === "usage" || name === "more")) await prepareAllowanceScreenshot(page);
     if (name === "flows-empty") await page.route("**/api/flows", async (route) => {
       if (route.request().method() === "GET") await route.fulfill({ json: { flows: [] } });

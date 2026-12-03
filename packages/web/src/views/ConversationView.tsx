@@ -3,12 +3,10 @@ import { initialWaiting, type WaitingState } from "../live/waiting.js";
 import { awaitingTopics, isWaiting, openTickets, summarize } from "../live/repository-summary.js";
 import type { Project } from "../live/workspace-links.js";
 import type { Ticket } from "@super-agent2/protocol";
-import { VoiceCall } from "./VoiceCall.js";
 import { text } from "@super-agent2/catalog";
 import { type Conversation, type ConversationEntry, type ReviewedStreamDestination, type StreamEntry as StreamRecord, type StreamPreview, type StreamPreviewRequest, type TopicScope, topicInScope } from "@super-agent2/protocol";
 import { type ReactNode, type KeyboardEvent, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SocketStatus } from "../hub/socket.js";
-import { useFeature } from "../live/features.js";
 import { type ConversationState, isWorking } from "../live/conversation.js";
 import { combinedStreamItems, streamItems } from "../live/stream.js";
 import { topicScopeKey } from "../live/topic-scope.js";
@@ -41,7 +39,6 @@ function repositoryOf(topic: TopicHeading | undefined): string | null {
 interface ComposerProps {
   readonly working: boolean;
   readonly canStop: boolean;
-  readonly voiceScope?: TopicScope | undefined;
   readonly send: ComposerSend;
   readonly stop: () => void;
   readonly draftKey: string;
@@ -63,7 +60,7 @@ interface QuotePreview {
   readonly text: string;
 }
 
-export function TopicComposer({ working, canStop, voiceScope, send, stop, draftKey, quote, clearQuote, routing }: ComposerProps) {
+export function TopicComposer({ working, canStop, send, stop, draftKey, quote, clearQuote, routing }: ComposerProps) {
   const [saved] = useState(() => loadComposerDraft(draftKey));
   const [draft, setDraft] = useState(saved.text);
   const [choice, setChoice] = useState(saved.destination);
@@ -225,12 +222,11 @@ export function TopicComposer({ working, canStop, voiceScope, send, stop, draftK
           ) : null}
           <span className="spacer" />
           <div className="composer-primary-actions">
-            {voiceScope === undefined ? null : <VoiceCall scope={voiceScope} />}
             {working && canStop && empty && !sending ? (
-              <button className="voice-button voice-button-active composer-stop" type="button" aria-label={text("composer.stop")} title={text("composer.stop")} onClick={stop}>
+              <button className="composer-action composer-stop" type="button" aria-label={text("composer.stop")} title={text("composer.stop")} onClick={stop}>
                 <Icon name="stop" />
               </button>
-            ) : <button className="voice-button composer-send" type="submit" aria-label={text("composer.send")} title={text("composer.send")} aria-busy={sending || undefined} disabled={empty || sending}>
+            ) : <button className="composer-action composer-send" type="submit" aria-label={text("composer.send")} title={text("composer.send")} aria-busy={sending || undefined} disabled={empty || sending}>
               {sending ? <Spinner size="sm" /> : <Icon name="send" />}
             </button>}
           </div>
@@ -288,7 +284,6 @@ export interface ConversationViewProps {
 }
 
 export function ConversationView(props: ConversationViewProps) {
-  const voiceEnabled = useFeature("voice");
   const { state, stream, now, conversation, scope, list, hrefOf, open } = props;
   const following = useRef(true);
   const { browser } = props;
@@ -431,7 +426,7 @@ export function ConversationView(props: ConversationViewProps) {
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} stopTicket={props.stopTicket} />
         <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
-          quote={quotes[draftKey]} clearQuote={clearQuote} voiceScope={voiceEnabled ? scope : undefined}
+          quote={quotes[draftKey]} clearQuote={clearQuote}
           routing={conversation === null && props.previewStream !== undefined ? {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />

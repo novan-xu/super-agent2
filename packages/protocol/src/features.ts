@@ -3,14 +3,14 @@ import { ProgramId } from "./runner.js";
 import { Provider } from "./conversations.js";
 
 export const hubFeatureNames = [
-  "access", "inbox", "inboxSources", "oauthMcp", "deviceTransfer", "push", "voice", "officePreviews", "openaiCosts",
+  "access", "inbox", "inboxSources", "oauthMcp", "deviceTransfer", "push", "officePreviews", "openaiCosts",
   "appGateway", "mail", "mailIntake", "teams", "ticktick", "agentWring", "woodpecker", "workRequests",
 ] as const;
 export const HubFeature = z.enum(hubFeatureNames);
 export type HubFeature = z.infer<typeof HubFeature>;
 
 export const HubFeatures = z.object({
-  enabled: z.array(HubFeature),
+  enabled: z.array(z.string()).transform((names) => names.filter((name): name is HubFeature => HubFeature.safeParse(name).success)),
   workerPrograms: z.array(ProgramId),
   brainProviders: z.array(Provider),
   extraMcp: z.array(z.string()),

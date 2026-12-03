@@ -27,7 +27,6 @@ import {
   streamLargestPage,
   streamPageSize,
   streamPath,
-  voicePath,
   streamPreviewPath,
   topicInScope,
   TopicScope,
@@ -98,7 +97,6 @@ import { serveInboxMcp } from "./inbox-mcp.js";
 import { isJson, parseJson, readBody } from "./http-json.js";
 
 import { createOwnerActions } from "./owner-actions.js";
-import type { VoiceService } from "./voice.js";
 
 export const healthPath = "/health";
 
@@ -176,7 +174,6 @@ export interface HubServerOptions {
   readonly admit: Admission;
   readonly lock?: ConfirmationLock;
   readonly conversations?: ConversationService;
-  readonly voice?: VoiceService;
   readonly tools?: ToolServer;
   readonly brainToken?: BrainTokenCheck;
   readonly page?: PageFiles;
@@ -633,13 +630,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
         : host === undefined ? "" : `${options.loopback ? "http" : "https"}://${host}`;
       const result = await route.run(target, input, { source: "page", proof: ownerProof(request), owner: identity.subject, origin });
       sendJson(response, result.status, result.body);
-      return;
-    }
-    if (path === voicePath || path.startsWith(`${voicePath}/`)) {
-      request.resume();
-      if (identity.kind !== "person") sendJson(response, 403, { error: "forbidden" });
-      else if (path === voicePath && method === "GET") sendJson(response, 200, { enabled: options.voice?.enabled === true });
-      else sendJson(response, 404, { error: "not_found" });
       return;
     }
     if (path === sessionPath && method === "GET") {
