@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { TaskAssignment } from "@super-agent2/protocol";
 import { createGit, mergeEnvironment, type ProcessRunner, runProcess } from "@super-agent2/runner";
 import { expect, it } from "vitest";
-import { fastForwardCheckout, localBuilder, stageRestart } from "./local-build.js";
+import { discardBuild, fastForwardCheckout, localBuilder, stageRestart } from "./local-build.js";
 
 it("builds a fetched commit in isolation, keeps the old checkout after failure, and fast-forwards after activation", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "local-build-test-")));
@@ -74,6 +74,24 @@ it("builds a fetched commit in isolation, keeps the old checkout after failure, 
     const newer = (await git.must(["rev-parse", "HEAD"], checkout)).trim();
     await expect(fastForwardCheckout({ repository: "owner/super-agent2", checkout, commit: target }, home, target, environment)).rejects.toThrow("cannot fast-forward");
     expect((await git.must(["rev-parse", "HEAD"], checkout)).trim()).toBe(newer);
+
+    const built = join(home, "local-builds", target);
+    const deep = join(built, "node_modules", ...Array.from({ length: 12 }, (_, index) => `nested-package-${index}-with-a-long-name`));
+    mkdirSync(deep, { recursive: true });
+    writeFileSync(join(deep, "index.js"), "export {};");
+    expect(deep.length).toBeGreaterThan(300);
+    await discardBuild(home, checkout, target, environment);
+    expect(existsSync(built)).toBe(false);
+    expect(existsSync(join(home, "local-builds", `${target}.ready`))).toBe(false);
+    expect(await git.must(["worktree", "list", "--porcelain"], checkout)).not.toContain(target);
+
+    const leftover = "f".repeat(40);
+    const orphan = join(home, "local-builds", leftover);
+    mkdirSync(join(orphan, "node_modules"), { recursive: true });
+    writeFileSync(join(home, "local-builds", `${leftover}.ready`), checkout);
+    await discardBuild(home, checkout, leftover, environment);
+    expect(existsSync(orphan)).toBe(false);
+    expect(existsSync(join(home, "local-builds", `${leftover}.ready`))).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true, maxRetries: 3 });
   }
