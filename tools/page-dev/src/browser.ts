@@ -1370,13 +1370,16 @@ async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promi
   const place = () => page.evaluate(() => ({ url: location.href, scroll: [...document.querySelectorAll(".stream")].map((stream) => stream.scrollTop) }));
   const before = await place();
   const reopen = async () => {
+    await opener.scrollIntoViewIfNeeded();
+    const position = await place();
     await opener.click();
     await popup.locator(".fv-image").waitFor();
+    return position;
   };
-  const closed = async (how: string) => {
+  const closed = async (how: string, position: Awaited<ReturnType<typeof place>>) => {
     await previewStep(`${how} did not close the media popup`, popup.waitFor({ state: "detached", timeout: previewTimeout }));
     const after = await place();
-    if (JSON.stringify(after) !== JSON.stringify(before)) throw new Error(`${how} did not return to the same page and scroll position (${JSON.stringify({ before, after })})`);
+    if (JSON.stringify(after) !== JSON.stringify(position)) throw new Error(`${how} did not return to the same page and scroll position (${JSON.stringify({ before: position, after })})`);
     if (await page.locator(".workspace-pane .fv, .fv--fullscreen").count() !== 0 || await savedPreviews(page) !== 0) throw new Error("Opening an image created a preview tab");
   };
   const fit = await popup.evaluate((element, phone) => {
@@ -1391,18 +1394,19 @@ async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promi
     if (!await popup.locator(action).isVisible()) throw new Error(`Media popup is missing ${action}`);
   }
   await page.keyboard.press("Escape");
-  await closed("Escape");
-  await reopen();
+  await closed("Escape", before);
+  const backPosition = await reopen();
   await page.goBack();
-  await closed("Back");
+  await closed("Back", backPosition);
+  const forwardPosition = await place();
   await page.goForward();
   await popup.locator(".fv-image").waitFor();
   await popup.locator(".fv-dismiss").click();
-  await closed("The close button");
+  await closed("The close button", forwardPosition);
   if (width === "phone") return;
-  await reopen();
+  const backdropPosition = await reopen();
   await page.mouse.click(4, 4);
-  await closed("The backdrop");
+  await closed("The backdrop", backdropPosition);
 }
 
 async function checkFilePreview(page: Page, width: Width, name: FileViewName, fixture: LayoutFixture): Promise<void> {

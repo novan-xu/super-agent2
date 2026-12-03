@@ -220,10 +220,15 @@ it.each([
   expect(stream.scrollTop).toBe(afterResize);
 });
 
-it.each([false, true])("recovers the reading position after a viewport clamp around Back (after frame: %s)", async (afterFrame) => {
+it.each([
+  { before: 458, afterFrame: false },
+  { before: 458, afterFrame: true },
+  { before: 500, afterFrame: false },
+  { before: 500, afterFrame: true },
+])("recovers scrollTop $before after a viewport clamp around Back (after frame: $afterFrame)", async ({ before, afterFrame }) => {
   const { stream, resize, setHeight } = await resizableMediaStream();
   await act(async () => {
-    stream.scrollTop = 458;
+    stream.scrollTop = before;
     stream.dispatchEvent(new Event("scroll"));
     attachment(media.image.name).click();
   });
@@ -233,12 +238,13 @@ it.each([false, true])("recovers the reading position after a viewport clamp aro
   if (afterFrame) setHeight(560);
   expect(stream.scrollTop).toBe(440);
   await act(async () => {
+    if (afterFrame) resize();
     stream.dispatchEvent(new Event("scroll"));
-    resize();
-    setHeight(500);
+    if (!afterFrame) resize();
+    setHeight(402);
     resize();
   });
-  expect(stream.scrollTop).toBe(458);
+  expect(stream.scrollTop).toBe(before);
 });
 
 it("opens images and videos in a popup and other attachments in another pane", async () => {
