@@ -1381,13 +1381,13 @@ The web page maps OpenBot's tokens onto its own names in `packages/web/src/style
 | --- | --- | --- | --- | --- |
 | `--openbot-bg-frame` | `--frame` | `#0d0d0d` | `#e8e8eb` | The window background, the icon rail and every tab row |
 | `--openbot-bg-canvas` | `--panel` | `#1a1a1a` | `#f5f5f6` | The panel below the tab rows, the selected tab's shape, dialogs and every phone page |
-| `--openbot-bg-surface` | `--surface` | `#212121` | `#ffffff` | Brain bubbles, cards, ticket cards, flow nodes, the composer, grouped lists and the selected row in dark mode |
+| `--openbot-bg-surface` | `--surface` | `#212121` | `#ffffff` | Brain bubbles, cards, ticket cards, flow nodes, to-do lists, the composer and the selected row in dark mode |
 | `--openbot-bg-surface-raised` | `--surface-warm` | `#242424` | `#fcfcfc` | Table headers, inline code and fields raised inside a card |
 | `--openbot-bg-sheet-inset` | `--sunk` | `#101010` | `#f0f0f2` | Code blocks, raw output and image wells sunk into a bubble or card |
 | `--openbot-bg-control-hover` | `--control-hover` | `#242424` | `#f0f0f2` | Hovered controls |
 | `--openbot-bg-control-active` | `--control-active` | `#2a2a2a` | `#e8e8eb` | Pressed and current controls |
 | `--openbot-hover` | `--hover` | white at 6% | black at 5% | Hovered rows |
-| `--openbot-border` | `--border-soft` | white at 3.5% | black at 7% | The panel outline, column lines, row dividers and the faint ring of cards |
+| `--openbot-border` | `--border-soft` | white at 3.5% | black at 7% | The panel outline, column lines, row dividers, settings groups and the faint ring of cards |
 | `--openbot-border-strong` | `--border` | white at 4.5% | black at 10% | The composer outline and quote marks |
 | `--openbot-data-table-border` | none | `#303030` | `#e3e3e6` | The inner lines of tables in bubbles |
 | `--openbot-text-primary` | `--fg` | `#ffffff` | `#141414` | Body text and titles |
@@ -1408,6 +1408,7 @@ The web page maps OpenBot's tokens onto its own names in `packages/web/src/style
 - List rows have no dividers, and the selected row is a filled rounded highlight: the surface in dark mode and 10% of the text colour over the panel in light mode.
 - To-do rows keep their faint inset dividers as the one exception to rows without dividers.
 - Brain bubbles and cards are one step lighter than the panel and have no border, and the owner's bubble uses the accent colour.
+- Settings, history, memory, remote and 其他 keep OpenBot's settings groups: an outlined group on the panel with inset dividers between its rows.
 - Tables inside bubbles draw only their inner lines.
 - The composer is a rounded field on the surface with a thin `--openbot-border-strong` outline.
 - The 工单 board and the flow canvas draw OpenBot's dot grid on the panel, and their cards are on the surface.
