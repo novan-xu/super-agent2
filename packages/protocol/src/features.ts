@@ -3,7 +3,7 @@ import { ProgramId } from "./runner.js";
 import { Provider } from "./conversations.js";
 
 export const hubFeatureNames = [
-  "access", "inbox", "inboxSources", "oauthMcp", "deviceTransfer", "push", "officePreviews", "openaiCosts",
+  "access", "inbox", "inboxSources", "oauthMcp", "deviceTransfer", "push", "officePreviews",
   "appGateway", "mail", "mailIntake", "teams", "ticktick", "agentWring", "woodpecker", "workRequests",
 ] as const;
 export const HubFeature = z.enum(hubFeatureNames);

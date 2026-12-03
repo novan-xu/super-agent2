@@ -1,6 +1,6 @@
 import { fork } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { secretVariables, type Hub } from "@super-agent2/hub";
+import { isAdminKeyVariable, secretVariables, type Hub } from "@super-agent2/hub";
 import { formatSettings, loadConfig, modelsVariable, readSettingsFile, runnerFiles, settingNames, writeSecretFile } from "@super-agent2/runner";
 import { programIds } from "@super-agent2/protocol";
 import type { Environment } from "./settings.js";
@@ -47,7 +47,7 @@ export function prepareRunner(hub: Hub, home: string, projects: string, settings
 
 export function superviseRunner(home: string, tokenOnly: boolean, environment: Environment, report: (line: string) => void, checkout?: string): () => Promise<void> {
   const privateNames = new Set([...secretVariables, "RUNNER_TOKEN"].filter((name) => !["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "DEEPSEEK_API_KEY"].includes(name)));
-  const env = Object.fromEntries(Object.entries(environment).filter(([name]) => !privateNames.has(name.toUpperCase())));
+  const env = Object.fromEntries(Object.entries(environment).filter(([name]) => !privateNames.has(name.toUpperCase()) && !isAdminKeyVariable(name)));
   const entry = fileURLToPath(new URL("./runner-process.js", import.meta.url));
   let child: ReturnType<typeof fork> | undefined;
   let closed = Promise.resolve();

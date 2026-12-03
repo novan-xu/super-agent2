@@ -724,7 +724,6 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
       ] },
     ],
     balance: { program: "dsh", state: "low", available: true, readAt, machine: "mini", problem: null, wallets: [{ currency: "CNY", total: 19.80, granted: 0, toppedUp: 19.80 }] },
-    openaiCost: { state: "available", amount: 5.25, currency: "USD", readAt, budget: 20 },
     unavailable: [{ program: "antigravity", reason: "Unavailable in the sample", since: readAt, until: null, given: true }],
   };
   await page.routeWebSocket("**/ws", (route) => {
@@ -1601,10 +1600,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (name === "machines" && phone) await page.locator(".machine-list").first().evaluate((card) => card.scrollIntoView({ block: "start" }));
       if (name === "usage" || name === "more") {
         const allowance = page.locator(".more-allowance");
-        if (await allowance.count() !== 0) {
+        if (name === "more" && await allowance.count() !== 0) {
           await allowance.locator("summary").click();
           await allowance.getByText(/¥19\.80/).waitFor();
-          if (name === "more") await allowance.scrollIntoViewIfNeeded();
+          await allowance.scrollIntoViewIfNeeded();
         }
         if (name === "usage" && !phone) {
           const ring = page.locator(".allowance-rings").getByRole("button", { name: /GPT .*\d+%/ });

@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { shellInvocation } from "@super-agent2/programs";
 import type { OutputStream } from "@super-agent2/protocol";
-import { accountTokenVariable } from "./credentials.js";
+import { accountTokenVariable, isAdminKeyVariable } from "./credentials.js";
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -111,9 +111,9 @@ function stopTree(child: ChildProcess, platform: NodeJS.Platform): Promise<void>
 
 export function commandEnvironment(base: Environment, credentials: Readonly<Record<string, string>>): Record<string, string> {
   const result: Record<string, string> = {};
-  const removed = new Set<string>([...Object.values(accountTokenVariable), "OPENAI_ADMIN_KEY"]);
+  const accountTokens = new Set<string>(Object.values(accountTokenVariable));
   for (const [name, value] of Object.entries(base)) {
-    if (value !== undefined && !removed.has(name.toUpperCase())) {
+    if (value !== undefined && !accountTokens.has(name.toUpperCase()) && !isAdminKeyVariable(name)) {
       result[name] = value;
     }
   }

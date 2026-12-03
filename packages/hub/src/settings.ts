@@ -42,8 +42,6 @@ export interface Settings {
   workerOrder(): Provider[];
   setOrder(role: "brain" | "worker", order: readonly Provider[]): void;
   setTable(table: EngineTable): TableOutcome;
-  budget(): number | null;
-  setBudget(value: number | null): void;
   setLoadSettings(settings: MachineLoadSettings): void;
   todoReminders(): TodoReminderSettings;
   setTodoReminders(change: TodoReminderChange): void;
@@ -131,13 +129,6 @@ export function createSettings(options: SettingsOptions): Settings {
           return { id: createHash("sha256").update(value.endpoint).digest("hex").slice(0, 16), service: pushServiceOf(value.endpoint), createdAt: value.created_at };
         });
 
-  const budget = (): number | null => {
-    const row = selectSetting.get("openai_monthly_budget");
-    if (row === undefined) return null;
-    const value = Number(ValueRow.parse(row).value);
-    return Number.isFinite(value) && value > 0 ? value : null;
-  };
-
   const todoReminders = (): TodoReminderSettings => {
     const row = selectSetting.get(reminderKey);
     if (row === undefined) return defaultTodoReminderSettings;
@@ -157,7 +148,6 @@ export function createSettings(options: SettingsOptions): Settings {
     const tickTickSync = options.tickTickSync?.();
     const features = options.features?.(machines, brain, appGateway);
     return {
-      openaiBudget: budget(),
       machines,
       machineLoad: loadSettings(),
       canAdd: { ...options.admin.canAdd },
@@ -230,11 +220,6 @@ export function createSettings(options: SettingsOptions): Settings {
         return { ok: false, unoffered };
       }
       return { ok: true, table: options.defaults.setTable(table) };
-    },
-    budget,
-    setBudget: (value) => {
-      upsertSetting.run("openai_monthly_budget", value === null ? "" : String(value), options.clock.now());
-      options.defaults.changed();
     },
     setLoadSettings: (settings) => {
       upsertSetting.run(loadKey, JSON.stringify(settings), options.clock.now());

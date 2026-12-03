@@ -243,7 +243,7 @@ case "外观":body=setting("显示模式",prefSelect("theme",[["system","跟随�
 case "模型与工作者":body=setting("默认模型",prefSelect("model",p.models||["GPT-5.2","Claude Sonnet"]))+setting("候选模型",btn("addModel","添加模型","plus"))+p.worker.map((w,i)=>setting(w,`<div class="row">${tag(`顺序 ${i+1}`)}${ib("workerUp","上移","up",i,"",i===0)}${ib("workerDown","下移","down",i,"",i===p.worker.length-1)}</div>`)).join("");break;
 case "仓库":body=p.repos.map(name=>setting((p.repoAliases||{})[name]||name,`<div class="actions">${ib("repoDetails","仓库设置","sliders",name)}${btn("repoOpen","查看工单","next",name,"plain sm")}</div>`,(p.archivedRepos||[]).includes(name)?"已归档":"仓库项目")).join("")+setting("添加本地仓库",ib("addRepo","添加仓库","plus"));break;
 case "机器与阈值":body=p.machines.map((m,i)=>setting(m,ib("machineInfo","机器详情","next",m),i===0?"本机 · 可执行工作":"本地示例 · 可执行工作")).join("")+setting("连接机器",btn("machineAdd","添加","plus"))+setting("负载阈值",btn("thresholds","编辑","sliders"),`达到 ${p.pause}% 暂停派发，低于 ${p.resume}% 持续 ${p.duration} 分钟后恢复。`);break;
-case "连接":body=connectionsSettings();break;case "额度":body=setting("每月预算",btn("budgetEdit",String(p.budget??30)+" 美元","edit"))+setting("额度不足提醒",btn("allowEdit",p.allow+"%","edit"),"剩余额度低于阈值时提醒。")+setting("剩余额度",btn("quota","运行状态","next"),"短期 72% · 每周 86%");break;
+case "连接":body=connectionsSettings();break;case "额度":body=setting("额度不足提醒",btn("allowEdit",p.allow+"%","edit"),"剩余额度低于阈值时提醒。")+setting("剩余额度",btn("quota","运行状态","next"),"短期 72% · 每周 86%");break;
 case "推送与提醒":body=setting("设备推送",toggle("push","设备推送"),"在本地记录通知偏好。")+setting("待办提醒",toggle("reminders","待办提醒"))+setting("全天待办汇总时间",`<input class="control" type="time" data-pref="remindTime" aria-label="汇总时间" value="${esc(p.remindTime)}" ${!p.reminders?"disabled":""}>`);break;
 case "传输与同步":body=setting("设备间传输",toggle("transfers","设备间传输"))+setting("双向同步待办",toggle("sync","双向同步待办"),"使用本地示例记录同步结果。")+setting("最近同步",btn("syncNow","立即同步","refresh","","btn",!p.sync),p.lastSync||"尚无同步记录");break}
 return page("settings",heading(s.settings)+`<div class="catalogue">${body}</div>`,prefSections.map(([v,i])=>subitem("setSection",v,v,i,s.settings===v)).join(""))}
@@ -526,10 +526,7 @@ setHandlers({
  })},
  addModel(){form("添加候选模型",field("模型名称",input("modelName")),()=>{
    const model=need("modelName","模型名称");const options=db.prefs.models??=["GPT-5.2","Claude Sonnet"];if(!options.includes(model))options.push(model);
- },"添加")},
- budgetEdit(){form("用量预算",field("每月预算（美元）",input("budget",db.prefs.budget??30,"number",'min="0" step="1"')),()=>{
-   const amount=Number(val("budget"));if(!Number.isFinite(amount)||amount<0)throw Error("请填写有效预算。");db.prefs.budget=amount;
- })}
+ },"添加")}
 });
 function preceding(nodes,node) {
   const index=nodes.findIndex(n=>n.id===node.id);

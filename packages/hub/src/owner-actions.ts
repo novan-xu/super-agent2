@@ -319,11 +319,6 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     settings.setLoadSettings(given);
     return ok(settings.snapshot());
   });
-  add("hub_settings", "openai_budget", "PUT", "/api/settings/openai-budget", z.strictObject({ budget: z.number().finite().positive().nullable() }), (_, given) => {
-    if (settings === undefined) return missing();
-    settings.setBudget(given.budget);
-    return ok({ budget: settings.budget() });
-  });
   for (const system of ["brain", "worker"] as const) {
     add("hub_settings", `${system}_order`, "PUT", system === "brain" ? "/api/brain/order" : "/api/workers/order", ProviderOrderChange.strict(), (_, given) => {
       if (settings === undefined) return missing();
@@ -333,7 +328,6 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   }
   add("hub_settings", "refresh_allowance", "POST", "/api/allowance", empty, () => {
     if (defaults === undefined) return missing();
-    options.refreshOpenAICost?.();
     return ok({ requested: runners?.refreshAllowance() ?? 0 });
   });
   add("hub_settings", "engine_table", "PUT", "/api/engine-table", EngineTableBody.strict(), (_, given) => {

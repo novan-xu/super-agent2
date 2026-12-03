@@ -20,7 +20,6 @@ export function configuredFeatures({ config, environment, appGateway, mailIntake
     deviceTransfer: config.deviceTransfer === true,
     push: config.vapid !== undefined,
     officePreviews: config.converterUrl !== undefined,
-    openaiCosts: !!environment.OPENAI_ADMIN_KEY?.trim(),
     appGateway,
     agentWring: extraMcp.workers.some(({ name }) => name.toLowerCase() === "agent_wring"),
     woodpecker: !!environment.WOODPECKER_SERVER?.trim() && !!environment.WOODPECKER_TOKEN?.trim(),

@@ -4,7 +4,6 @@ import { createPeerUpdates, type PeerUpdates } from "./peer-updates.js";
 import { receivePrinciple } from "./peer-principles.js";
 import { connectToPeer } from "./peer-link.js";
 import { createPeerStore } from "./peer-store.js";
-import { createOpenAICosts } from "./openai-costs.js";
 import { codexMailFilter, type MailFilter } from "./mail-filter.js";
 import { extraMcpFromEnvironment } from "./extra-mcp.js";
 import { configuredFeatures } from "./features.js";
@@ -251,8 +250,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     localProject: (id) => localProjects.get(id),
     ...(options.adjustSubscriptions === undefined ? {} : { adjust: options.adjustSubscriptions }),
   });
-  const openaiCosts = environment.OPENAI_ADMIN_KEY?.trim() ? createOpenAICosts({ key: environment.OPENAI_ADMIN_KEY, timeZone: database.ticketTimeZone, now: () => clock.now(), changed: () => defaults.changed(), report: options.report ?? ((line) => process.stderr.write(`${line}\n`)) }) : undefined;
-  const openaiCost = openaiCosts === undefined ? undefined : () => openaiCosts.reading(settings?.budget() ?? null);
   runners.subscribe(() => defaults.changed());
   runners.setLocalProjects((machine) => localProjectTargets(localProjects.list(), machine));
   let work: WorkService | undefined;
@@ -725,7 +722,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           followUp: createFollowUps({ records: createFollowUpRecords(database), tickets, credentials, accountOf, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase }),
           chains: chains.arranger,
           defaults,
-          ...(openaiCost === undefined ? {} : { openaiCost }),
           runners,
           verification,
           loop: failures,
@@ -738,7 +734,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       memories,
       settings,
       ...(tickTickSync === undefined ? {} : { tickTickSync }),
-      ...(openaiCost === undefined ? {} : { openaiCost, refreshOpenAICost: () => { void openaiCosts?.refresh(); } }),
       admin,
       repositories,
       localProjects,
@@ -890,7 +885,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       close: async () => {
         const pendingSync = tickTickSync?.close();
         const pendingReminders = todoReminders?.close();
-        openaiCosts?.close();
         topicTidy?.close();
         mailIntake?.close();
         mailTriage?.close();

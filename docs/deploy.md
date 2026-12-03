@@ -568,9 +568,3 @@ The totals include mailbox IDs, which can be passed as `--mailbox <id>` to restr
 The results contain private mail metadata and should be stored accordingly.
 Inside the brain container, run `node /app/packages/hub/dist/mail-filter-dry-run.js --days 30 --out /path/to/results.json` from the brain shell using its Codex login.
 The command reads mail only and does not require a running hub or its database.
-
-## OpenAI API costs
-
-Set `OPENAI_ADMIN_KEY` in `secrets/hub.env` on the NAS to enable the optional OpenAI API cost reading.
-This organization Admin key stays on the hub and is never forwarded to workers.
-Verify the Costs endpoint after deploying; an empty response or failed request appears as unknown.

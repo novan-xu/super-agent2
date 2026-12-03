@@ -238,10 +238,6 @@
   font-size: calc(var(--openbot-text-md) * var(--chat-font-scale, 1));
 }
 
-.usage-budget-input {
-  width: 120px;
-}
-
 .settings-modal-content .more-allowance {
   overflow: hidden;
   border-color: var(--openbot-border);
@@ -283,10 +279,6 @@
 
   .machine-load-inputs {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-  }
-
-  .usage-budget-input {
     width: 100%;
   }
 

@@ -85,7 +85,6 @@ Set the relevant variables in `local.env` and restart to enable an integration.
 | Mail intake | Enabled with the app gateway when mailboxes are available, and can be disabled with `HUB_MAIL_INTAKE=0`. |
 | Push | `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`, plus `VAPID_SUBJECT` if needed. |
 | Office previews | `HUB_CONVERTER_URL` for a compatible converter. |
-| OpenAI API costs | `OPENAI_ADMIN_KEY`. |
 | Extra MCP and Agent_wring | `HUB_EXTRA_MCP_SERVERS` and each server's named token variable, with a worker server named `Agent_wring` for its light-task mode. |
 | Providers | Install and sign in to the CLI for Codex, Claude Code, `dsh` or Antigravity, then restart the local brain or refresh the runner's programs. |
 | Woodpecker | `WOODPECKER_SERVER` and `WOODPECKER_TOKEN`. |

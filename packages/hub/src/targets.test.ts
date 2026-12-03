@@ -4,8 +4,9 @@ import { defaultTargets } from "./hub.js";
 import { commandEnvironment } from "./targets.js";
 
 describe("commandEnvironment", () => {
-  it("does not pass the OpenAI admin key to commands", () => {
-    expect(commandEnvironment({ openai_admin_key: "admin-private", PATH: "/bin" }, {})).toEqual({ PATH: "/bin" });
+  it("keeps administrative keys out of the inherited command environment", () => {
+    expect(commandEnvironment({ service_admin_key: "admin-private", SERVICE_API_KEY: "regular-key", PATH: "/bin" }, {}))
+      .toEqual({ SERVICE_API_KEY: "regular-key", PATH: "/bin" });
   });
   it("keeps the hub's environment, drops both account tokens and adds the credentials", () => {
     const environment = commandEnvironment(
