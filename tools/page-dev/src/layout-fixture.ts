@@ -206,9 +206,9 @@ function seedFlows(hub: Hub, project: string): void {
   const first: FlowDefinition = { title: "温室巡检周报", description: "每周汇总传感器记录，生成并交付巡检周报。", graph: confirmed };
   const weekly = hub.flows.create(project, first);
   hub.flows.confirm(weekly.id, 1);
-  if (weekly.topic === null) throw new Error("Could not seed the flow conversation");
-  hub.conversations.send(weekly.topic, ownerMessage, []);
-  hub.conversations.writeConfirmation(weekly.topic, randomUUID(), markdown);
+  const conversation = hub.flows.conversation(project);
+  hub.conversations.send(conversation, ownerMessage, []);
+  hub.conversations.writeConfirmation(conversation, randomUUID(), markdown);
   const proposed: FlowDefinition = {
     ...first,
     graph: {

@@ -880,7 +880,7 @@ const ReadFlowArguments = z.strictObject({
   all: z.boolean().optional().describe("List all flows when no ID is given"),
 });
 const ProposeFlowArguments = z.strictObject({
-  flow: FlowId.optional().describe("Any flow ID, from any topic; omit it to use the topic's own flow"),
+  flow: FlowId.optional().describe("Any flow ID, from any topic; omit it to use the flow the owner is looking at on the 流程 page, or the topic's own flow"),
   basedOn: z.number().int().positive().describe("The latest revision number from read_flow"),
   definition: FlowDefinition.optional().describe("The complete new definition"),
   patch: FlowPatch.optional().describe("Changes to the based-on revision instead of a complete definition"),
@@ -893,7 +893,7 @@ function flowDefinitions() {
       title: "Read a flow",
       description: [
         "Read any flow by ID from any topic, with its revisions, latest definition and validation problems.",
-        "Without an ID, read the topic's own flow, list its project's flows, or list all flows in a topic with neither.",
+        "Without an ID, read the flow the owner is looking at on the 流程 page when the hub names one for this turn; otherwise read the topic's own flow, list its project's flows, or list all flows in a topic with neither.",
         "Pass all: true without an ID to list all flows from any topic.",
       ].join(" "),
       inputSchema: z.toJSONSchema(ReadFlowArguments, { io: "input" }),
@@ -1333,9 +1333,11 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const parsed = name === "read_flow" ? ReadFlowArguments.safeParse(raw) : ProposeFlowArguments.safeParse(raw);
         if (!parsed.success) return invalid(parsed.error);
         const all = parsed.data.flow === undefined && "all" in parsed.data && parsed.data.all === true;
-        const id = all ? undefined : parsed.data.flow ?? flows.forTopic(turn.conversation)?.id;
+        const focus = options.conversations.flowFocus(turn.conversation, turn.id);
+        const focused = focus?.flow === null || focus?.flow === undefined || flows.get(focus.flow) === undefined ? undefined : focus.flow;
+        const id = all ? undefined : parsed.data.flow ?? (focus === undefined ? flows.forTopic(turn.conversation)?.id : focused);
         if (id === undefined) {
-          if (name === "propose_flow_revision") return { text: "Give a flow ID when proposing a revision outside the flow's own topic.", isError: true };
+          if (name === "propose_flow_revision") return { text: "Give a flow ID when no flow is in focus on the 流程 page and the topic is not a flow's own topic.", isError: true };
           const project = all ? null : options.conversations.get(turn.conversation)?.repository ?? null;
           return { text: JSON.stringify({ project, flows: flows.list(project ?? undefined) }) };
         }

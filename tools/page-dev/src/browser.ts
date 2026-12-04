@@ -215,6 +215,7 @@ async function checkFlowCanvas(page: Page): Promise<void> {
 }
 
 async function checkFlowPanes(page: Page, width: Width): Promise<void> {
+  if (width === "desktop") await page.locator(".flows-chat .composer").waitFor();
   const problem = await page.evaluate((phone) => {
     const shown = (selector: string) => (document.querySelector(selector)?.getClientRects().length ?? 0) > 0;
     for (const selector of [".flows-list", ".flows-list .flows-item"]) if (!shown(selector)) return `${selector} is hidden`;
@@ -224,7 +225,8 @@ async function checkFlowPanes(page: Page, width: Width): Promise<void> {
       return "";
     }
     if (!shown(".flows-canvas-empty")) return "The canvas empty state is hidden";
-    if (!shown(".flows-chat .flows-empty")) return "The empty conversation is hidden";
+    if (!shown(".flows-chat .composer")) return "The project conversation is hidden without a selected flow";
+    if (shown(".flows-chat .flows-empty")) return "The conversation shows its empty state although the project conversation is open";
     const boxes = [".flows-list", ".flows-canvas", ".flows-chat"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
     if (boxes.some((box, index) => index > 0 && box.left < boxes[index - 1]!.right - 1)) return "The flow panes overlap";
     return "";
@@ -589,6 +591,23 @@ const views = {
     route: { view: "flows" },
     ready: ".flows-list .rail-empty",
     targets: { ...flowBar, "flow list": ".flows-list" },
+    desktop: { "flow conversation": ".flows-chat .composer" },
+    prepare: async (page, width) => {
+      if (width === "desktop") await page.locator(".flows-chat .composer").waitFor();
+    },
+  },
+  "flows-conversation": {
+    route: { view: "flows" },
+    ready: (width: Width) => width === "phone" ? ".flows-phone-switch .ui-button" : ".flows-chat .composer",
+    targets: { "flow conversation": ".flows-chat .composer", "focused flow": ".flows-focus" },
+    phone: { "pane switch": ".flows-phone-switch .ui-button" },
+    prepare: async (page, width) => {
+      await pickFlowProject(page, "温室控制");
+      await page.locator(".flows-item", { hasText: "温室巡检周报" }).click();
+      await page.locator(".flows-focus", { hasText: "温室巡检周报" }).waitFor({ state: "attached" });
+      if (width === "phone") await page.locator(".flows-phone-switch .ui-button", { hasText: "对话" }).click();
+      await page.locator(".flows-chat .composer").waitFor();
+    },
   },
   "flows-canvas": {
     route: { view: "flows" },

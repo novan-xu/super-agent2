@@ -206,7 +206,7 @@ describe("scheduled work", () => {
     const proposal = await propose(link, topic);
     const flow = proposal.split(":")[0]!;
     expect(hub.schedules.list().schedules).toEqual([]);
-    expect(hub.flows.get(flow)).toMatchObject({ project: null, topic, pending: 1, confirmedRevision: null, scheduled: false });
+    expect(hub.flows.get(flow)).toMatchObject({ project: null, topic: null, pending: 1, confirmedRevision: null, scheduled: false });
     expect(hub.flows.revision(flow, 1)?.definition).toEqual(scheduleDefinition(fields));
     expect(hub.conversations.entries(topic).map(({ kind }) => kind)).toEqual(["owner"]);
     const schedule = await approve(proposal);

@@ -1,9 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FlowDetail, FlowExport, FlowGraph, FlowList, FlowProblem, FlowRevision } from "@super-agent2/protocol";
+import { type BrainInput, type FlowDetail, type FlowExport, type FlowGraph, type FlowList, type FlowProblem, type FlowRevision, protocolVersion, type RunningTurn } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { storeTopic } from "./conversations.js";
+import { type BrainLink, storeTopic } from "./conversations.js";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { attachBrain, requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
@@ -173,9 +174,8 @@ describe("flows API", () => {
     const copy = await call("POST", "/api/flows", { project: null, definition: file.flow, origin: "import" });
     expect(copy.status).toBe(201);
     const { flow: copied } = await copy.json() as { flow: FlowDetail };
-    expect(copied.topic).not.toBe(flow.topic);
+    expect(copied.topic).toBeNull();
     expect(copied.revisions[0]).toMatchObject({ origin: "import", basedOn: null, state: "pending" });
-    expect(hub.conversations.get(copied.topic!)?.repository).toBeNull();
 
     const imported = await call("POST", `/api/flows/${flow.id}/import`, { ...file, flow: { ...file.flow, title: "Massing imported" } });
     expect(imported.status).toBe(201);
@@ -217,46 +217,145 @@ describe("flows API", () => {
   });
 });
 
-describe("flow topics and brain tools", () => {
+describe("flow conversations and brain tools", () => {
   const agentStep = { id: "summarize", kind: "agent", title: "Summarize", prompt: "Summarize the model.", inputs: [{ name: "model", kind: "file" }], outputs: [{ name: "summary", kind: "text" }] };
   const summaryEdge = { from: { node: "design", port: "model" }, to: { node: "summarize", port: "model" } };
 
-  it("gives each flow a topic in its project", async () => {
+  async function openConversation(project: string | null): Promise<Response> {
+    return call("POST", "/api/flows/conversation", { project });
+  }
+
+  async function projectConversation(project: string | null): Promise<string> {
+    const response = await openConversation(project);
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { topic: string }).topic;
+  }
+
+  function ownTopic(flow: string, title: string, project: string | null): string {
+    const topic = storeTopic(hub.database, clock.now(), title, { repository: project });
+    hub.database.connection.prepare("UPDATE flows SET topic = ? WHERE id = ?").run(topic, flow);
+    return topic;
+  }
+
+  function capturingBrain(): { link: BrainLink; inputs: BrainInput[] } {
+    const inputs: BrainInput[] = [];
+    const link = hub.conversations.attach({ send: (message) => { if (message.type === "input") inputs.push(message.input); }, close: () => undefined });
+    link.receive({ type: "hello", protocol: protocolVersion, running: [] });
+    return { link, inputs };
+  }
+
+  async function flowsPageTurn(brain: BrainLink, topic: string, flow: string | null, words = "看看这个流程"): Promise<RunningTurn> {
+    const sent = await call("POST", `/api/conversations/${topic}/messages`, { text: words, flowFocus: { flow } });
+    expect(sent.status).toBe(202);
+    const { entry } = (await sent.json()) as { entry: { id: string } };
+    const turn = randomUUID();
+    brain.receive({ type: "turn.started", conversation: topic, turn, provider: "gpt", model: "test", inputs: [entry.id] });
+    return { conversation: topic, turn };
+  }
+
+  it("creates flows without a topic of their own and keeps one conversation per project", async () => {
     const flow = await create();
-    expect(flow.topic).not.toBeNull();
-    const topic = hub.conversations.get(flow.topic!);
-    expect(topic).toMatchObject({ title: "Massing", repository: "local:rhino" });
-    expect(hub.flows.forTopic(flow.topic!)?.id).toBe(flow.id);
+    const second = await create({ title: "Second", graph: graph() });
+    expect(flow.topic).toBeNull();
+    expect(second.topic).toBeNull();
+    const topic = await projectConversation("local:rhino");
+    expect(hub.conversations.get(topic)).toMatchObject({ title: "流程对话", repository: "local:rhino" });
+    expect(await projectConversation("local:rhino")).toBe(topic);
+    expect(hub.flows.topicOf(flow.id)).toBe(topic);
+    expect(hub.flows.topicOf(second.id)).toBe(topic);
+    const daily = await projectConversation(null);
+    expect(daily).not.toBe(topic);
+    expect(hub.conversations.get(daily)?.repository).toBeNull();
+    expect(hub.flows.topicOf(hub.flows.create(null, { title: "Daily", graph: graph() }).id)).toBe(daily);
+    expect(hub.conversations.list().filter((item) => item.repository === "local:rhino").map((item) => item.id)).toEqual([topic]);
+    expect((await openConversation("local:missing")).status).toBe(404);
   });
 
-  it("restores an archived flow topic when its editor is opened", async () => {
+  it("opens a project conversation before any flow exists, restores it when archived and follows a merge", async () => {
+    const topic = await projectConversation("local:rhino");
+    expect(hub.flows.list("local:rhino")).toEqual([]);
+    expect(hub.conversations.archive(topic).ok).toBe(true);
+    expect(hub.conversations.get(topic)?.topicState).toBe("archived");
+    expect(await projectConversation("local:rhino")).toBe(topic);
+    expect(hub.conversations.get(topic)?.topicState).toBe("active");
+    const destination = storeTopic(hub.database, clock.now(), "Rhino", { repository: "local:rhino" });
+    hub.database.connection.prepare("UPDATE conversations SET merged_into = ? WHERE id = ?").run(destination, topic);
+    expect(await projectConversation("local:rhino")).toBe(destination);
+    hub.database.connection.prepare("UPDATE conversations SET merged_into = NULL WHERE id = ?").run(topic);
+    expect(await projectConversation("local:rhino")).toBe(destination);
+  });
+
+  it("keeps the topics of existing flows and restores one when its editor is opened", async () => {
     const flow = await create();
-    expect(hub.conversations.archive(flow.topic!).ok).toBe(true);
+    const legacy = ownTopic(flow.id, "Massing", "local:rhino");
+    const fresh = await create({ title: "Fresh", graph: graph() });
+    expect(hub.flows.forTopic(legacy)?.id).toBe(flow.id);
+    expect(hub.flows.topicOf(flow.id)).toBe(legacy);
+    expect(hub.conversations.archive(legacy).ok).toBe(true);
     expect((await call("POST", `/api/flows/${flow.id}/open`, {})).status).toBe(200);
-    expect(hub.conversations.get(flow.topic!)?.topicState).toBe("active");
-  });
-
-  it("gives flows from the same topic distinct conversations and backfills old flows on startup", async () => {
-    const first = await create();
-    const second = hub.flows.create("local:rhino", { title: "Another", graph: graph() }, "brain", first.topic!);
-    expect(second.topic).not.toBe(first.topic);
-    const legacy = await create();
-    hub.database.connection.prepare("UPDATE flows SET topic = NULL WHERE id = ?").run(legacy.id);
+    expect(hub.conversations.get(legacy)?.topicState).toBe("active");
     await hub.close();
     hub = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, workTicker: () => () => undefined });
-    const listed = hub.flows.list();
-    expect(listed).toHaveLength(3);
-    expect(new Set(listed.map((flow) => flow.topic)).size).toBe(3);
-    for (const flow of listed) expect(hub.conversations.get(flow.topic!)?.repository).toBe(flow.project);
+    expect(hub.flows.get(flow.id)?.topic).toBe(legacy);
+    expect(hub.flows.get(fresh.id)?.topic).toBeNull();
+  });
+
+  it("names the focused flow in the brain's turn and reads it without an ID", async () => {
+    const flow = await create();
+    const other = await create({ title: "Other", graph: graph() });
+    const topic = await projectConversation("local:rhino");
+    const { link, inputs } = capturingBrain();
+    const focused = await flowsPageTurn(link, topic, flow.id);
+    expect(inputs.at(-1)?.text).toContain(`looking at the flow "Massing" (ID ${flow.id}, latest revision 1)`);
+    const read = await requestBrainTool(hub, "read_flow", {}, focused);
+    expect(read.isError, read.text).toBe(false);
+    expect(JSON.parse(read.text)).toMatchObject({ flow: { id: flow.id }, latest: { revision: 1 } });
+    link.receive({ type: "turn.finished", ...focused, outcome: "completed", reason: null });
+
+    const switched = await flowsPageTurn(link, topic, other.id, "换一个");
+    expect(switched.conversation).toBe(topic);
+    expect(JSON.parse((await requestBrainTool(hub, "read_flow", {}, switched)).text)).toMatchObject({ flow: { id: other.id } });
+    link.receive({ type: "turn.finished", ...switched, outcome: "completed", reason: null });
+
+    const none = await flowsPageTurn(link, topic, null, "新建一个流程");
+    expect(inputs.at(-1)?.text).toContain("no flow selected");
+    const listed = JSON.parse((await requestBrainTool(hub, "read_flow", {}, none)).text) as FlowList;
+    expect(listed.flows.map((item) => item.id)).toEqual([flow.id, other.id]);
+    const refused = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: { title: "X" } }, none);
+    expect(refused.isError).toBe(true);
+    link.receive({ type: "turn.finished", ...none, outcome: "completed", reason: null });
+
+    const plain = hub.conversations.send(topic, "普通消息");
+    const elsewhere = randomUUID();
+    link.receive({ type: "turn.started", conversation: topic, turn: elsewhere, provider: "gpt", model: "test", inputs: [plain!.id] });
+    expect(inputs.at(-1)?.text).not.toContain("流程 page");
+    const unfocused = JSON.parse((await requestBrainTool(hub, "read_flow", {}, { conversation: topic, turn: elsewhere })).text) as FlowList;
+    expect(unfocused.flows.map((item) => item.id)).toEqual([flow.id, other.id]);
+  });
+
+  it("shows a flow created from the project conversation in the project's list", async () => {
+    const topic = await projectConversation("local:rhino");
+    const { link } = capturingBrain();
+    const turn = await flowsPageTurn(link, topic, null, "帮我起草第一个流程");
+    const changed = vi.fn();
+    const stop = hub.flows.subscribe(changed);
+    const created = await requestBrainTool(hub, "flow_action", { action: "create", ownerRequested: true, input: { project: "local:rhino", definition: { title: "Draft", graph: graph() } } }, turn);
+    stop();
+    expect(created.isError, created.text).toBe(false);
+    const listed = hub.flows.list("local:rhino");
+    expect(listed.map((item) => item.title)).toEqual(["Draft"]);
+    expect(changed).toHaveBeenCalledWith(listed[0]!.id, "local:rhino");
+    expect(hub.flows.topicOf(listed[0]!.id)).toBe(topic);
   });
 
   it("reads the flow of its own topic and lists the flows of a project topic", async () => {
     const flow = await create();
+    const own = ownTopic(flow.id, "Massing", "local:rhino");
     const dailyFlow = hub.flows.create(null, { title: "Daily", graph: graph() });
     const brain = attachBrain(hub);
-    const own = await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, flow.topic!));
-    expect(own.isError, own.text).toBe(false);
-    const read = JSON.parse(own.text) as { flow: FlowDetail; latest: FlowRevision; link: string };
+    const result = await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, own));
+    expect(result.isError, result.text).toBe(false);
+    const read = JSON.parse(result.text) as { flow: FlowDetail; latest: FlowRevision; link: string };
     expect(read.flow.id).toBe(flow.id);
     expect(read.latest).toMatchObject({ revision: 1, state: "pending" });
     expect(read.latest.definition.graph).toEqual(graph());
@@ -265,11 +364,10 @@ describe("flow topics and brain tools", () => {
     const listed = JSON.parse((await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, projectTopic))).text) as FlowList;
     expect(listed.flows.map((item) => item.id)).toEqual([flow.id]);
     const dailyTopic = hub.conversations.create().id;
-    for (const [topic, args] of [[dailyTopic, {}], [projectTopic, { all: true }], [flow.topic!, { all: true }]] as const) {
-      const result = await requestBrainTool(hub, "read_flow", args, startToolTurn(brain, topic));
-      expect(result.isError, result.text).toBe(false);
-      const all = JSON.parse(result.text) as FlowList;
-      expect(all.flows.map((item) => item.id)).toEqual([flow.id, dailyFlow.id]);
+    for (const [topic, args] of [[dailyTopic, {}], [projectTopic, { all: true }], [own, { all: true }]] as const) {
+      const all = await requestBrainTool(hub, "read_flow", args, startToolTurn(brain, topic));
+      expect(all.isError, all.text).toBe(false);
+      expect((JSON.parse(all.text) as FlowList).flows.map((item) => item.id)).toEqual([flow.id, dailyFlow.id]);
     }
   });
 
@@ -298,33 +396,35 @@ describe("flow topics and brain tools", () => {
     expect(proposed.text).toContain(`[流程](/flows?flow=${flow.id})`);
     expect(changed).toHaveBeenCalledExactlyOnceWith(flow.id, project);
 
-    const fromFlowTopic = await requestBrainTool(hub, "read_flow", {}, startToolTurn(brain, flow.topic!));
-    expect(fromFlowTopic.isError, fromFlowTopic.text).toBe(false);
-    expect(JSON.parse(fromFlowTopic.text)).toMatchObject({
+    const { link } = capturingBrain();
+    const fromFlowsPage = await requestBrainTool(hub, "read_flow", {}, await flowsPageTurn(link, await projectConversation(project), flow.id));
+    expect(fromFlowsPage.isError, fromFlowsPage.text).toBe(false);
+    expect(JSON.parse(fromFlowsPage.text)).toMatchObject({
       flow: { id: flow.id, confirmedRevision: 1, latestRevision: 2, pending: 1 },
       latest: { revision: 2, origin: "brain", basedOn: 1, state: "pending", definition: { ...definition, title: "Revised routine" } },
     });
   });
 
-  it("proposes a patch as a pending brain revision that only the owner confirms", async () => {
+  it("proposes a patch to the focused flow as a pending brain revision that only the owner confirms", async () => {
     const flow = await create();
-    const brain = attachBrain(hub);
-    const result = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: { addNodes: [agentStep], addEdges: [summaryEdge] } }, startToolTurn(brain, flow.topic!));
+    const { link } = capturingBrain();
+    const turn = await flowsPageTurn(link, await projectConversation("local:rhino"), flow.id);
+    const result = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: { addNodes: [agentStep], addEdges: [summaryEdge] } }, turn);
     expect(result.isError, result.text).toBe(false);
     expect(result.text).toContain(`[流程](/flows?flow=${flow.id})`);
     const detail = hub.flows.get(flow.id)!;
     expect(detail.revisions[1]).toMatchObject({ revision: 2, origin: "brain", basedOn: 1, state: "pending" });
     expect(detail.confirmedRevision).toBeNull();
     expect(hub.flows.revision(flow.id, 2)?.definition.graph.nodes.map((node) => node.id)).toContain("summarize");
-    const tools = await requestBrainTool(hub, "confirm_flow_revision", { flow: flow.id, revision: 2 }, startToolTurn(brain, flow.topic!));
+    const tools = await requestBrainTool(hub, "confirm_flow_revision", { flow: flow.id, revision: 2 }, turn);
     expect(tools.isError).toBe(true);
     expect((await call("POST", `/api/flows/${flow.id}/revisions/2/confirm`, {})).status).toBe(200);
   });
 
   it("refuses invalid proposals with the failing rule and stale or ambiguous ones", async () => {
     const flow = await create();
-    const brain = attachBrain(hub);
-    const turn = startToolTurn(brain, flow.topic!);
+    const { link } = capturingBrain();
+    const turn = await flowsPageTurn(link, await projectConversation("local:rhino"), flow.id);
     const invalid = await requestBrainTool(hub, "propose_flow_revision", { basedOn: 1, patch: { addNodes: [agentStep] } }, turn);
     expect(invalid.isError).toBe(true);
     expect(invalid.text).toContain("missing-input");

@@ -41,6 +41,7 @@ import {
   type ScreenshotReport,
   type StreamEntry,
   type StreamPage,
+  FlowFocus,
   type StreamPreview,
   type StreamPreviewRequest,
   type StoredWorkEvent,
@@ -141,6 +142,7 @@ export interface ConversationService {
   activeTurnProvider(conversation: string, turn: string): Provider | undefined;
   ownerAppTurn(conversation: string, turn: string): boolean;
   ownerSession(conversation: string, turn: string): OwnerSession | undefined;
+  flowFocus(conversation: string, turn: string): FlowFocus | undefined;
   providers(): BrainProviders | undefined;
   sendOrder(order: readonly Provider[]): void;
   watchBrain(listener: () => void): () => void;
@@ -155,6 +157,7 @@ type OwnerSession = z.infer<typeof OwnerSession>;
 interface OwnerMessageSource {
   readonly delegated?: boolean | undefined;
   readonly ownerSession?: OwnerSession | undefined;
+  readonly flowFocus?: FlowFocus | undefined;
 }
 
 interface StreamSendOptions extends OwnerMessageSource {
@@ -207,6 +210,7 @@ export interface ConversationServiceOptions {
   readonly order?: () => readonly Provider[] | undefined;
   readonly routing?: RoutingOptions;
   readonly lightTaskContext?: (topic: string, message: string) => string;
+  readonly flowFocusNote?: (focus: FlowFocus, topic: Conversation) => string;
   readonly asked?: (topic: Conversation, entry: string, questions: readonly Question[]) => void;
   readonly worked?: (repository: string) => void;
 }
@@ -224,6 +228,12 @@ export function storeTopic(database: HubDatabase, now: number, title: string, op
     .prepare("INSERT INTO conversations (id, title, state, created_at, updated_at, system, repository, needs_repository, title_origin, code_system) VALUES (?, ?, 'idle', ?, ?, ?, ?, ?, ?, ?)")
     .run(id, title, now, now, options.system === true ? 1 : 0, options.repository ?? null, options.needsRepository === true ? 1 : 0, options.titleOrigin ?? "owner", options.codeSystem === true ? 1 : 0);
   return id;
+}
+
+export function flowFocusNote(focus: FlowFocus): string {
+  return focus.flow === null
+    ? "[hub] The owner sent this from the 流程 page with no flow selected, so no flow is in focus and the topic's project is the context."
+    : `[hub] The owner sent this from the 流程 page while looking at flow ${focus.flow}. read_flow and propose_flow_revision without a flow ID use this flow in this turn.`;
 }
 
 export const providerNames: Readonly<Record<Provider, string>> = { gpt: "GPT", claude: "Claude", deepseek: "DeepSeek" };
@@ -591,6 +601,8 @@ export function createConversationService(options: ConversationServiceOptions): 
   const ownerAppInput = connection.prepare(`SELECT json_extract(body, '$.ownerSession') AS session FROM conversation_entries
     WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND kind = 'owner' AND hidden = 0
       AND json_extract(body, '$.delegated') IS NOT 1 ORDER BY stream_seq DESC LIMIT 1`);
+  const flowFocusInput = connection.prepare(`SELECT json_extract(body, '$.flowFocus') AS focus FROM conversation_entries
+    WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND kind = 'owner' ORDER BY stream_seq DESC LIMIT 1`);
   const findMailReview = connection.prepare(`SELECT id FROM conversation_entries
     WHERE conversation_id = ? AND turn_id = ? AND taken = 1 AND hidden = 1 AND json_extract(body, '$.mailReview') = 1 LIMIT 1`);
   const mailReviewOf = (conversation: string, turn: string): string | undefined =>
@@ -1480,7 +1492,7 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const writeOwner = (
     conversation: Conversation, message: string, attachments: readonly Attachment[],
-    { quotedMessage, possibleMatch, id, at, origin, markQuestions = true, delegated, ownerSession }: OwnerMessageSource & { origin?: "todo"; quotedMessage?: string | undefined; possibleMatch?: string | undefined; id?: string; at?: number; markQuestions?: boolean } = {},
+    { quotedMessage, possibleMatch, id, at, origin, markQuestions = true, delegated, ownerSession, flowFocus }: OwnerMessageSource & { origin?: "todo"; quotedMessage?: string | undefined; possibleMatch?: string | undefined; id?: string; at?: number; markQuestions?: boolean } = {},
   ): string => {
     activateOwnerTopic.run(clock.now(), titleOf(message, attachments), conversation.id);
     if (markQuestions) answerByMessage(conversation.id, message);
@@ -1488,10 +1500,11 @@ export function createConversationService(options: ConversationServiceOptions): 
       ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }),
       ...(quotedMessage === undefined ? {} : { quote: quotedMessage }),
       conversation: conversation.id, kind: "owner", turn: null,
-      body: { text: message, attachments, possibleMatch, origin, delegated: delegated === true ? true : undefined, ownerSession },
+      body: { text: message, attachments, possibleMatch, origin, delegated: delegated === true ? true : undefined, ownerSession, flowFocus },
       prompt: message + (delegated === true
         ? "\n[hub] The brain relayed this message on the owner's behalf. It carries no new owner confirmation."
-        : "") + (origin === "todo" ? "\n[hub] This message was handed off from a to-do. Discuss the requirements and a plan with the owner before filing issues or opening any code ticket, visible task ticket, or light task; proceed only after the owner agrees in this topic." : ""),
+        : "") + (flowFocus === undefined ? "" : `\n${options.flowFocusNote?.(flowFocus, conversation) ?? flowFocusNote(flowFocus)}`)
+        + (origin === "todo" ? "\n[hub] This message was handed off from a to-do. Discuss the requirements and a plan with the owner before filing issues or opening any code ticket, visible task ticket, or light task; proceed only after the owner agrees in this topic." : ""),
     });
   };
 
@@ -1916,6 +1929,12 @@ export function createConversationService(options: ConversationServiceOptions): 
     ownerSession: (conversation, turn) => {
       const session = ownerAppInput.get(conversation, turn)?.session;
       return typeof session === "string" ? OwnerSession.parse(JSON.parse(session)) : undefined;
+    },
+    flowFocus: (conversation, turn) => {
+      const focus = flowFocusInput.get(conversation, turn)?.focus;
+      if (typeof focus !== "string") return undefined;
+      const parsed = FlowFocus.safeParse(JSON.parse(focus));
+      return parsed.success ? parsed.data : undefined;
     },
     providers: () => (link === undefined ? undefined : brainProviders),
     sendOrder: (order) => {

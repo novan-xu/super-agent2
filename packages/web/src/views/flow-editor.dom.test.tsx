@@ -58,6 +58,7 @@ function fakeApi() {
       return ok(action === "delete" ? { deleted: true as const } : { flow: detail() });
     },
     legacyProposal: () => ok({ flow: id }),
+    conversation: (project) => ok({ topic: project === null ? "daily-topic" : project.toLowerCase() === "local:rhino" ? "topic-1" : "repo-topic" }),
     flow: () => ok({ flow: detail() }),
     layout: (_flow, node, position) => { calls.push(`layout ${node} ${position.x} ${position.y}`); return ok({}); },
     revision: (_flow, revision) => {
@@ -152,6 +153,27 @@ const choose = async (select: HTMLSelectElement, value: string) => {
 };
 const problems = () => host.querySelector(".flows-status .z-badge-variant-destructive-light, .flows-status .z-badge-variant-primary-light:last-of-type")?.textContent;
 const selectNode = (node: string) => click(host.querySelector(`.flow-node[data-node='${node}'] .flow-node-head`)!);
+
+it("keeps one project conversation while the selected flow changes and names the flow in focus", async () => {
+  const fake = fakeApi();
+  const asked: (string | null)[] = [];
+  const api: FlowApi = { ...fake.api, conversation: (project) => { asked.push(project); return fake.api.conversation(project); } };
+  const topics: (string | null)[] = [];
+  await act(async () => root.render(<Page api={api} topics={(topic) => topics.push(topic)} />));
+  await settle();
+  expect(topics.at(-1)).toBe("topic-1");
+  expect(host.querySelector(".flows-topic .topic-stub")).not.toBeNull();
+  expect(host.querySelector(".flows-focus")?.textContent).toBe(text("flows.focusNone"));
+  await click(button(text("flows.new")));
+  expect(host.querySelector(".flows-focus")?.textContent).toBe(text("flows.focus", { flow: text("flows.newTitle") }));
+  expect(topics.at(-1)).toBe("topic-1");
+  expect(asked).toEqual(["local:rhino"]);
+  expect(host.querySelector(".flows")?.getAttribute("data-phone-pane")).toBe("flows");
+  await click(button(text("flows.phone.conversation")));
+  expect(host.querySelector(".flows")?.getAttribute("data-phone-pane")).toBe("conversation");
+  await click(button(text("flows.phone.flows")));
+  expect(host.querySelector(".flows")?.getAttribute("data-phone-pane")).toBe("flows");
+});
 
 it("shows the empty canvas and conversation when there are no flows", async () => {
   const fake = fakeApi();

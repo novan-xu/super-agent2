@@ -1832,6 +1832,15 @@ export const migrations: readonly Migration[] = [
         CHECK (needs_classification IN (0, 1) AND (needs_classification = 0 OR (repository IS NULL AND needs_repository = 0 AND system = 0)));
     `,
   },
+  {
+    version: 99,
+    sql: `
+      CREATE TABLE flow_conversations (
+        project TEXT PRIMARY KEY COLLATE NOCASE,
+        topic TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

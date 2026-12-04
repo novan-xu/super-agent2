@@ -19,6 +19,8 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 
+export const conversationTitle = "流程对话";
+
 export class FlowRefused extends Error {
   constructor(message: string, readonly code: "not_found" | "conflict" | "invalid", readonly problems: readonly FlowProblem[] = []) {
     super(message);
@@ -92,8 +94,9 @@ export interface Flows {
   importRevision(id: string, file: unknown): { readonly flow: FlowDetail; readonly revision: number };
   subscribe(listener: (flow: string, project: string | null) => void): () => void;
   forTopic(topic: string): FlowSummary | undefined;
+  conversation(project: string | null): string;
+  topicOf(id: string): string;
   announce(flow: string): void;
-  ensureTopics(): void;
 }
 
 export function createFlows({ database, clock, owner, project, topic, describe, confirmed: onConfirmed, removed, problems: problemsOf, declared }: FlowOptions): Flows {
@@ -110,10 +113,9 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
   const confirmRevision = connection.prepare("UPDATE flow_revisions SET confirmed_at = ?, confirmed_by = ? WHERE flow = ? AND revision = ?");
   const discardRevision = connection.prepare("UPDATE flow_revisions SET discarded_at = ? WHERE flow = ? AND revision = ?");
   const selectByTopic = connection.prepare("SELECT * FROM flows WHERE topic = ? AND deleted = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1");
-  const availableTopic = connection.prepare(`SELECT 1 FROM conversations WHERE id = ? AND coalesce(repository, '') = ? COLLATE NOCASE
-    AND merged_into IS NULL AND NOT EXISTS (SELECT 1 FROM flows WHERE topic = conversations.id AND deleted = 0)`);
-  const withoutTopic = connection.prepare("SELECT * FROM flows WHERE topic IS NULL AND deleted = 0 ORDER BY created_at, rowid");
-  const setTopic = connection.prepare("UPDATE flows SET topic = ? WHERE id = ? AND topic IS NULL");
+  const selectConversation = connection.prepare("SELECT topic FROM flow_conversations WHERE project = ?");
+  const saveConversation = connection.prepare("INSERT INTO flow_conversations (project, topic) VALUES (?, ?) ON CONFLICT (project) DO UPDATE SET topic = excluded.topic");
+  const selectTopic = connection.prepare("SELECT merged_into FROM conversations WHERE id = ?");
   const touch = connection.prepare("UPDATE flows SET updated_at = ? WHERE id = ?");
   const setConfirmed = connection.prepare("UPDATE flows SET confirmed_revision = ?, updated_at = ? WHERE id = ?");
   const selectLayout = connection.prepare("SELECT node, x, y FROM flow_layouts WHERE flow = ?");
@@ -131,6 +133,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       throw error;
     }
   };
+  const atomic = <T>(write: () => T): T => connection.isTransaction ? write() : transaction(write);
   const announce = (flow: string, name: string | null) => {
     for (const listener of listeners) listener(flow, name);
   };
@@ -206,6 +209,23 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
   const addRevision = (id: string, definition: FlowDefinition, origin: FlowOrigin, basedOn: number | null): number =>
     z.object({ revision: z.number().int() }).parse(insertRevision.get(id, id, JSON.stringify(definition), basedOn, origin, clock.now())).revision;
 
+  const conversationOf = (resolved: string | null): string => {
+    const key = resolved ?? "";
+    const stored = z.object({ topic: z.string() }).optional().parse(selectConversation.get(key))?.topic;
+    let current = stored;
+    const seen = new Set<string>();
+    while (current !== undefined && !seen.has(current)) {
+      seen.add(current);
+      const row = z.object({ merged_into: z.string().nullable() }).optional().parse(selectTopic.get(current));
+      if (row === undefined) current = undefined;
+      else if (row.merged_into === null) break;
+      else current = row.merged_into;
+    }
+    const found = current ?? topic(conversationTitle, resolved);
+    if (found !== stored) saveConversation.run(key, found);
+    return found;
+  };
+
   const propose = (id: string, value: unknown, origin: FlowOrigin, basedOn?: number) => {
     const definition = valid(value, false, flowRow(id).project);
     const result = transaction(() => {
@@ -266,8 +286,6 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
         const now = clock.now();
         insertFlow.run(id, resolved ?? "", given ?? null, now, now);
         addRevision(id, definition, origin, null);
-        const reuse = given !== undefined && availableTopic.get(given, resolved ?? "") !== undefined;
-        setTopic.run(reuse ? given : topic(definition.title, resolved), id);
       });
       announce(id, resolved);
       return detail(id);
@@ -287,7 +305,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
         const now = clock.now();
         confirmRevision.run(now, owner, id, revision);
         setConfirmed.run(revision, now, id);
-        onConfirmed?.({ id, project: row.project, topic: row.schedule_topic ?? row.topic }, definition);
+        onConfirmed?.({ id, project: row.project, topic: row.schedule_topic ?? row.topic ?? conversationOf(row.project) }, definition);
         return row.project;
       });
       announce(id, name);
@@ -340,12 +358,14 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       const row = FlowRow.optional().parse(selectByTopic.get(id));
       return row === undefined ? undefined : summary(row, revisionsOf(row.id));
     },
-    ensureTopics: () => {
-      for (const raw of withoutTopic.all()) {
-        const row = FlowRow.parse(raw);
-        const title = summary(row, revisionsOf(row.id)).title;
-        transaction(() => { setTopic.run(topic(title, row.project), row.id); });
-      }
+    conversation: (name) => {
+      const resolved = name === null ? null : project(name);
+      if (resolved === undefined) throw new FlowRefused(`Project ${name} is not registered.`, "not_found");
+      return atomic(() => conversationOf(resolved));
+    },
+    topicOf: (id) => {
+      const row = flowRow(id);
+      return row.topic ?? atomic(() => conversationOf(row.project));
     },
     subscribe: (listener) => {
       listeners.add(listener);

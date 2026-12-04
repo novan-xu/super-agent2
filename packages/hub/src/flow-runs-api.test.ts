@@ -119,7 +119,7 @@ describe("flow runs", () => {
     const run = await startRun(flow);
     expect(run).toMatchObject({ flow, revision: 1, state: "working", nodes: {}, approval: null, resumable: false, resumeOf: null });
     const ticket = hub.tickets.get(run.ticket)!;
-    expect(ticket).toMatchObject({ light: "transfer", project: "local:rhino", repository: null, conversation: hub.flows.get(flow)?.topic });
+    expect(ticket).toMatchObject({ light: "transfer", project: "local:rhino", repository: null, conversation: hub.flows.topicOf(flow) });
     tickWork();
     const task = sent.find((message) => message.type === "work.task");
     expect(task?.type === "work.task" ? task.task.flow : undefined).toMatchObject({ flow, revision: 1, project: "local:rhino", inputs: { brief: "Thank the gardener." }, completed: [] });
@@ -147,7 +147,7 @@ describe("flow runs", () => {
     const listed = ((await (await call("GET", `/api/flows/${flow}/runs`)).json()) as { runs: FlowRun[] }).runs;
     expect(listed).toHaveLength(1);
     expect(listed[0]).toMatchObject({ state: "working", nodes: { start: "done", draft: "done", check: "done", review: "waiting" }, approval: { id: approval, node: "review", decision: null } });
-    const topic = hub.flows.get(flow)!.topic!;
+    const topic = hub.flows.topicOf(flow);
     const notices = hub.conversations.stream(Number.MAX_SAFE_INTEGER, 50, { kind: "repository", repository: "local:rhino" }).entries.filter((item) => item.topic.id === topic);
     expect(notices.some((item) => item.entry.kind === "notice")).toBe(true);
 

@@ -1102,11 +1102,11 @@ The hub sends `flows.changed` with the flow and its project on the live connecti
 
 ### Flow editor and conversation
 
-On a desktop, 流程 keeps a searchable flow list on the left, the selected flow's canvas in the middle and its conversation on the right.
+On a desktop, 流程 keeps a searchable flow list on the left, the selected flow's canvas in the middle and the project's flow conversation on the right.
 The list groups flows under their project alias or 日常 and can show only flows with triggers.
 Selecting a flow opens its address and selects its header tab, including when a link points outside the current project filter.
 Open flow tabs and the two adjustable column widths are remembered per installation, and closing a tab leaves its flow in the list.
-Opening a flow restores its archived topic.
+Opening a flow restores its archived topic if it has one of its own.
 The canvas adds nodes of every kind from a palette, moves them, connects an output port to an input port by dragging, and deletes the selection, with undo and redo in the page.
 A floating inspector beside the selected node edits its title, prompt, command, trigger, source, destination, ports and connections and closes on Escape or deselection.
 The canvas details panel holds the flow title and description, run history, approvals, schedule review, proposals and revisions.
@@ -1114,15 +1114,23 @@ The page runs the same validation as the hub and marks the nodes and edges a pro
 Saving proposes a revision based on the revision the canvas loaded, and confirm and discard act on the latest pending revision.
 The revision history shows each revision's state, origin and a summary of the nodes and edges it added, removed or changed.
 A pending revision is shown with the nodes and edges it adds or changes highlighted against the confirmed revision.
-A phone shows the flow list and each flow as its steps in run order with their ports, read-only.
+A phone shows the flow list and each flow as its steps in run order with their ports, read-only, and switches between them and the flow conversation with two buttons at the top.
 
-Each flow has its own topic in its project.
-A schedule flow can reuse its proposing topic when it belongs to the same project and no other flow owns it.
-Schedule notices and scheduled work keep their originating topic when the editor needs a separate conversation.
+The conversation on 流程 is always available, with or without a selected flow and before the project has any flow.
+It is one ordinary topic per project, titled 流程对话, or one for 日常, which the hub records in `flow_conversations` and creates the first time `/api/flows/conversation` asks for it.
+Opening it restores the topic if it was archived and follows it to the topic it was merged into.
+The topic appears on the conversations page under its project, and messages sent from either page appear in both.
+Selecting a flow does not change the conversation; the header names the flow in focus.
+A message sent from 流程 carries the selected flow, or none, and the hub adds a `[hub]` note naming that flow, its ID and its latest revision to the brain's input.
+A flow the brain creates with `flow_action` appears in the list through `flows.changed`.
+
+New flows have no topic of their own; the topic of a flow is its own topic if it has one and the project's flow conversation otherwise.
+Flows created before the project conversation keep their own topics as ordinary history, and nothing is merged or deleted.
+A schedule flow proposed from a topic keeps that topic for its schedule notices and scheduled work.
 In any topic turn the brain can read or propose a revision of any flow by ID.
-Without an ID, `read_flow` reads the topic's own flow, lists the flows of the topic's project, or lists all flows in a topic with neither.
+Without an ID, `read_flow` reads the flow in focus when the turn's owner message came from 流程 with a selected flow, and otherwise reads the topic's own flow, lists the flows of the topic's project, or lists all flows in a topic with none of these.
 Passing `all: true` without an ID lists all flows from any topic.
-`propose_flow_revision` defaults to the topic's own flow and takes a complete definition or a patch that adds, replaces and removes nodes and edges on the revision it names.
+`propose_flow_revision` defaults to the same flow and takes a complete definition or a patch that adds, replaces and removes nodes and edges on the revision it names.
 It records a pending revision with the brain as its origin and links to the target flow on 流程 for owner review.
 
 ### Flow runs

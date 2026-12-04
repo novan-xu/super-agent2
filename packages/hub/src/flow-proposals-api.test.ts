@@ -171,7 +171,7 @@ describe("consolidation proposals", () => {
     const shown = await cards(distil);
     expect(shown.map((card) => [card.index, card.proposal.kind, card.state])).toEqual([[0, "status", "pending"], [1, "decision", "pending"], [2, "flow-edit", "pending"]]);
     expect(shown[1]?.edits).toEqual(projectEditsOf(proposals[1]!));
-    const topic = hub.flows.get(distil)!.topic!;
+    const topic = hub.flows.topicOf(distil);
     const notices = hub.conversations.stream(Number.MAX_SAFE_INTEGER, 50, { kind: "repository", repository: "local:rhino" }).entries.filter((item) => item.topic.id === topic && item.entry.kind === "notice");
     expect(notices.length).toBeGreaterThan(0);
 

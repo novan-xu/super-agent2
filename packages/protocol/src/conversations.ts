@@ -241,8 +241,12 @@ export type StreamPreviewRequest = z.infer<typeof StreamPreviewRequest>;
 export const StreamPreview = z.object({ proposal: RoutingProposal, title: z.string().nullable() });
 export type StreamPreview = z.infer<typeof StreamPreview>;
 
+export const FlowFocus = z.strictObject({ flow: z.string().min(1).max(200).nullable() });
+export type FlowFocus = z.infer<typeof FlowFocus>;
+
 export const StreamMessage = OwnerMessage.safeExtend({
   topic: ConversationId.optional(),
+  flowFocus: FlowFocus.optional(),
   scope: TopicScope.optional(),
   newTopic: z.literal(true).optional(),
   proposal: RoutingProposal.optional(),
