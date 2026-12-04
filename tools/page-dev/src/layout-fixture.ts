@@ -382,8 +382,9 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
   }
 }
 
-function seedOwnerActions(hub: Hub, ticket: number, stuck: number): void {
-  hub.commands.start({ target: demoTargetName, command: "git push --force origin main # layout preview", cwd: "/srv/demo/garden-notes" });
+function seedOwnerActions(hub: Hub, ticket: number, stuck: number, topic: string): void {
+  const held = hub.commands.start({ target: demoTargetName, command: "git push --force origin main # layout preview", cwd: "/srv/demo/garden-notes" });
+  hub.conversations.recordCommand(held.id, topic);
   hub.tickets.change((writes) => {
     const failure = { kind: "workflow" as const, detail: "Inspection fixture missing" };
     writes.startRound(stuck, { failure, guidance: { en: "Use the latest greenhouse records to fill the gap.", zh: "用最新的温室记录补充缺少的样本。" }, attempt: 1 });
@@ -395,6 +396,17 @@ function seedOwnerActions(hub: Hub, ticket: number, stuck: number): void {
       otherOptions: { en: "Create separate checklists by inspection area.", zh: "按巡检区域分成多张表。" },
     }]);
   });
+}
+
+function seedResolvedHold(hub: Hub, topic: string, now: number): void {
+  const unbroken = `docker volume rm ${"garden-records-".repeat(30)}`;
+  const body = {
+    command: randomUUID(), fingerprint: "a".repeat(64), target: demoTargetName, account: "novan-xu", cwd: "/srv/demo/garden-notes/with/a/very/long/folder/name/that/cannot/break/the/layout",
+    text: `${unbroken.slice(0, 400)}…`, cut: true, description: "删除数据库或数据卷", state: "released",
+  };
+  hub.database.connection.prepare(`INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, created_at, stream_seq)
+    VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM conversation_entries WHERE conversation_id = ?), 'hold', NULL, ?, ?, (SELECT COALESCE(MAX(stream_seq), 0) + 1 FROM conversation_entries))`)
+    .run(randomUUID(), topic, topic, JSON.stringify(body), now);
 }
 
 export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceTransfer: boolean): Promise<LayoutFixture> {
@@ -513,7 +525,8 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   pin(publish, number);
   const inspection = open(repositories[0], { en: "Compare the inspection records", zh: "比对温室巡检记录" }, [], true);
   hub.tickets.move(inspection, "working");
-  seedOwnerActions(hub, detail, inspection);
+  seedOwnerActions(hub, detail, inspection, code);
+  seedResolvedHold(hub, daily, now);
   const card = hub.chains.cards().find((entry) => entry.ticket.id === startCard);
   if (card === undefined) throw new Error("Could not seed the conversation chain");
   for (const topic of [code, daily]) {

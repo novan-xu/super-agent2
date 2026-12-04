@@ -740,6 +740,12 @@ export const messages = {
   "hold.account": "GitHub 账号",
   "hold.folder": "文件夹",
   "hold.hidden": "不可见字符",
+  "hold.cut": "命令较长，已截断显示",
+  "hold.state.waiting": "等你确认",
+  "hold.state.released": "已确认，命令已放行",
+  "hold.state.refused": "已拒绝，命令没有执行",
+  "hold.state.withdrawn": "已被大脑停止，命令没有执行",
+  "hold.conversation": "等你确认的命令",
 
   "push.blocked": "浏览器拒绝了通知，请在系统设置里允许后再打开",
   "push.install": "先把本页添加到主屏幕，才能收到通知",

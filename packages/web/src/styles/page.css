@@ -809,3 +809,11 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-module-diff { display: grid; gap: 2px; margin: 0; padding-inline-start: 16px; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .flows-module-upgrade, .flows-module-promotion { display: grid; gap: 6px; min-width: 0; }
 .flows-module-library { width: 16rem; max-width: 100%; }
+
+.conversation-hold { max-width: 100%; min-width: 0; gap: var(--space-2); padding: var(--space-3); }
+.conversation-hold .wcard-kind .z-badge { min-width: 0; max-width: 100%; }
+.conversation-hold p { margin: 0; }
+.conversation-hold .raw { max-height: 30dvh; }
+.hold-cut, .hold-state { color: var(--muted); font-size: var(--text-sm); }
+.conversation-hold--released .hold-state { color: var(--ok, var(--fg-2)); }
+.conversation-hold--refused .hold-state, .conversation-hold--withdrawn .hold-state { color: var(--fg-2); }

@@ -428,7 +428,8 @@ The database, page routes, runner messages and folder paths use the stable inter
    The runner creates a git worktree on a new branch and starts a worker in full-access mode.
    Before starting or resuming a code worker, the runner checks the issue state on GitHub and marks any issue already closed as requiring no work.
    The worker works through the chain's issues in order, runs the tests itself, and resolves conflicts with the default branch itself.
-   It decides how many pull requests to open: whenever a piece of the chain is ready, it opens a pull request that closes at least one of the chain's open issues, hands it in, and waits.
+   By default it opens one pull request closing all open issues in the chain; it may split the chain for a concrete reason and states that reason in the hand-in summary.
+   It hands in each pull request and waits; each must close at least one of the chain's open issues.
 6. **Verification.**
    Rules only, for each pull request as it is handed in; see below.
 7. **Merge.**
@@ -572,7 +573,8 @@ Changing, pausing or deleting a schedule clears its pending batch and invalidate
 ## Chains
 
 The chain is how work is scheduled.
-A ticket is one chain: one or more issues of one repository in working order, handed once to one worker, which opens as many pull requests for them as it sees fit, one after another.
+A ticket is one chain: one or more issues of one repository in working order, handed once to one worker.
+The worker normally opens one pull request for the whole chain, but may split it for a concrete reason, stated in the hand-in summary, and hand in the pull requests one after another.
 The smallest ticket is a single issue.
 The issue is what the owner manages; the brain decides how issues are arranged into chains.
 
@@ -814,6 +816,7 @@ This is the complete list.
 1. **Confirmation of irreversible operations.**
    Before running any command, the hub matches it against a list.
    A match is held until the owner confirms it on the web page, in the owner's own authenticated session.
+   The confirmation card is in 工作台's 等你 and, for a command from a brain turn, in the topic that issued it.
    The brain cannot confirm on the owner's behalf.
    Initial list:
    - delete a repository, or make one public
@@ -1258,6 +1261,7 @@ Proper nouns and technical terms may stay as they are.
 What waits for the owner (a held operation, a stopped ticket, a question, a chain to start) shows in 工作台's 等你 and is sent as a push notification from the web page.
 There is no Lark channel.
 The notification for a held operation names where it runs and the command, cut visibly when it is too long for a push message, and never its environment.
+The outcome notice for a held command from a brain turn goes to the topic that issued it, and a command without a topic keeps going to the System topic.
 The brain's memory suggestions wait in 记忆, not in 等你, and send no notification.
 An inbox message sends a push with the source and the beginning of its text, opening that source's 日常 topic.
 An inbox file send opens 传输 and includes the file names within the push payload budget.
@@ -1422,8 +1426,12 @@ A changed arrangement cannot be started from its older card.
   Picking a destination under 移到… moves an owner message immediately.
   A possible match from routing can be used in one tap.
 - Held irreversible operations appear as confirmation cards in 工作台's 等你.
-  That is the only place they can be confirmed.
+  A command that a brain turn issued also gets a confirmation card in that turn's topic, after the brain's tool result.
+  The card shows where the command runs, the command cut visibly when long, never its environment, and why it is held, with 确认 and 拒绝.
+  Both places use the same owner write route and gate, so confirming or declining in either one resolves both, and the topic's card then shows the final state: confirmed and ran, declined, or stopped by the brain.
+  A typed reply such as "确认" releases nothing, and the brain has no way to release a command.
   确认 and 拒绝 each take one press.
+  The card fits the conversation column at 390 px.
 - A ticket shows which verification rule applied and which guided round it is on.
 - A ticket shows the decisions made on the owner's behalf above its timeline, each with 可以 and a box for an opinion.
 - 继续 and 放弃 on a stuck ticket's card each take one press.

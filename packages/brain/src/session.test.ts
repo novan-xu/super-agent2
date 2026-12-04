@@ -800,7 +800,9 @@ describe("the brain's session", () => {
     const command = "gh repo delete novan-xu/old --yes";
     const result = await callTool(handle.options, "run_command", { target: "hub", command });
     expect(result).toContain("is held");
-    expect(result).toContain("waiting for their confirmation");
+    expect(result).toContain("confirmation card");
+    expect(result).toContain("in this conversation");
+    expect(result).toContain("does not release it");
     expect(jobs).toEqual([]);
     handle.finish("这个操作需要你在页面上确认。");
     await turnEnded(conversation.id, 1);
@@ -817,17 +819,15 @@ describe("the brain's session", () => {
     expect(release.status).toBe(202);
     const told = await programs.gpt.next();
     expect(told.text).toContain(`[hub] The command ${held.id} that was held for the owner's confirmation has an outcome.`);
-    expect(told.text).toContain(`originally requested in topic ${conversation.id}`);
+    expect(told.text).toContain(`requested in this topic (${conversation.id})`);
     expect(told.text).toContain("exited with exit code 0");
     expect(jobs.map((job) => job.command)).toEqual([command]);
-    const system = running().conversations.list().find(({ title }) => title === "System");
-    if (system === undefined) {
-      throw new Error("The command outcome has no System topic");
-    }
-    const notice = detail(system.id).entries.find((entry) => entry.kind === "notice");
-    expect(notice).toMatchObject({ text: `等你确认的命令有了结果（已结束）：${command}` });
+    expect(running().conversations.list().some(({ title }) => title === "System")).toBe(false);
+    const entries = detail(conversation.id).entries;
+    expect(entries.find((entry) => entry.kind === "hold")).toMatchObject({ command: held.id, state: "released" });
+    expect(entries.find((entry) => entry.kind === "notice")).toMatchObject({ text: `等你确认的命令有了结果（已结束）：${command}` });
     told.handle.finish("仓库已经删掉了。");
-    await turnEnded(system.id, 1);
+    await turnEnded(conversation.id, 2);
   });
 
   it("does not let the brain's token release or refuse a held command", async () => {

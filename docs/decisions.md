@@ -5102,6 +5102,14 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** The hub reports workstreams only while a machine reaches the folder, and a text field works offline while the hub validates the name.
 - **Other options:** A menu filled from the declaration report, which is empty when no machine is online.
 
+## 2026-12-03 — One pull request per chain by default (#570)
+
+- **Chosen:** The worker normally hands in one pull request closing all open issues in the chain, but may split the chain for a concrete reason and states it in the hand-in summary.
+  This partly overturns "A chain is handed in as several pull requests": the worker still decides how to cut the chain, but splitting is now the exception.
+  Each hand-in must still close at least one open issue, and the worker waits for verification and merge before continuing on a new branch.
+- **Why:** Each pull request has its own verification wait, so one per chain avoids repeated waits and worker resumes.
+- **Other options:** Require exactly one merge per chain, leaving no merged progress when a chain stops and making large failing pull requests harder to fix; keep splitting and let the worker continue while verification runs, which would require stacked branches and a more complex ticket flow.
+
 ## 2026-12-03 — Adopting an existing folder as a local project (#560)
 
 - **Chosen:** Run an adoption as one light task ticket whose runner stages are inventory, plan, approval and execution, with the owner's decision travelling to the waiting worker as a message, as flow approvals do.
