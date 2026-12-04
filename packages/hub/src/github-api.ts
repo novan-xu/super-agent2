@@ -21,6 +21,7 @@ export interface PullRequestState {
   readonly head: string;
   readonly headRef: string;
   readonly headRepository: string | null;
+  readonly baseRepository?: string;
   readonly base: string;
   readonly baseHead?: string;
   readonly mergeable: boolean | null;
@@ -102,7 +103,7 @@ const PullJson = z.looseObject({
   mergeable: z.boolean().nullable().optional(),
   html_url: z.string(),
   head: z.looseObject({ sha: z.string(), ref: z.string(), repo: z.looseObject({ full_name: z.string() }).nullable().optional() }),
-  base: z.looseObject({ ref: z.string(), sha: z.string().optional() }),
+  base: z.looseObject({ ref: z.string(), sha: z.string().optional(), repo: z.looseObject({ full_name: z.string() }).nullable().optional() }),
 });
 
 const FileJson = z.looseObject({ filename: z.string(), previous_filename: z.string().optional() });
@@ -175,6 +176,7 @@ const ClosingJson = z.looseObject({
     .looseObject({
       repository: z
         .looseObject({
+          nameWithOwner: z.string().optional(),
           pullRequest: z
             .looseObject({
               closingIssuesReferences: z.looseObject({
@@ -194,6 +196,7 @@ const ClosingJson = z.looseObject({
 const closingQuery = [
   "query($owner: String!, $name: String!, $number: Int!, $after: String) {",
   "  repository(owner: $owner, name: $name) {",
+  "    nameWithOwner",
   "    pullRequest(number: $number) {",
   "      closingIssuesReferences(first: 100, after: $after) {",
   "        nodes { number repository { nameWithOwner } }",
@@ -311,6 +314,7 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
         head: pull.head.sha,
         headRef: pull.head.ref,
         headRepository: pull.head.repo?.full_name ?? null,
+        ...(pull.base.repo == null ? {} : { baseRepository: pull.base.repo.full_name }),
         base: pull.base.ref,
         ...(pull.base.sha === undefined ? {} : { baseHead: pull.base.sha }),
         mergeable: pull.mergeable ?? null,
@@ -519,8 +523,10 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
         if (errors.length > 0 || references === undefined) {
           throw new ForgeError(`GitHub could not give the closing references of pull request ${number}${errors.length === 0 ? "" : `: ${errors.map((error) => error.message).join("; ")}`}`, response.status);
         }
+        const current = parsed.data.data?.repository?.nameWithOwner?.toLowerCase();
         for (const node of references.nodes) {
-          if (node !== null && node.repository.nameWithOwner.toLowerCase() === name.toLowerCase() && !found.includes(node.number)) {
+          const owner = node?.repository.nameWithOwner.toLowerCase();
+          if (node !== null && (owner === name.toLowerCase() || owner === current) && !found.includes(node.number)) {
             found.push(node.number);
           }
         }

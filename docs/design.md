@@ -1600,3 +1600,12 @@ Pinned workbench repositories are automatically unpinned after seven days withou
 Existing pins keep their activity dates, and automatically unpinned repositories remain available in the catalog and topic routing.
 A repository that receives new work is pinned automatically: when a ticket opens for it, a topic is created in it or a topic is assigned to it, the hub pins it at the end of the order with the pin date set to now and tells connected pages as for a manual pin.
 A pinned repository keeps its place, archived GitHub repositories and local projects are never pinned this way, light tasks do not pin, and a repository the owner unpins stays unpinned until the next new ticket or topic assignment.
+
+A repository transferred or renamed on GitHub is followed under its new name.
+Each repository refresh asks GitHub directly about every stored repository name that no account's listing contains, and an answer with another `full_name` records a move; a 404 is not a move, and a name answered with 404 or unchanged is asked again after a day.
+Verification records a move too when a pull request's base repository answers under another name.
+A move renames every stored reference in one transaction: the catalog row with its pin, order, alias and account choice, topics, tickets with their issue and pull request links, flows and flow projects, issue filings, repository checks, pipeline times, peer hand-offs and module library records.
+When the owner already added the new name, the new row's settings win and the old row fills only what the new one lacks.
+The hub keeps the old name as an alias of the new one, so brain tool inputs and other late references that use the old name resolve to the new name, and the old name never returns to the repository list, the settings, the workbench tabs or the topic pickers.
+The alias is dropped when GitHub lists a repository under the old name again.
+The System topic gets one notice per move, naming both names and what moved.

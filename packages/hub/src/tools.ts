@@ -355,6 +355,7 @@ export interface ToolServerOptions {
   readonly localProjects?: Pick<LocalProjects, "active">;
   readonly handoffs?: PeerHandoffs;
   readonly localDeclared?: (project: string) => LocalProjectDeclared | undefined;
+  readonly canonicalValues?: <T>(value: T) => T;
 }
 
 export interface TicketTools {
@@ -1751,7 +1752,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
   };
 
   const call = async (id: JsonRpcId, params: unknown, conversation: string | undefined, turn: string | undefined, aborted: AbortSignal, ownerActions: ToolCall["ownerActions"]): Promise<ToolReply> => {
-    const parsed = CallParams.safeParse(params);
+    const parsed = CallParams.safeParse(options.canonicalValues?.(params) ?? params);
     if (!parsed.success) {
       return { status: 200, body: errorBody(id, -32602, "Invalid tool call") };
     }

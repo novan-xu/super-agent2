@@ -58,6 +58,7 @@ export interface VerificationOptions {
   readonly localInstallation?: LocalInstallation;
   readonly mergedCommit?: (repository: string, commit: string) => void;
   readonly accountOf?: (repository: string) => GitHubAccount;
+  readonly moved?: (from: string, to: string) => void;
   readonly database: HubDatabase;
   readonly clock: Clock;
   readonly tickets: TicketService;
@@ -96,6 +97,11 @@ export interface VerificationService {
 }
 
 export const defaultVerificationPoll = 30_000;
+
+function inRepository(name: string | null, repository: string, pull: PullRequestState): boolean {
+  const key = name?.toLowerCase();
+  return key !== undefined && (key === repository.toLowerCase() || key === pull.baseRepository?.toLowerCase());
+}
 
 export function intervalTicker(milliseconds: number): Ticker {
   return (tick) => {
@@ -709,7 +715,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       closures = await readClosures(gitHub, repository, issues);
       const row = rowOf(ticket.id);
       if (row !== undefined && row.branch_done === 0) {
-        if (ticket.branch !== null && pull.headRef === ticket.branch && (pull.headRepository === null || pull.headRepository.toLowerCase() === repository.toLowerCase())) {
+        if (ticket.branch !== null && pull.headRef === ticket.branch && (pull.headRepository === null || inRepository(pull.headRepository, repository, pull))) {
           await gitHub.deleteBranch(repository, ticket.branch);
         }
         save(ticket.id, { branch_done: 1 });
@@ -900,7 +906,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       failed(`${checkFile} must contain only a nonempty single-line command of at most 4096 characters.`);
       return undefined;
     }
-    if (pull.headRepository?.toLowerCase() !== repository.toLowerCase() || pull.headRef !== ticket.branch || !Revision.safeParse(pull.head).success) {
+    if (!inRepository(pull.headRepository, repository, pull) || pull.headRef !== ticket.branch || !Revision.safeParse(pull.head).success) {
       wait(id, "check", "Waiting for the check declaration on the ticket's own branch in this repository", { rule: "check" });
       return undefined;
     }
@@ -962,6 +968,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
     } catch (error) {
       wait(id, "github", reasonOf(error));
       return;
+    }
+    if (pull.baseRepository !== undefined && pull.baseRepository.toLowerCase() !== repository.toLowerCase()) {
+      options.moved?.(repository, pull.baseRepository);
     }
     if (closed) {
       return;

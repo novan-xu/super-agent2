@@ -1,8 +1,9 @@
-import { type GitHubAccount, gitHubAccounts } from "@super-agent2/protocol";
+import { type GitHubAccount, gitHubAccounts, RepositoryName } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { CredentialSource } from "./credentials.js";
-import { createGitHubApi, type Fetch, type GitHubRepository } from "./github-api.js";
+import { createGitHubApi, type Fetch, type GitHubApi, type GitHubRepository } from "./github-api.js";
 import type { DiscoveredRepository, RepositoryAccounts } from "./repositories.js";
+import type { RepositoryMove } from "./repository-moves.js";
 
 const refreshCooldown = 60_000;
 const checkLifetime = 24 * 60 * 60 * 1000;
@@ -16,6 +17,7 @@ interface DiscoveryOptions {
   readonly base?: string;
   readonly changed: () => void;
   readonly report: (line: string) => void;
+  readonly moved?: (move: RepositoryMove) => void;
 }
 
 interface CommitCheck {
@@ -31,9 +33,43 @@ export function createRepositoryDiscovery(options: DiscoveryOptions) {
   let startedAt = -Infinity;
   let pending: Promise<void> | undefined;
   let previousChecks = new Map<string, CommitCheck>();
+  const unresolved = new Map<string, number>();
+
+  const followMoves = async (now: number, apis: ReadonlyMap<GitHubAccount, GitHubApi>, seen: ReadonlySet<string>): Promise<RepositoryMove[]> => {
+    const stored = new Map<string, string>();
+    for (const name of [...options.repositories.list().map(({ repository }) => repository), ...options.repositories.conversationNames()]) {
+      const key = name.toLowerCase();
+      const checked = unresolved.get(key);
+      if (!RepositoryName.safeParse(name).success || seen.has(key) || (checked !== undefined && now - checked < checkLifetime)) continue;
+      stored.set(key, name);
+    }
+    const found: { readonly from: string; readonly to: string }[] = [];
+    const names = [...stored.values()];
+    for (let offset = 0; offset < names.length; offset += checksInParallel) {
+      signal.throwIfAborted();
+      await Promise.all(names.slice(offset, offset + checksInParallel).map(async (name) => {
+        const api = apis.get(options.repositories.accountOf(name)) ?? apis.values().next().value;
+        if (api === undefined) return;
+        const answer = await api.repository(name).catch(() => undefined);
+        if (answer === undefined) return;
+        if (answer === null || answer.full_name.toLowerCase() === name.toLowerCase()) {
+          unresolved.set(name.toLowerCase(), now);
+          return;
+        }
+        found.push({ from: name, to: answer.full_name });
+      }));
+    }
+    signal.throwIfAborted();
+    return found.flatMap(({ from, to }) => {
+      const move = options.repositories.move(from, to);
+      return move === undefined ? [] : [move];
+    });
+  };
 
   const discover = async (now: number) => {
     const accounts: GitHubAccount[] = [];
+    const apis = new Map<GitHubAccount, GitHubApi>();
+    const seen = new Set<string>();
     const found = new Map<string, DiscoveredRepository>();
     const checked = new Map<string, CommitCheck>();
     const observe = (row: GitHubRepository, account: GitHubAccount | null) => {
@@ -54,6 +90,8 @@ export function createRepositoryDiscovery(options: DiscoveryOptions) {
       const personal = account === "novan-xu";
       const rows = await api.repositories(personal ? "owner" : "owner,collaborator,organization_member");
       accounts.push(account);
+      apis.set(account, api);
+      for (const row of rows) seen.add(row.full_name.toLowerCase());
       if (personal) {
         for (const row of rows) {
           if (row.owner.login.toLowerCase() === account) observe(row, row.archived ? null : account);
@@ -79,7 +117,9 @@ export function createRepositoryDiscovery(options: DiscoveryOptions) {
     if (!signal.aborted && accounts.length > 0) {
       options.repositories.replaceDiscovered(accounts, [...found.values()]);
       previousChecks = checked;
+      const moves = await followMoves(now, apis, seen);
       options.changed();
+      for (const move of moves) options.moved?.(move);
     }
   };
 

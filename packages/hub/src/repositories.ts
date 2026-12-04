@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { accountFor } from "./filing.js";
+import { createRepositoryMoves, type RepositoryMove } from "./repository-moves.js";
 
 export interface RepositoryAccounts {
   accountOf(repository: string): GitHubAccount;
@@ -16,6 +17,9 @@ export interface RepositoryAccounts {
   setOrder(repositories: readonly string[]): boolean;
   setAlias(repository: string, alias: string | null): boolean;
   replaceDiscovered(accounts: readonly GitHubAccount[], found: readonly DiscoveredRepository[]): void;
+  canonical(repository: string): string;
+  canonicalValues<T>(value: T): T;
+  move(from: string, to: string): RepositoryMove | undefined;
 }
 
 export interface DiscoveredRepository {
@@ -44,6 +48,7 @@ function sortedNames(names: ReadonlyMap<string, string>): string[] {
 
 export function createRepositoryAccounts(database: HubDatabase, clock: Clock, source?: string): RepositoryAccounts {
   const { connection } = database;
+  const moves = createRepositoryMoves(database, clock);
   const selectNames = connection.prepare(
     "SELECT DISTINCT coalesce(repository, project) AS repository FROM tickets WHERE repository IS NOT NULL OR project IS NOT NULL",
   );
@@ -98,7 +103,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
     const names = selectNames.all().map((row) => NameRow.parse(row).repository);
     if (source !== undefined) names.push(source);
     const known = new Map<string, string>();
-    for (const name of [...names, ...overrides.keys()]) {
+    for (const name of [...names, ...overrides.keys()].map(moves.resolver())) {
       const key = name.toLowerCase();
       if (RepositoryName.safeParse(name).success && !known.has(key)) known.set(key, name);
     }
@@ -111,10 +116,10 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
   const list = (): RepositoryAccount[] => {
     const overrides = chosen();
     const names = knownNames(overrides);
-    const catalog = new Map(selectCatalog.all().map((row) => {
-      const stored = CatalogRow.parse(row);
-      return [stored.repository.toLowerCase(), stored] as const;
-    }));
+    const canonical = moves.resolver();
+    const catalog = new Map(selectCatalog.all().map((row) => CatalogRow.parse(row))
+      .filter((stored) => canonical(stored.repository) === stored.repository)
+      .map((stored) => [stored.repository.toLowerCase(), stored] as const));
     for (const [key, stored] of catalog) {
       if (stored.github_archived === 1) names.delete(key);
       else if (stored.listed === 1 || stored.retained === 1 || stored.pinned === 1) names.set(key, stored.repository);
@@ -128,7 +133,8 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
   };
 
   return {
-    accountOf: (repository) => {
+    accountOf: (given) => {
+      const repository = moves.canonical(given);
       const row = selectOne.get(repository.toLowerCase());
       const account = row === undefined ? undefined : GitHubAccount.safeParse(AccountRow.parse(row).account);
       return account?.success === true ? account.data : defaultAccount(repository);
@@ -142,7 +148,8 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       return sortedNames(names);
     },
     list,
-    set: (repository, account) => {
+    set: (given, account) => {
+      const repository = moves.canonical(given);
       if (!RepositoryName.safeParse(repository).success) {
         return false;
       }
@@ -154,18 +161,20 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       }
       return true;
     },
-    link: (repository, account) => {
+    link: (given, account) => {
+      const repository = moves.canonical(given);
       const known = list().find((row) => row.repository.toLowerCase() === repository.toLowerCase());
       linkRow.run(known?.repository ?? repository, account);
     },
     setPinned: (repository, pinned) => {
-      const key = repository.toLowerCase();
+      const key = moves.canonical(repository).toLowerCase();
       const known = list().find((row) => row.repository.toLowerCase() === key);
       if (known === undefined) return false;
       setPin.run(known.repository, Number(pinned), Number(pinned), pinned ? clock.now() : null);
       return true;
     },
-    pinForWork: (repository) => {
+    pinForWork: (given) => {
+      const repository = moves.canonical(given);
       if (!RepositoryName.safeParse(repository).success) return false;
       const row = selectPinState.get(repository);
       const stored = row === undefined ? undefined : PinStateRow.parse(row);
@@ -213,7 +222,8 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       } catch (error) { connection.exec("ROLLBACK"); throw error; }
     },
     setAlias: (repository, alias) => {
-      const known = list().find((row) => row.repository.toLowerCase() === repository.toLowerCase());
+      const key = moves.canonical(repository).toLowerCase();
+      const known = list().find((row) => row.repository.toLowerCase() === key);
       if (known === undefined) return false;
       setAlias.run(known.repository, alias?.trim() || null);
       return true;
@@ -225,11 +235,15 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
         for (const { repository, account, archived } of found) {
           record.run(repository, account, Number(account !== null && !archived), Number(archived));
         }
+        moves.forget(found.map(({ repository }) => repository));
         connection.exec("COMMIT");
       } catch (error) {
         connection.exec("ROLLBACK");
         throw error;
       }
     },
+    canonical: moves.canonical,
+    canonicalValues: moves.canonicalValues,
+    move: moves.record,
   };
 }

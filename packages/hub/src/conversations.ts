@@ -128,7 +128,7 @@ export interface ConversationService {
   writeDelivery(conversation: string, delivery: Delivery): string;
   writeConfirmation(conversation: string, turn: string, message: string): string;
   tidyTopics(prompt: string): void;
-  tidyNotice(notice: string): void;
+  systemNotice(notice: string): void;
   writePromptNotice(id: string, topic: string, notice: string, prompt?: string, source?: string): void;
   publishPromptNotice(id: string): void;
   writeMailReview(id: string, topic: string, prompt: string): void;
@@ -1687,7 +1687,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     tidyTopics: (prompt) => {
       postHubEntry({ conversation: noticeTarget(null), kind: "notice", turn: null, body: { text: "", topicTidy: true }, prompt, hidden: true });
     },
-    tidyNotice: (notice) => {
+    systemNotice: (notice) => {
       addEntry({ conversation: noticeTarget(null), kind: "notice", turn: null, body: { text: notice } });
     },
     writePromptNotice: (id, conversation, notice, prompt, source) => {

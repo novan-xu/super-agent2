@@ -40,6 +40,7 @@ let sentBack: { readonly ticket: number; readonly note: string }[];
 let ticks: (() => void)[];
 let withWoodpecker: boolean;
 let allowanceMinutes: number | undefined;
+let movedRepositories: { readonly from: string; readonly to: string }[];
 
 const noDefaults: ChainDefaults = {
   resolve: () => {
@@ -86,6 +87,7 @@ function open(): void {
       return () => undefined;
     },
     tell: (ticket, notice, prompt) => void told.push({ ticket, notice, prompt }),
+    moved: (from, to) => void movedRepositories.push({ from, to }),
     sendBack: (ticket, note, reason) => {
       sentBack.push({ ticket, note });
       const moved = tickets.move(ticket, "working", reason);
@@ -120,6 +122,7 @@ beforeEach(() => {
   wire = [];
   withWoodpecker = true;
   allowanceMinutes = undefined;
+  movedRepositories = [];
   open();
 });
 
@@ -501,6 +504,19 @@ describe("a repository without a Woodpecker workflow", () => {
     await settle();
     expect(current(none.id).state).toBe("merged");
     expect(current(some.id).verification).toMatchObject({ state: "merged", rule: "no-check" });
+  });
+
+  it("accepts a pull request whose repository moved on GitHub after the ticket was filed", async () => {
+    withWoodpecker = false;
+    const moved = "Island-Exterior-Fabricators/super-agent-sandbox";
+    const ticket = verifying([49], 50, "m1", ["src/app.ts"]);
+    forge.transfer(repository, moved);
+    await settle();
+    expect(current(ticket.id).state).toBe("merged");
+    expect(forge.merges).toEqual([{ repository: moved, number: 50, sha: "m1", method: "squash" }]);
+    expect(forge.repository(moved).issues.get(49)).toBe("closed");
+    expect(forge.repository(moved).branches.has(`sa2/ticket-${ticket.id}-beef`)).toBe(false);
+    expect(movedRepositories).toContainEqual({ from: repository, to: moved });
   });
 });
 
