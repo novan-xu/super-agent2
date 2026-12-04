@@ -161,6 +161,40 @@ it("completes the to-do on hand-off and keeps its topic when the to-do is reopen
   expect((await snapshot()).todos).toMatchObject([{ id: todo.id, topic, doneAt: null }]);
 });
 
+it("routes only the hand-off title and notes, including for a delegated hand-off", async () => {
+  hub.database.connection.exec(`
+    INSERT INTO repositories (repository, alias, pinned) VALUES ('Owner/Loom', '织机', 1), ('org/quilt', NULL, 1), ('org/garden', NULL, 1);
+    INSERT INTO local_projects (id, name, path, created_at, updated_at) VALUES ('local:garden', '温室管理', '/garden', 0, 0);
+  `);
+  const list = hub.todos.addList("quilt");
+  const cases = [
+    ["loom 界面重构", "", "Owner/Loom"],
+    ["Review the interface", "See OWNER/LOOM and 织机", "Owner/Loom"],
+    ["改一下织机", "", "Owner/Loom"],
+    ["Inspect", "温室管理", "local:garden"],
+    ["Inspect local:garden", "", "local:garden"],
+    ["Inspect garden", "", null],
+    ["loom", "Compare with quilt", null],
+    ["Compare", "温室管理 and 织机", null],
+    ["Water the seedlings", "", null],
+  ] as const;
+  for (const [title, notes, repository] of cases) {
+    const todo = hub.todos.add({ ...fields(title), notes, list: list.id });
+    const topic = hub.todos.handoff(todo.id, true);
+    expect(hub.conversations.get(topic)?.repository).toBe(repository);
+    expect(hub.conversations.needsClassification(topic)).toBe(repository === null);
+    expect(hub.todos.handoff(todo.id)).toBe(topic);
+    const input = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ? AND kind = 'owner'").get(topic);
+    expect(input?.["prompt"]).toContain("no new owner confirmation");
+  }
+  const ordinary = await hub.conversations.sendToStream(undefined, "改一下织机", [], { newTopic: true, scope: { kind: "code" } });
+  expect(ordinary?.topic).toMatchObject({ repository: null, needsRepository: true });
+  expect(hub.conversations.needsClassification(ordinary!.topic.id)).toBe(false);
+  const inbox = hub.conversations.inbox(null, "desktop", "loom 界面重构");
+  expect(hub.conversations.get(inbox.topic)?.repository).toBeNull();
+  expect(hub.conversations.needsClassification(inbox.topic)).toBe(false);
+});
+
 it.each([
   "BEFORE INSERT ON conversations",
   "AFTER UPDATE OF topic ON todos",

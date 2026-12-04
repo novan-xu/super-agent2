@@ -203,6 +203,9 @@ it("edits to-dos and relays messages without creating new owner authorization", 
   const handoff = await call(scope, "todo_action", "handoff", { todo: todo.id });
   const [handoffEntry] = hub.conversations.entries(handoff.topic);
   const handedOff = turn(handoff.topic, [handoffEntry!.id]);
+  expect(await toolNames(handedOff)).toContain("classify_topic");
+  await refuse(handedOff, "hub_settings", "refresh_allowance", {}, "classify_topic");
+  expect(await requestBrainTool(hub, "classify_topic", { kind: "daily" }, handedOff)).toMatchObject({ isError: false });
   await refuse(handedOff, "hub_settings", "refresh_allowance", {}, "active owner turn");
   await call(scope, "todo_action", "delete", { todo: todo.id });
   expect(hub.todos.get(todo.id)).toBeUndefined();

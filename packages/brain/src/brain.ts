@@ -57,6 +57,7 @@ interface Attempt {
   readonly provider: Provider;
   readonly mode: Mode;
   readonly freshSession: boolean;
+  checkClassification?: boolean;
   usage?: Extract<ProgramEvent, { type: "usage" }>;
 }
 
@@ -80,6 +81,7 @@ interface TurnRun {
   model: string;
   selection: number;
   tokens: number;
+  classificationReminded?: boolean;
   current: Attempt | undefined;
   started: boolean;
   interrupting: boolean;
@@ -300,6 +302,26 @@ export function createBrain(options: BrainOptions): Brain {
     tell();
   };
 
+  const finishOrRemind = async (state: State, live: Live, attempt: Attempt) => {
+    const { turn, provider } = attempt;
+    try {
+      const prepared = await transport.prepare({ conversation: state.id, provider, exclude: [], fresh: false, steer: true });
+      if (closing || turn.current !== attempt || state.live !== live) return;
+      if (!turn.interrupting && prepared.classificationPrompt !== undefined) {
+        turn.classificationReminded = true;
+        const next: Attempt = { turn, provider, token: ++turn.tokens, mode: attempt.mode, freshSession: attempt.freshSession };
+        live.attempt = next;
+        turn.current = next;
+        transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: next.token, provider, model: turn.model, seed: null });
+        live.handle.start(prepared.classificationPrompt);
+      } else {
+        finishTurn(state, turn, turn.interrupting ? "interrupted" : "completed", null, true);
+      }
+    } catch (error) {
+      finishTurn(state, turn, "failed", messageOf(error));
+    }
+  };
+
   const onEvent = (state: State, live: Live, event: ProgramEvent) => {
     if (live.closed) {
       return;
@@ -383,6 +405,11 @@ export function createBrain(options: BrainOptions): Brain {
         return;
       case "turn.finished":
         providers.markAvailable(attempt.provider);
+        if (attempt.checkClassification && !turn.classificationReminded && !turn.interrupting && event.outcome === "completed") {
+          attempt.checkClassification = false;
+          track(finishOrRemind(state, live, attempt));
+          return;
+        }
         finishTurn(state, turn, turn.interrupting ? "interrupted" : event.outcome, null, true);
         return;
       case "unavailable":
@@ -401,16 +428,16 @@ export function createBrain(options: BrainOptions): Brain {
     }
   };
 
-  const openLive = (state: State, turn: TurnRun, provider: Provider, session: string | null): Live => {
+  const openLive = (state: State, turn: TurnRun, provider: Provider, session: string | null, unclassified: boolean): Live => {
     const adapter = adapterOf(provider);
     const mailReview = turn.inputs[0]?.mailReview === true;
     let live: Live | undefined;
     const handle = adapter.open(
       {
         session: mailReview ? null : session,
-        toolset: mailReview ? "mail" : "brain",
+        toolset: mailReview ? "mail" : unclassified ? "classification" : "brain",
         tools: { url: options.tools.url, token: options.tools.token, conversation: state.id, turn: turn.id },
-        extraMcp: mailReview ? [] : extraMcp,
+        extraMcp: mailReview || unclassified ? [] : extraMcp,
         workspace: options.workspace,
       },
       (event) => {
@@ -546,13 +573,15 @@ export function createBrain(options: BrainOptions): Brain {
     }
     try {
       if (live === undefined) {
-        live = openLive(state, turn, provider, freshSession ? null : prepared.session);
+        live = openLive(state, turn, provider, freshSession ? null : prepared.session, prepared.classificationPrompt !== undefined);
         state.live = live;
       }
       live.attempt = attempt;
       transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: attempt.token, provider, model: turn.model, seed: (freshSession || prepared.session === null) ? (prompt.estimates ?? null) : null });
       turn.started = true;
-      live.handle.start(prompt.text, prompt.images);
+      attempt.checkClassification = prepared.classificationPrompt !== undefined;
+      const words = prepared.classificationPrompt === undefined ? prompt.text : `${prepared.classificationPrompt}\n\n${prompt.text}`;
+      live.handle.start(words, prompt.images);
     } catch (error) {
       providers.markUnavailable(provider, messageOf(error), null);
       switchProvider(state, attempt, messageOf(error));

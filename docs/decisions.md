@@ -5139,3 +5139,18 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** While the plan is drafted, Claude Code's write hook excludes the folder, and Codex runs without a sandbox; for both, the runner refuses to carry out an approved plan when the folder no longer matches its inventory.
 - **Why:** Codex's sandbox probe writes a test folder inside the project, which an adoption must not do before approval, and the inventory comparison catches any change the worker made anyway.
 - **Other options:** Probe Codex's sandbox in the folder, which changes it before approval.
+
+## 2026-12-03 — Classifying to-do hand-offs (#576)
+
+- **Chosen:** Show an unclassified hand-off in 日常 until the brain chooses a scope.
+- **Why:** The owner can open the linked topic immediately, including while the brain is offline.
+- **Other options:** Give unclassified topics a separate list or hide them until the first turn completes.
+
+- **Chosen:** Allow hub lookups and a small set of single repository inspection commands during classification, and open the provider session for that turn with read-only built-ins and without extra MCP servers.
+- **Why:** A shell command can write and the hub cannot enforce its tool gate on an independently connected MCP server.
+  Hub actions become available immediately after classification and new turns use the usual extra servers.
+- **Other options:** Disable shell inspection entirely, or proxy all external tools through the hub.
+
+- **Chosen:** Keep classification pending across a brain restart when the interrupted turn has an automatic continuation, and record the daily fallback if the turn fails or is interrupted without a continuation.
+- **Why:** Recovery can still classify the hand-off, while stopping the turn leaves the owner with an ordinary usable topic.
+- **Other options:** Fall back immediately on restart or keep the topic pending after its turn has ended.

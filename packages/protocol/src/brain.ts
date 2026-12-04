@@ -289,6 +289,7 @@ export const Prepared = z.object({
   memory: MemoryBrief.nullable().default(null),
   memoryRevision: z.number().int().nonnegative().optional(),
   automaticTitle: z.literal(true).optional(),
+  classificationPrompt: z.string().optional(),
   seed: TopicSeed.optional(),
   board: z.array(TopicBoardEntry).optional(),
 });

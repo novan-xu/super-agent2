@@ -23,7 +23,7 @@ const recentCompletions = 100;
 
 export type Todos = ReturnType<typeof createTodos>;
 
-export function createTodos(database: HubDatabase, clock: Clock, conversations: Pick<ConversationService, "sendToNewDailyTopic" | "get">) {
+export function createTodos(database: HubDatabase, clock: Clock, conversations: Pick<ConversationService, "sendTodoHandoff" | "get">) {
   const { connection, ticketTimeZone: timeZone } = database;
   const listeners = new Set<() => void>();
   const changed = () => { for (const listen of listeners) listen(); };
@@ -186,10 +186,10 @@ export function createTodos(database: HubDatabase, clock: Clock, conversations: 
         ...(todo.date === null ? [] : [text("todo.handoff.date", { date: todo.time === null ? todo.date : `${todo.date} ${todo.time}` })]),
         ...(todo.notes.trim() === "" ? [] : [text("todo.handoff.notes", { notes: todo.notes })]),
       ].join("\n\n");
-      const { topic } = conversations.sendToNewDailyTopic(message, (topic) => {
+      const { topic } = conversations.sendTodoHandoff(message, `${todo.title}\n${todo.notes}`, (topic) => {
         const at = clock.now();
         completeHandoff.run(topic, at, at, id);
-      }, "todo", { delegated });
+      }, { delegated });
       changed();
       return topic.id;
     },
