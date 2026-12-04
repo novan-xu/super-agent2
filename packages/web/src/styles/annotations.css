@@ -36,7 +36,7 @@
 .ann-dialog .ann-error { position: absolute; background: var(--surface); color: var(--danger); }
 .ann-chip { position: absolute; bottom: 0; inset-inline: 0; height: 22px; border-radius: 0 0 var(--radius-sm) var(--radius-sm); font-size: 12px; background: #252321de; color: white; }
 .ann-pill { display: flex; align-items: center; gap: 6px; width: fit-content; margin-bottom: 4px; padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); color: var(--meta); background: var(--surface); font-size: var(--text-sm); }
-.ann-sheet { width: min(540px, calc(100% - 24px)); height: auto; max-height: 80dvh; }
+.ann-sheet { inset: auto 0 0; margin: 0 auto; width: min(100%, 690px); height: fit-content; max-height: min(82dvh, 720px); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
 .ann-groups { padding: 12px; overflow: auto; display: grid; gap: 12px; }
 .ann-groups section { border: 1px solid var(--border-soft); border-radius: var(--radius-md); overflow: hidden; }
 .ann-groups header { padding: 5px 8px; background: var(--sunk); font-size: var(--text-sm); }
@@ -51,5 +51,5 @@
   .ann-tools { gap: 2px; padding: 5px; }
   .ann-tools button { min-width: 40px; flex-direction: column; gap: 2px; font-size: 12px; }
   .ann-tools button .ui-icon { width: 16px; height: 16px; }
-  .ann-sheet { margin: auto auto 0; width: 100%; height: auto; padding-bottom: env(safe-area-inset-bottom); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .ann-sheet { width: 100%; height: fit-content; padding-bottom: env(safe-area-inset-bottom); }
 }
