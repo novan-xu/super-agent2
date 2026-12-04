@@ -428,7 +428,8 @@ The database, page routes, runner messages and folder paths use the stable inter
    The runner creates a git worktree on a new branch and starts a worker in full-access mode.
    Before starting or resuming a code worker, the runner checks the issue state on GitHub and marks any issue already closed as requiring no work.
    The worker works through the chain's issues in order, runs the tests itself, and resolves conflicts with the default branch itself.
-   It decides how many pull requests to open: whenever a piece of the chain is ready, it opens a pull request that closes at least one of the chain's open issues, hands it in, and waits.
+   By default it opens one pull request closing all open issues in the chain; it may split the chain for a concrete reason and states that reason in the hand-in summary.
+   It hands in each pull request and waits; each must close at least one of the chain's open issues.
 6. **Verification.**
    Rules only, for each pull request as it is handed in; see below.
 7. **Merge.**
@@ -572,7 +573,8 @@ Changing, pausing or deleting a schedule clears its pending batch and invalidate
 ## Chains
 
 The chain is how work is scheduled.
-A ticket is one chain: one or more issues of one repository in working order, handed once to one worker, which opens as many pull requests for them as it sees fit, one after another.
+A ticket is one chain: one or more issues of one repository in working order, handed once to one worker.
+The worker normally opens one pull request for the whole chain, but may split it for a concrete reason, stated in the hand-in summary, and hand in the pull requests one after another.
 The smallest ticket is a single issue.
 The issue is what the owner manages; the brain decides how issues are arranged into chains.
 
