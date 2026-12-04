@@ -605,6 +605,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       setAccount: (repository, account) => controller.setAccount(repository, account),
       setPinned: (repository, pinned) => controller.setPinned(repository, pinned),
       setAlias: (repository, alias) => controller.setAlias(repository, alias),
+      setContributor: (repository, contributor) => controller.setContributor(repository, contributor),
       setTable: (table) => controller.setTable(table),
       setAppearance: (change) => {
         writeAppearance(storageOf(), change);

@@ -324,6 +324,18 @@ export class PageController {
     return this.changeSettings(() => this.options.api.setAlias(repository, alias));
   }
 
+  async setContributor(repository: string, contributor: boolean): Promise<"saved" | "busy" | "failed"> {
+    const before = this.store.getState().settings;
+    const answer = await this.options.api.setContributor(repository, contributor);
+    if (!answer.ok) {
+      if (answer.error === "conflict") return "busy";
+      this.options.onFailure(answer.error);
+      return "failed";
+    }
+    if (this.store.getState().settings === before) this.store.dispatch({ type: "settings", settings: answer.value });
+    return "saved";
+  }
+
   setRepositoryOrder(repositories: readonly string[]): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setRepositoryOrder(repositories));
   }

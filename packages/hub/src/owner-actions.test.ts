@@ -150,6 +150,9 @@ it("changes ticket choices, repository and local project settings, and direct me
   hub.repositories.link(repository, "novan-xu");
   await call(scope, "repository_settings", "pin", { input: { repository, pinned: true } });
   await call(scope, "repository_settings", "alias", { input: { repository, alias: "Parity" } });
+  expect(await call(scope, "repository_settings", "contributor", { input: { repository, contributor: true } }))
+    .toMatchObject({ repositories: expect.arrayContaining([expect.objectContaining({ repository, contributor: true })]) });
+  expect(hub.repositories.isContributor(repository)).toBe(true);
   expect(await (await owner("/api/settings")).json()).toEqual(hub.settings.snapshot());
   await refuse(scope, "repository_settings", "pin", { input: { repository: "novan-xu/missing", pinned: true } });
   const load = { ...defaultMachineLoadSettings, gpuHigh: 60, gpuLow: 25 };

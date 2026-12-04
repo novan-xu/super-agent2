@@ -74,6 +74,12 @@ function RepositoryDetail({ row, actions }: { readonly row: Repository; readonly
         </SettingsRow>
         <SwitchField label={text("repositories.pinned")} description={text("repositories.pinnedHelp")} checked={row.pinned} disabled={sending}
           onChange={(pinned) => run(() => actions.setPinned(row.repository, pinned))} />
+        <SwitchField label={text("repositories.contributorTitle")} description={text("repositories.contributorHelp")} checked={row.contributor === true} disabled={sending}
+          onChange={(contributor) => run(async () => {
+            const outcome = await actions.setContributor(row.repository, contributor);
+            if (outcome === "busy") actions.notify(text("repositories.contributorBusy"), "error");
+            return outcome === "saved";
+          })} />
       </ItemGroup>
     </form>
     <PendingChanges dirty={dirty} busy={sending} reset={() => setAlias(row.alias ?? "")} save={saveAlias} />

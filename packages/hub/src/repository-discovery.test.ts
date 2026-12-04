@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type HubDatabase, openDatabase } from "./database.js";
 import { migrations } from "./migrations.js";
-import { createRepositoryAccounts } from "./repositories.js";
+import { createRepositoryAccounts, isContributorRepository } from "./repositories.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { TestClock } from "./testing/access.js";
 import { type FakeForge, fakeForge, fakeGitHubBase } from "./testing/forge.js";
@@ -208,6 +208,30 @@ it("migrates and persists repository aliases independently of pins and discovery
   expect(reloaded.list()[0]?.alias).toBe("Project");
   reloaded.setAlias("org/project", "   ");
   expect(createRepositoryAccounts(open(), clock).list()[0]?.alias).toBeUndefined();
+});
+
+it("reads existing repositories as not in contributor mode and persists the switch unless a ticket is running", () => {
+  const previous = open(migrations.filter((migration) => migration.version < 101));
+  addHistoricalTicket(previous, "Org/Project", true);
+  previous.connection.prepare("INSERT INTO repositories (repository, pinned) VALUES ('Org/Project', 1)").run();
+  const repositories = createRepositoryAccounts(open(), clock);
+  expect(repositories.list()[0]?.contributor).toBeUndefined();
+  expect(repositories.isContributor("org/project")).toBe(false);
+  expect(isContributorRepository(repositories, "org/project")).toBe(false);
+  expect(repositories.setContributor("org/missing", true)).toBe("not_found");
+  expect(repositories.setContributor("ORG/PROJECT", true)).toBe("changed");
+  const reloaded = createRepositoryAccounts(open(), clock);
+  expect(reloaded.list()[0]).toMatchObject({ repository: "Org/Project", contributor: true, pinned: true });
+  expect(isContributorRepository(reloaded, "org/project")).toBe(true);
+  expect(isContributorRepository(reloaded, "local:greenhouse")).toBe(false);
+  expect(isContributorRepository(undefined, "org/project")).toBe(false);
+  const database = open();
+  database.connection.prepare("UPDATE tickets SET state = 'working'").run();
+  expect(reloaded.setContributor("org/project", false)).toBe("busy");
+  expect(reloaded.setContributor("org/project", true)).toBe("changed");
+  database.connection.prepare("UPDATE tickets SET state = 'delivered'").run();
+  expect(reloaded.setContributor("org/project", false)).toBe("changed");
+  expect(createRepositoryAccounts(open(), clock).list()[0]?.contributor).toBeUndefined();
 });
 
 it("keeps legacy pins before newly opened tabs and persists opening order", () => {

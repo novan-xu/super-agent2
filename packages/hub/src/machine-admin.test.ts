@@ -652,6 +652,33 @@ describe("the other settings", () => {
     expect(SettingsSnapshot.parse(await cleared.json()).repositories[0]?.alias).toBeUndefined();
   });
 
+  it("switches contributor mode, keeps it across a restart and refuses while a ticket is working", async () => {
+    const running = await start();
+    const path = "/api/repositories/contributor";
+    const repository = "Novan-Xu/Super-Agent2";
+    expect((await fetch(`${base(running)}${path}`, { method: "POST" })).status).toBe(403);
+    expect((await owner(running, path, "POST", { repository, contributor: "yes" })).status).toBe(400);
+    expect((await owner(running, path, "POST", { repository: "org/unknown", contributor: true })).status).toBe(404);
+    expect(running.settings.snapshot().repositories[0]?.contributor).toBeUndefined();
+    const saved = await owner(running, path, "POST", { repository, contributor: true });
+    expect(SettingsSnapshot.parse(await saved.json()).repositories[0]?.contributor).toBe(true);
+    await running.close();
+    hub = undefined;
+    const restarted = await start();
+    expect(restarted.settings.snapshot().repositories[0]?.contributor).toBe(true);
+    expect(restarted.repositories.isContributor("novan-xu/super-agent2")).toBe(true);
+    const title = { en: "Example work", zh: "示例工单" };
+    const ticket = restarted.tickets.open({
+      repository, kind: "feature", title, summary: title,
+      issues: [{ repository, number: 1, url: `https://github.com/${repository}/issues/1`, title, summary: title }],
+    });
+    restarted.tickets.move(ticket.id, "working");
+    const refused = await owner(restarted, path, "POST", { repository, contributor: false });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: "conflict", reason: expect.stringContaining("working or verifying") });
+    expect(restarted.repositories.isContributor(repository)).toBe(true);
+  });
+
   it("discovers repositories on start and refreshes the catalog for an owner request", async () => {
     const path = "/api/repositories/refresh";
     let name = "novan-xu/First";

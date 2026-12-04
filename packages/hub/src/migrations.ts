@@ -1851,6 +1851,7 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  { version: 101, sql: `ALTER TABLE repositories ADD COLUMN contributor INTEGER NOT NULL DEFAULT 0 CHECK (contributor IN (0, 1));` },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

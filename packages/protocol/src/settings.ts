@@ -72,7 +72,7 @@ export type AccessTokenOutcome = z.infer<typeof AccessTokenOutcome>;
 export const MachineRevoked = z.object({ name: MachineName, accessToken: AccessTokenOutcome });
 export type MachineRevoked = z.infer<typeof MachineRevoked>;
 
-export const RepositoryAccount = z.object({ repository: RepositoryName, account: GitHubAccount, chosen: z.boolean(), pinned: z.boolean().default(false), pinnedOrder: z.number().int().positive().optional(), alias: z.string().nullable().optional() });
+export const RepositoryAccount = z.object({ repository: RepositoryName, account: GitHubAccount, chosen: z.boolean(), pinned: z.boolean().default(false), pinnedOrder: z.number().int().positive().optional(), alias: z.string().nullable().optional(), contributor: z.boolean().optional() });
 export type RepositoryAccount = z.infer<typeof RepositoryAccount>;
 
 export const RepositoryAccountChange = z.object({ repository: RepositoryName, account: GitHubAccount });
@@ -105,6 +105,9 @@ export type RepositoryProjectAdded = z.infer<typeof RepositoryProjectAdded>;
 
 export const RepositoryAliasChange = z.object({ repository: RepositoryName, alias: z.string().max(40).regex(/^[^\r\n]*$/).nullable() });
 export type RepositoryAliasChange = z.infer<typeof RepositoryAliasChange>;
+
+export const RepositoryContributorChange = z.object({ repository: RepositoryName, contributor: z.boolean() });
+export type RepositoryContributorChange = z.infer<typeof RepositoryContributorChange>;
 
 export const AccountState = z.object({ account: GitHubAccount, configured: z.boolean() });
 export type AccountState = z.infer<typeof AccountState>;

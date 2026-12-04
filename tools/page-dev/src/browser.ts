@@ -810,6 +810,13 @@ const views = {
     phone: settingsBack,
     desktop: settingsMenu,
   },
+  "repository-detail": {
+    route: { view: "settings", section: "repositories", detail: "demo/community-notices" },
+    ready: ".settings-wide-input",
+    targets: { "repository settings": ".settings-modal-card", "alias input": ".settings-wide-input", "repository switches": ".settings-modal-card .ui-switch-field" },
+    phone: settingsBack,
+    desktop: { ...settingsMenu, "settings crumb": ".settings-page-path .page-header-parent" },
+  },
   appearance: {
     route: { view: "settings", section: "appearance" },
     ready: ".logo-color-grid",
