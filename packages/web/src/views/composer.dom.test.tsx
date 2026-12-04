@@ -1,3 +1,4 @@
+import { readTray, replaceGroup, type ImageGroup } from "../live/annotations.js";
 import { text } from "@super-agent2/catalog";
 import type { Conversation, StreamPreview } from "@super-agent2/protocol";
 import { act, type ComponentProps } from "react";
@@ -255,6 +256,30 @@ describe("stream composer destinations", () => {
     await submit();
     expect(send.mock.lastCall?.[4]).not.toBe(changed);
   });
+});
+
+it("retries an annotated message with the same originals, PNGs and send id, clearing only after success", async () => {
+  const send = vi.fn<Props["send"]>().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const draftKey = "topic:annotated";
+  const first: ImageGroup = { kind: "image", source: "one", name: "one.png", mime: "image/png", width: 100, height: 50,
+    original: "a".repeat(32), png: "b".repeat(32), marks: [{ tool: "rect", points: [{ x: 0, y: 5 }, { x: 15, y: 20 }], number: 1, note: "Move" }] };
+  const second: ImageGroup = { ...first, name: "two.png", source: "two", original: "c".repeat(32), png: "d".repeat(32), marks: [{ ...first.marks[0]!, number: 2 }] };
+  replaceGroup(draftKey, first);
+  replaceGroup(draftKey, second);
+  const preview = vi.fn<Preview>();
+  await render(preview, send, { routing: undefined, draftKey });
+  expect(sendButton().disabled).toBe(false);
+  await type("Review");
+  await submit();
+  expect(readTray(draftKey)).toEqual([first, second]);
+  const args = send.mock.calls[0]!;
+  expect(args[0]).toBe("Review\n\n图片 one.png（100×50）\n1. 框 x=0,y=5,w=15,h=15 — Move\n\n图片 two.png（100×50）\n2. 框 x=0,y=5,w=15,h=15 — Move");
+  expect(args[1]).toEqual([first.original, first.png, second.original, second.png]);
+  expect(args[4]).toEqual(anyId);
+  await submit();
+  expect(send.mock.calls[1]).toEqual(args);
+  expect(readTray(draftKey)).toEqual([]);
+  expect(host.querySelector(".ann-pill")).toBeNull();
 });
 
 describe("composer layout", () => {

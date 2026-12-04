@@ -26,6 +26,7 @@ import "./styles/shell.css";
 import "./styles/topics.css";
 import "./styles/utility-pages.css";
 import "./styles/settings.css";
+import "./styles/annotations.css";
 
 document.title = text("app.name");
 
