@@ -5,6 +5,7 @@ import {
   type LocalProject,
   type LocalProjectCreate,
   type LocalProjectCreated,
+  type LocalProjectCreateReply,
   localProjectMachines,
   type MachineStatus,
   RepositoryName,
@@ -14,11 +15,12 @@ import {
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Answer } from "../hub/api.js";
 import { Icon } from "../parts/icons.js";
+import { followLink } from "../parts/Shell.js";
 import { SlidingTabs } from "../ui/SlidingTabs.js";
 
 export interface NewProjectActions {
   readonly addRepository: (request: RepositoryProject) => Promise<Answer<RepositoryProjectAdded>>;
-  readonly createLocal: (request: LocalProjectCreate) => Promise<Answer<LocalProjectCreated>>;
+  readonly createLocal: (request: LocalProjectCreate) => Promise<Answer<LocalProjectCreateReply>>;
 }
 
 type Failed = Extract<Answer<never>, { ok: false }>;
@@ -144,27 +146,35 @@ export function MachineReach({ project, machines }: { readonly project: Reaching
   </div>;
 }
 
-export function NewLocalProjectDialog({ open, close, actions, machines, projects, done }: {
+type Adoption = Extract<LocalProjectCreateReply, { readonly adoption: unknown }>["adoption"];
+
+export function NewLocalProjectDialog({ open, close, actions, machines, projects, done, ticketHref, openTicket }: {
   readonly open: boolean;
   readonly close: () => void;
   readonly actions: NewProjectActions;
   readonly machines: readonly MachineStatus[];
   readonly projects: readonly LocalProject[];
   readonly done: (project: string) => void;
+  readonly ticketHref?: (ticket: number) => string;
+  readonly openTicket?: (ticket: number) => void;
 }) {
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [scaffold, setScaffold] = useState(true);
+  const [adopt, setAdopt] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<LocalProjectCreated | null>(null);
+  const [adoption, setAdoption] = useState<Adoption | null>(null);
   const valid = name.trim() !== "" && path.trim() !== "";
   const finish = () => {
     setName("");
     setPath("");
     setScaffold(true);
+    setAdopt(false);
     setError(null);
     setCreated(null);
+    setAdoption(null);
     close();
   };
   const submit = async (event: FormEvent) => {
@@ -173,9 +183,13 @@ export function NewLocalProjectDialog({ open, close, actions, machines, projects
     setBusy(true);
     setError(null);
     try {
-      const answer = await actions.createLocal({ name: name.trim(), path: path.trim(), ...(scaffold ? { scaffold: true as const } : {}) });
+      const answer = await actions.createLocal({ name: name.trim(), path: path.trim(), ...(adopt ? { adopt: true as const } : scaffold ? { scaffold: true as const } : {}) });
       if (!answer.ok) {
         setError(failureLine(answer));
+        return;
+      }
+      if ("adoption" in answer.value) {
+        setAdoption(answer.value.adoption);
         return;
       }
       setCreated(answer.value);
@@ -186,7 +200,17 @@ export function NewLocalProjectDialog({ open, close, actions, machines, projects
   };
   const project = created === null ? undefined : (projects.find((row) => row.id === created.project.id) ?? created.project);
   return <Modal open={open} close={finish} title={text("flows.form.localTitle")}>
-    {project === undefined || created === null ? <form className="flows-form" onSubmit={(event) => void submit(event)}>
+    {adoption !== null ? <div className="flows-form">
+      <p><strong>{text("flows.form.created")}</strong> <span className="z-badge z-badge-variant-secondary badge-mono">{adoption.name}</span></p>
+      <p className="muted">{text("flows.form.adoptStarted", { reference: adoption.reference })}</p>
+      <div className="card-actions">
+        {ticketHref === undefined ? null : <a className="ui-button ui-button-variant-outline ui-button-size-default" href={ticketHref(adoption.ticket)} onClick={(event) => followLink(event, () => {
+          finish();
+          openTicket?.(adoption.ticket);
+        })}>{text("flows.form.openAdoption")}</a>}
+        <button className="ui-button ui-button-variant-default ui-button-size-default" type="button" onClick={finish}>{text("flows.form.done")}</button>
+      </div>
+    </div> : project === undefined || created === null ? <form className="flows-form" onSubmit={(event) => void submit(event)}>
       <label className="flows-field">
         <span>{text("flows.form.localName")}</span>
         <input className="ui-input" data-size="md" name="name" value={name} maxLength={80} autoComplete="off" onChange={(event) => setName(event.target.value)} />
@@ -197,8 +221,18 @@ export function NewLocalProjectDialog({ open, close, actions, machines, projects
         <small className="muted">{text("flows.form.localPathHint")}</small>
       </label>
       <label className="flows-check">
-        <input type="checkbox" name="scaffold" checked={scaffold} onChange={(event) => setScaffold(event.target.checked)} />
+        <input type="checkbox" name="scaffold" checked={scaffold && !adopt} onChange={(event) => {
+          setScaffold(event.target.checked);
+          if (event.target.checked) setAdopt(false);
+        }} />
         <span>{text("flows.form.scaffold")}</span>
+      </label>
+      <label className="flows-check">
+        <input type="checkbox" name="adopt" checked={adopt} onChange={(event) => {
+          setAdopt(event.target.checked);
+          if (event.target.checked) setScaffold(false);
+        }} />
+        <span>{text("flows.form.adopt")}</span>
       </label>
       {error === null ? null : <p className="field-err" role="alert">{error}</p>}
       <div className="card-actions">

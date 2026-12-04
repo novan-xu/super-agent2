@@ -1,5 +1,5 @@
 import {
-  AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
+  AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
@@ -15,6 +15,7 @@ import type { OwnerProof } from "./access.js";
 import type { StartOutcome } from "./chains.js";
 import { FlowRefused } from "./flows.js";
 import { InboxName } from "./inbox.js";
+import { AdoptionRefused } from "./local-project-adoptions.js";
 import { changeOnMachine, type LocalProjectOutcome, type ProjectChangeOutcome, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
 import { ModuleRefused } from "./module-library.js";
 import type { HubServerOptions } from "./server.js";
@@ -172,7 +173,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     });
   };
 
-  const { admin, attachments, chains, commands, conversations, defaults, flowAction, flowProjects, flowProposals, flowRuns, flows,
+  const { adoptions, admin, attachments, chains, commands, conversations, defaults, flowAction, flowProjects, flowProposals, flowRuns, flows,
     inbox, localProjects, loop, memories, modules, projectRepositories, push, repositories, reviews, runners, schedules, settings,
     tickets, tickTickSync, todos, waiting, work } = options;
   const attachmentChoice = (ids: readonly string[]) => ids.length === 0 ? { ok: true as const, attachments: [] } : attachments?.choose(ids);
@@ -214,6 +215,15 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   add("ticket_action", "review_decision", "POST", "/api/tickets/:ticket/decisions/:decision", DecisionReview, ({ ticket, decision }, given, ctx) => {
     const outcome = reviews?.review(ticket, decision, given, turn(ctx));
     return outcome?.ok ? ok({ ticket: outcome.ticket }, 202) : outcome === undefined || outcome.error === "not_found" ? missing() : conflict();
+  });
+  add("ticket_action", "decide_adoption_plan", "POST", "/api/tickets/:ticket/adoption/:approval", AdoptionDecision, ({ ticket, approval }, given) => {
+    if (adoptions === undefined) return missing();
+    try {
+      return ok({ decision: adoptions.decide(ticket, approval, given) }, 202);
+    } catch (error) {
+      if (error instanceof AdoptionRefused) return refusal(error.status, error.status === 404 ? "not_found" : "conflict", { reason: error.message });
+      throw error;
+    }
   });
   add("ticket_action", "stop_command", "POST", "/api/commands/:command/stop", empty, ({ command }) => {
     const record = commands.get(command);
@@ -382,8 +392,22 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     refusal(outcome.status, outcome.status === 409 ? "refused" : "unavailable", { reason: outcome.reason, ...(outcome.machine === undefined ? {} : { machine: outcome.machine }) });
   const projectReply = (outcome: LocalProjectOutcome, status = 200) => outcome.ok ? ok({ project: outcome.project }, status)
     : refusal(outcome.status, outcome.status === 404 ? "not_found" : "conflict", { reason: outcome.reason });
-  add("hub_settings", "create_local_project", "POST", "/api/local-projects", LocalProjectCreate, async (_, given) => {
+  add("hub_settings", "create_local_project", "POST", "/api/local-projects", LocalProjectCreate, async (_, given, ctx) => {
     if (localProjects === undefined) return missing();
+    if (given.adopt === true) {
+      if (given.scaffold === true) return refusal(400, "bad_request", { reason: "Ask for either scaffold or adopt; adopting keeps the folder's files and maps them to the structure." });
+      if (adoptions === undefined) return missing();
+      const workstreams = resolveWorkstreams(given.workstreams ?? []);
+      if (!workstreams.ok) return refusal(400, "bad_request", { reason: workstreams.reason });
+      try {
+        const started = adoptions.start(given, turn(ctx));
+        waiting?.refresh();
+        return ok(started, 202);
+      } catch (error) {
+        if (error instanceof AdoptionRefused) return refusal(error.status, error.status === 404 ? "not_found" : "conflict", { reason: error.message });
+        throw error;
+      }
+    }
     if (given.scaffold !== true) {
       if (given.workstreams !== undefined && given.workstreams.length > 0) return refusal(400, "bad_request", { reason: "Workstreams are created by the scaffold; ask for scaffold as well." });
       return projectReply(localProjects.create(given), 201);

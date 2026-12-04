@@ -1811,6 +1811,20 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 97,
+    sql: `
+      CREATE TABLE local_project_adoptions (
+        id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        machines TEXT,
+        ticket INTEGER PRIMARY KEY,
+        adopted_at INTEGER,
+        created_at INTEGER NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

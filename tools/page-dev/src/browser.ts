@@ -581,6 +581,15 @@ const views = {
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
     desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
   },
+  adoption: {
+    route: ({ adoption }) => ({ view: "ticket", ticket: adoption }),
+    ready: ".adoption-card .card-actions .ui-button",
+    targets: { "adoption card": ".adoption-card", "adoption counts": ".adoption-counts", "adoption table": ".adoption-table summary", "adoption actions": ".adoption-card .card-actions .ui-button" },
+    prepare: async (page) => {
+      await page.locator(".adoption-table summary").click();
+      await page.locator(".adoption-card").evaluate((element) => element.scrollIntoView({ block: "start" }));
+    },
+  },
   "code-preview": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
     ready: ".stream .msg-files .z-badge:visible",

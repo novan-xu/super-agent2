@@ -7,6 +7,7 @@ import { FlowProposalsEvent, ProjectEdit } from "./distillation.js";
 import { FlowApprovalEvent, FlowArtifactsEvent, FlowNodeEvent, FlowRunPlan } from "./flow-runs.js";
 import { GeneratedText } from "./generated.js";
 import { LocalRunSummary } from "./local-project-runs.js";
+import { AdoptedEvent, AdoptionPlanEvent, AdoptionTarget } from "./local-project-adoption.js";
 import { LocalProjectTarget } from "./local-projects.js";
 import { TicketWorkstream } from "./local-workstreams.js";
 import { TicketReference } from "./ticket-reference.js";
@@ -100,6 +101,8 @@ export const WorkEvent = z.discriminatedUnion("kind", [
   FlowArtifactsEvent,
   FlowApprovalEvent,
   FlowProposalsEvent,
+  AdoptionPlanEvent,
+  AdoptedEvent,
   z.object({ kind: z.literal("unavailable"), reason: z.string(), until: z.number().int().nullable(), category: z.enum(["limit", "problem", "overload"]).optional(), unsent: z.array(z.string()).default([]) }),
 ]);
 export type WorkEvent = z.infer<typeof WorkEvent>;
@@ -197,6 +200,7 @@ export const TaskAssignment = z.object({
   materials: z.array(TaskMaterial),
   checkout: TaskCheckout.nullable().default(null),
   localProject: LocalProjectTarget.extend({ workstream: TicketWorkstream.optional() }).optional(),
+  adoption: AdoptionTarget.optional(),
   flow: FlowRunPlan.optional(),
   edits: z.array(ProjectEdit).max(2100).optional(),
   deploys: z.boolean().default(false),

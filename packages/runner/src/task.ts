@@ -329,6 +329,15 @@ export interface TaskPlace {
   readonly deployment?: DeploymentFile | undefined;
   readonly artifacts?: ArtifactFolder;
   readonly project?: LocalProjectPlace | undefined;
+  readonly adoption?: AdoptionPlace | undefined;
+}
+
+export interface AdoptionPlace {
+  readonly id: string;
+  readonly name: string;
+  readonly root: string;
+  readonly inventory: string;
+  readonly plan: string;
 }
 
 export interface LocalProjectPlace {
@@ -341,7 +350,7 @@ export interface LocalProjectPlace {
   readonly notes?: readonly string[];
 }
 
-export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"], commit: string | null, machine: string | undefined, deployment?: DeploymentFile, project?: LocalProjectPlace): TaskPlace {
+export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"], commit: string | null, machine: string | undefined, deployment?: DeploymentFile, project?: LocalProjectPlace, adoption?: AdoptionPlace): TaskPlace {
   return {
     scratch: scratchFolder(paths),
     input: inputFolder(paths),
@@ -354,7 +363,51 @@ export function taskPlace(paths: WorkPaths, checkout: TaskAssignment["checkout"]
     deployment,
     ...(paths.artifacts === undefined ? {} : { artifacts: paths.artifacts }),
     ...(project === undefined ? {} : { project }),
+    ...(adoption === undefined ? {} : { adoption }),
   };
+}
+
+export function adoptionLines(place: TaskPlace): string[] {
+  const adoption = place.adoption;
+  if (adoption === undefined) return [];
+  return [
+    "",
+    "# Adoption",
+    "",
+    `You adopt the existing folder ${adoption.root} as the local project ${adoption.name} (${adoption.id}) in the standard local project structure, version 2, without recreating the work by hand.`,
+    "The work has two stages, and nothing in the folder may change before the owner approves your plan.",
+    "",
+    "## Stage 1: the migration plan",
+    "",
+    `The runner recorded every file of the folder except .git, with its size, modification time and SHA-256 hash, in ${adoption.inventory}.`,
+    "Read the folder and its documents, and decide how the work maps to the structure: which workstreams it holds, which document is the status, which are decisions and which describe the method, which JSON files are parameters and which are generated output, and which material was received.",
+    `Write the plan as JSON to ${adoption.plan}, then end your turn without writing a hand-back file; the runner checks the plan against the inventory and shows it to the owner for approval.`,
+    "The plan is a JSON object with these fields:",
+    "- \"summary\": {\"en\": ..., \"zh\": ...}, a short description of the mapping for the owner, in English and in Simplified Chinese.",
+    "- \"workstreams\": the workstreams to declare, each {\"id\", \"name\", \"path\"}, where id is a slug such as stn-surfaces and path a first-level folder of the project such as \"02_STN surfaces\".",
+    "- \"moves\": every file that is kept with its content unchanged, as {\"from\", \"to\"} with paths relative to the folder and forward slashes; \"to\" may equal \"from\".",
+    "- \"replaced\": text documents you will rewrite, as {\"from\", \"into\": [new paths], \"reason\"}, such as a plan file split into docs/status.md, docs/decisions.md and docs/method.md, an old work log rewritten as docs/log.md, or a script whose comments move into docs/method.md.",
+    "- \"deletions\": files to delete, each listed on its own as {\"path\", \"reason\"}; no other file may be deleted.",
+    "- \"documents\": the documents you will write, as {\"path\", \"from\": [old paths], \"content\"}, where content says briefly what goes in.",
+    "- \"sources\": external material the project reads in place, as {\"name\", \"path\", \"kind\"}, with kind file or folder and a path relative to the project root that may leave it with ...",
+    "- \"absolutePaths\": absolute machine-local paths found in documents, as {\"file\", \"found\", \"replacement\"}, with a relative replacement.",
+    "Every file of the inventory appears exactly once, in moves, replaced or deletions.",
+    "New paths lie inside a declared workstream folder or at a project-level place: AGENTS.md, docs, inputs, shared, .gitattributes or .gitignore.",
+    "Material received goes under inputs/<yyyy-mm-dd>_<label>/ of the project or of a workstream, definitions every workstream reads under shared, parameters under a workstream's config, scripts under its tools and promoted results under its deliverables.",
+    "Content that does not fit the structure, such as old logs, historical outputs and backups, goes into the matching workstream's archive folder; old outputs never go under runs, because every run folder needs a run.json from the runner.",
+    "Delete only what is clearly redundant, such as stray backup copies, and give each deletion its reason.",
+    "If the owner declines the plan, you receive the comment and write a new plan in the same way.",
+    "If the folder cannot be adopted sensibly, hand back with the outcome failed and explain why in your report instead of writing a plan.",
+    "",
+    "## Stage 2: execution",
+    "",
+    "When the owner approves, the runner keeps a copy of every file, deletes the listed files, moves the others to their new paths, and writes the standard files of the structure where none exists, including .superagent2/project.json from your plan; then you are told to continue.",
+    "Then write the documents of the plan, drawing on the old documents: the project's AGENTS.md and docs/status.md, each workstream's docs/status.md, docs/decisions.md, docs/method.md and docs/log.md, and the replacements the plan names.",
+    "Never move, delete or change a file the plan keeps; the runner verifies each against the inventory by its hash, and a lost or changed file fails the adoption, after which the runner restores the folder.",
+    "Documents have one sentence per line and are in English, tools hold no comments, every JSON file in shared and in a workstream's config has a <name>.schema.json beside it, decision records are headed `## <yyyy-mm-dd> — <title>` with Chosen, Why and Other options bullets, and documents use relative paths instead of absolute machine-local ones.",
+    "Run node .superagent2/check.mjs in the folder, then hand back; the runner runs the project check, sends a failure back to you to fix, and commits and registers the project only when everything passes.",
+    "Do not use Git in the folder; the runner makes the commit.",
+  ];
 }
 
 function sourceLines(project: LocalProjectPlace): string[] {
@@ -435,7 +488,7 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
       : [`Checkout of ${repository}: ${place.checkout}, at commit ${place.commit ?? "unknown"} (detached; you start there)`]),
     ...deploymentInstructions(task, place),
     ...(task.flow === undefined ? [`Hand back by writing the JSON file at: ${place.handback}`] : []),
-    ...(task.light === true && place.question !== undefined ? [
+    ...(task.light === true && place.question !== undefined && place.adoption === undefined ? [
       `If only the owner can resolve a blocker, ask one short question in Simplified Chinese by writing {"question":"..."} to ${place.question}, then end your turn without a hand-back. The runner sends it to the conversation and resumes you when the owner replies.`,
     ] : []),
     "",
@@ -447,6 +500,7 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
     ...task.materials.map(materialLine),
     ...(task.flow === undefined ? [] : ["", "# Flow", "", flowOverview(task.flow)]),
     ...localProjectLines(place),
+    ...adoptionLines(place),
     ...(task.agentWringArticle === true ? [
       "",
       "# Agent_wring article delivery",

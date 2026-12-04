@@ -25,6 +25,7 @@ export const LocalProjectCreate = z.strictObject({
   path: LocalProjectPath,
   machines: z.array(LocalProjectMachine).min(1).max(50).optional(),
   scaffold: z.literal(true).optional(),
+  adopt: z.literal(true).describe("Adopt the existing non-empty folder: a worker drafts a migration plan that the owner approves before anything changes").optional(),
   workstreams: z.array(WorkstreamCreate).max(50).optional(),
 });
 export type LocalProjectCreate = z.infer<typeof LocalProjectCreate>;
@@ -37,6 +38,14 @@ export const LocalProjectCreated = z.object({
   ]).optional(),
 });
 export type LocalProjectCreated = z.infer<typeof LocalProjectCreated>;
+
+export const LocalProjectAdoptionStarted = z.object({
+  adoption: z.object({ id: LocalProjectId, name: LocalProjectName, path: LocalProjectPath, ticket: z.number().int().positive(), reference: z.string(), topic: z.string() }),
+});
+export type LocalProjectAdoptionStarted = z.infer<typeof LocalProjectAdoptionStarted>;
+
+export const LocalProjectCreateReply = z.union([LocalProjectCreated, LocalProjectAdoptionStarted]);
+export type LocalProjectCreateReply = z.infer<typeof LocalProjectCreateReply>;
 
 export const LocalProjectChange = z.strictObject({
   name: LocalProjectName.optional(),

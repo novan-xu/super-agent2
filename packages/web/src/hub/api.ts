@@ -50,8 +50,9 @@ import {
   type FlowOrderChange,
   type FlowPinChange,
   type GitHubAccount,
-  LocalProjectCreated,
+  LocalProjectCreateReply,
   type LocalProjectCreate,
+  type AdoptionDecision,
   RepositoryProjectAdded,
   type RepositoryProject,
   MachineAdded,
@@ -77,6 +78,8 @@ import {
   todosPath,
 } from "@super-agent2/protocol";
 import { z } from "zod";
+
+const AdoptionDecided = z.object({ decision: z.object({ id: z.string(), approved: z.boolean() }) });
 import { appPath } from "../parts/app-path.js";
 
 export type Failure = Refusal["error"] | "network" | "timeout";
@@ -192,7 +195,8 @@ export const hubApi = {
   setRepositoryOrder: (repositories: readonly string[]) => call("/api/repositories/order", SettingsSnapshot, { repositories }),
   setPinned: (repository: string, pinned: boolean) => call("/api/repositories/pin", SettingsSnapshot, { repository, pinned }),
   addRepositoryProject: (request: RepositoryProject) => call("/api/repositories", RepositoryProjectAdded, request),
-  createLocalProject: (request: LocalProjectCreate) => call("/api/local-projects", LocalProjectCreated, request),
+  createLocalProject: (request: LocalProjectCreate) => call("/api/local-projects", LocalProjectCreateReply, request),
+  decideAdoption: (ticket: number, plan: string, decision: AdoptionDecision) => call(`/api/tickets/${ticket}/adoption/${plan}`, AdoptionDecided, decision),
   setFlowPinned: (project: FlowPinChange["project"], pinned: boolean) => call("/api/flows/pin", SettingsSnapshot, { project, pinned }),
   setFlowOrder: (projects: FlowOrderChange["projects"]) => call("/api/flows/order", SettingsSnapshot, { projects }),
   setAlias: (repository: string, alias: string | null) => call("/api/repositories/alias", SettingsSnapshot, { repository, alias }),

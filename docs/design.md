@@ -1054,6 +1054,7 @@ Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`
 代码 shows active local projects after the open repositories with a 本地 mark.
 
 The standard folder structure of a local project, its declaration files and the scaffold that creates it are specified in [local-projects.md](local-projects.md).
+A folder that already holds work is adopted instead of scaffolded: the runner takes an inventory with hashes, a worker drafts a migration plan the owner approves on the ticket page, and the runner carries it out, verifies every file against the inventory and commits, or restores the folder, as described in [its adoption section](local-projects.md#adoption).
 A local project is one job with one folder per workstream, project-level inputs and shared definitions, and external sources registered by relative path.
 The runner reports the workstreams and sources it reads from each reachable project's declaration, and the hub shows them from that report rather than storing them, so the folder stays the source of truth.
 `POST /api/local-projects/<id>/workstreams` adds a workstream and `PUT /api/local-projects/<id>/sources` replaces the registered sources, each through a machine that reaches the folder and with one commit.

@@ -1,4 +1,4 @@
-import type { Attachment, DeliveredFile, GeneratedText, StoredWorkEvent, ToolState, WorkFailure, WorkSender } from "@super-agent2/protocol";
+import { type AdoptionCounts, type AdoptionPlan, type Attachment, type DeliveredFile, type GeneratedText, parseAdoptionDecision, type StoredWorkEvent, type ToolState, type WorkFailure, type WorkSender } from "@super-agent2/protocol";
 
 export type LogItem =
   | { readonly kind: "text"; readonly key: string; readonly at: number; readonly text: string }
@@ -21,6 +21,16 @@ export type LogItem =
       readonly text: string | null;
       readonly files: readonly Pick<DeliveredFile, "name" | "size">[];
       readonly report: GeneratedText;
+    }
+  | {
+      readonly kind: "adoption";
+      readonly key: string;
+      readonly at: number;
+      readonly id: string;
+      readonly counts: AdoptionCounts;
+      readonly plan: AdoptionPlan;
+      readonly decision: "approved" | "rejected" | null;
+      readonly comment: string;
     }
   | { readonly kind: "failed"; readonly key: string; readonly at: number; readonly failure: WorkFailure; readonly reason: string }
   | { readonly kind: "stopped"; readonly key: string; readonly at: number; readonly saved: boolean };
@@ -121,8 +131,17 @@ function foldItems(items: readonly LogItem[], stored: StoredWorkEvent): readonly
       }
       return [...items, { kind: "tool", key, at, name: "", input: "", output: event.output ?? "", state }];
     }
-    case "message":
+    case "adoption.plan":
+      return [...items, { kind: "adoption", key: `${attempt}:adoption:${event.id}`, at, id: event.id, counts: event.counts, plan: event.plan, decision: null, comment: "" }];
+    case "message": {
+      const decision = event.from === "owner" ? parseAdoptionDecision(event.text) : undefined;
+      if (decision !== undefined) {
+        const index = findFromEnd(items, `${attempt}:adoption:${decision.id}`);
+        const found = items[index];
+        if (found?.kind === "adoption") return replaced(items, index, { ...found, decision: decision.approved ? "approved" : "rejected", comment: decision.comment });
+      }
       return [...items, { kind: "message", key: `${attempt}:message:${event.id}`, at, from: event.from, text: event.text, attachments: event.attachments ?? [] }];
+    }
     case "finished":
       return [...items, { kind: "finished", key: `${attempt}:end:${stored.seq}`, at, pullRequest: event.pullRequest, url: event.url, report: event.report }];
     case "delivered":

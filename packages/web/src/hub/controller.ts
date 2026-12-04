@@ -1,4 +1,4 @@
-import type { FlowOrderChange, FlowPinChange, LocalProjectCreate, LocalProjectCreated, MemoryScope, RepositoryProject, RepositoryProjectAdded } from "@super-agent2/protocol";
+import type { AdoptionDecision, FlowOrderChange, FlowPinChange, LocalProjectCreate, LocalProjectCreateReply, MemoryScope, RepositoryProject, RepositoryProjectAdded } from "@super-agent2/protocol";
 import {
   type ReviewedStreamDestination,
   type StreamPreviewRequest,
@@ -342,7 +342,7 @@ export class PageController {
     return answer;
   }
 
-  async createLocalProject(request: LocalProjectCreate): Promise<Answer<LocalProjectCreated>> {
+  async createLocalProject(request: LocalProjectCreate): Promise<Answer<LocalProjectCreateReply>> {
     const answer = await this.options.api.createLocalProject(request);
     if (answer.ok) void this.loadSettings();
     return answer;
@@ -394,6 +394,16 @@ export class PageController {
       return false;
     }
     this.store.dispatch({ type: "server", message: { type: "ticket", ticket: stopped.value.ticket } });
+    void this.readTicket(ticket);
+    return true;
+  }
+
+  async decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean> {
+    const decided = await this.options.api.decideAdoption(ticket, plan, decision);
+    if (!decided.ok) {
+      this.options.onFailure(decided.error);
+      return false;
+    }
     void this.readTicket(ticket);
     return true;
   }
