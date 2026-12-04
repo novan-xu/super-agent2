@@ -158,8 +158,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
       if (missing.length > 0) {
         throw new FlowRefused(`Give the text for ${missing.map((node) => node.id).join(", ")} to start the run.`, "invalid", missing.map((node) => ({ rule: "missing-input", node: node.id, message: `Input ${node.id} needs the owner's text.` })));
       }
-      if (detail.topic === null) throw new FlowRefused("The flow has no topic.", "conflict");
-      const topic = detail.topic;
+      const topic = flows.topicOf(flow);
       const inputs = { ...parsed.data };
       for (const node of definition.graph.nodes) {
         if (previous === undefined && node.kind === "input" && node.source.type === "flow-history") inputs[node.id] = history?.(flow) ?? "{}";

@@ -5185,3 +5185,25 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   Reloading into a separate annotation frame would lose that state.
 - Page annotations send the source, CSS-pixel bounds and any element selector and label.
   The browser has no reliable way to crop arbitrary rendered content without screen-capture permission or a separate rendering engine.
+
+## 2026-12-04 — One flow conversation per project (#585)
+
+- **Chosen:** New flows get no topic of their own.
+  Their runs, approvals, trigger notices and topic outputs go to the project's flow conversation, while flows that already had a topic keep it as their topic and keep posting there.
+  A schedule proposed from a topic keeps that topic for its notices and scheduled work, as before.
+- **Why:** The owner asked for one conversation per project, and moving existing flows would change where their history continues without the owner's say.
+  Leaving the old topics alone loses nothing and needs no merge.
+- **Other options:** Point every flow, old and new, at the project conversation; merge the old flow topics into it.
+
+- **Chosen:** With 全部 selected and no flow, the 流程 page shows the 日常 flow conversation; with a flow selected under 全部, it shows that flow's project conversation.
+- **Why:** The conversation must always be available, and 日常 is the conversation without a project.
+- **Other options:** Show an empty state until a project is chosen.
+
+- **Chosen:** The brain drafts a new flow with the existing `flow_action` `create` action, and the guidance now says so; no new tool was added.
+  A new flow appears in the list through the existing `flows.changed` update and is not selected automatically.
+- **Why:** The action already creates a pending first revision in a project, and the owner reviews it on the canvas.
+- **Other options:** A dedicated `create_flow` tool; selecting the new flow on the page when the brain creates it.
+
+- **Chosen:** A phone switches between the flow list and the flow conversation with two buttons at the top of 流程.
+- **Why:** The phone layout is one column, and a composer at the end of a long list would be hard to reach.
+- **Other options:** The conversation below the flow list; a link that opens the topic on the conversations page, which would lose the focused flow.

@@ -177,8 +177,7 @@ export function createFlowProposals({ database, clock, flows, runs, tickets }: F
       } else {
         const project = detail.project;
         if (project === null || !isLocalProjectId(project)) throw new FlowRefused("Document proposals apply only to a local project.", "conflict");
-        if (detail.topic === null) throw new FlowRefused("The flow has no topic.", "conflict");
-        const topic = detail.topic;
+        const topic = flows.topicOf(detail.id);
         const edits = card.edits;
         tickets.change((writes) => {
           const workstream = tickets.get(ticket)?.workstream;

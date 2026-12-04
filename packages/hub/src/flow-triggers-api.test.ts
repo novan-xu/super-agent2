@@ -75,7 +75,7 @@ describe("flow triggers", () => {
     clock.advance(10 * minute);
     hub.flowTriggers.tick();
     expect(runs(pending.id)).toHaveLength(1);
-    const topic = hub.flows.get(pending.id)!.topic!;
+    const topic = hub.flows.topicOf(pending.id);
     expect(hub.conversations.entries(topic).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("跳过") });
     expect((await post(`/api/tickets/${runs(pending.id)[0]!.ticket}/stop`)).status).toBe(202);
     clock.advance(10 * minute);

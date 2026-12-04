@@ -1,6 +1,6 @@
 import {
   AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
-  FlowApprovalDecision, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
+  FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
@@ -30,7 +30,7 @@ const groups = {
   module_library: "Configure or refresh the flow module library or promote a node into it.",
   hub_settings: "Change hub preferences, model order or machine settings, manage local projects, or refresh allowance readings.",
   todo_action: "Create, edit, remove, reorder or hand off a to-do, or create, edit or reorder a to-do list.",
-  topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf or answer a question card.",
+  topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf, answer a question card or open the 流程 page's conversation of a project.",
   transfer_action: "Publish text or an attachment held by the hub to the transfer page, delete a transfer entry, or stage and upload file chunks.",
   device_action: "Manage inbox sources and browser push subscriptions, or stage and upload attachments.",
   remember_owner: "Add a memory the owner explicitly asks to store directly, with the given scope.",
@@ -269,6 +269,12 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     if (found === undefined) return missing();
     if (found.topic !== null) conversations?.restoreArchived(found.topic);
     return ok({ flow: found });
+  });
+  add("topic_action", "open_flow_conversation", "POST", "/api/flows/conversation", FlowConversationRequest, (_, given) => {
+    if (flows === undefined) return missing();
+    const topic = flows.conversation(given.project);
+    conversations?.restoreArchived(topic);
+    return ok({ topic });
   });
   add("flow_action", "layout", "POST", "/api/flows/:flow/layout", z.strictObject({ node: z.string().min(1).max(200), position: FlowPosition }), ({ flow }, given) => {
     if (flows === undefined) return missing();
@@ -516,7 +522,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     const source = messageSource(context);
     const result = await conversations.sendOwner(topic === undefined
       ? { ...message, attachments: chosen.attachments, ...source }
-      : { id: message.id, conversation: topic, text: message.text, attachments: chosen.attachments, quotedMessage: message.quotedMessage, ...source });
+      : { id: message.id, conversation: topic, text: message.text, attachments: chosen.attachments, quotedMessage: message.quotedMessage, flowFocus: message.flowFocus, ...source });
     if (result.ok) return ok(topic === undefined ? result.item : { entry: result.item.entry }, 202);
     return result.error === "not_found" ? missing() : conflict();
   };

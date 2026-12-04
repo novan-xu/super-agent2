@@ -35,7 +35,9 @@ import {
   WorkEventList,
   type EngineTable,
   EngineTableBody,
+  FlowConversationAnswer,
   FlowDetail,
+  type FlowFocus,
   FlowList,
   FlowRevision,
   FlowRun,
@@ -89,6 +91,7 @@ export type Answer<T> = { readonly ok: true; readonly value: T } | { readonly ok
 export interface SendAttempt {
   readonly id?: string | undefined;
   readonly signal?: AbortSignal | undefined;
+  readonly flowFocus?: FlowFocus | undefined;
 }
 
 async function call<T>(path: string, schema: z.ZodType<T>, body?: unknown, method: "POST" | "PUT" | "DELETE" = "POST", signal?: AbortSignal): Promise<Answer<T>> {
@@ -148,8 +151,8 @@ export const hubApi = {
   conversations: () => call("/api/conversations?all=1", ConversationList),
   createTopic: (title: string, scope: TopicScope) => call("/api/conversations", ConversationResponse, { title, scope }),
   detail: (id: string) => call(conversationPath(id), ConversationDetail),
-  send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal }: SendAttempt = {}) =>
-    call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage }, "POST", signal),
+  send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal, flowFocus }: SendAttempt = {}) =>
+    call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage, flowFocus }, "POST", signal),
   answerQuestions: (conversation: string, id: string, answers: readonly QuestionAnswer[]) => call(`${conversationPath(conversation)}/questions`, EntryResponse, { id, answers }),
   previewStream: (request: StreamPreviewRequest, signal?: AbortSignal) => call(streamPreviewPath, StreamPreview, request, "POST", signal),
   sendToStream: (text: string, attachments: readonly string[], quotedMessage?: string, scope?: TopicScope, destination?: ReviewedStreamDestination, { id, signal }: SendAttempt = {}) =>
@@ -219,6 +222,7 @@ export const flowApi = {
   all: () => call("/api/flows", FlowList),
   act: (id: string, action: FlowTriggerAction) => call(`${flowPath(id)}/${action}`, z.object({ flow: FlowDetail.optional(), deleted: z.literal(true).optional() }), {}),
   legacyProposal: (proposal: string) => call(`/api/flows/schedule-proposals/${encodeURIComponent(proposal)}`, z.object({ flow: z.string() })),
+  conversation: (project: string | null) => call("/api/flows/conversation", FlowConversationAnswer, { project }),
   flow: (id: string, open = false) => open ? call(`${flowPath(id)}/open`, FlowAnswer, {}) : call(flowPath(id), FlowAnswer),
   revision: (id: string, revision: number) => call(`${flowPath(id)}/revisions/${revision}`, z.object({ revision: FlowRevision })),
   create: (project: string | null, definition: unknown, origin?: "import") => call("/api/flows", FlowAnswer, { project, definition, origin }),

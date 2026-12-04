@@ -1,4 +1,4 @@
-import type { AdoptionDecision, FlowOrderChange, FlowPinChange, LocalProjectCreate, LocalProjectCreateReply, MemoryScope, RepositoryProject, RepositoryProjectAdded } from "@super-agent2/protocol";
+import type { AdoptionDecision, FlowFocus, FlowOrderChange, FlowPinChange, LocalProjectCreate, LocalProjectCreateReply, MemoryScope, RepositoryProject, RepositoryProjectAdded } from "@super-agent2/protocol";
 import {
   type ReviewedStreamDestination,
   type StreamPreviewRequest,
@@ -515,7 +515,7 @@ export class PageController {
     return answer;
   }
 
-  async send(text: string, attachments: readonly string[] = [], quotedMessage?: string, conversation = this.opened, scope = this.scope, destination?: ReviewedStreamDestination, id?: string): Promise<boolean | "stale"> {
+  async send(text: string, attachments: readonly string[] = [], quotedMessage?: string, conversation = this.opened, scope = this.scope, destination?: ReviewedStreamDestination, id?: string, flowFocus?: FlowFocus): Promise<boolean | "stale"> {
     if (conversation === null) {
       const sent = await this.limited((signal) => this.options.api.sendToStream(text, attachments, quotedMessage, scope, destination, { id, signal }));
       if (!sent.ok) {
@@ -524,7 +524,7 @@ export class PageController {
       }
       return sent.ok;
     }
-    const sent = await this.limited((signal) => this.options.api.send(conversation, text, attachments, quotedMessage, { id, signal }));
+    const sent = await this.limited((signal) => this.options.api.send(conversation, text, attachments, quotedMessage, { id, signal, ...(flowFocus === undefined ? {} : { flowFocus }) }));
     if (!sent.ok) {
       this.options.onFailure(sent.error);
       return false;

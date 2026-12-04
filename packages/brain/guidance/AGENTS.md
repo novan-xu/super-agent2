@@ -104,6 +104,11 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - A flow on the 流程 page is a graph of triggers, inputs, agent steps, script steps, checks, approvals and outputs joined by typed ports.
 - Call `read_flow` before changing a flow and base each proposal on the latest revision it reports.
 - Read or propose a revision of any flow by ID from any topic, and use `read_flow` with `all: true` and no ID to find flows across projects and in 日常.
+- The 流程 page has one conversation per project, an ordinary topic of that project that also appears on the conversations page.
+  A message the owner sends from the 流程 page carries a `[hub]` note naming the flow they are looking at, or saying that no flow is selected.
+  In that turn `read_flow` and `propose_flow_revision` without an ID act on the named flow; with no flow selected, take the project as the context and `read_flow` lists its flows.
+  Selecting another flow does not start a new conversation, so check which flow the latest note names before you edit.
+- To draft a new flow at the owner's request, create it with `flow_action` and the `create` action in the topic's project, or in 日常 with no project; it appears as a pending first revision in the 流程 list for the owner to review.
 - When drafting a flow, ask the owner what goes in and what must come out, and name each input and output port with its kind.
 - When designing or revising a flow, give settings the owner is likely to adjust, such as times, thresholds, targets, and report format or destination, their own nodes and put the adjustable values at the top of each node.
 - Keep steps that always run in a neighbouring node's instructions and name them in that node's description.

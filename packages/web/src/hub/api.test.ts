@@ -27,6 +27,10 @@ describe("send and preview API", () => {
     expect(fetcher).toHaveBeenLastCalledWith("/api/conversations/topic/messages", expect.objectContaining({
       body: JSON.stringify({ id: entry.id, text: "Hi", attachments: [] }), signal: leaving.signal,
     }));
+    await hubApi.send("topic", "Hi", [], undefined, { id: entry.id, signal: leaving.signal, flowFocus: { flow: null } });
+    expect(fetcher).toHaveBeenLastCalledWith("/api/conversations/topic/messages", expect.objectContaining({
+      body: JSON.stringify({ id: entry.id, text: "Hi", attachments: [], flowFocus: { flow: null } }),
+    }));
     await hubApi.sendToStream("Hi", [], undefined, { kind: "daily" }, undefined, { id: entry.id, signal: leaving.signal });
     expect(fetcher).toHaveBeenLastCalledWith("/api/stream", expect.objectContaining({
       body: JSON.stringify({ id: entry.id, text: "Hi", attachments: [], scope: { kind: "daily" } }), signal: leaving.signal,

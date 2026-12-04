@@ -346,10 +346,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       openBoardTicket(pane, tabId, known ?? { id: ticket, repository: null, conversation: null }, true);
     }
   }, [address.hash, openAddress, openBoardTicket, page.tickets.open, page.waiting.cards, pane, tabId]);
-  const [flowConversation, setFlowConversation] = useState<{ flow: string | undefined; topic: string | null }>();
+  const [flowTopic, setFlowTopic] = useState<string | null>(null);
   const flowId = route.view === "flows" && "flow" in route ? route.flow : undefined;
-  const flowTopic = flowConversation?.flow === flowId ? flowConversation?.topic ?? null : null;
-  const setFlowTopic = useCallback((topic: string | null) => setFlowConversation({ flow: flowId, topic }), [flowId]);
   const flowProjectKey = `flows.project:${remoteName() ?? ""}`;
   const explicitProject = route.view === "flows" ? route.repository : undefined;
   const flowRepository = explicitProject === undefined && route.view === "flows" ? readFlowProject(flowProjectKey) : explicitProject;
@@ -373,7 +371,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   const inConversation = isTopic || route.view === "home";
   const codePage = route.view === "code" || route.view === "home";
   const inTransfer = route.view === "transfer";
-  const conversationId = inFlows && flowId !== undefined ? flowTopic : isTopic ? route.conversation : null;
+  const conversationId = inFlows ? flowTopic : isTopic ? route.conversation : null;
   const topicListOnly = !desktop && codePage && conversationId === null && (route.view === "home" || route.stream !== true);
   const inStream = inConversation && conversationId === null && !topicListOnly;
   const currentTopic = page.current?.id === conversationId ? page.current : null;
@@ -504,6 +502,11 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) =>
       controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id),
     [controller, conversationId, scope],
+  );
+  const sendFromFlows = useCallback(
+    (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) =>
+      controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id, { flow: flowId ?? null }),
+    [controller, conversationId, flowId, scope],
   );
   const previewStream = useCallback((request: StreamPreviewRequest, signal?: AbortSignal) => controller.previewStream(request, signal), [controller]);
   const stop = useCallback(() => void controller.interrupt(), [controller]);
@@ -706,7 +709,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}
               hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
-              send={send} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
+              send={sendFromFlows} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
             />} />
         </>
       ) : route.view === "remote" ? (

@@ -219,7 +219,19 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (followLinkedProject && detail !== null && selected !== undefined && !sameRepository(detail.project, selected)) selectProject?.(detail.project, detail.id);
   }, [detail, followLinkedProject, selected, selectProject]);
 
-  useEffect(() => { topicChanged?.(detail?.topic ?? null); }, [detail?.topic, topicChanged]);
+  const flowSummary = flow === undefined ? undefined : detail ?? allFlows.find((item) => item.id === flow);
+  const conversationProject = selected !== undefined ? selected : flow === undefined ? null : flowSummary?.project;
+  const [opened, setOpened] = useState<{ readonly project: string | null; readonly topic: string | null }>();
+  useEffect(() => {
+    if (conversationProject === undefined) return;
+    let live = true;
+    void api.conversation(conversationProject).then((answer) => { if (live) setOpened({ project: conversationProject, topic: answer.ok ? answer.value.topic : null }); });
+    return () => { live = false; };
+  }, [api, conversationProject]);
+  const conversationTopic = opened !== undefined && opened.project === conversationProject ? opened.topic : null;
+  useEffect(() => { topicChanged?.(conversationTopic); }, [conversationTopic, topicChanged]);
+  useEffect(() => () => topicChanged?.(null), [topicChanged]);
+  const [phonePane, setPhonePane] = useState<"flows" | "conversation">("flows");
 
   const loadRuns = useCallback(async (id: string, choose?: number) => {
     const answer = await api.runs(id);
@@ -448,7 +460,12 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     : runs[0]?.state === "working" ? text("ticket.state.working") : undefined;
   const inspector = <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} run={canvasRun} local={project?.local === true}
     flows={allFlows.filter((item) => item.id !== detail?.id).map((item) => ({ id: item.id, title: item.title }))} />;
-  return <div className="flows" data-project={project?.id}>
+  return <div className="flows" data-project={project?.id} data-phone-pane={phonePane}>
+    <div className="flows-phone-switch" role="group" aria-label={text("flows.conversation")}>
+      {(["flows", "conversation"] as const).map((pane) => <button key={pane} type="button" aria-pressed={phonePane === pane}
+        className={phonePane === pane ? "ui-button ui-button-variant-secondary ui-button-size-sm" : "ui-button ui-button-variant-ghost ui-button-size-sm"}
+        onClick={() => setPhonePane(pane)}>{text(`flows.phone.${pane}`)}</button>)}
+    </div>
     <FlowBrowser id={listId} flows={flows} projects={projects} current={flow} select={pick} triggersOnly={triggersOnly} toggleFilter={() => setTriggersOnly(!triggersOnly)}
       busy={busy} create={() => void create()} distil={project?.local === true ? () => void create(distilFlowDefinition()) : undefined}
       importFlow={() => newImporter.current?.click()} summary={flowPreview} runBadge={runBadge}>
@@ -566,8 +583,11 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     </section>
     <TopicPaneDivider controls={sideId} widthKey={`flows.chatWidth:${installation}`} fraction={0.35} property="--flow-chat-width" end defaultWidth={336} label={text("workbench.resizePanel")} />
     <section className="flows-pane flows-chat" id={sideId} aria-label={text("flows.conversation")}>
-      <div className="flows-chat-head">{text("flows.conversation")}</div>
-      <div className="flows-topic">{detail?.topic && conversation ? conversation : <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} />}</div>
+      <div className="flows-chat-head"><span>{text("flows.conversation")}</span>
+        <span className={flowSummary === undefined ? "z-badge z-badge-variant-secondary flows-focus" : "z-badge z-badge-variant-primary-light flows-focus"}
+          title={flowSummary?.title}>{flowSummary === undefined ? text("flows.focusNone") : text("flows.focus", { flow: flowSummary.title })}</span>
+      </div>
+      <div className="flows-topic">{conversationTopic !== null && conversation ? conversation : <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} />}</div>
     </section>
   </div>;
 }

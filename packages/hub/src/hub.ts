@@ -24,7 +24,7 @@ import { type Chains, createChains } from "./chains.js";
 import { type Clock, type Sleep, systemClock } from "./clock.js";
 import { allowEverything, type CommandGate, type CommandService, createCommandService } from "./commands.js";
 import type { Config } from "./config.js";
-import { type ConversationService, createConversationService, storeTopic } from "./conversations.js";
+import { type ConversationService, createConversationService, flowFocusNote, storeTopic } from "./conversations.js";
 import { type CredentialSource, environmentCredentials, secretValues } from "./credentials.js";
 import { type HubDatabase, openDatabase } from "./database.js";
 import { lockSettings } from "./irreversible.js";
@@ -374,9 +374,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     database, clock, runs: () => flowRuns, definition: (id) => flows.confirmed(id)?.definition,
     notice: (flow, notice) => {
       const found = flows.get(flow);
-      if (found?.topic === null || found === undefined || conversations === undefined) return;
+      if (found === undefined || conversations === undefined) return;
       const id = newId();
-      conversations.writePromptNotice(id, found.topic, notice.kind === "skipped"
+      conversations.writePromptNotice(id, flows.topicOf(flow), notice.kind === "skipped"
         ? text("flows.trigger.skipped", { flow: found.title, trigger: notice.trigger })
         : text("flows.trigger.refused", { flow: found.title, trigger: notice.trigger, reason: notice.reason }));
       conversations.publishPromptNotice(id);
@@ -503,6 +503,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       extraMcp: extraMcp.brain,
       mailReviewEnabled: mailEnabled,
       lightTaskContext: (topic, message) => lightQuestions.context(topic, message),
+      flowFocusNote: (focus) => {
+        const found = focus.flow === null ? undefined : flows.get(focus.flow);
+        if (found === undefined) return flowFocusNote({ flow: null });
+        return `[hub] The owner sent this from the 流程 page while looking at the flow ${JSON.stringify(found.title)} (ID ${found.id}, latest revision ${found.latestRevision}). read_flow and propose_flow_revision without a flow ID use this flow in this turn.`;
+      },
       asked: (topic, entry, questions) => push?.notify("questions", questionPayload(questions[0]?.prompt ?? text("push.question.title"), topic, entry)),
       startCards: () => chains?.cards() ?? [],
       hold: (command) => lock?.get(command),
@@ -914,7 +919,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     peerHandoffs?.resume();
     schedules.resume();
     triggers.resume();
-    flows.ensureTopics();
     if (push !== undefined) todoReminders = createTodoReminders({
       database, clock, push, settings: settings.todoReminders, ticker: options.todoReminderTicker,
       report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
