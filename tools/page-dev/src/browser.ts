@@ -62,12 +62,28 @@ async function showFile(page: Page, opener: Locator, kind: "html" | "image" | "t
   if (kind === "html") {
     const preview = page.frameLocator(".fv-html");
     await preview.locator("h1").waitFor();
-    await loadImages(preview.locator("img"));
+    await loadImages(preview.locator("img:not([hidden])"));
   } else {
     const target = page.locator(`.fv-${kind}`);
     await target.waitFor();
     if (kind === "image") await loadImages(target);
   }
+}
+
+async function checkHtmlInteractions(page: Page, width: Width): Promise<void> {
+  const preview = page.frameLocator(".fv-html");
+  const activate = (target: Locator) => width === "phone" ? target.tap() : target.click();
+  if (await preview.locator("body").getAttribute("data-preview-script") !== null) throw new Error("The HTML preview ran an inline script");
+  if (await preview.locator("#network-image").evaluate((image: HTMLImageElement) => image.decode().then(() => true, () => false))) {
+    throw new Error("The HTML preview loaded a network image");
+  }
+  await activate(preview.getByText("下午", { exact: true }));
+  if (await preview.locator("#afternoon[open]").count() !== 1 || await preview.locator("#morning[open]").count() !== 0
+    || !await preview.locator("#schedule-status").isVisible()) throw new Error("The HTML preview did not switch the exclusive details and its CSS state");
+  await activate(preview.locator('label[for="north"]'));
+  if (!await preview.locator("#north").isChecked()) throw new Error("The HTML preview did not check the radio through its label");
+  await activate(preview.getByRole("link", { name: "查看维护记录" }));
+  if (!await preview.locator("#maintenance:target").isVisible()) throw new Error("The HTML preview did not navigate to the fragment");
 }
 
 async function openAggregateOnPhone(page: Page, width: Width): Promise<void> {
@@ -1447,11 +1463,33 @@ async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promi
   await closed("The backdrop", backdropPosition);
 }
 
+async function checkStandaloneHtml(page: Page, width: Width, viewer: Locator): Promise<void> {
+  const stored = await page.evaluate(() => localStorage.getItem("desktop.workspace"));
+  const external = viewer.locator(".fv-external");
+  const href = await external.evaluate((link: HTMLAnchorElement) => link.href);
+  const [popup] = await previewStep("The external preview did not open a browser tab", Promise.all([
+    page.context().waitForEvent("page", { timeout: previewTimeout }), external.click(),
+  ]));
+  try {
+    popup.setDefaultTimeout(previewTimeout);
+    await popup.waitForURL(href, { waitUntil: "domcontentloaded" });
+    await previewStep("The external tab did not display the standalone viewer", popup.locator(".fv--fullscreen .fv-header").waitFor());
+    await checkHtmlInteractions(popup, width);
+    if (await popup.locator(".workspace-pane").count() !== 0) throw new Error("New browser tab did not open a standalone preview");
+  } finally {
+    await popup.close();
+  }
+  if (await page.evaluate(() => localStorage.getItem("desktop.workspace")) !== stored) throw new Error("Standalone preview changed the saved workspace");
+}
+
 async function checkFilePreview(page: Page, width: Width, name: FileViewName, fixture: LayoutFixture): Promise<void> {
   const source = name === "ticket-preview" ? ".timeline" : ".stream";
   const viewer = page.locator(".fv");
+  if (name === "code-preview" || name === "transfer") await checkHtmlInteractions(page, width);
   if (name === "daily-preview") {
     await checkMediaPopup(page, width, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.image }));
+    await showFile(page, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.html }), "html");
+    await checkHtmlInteractions(page, width);
     return;
   }
   if (width === "phone") {
@@ -1461,6 +1499,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
         && document.documentElement.scrollWidth === innerWidth;
     });
     if (!full || await page.locator(".tabbar").isVisible()) throw new Error("Phone preview did not fill the viewport");
+    if (name === "transfer") await checkStandaloneHtml(page, width, viewer);
     await viewer.locator(".fv-close").click();
     await viewer.waitFor({ state: "hidden" });
     await page.locator(source).waitFor();
@@ -1469,6 +1508,13 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
       await viewer.waitFor();
       await page.goBack();
       await viewer.waitFor({ state: "hidden" });
+    }
+    if (name === "ticket-preview") {
+      await showFile(page, page.locator(".timeline .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html }).first(), "html");
+      await checkHtmlInteractions(page, width);
+      await viewer.locator(".fv-close").click();
+      await viewer.waitFor({ state: "hidden" });
+      await page.locator(source).waitFor();
     }
     return;
   }
@@ -1497,6 +1543,8 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await page.keyboard.press("Escape");
     await page.locator("dialog.media-popup").waitFor({ state: "detached" });
     if (!await ticket.locator(".timeline").isVisible()) throw new Error("Closing an image opened from a ticket closed the ticket");
+    await showFile(page, ticket.locator(".timeline .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html }).first(), "html");
+    await checkHtmlInteractions(page, width);
   }
   if (name === "code-preview") {
     const opener = panes.first().locator(source).locator(".msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html });
@@ -1530,22 +1578,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await previewStep("The separator did not widen the preview pane", page.waitForFunction((before) => {
       return (document.querySelector(".workspace-pane .fv")?.getBoundingClientRect().width ?? 0) > before;
     }, initial.width));
-    const stored = await page.evaluate(() => localStorage.getItem("desktop.workspace"));
-    const external = viewer.locator(".fv-external");
-    const href = await external.evaluate((link: HTMLAnchorElement) => link.href);
-    const [popup] = await previewStep("The external preview did not open a browser tab", Promise.all([
-      page.context().waitForEvent("page", { timeout: previewTimeout }), external.click(),
-    ]));
-    try {
-      popup.setDefaultTimeout(previewTimeout);
-      await popup.waitForURL(href, { waitUntil: "domcontentloaded" });
-      await previewStep("The external tab did not display the standalone viewer", popup.locator(".fv--fullscreen .fv-header").waitFor());
-      await previewStep("The external tab did not render the HTML attachment", popup.frameLocator(".fv-html").locator("h1").waitFor());
-      if (await popup.locator(".workspace-pane").count() !== 0) throw new Error("New browser tab did not open a standalone preview");
-    } finally {
-      await popup.close();
-    }
-    if (await page.evaluate(() => localStorage.getItem("desktop.workspace")) !== stored) throw new Error("Standalone preview changed the saved workspace");
+    await checkStandaloneHtml(page, width, viewer);
     await page.locator('.side a[title="流程"]').click();
     await expectPages(page, ["flows", "preview"]);
     await viewer.locator(".fv-dismiss").click();
@@ -1905,7 +1938,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       const question = page.locator(".wb-question");
       await question.getByRole("radio", { name: "归档记录" }).check();
       await question.getByRole("button", { name: "提交" }).click();
-      await page.locator(".question-card--replied").getByText("已回答").waitFor();
+      await page.locator(".wb-owner .question-card").waitFor({ state: "detached" });
     }
     if (mode.kind === "check" && name === "code") {
       const chain = page.locator(".conversation-chains").first();

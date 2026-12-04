@@ -66,7 +66,30 @@ const markdown = [
 ].join("\n\n");
 
 function previewHtml(icon: Buffer): string {
-  return `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>花园工作计划</title><style>body { font-family: system-ui; margin: 2rem; } img { display: block; max-width: 100%; height: auto; }</style><h1>花园工作计划</h1><p>${paragraph.repeat(4)}</p><img src="data:image/png;base64,${icon.toString("base64")}" width="1600" height="1600" alt="Super Agent"></html>`;
+  return `<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>花园工作计划</title>
+<style>
+body { font-family: system-ui; margin: 2rem; }
+img:not([hidden]) { display: block; max-width: 100%; height: auto; }
+#schedule-status { display: none; }
+body:has(#afternoon[open]) #schedule-status { display: block; }
+#maintenance:target { background: lightgreen; }
+</style>
+<h1>花园工作计划</h1>
+<details name="schedule" id="morning" open><summary>上午</summary><p>检查水压</p></details>
+<details name="schedule" id="afternoon"><summary>下午</summary><p>记录灌溉情况</p></details>
+<p id="schedule-status">下午计划</p>
+<input type="radio" name="area" id="north"><label for="north">温室北区</label>
+<input type="radio" name="area" id="south"><label for="south">温室南区</label>
+<p><a href="#maintenance">查看维护记录</a></p>
+<p id="maintenance">${paragraph.repeat(4)}</p>
+<img src="data:image/png;base64,${icon.toString("base64")}" width="1600" height="1600" alt="Super Agent">
+<img id="network-image" src="/icons/icon-192.png?preview-resource" alt="" hidden>
+<script>document.body.dataset.previewScript = 'ran';</script>
+</html>`;
 }
 
 function seedPreviewDelivery(hub: Hub, ticket: number, topics: readonly string[], icon: Buffer, at: number): void {
