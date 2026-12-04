@@ -313,6 +313,7 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
     VALUES (?, ?, (SELECT MAX(seq) + 1 FROM conversation_entries WHERE conversation_id = ?), 'tool', ?, ?, ?, (SELECT MAX(stream_seq) + 1 FROM conversation_entries))`)
     .run(randomUUID(), topic, topic, completed, JSON.stringify({ name: "schedule", input: "{}", output: "Scheduled", state: "done" }), now);
   hub.conversations.writeConfirmation(topic, completed, finalReply);
+  hub.conversations.writeConfirmation(topic, completed, `[inspection]: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, "巡检资料已到达。", undefined, "资料收件箱");
   hub.conversations.writeLightQuestion(topic, randomUUID(), "正在核对巡检记录。");

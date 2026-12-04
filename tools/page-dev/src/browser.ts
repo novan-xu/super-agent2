@@ -849,12 +849,19 @@ async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]>
       if (!(streamGap > 0)) issues.push("The conversation stream must have a positive gap");
       const interim = bodies.find((body) => body.textContent === interimReply);
       const final = bodies.find((body) => body.textContent === finalReply);
+      const compact = final?.closest(".stream-item")?.nextElementSibling?.querySelector(".chat-message .msg-text:empty");
       if (!interim || !final || interim.closest(".stream-item")?.nextElementSibling !== final.closest(".stream-item")) {
         issues.push("The interim and final replies from one turn must render as adjacent bubbles");
       } else {
         const gap = final.getBoundingClientRect().top - interim.getBoundingClientRect().bottom;
         if (Math.abs(gap - streamGap) > 0.5) issues.push(`Same-turn bubbles are ${gap.toFixed(1)}px apart; expected ${streamGap}px`);
         if ([interim, final].some((body) => body.scrollHeight > body.clientHeight)) issues.push("A same-turn bubble clips its text vertically");
+      }
+      if (!final || !compact) {
+        issues.push("The fixture needs a same-turn reply that renders without a line box");
+      } else {
+        const gap = compact.getBoundingClientRect().top - final.getBoundingClientRect().bottom;
+        if (Math.abs(gap - streamGap) > 0.5) issues.push(`A compact same-turn bubble is ${gap.toFixed(1)}px from its predecessor; expected ${streamGap}px`);
       }
       for (let index = 1; index < bodies.length; index++) {
         const gap = bodies[index]!.getBoundingClientRect().top - bodies[index - 1]!.getBoundingClientRect().bottom;
