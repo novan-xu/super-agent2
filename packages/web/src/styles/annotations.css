@@ -15,10 +15,10 @@
 .ann-header strong, .ann-groups strong { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ann-header small { color: var(--muted); font-variant-numeric: tabular-nums; }
 .ann-header button { display: grid; place-items: center; }
-.ann-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size;
+.ann-stage { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; container-type: size;
   background: radial-gradient(var(--border) 1px, transparent 1px) center/16px 16px var(--sunk); }
 .ann-photo { position: relative; width: fit-content; line-height: 0; user-select: none; }
-.ann-photo img { display: block; max-width: calc(100cqw - 16px); max-height: calc(100cqh - 16px); object-fit: contain; }
+.ann-photo img { display: block; max-width: min(calc(100vw - 30px), calc(100cqw - 16px)); max-height: calc(100cqh - 16px); object-fit: contain; }
 .ann-photo canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
 .ann-dialog button.ann-badge, .ann-number { display: grid; place-items: center; border-radius: 50%; font: bold 14px/1 var(--font-body); color: white; background: #da392f; }
 .ann-dialog button.ann-badge { position: absolute; transform: translate(-50%, -50%); padding: 0; width: 24px; height: 24px; min-height: 0; box-shadow: 0 0 0 1px white; }
