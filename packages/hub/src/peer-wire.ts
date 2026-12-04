@@ -10,7 +10,7 @@ export const peerFrameLimit = 1024 * 1024;
 
 export const peerRequestHeaders = ["accept", "content-length", "content-type", "range"];
 export const peerResponseHeaders = [
-  "accept-ranges", "allow", "content-disposition", "content-length", "content-range",
+  "accept-ranges", "allow", "content-disposition", "content-length", "content-range", "content-type",
   "x-file-media-type",
 ];
 export const peerUpgradeHeaders = ["sec-websocket-key", "sec-websocket-version", "sec-websocket-protocol"];

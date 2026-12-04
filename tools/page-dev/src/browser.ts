@@ -1940,6 +1940,13 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await question.getByRole("button", { name: "提交" }).click();
       await page.locator(".wb-owner .question-card").waitFor({ state: "detached" });
     }
+    if (mode.kind === "check" && name === "remote-conversation" && issues.length === 0) {
+      const attachment = page.locator(".stream .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html }).first();
+      await previewStep("Could not open and use the relayed HTML preview", (async () => {
+        await showFile(page, attachment, "html");
+        await checkHtmlInteractions(page, width);
+      })());
+    }
     if (mode.kind === "check" && name === "code") {
       const chain = page.locator(".conversation-chains").first();
       await chain.scrollIntoViewIfNeeded();
