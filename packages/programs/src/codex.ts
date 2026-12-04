@@ -247,6 +247,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
   const streamed = new Set<string>();
 
   const tools = options.tools;
+  const hubToolsOnly = options.toolset === "mail" || options.toolset === "classification";
   const config = {
     model_reasoning_effort: settings.effort,
     ...(tools === null
@@ -261,7 +262,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
           },
         }),
     ...settings.codexConfig,
-    ...(options.toolset === "brain" || options.toolset === "mail" ? {
+    ...(options.toolset === "brain" || hubToolsOnly ? {
       "tools.update_plan.enabled": false,
       "features.multi_agent": false,
       "features.multi_agent_v2": false,
@@ -270,7 +271,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
       "features.sleep_tool": false,
       "features.apps": false,
     } : {}),
-    ...(options.toolset === "mail" ? {
+    ...(hubToolsOnly ? {
       "features.shell_tool": false,
       "features.unified_exec": false,
       "features.plugins": false,
@@ -398,8 +399,8 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
   };
 
   const onRequest = (method: string): unknown => {
-    if (options.toolset === "mail") {
-      throw new Error("Mail review declines server requests");
+    if (hubToolsOnly) {
+      throw new Error(options.toolset === "mail" ? "Mail review declines server requests" : "Topic classification declines server requests");
     }
     if (method.endsWith("requestApproval")) {
       return { decision: sandboxed === undefined ? "accept" : "decline" };
@@ -435,7 +436,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
     });
     client.notify("initialized");
     const common = { model: settings.model, cwd: options.workspace, approvalPolicy: "never",
-      sandbox: options.toolset === "mail" ? "read-only" : sandboxed === undefined ? "danger-full-access" : "workspace-write", config };
+      sandbox: hubToolsOnly ? "read-only" : sandboxed === undefined ? "danger-full-access" : "workspace-write", config };
     const reportModel = (result: z.infer<typeof ThreadResult>) => {
       if (result.model !== undefined) {
         listener({ type: "model", model: result.model, effort: result.reasoningEffort ?? null });

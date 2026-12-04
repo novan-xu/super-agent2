@@ -229,6 +229,21 @@ async function callTool(options: OpenOptions, name: string, args: Record<string,
 }
 
 describe("classification of to-do hand-offs", () => {
+  it("opens a named repository with the normal brain tools and no classification prompt", async () => {
+    const hub = await startHub();
+    hub.database.connection.exec("INSERT INTO repositories (repository, pinned) VALUES ('owner/loom', 1)");
+    startBrain();
+    const todo = hub.todos.add({ title: "loom 界面重构", notes: "", list: null, date: null, time: null });
+    const topic = hub.todos.handoff(todo.id);
+    const { handle, text } = await programs.gpt.next();
+    expect(handle.options.toolset).toBe("brain");
+    expect(text).not.toContain("classify_topic");
+    expect(detail(topic).conversation.repository).toBe("owner/loom");
+    handle.finish();
+    await turnEnded(topic, 1);
+    expect(handle.prompts).toHaveLength(1);
+  });
+
   it.each([
     { kind: "daily" },
     { kind: "code" },
@@ -239,6 +254,7 @@ describe("classification of to-do hand-offs", () => {
     const todo = hub.todos.add({ title: "Review the plan", notes: "", list: null, date: null, time: null });
     const topic = hub.todos.handoff(todo.id);
     const { handle, text } = await programs.gpt.next();
+    expect(handle.options.toolset).toBe("classification");
     expect(text).toContain("classify_topic");
     const call = (name: string, args: Record<string, unknown>) => callTool(handle.options, name, args);
     expect(await call("add_todo", { owner_requested: true, title: "Another item" })).toContain("classify_topic");

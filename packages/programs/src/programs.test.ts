@@ -134,6 +134,17 @@ describe("brain-only toolsets", () => {
     expect(start.params.config).toMatchObject({ "tools.update_plan.enabled": false, "features.multi_agent": false, "features.multi_agent_v2": false, "features.skill_search": false, "features.skip_host_skill_discovery": true, "features.sleep_tool": false });
     expect(Object.keys(start.params.config)).toEqual(expect.arrayContaining(["mcp_servers.hub", "mcp_servers.Agent_wring", "mcp_servers.Loom"]));
   });
+  it("runs Codex classification with the hub tools and a read-only local sandbox", async () => {
+    const log = new EventLog();
+    const adapter = codexAdapter(settings(writeFake(directory, "codex-classification.mjs", fakeCodexSource), "gpt", "high"));
+    track(adapter.open({ ...options(null), toolset: "classification" }, log.listener)).start("Classify the topic");
+    await log.ended();
+    const start = readLog(logFile).find((entry) => entry["method"] === "thread/start");
+    expect(start).toMatchObject({ params: { sandbox: "read-only", config: {
+      "features.shell_tool": false, "features.unified_exec": false, "features.plugins": false,
+      "mcp_servers.hub": { url: "http://hub:8080/brain/mcp" },
+    } } });
+  });
   it("restricts dsh writes and extra tools while retaining read, web and MCP", () => {
     const patch = dshPatch("http://hub", null, extra, "brain");
     expect(patch).toContain("- id: tool-fs\n  config:\n    write: false\n    edit: false");

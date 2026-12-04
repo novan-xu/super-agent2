@@ -25,7 +25,7 @@ export interface ToolEndpoint {
 
 export interface OpenOptions {
   readonly session: string | null;
-  readonly toolset?: "brain" | "worker" | "mail";
+  readonly toolset?: "brain" | "worker" | "mail" | "classification";
   readonly tools: ToolEndpoint | null;
   readonly extraMcp?: readonly ExtraMcpServer[];
   readonly workspace: string;

@@ -435,7 +435,7 @@ export function createBrain(options: BrainOptions): Brain {
     const handle = adapter.open(
       {
         session: mailReview ? null : session,
-        toolset: mailReview ? "mail" : "brain",
+        toolset: mailReview ? "mail" : unclassified ? "classification" : "brain",
         tools: { url: options.tools.url, token: options.tools.token, conversation: state.id, turn: turn.id },
         extraMcp: mailReview || unclassified ? [] : extraMcp,
         workspace: options.workspace,

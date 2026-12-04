@@ -5146,7 +5146,7 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** The owner can open the linked topic immediately, including while the brain is offline.
 - **Other options:** Give unclassified topics a separate list or hide them until the first turn completes.
 
-- **Chosen:** Allow hub lookups and a small set of single repository inspection commands during classification, and open the provider session for that turn without extra MCP servers.
+- **Chosen:** Allow hub lookups and a small set of single repository inspection commands during classification, and open the provider session for that turn with read-only built-ins and without extra MCP servers.
 - **Why:** A shell command can write and the hub cannot enforce its tool gate on an independently connected MCP server.
   Hub actions become available immediately after classification and new turns use the usual extra servers.
 - **Other options:** Disable shell inspection entirely, or proxy all external tools through the hub.

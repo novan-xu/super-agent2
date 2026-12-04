@@ -1346,7 +1346,7 @@ A changed arrangement cannot be started from its older card.
   A single known repository or local project named in the title or notes opens a code topic for it, including when the owner uses a short name or alias.
   Otherwise the new topic appears in 日常 until the brain calls `classify_topic` to choose daily or code.
   Code without a repository appears on the code page pending assignment.
-  Until classification the hub allows lookups and simple repository inspection commands, and the brain opens that session without extra MCP servers.
+  Until classification the hub allows lookups and simple repository inspection commands, and the brain opens that session with read-only built-ins and without extra MCP servers.
   If the brain finishes without choosing, the hub supplies one reminder in the same turn and records a daily fallback if the turn still ends unclassified.
   The hub persists the hand-off origin and adds a brain-only notice to the first message directing the brain to discuss requirements and a plan before opening work, until the owner agrees in that topic.
   Reopening the to-do from 已完成 keeps the link, and later clicks open the linked topic.
