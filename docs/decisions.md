@@ -5176,3 +5176,12 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - An alternative was to keep image bytes in browser storage and upload both versions on every send.
 - File previews outside a conversation use the current workspace conversation or the last topic or stream visited in that tab, falling back to the code stream on a fresh visit.
 - This lets the owner collect screenshots from tickets and transfer files without picking a destination again for each image.
+
+## 2026-12-04 — Pick from the open HTML preview (#581)
+
+- The embedded HTML renderer lets the parent read the document when the file viewer requests annotation support.
+  The iframe and the response both sandbox the document with scripts disabled.
+  Opening the picker on that same document preserves the current scroll position, expanded sections and form selections.
+  Reloading into a separate annotation frame would lose that state.
+- Page annotations send the source, CSS-pixel bounds and any element selector and label.
+  The browser has no reliable way to crop arbitrary rendered content without screen-capture permission or a separate rendering engine.

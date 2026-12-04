@@ -1409,6 +1409,10 @@ A changed arrangement cannot be started from its older card.
   Previews stay open across presets until their last tab closes.
   On phones, the preview fills the screen and Back or the close button returns to the source page.
   Rendered HTML stays inside a sandboxed frame.
+- On app pages and rendered HTML previews, 标注 lets the owner pick an element or drag a region and add a numbered note.
+  A finger tap highlights the element before confirmation, while a mouse highlights it on hover.
+  完成 places the notes in the topic’s pending annotations alongside marked images for a single send.
+  Each page group identifies its source and document-relative CSS-pixel bounds, with a selector and label for picked elements.
 - The 话题 picker shows the topics of the selected scope with recent topics first, a preview of the latest visible message, a search field, and 全部, 等你 and 已归档 tabs.
   Read positions are stored in the current browser for each installation, and viewing a stream marks the topics in its scope as read.
   Selecting a topic opens its conversation and sends input directly there.

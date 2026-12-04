@@ -90,7 +90,7 @@ export async function serveAttachments(given: AttachmentRequest): Promise<boolea
   }
   if (match[2] === "/render") {
     if (method !== "GET" || !store.complete(id)) return false;
-    return renderHtml(response, { ...attachment, open: () => store.open(id)! });
+    return renderHtml(request, response, { ...attachment, open: () => store.open(id)! });
   }
   if (match[2] === "/upload") {
     if (method === "GET") {

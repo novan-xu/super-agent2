@@ -6,7 +6,7 @@ import { peerTokenHeader, type PeerStatus } from "@super-agent2/protocol";
 import { createWebSocketStream, type WebSocket, WebSocketServer } from "ws";
 import { assertionHeader, type AccessVerifier } from "./access.js";
 import { exchangeWithPeer, type PeerExchange } from "./peer-exchange.js";
-import { isolatedPreviewPolicy } from "./html-render.js";
+import { previewPolicy } from "./html-render.js";
 import type { PeerStore } from "./peer-store.js";
 import {
   copyBothWays, nativeSocket, peerFrameLimit, peerApiRequest, peerRequestHeaders, peerResponseHeaders,
@@ -167,7 +167,7 @@ export class PeerRelay {
       response.writeHead(headers[":status"] ?? 502, {
         ...selectHeaders(headers, peerResponseHeaders),
         "content-type": safePeerMediaType(headers["content-type"]),
-        "content-security-policy": isolatedPreviewPolicy,
+        "content-security-policy": previewPolicy(target, request.headers["sec-fetch-dest"]),
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
         "cache-control": "private, no-store", "cdn-cache-control": "no-store",

@@ -1,10 +1,17 @@
 import { canDrawBytes, decodeText, kindOf } from "@super-agent2/catalog";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Readable } from "node:stream";
 
 export const isolatedPreviewPolicy = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data: blob:; frame-ancestors 'self'";
 
-export async function renderHtml(response: ServerResponse, file: { name: string; size: number; mediaType: string; open(): Readable }): Promise<boolean> {
+export function previewPolicy(target: string, destination: string | string[] | undefined) {
+  const renderedFile = /^\/api\/(?:attachments\/[a-f0-9]{32}|transfer\/files\/[a-f0-9]{32}|tickets\/[1-9]\d*\/files\/[^/?#]+)\/render\?annotate=1$/;
+  return destination === "iframe" && renderedFile.test(target)
+    ? isolatedPreviewPolicy.replace("sandbox;", "sandbox allow-same-origin; base-uri 'none'; form-action 'none';")
+    : isolatedPreviewPolicy;
+}
+
+export async function renderHtml(request: IncomingMessage, response: ServerResponse, file: { name: string; size: number; mediaType: string; open(): Readable }): Promise<boolean> {
   if (kindOf({ name: file.name, mime: file.mediaType }) !== "html" || !canDrawBytes(file.size)) return false;
   const parts: Buffer[] = [];
   let size = 0;
@@ -18,7 +25,7 @@ export async function renderHtml(response: ServerResponse, file: { name: string;
   response.writeHead(200, {
     "content-type": "text/html; charset=utf-8",
     "content-length": body.length,
-    "content-security-policy": isolatedPreviewPolicy,
+    "content-security-policy": previewPolicy(request.url ?? "", request.headers["sec-fetch-dest"]),
     "x-content-type-options": "nosniff",
     "content-disposition": "inline",
     "referrer-policy": "no-referrer",

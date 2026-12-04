@@ -5,11 +5,11 @@
 }
 .ann-dialog[open] { display: flex; flex-direction: column; }
 .ann-dialog::backdrop { background: var(--scrim); }
-.ann-dialog button, .ann-pill, .ann-chip { border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-2); cursor: pointer; }
-.ann-dialog button { min-height: 40px; padding: 4px 10px; font: inherit; font-size: var(--text-sm); }
-.ann-dialog button:hover { background: var(--control-hover); }
-.ann-dialog button:disabled { opacity: .45; cursor: default; }
-.ann-dialog button.ann-primary { color: var(--accent-on); background: var(--accent); font-weight: 650; }
+:is(.ann-dialog, .pick-overlay) button, .ann-pill, .ann-chip { border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-2); cursor: pointer; }
+:is(.ann-dialog, .pick-overlay) button { min-height: 40px; padding: 4px 10px; font: inherit; font-size: var(--text-sm); }
+:is(.ann-dialog, .pick-overlay) button:hover { background: var(--control-hover); }
+:is(.ann-dialog, .pick-overlay) button:disabled { opacity: .45; cursor: default; }
+:is(.ann-dialog, .pick-overlay) button.ann-primary { color: var(--accent-on); background: var(--accent); font-weight: 650; }
 .ann-header, .ann-tools, .ann-actions, .ann-groups header, .ann-row { display: flex; align-items: center; gap: 8px; }
 .ann-header { padding: 4px 12px; border-bottom: 1px solid var(--border-soft); }
 .ann-header strong, .ann-groups strong { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -20,8 +20,8 @@
 .ann-photo { position: relative; width: fit-content; max-width: calc(100% - 16px); line-height: 0; user-select: none; }
 .ann-photo img { display: block; max-width: 100%; max-height: calc(100cqh - 16px); object-fit: contain; }
 .ann-photo canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
-.ann-dialog button.ann-badge, .ann-number { display: grid; place-items: center; border-radius: 50%; font: bold 14px/1 var(--font-body); color: white; background: #da392f; }
-.ann-dialog button.ann-badge { position: absolute; transform: translate(-50%, -50%); padding: 0; width: 24px; height: 24px; min-height: 0; box-shadow: 0 0 0 1px white; }
+:is(.ann-dialog, .pick-overlay) button.ann-badge, .ann-number { display: grid; place-items: center; border-radius: 50%; font: bold 14px/1 var(--font-body); color: white; background: #da392f; }
+:is(.ann-dialog, .pick-overlay) button.ann-badge { position: absolute; transform: translate(-50%, -50%); padding: 0; width: 24px; height: 24px; min-height: 0; box-shadow: 0 0 0 1px white; }
 .ann-badge::after { content: ""; position: absolute; inset: -5px; }
 .ann-tools { padding: 6px 10px; border-top: 1px solid var(--border-soft); }
 .ann-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
@@ -53,3 +53,18 @@
   .ann-tools button .ui-icon { width: 16px; height: 16px; }
   .ann-sheet { width: 100%; height: fit-content; padding-bottom: env(safe-area-inset-bottom); }
 }
+
+.pick-launch, .pick-tools { position: fixed; z-index: 5; display: inline-flex; align-items: center; border-radius: var(--radius-pill); box-shadow: var(--elev-raised); }
+.pick-launch { right: 16px; bottom: max(92px, 12vh); gap: 5px; padding: 8px 13px; min-height: 36px; border: 1px solid var(--accent); color: var(--accent-on); background: var(--accent); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.pick-overlay { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; margin: 0; overflow: hidden; border: 0; background: transparent; pointer-events: none; }
+.pick-overlay::backdrop { background: transparent; pointer-events: none; }
+.pick-tools { bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 12px); padding: 4px 8px; border: 1px solid var(--border); background: var(--surface); pointer-events: auto; }
+.pick-tools button { flex-direction: row; white-space: nowrap; }
+.pick-tools button[aria-pressed="true"] { color: var(--meta); background: var(--accent-soft); }
+.pick-outline, .pick-pin { position: fixed; box-sizing: border-box; outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.pick-pin { outline-style: dashed; background: transparent; }
+.pick-overlay .pick-pin button { position: absolute; top: 0; right: 0; min-width: 24px; height: 24px; min-height: 0; padding: 0 4px; border-radius: 50%; background: #da392f; color: white; pointer-events: auto; }
+.pick-label { position: fixed; display: flex; align-items: center; gap: 6px; max-width: min(230px, 95vw); min-height: 30px; padding: 2px 8px; border-radius: var(--radius-sm); color: var(--accent-on); background: var(--accent); font-size: var(--text-sm); }
+.pick-label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-label button { flex: none; min-height: 28px; color: var(--fg); background: var(--surface); pointer-events: auto; }
+.pick-overlay .ann-note { z-index: 6; pointer-events: auto; }

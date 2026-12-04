@@ -18,8 +18,18 @@ const ImageGroup = z.object({
   png: AttachmentId.optional(),
 });
 export type ImageGroup = z.infer<typeof ImageGroup>;
-export type AnnotationGroup = ImageGroup;
-const Groups = z.array(ImageGroup);
+const Box = Point.extend({ w: z.number().nonnegative(), h: z.number().nonnegative() });
+export type Box = z.infer<typeof Box>;
+const pageItem = z.object({ number: z.number().int().positive(), note: z.string(), box: Box });
+const PageMark = z.discriminatedUnion("kind", [
+  pageItem.extend({ kind: z.literal("element"), tag: z.string(), selector: z.string(), label: z.string() }),
+  pageItem.extend({ kind: z.literal("region"), container: z.string().optional() }),
+]);
+export type PageMark = z.infer<typeof PageMark>;
+const PageGroup = z.object({ kind: z.literal("page"), source: z.string(), name: z.string(), url: z.string(), marks: z.array(PageMark) });
+export type PageGroup = z.infer<typeof PageGroup>;
+export type AnnotationGroup = ImageGroup | PageGroup;
+const Groups = z.array(z.discriminatedUnion("kind", [ImageGroup, PageGroup]));
 const empty: AnnotationGroup[] = [];
 const memory = new Map<string, AnnotationGroup[]>();
 const listeners = new Set<() => void>();
@@ -106,14 +116,29 @@ export function describeMark(mark: Mark) {
   return `${name}${mark.tool === "pen" ? " bbox" : ""} x=${x},y=${y},w=${w},h=${h}`;
 }
 
-export function annotationMessage(overall: string, groups: readonly AnnotationGroup[]) {
-  return [overall.trim(), ...groups.map(group => [
-    text("annotation.imageLine", group),
-    ...group.marks.map(mark => `${mark.number}. ${describeMark(mark)} — ${mark.note}`),
-  ].join("\n"))].filter(Boolean).join("\n\n");
+function pageLine(mark: PageMark) {
+  const { x, y, w, h } = mark.box;
+  const box = `x=${x},y=${y},w=${w},h=${h}`;
+  const item = mark.kind === "element" ? text("annotation.elementLine", { ...mark, box })
+    : text("annotation.regionLine", { box }) + (mark.container ? " · " + mark.container : "");
+  return `${mark.number}. ${item} — ${mark.note}`;
 }
 
-export function nextNumber(groups: readonly AnnotationGroup[], marks: readonly Mark[]): number {
+export function annotationMessage(overall: string, groups: readonly AnnotationGroup[]) {
+  const blocks = groups.map(group => group.kind === "image"
+    ? [text("annotation.imageLine", group), ...group.marks.map(mark => `${mark.number}. ${describeMark(mark)} — ${mark.note}`)]
+    : [text("annotation.pageLine", { name: group.name === group.url ? group.url : `${group.name}（${group.url}）` }), ...group.marks.map(pageLine)]);
+  return [overall.trim(), ...blocks.map(lines => lines.join("\n"))].filter(Boolean).join("\n\n");
+}
+
+export function editTrayNote(key: string, group: AnnotationGroup, number: number, note?: string) {
+  const edit = <T extends { number: number; note: string }>(marks: T[]) =>
+    note === undefined ? marks.filter(mark => mark.number !== number) : marks.map(mark => mark.number === number ? { ...mark, note } : mark);
+  if (group.kind === "image") replaceGroup(key, { ...group, marks: edit(group.marks), png: note === undefined ? undefined : group.png });
+  else replaceGroup(key, { ...group, marks: edit(group.marks) });
+}
+
+export function nextNumber(groups: readonly AnnotationGroup[], marks: readonly { number: number }[]): number {
   let largest = 0;
   for (const group of groups) for (const mark of group.marks) largest = Math.max(largest, mark.number);
   for (const mark of marks) largest = Math.max(largest, mark.number);

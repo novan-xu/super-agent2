@@ -155,6 +155,11 @@ describe("attachments for the owner", () => {
     expect(response.headers.get("referrer-policy")).toBe("no-referrer");
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.text()).toBe(html);
+    const annotated = `/api/attachments/${id}/render?annotate=1`;
+    const direct = await owner(running, annotated, { headers: { "sec-fetch-dest": "document" } });
+    expect(direct.headers.get("content-security-policy")).toBe(response.headers.get("content-security-policy"));
+    const embedded = await owner(running, annotated, { headers: { "sec-fetch-dest": "iframe" } });
+    expect(embedded.headers.get("content-security-policy")).toBe("sandbox allow-same-origin; base-uri 'none'; form-action 'none'; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; media-src data: blob:; frame-ancestors 'self'");
     const legacy = await uploaded(running, "legacy.html", Buffer.from([0xd6, 0xd0, 0xce, 0xc4]), "text/html");
     expect(await (await owner(running, `/api/attachments/${legacy}/render`)).text()).toBe("中文");
     const other = await uploaded(running, "file.txt", Buffer.from("text"), "text/html");

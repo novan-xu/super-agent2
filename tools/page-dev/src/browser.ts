@@ -340,13 +340,7 @@ async function showBoardCard(page: Page, selector: string): Promise<void> {
   await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
 }
 
-async function drawAnnotation(page: Page, width: Width, tool: string, from: [number, number], to: [number, number], note: string) {
-  await page.locator(".ann-tools").getByRole("button", { name: tool, exact: true }).click();
-  const canvas = page.locator(".ann-photo canvas");
-  await canvas.waitFor();
-  const rect = (await canvas.boundingBox())!;
-  const start = { x: rect.x + from[0] * rect.width, y: rect.y + from[1] * rect.height };
-  const end = { x: rect.x + to[0] * rect.width, y: rect.y + to[1] * rect.height };
+async function dragSelection(page: Page, width: Width, start: { x: number; y: number }, end: { x: number; y: number }) {
   if (width === "phone") {
     const touch = await page.context().newCDPSession(page);
     try {
@@ -360,10 +354,20 @@ async function drawAnnotation(page: Page, width: Width, tool: string, from: [num
     await page.mouse.move(end.x, end.y, { steps: 5 });
     await page.mouse.up();
   }
+}
+
+async function drawAnnotation(page: Page, width: Width, tool: string, from: [number, number], to: [number, number], note: string) {
+  await page.locator(".ann-tools").getByRole("button", { name: tool, exact: true }).click();
+  const canvas = page.locator(".ann-photo canvas");
+  await canvas.waitFor();
+  const rect = (await canvas.boundingBox())!;
+  const start = { x: rect.x + from[0] * rect.width, y: rect.y + from[1] * rect.height };
+  const end = { x: rect.x + to[0] * rect.width, y: rect.y + to[1] * rect.height };
+  await dragSelection(page, width, start, end);
   await page.locator(".ann-note textarea").fill(note);
 }
 
-async function showAnnotation(page: Page, width: Width, sheet: boolean) {
+async function showAnnotation(page: Page, width: Width, fixture?: LayoutFixture) {
   await page.locator(".conv-main .msg-text").first().waitFor();
   const image = await page.locator(".conv-main").screenshot();
   await page.locator('.conv-main .composer input[type="file"]').setInputFiles({ name: "conversation.png", mimeType: "image/png", buffer: image });
@@ -371,26 +375,87 @@ async function showAnnotation(page: Page, width: Width, sheet: boolean) {
   await drawAnnotation(page, width, "框", [.08, .05], [.82, .16], "标题和正文之间多留一点空间");
   await page.locator(".ann-note button[type=submit]").click();
   await drawAnnotation(page, width, "箭头", [.28, .8], [.73, .65], "这里的文字再大一点");
-  if (sheet) {
+  if (fixture) {
     await page.locator(".ann-note button[type=submit]").click();
     await page.locator(".ann-tools .ann-primary").click();
+    await page.locator(".ann-dialog").waitFor({ state: "detached" });
+    await previewPicks(page, width, fixture);
+    await page.locator(".ann-note button[type=submit]").click();
+    await page.locator(".pick-tools .ann-primary").click();
+    await page.locator(".fv-close:visible, .fv-dismiss:visible").first().click();
     await page.reload();
     await page.locator(".ann-pill").click();
+    if (await page.locator(".ann-groups section").count() !== 2 || await page.locator(".ann-row").count() !== 4) {
+      throw new Error("The restored tray must include both images and page selections");
+    }
   }
 }
 
+async function pickTarget(page: Page, width: Width, target: Locator) {
+  if (width === "phone") await target.tap();
+  else await target.hover();
+  await page.locator(".pick-label").waitFor();
+  if (width === "phone") await page.locator(".pick-label button").tap();
+  else await target.click();
+  await page.locator(".pick-overlay .ann-note textarea").waitFor();
+}
+
+async function previewPicks(page: Page, width: Width, fixture: LayoutFixture) {
+  await showFile(page, page.locator(".stream .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html }), "html");
+  const frame = page.frameLocator(".fv-html");
+  await page.locator(".pick-launch").click();
+  await pickTarget(page, width, frame.locator("h1"));
+  await page.locator(".ann-note textarea").fill("标题字号再大一点");
+  await page.locator(".ann-note button[type=submit]").click();
+  await pickTarget(page, width, frame.getByRole("link"));
+  if (await frame.locator(":target").count()) throw new Error("Picking followed a preview link");
+  await page.locator(".ann-note").getByText("取消", { exact: true }).click();
+  await page.locator(".pick-tools").getByText("框选区域", { exact: true }).click();
+  const rect = (await frame.locator("#maintenance").boundingBox())!;
+  const start = { x: rect.x + 8, y: rect.y + 6 };
+  await dragSelection(page, width, start, { x: start.x + Math.min(rect.width - 20, 210), y: start.y + 46 });
+  await page.locator(".ann-note textarea").fill("这段维护记录需要分行");
+}
+
 const views = {
+  "page-element": {
+    route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
+    ready: ".pick-label",
+    targets: { "element outline": ".pick-outline", "element label": ".pick-label", "picker toolbar": ".pick-tools" },
+    prepare: async (page, width) => {
+      const target = page.locator(".stream .msg-files a[download]").first();
+      await target.scrollIntoViewIfNeeded();
+      await page.locator(".pick-launch").click();
+      if (width === "phone") await target.tap();
+      else await target.hover();
+      await page.locator(".pick-label").waitFor();
+      if (width === "phone") await target.tap();
+      else await target.click();
+      await page.locator(".ann-note textarea").fill("附件链接旁显示文件大小");
+      await page.locator(".ann-note button[type=submit]").click();
+      if (await page.locator(".fv-body").count()) throw new Error("Picking opened the attachment");
+      const next = page.locator(".stream .msg-files a[download]").nth(1);
+      if (width === "phone") await next.tap();
+      else await next.hover();
+    },
+  },
+  "preview-region": {
+    route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
+    ready: ".pick-overlay .ann-note",
+    targets: { "selected heading": ".pick-pin", "region": ".pick-outline", "region note": ".pick-overlay .ann-note" },
+    prepare: previewPicks,
+  },
   "image-annotation": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
     ready: ".ann-note textarea",
     targets: { "drawing surface": ".ann-photo canvas", "drawing tools": ".ann-tools", "annotation note": ".ann-note" },
-    prepare: (page, width) => showAnnotation(page, width, false),
+    prepare: (page, width) => showAnnotation(page, width),
   },
   "annotation-tray": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
     ready: ".ann-sheet .ann-row",
     targets: { "annotation sheet": ".ann-sheet", "annotation rows": ".ann-row" },
-    prepare: (page, width) => showAnnotation(page, width, true),
+    prepare: showAnnotation,
   },
   code: {
     route: { view: "home" },
@@ -1802,7 +1867,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     isMobile: phone, hasTouch: phone, deviceScaleFactor: 1, serviceWorkers: "block",
   });
   const view: View = views[name];
-  page.setDefaultTimeout(view.after !== undefined || mode.kind === "screenshot" || name.startsWith("workbench-") || name.startsWith("flows") || name.startsWith("project-") || name.startsWith("new-") || name === "usage" ? 20_000 : 0);
+  page.setDefaultTimeout(name === "page-element" || name === "preview-region" || view.after !== undefined || mode.kind === "screenshot" || name.startsWith("workbench-") || name.startsWith("flows") || name.startsWith("project-") || name.startsWith("new-") || name === "usage" ? 20_000 : 0);
   const pageError = new Promise<never>((_, reject) => {
     page.on("pageerror", reject);
     page.on("crash", () => reject(new Error("Chromium page crashed")));
@@ -1879,7 +1944,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await loadImages(page.locator(".att-image img"));
       if (name === "ticket" && !phone) await page.locator(".ticket-jump button").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
     }
-    const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
+    const phoneNavigation: LayoutTargets = name === "preview-region" ? { "preview navigation": ".fv-header" } : { "bottom navigation": ".tabbar" };
+    const navigation: LayoutTargets = phone ? phoneNavigation : { "page rail": ".side" };
+    const targets = { ...navigation, ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
     const checkBubbles = name === "code" || name === "daily" || name === "pane-layout";
     if (mode.kind === "check" && checkBubbles) issues.push(...await checkBrainBubbles(page, phone));
@@ -1905,7 +1972,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           await page.locator('[role="menu"]').waitFor();
         }
         const narrowIssues = [
-          ...await page.evaluate(layoutProblems, { width: pixels, targets: { "bottom navigation": ".tabbar" } }),
+          ...await page.evaluate(layoutProblems, { width: pixels, targets: phoneNavigation }),
           ...await page.evaluate(boardToolbarProblems),
           ...await page.evaluate(topicRowProblems),
         ];
