@@ -338,6 +338,15 @@ const views = {
     targets: conversation,
     prepare: openAggregateOnPhone,
   },
+  "conversation-hold": {
+    route: { view: "conversations", conversation: null, scope: { kind: "code" } },
+    ready: ".conversation-hold .card-actions",
+    targets: { "held command card": ".conversation-hold", "hold actions": ".conversation-hold .card-actions" },
+    prepare: async (page, width) => {
+      if (width === "phone") await openAggregateOnPhone(page, width);
+      await page.locator(".conversation-hold .card-actions").first().evaluate((actions) => actions.scrollIntoView({ block: "center" }));
+    },
+  },
   "repository-list": {
     route: { view: "code", conversation: null },
     ready: '.repository-row[data-project="repo:demo/garden-notes"] .repository-row-link',
@@ -1569,7 +1578,7 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
       const required = aggregate ? [
         ".day", ".msg--me .topic-label", ".sent-quote", ".att-image img", ".msg-text li code", ".msg-text li a",
         ".sysline--note", ".delivery .msg-files", ".msg--brain .msg-who a.message-quote", ".conversation-chains .start-actions",
-        ".question-card", ".brain-status", ".sysline-reason",
+        ".conversation-hold", ".question-card", ".brain-status", ".sysline-reason",
       ] : [];
       for (const selector of [...required, ".chat-message.msg--me:has(.msg-text) .chat-meta .message-quote:not([aria-haspopup])", ".chat-meta button[aria-haspopup]"]) {
         if (!stream.querySelector(selector)) issues.push(`Stream fixture is missing ${selector}`);
@@ -1873,6 +1882,13 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       const chain = page.locator(".conversation-chains").first();
       await chain.scrollIntoViewIfNeeded();
       await checkStartActions(page, ".conversation-chains .conversation-chain-row .start-actions");
+      const actions = page.locator(".conversation-hold .card-actions").first();
+      await actions.waitFor();
+      await actions.scrollIntoViewIfNeeded();
+      const labels = await actions.locator("button").allTextContents();
+      if (labels.join(",") !== "确认,拒绝") throw new Error(`The conversation hold card shows ${labels.join(",")} instead of 确认,拒绝`);
+      const box = await actions.boundingBox();
+      if (box === null || box.x < 0 || box.x + box.width > viewports[width].width) throw new Error("The conversation hold card actions leave the viewport");
     }
     if (mode.kind === "check") {
       if (issues.length > 0) throw new Error(issues.join("\n"));

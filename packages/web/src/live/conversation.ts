@@ -141,6 +141,8 @@ export function unsettled(entry: ConversationEntry, finished: ReadonlySet<string
       return !finished.has(entry.turn);
     case "question":
       return entry.answer === null;
+    case "hold":
+      return entry.state === "waiting";
     case "notice":
     case "delivery":
     case "chains":

@@ -24,6 +24,8 @@ import {
   type EntryUpdate,
   finishedStates,
   type HistoryItem,
+  type Hold,
+  type HoldEntryState,
   type HubToBrain,
   isPrivateAppToolEvent,
   type MemoryBrief,
@@ -197,6 +199,7 @@ export interface ConversationServiceOptions {
   readonly commands: CommandService;
   readonly tickets: TicketService;
   readonly startCards?: () => import("@super-agent2/protocol").StartCard[];
+  readonly hold?: (command: string) => Hold | undefined;
   readonly memory?: MemoryBriefing;
   readonly archiveMilliseconds?: number | undefined;
   readonly order?: () => readonly Provider[] | undefined;
@@ -227,6 +230,7 @@ export const brainRestartedReason = text("turn.reason.brainRestarted");
 export const brainAbsentReason = text("turn.reason.brainAbsent");
 
 const titleLength = 80;
+const holdCardLimit = 600;
 const candidateSummaryLength = 320;
 const recoveredReason = "recovered after a restart";
 
@@ -362,6 +366,11 @@ function toEntry(row: EntryRow): ConversationEntry {
       });
     case "chains":
       return ConversationEntry.parse({ ...base, kind: "chains", turn: row.turn_id, chains: body.chains });
+    case "hold":
+      return ConversationEntry.parse({
+        ...base, kind: "hold", turn: row.turn_id, command: body["command"], fingerprint: body["fingerprint"], target: body["target"], account: body["account"],
+        cwd: body["cwd"] ?? null, text: body.text, cut: body["cut"], description: body["description"], state: body.state,
+      });
     case "question":
       return ConversationEntry.parse({ ...base, kind: "question", turn: row.turn_id, questions: body.questions, answer: body.answer ?? null });
     case "notice":
@@ -423,6 +432,8 @@ function historyItem(raw: unknown, reference: (id: number) => string | undefined
       return { kind: "owner", text: entry.text, attachments: forBrain(entry.attachments) };
     case "chains":
       return { kind: "notice", text: "[hub] Start cards were shown to the owner." };
+    case "hold":
+      return { kind: "notice", text: `[hub] The confirmation card for the held command ${entry.command} was shown to the owner in this conversation (${entry.state}).` };
     case "question":
       return { kind: "notice", text: JSON.stringify({ questions: entry.questions, answer: entry.answer }) };
     case "notice":
@@ -439,7 +450,7 @@ function historyItem(raw: unknown, reference: (id: number) => string | undefined
 function heldPrompt(command: CommandRecord, output: string, conversation: string): string {
   return [
     `[hub] The command ${command.id} that was held for the owner's confirmation has an outcome.`,
-    `The command was originally requested in topic ${conversation}.`,
+    `The command was requested in this topic (${conversation}), where the owner saw its confirmation card.`,
     commandReport(command, output),
     "Tell the owner what happened and carry on from there.",
   ].join("\n");
@@ -743,6 +754,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       case "tool":
       case "question":
       case "chains":
+      case "hold":
         return undefined;
       case "owner":
         item = { kind: "owner", text: entry.text, attachments: forBrain(entry.attachments) };
@@ -1288,16 +1300,59 @@ export function createConversationService(options: ConversationServiceOptions): 
     }
   };
 
+  const holdCardId = (command: string) => `hold-${command}`;
+
+  const holdStateOf = (command: CommandRecord, hold: Hold): HoldEntryState =>
+    hold.answer ?? (command.state === "held" ? "waiting" : "withdrawn");
+
+  const syncHold = (command: CommandRecord) => {
+    const id = holdCardId(command.id);
+    const row = selectEntry.get(id);
+    const hold = options.hold?.(command.id);
+    if (row === undefined || hold === undefined) {
+      return;
+    }
+    const body = JSON.parse(EntryRow.parse(row).body) as Record<string, unknown>;
+    const state = holdStateOf(command, hold);
+    if (body["state"] !== state) {
+      updateBody.run(JSON.stringify({ ...body, state }), id);
+      emitEntry(id);
+    }
+  };
+
+  const showHold = (command: CommandRecord, conversation: string) => {
+    const hold = options.hold?.(command.id);
+    if (hold === undefined) {
+      return;
+    }
+    if (selectEntry.get(holdCardId(command.id)) !== undefined) {
+      syncHold(command);
+      return;
+    }
+    const characters = [...command.command];
+    const cut = characters.length > holdCardLimit;
+    addEntry({
+      id: holdCardId(command.id), conversation, kind: "hold", turn: runningTurnOf(conversation)?.id ?? null,
+      body: {
+        command: command.id, fingerprint: hold.fingerprint, target: command.target, account: command.account, cwd: command.cwd,
+        text: cut ? `${characters.slice(0, holdCardLimit - 1).join("")}…` : command.command, cut, description: hold.description, state: holdStateOf(command, hold),
+      },
+    });
+  };
+
   const reportHeld = (command: CommandRecord) => {
     const row = selectBrainCommand.get(command.id);
     if (row === undefined) {
       return;
     }
     const value = BrainCommandRow.parse(row);
+    const topic = corrections.resolve(value.conversation_id);
     if (command.state === "held") {
       markHeld.run(command.id);
+      if (topic !== undefined) showHold(command, topic);
       return;
     }
+    syncHold(command);
     if (value.held === 0 || value.reported === 1 || !finishedStates.includes(command.state)) {
       return;
     }
@@ -1306,8 +1361,19 @@ export function createConversationService(options: ConversationServiceOptions): 
       .output(command.id)
       .map((chunk) => chunk.data)
       .join("");
-    tell(null, text("notice.heldOutcome", { state: text(`command.state.${command.state}`), command: command.command }), heldPrompt(command, output, value.conversation_id));
+    const notice = text("notice.heldOutcome", { state: text(`command.state.${command.state}`), command: command.command });
+    const prompt = heldPrompt(command, output, value.conversation_id);
+    if (topic === undefined) {
+      tell(null, notice, prompt);
+    } else {
+      postHubEntry({ conversation: topic, kind: "notice", turn: null, body: { text: notice }, prompt });
+    }
   };
+
+  for (const row of connection.prepare("SELECT body FROM conversation_entries WHERE kind = 'hold' AND json_extract(body, '$.state') = 'waiting'").all()) {
+    const command = commands.get(z.string().parse(JSON.parse(z.string().parse(row["body"]))["command"]));
+    if (command !== undefined) syncHold(command);
+  }
 
   const unsubscribeCommands = commands.subscribe((event) => {
     if (event.type === "command") {
@@ -1800,6 +1866,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       const record = commands.get(command);
       if (record?.state === "held") {
         markHeld.run(command);
+        showHold(record, topic);
       }
     },
     linked: () => link !== undefined,

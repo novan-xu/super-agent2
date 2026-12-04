@@ -1,5 +1,6 @@
 import { ConversationChains } from "./ConversationChains.js";
-import { initialWaiting, type WaitingState } from "../live/waiting.js";
+import { ConversationHold } from "./ConversationHold.js";
+import { initialWaiting, type Verdict, type WaitingState } from "../live/waiting.js";
 import { awaitingTopics, isWaiting, openTickets, summarize } from "../live/repository-summary.js";
 import type { Project } from "../live/workspace-links.js";
 import type { Ticket } from "@super-agent2/protocol";
@@ -267,6 +268,7 @@ export interface ConversationViewProps {
   readonly tickets?: readonly Ticket[];
   readonly stopTicket?: (ticket: number) => Promise<boolean>;
   readonly startChains?: (keys: readonly string[], fingerprints: Readonly<Record<string, string>>) => void;
+  readonly answerHold?: (key: string, verdict: Verdict) => void;
   readonly conversation: string | null;
   readonly focusEntry?: string | undefined;
   readonly scope: TopicScope;
@@ -433,7 +435,7 @@ export function ConversationView(props: ConversationViewProps) {
         {props.transferContent === undefined ? <>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
-          move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} stopTicket={props.stopTicket} />
+          move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} />
         <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
           quote={quotes[draftKey]} clearQuote={clearQuote}
           routing={conversation === null && props.previewStream !== undefined ? {
@@ -463,7 +465,7 @@ type VisibleEntry = Exclude<ConversationEntry, { kind: "tool" }>;
 
 function previewOf(entry: VisibleEntry): string {
   const fallback = entry.kind === "owner" ? entry.attachments[0]?.name : entry.kind === "delivery" ? entry.title.zh : undefined;
-  return ((entry.kind === "question" ? entry.questions.map((question) => question.prompt).join("；") : entry.kind === "chains" ? "" : entry.text?.trim()) || fallback || text("conversation.quote")).slice(0, 240);
+  return ((entry.kind === "question" ? entry.questions.map((question) => question.prompt).join("；") : entry.kind === "chains" || entry.kind === "hold" ? "" : entry.text?.trim()) || fallback || text("conversation.quote")).slice(0, 240);
 }
 
 function toneOf(id: string): number {
@@ -480,6 +482,7 @@ interface TopicStreamProps {
   readonly tickets?: readonly Ticket[] | undefined;
   readonly stopTicket?: (ticket: number) => Promise<boolean>;
   readonly startChains?: ((keys: readonly string[], fingerprints: Readonly<Record<string, string>>) => void) | undefined;
+  readonly answerHold?: ((key: string, verdict: Verdict) => void) | undefined;
   readonly streamKey: string;
   readonly focusEntry?: string | undefined;
   readonly state: ConversationState | null;
@@ -512,7 +515,7 @@ function restoreStreamTop(element: HTMLElement, top: number, following: RefObjec
   return element.scrollTop;
 }
 
-export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
+export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, answerHold, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const mediaScrollTop = useRef<number | null>(null);
   const restoredScroll = useRef<{ readonly top: number; applied: number } | null>(null);
@@ -670,9 +673,10 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
           const match = entry?.kind === "owner" ? entry.possibleMatch : undefined;
           const source = entry?.kind === "owner" && entry.quotedMessage !== undefined ? previews.get(entry.quotedMessage) : undefined;
           if (entry?.kind === "chains" && waiting !== undefined && startChains !== undefined) return <div key={item.key} className="stream-item"><ConversationChains entry={entry} waiting={waiting} tickets={tickets ?? []} start={startChains} stop={stopTicket} /></div>;
+          if (entry?.kind === "hold" && waiting !== undefined && answerHold !== undefined) return <div key={item.key} data-entry={entry.id} className="stream-item"><ConversationHold entry={entry} waiting={waiting} answer={answerHold} /></div>;
           return <div key={item.key} data-entry={entry?.id} className="stream-item"><StreamEntry item={item} thisYear={thisYear} topic={id === undefined ? undefined : topicLabel(id)}
             onQuestionSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))}
-            quote={entry === undefined || entry.kind === "question" || entry.kind === "chains" ? undefined : () => selectQuote(entry)}
+            quote={entry === undefined || entry.kind === "question" || entry.kind === "chains" || entry.kind === "hold" ? undefined : () => selectQuote(entry)}
             move={entry?.kind !== "owner" ? undefined : () => openEdit({ source: entry.conversation, message: entry.id })}
             split={canSplit ? () => move(entry.conversation, entry.id, null) : undefined}
             quoted={entry?.kind === "owner" && entry.quotedMessage !== undefined ? (

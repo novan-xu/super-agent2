@@ -639,7 +639,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       {inConversation || inTransfer ? (
         <ConversationView
           mediaOpen={mediaOpen}
-          waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
+          waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)} answerHold={cardActions.answer}
           conversation={conversationId}
           focusEntry={isTopic ? route.entry : undefined}
           scope={scope}
@@ -695,7 +695,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
             flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged}
             conversation={flowTopic === null ? null : <ConversationView key={flowTopic}
               mediaOpen={mediaOpen}
-              waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)}
+              waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)} answerHold={cardActions.answer}
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}
               hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}

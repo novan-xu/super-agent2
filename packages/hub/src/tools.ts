@@ -924,10 +924,11 @@ function outputText(commands: CommandService, id: string, after = 0): { text: st
 
 function heldText(command: CommandRecord): string {
   return [
-    `${commandSummary(command)} It is held until the owner confirms it on the web page.`,
+    `${commandSummary(command)} It is held until the owner confirms it.`,
     `Command: ${command.command}`,
     `Why it is held: ${command.reason ?? ""}`,
-    "It has not run. You cannot confirm it yourself. Tell the owner it is waiting for their confirmation.",
+    "It has not run. A confirmation card with 确认 and 拒绝 buttons is now in this conversation, and also in 工作台's 等你.",
+    "You cannot confirm it yourself, and a typed reply such as 确认 does not release it. Tell the owner the card is in this conversation and that they confirm or decline it there.",
     "You will be told the outcome in this conversation once the owner has answered.",
   ].join("\n");
 }

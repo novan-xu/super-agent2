@@ -4,6 +4,7 @@ import { Attachment, AttachmentId } from "./attachments.js";
 import { Questions, QuestionAnswers, QuestionWithdrawalReason } from "./questions.js";
 import { GeneratedText } from "./generated.js";
 import { ProjectName } from "./repositories.js";
+import { GitHubAccount, TargetName } from "./commands.js";
 
 export const providers = ["gpt", "claude", "deepseek"] as const;
 export const Provider = z.enum(providers);
@@ -147,7 +148,26 @@ export type ToolEntry = z.infer<typeof ToolEntry>;
 export const ChainsEntry = z.object({ ...entryBase, kind: z.literal("chains"), turn: z.string(), chains: z.array(z.object({ ticket: z.number().int().positive(), fingerprint: z.string().regex(/^[0-9a-f]{64}$/) })) });
 export type ChainsEntry = z.infer<typeof ChainsEntry>;
 
-export const ConversationEntry = z.discriminatedUnion("kind", [OwnerEntry, NoticeEntry, DeliveryEntry, TextEntry, ToolEntry, QuestionEntry, ChainsEntry]);
+export const HoldEntryState = z.enum(["waiting", "released", "refused", "withdrawn"]);
+export type HoldEntryState = z.infer<typeof HoldEntryState>;
+
+export const HoldEntry = z.object({
+  ...entryBase,
+  kind: z.literal("hold"),
+  turn: z.string().nullable(),
+  command: z.string().min(1),
+  fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+  target: TargetName,
+  account: GitHubAccount,
+  cwd: z.string().nullable(),
+  text: z.string(),
+  cut: z.boolean(),
+  description: z.string(),
+  state: HoldEntryState,
+});
+export type HoldEntry = z.infer<typeof HoldEntry>;
+
+export const ConversationEntry = z.discriminatedUnion("kind", [OwnerEntry, NoticeEntry, DeliveryEntry, TextEntry, ToolEntry, QuestionEntry, ChainsEntry, HoldEntry]);
 export type ConversationEntry = z.infer<typeof ConversationEntry>;
 
 export const BrainStatus = z.object({
