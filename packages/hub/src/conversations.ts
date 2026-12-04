@@ -99,9 +99,11 @@ export interface ConversationService {
   readonly topics: TopicContext;
   previewStream(request: StreamPreviewRequest, signal?: AbortSignal): Promise<StreamPreview>;
   sendToStream(topic: string | undefined, message: string, attachments: readonly Attachment[], options?: StreamSendOptions): Promise<StreamEntry | undefined>;
-  sendToNewDailyTopic(message: string, record: (topic: string) => void, origin: "todo", source?: OwnerMessageSource): StreamEntry;
+  sendTodoHandoff(message: string, routingText: string, record: (topic: string) => void, source?: OwnerMessageSource): StreamEntry;
   sendOwner(request: OwnerSend): Promise<SendOutcome>;
   readQuote(conversation: string, id: string, offset: number): { text: string; next: number | null } | undefined;
+  needsClassification(conversation: string): boolean;
+  classifyTopic(conversation: string, turn: string, scope: TopicScope): string | undefined;
   assignRepository(conversation: string, turn: string, repository: string | null, topic?: string): string | undefined;
   interrupt(id: string): Conversation | undefined;
   rename(id: string, title: string): TopicEdit<string>;
@@ -482,9 +484,12 @@ export function createConversationService(options: ConversationServiceOptions): 
   const router = createTopicRouter(options.database, { clock, ...options.routing });
   const schedules = scheduleAccess(options.database);
   const selectConversation = connection.prepare("SELECT * FROM conversations WHERE id = ?");
+  const unclassifiedTopic = connection.prepare("SELECT 1 FROM conversations WHERE id = ? AND needs_classification = 1");
+  const needsClassification = (id: string) => unclassifiedTopic.get(id) !== undefined;
+  const classificationPrompt = "[hub] This to-do topic is unclassified. Call classify_topic with daily or code before taking action. For code, include the repository only if clear.";
   const assignTopicRepository = connection.prepare(`
     UPDATE conversations SET needs_repository = 0, repository = ?, updated_at = ?
-    WHERE id = ? AND system = 0 AND code_system = 0 AND merged_into IS NULL
+    WHERE id = ? AND system = 0 AND code_system = 0 AND merged_into IS NULL AND needs_classification = 0
       AND (repository IS NULL OR ? IS NULL OR repository = ? COLLATE NOCASE)
       AND NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND light IS NULL AND coalesce(repository, project) IS NOT ? COLLATE NOCASE)
       AND NOT EXISTS (SELECT 1 FROM topic_merges WHERE source = conversations.id OR destination = conversations.id)
@@ -996,6 +1001,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     const turn = toTurn(row);
     let continuation: string | undefined;
     let chainEntry: string | undefined;
+    let fellBack = false;
     connection.exec("BEGIN IMMEDIATE");
     try {
       if (restarting && row.ticket_writes_revoked === 0) {
@@ -1014,6 +1020,10 @@ export function createConversationService(options: ConversationServiceOptions): 
       };
       const selected = cards.filter((card) => card.startable && [...changed].some((ticket) => dependsOn(ticket, card.ticket.id)));
       if (selected.length > 0) chainEntry = writeEntry({ conversation: turn.conversation, kind: "chains", turn: id, body: { chains: selected.map((card) => ({ ticket: card.ticket.id, fingerprint: card.fingerprint })) } });
+      if (continuation === undefined && needsClassification(turn.conversation)) {
+        connection.prepare("UPDATE conversations SET needs_classification = 0 WHERE id = ?").run(turn.conversation);
+        fellBack = true;
+      }
       finishTurn.run(outcome, reason, clock.now(), id);
       topics.finish(turn.conversation, id, outcome);
       if (applied && mailReviewOf(turn.conversation, id) === undefined) {
@@ -1026,6 +1036,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       connection.exec("ROLLBACK");
       throw error;
     }
+    if (fellBack) options.routing?.report?.(`To-do topic ${turn.conversation} defaulted to daily at the end of turn ${id} (${outcome}).`);
     emitTurn(id);
     if (continuation !== undefined) emitEntry(continuation);
     if (chainEntry !== undefined) emitEntry(chainEntry);
@@ -1288,6 +1299,7 @@ export function createConversationService(options: ConversationServiceOptions): 
           type: "prepared",
           request: message.request,
           session: given,
+          ...(topic?.["needs_classification"] === 1 ? { classificationPrompt } : {}),
           history: snapshot || message.steer ? [] : history(message.conversation, session?.through ?? 0, exclude, !structured),
           memory: brief,
           ...(snapshot ? { seed: topics.seed(message.conversation, exclude, message.continuing === true) } : {}),
@@ -1530,6 +1542,9 @@ export function createConversationService(options: ConversationServiceOptions): 
       if (conversation === undefined) {
         const topic = openTopic(at, titleOf(message, attachments), scope, repository);
         conversation = toConversation(selectConversation.get(topic));
+      }
+      if (origin === "todo" && repository === null) {
+        connection.prepare("UPDATE conversations SET needs_classification = 1 WHERE id = ?").run(conversation.id);
       }
       writeOwner(conversation, message, attachments, { id, at, possibleMatch: match?.id, origin, delegated, ownerSession });
       if (proposal !== undefined) router.record(id, conversation.id, scope.kind, proposal, at, { ownerChanged, ownerPlaced: pending === undefined });
@@ -1810,7 +1825,11 @@ export function createConversationService(options: ConversationServiceOptions): 
       return { proposal: RoutingProposal.parse(proposal), title: destination?.title ?? null };
     },
     sendToStream: (topic, message, attachments, options) => streamSend(randomUUID(), topic, message, attachments, options),
-    sendToNewDailyTopic: (message, record, origin, source) => placeOwner(randomUUID(), clock.now(), { ...source, message, attachments: [], scope: { kind: "daily" } }, undefined, { repository: null, record, origin }),
+    sendTodoHandoff: (message, routingText, record, source) => {
+      const repository = router.repositoryForTodo(routingText);
+      const scope: TopicScope = repository === null ? { kind: "daily" } : { kind: "repository", repository };
+      return placeOwner(randomUUID(), clock.now(), { ...source, message, attachments: [], scope }, undefined, { repository, record, origin: "todo" });
+    },
     sendOwner,
     readQuote: (conversation, id, offset) => {
       const quote = hasQuote.get(conversation, id) === undefined ? undefined : quoteOf(id);
@@ -1825,10 +1844,26 @@ export function createConversationService(options: ConversationServiceOptions): 
       }
       return { text: text.slice(offset, end), next: end < text.length ? end : null };
     },
+    needsClassification,
+    classifyTopic: (conversation, turn, scope) => {
+      if (!link?.ready || assignmentTurn.get(turn, conversation) === undefined) return "An active topic turn is required.";
+      const repository = scope.kind === "repository" ? scope.repository : null;
+      const result = connection.prepare(`
+        UPDATE conversations SET needs_classification = 0, repository = ?, needs_repository = ?, updated_at = ?
+        WHERE id = ? AND needs_classification = 1 AND merged_into IS NULL
+          AND NOT EXISTS (SELECT 1 FROM topic_merges WHERE source = conversations.id OR destination = conversations.id)
+      `).run(repository, Number(scope.kind === "code"), clock.now(), conversation);
+      if (result.changes === 0) return "Only an unclassified to-do topic without a pending merge can be classified.";
+      changeTopicHistory.run();
+      if (repository !== null) options.worked?.(repository);
+      announce(conversation);
+      return undefined;
+    },
     assignRepository: (conversation, turn, repository, target = conversation) => {
       if (link?.ready !== true || assignmentTurn.get(turn, conversation) === undefined) return "An active topic turn is required.";
       const topic = rawGet(target);
       if (topic === undefined) return "Topic not found.";
+      if (needsClassification(target)) return "Use classify_topic in the unclassified to-do topic first.";
       if (topic.system === true) return "System topics cannot be moved.";
       if (topic.mergedInto !== undefined) return "Merged topics cannot be moved.";
       if (corrections.pending(target)) return "Topics with a pending merge cannot be moved.";

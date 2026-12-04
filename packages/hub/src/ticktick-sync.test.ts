@@ -82,7 +82,7 @@ function start() {
   database = openDatabase({ dataDir, clock });
   todos = createTodos(database, clock, {
     get: () => undefined,
-    sendToNewDailyTopic: () => { throw new Error("Unexpected brain call"); },
+    sendTodoHandoff: () => { throw new Error("Unexpected brain call"); },
   });
   sync = createTickTickSync({ database, clock, todos, gateway, ticker: () => () => undefined, changed: () => undefined });
 }

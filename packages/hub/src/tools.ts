@@ -42,6 +42,7 @@ import {
   ticketReferencePattern,
   ticketKinds,
   taskKinds,
+  isAppWriteTool,
   isPrivateAppTool,
   isTodoTool,
   TicketWorkstream, type LocalProjectDeclared, projectLevel,
@@ -114,6 +115,31 @@ const HandoverArguments = z.strictObject({
   ownerRequested: z.literal(true).describe("Set only when the owner explicitly asks to move the message.").optional(),
 });
 const AssignRepositoryArguments = z.strictObject({ repository: ProjectName.describe("A repository as owner/name or a local project as local:<slug>").nullable(), topic: ConversationId.optional() });
+const ClassifyTopicArguments = z.strictObject({
+  kind: z.enum(["daily", "code"]),
+  repository: ProjectName.optional(),
+}).refine(({ kind, repository }) => kind === "code" || repository === undefined);
+const classifyTopicDefinition = {
+  name: "classify_topic",
+  description: "Classify this to-do hand-off as daily or code. For code, optionally give a repository as owner/name or an active local project as local:<slug>.",
+  inputSchema: z.toJSONSchema(ClassifyTopicArguments, { io: "input" }),
+};
+const classificationLookups = new Set([
+  "classify_topic", "read_topic_board", "read_topic_history", "search_topic_history", "read_seed_material",
+  "read_quote", "read_command", "recall", "list_tickets", "read_ticket", "todo_lookup", "list_open_questions",
+  "read_allowance", "list_schedules", "read_flow", "read_hub_state", "transfer_lookup",
+]);
+
+function canInspectBeforeClassification(name: string, args: Record<string, unknown>): boolean {
+  if (name !== "run_command") return classificationLookups.has(name) || (isPrivateAppTool(name) && !isAppWriteTool(name));
+  const command = args["command"];
+  if (typeof command !== "string") return false;
+  const line = command.trim();
+  return /^(?:pwd|rg --files|git status(?: --short)?|git remote -v|git log -1(?: --oneline)?|git ls-files)$/.test(line)
+    || /^(?:ls(?: -[al]{1,2})?|cat)(?: [\w./][\w./-]*)*$/.test(line)
+    || /^gh repo view(?: [\w.-]+\/[\w.-]+)?(?: --json [A-Za-z,]+)?$/.test(line);
+}
+
 const SetTopicTitleArguments = z.strictObject({
   title: z.string().trim().min(1).max(80).describe("A short, single-line title in the owner's language"),
 });
@@ -1729,6 +1755,10 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     }
     const { name } = parsed.data;
     const args = parsed.data.arguments ?? {};
+    if (conversation !== undefined && conversations.needsClassification(conversation) && !canInspectBeforeClassification(name, args)) {
+      const text = "Call classify_topic with daily or code before taking action in this to-do topic. For repository inspection, use a simple command such as ls, cat README.md, git status, git ls-files, or gh repo view.";
+      return { status: 200, body: resultBody(id, { content: [{ type: "text", text }], isError: true }) };
+    }
     const review = reviewOf(conversation, turn);
     if (review !== undefined) {
       const triage = options.mailTriage;
@@ -1898,6 +1928,22 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           : { text: "An active turn, a message eligible for handover, and a valid destination are required.", isError: true };
         break;
       }
+      case "classify_topic": {
+        const given = ClassifyTopicArguments.safeParse(args);
+        if (!given.success || conversation === undefined || turn === undefined || aborted.aborted) {
+          result = { text: "Use classify_topic in the active to-do turn with kind daily or code and an optional repository for code.", isError: true };
+          break;
+        }
+        const { kind, repository } = given.data;
+        const unknown = unknownLocalProject(repository);
+        if (unknown !== undefined) {
+          result = unknown;
+          break;
+        }
+        const error = conversations.classifyTopic(conversation, turn, repository === undefined ? { kind } : { kind: "repository", repository });
+        result = error === undefined ? { text: `Topic classified as ${kind}.` } : { text: error, isError: true };
+        break;
+      }
       case "set_topic_repository": {
         const args = AssignRepositoryArguments.safeParse(parsed.data.arguments);
         if (conversation === undefined || turn === undefined || aborted.aborted || !args.success) {
@@ -1967,6 +2013,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const active = providerFor(conversation, turn, aborted) !== undefined;
         const peers = owner && options.tickets !== undefined ? options.handoffs?.peers() ?? [] : [];
         return [...definitions(gateway, appWritesFor(conversation, turn, aborted) !== undefined, options.transferTools !== undefined && owner),
+          ...(active && conversation !== undefined && conversations.needsClassification(conversation) ? [classifyTopicDefinition] : []),
           ...(owner ? ownerActions?.definitions ?? [] : []),
           ...(peers.length > 0 ? [handoffDefinition(peers)] : []),
           ...(options.todoTools !== undefined && active ? todoDefinitions(owner) : [])];

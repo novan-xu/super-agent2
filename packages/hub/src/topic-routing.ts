@@ -77,6 +77,7 @@ export interface TopicRouter {
   route(message: RoutingMessage, options?: RouteOptions): Promise<Routing>;
   routeNow(message: RoutingMessage, reason: string): Routing;
   repositoryFor(text: string, scope: TopicScope): string | null;
+  repositoryForTodo(text: string): string | null;
   recentlyArchived(topic: string): boolean;
   cappedTopic(repository: string | null, proposed: string | undefined, scores: Scores): string | undefined;
   cappedHandover(repository: string | null, source: string, message: string, at: number): string | undefined;
@@ -125,7 +126,7 @@ const ItemRow = EntryRow.extend({ streaming: z.number().int().optional() });
 const Id = z.object({ id: z.string() });
 const Conversation = z.object({ conversation_id: z.string() });
 const Repository = z.object({ repository: z.string() });
-const LocalProjectRow = z.object({ id: z.string(), name: z.string() });
+const RepositoryAlias = z.object({ id: z.string(), name: z.string() });
 const StoredVector = z.object({ vector: z.instanceof(Uint8Array).refine((bytes) => bytes.byteLength > 0 && bytes.byteLength % 4 === 0) });
 const Body = z.looseObject({
   text: z.string().optional(),
@@ -196,19 +197,17 @@ function escaped(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function namedRepository(text: string, known: readonly string[], aliases: ReadonlyMap<string, string> = new Map()): string | null {
+export function namedRepository(text: string, known: readonly string[], aliases: ReadonlyMap<string, string> = new Map(), handoff = false): string | null {
   const lowered = text.toLowerCase();
   const found = new Map<string, string>();
   for (const repository of known) {
     const full = repository.toLowerCase();
     const name = isLocalProjectId(full) ? full.slice(localProjectPrefix.length) : full.slice(full.indexOf("/") + 1);
     const alias = aliases.get(full)?.trim().toLowerCase();
-    if (alias !== undefined && alias.length > 1 && lowered.includes(alias)) {
-      found.set(full, repository);
-      continue;
-    }
-    const whole = (value: string) => new RegExp(`(?<![\\w./-])${escaped(value)}(?![\\w/-]|\\.\\w)`).test(lowered);
-    if (whole(full) || whole(name)) {
+    const prefix = handoff ? "(?<!local:)" : "";
+    const whole = (value: string) => new RegExp(`${prefix}(?<![\\w./-])${escaped(value)}(?![\\w/-]|\\.\\w)`).test(lowered);
+    const aliasMatch = alias && (handoff ? whole(alias) : alias.length > 1 && lowered.includes(alias));
+    if (whole(full) || whole(name) || aliasMatch) {
       found.set(full, repository);
     }
   }
@@ -274,6 +273,7 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
     UNION SELECT id FROM local_projects WHERE active = 1
   `);
   const localProjectNames = connection.prepare("SELECT id, name FROM local_projects WHERE active = 1");
+  const repositoryAliases = connection.prepare("SELECT repository AS id, alias AS name FROM repositories WHERE alias IS NOT NULL");
   const insertDecision = connection.prepare(`
     INSERT INTO routing_decisions (
       entry, decided_at, scope, candidates, configuration, fallback_reason, rule, topic, placed_in, best_topic, best_score, runner_up_score,
@@ -594,7 +594,7 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
     }
   };
 
-  const repositoryFor = (text: string, scope: TopicScope, topics?: readonly { readonly repository: string | null }[]): string | null => {
+  const repositoryFor = (text: string, scope: TopicScope, topics?: readonly { readonly repository: string | null }[], handoff = false): string | null => {
     if (scope.kind === "repository") {
       return scope.repository;
     }
@@ -612,11 +612,11 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
         known.set(name.toLowerCase(), name);
       }
     }
-    const aliases = new Map(localProjectNames.all().map((row) => {
-      const project = LocalProjectRow.parse(row);
-      return [project.id.toLowerCase(), project.name] as const;
+    const aliases = new Map([...localProjectNames.all(), ...(handoff ? repositoryAliases.all() : [])].map((row) => {
+      const alias = RepositoryAlias.parse(row);
+      return [alias.id.toLowerCase(), alias.name] as const;
     }));
-    return namedRepository(text, [...known.values()], aliases);
+    return namedRepository(text, [...known.values()], aliases, handoff);
   };
 
   const finish = (context: Context, { decision: decided, scores }: Evaluation, shadow: Evaluation | null, fallback: string | null): Routing => ({
@@ -708,6 +708,7 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
 
   return {
     repositoryFor,
+    repositoryForTodo: (text) => repositoryFor(text, { kind: "code" }, undefined, true),
     recentlyArchived: (id) => recentlyArchived.get(id, archiveCutoff()) !== undefined,
     cappedTopic: (repository, proposed, scores) => {
       const active = repositoryTopics(repository);

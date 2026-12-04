@@ -228,6 +228,63 @@ async function callTool(options: OpenOptions, name: string, args: Record<string,
   return "error" in body ? body.error.message : body.result.content.map((item) => item.text).join("\n");
 }
 
+describe("classification of to-do hand-offs", () => {
+  it.each([
+    { kind: "daily" },
+    { kind: "code" },
+    { kind: "code", repository: "owner/loom" },
+  ])("allows lookups before classification and unlocks actions for $kind $repository", async (choice) => {
+    const hub = await startHub();
+    startBrain();
+    const todo = hub.todos.add({ title: "Review the plan", notes: "", list: null, date: null, time: null });
+    const topic = hub.todos.handoff(todo.id);
+    const { handle, text } = await programs.gpt.next();
+    expect(text).toContain("classify_topic");
+    const call = (name: string, args: Record<string, unknown>) => callTool(handle.options, name, args);
+    expect(await call("add_todo", { owner_requested: true, title: "Another item" })).toContain("classify_topic");
+    expect(await call("file_issue", {})).toContain("classify_topic");
+    expect(await call("set_topic_repository", { repository: null })).toContain("classify_topic");
+    expect(await call("todo_lookup", { query: "Review the plan" })).toContain(todo.id);
+    expect(await call("read_topic_history", {})).toContain("Review the plan");
+    expect(await call("list_tickets", {})).not.toContain("classify_topic");
+    expect(await call("run_command", { command: "git status && touch changed" })).toContain("classify_topic");
+    expect(await call("run_command", { command: "git status" })).toContain("exit code 0");
+    expect(jobs.map(({ command }) => command)).toEqual(["git status"]);
+    expect(await call("classify_topic", { kind: "daily", repository: "owner/loom" })).toContain("Use classify_topic");
+    expect(hub.conversations.needsClassification(topic)).toBe(true);
+    expect(await call("classify_topic", choice)).toBe(`Topic classified as ${choice.kind}.`);
+    expect(hub.conversations.needsClassification(topic)).toBe(false);
+    const info = hub.conversations.get(topic)!;
+    expect(info.repository).toBe(choice.repository ?? null);
+    expect(Boolean(info.needsRepository)).toBe(choice.kind === "code" && choice.repository === undefined);
+    expect(hub.conversations.stream(undefined, 20, { kind: "code" }).entries.some((item) => item.topic.id === topic)).toBe(choice.kind === "code");
+    expect(await call("set_topic_title", { title: "Review the plan" })).toContain("will be updated");
+    handle.finish();
+    await turnEnded(topic, 1);
+    expect(handle.prompts).toHaveLength(1);
+  });
+
+  it.each([true, false])("gives one reminder within the original turn, classification on reminder: %s", async (classifies) => {
+    const hub = await startHub();
+    startBrain();
+    const todo = hub.todos.add({ title: "Review the plan", notes: "", list: null, date: null, time: null });
+    const topic = hub.todos.handoff(todo.id);
+    const { handle } = await programs.gpt.next();
+    handle.finish();
+    const reminder = await programs.gpt.next();
+    expect(reminder.handle).toBe(handle);
+    expect(reminder.text).toContain("classify_topic");
+    expect(detail(topic).turns).toHaveLength(1);
+    expect(hub.conversations.needsClassification(topic)).toBe(true);
+    if (classifies) expect(await callTool(handle.options, "classify_topic", { kind: "code" })).toBe("Topic classified as code.");
+    handle.finish();
+    await turnEnded(topic, 1);
+    expect(handle.prompts).toHaveLength(2);
+    expect(hub.conversations.needsClassification(topic)).toBe(false);
+    expect(Boolean(hub.conversations.get(topic)?.needsRepository)).toBe(classifies);
+  });
+});
+
 describe("brain usage accounting", () => {
   it.each(["gpt", "claude"] as const)("stores real %s adapter events through the hub", async (provider) => {
     const hub = await startHub();

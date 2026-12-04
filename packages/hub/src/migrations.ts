@@ -1825,6 +1825,13 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 98,
+    sql: `
+      ALTER TABLE conversations ADD COLUMN needs_classification INTEGER NOT NULL DEFAULT 0
+        CHECK (needs_classification IN (0, 1) AND (needs_classification = 0 OR (repository IS NULL AND needs_repository = 0 AND system = 0)));
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

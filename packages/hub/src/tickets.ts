@@ -643,7 +643,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const noConflictingTickets = "NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND light IS NULL AND coalesce(repository, project) IS NOT ? COLLATE NOCASE)";
   const claimTopic = connection.prepare(
     `UPDATE conversations SET repository = ?, needs_repository = 0
-     WHERE id = ? AND system = 0 AND merged_into IS NULL AND repository IS NULL
+     WHERE id = ? AND system = 0 AND merged_into IS NULL AND repository IS NULL AND needs_classification = 0
      AND ${noTopicMerge} AND ${noConflictingTickets}`,
   );
   const lightTopic = connection.prepare(

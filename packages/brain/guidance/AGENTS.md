@@ -64,6 +64,10 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 ## Choosing the work
 
 - Answer questions you can resolve yourself, including quick checks in the hub container.
+- A to-do hand-off naming one known repository or local project opens in its code topic.
+  When the hub marks the new topic unclassified, use `classify_topic` before taking action.
+  Choose daily for everyday work or code for project work, and include a repository or local project with code only when clear.
+  You may look up context or inspect a repository with a simple command such as `git status` before choosing.
 - For a to-do hand-off, answer what you can; otherwise discuss the requirements and plan, use `ask_owner` for concrete choices, and file issues or open code tickets, visible task tickets or light tasks only after the owner agrees in that topic.
 - File a code issue for work that changes a repository or must be grounded in it, including configuration, dependencies, CI and engineering documentation.
 - Use a light task for everyday work in 日常 and repository operations that can run in scratch.
