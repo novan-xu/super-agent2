@@ -76,6 +76,7 @@ import { ScheduleRefused } from "./schedules.js";
 import { randomUUID as newId } from "node:crypto";
 import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
+import { describeMove, type RepositoryMove } from "./repository-moves.js";
 import { createLocalProjects, declaredOn, type LocalProjects, projectWatchPath } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
 import type { ModelLoader } from "./topic-routing.js";
@@ -303,6 +304,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     if (repositories.pinForWork(repository)) settingsChanged();
   };
   const accountOf = (repository: string) => repositories.accountOf(repository);
+  const followed = (move: RepositoryMove) => {
+    settingsChanged();
+    for (const topic of move.topics) conversations.announce(topic);
+    conversations.systemNotice(describeMove(move));
+  };
   const knownProject = (project: string) => isLocalProjectId(project)
     ? localProjects.active(project)?.id
     : repositories.list().find((row) => row.repository.toLowerCase() === project.toLowerCase())?.repository;
@@ -458,6 +464,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }),
     changed: () => settingsChanged(),
     report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
+    moved: followed,
   });
   const targets = fixedTargets(options.targets ?? defaultTargets(environment, options.commandShell));
   try {
@@ -660,6 +667,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       tell: told.tell,
       report: (report) => loop?.failed(report),
       accountOf,
+      moved: (from: string, to: string) => {
+        const move = repositories.move(from, to);
+        if (move !== undefined) followed(move);
+      },
       ...(config.firstPipelineAllowanceMinutes === undefined ? {} : { firstAllowanceMinutes: config.firstPipelineAllowanceMinutes }),
       ...(worker === undefined
         ? {}
@@ -801,6 +812,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       todos,
       tools: createToolServer({
         localProjects,
+        canonicalValues: repositories.canonicalValues,
         ...(peerHandoffs === undefined ? {} : { handoffs: peerHandoffs }),
         localDeclared: (id) => {
           const project = localProjects.active(id);

@@ -75,6 +75,7 @@ export interface FakeForge {
   failing: RegExp | undefined;
   readonly closedMeanwhile: Set<number>;
   repository(name: string): FakeRepository;
+  transfer(from: string, to: string): void;
   pull(name: string, number: number, head: string, files: readonly string[], ref?: string, closes?: readonly number[]): FakePull;
   tree(name: string, commit: string, paths: readonly string[]): void;
   file(name: string, commit: string, path: string, text: string): void;
@@ -95,7 +96,7 @@ function pullJson(name: string, pull: FakePull): unknown {
     mergeable: pull.mergeable,
     html_url: `https://github.com/${name}/pull/${pull.number}`,
     head: { sha: pull.head, ref: pull.headRef, repo: { full_name: name } },
-    base: { ref: pull.base },
+    base: { ref: pull.base, repo: { full_name: name } },
   };
 }
 
@@ -106,6 +107,12 @@ export function fakeForge(): FakeForge {
   const calls: string[] = [];
   const merges: FakeForge["merges"] = [];
   const pullReads = new Map<string, number>();
+  const redirects = new Map<string, string>();
+  const canonical = (name: string): string => {
+    let current = name;
+    for (let next = redirects.get(current.toLowerCase()); next !== undefined; next = redirects.get(current.toLowerCase())) current = next;
+    return current;
+  };
 
   const repositoryOf = (name: string): FakeRepository => {
     const found = github.get(name);
@@ -129,6 +136,13 @@ export function fakeForge(): FakeForge {
     failing: undefined,
     closedMeanwhile: new Set(),
     repository: repositoryOf,
+    transfer: (from, to) => {
+      const moved = repositoryOf(from);
+      github.delete(from);
+      github.set(to, moved);
+      redirects.delete(to.toLowerCase());
+      redirects.set(from.toLowerCase(), to);
+    },
     pull: (name, number, head, files, ref, closes) => {
       const repository = repositoryOf(name);
       const pull: FakePull = {
@@ -182,7 +196,7 @@ export function fakeForge(): FakeForge {
   const closing = (init: RequestInit | undefined): Response => {
     const body = JSON.parse(String(init?.body ?? "{}")) as { variables?: { owner?: string; name?: string; number?: number } };
     const variables = body.variables ?? {};
-    const name = `${variables.owner ?? ""}/${variables.name ?? ""}`;
+    const name = canonical(`${variables.owner ?? ""}/${variables.name ?? ""}`);
     const pull = github.get(name)?.pulls.get(variables.number ?? 0);
     if (pull === undefined) {
       return json(200, { data: { repository: github.has(name) ? { pullRequest: null } : null }, errors: [{ message: "Could not resolve to a PullRequest" }] });
@@ -190,6 +204,7 @@ export function fakeForge(): FakeForge {
     return json(200, {
       data: {
         repository: {
+          nameWithOwner: name,
           pullRequest: {
             closingIssuesReferences: {
               nodes: pull.closes.map((number) => ({ number, repository: { nameWithOwner: name } })),
@@ -210,14 +225,17 @@ export function fakeForge(): FakeForge {
     if (match === null) {
       return json(404, { message: "Not Found" });
     }
-    const name = match[1] ?? "";
+    const name = canonical(match[1] ?? "");
     const rest = match[2] ?? "";
     const repository = github.get(name);
     if (repository === undefined) {
       return json(404, { message: "Not Found" });
     }
     if (rest === "") {
-      return json(200, { allow_squash_merge: repository.squash, allow_merge_commit: true, allow_rebase_merge: true });
+      return json(200, {
+        full_name: name, owner: { login: name.split("/")[0] }, archived: false, pushed_at: null, default_branch: "main",
+        allow_squash_merge: repository.squash, allow_merge_commit: true, allow_rebase_merge: true,
+      });
     }
     const pullMatch = /^pulls\/(\d+)(\/files|\/merge)?$/.exec(rest);
     if (pullMatch !== null) {

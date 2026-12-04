@@ -40,7 +40,7 @@ export function createTopicTidy(options: {
   const reportMerges = () => {
     for (const row of completed.all()) {
       const pair = z.object({ source: z.string(), destination: z.string() }).parse(row);
-      options.conversations.tidyNotice(`Topics merged: ${pair.source} → ${pair.destination}.`);
+      options.conversations.systemNotice(`Topics merged: ${pair.source} → ${pair.destination}.`);
       forget.run(pair.source);
     }
   };

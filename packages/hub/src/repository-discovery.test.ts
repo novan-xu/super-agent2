@@ -7,6 +7,7 @@ import { migrations } from "./migrations.js";
 import { createRepositoryAccounts } from "./repositories.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { TestClock } from "./testing/access.js";
+import { type FakeForge, fakeForge, fakeGitHubBase } from "./testing/forge.js";
 import { createTicketService } from "./tickets.js";
 
 const base = "https://forge.example";
@@ -290,5 +291,110 @@ describe("inactive repository pins", () => {
     expect(repositories.sweepInactive()).toBe(0);
     clock.advance(60 * 60_000);
     expect(repositories.sweepInactive()).toBe(1);
+  });
+});
+
+describe("repositories moved on GitHub", () => {
+  const before = "nuofan-island/IEF_appstore";
+  const after = "Island-Exterior-Fabricators/IEF_appstore";
+
+  function followWith(repositories: ReturnType<typeof createRepositoryAccounts>, forge: FakeForge) {
+    const report = vi.fn();
+    const moved = vi.fn();
+    const discovery = createRepositoryDiscovery({
+      repositories, clock, fetch: forge.fetch, base: fakeGitHubBase, changed: vi.fn(), report, moved,
+      credentials: (account) => ({ ok: true, credentials: { GITHUB_TOKEN: account } }),
+    });
+    return { discovery, report, moved };
+  }
+
+  it("follows a transfer with every stored reference and resolves the old name afterwards", async () => {
+    const database = open();
+    const now = clock.now();
+    addTicket(database, before, 7);
+    database.connection.prepare(`INSERT INTO tickets (repository, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date, pull_request)
+      VALUES (?, 'feature', 'a', 'a', 'a', 'a', 'merged', ?, ?, 'zz', '2026-11-17', 5)`).run(before, now, now);
+    database.connection.prepare("INSERT INTO conversations (id, title, state, created_at, updated_at, repository) VALUES ('topic', 'topic', 'idle', ?, ?, ?)").run(now, now, before);
+    database.connection.prepare("INSERT INTO flow_projects (project, position) VALUES (?, 1)").run(before);
+    const repositories = createRepositoryAccounts(database, clock);
+    expect(repositories.setPinned(before, true)).toBe(true);
+    expect(repositories.setAlias(before, "App store")).toBe(true);
+    expect(repositories.set(before, "novan-xu")).toBe(true);
+    const forge = fakeForge();
+    forge.repository(before);
+    forge.transfer(before, after);
+    const { discovery, report, moved } = followWith(repositories, forge);
+
+    await discovery.refresh();
+
+    expect(report).not.toHaveBeenCalled();
+    expect(moved).toHaveBeenCalledOnce();
+    expect(moved.mock.calls[0]?.[0]).toMatchObject({ from: before, to: after, topics: expect.arrayContaining(["topic"]) });
+    expect(repositories.list()).toEqual([{ repository: after, account: "novan-xu", chosen: true, pinned: true, pinnedOrder: 1, alias: "App store" }]);
+    expect(repositories.conversationNames()).toEqual([after]);
+    const stored = (sql: string) => database.connection.prepare(sql).all().map((row) => Object.values(row).join(" "));
+    expect(stored("SELECT DISTINCT repository FROM tickets")).toEqual([after]);
+    expect(stored("SELECT state FROM tickets ORDER BY id")).toEqual(["pending", "merged"]);
+    expect(stored("SELECT repository, url FROM ticket_issues")).toEqual([`${after} https://github.com/${after}/issues/7`]);
+    expect(stored("SELECT DISTINCT repository FROM conversations")).toEqual([after]);
+    expect(stored("SELECT project FROM flow_projects")).toEqual([after]);
+    expect(repositories.canonical(before.toUpperCase())).toBe(after);
+    expect(repositories.canonicalValues({ repository: before, issues: [{ url: `https://github.com/${before}/issues/7` }], text: `see ${before}` }))
+      .toEqual({ repository: after, issues: [{ url: `https://github.com/${after}/issues/7` }], text: `see ${before}` });
+    expect(repositories.accountOf(before)).toBe("novan-xu");
+    expect(repositories.pinForWork(before)).toBe(false);
+    expect(repositories.list().map((row) => row.repository)).toEqual([after]);
+
+    clock.advance(60_000);
+    await discovery.refresh();
+    expect(moved).toHaveBeenCalledOnce();
+  });
+
+  it("merges into settings the owner already chose for the new name", () => {
+    const database = open();
+    addTicket(database, before, 7);
+    const repositories = createRepositoryAccounts(database, clock);
+    repositories.setPinned(before, true);
+    repositories.setAlias(before, "Old alias");
+    repositories.replaceDiscovered(["nuofan-island"], [{ repository: after, account: "nuofan-island", archived: false }]);
+    repositories.setAlias(after, "New alias");
+    const move = repositories.move(before, after);
+    expect(move?.migrated).toEqual([{ what: "repository settings", count: 1 }, { what: "topics", count: 1 }, { what: "tickets", count: 1 }, { what: "ticket issues", count: 1 }]);
+    expect(repositories.list()).toEqual([{ repository: after, account: "nuofan-island", chosen: false, pinned: true, pinnedOrder: 1, alias: "New alias" }]);
+    expect(repositories.move(after, before)?.to).toBe(before);
+    expect(repositories.canonical(after)).toBe(before);
+    expect(repositories.canonical(before)).toBe(before);
+    expect(repositories.list().map((row) => row.repository)).toEqual([before]);
+  });
+
+  it("does not treat a repository GitHub answers with 404 as moved, and asks again only after a day", async () => {
+    const database = open();
+    addTicket(database, before, 7);
+    const repositories = createRepositoryAccounts(database, clock);
+    const forge = fakeForge();
+    const { discovery, moved } = followWith(repositories, forge);
+
+    await discovery.refresh();
+    expect(moved).not.toHaveBeenCalled();
+    expect(repositories.list().map((row) => row.repository)).toEqual([before]);
+    expect(repositories.canonical(before)).toBe(before);
+    const asked = () => forge.calledWith(new RegExp(`^GET ${fakeGitHubBase}/repos/${before}$`)).length;
+    expect(asked()).toBe(1);
+    clock.advance(60_000);
+    await discovery.refresh();
+    expect(asked()).toBe(1);
+    clock.advance(24 * 60 * 60_000);
+    await discovery.refresh();
+    expect(asked()).toBe(2);
+  });
+
+  it("forgets a move when GitHub lists a repository under the old name again", () => {
+    const database = open();
+    addTicket(database, before, 7);
+    const repositories = createRepositoryAccounts(database, clock);
+    repositories.move(before, after);
+    repositories.replaceDiscovered(["nuofan-island"], [{ repository: before, account: "nuofan-island", archived: false }]);
+    expect(repositories.canonical(before)).toBe(before);
+    expect(repositories.list().map((row) => row.repository)).toEqual([after, before]);
   });
 });

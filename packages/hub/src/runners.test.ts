@@ -292,7 +292,9 @@ describe("the runner's path at the front door", () => {
     const asked: { url: string; authorization: string | null }[] = [];
     let answer = 200;
     const forgeFetch: typeof fetch = async (input, init) => {
-      if (new URL(String(input)).pathname === "/user/repos") return Response.json([]);
+      const path = new URL(String(input)).pathname;
+      if (path === "/user/repos") return Response.json([]);
+      if (/^\/repos\/[^/]+\/[^/]+$/.test(path)) return Response.json({ message: "Not Found" }, { status: 404 });
       asked.push({ url: String(input), authorization: new Headers(init?.headers).get("authorization") });
       return answer === 200 ? new Response(new Uint8Array([31, 139, 8, 0, 1, 2, 3]), { status: 200 }) : new Response("no", { status: answer });
     };

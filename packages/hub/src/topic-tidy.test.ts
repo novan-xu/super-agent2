@@ -13,9 +13,9 @@ describe("built-in topic tidy", () => {
     const clock = { now: () => now };
     const database = openDatabase({ dataDir: directory, clock });
     const tidyTopics = vi.fn();
-    const tidyNotice = vi.fn();
+    const systemNotice = vi.fn();
     let tick = () => {};
-    const tidy = createTopicTidy({ database, clock, conversations: { tidyTopics, tidyNotice } as unknown as ConversationService,
+    const tidy = createTopicTidy({ database, clock, conversations: { tidyTopics, systemNotice } as unknown as ConversationService,
       ticker: (callback) => { tick = callback; return () => {}; } });
     try {
       const add = (id: string, repository: string | null, text: string) => {
@@ -51,7 +51,7 @@ describe("built-in topic tidy", () => {
     const database = openDatabase({ dataDir: directory, clock });
     const tidyTopics = vi.fn();
     let tick = () => {};
-    const tidy = createTopicTidy({ database, clock, conversations: { tidyTopics, tidyNotice: vi.fn() } as unknown as ConversationService,
+    const tidy = createTopicTidy({ database, clock, conversations: { tidyTopics, systemNotice: vi.fn() } as unknown as ConversationService,
       ticker: (callback) => { tick = callback; return () => {}; } });
     try {
       const one = storeTopic(database, now, "one");

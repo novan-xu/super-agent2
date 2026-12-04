@@ -1841,6 +1841,16 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 100,
+    sql: `
+      CREATE TABLE repository_moves (
+        old TEXT PRIMARY KEY COLLATE NOCASE,
+        new TEXT NOT NULL,
+        moved_at INTEGER NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
