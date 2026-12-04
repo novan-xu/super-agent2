@@ -8,7 +8,12 @@ import { NotePopup } from "./NotePopup.js";
 
 type Mode = "pick" | "region";
 type Edit = { pick: PagePick; point: Point };
-const position = (box: Box) => ({ left: box.x, top: box.y, width: box.w, height: box.h });
+function position(box: Box) {
+  return {
+    left: `clamp(0px, ${box.x}px, 100%)`, top: box.y, width: box.w, height: box.h,
+    maxWidth: `max(0px, calc(100% - ${Math.max(0, box.x)}px))`,
+  };
+}
 
 function storePicks(key: string, picks: PagePick[]) {
   const tray = readTray(key);
@@ -110,6 +115,8 @@ function PickerSession({ draftKey, close, done }: { draftKey: string; close: () 
     const attach = (surface: PickSurface) => {
       const view = surface.doc.defaultView;
       if (!view) return;
+      const resize = new ResizeObserver(redraw);
+      resize.observe(surface.doc.documentElement);
       const onPointer = (event: Event) => pointer(event as PointerEvent, surface);
       const swallow = (event: Event) => {
         if (controls.current?.contains(event.target as Node)) return;
@@ -130,6 +137,7 @@ function PickerSession({ draftKey, close, done }: { draftKey: string; close: () 
       ];
       for (const [type, fn] of listeners) view.addEventListener(type, fn, true);
       cleanup.push(() => {
+        resize.disconnect();
         surface.doc.documentElement.style.touchAction = previous;
         style.remove();
         for (const [type, fn] of listeners) view.removeEventListener(type, fn, true);
