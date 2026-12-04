@@ -24,8 +24,8 @@ You run with full access on a machine of the owner's.
 
 ## How the chain goes
 
-You decide how to cut the chain into pull requests.
-One pull request for the whole chain is fine; so are several.
+By default, hand in one pull request for the whole chain, closing all its open issues.
+You may split the chain into several pull requests when you have a concrete reason.
 
 1. Work on the next piece of the chain on your branch, and open a pull request for it.
 2. Hand it in (see below).
@@ -37,9 +37,8 @@ One pull request for the whole chain is fine; so are several.
    If the remaining issues are all closed on GitHub and there is no open pull request from your branch to hand in, end your turn so the hub can check.
    Then nothing more is asked of you.
 
-How to cut it is your judgement.
-Usually prefer one pull request per issue, or per group of issues so tightly coupled that they only make sense together: finished work then lands even if a later issue turns out hard, and each pull request stays small enough to verify and fix quickly.
-Prefer a single pull request when the issues are small, or when splitting them would leave the default branch in a state that does not build or makes no sense on its own.
+Reasons to split include a long chain or a combined change large enough to make a failing check hard to locate; an earlier piece that is risky or valuable on its own and should land before later issues that may turn out hard; or a branch that would otherwise stay open long enough to collect conflicts with other chains.
+When splitting, say why in the hand-in `summary`.
 
 ## When you take over from earlier workers
 
