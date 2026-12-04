@@ -9,7 +9,7 @@ import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, setti
 import { chromium, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
-import type { LayoutFixture } from "./layout-fixture.js";
+import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof viewports;
@@ -835,7 +835,7 @@ async function checkStreamFade(page: Page): Promise<string[]> {
 }
 
 async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]> {
-  return page.evaluate((narrow) => {
+  return page.evaluate(({ narrow, interimReply, finalReply }) => {
     const issues: string[] = [];
     const bubbles = [...document.querySelectorAll(".stream .chat-message.msg--brain .msg-text")];
     if (bubbles.length === 0) return ["Brain bubbles are missing"];
@@ -851,12 +851,31 @@ async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]>
         break;
       }
     }
-    for (const stream of document.querySelectorAll(".stream")) {
-      const messages = [...stream.querySelectorAll(".stream-item .chat-message")].filter((message) => message.getClientRects().length > 0);
-      for (let index = 1; index < messages.length; index++) {
-        const gap = messages[index]!.getBoundingClientRect().top - messages[index - 1]!.getBoundingClientRect().bottom;
-        if (gap < 8) {
-          issues.push(`Consecutive bubbles are ${gap.toFixed(1)}px apart`);
+    for (const inner of document.querySelectorAll(".stream > .stream-inner")) {
+      if (inner.getClientRects().length === 0) continue;
+      const bodies = [...inner.querySelectorAll(".stream-item .chat-message .msg-text")].filter((body) => body.getClientRects().length > 0);
+      const streamGap = parseFloat(getComputedStyle(inner).rowGap);
+      if (!(streamGap > 0)) issues.push("The conversation stream must have a positive gap");
+      const interim = bodies.find((body) => body.textContent === interimReply);
+      const final = bodies.find((body) => body.textContent === finalReply);
+      const compact = final?.closest(".stream-item")?.nextElementSibling?.querySelector(".chat-message .msg-text:empty");
+      if (!interim || !final || interim.closest(".stream-item")?.nextElementSibling !== final.closest(".stream-item")) {
+        issues.push("The interim and final replies from one turn must render as adjacent bubbles");
+      } else {
+        const gap = final.getBoundingClientRect().top - interim.getBoundingClientRect().bottom;
+        if (Math.abs(gap - streamGap) > 0.5) issues.push(`Same-turn bubbles are ${gap.toFixed(1)}px apart; expected ${streamGap}px`);
+        if ([interim, final].some((body) => body.scrollHeight > body.clientHeight)) issues.push("A same-turn bubble clips its text vertically");
+      }
+      if (!final || !compact) {
+        issues.push("The fixture needs a same-turn reply that renders without a line box");
+      } else {
+        const gap = compact.getBoundingClientRect().top - final.getBoundingClientRect().bottom;
+        if (Math.abs(gap - streamGap) > 0.5) issues.push(`A compact same-turn bubble is ${gap.toFixed(1)}px from its predecessor; expected ${streamGap}px`);
+      }
+      for (let index = 1; index < bodies.length; index++) {
+        const gap = bodies[index]!.getBoundingClientRect().top - bodies[index - 1]!.getBoundingClientRect().bottom;
+        if (gap < streamGap - 0.5) {
+          issues.push(`Consecutive bubbles are ${gap.toFixed(1)}px apart; expected at least ${streamGap}px`);
           break;
         }
       }
@@ -870,7 +889,7 @@ async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]>
       }
     }
     return issues;
-  }, narrow);
+  }, { narrow, interimReply, finalReply });
 }
 
 async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
@@ -1551,7 +1570,7 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
   const problems: string[] = [];
   for (const pixels of width === "phone" ? [390, 375] : [1440, 1280]) {
     await page.setViewportSize({ width: pixels, height: viewports[width].height });
-    const issues = await stream.evaluate((stream, aggregate) => {
+    const issues = await stream.evaluate((stream, { aggregate, interimReply }) => {
       const issues: string[] = [];
       const left = stream.getBoundingClientRect().left + stream.clientLeft;
       const right = left + stream.clientWidth;
@@ -1584,7 +1603,7 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
         if (!stream.querySelector(selector)) issues.push(`Stream fixture is missing ${selector}`);
       }
       const brainQuote = ".chat-actions .message-quote";
-      if (aggregate && ![...stream.querySelectorAll(`.chat-message:has(${brainQuote}) .msg-text`)].some((body) => body.textContent === "灌溉系统的检查安排在明天上午。")) {
+      if (aggregate && ![...stream.querySelectorAll(`.chat-message:has(${brainQuote}) .msg-text`)].some((body) => body.textContent === interimReply)) {
         issues.push("Stream fixture needs a short brain bubble with a quote button");
       }
       for (const tag of ["pre", "table"]) {
@@ -1624,7 +1643,7 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
         stream.scrollLeft = 0;
       }
       return issues;
-    }, aggregate);
+    }, { aggregate, interimReply });
     problems.push(...issues.map((issue) => `${pixels}px: ${issue}`));
     if (aggregate && width === "phone" && issues.length === 0) {
       for (const button of await stream.locator(".chat-actions button, .chat-meta button").all()) {
@@ -1769,8 +1788,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     const targets = { [phone ? "bottom navigation" : "page rail"]: phone ? ".tabbar" : ".side", ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
-    const checkBubbles = name === "code" || name === "daily";
-    if (mode.kind === "check" && checkBubbles) issues.push(...await checkBrainBubbles(page, phone), ...await checkStreamFade(page));
+    const checkBubbles = name === "code" || name === "daily" || name === "pane-layout";
+    if (mode.kind === "check" && checkBubbles) issues.push(...await checkBrainBubbles(page, phone));
+    if (mode.kind === "check" && (name === "code" || name === "daily")) issues.push(...await checkStreamFade(page));
     if (mode.kind === "check" && checkBubbles && !phone) {
       await page.emulateMedia({ colorScheme: "dark" });
       await page.waitForFunction(() => document.documentElement.dataset["theme"] === "dark");
@@ -1910,7 +1930,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           await page.locator(".allowance-rings .rail-popover-content:popover-open").waitFor();
         }
       }
-      if (name === "daily" || name === "code" || name === "pane-layout" || (name === "flows-canvas" && !phone)) {
+      if (name === "daily" || name === "code" || name === "pane-layout") {
+        const interim = page.locator(".stream .chat-message-row .msg-text").getByText(interimReply, { exact: true });
+        await interim.evaluate((element) => element.scrollIntoView({ block: "center" }));
+        if (!phone) await interim.hover();
+      }
+      if (name === "flows-canvas" && !phone) {
         const table = page.locator(".stream .chat-message .msg-text table").first();
         await table.evaluate((element) => {
           const stream = element.closest(".stream")!;

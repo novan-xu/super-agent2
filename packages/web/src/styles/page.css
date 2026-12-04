@@ -448,7 +448,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 
 
 .chat-message { min-width: 0; }
-.chat-message-row { display: flex; align-items: flex-end; gap: var(--space-1); min-width: 0; }
+.chat-message-row { display: flex; align-items: stretch; gap: var(--space-1); min-width: 0; }
 .chat-message .msg-text { box-sizing: border-box; width: fit-content; min-width: 0; max-width: 90%; padding: var(--space-3) var(--space-4); border-radius: 20px; overflow: hidden; }
 .chat-message.msg--me .msg-text { color: var(--accent-on); background: var(--accent); }
 .chat-message.msg--brain .msg-text {
@@ -464,7 +464,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .chat-meta { min-width: 0; max-width: 100%; }
 .chat-meta > .dot { flex: none; }
 .chat-meta:empty, .chat-actions:empty { display: none; }
-.chat-actions { order: 1; flex: none; }
+.chat-actions { order: 1; flex: none; align-self: flex-end; }
 .chat-message > .topic-label { justify-self: start; }
 .chat-meta .topic-split-slot { width: auto; height: auto; }
 .chat-meta .topic-split { min-height: 28px; }
