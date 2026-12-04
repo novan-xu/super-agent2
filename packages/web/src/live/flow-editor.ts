@@ -14,7 +14,7 @@ import {
   flowPaletteKinds,
 } from "@super-agent2/protocol";
 
-export type FlowSelection = { readonly node: string } | { readonly edge: number } | null;
+export type FlowSelection = { readonly node: string } | { readonly nodes: readonly string[] } | { readonly edge: number } | null;
 
 export interface FlowEditor {
   readonly draft: FlowDefinition;
@@ -27,11 +27,11 @@ export interface FlowEditor {
 export type FlowEditAction =
   | { readonly type: "load"; readonly definition: FlowDefinition }
   | { readonly type: "add"; readonly kind: FlowPaletteKind; readonly title: string; readonly position?: FlowPosition }
-  | { readonly type: "insert"; readonly node: (id: string, position: FlowPosition) => FlowNode }
+  | { readonly type: "insert"; readonly node: FlowNode; readonly center: FlowPosition }
   | { readonly type: "drag"; readonly node: string; readonly position: FlowPosition }
   | { readonly type: "update"; readonly node: string; readonly value: FlowNode }
   | { readonly type: "remove"; readonly node: string }
-  | { readonly type: "connect"; readonly from: FlowEndpoint; readonly to: FlowEndpoint }
+  | { readonly type: "connect"; readonly mode?: "add" | "remove" | "replace"; readonly from: FlowEndpoint; readonly to: FlowEndpoint }
   | { readonly type: "disconnect"; readonly edge: number }
   | { readonly type: "describe"; readonly title: string; readonly description: string }
   | { readonly type: "workstream"; readonly workstream: string | undefined }
@@ -76,6 +76,34 @@ export function layoutOf(graph: FlowGraph): ReadonlyMap<string, FlowPosition> {
     heights.set(column, y + nodeHeight(node) + rowGap);
   }
   return positions;
+}
+
+export function selectedNodes(selection: FlowSelection): readonly string[] {
+  if (selection === null || "edge" in selection) return [];
+  return "node" in selection ? [selection.node] : selection.nodes;
+}
+
+export function nodeSelection(nodes: readonly string[]): FlowSelection {
+  if (nodes.length === 0) return null;
+  return nodes.length === 1 ? { node: nodes[0]! } : { nodes };
+}
+
+export function boxNodes(graph: FlowGraph, positions: ReadonlyMap<string, FlowPosition>, start: FlowPosition, end: FlowPosition): string[] {
+  const top = Math.min(start.y, end.y);
+  const bottom = Math.max(start.y, end.y);
+  return graph.nodes.filter((node) => {
+    const { x, y } = positions.get(node.id)!;
+    const right = x + nodeWidth;
+    const foot = y + nodeHeight(node);
+    return start.x <= end.x
+      ? x >= start.x && right <= end.x && y >= top && foot <= bottom
+      : right >= end.x && x <= start.x && foot >= top && y <= bottom;
+  }).map((node) => node.id);
+}
+
+export function boundedPosition(x: number, y: number): FlowPosition {
+  const bound = (value: number) => Math.max(-100_000, Math.min(100_000, Math.round(value)));
+  return { x: bound(x), y: bound(y) };
 }
 
 export function portPoint(node: FlowNode, position: FlowPosition, side: "input" | "output", port: string): { readonly x: number; readonly y: number } | undefined {
@@ -147,9 +175,8 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       return change(state, { nodes: [...graph.nodes, node], edges: graph.edges }, { node: id });
     }
     case "insert": {
-      const id = uniqueId(graph, "module");
-      const lowest = Math.max(0, ...[...layoutOf(graph).entries()].map(([node, position]) => position.y + nodeHeight(graph.nodes.find((item) => item.id === node)!)));
-      const node = action.node(id, { x: 24, y: lowest + rowGap });
+      const position = boundedPosition(action.center.x - nodeWidth / 2, action.center.y - nodeHeight(action.node) / 2);
+      const node = { ...action.node, id: uniqueId(graph, action.node.kind), position };
       return change(state, { nodes: [...graph.nodes, node], edges: graph.edges }, { node: node.id });
     }
     case "drag": {
@@ -172,7 +199,11 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       const output = from === undefined ? undefined : flowOutputs(from).find((port) => port.name === action.from.port);
       const input = to === undefined ? undefined : flowInputs(to).find((port) => port.name === action.to.port);
       if (output === undefined || input === undefined || action.from.node === action.to.node) return state;
-      const edges = graph.edges.filter((edge) => !(edge.to.node === action.to.node && edge.to.port === action.to.port));
+      const feedsInput = (edge: FlowEdge) => edge.to.node === action.to.node && edge.to.port === action.to.port;
+      const existing = graph.edges.findIndex((edge) => feedsInput(edge) && edge.from.node === action.from.node && edge.from.port === action.from.port);
+      if (action.mode === "remove") return editFlow(state, { type: "disconnect", edge: existing });
+      if (output.kind !== input.kind || existing >= 0 || (action.mode === "add" && graph.edges.some(feedsInput))) return state;
+      const edges = graph.edges.filter((edge) => !feedsInput(edge));
       edges.push({ from: action.from, to: action.to });
       return change(state, { nodes: graph.nodes, edges }, { edge: edges.length - 1 });
     }
@@ -191,7 +222,12 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
     case "delete": {
       const selected = state.selected;
       if (selected === null) return state;
-      return "node" in selected ? editFlow(state, { type: "remove", node: selected.node }) : editFlow(state, { type: "disconnect", edge: selected.edge });
+      if ("edge" in selected) return editFlow(state, { type: "disconnect", edge: selected.edge });
+      const removed = new Set(selectedNodes(selected));
+      return change(state, {
+        nodes: graph.nodes.filter((node) => !removed.has(node.id)),
+        edges: graph.edges.filter((edge) => !removed.has(edge.from.node) && !removed.has(edge.to.node)),
+      }, null);
     }
     case "undo": {
       const previous = state.past.at(-1);

@@ -5207,3 +5207,17 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** A phone switches between the flow list and the flow conversation with two buttons at the top of 流程.
 - **Why:** The phone layout is one column, and a composer at the end of a long list would be hard to reach.
 - **Other options:** The conversation below the flow list; a link that opens the topic on the conversations page, which would lose the focused flow.
+
+## 2026-12-04 — Flow canvas gestures (#589)
+
+- **Chosen:** Centre the chosen node on the double-click and let the visible hint open the same search at the centre of the viewport.
+- **Why:** The pointer identifies where the node belongs, and the hint gives keyboard users an entry point after removing the palette.
+- **Other options:** Place the top-left corner at the pointer or retain the row of toolbar buttons.
+
+- **Chosen:** Shift-drag connects an empty input and preserves an occupied input.
+- **Why:** The flow protocol accepts one source per input and the runner consumes one value there.
+- **Other options:** Extend the graph format and execution model with multi-source inputs.
+
+- **Chosen:** Keep the existing phone step list below the new touch canvas.
+- **Why:** The graph shows connections, while the list keeps port names readable without zooming.
+- **Other options:** Replace the step list with the touch canvas.

@@ -180,6 +180,23 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   if ((await canvas.boundingBox())!.width !== before.width) throw new Error("Inspecting a node resized the canvas");
   await page.keyboard.press("Escape");
   await inspector.waitFor({ state: "detached" });
+  const viewport = canvas.locator(".flow-viewport");
+  const blank = await viewport.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    for (let y = rect.top + 16; y < rect.bottom; y += 20) {
+      for (let x = rect.left + 16; x < rect.right; x += 20) {
+        if (document.elementFromPoint(x, y) === element) return { x, y };
+      }
+    }
+    throw new Error("No empty canvas point for placing a node");
+  });
+  await page.mouse.dblclick(blank.x, blank.y);
+  const search = canvas.getByRole("combobox", { name: "添加节点" });
+  await search.fill("参数");
+  await search.press("Enter");
+  await canvas.locator('.flow-node.is-selected .flow-node-content').filter({ hasText: "参数" }).waitFor();
+  await viewport.press("Control+z");
+  await canvas.locator(".flow-node.is-selected").waitFor({ state: "detached" });
   const project = await page.locator(".flows-project").getAttribute("title");
   const selected = new URL(page.url()).searchParams.get("flow");
   await page.locator('.side a[title="工单"]').click();
@@ -613,9 +630,9 @@ const views = {
     route: { view: "flows" },
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flow-node",
     targets: flowBar,
-    phone: { "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "approval card": ".flows-approval", "approval actions": ".flows-approval .ui-button", "flow runs": ".flows-run" },
+    phone: { "read-only canvas": ".flow-viewport", "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "approval card": ".flows-approval", "approval actions": ".flows-approval .ui-button", "flow runs": ".flows-run" },
     desktop: {
-      "canvas toolbar": ".flows-toolbar", "node palette": ".flows-add", "canvas actions": ".flows-actions .ui-button", "revision state": ".flows-status .z-badge",
+      "canvas toolbar": ".flows-toolbar", "node search": ".flow-search-hint", "canvas actions": ".flows-actions .ui-button", "revision state": ".flows-status .z-badge",
       "trigger node": ".flow-node[data-node='start']", "input nodes": ".flow-node[data-node='logs'], .flow-node[data-node='limits']",
       "flow tab": ".flows-head [role=tab]", "flow conversation": ".flows-chat .composer", "canvas zoom": ".flow-hud-zoom", "fit view": ".flow-fit",
     },
@@ -650,7 +667,7 @@ const views = {
     ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flows-module-pin",
     targets: flowBar,
     phone: { "selected flow": ".flows-item[aria-current='true']", "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
-    desktop: { "module palette": ".flows-add--module", "module refresh": ".flows-module-refresh", "module pin": ".flows-module-pin", "upgrade differences": ".flows-module-diff", "upgrade button": ".flows-module-upgrade-button" },
+    desktop: { "library modules": ".flows-library-entry", "module refresh": ".flows-module-refresh", "module pin": ".flows-module-pin", "upgrade differences": ".flows-module-diff", "upgrade button": ".flows-module-upgrade-button" },
     prepare: async (page, width) => {
       await pickFlowProject(page, "温室控制");
       await page.locator(".flows-item", { hasText: "房间清单" }).click();
@@ -1957,6 +1974,14 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && name === "project-menu") await checkRepositoryMenu(page);
     if (mode.kind === "check" && name === "flows") await checkFlowPanes(page, width);
+    if (mode.kind === "check" && name === "flows-canvas" && phone) {
+      const canvas = page.locator(".flow-viewport");
+      await canvas.dblclick({ position: { x: 8, y: 8 } });
+      if (await page.locator(".flow-node-search, .flow-hud-tools, .flows-save").count() > 0) throw new Error("Phone canvas exposes editing controls");
+      const before = await page.locator(".flow-node").count();
+      await canvas.press("Delete");
+      if (await page.locator(".flow-node").count() !== before) throw new Error("Phone canvas deletes nodes");
+    }
     if (mode.kind === "check" && name === "flows-canvas" && !phone) {
       await page.locator(".flow-hud-zoom output").waitFor();
       await checkFlowCanvas(page);
