@@ -5154,3 +5154,15 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Keep classification pending across a brain restart when the interrupted turn has an automatic continuation, and record the daily fallback if the turn fails or is interrupted without a continuation.
 - **Why:** Recovery can still classify the hand-off, while stopping the turn leaves the owner with an ordinary usable topic.
 - **Other options:** Fall back immediately on restart or keep the topic pending after its turn has ended.
+
+## 2026-12-04 — Closing HTML previews on phones (#579)
+
+- **Chosen:** Carry the response content type over the peer link and continue applying the relay's media type allowlist and sandbox policy.
+- **Why:** The browser needs `text/html` to open the preview, and the peer was dropping that header before it reached the relay.
+  The installation hosting the file needs the updated peer sender.
+- **Other options:** Infer the media type from known preview URLs, or send preview files through a separate relay route.
+
+- **Chosen:** Close a phone preview through the top-level Navigation API, with a source-route replacement for previews that may contain HTML on browsers without that API.
+- **Why:** A fragment link inside the preview can add a browser history step, so a single `history.back()` may leave the preview open.
+  The top-level API keeps forward navigation to the preview available while skipping the iframe's entries on close.
+- **Other options:** Always replace the preview route on close, which loses that forward entry, or depend on the document inside the sandbox to manage its own navigation history.

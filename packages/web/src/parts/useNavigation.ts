@@ -1,3 +1,4 @@
+import { kindOf } from "@super-agent2/catalog";
 import type { Conversation, PageRoute } from "@super-agent2/protocol";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { activeTab, freshWorkspace, isWorkspacePage, openFileTab, readWorkspace, restoreAddress, writeWorkspace, type Workspace } from "../live/workspace.js";
@@ -249,15 +250,30 @@ export function useNavigation(topics: readonly Conversation[]) {
     }
     const address: Address = { ...phone.address, preview: { file, ...(standalone ? { standalone: true } : {}) } };
     const paging = phone.address.preview !== undefined;
-    const fromPage = !standalone && (!paging || browserEntry().fromPage) ? true : undefined;
-    writeAddress(address, paging ? "replace" : "push", { tab: null, files: group, origin: phone.origin, ...(fromPage === undefined ? {} : { fromPage }) });
+    const entry = browserEntry();
+    const fromPage = !standalone && (!paging || entry.fromPage) ? true : undefined;
+    writeAddress(address, paging ? "replace" : "push", { tab: null, files: group, origin: phone.origin, from: entry.from, ...(fromPage === undefined ? {} : { fromPage }) });
     setPhone({ address, files: group, origin: phone.origin });
   }, [apply, desktop, phone, showMedia, standalone]);
   const closePreview = useCallback(() => {
     const address = { ...phone.address, preview: undefined };
-    if (standalone) window.location.replace(addressPath(address));
-    else if (browserEntry().fromPage) history.back();
-    else open(address, { replace: true });
-  }, [open, phone.address, standalone]);
+    if (standalone) {
+      window.location.replace(addressPath(address));
+      return;
+    }
+    const returnToSource = () => open(address, { replace: true });
+    if (!browserEntry().fromPage) {
+      returnToSource();
+    } else if (window.navigation?.canGoBack) {
+      const { committed, finished } = window.navigation.back();
+      void Promise.all([committed, finished]).catch(() => {
+        if (browserAddress().preview !== undefined) returnToSource();
+      });
+    } else if (phone.files?.every((file) => file.mime !== "" && kindOf(file) !== "html")) {
+      history.back();
+    } else {
+      returnToSource();
+    }
+  }, [open, phone.address, phone.files, standalone]);
   return { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket };
 }

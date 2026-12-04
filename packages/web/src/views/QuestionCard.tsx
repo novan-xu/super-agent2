@@ -3,16 +3,14 @@ import type { QuestionAnswer, QuestionEntry } from "@super-agent2/protocol";
 import { useId, useState, type ReactNode } from "react";
 import { hubApi } from "../hub/api.js";
 import { cardAddress } from "../parts/app-path.js";
-import { Icon } from "../parts/icons.js";
 
 const letter = (index: number) => String.fromCharCode(65 + index);
 
-export function QuestionCard({ entry, topic, onSubmitted, onReplied, board = false, focused = false }: {
+export function QuestionCard({ entry, topic, onSubmitted, board = false, focused = false }: {
   readonly entry: QuestionEntry;
   readonly topic?: ReactNode;
   readonly board?: boolean;
   readonly focused?: boolean;
-  readonly onReplied?: (answer: NonNullable<QuestionEntry["answer"]>) => void;
   readonly onSubmitted?: ((id: string) => void) | undefined;
 }) {
   const inputGroup = useId();
@@ -30,21 +28,7 @@ export function QuestionCard({ entry, topic, onSubmitted, onReplied, board = fal
       </article>
     </div>;
   }
-  if (reply !== null || submitted) {
-    return board ? <article className="question-card question-card--replied conversation-interaction-card question-prompt">
-      {topic}
-      <p role="status" className="question-prompt-closed question-prompt-done"><Icon name="check" />{text("question.replied")}</p>
-      {reply?.kind === "card" ? <ul className="question-prompt-answers">{entry.questions.map((question) => {
-        const answer = reply.answers.find((item) => item.question === question.id);
-        if (answer === undefined) return null;
-        const chosen = answer.text || question.options.filter((option) => answer.options.includes(option.id)).map((option) => option.label).join("、");
-        return <li key={question.id} className={chosen ? "question-prompt-section" : "question-prompt-section question-prompt-answer-skipped"}>
-          <strong className="question-prompt-title">{question.prompt}</strong>
-          <span className="question-prompt-answer"><kbd className="ui-kbd question-prompt-letter" data-answered={chosen ? "" : undefined} aria-hidden="true">{chosen ? <Icon name="check" /> : "–"}</kbd><span>{chosen || text("question.skipped")}</span></span>
-        </li>;
-      })}</ul> : reply?.kind === "message" ? <p className="question-prompt-answers">{reply.text}</p> : null}
-    </article> : null;
-  }
+  if (reply !== null || submitted) return null;
   const answers = entry.questions.map((question) => draft[question.id] ?? { question: question.id, options: [], text: "" });
   const ready = entry.questions.every((question, index) => !question.required || !!answers[index]?.text.trim() || (answers[index]?.options.length ?? 0) > 0);
   const update = (answer: QuestionAnswer) => setDraft((current) => ({ ...current, [answer.question]: answer }));
@@ -57,7 +41,6 @@ export function QuestionCard({ entry, topic, onSubmitted, onReplied, board = fal
     if (result.ok) {
       setSubmitted(true);
       onSubmitted?.(entry.id);
-      onReplied?.({ kind: "card", answers: answers.map((answer) => ({ ...answer, text: answer.text.trim() })) });
     }
   };
   return <div className={board ? "wb-question" : undefined} data-card={board ? `question:${entry.id}` : undefined}>

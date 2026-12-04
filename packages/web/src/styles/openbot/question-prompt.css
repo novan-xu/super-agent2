@@ -185,18 +185,6 @@
   animation: question-prompt-badge-pop var(--openbot-duration-slow) var(--openbot-ease-out);
 }
 
-.question-prompt-letter[data-answered].ui-kbd {
-  background: var(--openbot-success);
-  color: var(--openbot-text-on-status);
-  animation: question-prompt-badge-pop var(--openbot-duration-slow) var(--openbot-ease-out) var(--openbot-duration-fast) both;
-}
-
-.question-prompt-answer-skipped .question-prompt-letter.ui-kbd,
-.question-prompt-answer-closed .question-prompt-letter.ui-kbd {
-  background: var(--openbot-bg-control-active);
-  color: var(--openbot-text-muted);
-}
-
 @keyframes question-prompt-badge-pop {
   from {
     transform: scale(0.8);
@@ -251,42 +239,6 @@
   font-size: var(--openbot-text-md);
 }
 
-.question-prompt-section .question-prompt-title {
-  padding: 0 var(--openbot-space-2) var(--openbot-space-1);
-  color: var(--openbot-text-muted);
-}
-
-.question-prompt-section + .question-prompt-section {
-  margin-top: var(--openbot-space-2);
-  border-top: 1px solid var(--openbot-border);
-  padding-top: var(--openbot-space-3);
-}
-
-.question-prompt-answers {
-  display: grid;
-  gap: var(--openbot-space-1);
-  margin: 0;
-  padding: var(--openbot-space-0-5) var(--openbot-space-2) var(--openbot-space-2);
-  list-style: none;
-}
-
-.question-prompt-answer {
-  display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  align-items: center;
-  gap: var(--openbot-space-3);
-  margin: 0;
-  color: var(--openbot-text-primary);
-  font-size: var(--openbot-text-md);
-  line-height: var(--openbot-leading-md);
-  overflow-wrap: anywhere;
-}
-
-.question-prompt-answer-skipped,
-.question-prompt-answer-closed {
-  color: var(--openbot-text-muted);
-}
-
 .question-prompt-closed {
   display: flex;
   align-items: center;
@@ -328,8 +280,7 @@
 @media (prefers-reduced-motion: reduce) {
   .question-prompt,
   .question-prompt-letter.ui-kbd,
-  .question-prompt-option[data-checked] .question-prompt-letter.ui-kbd,
-  .question-prompt-letter[data-answered].ui-kbd {
+  .question-prompt-option[data-checked] .question-prompt-letter.ui-kbd {
     animation: none;
   }
 

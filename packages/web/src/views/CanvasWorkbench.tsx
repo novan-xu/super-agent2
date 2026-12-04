@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { arrangedAfter, chineseOf, type Conversation, type QuestionEntry, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { arrangedAfter, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf, type CanvasChain, type CanvasSection } from "../live/canvas.js";
 import { graphOf, type GraphRow } from "../live/canvas-graph.js";
@@ -45,7 +45,7 @@ function belongs(repository: string | null | undefined, value: string | null): b
 export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   const { tickets, waiting, repository, actions, openTicket, selected, focus, focused } = props;
   const [popup, setPopup] = useState<number | null>(null);
-  const [replied, setReplied] = useState<Record<string, { entry: QuestionEntry; topic: Conversation }>>({});
+  const [submittedQuestions, setSubmittedQuestions] = useState<ReadonlySet<string>>(() => new Set());
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const canvasElement = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -98,10 +98,10 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   const ownerCards = waiting.cards.filter((card) => card.kind === "hold"
     ? repository == null
     : card.kind === "stuck" && belongs(repository, ticketProject(card.ticket)));
-  const questions = (props.topics ?? []).flatMap((topic) => (topic.pendingQuestions ?? []).map((entry) => ({ entry, topic })))
-    .filter(({ entry }) => replied[entry.id] === undefined);
-  const questionCards = [...questions, ...Object.values(replied)].filter(({ topic }) =>
-    belongs(repository, topic.repository) && (repository !== null || topic.needsRepository !== true));
+  const questionCards = (props.topics ?? [])
+    .filter((topic) => belongs(repository, topic.repository) && (repository !== null || topic.needsRepository !== true))
+    .flatMap((topic) => (topic.pendingQuestions ?? []).flatMap((entry) =>
+      entry.answer === null && !submittedQuestions.has(entry.id) ? [{ entry, topic }] : []));
   const start = (cards: readonly StartData[]) => actions.start(cards.map((card) => card.key), Object.fromEntries(cards.map((card) => [card.key, card.fingerprint])));
   const activeStart = popup === null ? undefined : starts.get(popup);
   const later = activeStart === undefined ? [] : arrangedAfter([activeStart.ticket.id], [...starts.values()].map((card) => card.ticket))
@@ -144,7 +144,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
             topic={<a className="wb-question-topic" href={props.topicHref?.(topic.id)} onClick={(event) => followLink(event, () => props.openTopic?.(topic.id))}>
               <Icon name="chat" />{topic.title}
             </a>}
-            onReplied={(answer) => setReplied((previous) => ({ ...previous, [entry.id]: { entry: { ...entry, answer }, topic } }))} />)}
+            onSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))} />)}
         </div>
         {section("waits")}
       </section>}

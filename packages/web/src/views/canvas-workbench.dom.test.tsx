@@ -1,6 +1,8 @@
+import type { Conversation, QuestionEntry } from "@super-agent2/protocol";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { hubApi } from "../hub/api.js";
 import { startCard, ticket, workStatus } from "../live/fixtures.js";
 import { initialWaiting } from "../live/waiting.js";
 import { CanvasWorkbench, type CanvasWorkbenchProps } from "./CanvasWorkbench.js";
@@ -84,5 +86,41 @@ describe("chain canvas actions", () => {
     const focused = vi.fn();
     await act(async () => root.render(<CanvasWorkbench {...props} repository={null} focus="start:10" focused={focused} />));
     expect(focused).toHaveBeenCalledWith(null, 10);
+  });
+});
+
+describe("workbench questions", () => {
+  const question: QuestionEntry = {
+    id: "question", conversation: "topic", seq: 1, at: 1, kind: "question", turn: "turn", answer: null,
+    questions: [{ id: "choice", prompt: "选择记录", required: true, multiple: false, options: [{ id: "archive", label: "归档记录" }] }],
+  };
+  const topic: Conversation = {
+    id: question.conversation, title: "巡检记录", state: "idle", topicState: "active", repository: null,
+    provider: null, createdAt: 1, updatedAt: 1, pendingQuestions: [question],
+  };
+  const render = (conversation: Conversation) => act(async () => root.render(<CanvasWorkbench {...props} tickets={[]} topics={[conversation]} />));
+  const choose = () => act(async () => host.querySelector<HTMLInputElement>('.wb-question input[type="radio"]')!.click());
+  const submit = () => act(async () => host.querySelector<HTMLButtonElement>(".wb-question button")!.click());
+
+  it("removes the last waiting card on success before the pending list updates", async () => {
+    vi.spyOn(hubApi, "answerQuestions").mockResolvedValue({ ok: true, value: { entry: {
+      id: "answer", conversation: topic.id, seq: 2, at: 2, kind: "owner", text: "选择记录：归档记录", attachments: [], taken: false,
+    } } });
+    await render(topic);
+    expect(host.querySelector(".wb-owner h2")?.textContent).toBe("等你");
+    await choose();
+    await submit();
+    expect(host.querySelector(".wb-owner")).toBeNull();
+  });
+
+  it("keeps a failed answer available for retry until the hub clears it", async () => {
+    vi.spyOn(hubApi, "answerQuestions").mockResolvedValue({ ok: false, error: "network" });
+    await render(topic);
+    await choose();
+    await submit();
+    expect(host.querySelector('.wb-question [role="alert"]')?.textContent).toBe("提交失败，请刷新后重试");
+    expect(host.querySelector<HTMLButtonElement>(".wb-question button")?.disabled).toBe(false);
+    await render({ ...topic, pendingQuestions: [] });
+    expect(host.querySelector(".wb-owner")).toBeNull();
   });
 });

@@ -384,7 +384,6 @@ a.back:hover { text-decoration: none; }
 .hold-evidence strong { color: var(--muted); font-weight: 500; }
 .question-card legend.question-prompt-header { float: none; width: 100%; }
 .question-prompt-required { color: var(--openbot-text-muted); font-weight: 400; }
-.question-prompt-done { color: var(--openbot-success-text); }
 .question-card--withdrawn .question-prompt-header { padding-bottom: 0; }
 .wb-holds { grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
 .wb-holds .question-prompt { width: 100%; }
