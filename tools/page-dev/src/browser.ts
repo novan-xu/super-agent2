@@ -120,8 +120,8 @@ async function checkRepositoryMenu(page: Page): Promise<void> {
   if (problem !== "") throw new Error(problem);
 }
 
-async function renderFlowList(page: Page): Promise<void> {
-  const list = page.locator(".flows-list");
+async function renderFlowList(scope: Page | Locator): Promise<void> {
+  const list = scope.locator(".flows-list");
   await list.locator(".flows-item").first().waitFor({ state: "attached" });
   await list.screenshot();
 }
@@ -283,12 +283,15 @@ async function pickProject(scope: Page | Locator, repository: string | null | un
   await scope.locator(`${trigger}[title="${projectTitle(repository)}"]`).waitFor();
 }
 
-async function pickNamedProject(scope: Page | Locator, name: string, trigger: string): Promise<void> {
+async function pickFlowProject(scope: Page | Locator, name: string): Promise<void> {
   const page = "page" in scope ? scope.page() : scope;
-  await scope.locator(trigger).click();
+  const trigger = scope.locator(".flows-project");
+  await trigger.click();
   const menu = page.locator(".project-select-menu");
   await menu.locator('[role="menuitemradio"]').filter({ hasText: name }).first().click();
   await menu.waitFor({ state: "detached" });
+  await trigger.filter({ hasText: name }).waitFor();
+  await renderFlowList(scope);
 }
 
 async function expectProject(scope: Page | Locator, repository: string | null | undefined, trigger = ".wb-project"): Promise<void> {
@@ -598,7 +601,7 @@ const views = {
       "flow tab": ".flows-head [role=tab]", "flow conversation": ".flows-chat .composer", "canvas zoom": ".flow-hud-zoom", "fit view": ".flow-fit",
     },
     prepare: async (page, width) => {
-      await pickNamedProject(page, "温室控制", ".flows-project");
+      await pickFlowProject(page, "温室控制");
       if (width === "desktop") {
         await page.locator(".flows-item", { hasText: "苗床浇水提醒" }).click();
         await page.locator('.flows-head [role="tab"][aria-selected="true"]').waitFor();
@@ -614,7 +617,7 @@ const views = {
     phone: { "read-only note": ".flows-readonly" },
     desktop: { "canvas toolbar": ".flows-toolbar", "flow details": ".flows-activity-button" },
     prepare: async (page, width) => {
-      await pickNamedProject(page, "温室控制", ".flows-project");
+      await pickFlowProject(page, "温室控制");
       await page.locator(".flows-item", { has: page.locator("strong", { hasText: /^整理$/ }) }).click();
       await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
       if (width === "desktop") {
@@ -630,7 +633,7 @@ const views = {
     phone: { "selected flow": ".flows-item[aria-current='true']", "read-only steps": ".flows-step", "read-only note": ".flows-readonly" },
     desktop: { "module palette": ".flows-add--module", "module refresh": ".flows-module-refresh", "module pin": ".flows-module-pin", "upgrade differences": ".flows-module-diff", "upgrade button": ".flows-module-upgrade-button" },
     prepare: async (page, width) => {
-      await pickNamedProject(page, "温室控制", ".flows-project");
+      await pickFlowProject(page, "温室控制");
       await page.locator(".flows-item", { hasText: "房间清单" }).click();
       await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
       if (width === "desktop") {
@@ -647,7 +650,7 @@ const views = {
     phone: { "selected flow": ".flows-item[aria-current='true']", "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "trigger chips": ".flows-trigger" },
     desktop: { "trigger node": ".flow-node[data-node='arrived']", "folder fields": ".flows-inspector :is(.ui-input, .ui-textarea, .ui-native-select)" },
     prepare: async (page, width) => {
-      await pickNamedProject(page, "温室控制", ".flows-project");
+      await pickFlowProject(page, "温室控制");
       await page.locator(".flows-item", { hasText: "图纸到达" }).click();
       await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
       if (width === "desktop") await page.locator(".flow-node[data-node='arrived'] .flow-node-head").click();
@@ -2420,7 +2423,7 @@ async function checkPanePages(browser: Browser, url: string): Promise<void> {
     const todoPane = panes.filter({ has: page.locator(".todos-page") });
     const flowPane = panes.filter({ has: page.locator(".flows") });
     await page.locator('.side a[title="流程"]').click();
-    await pickNamedProject(flowPane, "温室控制", ".flows-project");
+    await pickFlowProject(flowPane, "温室控制");
     await flowPane.locator(".flows-item", { hasText: "温室巡检周报" }).click();
     await flowPane.locator(".flow-node").first().waitFor();
     for (const width of [1280, 1920]) {
