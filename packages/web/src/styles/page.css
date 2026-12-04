@@ -759,6 +759,19 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-approval-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-sm); }
 .flows-approval-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
 .flows-approval-images img { display: block; width: 100%; height: auto; border-radius: 6px; }
+.adoption-card { display: grid; gap: var(--space-2); min-width: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); }
+.adoption-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }
+.adoption-head h3 { margin: 0; font-size: var(--text-base); }
+.adoption-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-sm); }
+.adoption-counts { display: grid; gap: 2px; margin: 0; padding-left: 1.2em; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.adoption-deletions { display: grid; gap: 4px; min-width: 0; font-size: var(--text-sm); }
+.adoption-deletions ul { display: grid; gap: 2px; margin: 0; padding-left: 1.2em; }
+.adoption-deletions li { display: flex; flex-wrap: wrap; gap: 0 var(--space-2); overflow-wrap: anywhere; }
+.adoption-table { min-width: 0; font-size: var(--text-sm); }
+.adoption-table summary { cursor: pointer; }
+.adoption-table-scroll { max-height: 320px; margin-top: 6px; overflow: auto; }
+.adoption-table table { width: 100%; border-collapse: collapse; }
+.adoption-table th, .adoption-table td { padding: 3px 6px; border-bottom: 1px solid var(--border-soft); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .flows-proposals { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
 .flows-proposals h3 { margin: 0; font-size: var(--text-base); }
 .flows-proposals ol { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }

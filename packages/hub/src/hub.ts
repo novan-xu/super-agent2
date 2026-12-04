@@ -85,6 +85,7 @@ import { createTransferTools } from "./transfer-tools.js";
 import { createHealthNotices } from "./health-notices.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import { createWorkRequestServer } from "./work-requests.js";
+import { createLocalProjectAdoptions, type LocalProjectAdoptions } from "./local-project-adoptions.js";
 
 export interface HubOptions {
   readonly commandShell?: { readonly powerShell?: string };
@@ -238,6 +239,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   let settings: Settings;
   const machines = createMachineStore(database, clock);
   const localProjects = createLocalProjects(database, clock);
+  let adoptions: LocalProjectAdoptions | undefined;
+  const projectOrAdoption = (id: string) => localProjects.get(id) ?? adoptions?.project(id);
   const runners = createRunners({
     machines,
     now: () => clock.now(),
@@ -250,11 +253,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     statuses: () => runners.statuses(),
     ...(config.deepseekLowBalance === undefined ? {} : { lowBalance: config.deepseekLowBalance }),
     providerOrder: () => settings?.workerOrder(),
-    localProject: (id) => localProjects.get(id),
+    localProject: projectOrAdoption,
     ...(options.adjustSubscriptions === undefined ? {} : { adjust: options.adjustSubscriptions }),
   });
   runners.subscribe(() => defaults.changed());
-  runners.setLocalProjects((machine) => localProjectTargets(localProjects.list(), machine));
+  const setRunnerProjects = () => runners.setLocalProjects((machine) => [...localProjectTargets(localProjects.list(), machine), ...(adoptions?.targets(machine) ?? [])]);
+  setRunnerProjects();
   let work: WorkService | undefined;
   const ticketWork: TicketWork = options.ticketWork ?? {
     begin: (ticket) => work?.begin(ticket),
@@ -278,6 +282,21 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id),
     ended: (ticket, end) => ticketEnded(ticket, end),
     worked: (repository) => workStarted(repository),
+  });
+  adoptions = createLocalProjectAdoptions({
+    database, clock, tickets, localProjects,
+    topicFor: (project, name, turn) => turn !== undefined && tickets.lightTopicAllows(turn.conversation, project)
+      ? turn.conversation
+      : conversations.create(`接管 ${name}`, false, { kind: "repository", repository: project }).id,
+    message: (ticket, body, from) => work?.message(ticket, body, from) ?? { ok: false },
+  });
+  const adoptionService = adoptions;
+  adoptionService.subscribe(() => {
+    setRunnerProjects();
+    defaults.changed();
+  });
+  tickets.subscribe((ticket) => {
+    if (adoptionService.forTicket(ticket.id) !== undefined) setRunnerProjects();
   });
   const repositories = createRepositoryAccounts(database, clock, config.sourceRepository);
   const workStarted = (repository: string) => {
@@ -515,7 +534,25 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         files,
         attachments,
         defaults,
-        localProject: (id) => localProjects.get(id),
+        localProject: projectOrAdoption,
+        adoption: (ticket) => adoptionService.forTicket(ticket),
+        adoptionEvent: (ticket, _attempt, event) => {
+          if (event.kind === "adoption.adopted") {
+            return () => {
+              try {
+                adoptionService.adopted(ticket, event.commit);
+              } catch (error) {
+                (options.report ?? ((line: string) => process.stderr.write(`${line}
+`)))(`Could not register the adopted project ${event.project}: ${error instanceof Error ? error.message : String(error)}`);
+              }
+            };
+          }
+          const topic = ticket.conversation;
+          if (topic === null) return undefined;
+          const notice = `adoption-plan-${event.id}`;
+          conversations.writePromptNotice(notice, topic, text("adoption.planNotice", { reference: ticketReference(ticket), files: event.counts.files, deleted: event.counts.deleted }));
+          return () => conversations.publishPromptNotice(notice);
+        },
         ...(options.workTicker === undefined ? {} : { ticker: options.workTicker }),
         ...(config.workerSilenceMinutes === undefined ? {} : { silenceMinutes: config.workerSilenceMinutes }),
         ...(options.localInstallation === undefined ? {} : { pauseLocalWork: () => taskTickets?.pausesLocalWork() === true }),
@@ -718,7 +755,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     const current = settings;
     settingsChanged = () => current.changed();
     localProjects.subscribe(() => {
-      runners.setLocalProjects((machine) => localProjectTargets(localProjects.list(), machine));
+      setRunnerProjects();
       defaults.changed();
       current.changed();
     });
@@ -799,6 +836,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       admin,
       repositories,
       localProjects,
+      adoptions: adoptionService,
       refreshRepositories: repositoryDiscovery.refresh,
       flowProjects,
       flows,

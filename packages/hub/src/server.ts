@@ -91,6 +91,7 @@ import type { ModuleLibrary } from "./module-library.js";
 import type { FlowRuns } from "./flow-runs.js";
 import type { ProjectRepositories } from "./project-repositories.js";
 import { declaredOn, type LocalProjects } from "./local-projects.js";
+import type { LocalProjectAdoptions } from "./local-project-adoptions.js";
 import type { Settings } from "./settings.js";
 import { InboxMessage, type Inbox } from "./inbox.js";
 import { serveInboxMcp } from "./inbox-mcp.js";
@@ -199,6 +200,7 @@ export interface HubServerOptions {
   readonly admin?: MachineAdmin;
   readonly repositories?: RepositoryAccounts;
   readonly localProjects?: LocalProjects;
+  readonly adoptions?: LocalProjectAdoptions;
   readonly refreshRepositories?: () => Promise<void>;
   readonly flowProjects?: FlowProjects;
   readonly flows?: Flows;

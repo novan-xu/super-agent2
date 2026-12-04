@@ -9,6 +9,7 @@ import { demoTargetName } from "./harness.js";
 
 export interface LayoutFixture {
   readonly ticket: number;
+  readonly adoption: number;
   readonly codeTopic: string;
   readonly legacyScheduleProposals: readonly string[];
   readonly startCard: number;
@@ -85,6 +86,55 @@ function seedPreviewDelivery(hub: Hub, ticket: number, topics: readonly string[]
   const events = [...progress, { kind: "delivered", text: notes, files, report: title } satisfies WorkEvent];
   const record = hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
   events.forEach((event, index) => record.run(ticket, index + 1, at, JSON.stringify(event)));
+}
+
+function seedAdoption(hub: Hub, topic: string, now: number): number {
+  const title = { en: "Adopt Peony garden as a local project", zh: "接管文件夹为本地项目：牡丹园" };
+  const ticket = hub.tickets.open({
+    form: "task", light: "transfer", kind: "operation", repository: null, project: "local:peony-garden", issues: [], title,
+    summary: { en: "Inventory, migration plan, owner approval and verified move of V:\Garden\Peony", zh: "清点、迁移计划、主人批准并校验移动：V:\Garden\Peony" },
+    conversation: topic, task: { task: title.en, materials: [] },
+  });
+  hub.tickets.change((writes) => writes.move(ticket.id, "working"));
+  const claude = startingEngineTable.claude.standard;
+  const moves = [
+    ["2026-10 苗床照片/北区.jpg", "01_苗床/inputs/2026-10-01_photos/北区.jpg"],
+    ["2026-10 苗床照片/南区.jpg", "01_苗床/inputs/2026-10-01_photos/南区.jpg"],
+    ["灌溉参数.json", "02_灌溉/config/irrigation.json"],
+    ["脚本/watering.py", "02_灌溉/tools/watering.py"],
+    ["输出/2026-10-15 浇水表.xlsx", "02_灌溉/archive/outputs/2026-10-15/watering.xlsx"],
+    ["种植图.dwg", "01_苗床/inputs/2026-09-20_layout/planting.dwg"],
+  ];
+  const events: WorkEvent[] = [
+    { kind: "phase", phase: "prepared", detail: "Took the inventory of V:\Garden\Peony: 9 file(s), 186 MB, changing nothing" },
+    { kind: "text", block: "plan", delta: "已读完文件夹里的计划、工作记录和参数文件，按两条工作线起草了迁移计划。" },
+    {
+      kind: "adoption.plan", id: randomUUID(), project: "local:peony-garden",
+      counts: { files: 9, bytes: 195_035_136, moved: 6, unchanged: 0, replaced: 2, deleted: 1, deletedBytes: 48_234_496, documents: 3 },
+      plan: {
+        summary: { en: "Two workstreams, nursery beds and irrigation; the plan file becomes the status and method, and a stray backup is deleted.", zh: "分成苗床和灌溉两条工作线；原计划文件拆成状态和方法文档，删除一个多余的备份。" },
+        workstreams: [{ id: "beds", name: "苗床", path: "01_苗床" }, { id: "irrigation", name: "灌溉", path: "02_灌溉" }],
+        moves: moves.map(([from, to]) => ({ from: from!, to: to! })),
+        replaced: [
+          { from: "计划.md", into: ["docs/status.md", "01_苗床/docs/method.md"], reason: "计划里写着进度和做法" },
+          { from: "工作记录.txt", into: ["02_灌溉/docs/log.md"], reason: "旧工作记录改写成工作线日志" },
+        ],
+        deletions: [{ path: "种植图.dwg.bak", reason: "AutoCAD 自动生成的旧备份，与种植图.dwg 重复" }],
+        documents: [
+          { path: "AGENTS.md", from: ["计划.md"], content: "项目背景和工作线说明" },
+          { path: "02_灌溉/config/irrigation.schema.json", from: ["灌溉参数.json"], content: "灌溉参数的结构" },
+          { path: "02_灌溉/docs/method.md", from: ["工作记录.txt"], content: "浇水表的生成方法" },
+        ],
+        sources: [{ name: "site-model", path: "../园区模型.3dm", kind: "file" }],
+        absolutePaths: [{ file: "计划.md", found: "C:\Users\owner\Garden", replacement: "../" }],
+      },
+    },
+  ];
+  hub.database.connection.prepare("INSERT INTO ticket_attempts (ticket_id, attempt, machine, engine, model, effort, state, created_at, started_at, last_seq) VALUES (?, 1, 'mac-mini', 'claude', ?, ?, 'running', ?, ?, ?)")
+    .run(ticket.id, claude.model, claude.effort, now, now, events.length);
+  const insert = hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
+  events.forEach((event, index) => insert.run(ticket.id, index + 1, now, JSON.stringify(event)));
+  return ticket.id;
 }
 
 async function seedTransfer(url: string, icon: Buffer): Promise<void> {
@@ -486,6 +536,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     seedFlows(hub, greenhouse.project.id);
   }
 
+  const adoption = seedAdoption(hub, daily, now);
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, adoption, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }

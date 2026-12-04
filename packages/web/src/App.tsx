@@ -565,6 +565,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       reassign: (ticket, change) => controller.reassignTicket(ticket, change),
       message: (ticket, message, attachments) => controller.messageTicket(ticket, message, attachments),
       review: (ticket, decision, review) => controller.reviewDecision(ticket, decision, review),
+      decideAdoption: (ticket, plan, decision) => controller.decideAdoption(ticket, plan, decision),
       machines: () => controller.machines(),
     }),
     [controller],
@@ -750,7 +751,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       )}
       {inConversation ? <>
         <NewRepositoryDialog open={repositoryDialog} close={() => setRepositoryDialog(false)} actions={projectActions} done={openCreated} />
-        <NewLocalProjectDialog open={localDialog} close={() => setLocalDialog(false)} actions={projectActions} machines={page.settings?.machines ?? []} projects={page.settings?.localProjects ?? []} done={openCreated} />
+        <NewLocalProjectDialog open={localDialog} close={() => setLocalDialog(false)} actions={projectActions} machines={page.settings?.machines ?? []} projects={page.settings?.localProjects ?? []} done={openCreated} ticketHref={ticketHref} openTicket={openLinked} />
       </> : null}
     </PageFrame>
   );

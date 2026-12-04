@@ -7,7 +7,7 @@ import { TicketView, type TicketActions, type TicketOrigin } from "./TicketView.
 
 const actions: TicketActions = {
   stop: async () => true, reassign: async () => true, message: async () => true,
-  review: async () => true, machines: async () => [],
+  review: async () => true, decideAdoption: async () => true, machines: async () => [],
 };
 let host: HTMLDivElement;
 let scroller: HTMLDivElement;

@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
@@ -11,6 +11,7 @@ import { Icon } from "../parts/icons.js";
 import { sendsOnEnter } from "../parts/keys.js";
 import { followLink } from "../parts/Shell.js";
 import type { TicketOrigin } from "../parts/route.js";
+import { AdoptionCard } from "./AdoptionCard.js";
 import { Decisions } from "./Decisions.js";
 import { UiScreenshots } from "./UiScreenshots.js";
 import { clockOf, DeliveryBody, LiveStatus, TextBody } from "./Entries.js";
@@ -25,6 +26,7 @@ export interface TicketActions {
   reassign(ticket: number, change: ChoiceChange): Promise<boolean>;
   message(ticket: number, text: string, attachments?: readonly string[]): Promise<boolean>;
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
+  decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
   machines(): Promise<MachineChoice[] | undefined>;
 }
 
@@ -46,8 +48,10 @@ function githubRepository(repository: string): string {
   return `https://github.com/${repository}`;
 }
 
-const WorkItem = memo(function WorkItem({ item, live, last, ticket }: { readonly item: Exclude<LogItem, { readonly kind: "tool" }>; readonly live: boolean; readonly last: boolean; readonly ticket: Ticket }) {
+const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: { readonly item: Exclude<LogItem, { readonly kind: "tool" }>; readonly live: boolean; readonly last: boolean; readonly ticket: Ticket; readonly actions: TicketActions }) {
   switch (item.kind) {
+    case "adoption":
+      return <AdoptionCard item={item} live={live} decide={(plan, decision) => actions.decideAdoption(ticket.id, plan, decision)} />;
     case "text":
       return <TextBody text={item.text} live={live && last} />;
     case "message":
@@ -101,7 +105,7 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket }: { readonly
   }
 });
 
-function AttemptEntry({ entry, ticket, now }: { readonly entry: Extract<TimelineEntry, { readonly kind: "attempt" }>; readonly ticket: Ticket; readonly now: number }) {
+function AttemptEntry({ entry, ticket, now, actions }: { readonly entry: Extract<TimelineEntry, { readonly kind: "attempt" }>; readonly ticket: Ticket; readonly now: number; readonly actions: TicketActions }) {
   const live = isWorkLive(entry);
   const logItems = entry.log?.items ?? [];
   const items = logItems.filter((item) => item.kind !== "tool");
@@ -137,7 +141,7 @@ function AttemptEntry({ entry, ticket, now }: { readonly entry: Extract<Timeline
         )}
         <div className="work-log">
           {items.map((item, index) => (
-            <WorkItem key={item.key} item={item} live={live} last={index === items.length - 1} ticket={ticket} />
+            <WorkItem key={item.key} item={item} live={live} last={index === items.length - 1} ticket={ticket} actions={actions} />
           ))}
           {live ? <LiveStatus tool={tool} idle={text("ticket.working")} /> : null}
         </div>
@@ -813,7 +817,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
                 case "switch":
                   return <SwitchEntry key={entry.key} entry={entry} now={now} />;
                 case "attempt":
-                  return <AttemptEntry key={entry.key} entry={entry} ticket={ticket} now={now} />;
+                  return <AttemptEntry key={entry.key} entry={entry} ticket={ticket} now={now} actions={actions} />;
               }
             })}
           </ol>

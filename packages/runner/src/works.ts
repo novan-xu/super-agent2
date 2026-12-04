@@ -19,6 +19,14 @@ import {
   type WriteBoundary,
 } from "@super-agent2/programs";
 import {
+  adoptionCounts,
+  AdoptionInventory,
+  adoptionInventoryFile,
+  AdoptionPlan,
+  adoptionPlanFile,
+  adoptionPlanProblems,
+  type AdoptionTarget,
+  parseAdoptionDecision,
   type Attachment,
   attachmentPartBytes,
   type AttachmentPart,
@@ -77,7 +85,8 @@ import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type Remot
 import { withFlowBuiltins } from "./distillation.js";
 import { expandModules } from "./modules.js";
 import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
-import { antigravityTaskPaths, checkTaskHandback, clearOutput, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
+import { compareWithInventory, commitAdoption, finishAdoption, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
+import { type AdoptionPlace, antigravityTaskPaths, checkTaskHandback, clearOutput, inputFolder, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
 import { type CheckOptions, type CommandRunner, defaultCommandRunner, projectCheck } from "./local-project-check.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
@@ -196,6 +205,12 @@ const WorkRecord = z.object({
   question: z.object({ id: z.uuid(), text: z.string() }).nullable().default(null),
   local: LocalRunState.nullable().default(null),
   flow: FlowRunState.nullable().default(null),
+  adoption: z.object({
+    root: z.string(),
+    stage: z.enum(["planning", "approval", "executing", "done"]),
+    pending: z.uuid().nullable(),
+    nudges: z.number().int().nonnegative(),
+  }).nullable().default(null),
   ended: z.boolean(),
 });
 type WorkRecord = z.output<typeof WorkRecord>;
@@ -418,9 +433,17 @@ export function createWorks(options: WorksOptions): Works {
 
   const gitFor = (task: Credentialed, shared = false): Git => createGit(run, environmentOf(task, shared), find("git") ?? "git");
 
+  const adoptionPlace = (work: Work, assignment: TaskAssignment): AdoptionPlace | undefined => {
+    const target = assignment.adoption;
+    return target === undefined ? undefined : {
+      id: target.id, name: target.name, root: target.path,
+      inventory: join(inputFolder(work.paths), adoptionInventoryFile), plan: join(outputFolder(work.paths), adoptionPlanFile),
+    };
+  };
+
   const placeOf = (work: Work, assignment: TaskAssignment) => {
     const local = work.record.local;
-    return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run, folder: runFolderPath(local.workstream, local.run), workstream: local.workstream, sources: local.sources, notes: local.notes });
+    return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run, folder: runFolderPath(local.workstream, local.run), workstream: local.workstream, sources: local.sources, notes: local.notes }, adoptionPlace(work, assignment));
   };
 
   const projectGit = <T>(body: (git: Git) => Promise<T>): Promise<T> => {
@@ -470,6 +493,39 @@ export function createWorks(options: WorksOptions): Works {
     }
   };
 
+  const adoptionFiles = (work: Work) => {
+    const folder = join(work.paths.folder, "adoption");
+    return { folder, inventory: join(folder, adoptionInventoryFile), proposed: join(folder, "proposed.json"), approved: join(folder, "approved.json"), log: join(folder, "moves.json") };
+  };
+
+  const readJsonFile = <T>(schema: z.ZodType<T>, path: string): T | undefined => {
+    try {
+      return schema.parse(JSON.parse(readFileSync(path, "utf8")));
+    } catch {
+      return undefined;
+    }
+  };
+
+  const restoreAdopted = async (work: Work): Promise<string> => {
+    const state = work.record.adoption;
+    if (state === null || state.stage !== "executing") return "";
+    const files = adoptionFiles(work);
+    const inventory = readJsonFile(AdoptionInventory, files.inventory);
+    const problems = inventory === undefined ? ["the inventory is missing on this machine"] : await restoreAdoption(state.root, inventory, files.log).catch((error: unknown) => [messageOf(error)]);
+    work.record = { ...work.record, adoption: { ...state, stage: "planning", pending: null } };
+    save(work);
+    return problems.length === 0
+      ? ` The runner restored ${state.root} from its move log and the kept copies, and nothing was registered.`
+      : ` The runner could not fully restore ${state.root}: ${problems.slice(0, 20).join(" ")}`;
+  };
+
+  const withRestoreNote = (event: WorkEvent, note: string): WorkEvent => {
+    if (note === "") return event;
+    if (event.kind === "failed" || event.kind === "unavailable") return { ...event, reason: `${event.reason}${note}` };
+    if (event.kind === "delivered") return { ...event, report: { en: `${event.report.en}${note}`, zh: `${event.report.zh}\n运行器已用移动日志和保留的副本恢复文件夹，项目没有登记。` } };
+    return event;
+  };
+
   const end = async (work: Work, event: WorkEvent) => {
     if (work.record.ended) {
       return;
@@ -478,9 +534,11 @@ export function createWorks(options: WorksOptions): Works {
     work.stopping = true;
     await closeHandle(work);
     work.live = false;
+    const succeeded = event.kind === "delivered" && event.outcome !== "failed";
+    const note = succeeded ? "" : await restoreAdopted(work);
     work.record = { ...work.record, ended: true };
     save(work);
-    emit(work, event);
+    emit(work, withRestoreNote(event, note));
     changed();
   };
 
@@ -750,8 +808,214 @@ export function createWorks(options: WorksOptions): Works {
     await end(work, { kind: "failed", failure: "task-failed", reason: outcome.problem });
   };
 
+  const adoptionNudge = async (work: Work, problem: string) => {
+    const state = work.record.adoption;
+    if (state === null) return;
+    const nudges = state.nudges + 1;
+    if (nudges >= emptyTurnLimit) {
+      await end(work, { kind: "failed", failure: "task-failed", reason: `No valid ${state.stage === "planning" ? "migration plan" : "hand-back"} after ${nudges} turns. ${problem}` });
+      return;
+    }
+    work.record = { ...work.record, adoption: { ...state, nudges } };
+    save(work);
+    emit(work, { kind: "message", id: randomUUID(), from: "hub", text: problem, delivery: "steered" });
+    startTurn(work, `[hub] ${problem}`);
+  };
+
+  const adoptionCheck = async (work: Work, target: AdoptionTarget) => {
+    const state = work.record.adoption;
+    if (state === null || state.stage === "approval" || state.stage === "done") return;
+    const generation = work.generation;
+    const current = () => generation === work.generation && !work.record.ended && !work.stopping;
+    const files = adoptionFiles(work);
+    const inventory = readJsonFile(AdoptionInventory, files.inventory);
+    if (inventory === undefined) {
+      await end(work, { kind: "failed", failure: "prepare", reason: `The inventory of ${state.root} is missing on this machine.` });
+      return;
+    }
+    if (state.stage === "planning") {
+      emit(work, { kind: "phase", phase: "checking", detail: "Checking the migration plan against the inventory" });
+      const path = join(outputFolder(work.paths), adoptionPlanFile);
+      if (!existsSync(path)) {
+        const given = checkTaskHandback({ paths: work.paths });
+        if (given.ok && given.outcome === "failed") {
+          await end(work, { kind: "delivered", outcome: "failed", text: given.text, files: [...given.files], report: given.report, ...(given.decisions.length === 0 ? {} : { decisions: [...given.decisions] }) });
+          return;
+        }
+      }
+      let raw: unknown;
+      try {
+        raw = JSON.parse(readFileSync(path, "utf8").replace(/^﻿/u, ""));
+      } catch (error) {
+        await adoptionNudge(work, existsSync(path)
+          ? `The plan ${path} is not valid JSON (${messageOf(error)}). Write it again and end your turn.`
+          : `Write the migration plan as JSON to ${path} as your task describes, then end your turn; nothing in the folder may change before the owner approves it.`);
+        return;
+      }
+      const parsed = AdoptionPlan.safeParse(raw);
+      if (!parsed.success) {
+        await adoptionNudge(work, `The plan ${path} does not have the expected shape: ${parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "(plan)"}: ${issue.message}`).join("; ")}. Correct it and end your turn.`);
+        return;
+      }
+      const problems = adoptionPlanProblems(parsed.data, inventory);
+      if (problems.length > 0) {
+        await adoptionNudge(work, `The plan ${path} does not match the inventory:\n- ${problems.join("\n- ")}\nCorrect it and end your turn.`);
+        return;
+      }
+      if (!current()) return;
+      const id = randomUUID();
+      writeFileSync(files.proposed, JSON.stringify({ id, plan: parsed.data }));
+      rmSync(work.paths.handback, { force: true });
+      work.record = { ...work.record, adoption: { ...state, stage: "approval", pending: id, nudges: 0 } };
+      save(work);
+      emit(work, { kind: "adoption.plan", id, project: target.id, counts: adoptionCounts(parsed.data, inventory), plan: parsed.data });
+      return;
+    }
+    const plan = readJsonFile(AdoptionPlan, files.approved);
+    if (plan === undefined) {
+      await end(work, { kind: "failed", failure: "prepare", reason: `The approved plan of ${state.root} is missing on this machine.` });
+      return;
+    }
+    const outcome = checkTaskHandback({ paths: work.paths });
+    if (!outcome.ok) {
+      await adoptionNudge(work, outcome.problem);
+      return;
+    }
+    const decisions = outcome.decisions.length === 0 ? {} : { decisions: [...outcome.decisions] };
+    if (outcome.outcome === "failed") {
+      await end(work, { kind: "delivered", outcome: "failed", text: outcome.text, files: [...outcome.files], report: outcome.report, ...decisions });
+      return;
+    }
+    emit(work, { kind: "phase", phase: "checking", detail: `Verifying every file of ${state.root} against the approved plan and running the project check` });
+    const lost = await verifyAdoption(state.root, inventory, plan).catch((error: unknown) => [messageOf(error)]);
+    if (!current()) return;
+    if (lost.length > 0) {
+      await end(work, { kind: "failed", failure: "task-failed", reason: `The adoption failed its verification against the inventory:\n- ${lost.slice(0, 40).join("\n- ")}${lost.length > 40 ? `\n- … and ${lost.length - 40} more` : ""}` });
+      return;
+    }
+    const results = await projectCheck(state.root, checkOptions);
+    if (!current()) return;
+    const checks = { passed: results.every((result) => result.ok), results };
+    if (!checks.passed) {
+      await adoptionNudge(work, `The project check of ${state.root} failed, so nothing was committed. Fix the documents, never the checks, and hand back again:\n${checkReport(clipChecks(checks))}`);
+      return;
+    }
+    let commit: string;
+    try {
+      commit = await projectGit((git) => commitAdoption(git, state.root, target, plan, inventory, files.log));
+    } catch (error) {
+      await end(work, { kind: "failed", failure: "task-failed", reason: `The adoption could not be committed: ${messageOf(error)}` });
+      return;
+    }
+    work.record = { ...work.record, adoption: { ...state, stage: "done" } };
+    save(work);
+    try {
+      finishAdoption(state.root, files.log);
+    } catch (error) {
+      log(`Could not remove the adoption's staging folder in ${state.root}: ${messageOf(error)}`);
+    }
+    emit(work, { kind: "adoption.adopted", project: target.id, commit });
+    await end(work, { kind: "delivered", outcome: "done", commit, text: outcome.text, files: [...outcome.files], report: outcome.report, ...decisions });
+  };
+
+  const adoptionBoundary = (work: Work, task: TaskAssignment, root: string, writable: boolean): WriteBoundary => ({
+    projectRoot: root,
+    writeRoots: localWriteRoots(work.paths, undefined, writable ? [scratchFolder(work.paths), root] : [scratchFolder(work.paths)]),
+    enforcement: task.engine === "claude" ? "hook" : "check",
+  });
+
+  const executeAdoption = async (work: Work, task: TaskAssignment, target: AdoptionTarget) => {
+    const state = work.record.adoption;
+    if (state === null) return;
+    const files = adoptionFiles(work);
+    const inventory = readJsonFile(AdoptionInventory, files.inventory);
+    const proposed = readJsonFile(z.object({ id: z.string(), plan: AdoptionPlan }), files.proposed);
+    if (inventory === undefined || proposed === undefined || proposed.id !== state.pending) {
+      await end(work, { kind: "failed", failure: "prepare", reason: `The proposed plan or the inventory of ${state.root} is missing on this machine.` });
+      return;
+    }
+    emit(work, { kind: "phase", phase: "checking", detail: `Checking ${state.root} against its inventory before carrying out the approved plan` });
+    let compared;
+    try {
+      compared = await compareWithInventory(state.root, inventory);
+    } catch (error) {
+      await end(work, { kind: "failed", failure: "prepare", reason: `${state.root} could not be read: ${messageOf(error)}` });
+      return;
+    }
+    if (work.stopping || work.record.ended) return;
+    if (compared.problems.length > 0) {
+      await end(work, { kind: "failed", failure: "prepare", reason: `${state.root} changed after the inventory, so the approved plan was not carried out and nothing was moved:\n- ${compared.problems.slice(0, 40).join("\n- ")}` });
+      return;
+    }
+    writeFileSync(files.inventory, JSON.stringify(compared.inventory));
+    writeFileSync(files.approved, JSON.stringify(proposed.plan));
+    work.record = { ...work.record, adoption: { ...state, stage: "executing", pending: null, nudges: 0 } };
+    save(work);
+    const started = startExecution({ root: state.root, target, inventory: compared.inventory, plan: proposed.plan, logPath: files.log });
+    if (!started.ok) {
+      await end(work, { kind: "failed", failure: "task-failed", reason: `The approved plan could not be carried out: ${started.reason}` });
+      return;
+    }
+    if (work.stopping || work.record.ended) return;
+    const counts = adoptionCounts(proposed.plan, compared.inventory);
+    emit(work, { kind: "phase", phase: "prepared", detail: `Carried out the approved plan in ${state.root}: deleted ${counts.deleted}, moved ${counts.moved} and kept ${counts.unchanged} file(s) in place, and wrote ${started.written.length} standard file(s)` });
+    const boundary = adoptionBoundary(work, task, state.root, true);
+    work.boundary = boundary;
+    await closeHandle(work);
+    try {
+      openProgram(work, task, work.record.session);
+    } catch (error) {
+      await end(work, { kind: "failed", failure: "program", reason: messageOf(error) });
+      return;
+    }
+    const prompt = [
+      `[hub] The owner approved the migration plan, and the runner carried it out in ${state.root}: it deleted the ${counts.deleted} listed file(s), moved ${counts.moved} file(s), left ${counts.unchanged} in place and wrote the ${started.written.length} standard file(s) that were missing, including .superagent2/project.json.`,
+      `The approved plan is in ${files.approved}, and a copy of every original file is kept until the adoption ends.`,
+      "Now write the documents of the plan as stage 2 of your task describes, run node .superagent2/check.mjs in the folder, and hand back.",
+      boundaryNote(task.engine, boundary),
+    ].join("\n");
+    startTurn(work, work.record.session === null ? `${taskBrief(task, placeOf(work, task))}\n\n${prompt}` : prompt);
+  };
+
+  const prepareAdoption = async (work: Work, task: TaskAssignment, target: AdoptionTarget): Promise<string | undefined> => {
+    const files = adoptionFiles(work);
+    const state = work.record.adoption;
+    if (state !== null && state.root === target.path && existsSync(files.inventory)) {
+      work.boundary = adoptionBoundary(work, task, target.path, state.stage === "executing");
+      return `Continued the adoption of ${target.path} at its ${state.stage} stage`;
+    }
+    mkdirSync(files.folder, { recursive: true });
+    const leftover = readJsonFile(AdoptionInventory, files.inventory);
+    if (existsSync(files.log) && leftover !== undefined) {
+      const problems = await restoreAdoption(target.path, leftover, files.log).catch((error: unknown) => [messageOf(error)]);
+      if (problems.length > 0) {
+        await end(work, { kind: "failed", failure: "prepare", reason: `An earlier attempt left ${target.path} partly adopted, and it could not be restored:\n- ${problems.slice(0, 20).join("\n- ")}` });
+        return undefined;
+      }
+    }
+    const taken = await takeInventory(target, { platform: process.platform, git: (body) => projectGit(body), now });
+    if (!taken.ok) {
+      await end(work, { kind: "failed", failure: "prepare", reason: taken.reason });
+      return undefined;
+    }
+    writeFileSync(files.inventory, JSON.stringify(taken.inventory));
+    for (const stale of [files.proposed, files.approved]) rmSync(stale, { force: true });
+    work.record = { ...work.record, adoption: { root: target.path, stage: "planning", pending: null, nudges: 0 } };
+    save(work);
+    const boundary = adoptionBoundary(work, task, target.path, false);
+    work.boundary = boundary;
+    const bytes = taken.inventory.files.reduce((sum, file) => sum + file.size, 0);
+    const git = taken.inventory.git === null ? "no Git repository" : `a Git repository at ${taken.inventory.git.head ?? "no commit"}`;
+    return `Took the inventory of ${target.path}: ${taken.inventory.files.length} file(s), ${bytes} bytes and ${git}, changing nothing; ${boundaryNote(task.engine, boundary)}`;
+  };
+
   const check = async (work: Work) => {
     if (work.task === undefined && work.assignment === undefined) {
+      return;
+    }
+    const adoption = work.assignment?.adoption;
+    if (work.assignment !== undefined && adoption !== undefined) {
+      await adoptionCheck(work, adoption);
       return;
     }
     const plan = work.assignment?.flow;
@@ -1106,6 +1370,11 @@ ${output}` },
       : `Preparing a run in the local project ${target.id} at ${target.path}` });
     const details: string[] = [];
     try {
+      if (task.adoption !== undefined) {
+        const detail = await prepareAdoption(work, task, task.adoption);
+        if (detail === undefined || work.assignment !== task || work.stopping) return;
+        details.push(detail);
+      }
       if (target !== undefined) {
         const pending = openRun(work, task, target);
         work.preparing = pending;
@@ -1129,6 +1398,7 @@ ${output}` },
         return;
       }
       prepareScratch(work.paths, task.materials, files);
+      if (task.adoption !== undefined) writeFileSync(join(inputFolder(work.paths), adoptionInventoryFile), readFileSync(adoptionFiles(work).inventory));
       details.push(`Prepared the ${target === undefined ? "scratch" : "run"} folder ${scratchFolder(work.paths)} with ${task.materials.length} material(s)`);
       const credentialed = credentialedOf(task);
       if (task.checkout !== null && credentialed !== undefined) {
@@ -1255,6 +1525,7 @@ ${output}` },
       handbackProgress: sameAttempt ? existing.record.handbackProgress : null,
       question: sameAttempt ? existing.record.question : null,
       flow: sameAttempt ? existing.record.flow : null,
+      adoption: sameAttempt ? existing.record.adoption : null,
       local: existing === undefined ? null : existing.record.local,
       ended: false,
     };
@@ -1437,6 +1708,22 @@ ${output}` },
     if (!work.live || work.record.ended || work.record.attempt !== incoming.attempt) {
       return;
     }
+    const adoption = work.assignment?.adoption;
+    const pendingPlan = work.record.adoption?.stage === "approval" ? work.record.adoption.pending : null;
+    const adoptionDecision = from === "owner" && adoption !== undefined && pendingPlan !== null ? parseAdoptionDecision(text) : undefined;
+    if (adoptionDecision !== undefined && adoption !== undefined && work.assignment !== undefined && work.record.adoption !== null) {
+      emit(work, { kind: "message", id, from, text, delivery: "steered" });
+      if (adoptionDecision.id !== pendingPlan) return;
+      if (adoptionDecision.approved) {
+        await executeAdoption(work, work.assignment, adoption);
+        return;
+      }
+      work.record = { ...work.record, adoption: { ...work.record.adoption, stage: "planning", pending: null, nudges: 0 } };
+      save(work);
+      const comment = adoptionDecision.comment === "" ? "without a comment." : `with this comment: ${adoptionDecision.comment}`;
+      startTurn(work, `[owner] The owner declined the migration plan ${comment}\nNothing in the folder changed. Draft a new plan that addresses this, write it again to ${join(outputFolder(work.paths), adoptionPlanFile)}, and end your turn.`);
+      return;
+    }
     const decision = from === "owner" && work.assignment?.flow !== undefined && work.record.flow?.pending != null ? parseFlowApproval(text) : undefined;
     if (decision !== undefined && work.assignment?.flow !== undefined && work.record.flow !== null) {
       const place = flowPlace(work, work.assignment);
@@ -1513,7 +1800,8 @@ ${output}` },
     await work.preparing?.catch(() => undefined);
     work.live = false;
     changed();
-    let saved = { saved: false, detail: "Stopped" };
+    const restored = open ? await restoreAdopted(work) : "";
+    let saved = { saved: false, detail: `Stopped${restored}` };
     if (keep && task !== undefined) {
       emit(work, { kind: "phase", phase: "saving", detail: "Saving the work on the branch" });
       const pushTo = work.paths.shared ? remote(task.repository) : "origin";

@@ -79,6 +79,8 @@ export interface WorkServiceOptions {
   readonly files?: TicketFiles;
   readonly pauseLocalWork?: () => boolean;
   readonly localProject?: (id: string) => LocalProject | undefined;
+  readonly adoption?: (ticket: number) => TaskAssignment["adoption"];
+  readonly adoptionEvent?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "adoption.plan" | "adoption.adopted" }>) => (() => void) | undefined;
   readonly deliver?: (delivery: Delivery) => void;
   readonly lightDelivery?: (ticket: Ticket, attempt: number, event: DeliveredEvent) => () => void;
   readonly lightQuestions?: LightTaskQuestions;
@@ -513,7 +515,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     let environment: Record<string, string> = {};
     let localProject: TaskAssignment["localProject"];
     const projectId = localProjectOf(ticket);
-    if (projectId !== undefined) {
+    const adoption = options.adoption?.(ticket.id);
+    if (projectId !== undefined && adoption === undefined) {
       const project = options.localProject?.(projectId);
       if (project === undefined || !project.active) {
         return `The local project ${projectId} of ticket ${ticketReference(ticket)} is not registered or not active`;
@@ -551,6 +554,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       materials: [...task.materials],
       checkout,
       ...(localProject === undefined ? {} : { localProject }),
+      ...(adoption === undefined ? {} : { adoption }),
       ...(flow === undefined ? {} : { flow }),
       ...(edits === undefined ? {} : { edits }),
       deploys: task.deploys,
@@ -1181,6 +1185,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         case "flow.artifacts": {
           const ticket = writes.get(attempt.ticket_id);
           if (ticket !== undefined && current) publish = options.flowEvent?.(ticket, attempt.attempt, event);
+          return;
+        }
+        case "adoption.plan":
+        case "adoption.adopted": {
+          const ticket = writes.get(attempt.ticket_id);
+          if (ticket !== undefined && current) publish = options.adoptionEvent?.(ticket, attempt.attempt, event);
           return;
         }
         case "question": {

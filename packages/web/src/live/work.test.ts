@@ -1,3 +1,4 @@
+import { adoptionDecisionText, type AdoptionPlan } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { workEvent } from "./fixtures.js";
 import { emptyLog, lastEventId, receiveWork } from "./work.js";
@@ -35,6 +36,19 @@ describe("a worker's log", () => {
       [1, true, ["message", "failed"]],
       [2, true, ["text", "finished"]],
     ]);
+  });
+
+  it("shows an adoption plan as a card and folds the owner's decision into it instead of a message", () => {
+    const plan: AdoptionPlan = {
+      summary: { en: "One workstream.", zh: "一条工作线。" }, workstreams: [{ id: "stone", name: "Stone", path: "02_Stone" }],
+      moves: [{ from: "a.3dm", to: "02_Stone/archive/a.3dm" }], replaced: [], deletions: [], documents: [], sources: [], absolutePaths: [],
+    };
+    const id = "00000000-0000-4000-8000-0000000000a1";
+    const counts = { files: 1, bytes: 3, moved: 1, unchanged: 0, replaced: 0, deleted: 0, deletedBytes: 0, documents: 0 };
+    const shown = receiveWork(emptyLog(1), [workEvent(1, { kind: "adoption.plan", id, project: "local:met", counts, plan })]);
+    expect(shown.attempts[0]?.items).toEqual([{ kind: "adoption", key: `1:adoption:${id}`, at: 10_001, id, counts, plan, decision: null, comment: "" }]);
+    const decided = receiveWork(shown, [workEvent(2, { kind: "message", id: "m1", from: "owner", text: adoptionDecisionText(id, { approved: false, comment: "Keep the backup." }), delivery: "steered" })]);
+    expect(decided.attempts[0]?.items).toEqual([expect.objectContaining({ kind: "adoption", decision: "rejected", comment: "Keep the backup." })]);
   });
 
   it("shows a delivery's files without their bytes", () => {

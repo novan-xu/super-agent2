@@ -5101,3 +5101,33 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Keep the editor's workstream a text field, and group the 流程 list by project and workstream.
 - **Why:** The hub reports workstreams only while a machine reaches the folder, and a text field works offline while the hub validates the name.
 - **Other options:** A menu filled from the declaration report, which is empty when no machine is online.
+
+## 2026-12-03 — Adopting an existing folder as a local project (#560)
+
+- **Chosen:** Run an adoption as one light task ticket whose runner stages are inventory, plan, approval and execution, with the owner's decision travelling to the waiting worker as a message, as flow approvals do.
+- **Why:** The worker keeps its reading of the folder from the plan to the documents, and the existing ticket machinery already provides machine choice, the failure loop and stopping.
+- **Other options:** Separate tickets for planning and execution, which would lose the worker's context and need a second dispatch after approval.
+
+- **Chosen:** The runner carries out the moves and the listed deletions itself after approval, and the worker writes only the new and rewritten documents.
+- **Why:** Code then holds the move log and keeps a copy of every file, so a failed adoption can always be restored, and a worker cannot move or delete a file outside the plan by mistake.
+- **Other options:** Let the worker move the files as the issue suggested, which leaves the runner without a move log of its own.
+
+- **Chosen:** Keep a copy of every inventoried file in `.superagent2-adoption/keep` inside the folder until the adoption ends, a hard link for files above 5 MiB and a real copy for smaller ones.
+- **Why:** Restoring needs the original content even when a worker loses or rewrites a file, a hard link costs nothing for the large models on the same volume, and small text files are the ones a worker might change in place, which would also change a hard link.
+- **Other options:** Copy everything, which doubles a folder of almost 2 GB on a network share, or rely on the move log alone, which cannot bring back a deleted or changed file.
+
+- **Chosen:** Write `.superagent2/project.json` and the missing standard files when the plan is carried out, before the worker writes its documents and before verification, and remove them again when the folder is restored.
+- **Why:** The worker and the project check need the declaration to exist, and the commit and the registration still happen only after verification and the check pass.
+- **Other options:** Write the declarations after verification as the issue ordered them, which would leave the project check without a declaration to read.
+
+- **Chosen:** A failed verification against the inventory ends the attempt and restores the folder, while a failed project check goes back to the worker to fix.
+- **Why:** A lost or changed file is the failure the owner wants stopped at once, and a formatting problem in a new document is something the worker can correct without starting over.
+- **Other options:** Restore on any failure, which would throw away the approved moves for a missing sentence break.
+
+- **Chosen:** Refuse a folder whose Git repository has uncommitted changes to tracked files, and adopt untracked files like any other.
+- **Why:** Tracked changes would be mixed into the adoption commit, while untracked files, such as binaries kept out of Git, are exactly the work being adopted.
+- **Other options:** Commit the owner's changes first as a separate commit, which would commit work the owner did not ask to commit.
+
+- **Chosen:** While the plan is drafted, Claude Code's write hook excludes the folder, and Codex runs without a sandbox; for both, the runner refuses to carry out an approved plan when the folder no longer matches its inventory.
+- **Why:** Codex's sandbox probe writes a test folder inside the project, which an adoption must not do before approval, and the inventory comparison catches any change the worker made anyway.
+- **Other options:** Probe Codex's sandbox in the folder, which changes it before approval.

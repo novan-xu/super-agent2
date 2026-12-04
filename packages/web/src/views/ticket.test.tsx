@@ -11,6 +11,7 @@ const actions: TicketActions = {
   reassign: () => Promise.resolve(true),
   message: () => Promise.resolve(true),
   review: () => Promise.resolve(true),
+  decideAdoption: () => Promise.resolve(true),
   machines: () => Promise.resolve([]),
 };
 

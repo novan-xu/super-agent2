@@ -100,7 +100,7 @@ The creation may name `workstreams` as a list of `{ name, id?, path? }`; the fol
 The hub asks online machines that are allowed for the project and support scaffolding, starting with those that report the path reachable, and moves on when a machine cannot reach the path.
 The runner creates the folder when its parent exists, writes the project level and the named workstreams from the templates, runs `git init`, and makes one commit as `Super Agent <superagent2@local.invalid>`.
 Git runs with an empty profile, so the machine's own Git configuration, hooks and signing do not apply to that commit.
-A non-empty folder is refused and left unchanged unless it already has a valid `.superagent2/project.json` with the same identifier, which counts as already scaffolded.
+A non-empty folder is refused and left unchanged unless it already has a valid `.superagent2/project.json` with the same identifier, which counts as already scaffolded; a folder that already holds work is adopted instead, as described below.
 A failure after writing removes what the scaffold wrote, and the project is registered only after a successful scaffold.
 
 ### Workstreams and sources
@@ -113,6 +113,59 @@ The owner may also edit the declaration by hand, and the next run commits that e
 
 The runner reads the declaration of every reachable project with a time limit and reports its workstreams and source names with the project's reach.
 `GET /api/local-projects/<id>` adds that report as `declared` when an online machine has one, so the folder stays the source of truth and the hub stores no copy.
+
+## Adoption
+
+Creating a local project with `adopt: true` on `POST /api/local-projects`, the 接管已有文件夹 choice of the new-project dialog in 代码 and 流程, or `adopt` in the brain's `hub_settings` action `create_local_project`, adopts an existing non-empty folder in four steps: inventory, plan, approval and verified execution.
+Mapping an arbitrary layout to the structure needs judgement, so a worker does the mapping, while code guarantees that nothing is lost.
+The hub answers 202 with the adoption's identifier and ticket, refuses a folder that another open adoption or a registered project already holds, and refuses `adopt` together with `scaffold`.
+It opens one light task ticket in the brain's topic when that topic allows it, and otherwise in a new topic of the project, with the reserved identifier as the ticket's project, and the project is registered only when the adoption succeeds.
+While the ticket is open, the hub sends runners the folder like a registered project, so they report whether they reach it and the ticket runs on one that does.
+
+### Inventory
+
+Before the worker starts, the runner records every file of the folder except `.git` with its relative path, size, modification time and SHA-256 hash, changing nothing.
+Files above 64 MiB are hashed later, right before the approved plan is carried out, and so before verification.
+The runner refuses a folder that is empty, holds links or special files, already declares a local project, holds the staging folder `.superagent2-adoption` of an earlier adoption, or holds more than 50,000 files.
+An existing `.git` is kept, and adoption commits on top of its history, but a repository with uncommitted changes to tracked files is refused, so that the owner's changes do not enter the adoption commit; untracked files are adopted like any other.
+The worker receives the inventory in its material folder.
+
+### Plan
+
+The worker reads the folder and writes a migration plan as JSON in its output folder, then ends its turn without a hand-back.
+The plan holds a summary in English and Chinese, the workstreams to declare, a table of every kept file's old and new path, the text documents it rewrites and the paths that replace each, the files to delete each with a reason, the new documents it writes, the external sources to register and the absolute machine-local paths it found in documents with their relative replacements.
+The runner checks the plan against the inventory before anyone sees it.
+Every inventoried file appears exactly once in the moves, the rewritten documents or the deletions.
+New paths lie inside a declared workstream folder or at a project-level place (`AGENTS.md`, `docs`, `inputs`, `shared`, `.gitattributes`, `.gitignore`), never in `.git` or `.superagent2`.
+No two files share a new path, no path is both a file and a folder, and only a text file up to 2 MiB can be rewritten.
+A plan that fails goes back to the worker with the problems, as a hand-back problem does.
+The worker is told to put content that does not fit the structure, such as old logs, historical outputs and backups, in the matching workstream's `archive`, never under `runs`, and to move explanations from script comments into `docs/method.md`, since `tools` hold no comments.
+
+### Approval
+
+A valid plan reaches the hub as an `adoption.plan` event, and the topic gets a notice naming the ticket.
+The ticket page shows it as an approval card with the counts of moved, kept, rewritten and deleted files, the workstreams and sources, the deletions with their reasons and the full table of every file.
+Nothing in the folder changes before approval.
+`POST /api/tickets/<ticket>/adoption/<plan>` with `{ approved, comment? }`, or the `ticket_action` action `decide_adoption_plan`, decides the latest plan once.
+A rejection goes back to the worker with the comment, and it writes a new plan in the same way.
+Stopping the ticket abandons the adoption, which leaves the folder unchanged and the project unregistered.
+
+### Execution and verification
+
+On approval the runner first checks that the folder still matches the inventory and refuses to carry out the plan otherwise.
+It then keeps a copy of every inventoried file in `.superagent2-adoption/keep` inside the folder, a hard link for a file above 5 MiB when the volume allows it and a real copy otherwise, so that a small document changed in place can still be restored.
+It deletes the listed files, moves the others to their new paths through a staging folder while appending each rename to a move log in its own task folder, writes the standard files of the structure where none exists, and writes `.superagent2/project.json` from the plan.
+The worker then writes the documents of the plan, with write access to the folder, and hands back.
+Files may be deleted only when they are listed individually in the approved plan, which is the owner's requirement.
+After the hand-back the runner verifies every inventoried file against the plan.
+A kept file must exist at its new path with the same SHA-256 hash, the replacements of each rewritten document and every planned document must exist, and the staging folder must be empty.
+It then runs the project check.
+A failed verification ends the attempt, while a failed project check goes back to the worker to fix, as a run check does.
+Only when both pass does it add the binary patterns to `.gitattributes` and `.gitignore`, run `git init` on `main` when the folder had no repository, and make one commit as `Super Agent <superagent2@local.invalid>`, with the binary rules keeping binaries out of Git.
+It then removes the staging folder and reports the commit in an `adoption.adopted` event, on which the hub registers the project.
+When the attempt ends any other way after approval, by a failed verification, a failed commit, the worker giving up, the owner stopping it or the program failing, the runner restores the folder.
+It reverses the renames of the move log, restores missing or changed files from the kept copies, removes the files and folders the adoption added and a repository it created, and reports what it could not restore.
+A later attempt of the same ticket that finds a move log restores the folder first and takes a new inventory.
 
 ## Runs
 
