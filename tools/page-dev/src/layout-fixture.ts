@@ -50,6 +50,8 @@ const previewName = `garden-notes-${"weekly-maintenance-and-work-schedule-".repe
 const deliveredPreview = { html: "greenhouse-schedule.html", image: "greenhouse-cover.png", notes: "greenhouse-notes.txt" };
 const recordId = "GreenhouseMaintenanceRecord".repeat(4);
 const recordUrl = `https://example.com/records/${recordId}`;
+export const interimReply = "巡检记录已核对，正在安排复查。";
+export const finalReply = "灌溉系统的检查安排在明天上午。温室北区已完成浇水，复查时会核对水压和各区域的灌溉记录。";
 const markdown = [
   "## 本周维护计划",
   paragraph.repeat(3),
@@ -304,8 +306,13 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
     (turn, attempt, topic, provider, model, at, input, cache_read, output) VALUES (?, 1, ?, 'gpt', 'layout', ?, 4120, 960, 340)`).run(failed, topic, now);
   const reply = hub.conversations.writeConfirmation(topic, failed, markdown);
   hub.conversations.send(topic, "请核对这份记录。", [], reply);
-  hub.conversations.writeConfirmation(topic, failed, "我已核对本周的巡检记录。温室北区的浇水已完成，下一步是检查灌溉系统。");
-  hub.conversations.writeConfirmation(topic, failed, "灌溉系统的检查安排在明天上午。");
+  const completed = randomUUID();
+  insertTurn.run(completed, topic, "completed", now, now, null);
+  hub.conversations.writeConfirmation(topic, completed, interimReply);
+  hub.database.connection.prepare(`INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, created_at, stream_seq)
+    VALUES (?, ?, (SELECT MAX(seq) + 1 FROM conversation_entries WHERE conversation_id = ?), 'tool', ?, ?, ?, (SELECT MAX(stream_seq) + 1 FROM conversation_entries))`)
+    .run(randomUUID(), topic, topic, completed, JSON.stringify({ name: "schedule", input: "{}", output: "Scheduled", state: "done" }), now);
+  hub.conversations.writeConfirmation(topic, completed, finalReply);
   hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, "巡检资料已到达。", undefined, "资料收件箱");
   hub.conversations.writeLightQuestion(topic, randomUUID(), "正在核对巡检记录。");
