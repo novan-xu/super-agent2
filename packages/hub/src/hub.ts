@@ -486,6 +486,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       lightTaskContext: (topic, message) => lightQuestions.context(topic, message),
       asked: (topic, entry, questions) => push?.notify("questions", questionPayload(questions[0]?.prompt ?? text("push.question.title"), topic, entry)),
       startCards: () => chains?.cards() ?? [],
+      hold: (command) => lock?.get(command),
       worked: workStarted,
       database, clock, commands, tickets, memory: memories, archiveMilliseconds: config.topicArchiveMilliseconds, order: () => settings?.brainOrder(),
       routing: {
