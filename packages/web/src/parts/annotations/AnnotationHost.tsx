@@ -5,9 +5,10 @@ import { attachmentPath } from "../../hub/api.js";
 import { readTray, type ImageGroup } from "../../live/annotations.js";
 import type { ViewFile } from "../../live/file-preview.js";
 import { ImageEditor } from "./ImageEditor.js";
-import { PagePicker } from "./PagePicker.js";
 
 type OpenImage = (file: ViewFile, draft?: string, existing?: ImageGroup) => void;
+const PageAnnotation = createContext<{ draftKey: string; enabled: boolean; saved: (count: number) => void } | undefined>(undefined);
+export const usePageAnnotation = () => useContext(PageAnnotation);
 const Destination = createContext<((key: string) => void) | undefined>(undefined);
 export function useAnnotationDestination(key: string | undefined) {
   const remember = useContext(Destination);
@@ -28,6 +29,7 @@ export function AnnotationHost({ standaloneDraft, children }: { standaloneDraft:
   }, [storageKey]);
   const [editor, setEditor] = useState<{ file: ViewFile; draft: string; existing: ImageGroup | undefined }>();
   const [notice, setNotice] = useState("");
+  const saved = (count: number) => setNotice(text("annotation.saved", { count }));
   const output = useRef<HTMLOutputElement>(null);
   useEffect(() => {
     if (!notice) return;
@@ -39,10 +41,10 @@ export function AnnotationHost({ standaloneDraft, children }: { standaloneDraft:
     setNotice("");
     setEditor({ file, draft, existing: existing ?? readTray(draft).find((item): item is ImageGroup => item.kind === "image" && (item.source === file.url || attachmentPath(item.original) === file.url)) });
   };
-  return <Destination.Provider value={remember}><Context.Provider value={open}>{children}
-    {!editor && <PagePicker draftKey={draftKey} saved={count => setNotice(text("annotation.saved", { count }))} />}
+  return <Destination.Provider value={remember}><Context.Provider value={open}>
+    <PageAnnotation.Provider value={{ draftKey, enabled: !editor, saved }}>{children}</PageAnnotation.Provider>
     {editor && <ImageEditor file={editor.file} draftKey={editor.draft} existing={editor.existing}
-      close={() => setEditor(undefined)} saved={count => { setEditor(undefined); if (count) setNotice(text("annotation.saved", { count })); }} />}
+      close={() => setEditor(undefined)} saved={count => { setEditor(undefined); if (count) saved(count); }} />}
     {notice && <output ref={output} popover="manual" className="ann-toast">{notice}</output>}
   </Context.Provider></Destination.Provider>;
 }

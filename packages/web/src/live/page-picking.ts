@@ -67,25 +67,19 @@ export function documentBox(rect: Pick<DOMRect, "left" | "top" | "width" | "heig
 
 export interface PickSurface {
   doc: Document;
-  frame: HTMLIFrameElement | null;
-}
-export interface PagePick extends PickSurface {
+  frame: HTMLIFrameElement;
   name: string;
   url: string;
+}
+export interface PagePick extends PickSurface {
   mark: PageMark;
   anchor: Element | null;
-}
-
-export function pickSource(target: Element, frame: HTMLIFrameElement | null) {
-  if (frame) return { name: frame.title, url: new URL(frame.dataset.pickFile!, location.href).href };
-  const url = new URL(target.closest("[data-page-url]")?.getAttribute("data-page-url") ?? location.href, location.href).href;
-  return { name: url, url };
 }
 
 export function elementPick(target: Element, surface: PickSurface): PagePick {
   const anchor = pickedElement(target);
   const { tag, label } = elementDescription(anchor);
-  return { ...surface, ...pickSource(anchor, surface.frame), anchor, mark: {
+  return { ...surface, anchor, mark: {
     kind: "element", tag, label, selector: elementSelector(anchor), number: 0, note: "",
     box: documentBox(anchor.getBoundingClientRect(), scrollOffset(anchor.parentElement, surface.doc)),
   } };
@@ -96,7 +90,7 @@ export function regionPick(target: Element, surface: PickSurface, from: Point, t
   const viewport = surface.doc.documentElement;
   const x = Math.max(0, Math.min(to.x, viewport.clientWidth));
   const y = Math.max(0, Math.min(to.y, viewport.clientHeight));
-  return { ...surface, ...pickSource(target, surface.frame), anchor, mark: {
+  return { ...surface, anchor, mark: {
     kind: "region", number: 0, note: "", ...(anchor ? { container: elementSelector(anchor) } : {}),
     box: documentBox({ left: Math.min(from.x, x), top: Math.min(from.y, y), width: Math.abs(x - from.x), height: Math.abs(y - from.y) }, scrollOffset(anchor, surface.doc)),
   } };
@@ -104,7 +98,7 @@ export function regionPick(target: Element, surface: PickSurface, from: Point, t
 
 export function screenBox(pick: PagePick): Box | undefined {
   if (pick.anchor && !pick.anchor.isConnected) return;
-  const frame = pick.frame?.getBoundingClientRect();
+  const frame = pick.frame.getBoundingClientRect();
   const { mark, anchor, doc } = pick;
   const offset = scrollOffset(anchor, doc);
   const rect = mark.kind === "element" ? anchor!.getBoundingClientRect() : null;
@@ -117,10 +111,10 @@ export function screenBox(pick: PagePick): Box | undefined {
     if (/^(hidden|scroll|auto|clip|overlay)$/.test(style.overflowX)) { x = Math.max(x, clip.left); right = Math.min(right, clip.right); }
     if (/^(hidden|scroll|auto|clip|overlay)$/.test(style.overflowY)) { y = Math.max(y, clip.top); bottom = Math.min(bottom, clip.bottom); }
   }
-  x = Math.max(0, x) + (frame?.left ?? 0);
-  y = Math.max(0, y) + (frame?.top ?? 0);
-  right = Math.min(doc.documentElement.clientWidth, right) + (frame?.left ?? 0);
-  bottom = Math.min(doc.documentElement.clientHeight, bottom) + (frame?.top ?? 0);
+  x = Math.max(0, x) + frame.left;
+  y = Math.max(0, y) + frame.top;
+  right = Math.min(doc.documentElement.clientWidth, right) + frame.left;
+  bottom = Math.min(doc.documentElement.clientHeight, bottom) + frame.top;
   if (right <= x || bottom <= y) return;
   return { x, y, w: right - x, h: bottom - y };
 }

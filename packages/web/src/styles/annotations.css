@@ -54,11 +54,12 @@
   .ann-sheet { width: 100%; height: fit-content; padding-bottom: env(safe-area-inset-bottom); }
 }
 
-.pick-launch, .pick-tools { position: fixed; z-index: 5; display: inline-flex; align-items: center; border-radius: var(--radius-pill); box-shadow: var(--elev-raised); }
-.pick-launch { right: 16px; bottom: max(92px, 12vh); gap: 5px; padding: 8px 13px; min-height: 36px; border: 1px solid var(--accent); color: var(--accent-on); background: var(--accent); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.pick-launch, .pick-tools { z-index: 5; display: inline-flex; align-items: center; border-radius: var(--radius-pill); box-shadow: var(--elev-raised); }
+.fv-body:has(> .pick-launch) { position: relative; }
+.pick-launch { position: absolute; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); gap: 5px; padding: 8px 13px; min-height: 36px; border: 1px solid var(--accent); color: var(--accent-on); background: var(--accent); font: inherit; font-size: var(--text-sm); cursor: pointer; }
 .pick-overlay { position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: 0; margin: 0; overflow: hidden; border: 0; background: transparent; pointer-events: none; }
 .pick-overlay::backdrop { background: transparent; pointer-events: none; }
-.pick-tools { bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 12px); padding: 4px 8px; border: 1px solid var(--border); background: var(--surface); pointer-events: auto; }
+.pick-tools { position: fixed; bottom: max(12px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); max-width: calc(100% - 12px); padding: 4px 8px; border: 1px solid var(--border); background: var(--surface); pointer-events: auto; }
 .pick-tools button { flex-direction: row; white-space: nowrap; }
 .pick-tools button[aria-pressed="true"] { color: var(--meta); background: var(--accent-soft); }
 .pick-outline, .pick-pin { position: fixed; box-sizing: border-box; outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 9%, transparent); }
