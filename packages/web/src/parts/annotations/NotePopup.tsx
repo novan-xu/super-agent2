@@ -14,12 +14,12 @@ export function NotePopup({ anchor, initial, number, save, cancel, remove }: {
     const place = () => {
       const x = viewport?.offsetLeft ?? 0, y = viewport?.offsetTop ?? 0;
       const width = viewport?.width ?? innerWidth, height = viewport?.height ?? innerHeight;
-      form.style.maxWidth = `min(${width - 16}px, calc(100vw - 16px))`;
+      form.style.maxWidth = `min(${width - 16}px, calc(100% - 16px))`;
       form.style.maxHeight = `${height - 16}px`;
       const below = anchor.y + 12;
       const top = below + form.offsetHeight < y + height - 8 ? below : anchor.y - form.offsetHeight - 12;
       const left = Math.max(x + 8, Math.min(anchor.x - 24, x + width - form.offsetWidth - 8));
-      form.style.left = `max(8px, min(${left}px, calc(100vw - ${form.offsetWidth + 8}px)))`;
+      form.style.left = `max(8px, min(${left}px, calc(100% - ${form.offsetWidth + 8}px)))`;
       form.style.top = `${Math.max(y + 8, Math.min(top, y + height - form.offsetHeight - 8))}px`;
     };
     place();
