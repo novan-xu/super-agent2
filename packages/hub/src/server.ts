@@ -711,7 +711,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       if (ticket?.[1] && ticket[2]) {
         let file;
         try { file = options.files?.get(Number(ticket[1]), decodeURIComponent(ticket[2])); } catch { file = undefined; }
-        if (!file || !(await renderHtml(response, file))) sendJson(response, 404, { error: "not_found" });
+        if (!file || !(await renderHtml(request, response, file))) sendJson(response, 404, { error: "not_found" });
         return;
       }
     }

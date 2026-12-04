@@ -633,7 +633,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   ) : null;
 
   return (
-    <PageFrame
+    <PageFrame pageUrl={addressPath(address)}
       view={inMore ? "more" : viewOf(route, origin)}
       desktop={desktop}
       onClick={linkedClick}

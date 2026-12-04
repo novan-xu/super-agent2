@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 
 const shapes = {
+  pick: <path d="m5 3 14 10-7 1-3 7z" />,
   ellipse: <ellipse cx="12" cy="12" rx="9" ry="7" />,
   rectangle: <rect x="4" y="5" width="16" height="14" rx="1.5" />,
   arrowUpRight: <path d="m5 19 14-14M8 5h11v11" />,

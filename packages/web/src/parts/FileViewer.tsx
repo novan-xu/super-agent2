@@ -22,6 +22,7 @@ function PdfView({ url, fail }: { url: string; fail: () => void }) {
 }
 
 function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; source: boolean }) {
+  const pickable = !!useImageEditor();
   const [data, setData] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [reason, setReason] = useState("");
@@ -55,7 +56,7 @@ function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; sourc
   if (kind === "office" && !officeReady) return null;
   if (kind === "pdf" || kind === "office") return <PdfView url={kind === "office" ? `${file.url}/preview` : file.url} fail={fail} />;
   if (data === null) return null;
-  if (kind === "html" && !source) return <iframe className="fv-html" title={file.name} sandbox="" src={`${file.url}/render`} />;
+  if (kind === "html" && !source) return <iframe className="fv-html" title={file.name} sandbox={pickable ? "allow-same-origin" : ""} data-pick-file={pickable ? file.url : undefined} src={`${file.url}/render${pickable ? "?annotate=1" : ""}`} />;
   if (kind === "markdown") return <article className="fv-document"><Markdown text={data} /></article>;
   if (kind === "table") { const table = parseTable(data, delimiterOf(data, file.name)); return <div className="fv-table"><table><tbody>{table.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => i === 0 ? <th key={j}>{cell}</th> : <td key={j}>{cell}</td>)}</tr>)}</tbody></table>{table.total > table.rows.length ? <p>{table.rows.length} / {table.total}</p> : null}</div>; }
   return <pre className="fv-text">{data}</pre>;

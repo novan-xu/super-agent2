@@ -141,7 +141,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
     const pending = await attaching.settle();
     let attachments = pending;
     if (pending && groups.length) {
-      try { attachments = await annotatedAttachments(draftKey, groups, pending); }
+      try { attachments = await annotatedAttachments(draftKey, groups.filter(group => group.kind === "image"), pending); }
       catch { setAnnotationError(true); setSending(false); return; }
     }
     let sent: boolean | "stale" = false;

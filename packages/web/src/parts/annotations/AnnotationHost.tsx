@@ -5,6 +5,7 @@ import { attachmentPath } from "../../hub/api.js";
 import { readTray, type ImageGroup } from "../../live/annotations.js";
 import type { ViewFile } from "../../live/file-preview.js";
 import { ImageEditor } from "./ImageEditor.js";
+import { PagePicker } from "./PagePicker.js";
 
 type OpenImage = (file: ViewFile, draft?: string, existing?: ImageGroup) => void;
 const Destination = createContext<((key: string) => void) | undefined>(undefined);
@@ -36,9 +37,10 @@ export function AnnotationHost({ standaloneDraft, children }: { standaloneDraft:
   }, [notice]);
   const open: OpenImage = (file, draft = draftKey, existing) => {
     setNotice("");
-    setEditor({ file, draft, existing: existing ?? readTray(draft).find(item => item.source === file.url || attachmentPath(item.original) === file.url) });
+    setEditor({ file, draft, existing: existing ?? readTray(draft).find((item): item is ImageGroup => item.kind === "image" && (item.source === file.url || attachmentPath(item.original) === file.url)) });
   };
   return <Destination.Provider value={remember}><Context.Provider value={open}>{children}
+    {!editor && <PagePicker draftKey={draftKey} saved={count => setNotice(text("annotation.saved", { count }))} />}
     {editor && <ImageEditor file={editor.file} draftKey={editor.draft} existing={editor.existing}
       close={() => setEditor(undefined)} saved={count => { setEditor(undefined); if (count) setNotice(text("annotation.saved", { count })); }} />}
     {notice && <output ref={output} popover="manual" className="ann-toast">{notice}</output>}

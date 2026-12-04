@@ -1,4 +1,4 @@
-import { readTray, replaceGroup, type ImageGroup } from "../live/annotations.js";
+import { readTray, replaceGroup, type ImageGroup, type PageGroup } from "../live/annotations.js";
 import { text } from "@super-agent2/catalog";
 import type { Conversation, StreamPreview } from "@super-agent2/protocol";
 import { act, type ComponentProps } from "react";
@@ -266,14 +266,19 @@ it("retries an annotated message with the same originals, PNGs and send id, clea
   const second: ImageGroup = { ...first, name: "two.png", source: "two", original: "c".repeat(32), png: "d".repeat(32), marks: [{ ...first.marks[0]!, number: 2 }] };
   replaceGroup(draftKey, first);
   replaceGroup(draftKey, second);
+  const page: PageGroup = { kind: "page", source: "page:/plan", name: "plan.html", url: "/plan", marks: [
+    { kind: "element", tag: "h1", selector: "#title", label: "Plan", number: 3, note: "Enlarge", box: { x: 0, y: 140, w: 80, h: 24 } },
+    { kind: "region", number: 4, note: "Tighten", box: { x: 4, y: 190, w: 56, h: 30 } },
+  ] };
+  replaceGroup(draftKey, page);
   const preview = vi.fn<Preview>();
   await render(preview, send, { routing: undefined, draftKey });
   expect(sendButton().disabled).toBe(false);
   await type("Review");
   await submit();
-  expect(readTray(draftKey)).toEqual([first, second]);
+  expect(readTray(draftKey)).toEqual([first, second, page]);
   const args = send.mock.calls[0]!;
-  expect(args[0]).toBe("Review\n\n图片 one.png（100×50）\n1. 框 x=0,y=5,w=15,h=15 — Move\n\n图片 two.png（100×50）\n2. 框 x=0,y=5,w=15,h=15 — Move");
+  expect(args[0]).toBe("Review\n\n图片 one.png（100×50）\n1. 框 x=0,y=5,w=15,h=15 — Move\n\n图片 two.png（100×50）\n2. 框 x=0,y=5,w=15,h=15 — Move\n\n页面 plan.html（/plan）\n3. 元素 h1「Plan」 选择器 #title · x=0,y=140,w=80,h=24 — Enlarge\n4. 区域 x=4,y=190,w=56,h=30 — Tighten");
   expect(args[1]).toEqual([first.original, first.png, second.original, second.png]);
   expect(args[4]).toEqual(anyId);
   await submit();
