@@ -1,6 +1,10 @@
 import type { CSSProperties, ReactNode } from "react";
 
 const shapes = {
+  ellipse: <ellipse cx="12" cy="12" rx="9" ry="7" />,
+  rectangle: <rect x="4" y="5" width="16" height="14" rx="1.5" />,
+  arrowUpRight: <path d="m5 19 14-14M8 5h11v11" />,
+  undo: <path d="m9 5-5 5 5 5m-5-5h9a6 6 0 0 1 6 6v2" />,
   link: <path d="m10 14 4-4m-4.5 6.5-1 1a3.5 3.5 0 0 1-5-5l3-3a3.5 3.5 0 0 1 5 0m3-2 1-1a3.5 3.5 0 0 1 5 5l-3 3a3.5 3.5 0 0 1-5 0" />,
   screen: <><rect x="3" y="4.5" width="18" height="12" rx="2" /><path d="M12 16.5V20m-4 0h8" /></>,
   chat: <path d="M4 5.5h16v10.5H10l-5 4v-4H4z" />,

@@ -1,3 +1,6 @@
+import { AnnotationTray } from "../parts/annotations/AnnotationTray.js";
+import { annotationMessage, useTray, readTray, writeTray } from "../live/annotations.js";
+import { annotatedAttachments } from "../live/annotation-image.js";
 import { ConversationChains } from "./ConversationChains.js";
 import { ConversationHold } from "./ConversationHold.js";
 import { initialWaiting, type Verdict, type WaitingState } from "../live/waiting.js";
@@ -77,7 +80,9 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
   const field = useRef<HTMLTextAreaElement>(null);
   const rows = useComposerRows(draftKey);
   const attaching = useAttachments(draftKey);
-  const message = draft.trim();
+  const groups = useTray(draftKey);
+  const message = annotationMessage(draft, groups);
+  const [annotationError, setAnnotationError] = useState(false);
   const empty = message === "" && attaching.items.length === 0;
   const routeDraft = routing !== undefined && quote === undefined;
   const destination: DraftDestination | undefined = !routeDraft ? undefined : choice ??
@@ -132,7 +137,13 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
       ...(destination.topic === null ? { newTopic: true as const } : { topic: destination.topic }), proposal: destination.proposal,
     };
     setSending(true);
-    const attachments = await attaching.settle();
+    setAnnotationError(false);
+    const pending = await attaching.settle();
+    let attachments = pending;
+    if (pending && groups.length) {
+      try { attachments = await annotatedAttachments(draftKey, groups, pending); }
+      catch { setAnnotationError(true); setSending(false); return; }
+    }
     let sent: boolean | "stale" = false;
     if (attachments !== undefined) {
       const current = sendAttempt(attempt, JSON.stringify([message, attachments, quote?.id ?? null, choice == null ? null : choice.topic ?? newTopicOption]));
@@ -150,12 +161,14 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
       setPreview(undefined);
       setAttempt(undefined);
       attaching.clear();
+      if (groups.length) writeTray(draftKey, readTray(draftKey).filter(current =>
+        !groups.some(sentGroup => sentGroup.source === current.source && sentGroup.marks === current.marks)));
       if (quote !== undefined) {
         clearQuote(quote.id);
       }
     }
     field.current?.focus();
-  }, [attaching, attempt, choice, clearQuote, destination, draft, draftKey, empty, message, quote, send, sending]);
+  }, [attaching, attempt, choice, clearQuote, destination, draft, draftKey, empty, groups, message, quote, send, sending]);
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!sendsOnEnter(event)) {
@@ -168,6 +181,8 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
   const compact = attaching.items.length === 0 && quote === undefined && !routeDraft;
   return (
     <div className="composer-wrap">
+      {groups.length > 0 && <AnnotationTray draftKey={draftKey} groups={groups} disabled={sending} />}
+      {annotationError && <span role="alert" className="ann-send-error">{text("annotation.failed")}</span>}
       <form
         ref={rows.form}
         className="composer"
@@ -189,7 +204,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
             </button>
           </div>
         )}
-        <PendingList attaching={attaching} />
+        <PendingList attaching={attaching} draftKey={draftKey} />
         <label className="composer-input-label" ref={rows.label}>
         <textarea
           ref={field}

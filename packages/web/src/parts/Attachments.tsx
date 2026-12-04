@@ -1,5 +1,6 @@
+import { useImageEditor } from "./annotations/AnnotationHost.js";
 import { useFilePreview } from "./FilePreview.js";
-import { text } from "@super-agent2/catalog";
+import { kindOf, text } from "@super-agent2/catalog";
 import { type Attachment, isNativeImage } from "@super-agent2/protocol";
 import { type ClipboardEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
 import { attachmentPath, hubApi } from "../hub/api.js";
@@ -35,7 +36,7 @@ export interface Attaching {
 let counter = 0;
 
 function previewOf(file: File): string | null {
-  return isNativeImage(file.type) && typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : null;
+  return ["image", "vector"].includes(kindOf({ name: file.name, mime: file.type })) && typeof URL.createObjectURL === "function" ? URL.createObjectURL(file) : null;
 }
 
 function release(item: Pending): void {
@@ -195,7 +196,8 @@ export function AttachButton({ add, className = "ui-button ui-button-variant-gho
   );
 }
 
-export function PendingList({ attaching }: { readonly attaching: Attaching }) {
+export function PendingList({ attaching, draftKey }: { readonly attaching: Attaching; readonly draftKey?: string }) {
+  const editImage = useImageEditor();
   if (attaching.items.length === 0) {
     return null;
   }
@@ -215,6 +217,9 @@ export function PendingList({ attaching }: { readonly attaching: Attaching }) {
             <span className="composer-attachment-preview">
               {item.preview === null ? <Icon name="doc" /> : <img src={item.preview} alt={item.name} />}
             </span>
+            {item.preview !== null && draftKey && editImage && <button type="button" className="ann-chip" disabled={item.state !== "done"} onClick={() => {
+              if (item.id) editImage({ url: attachmentPath(item.id), name: item.name, size: item.file.size, mime: item.file.type }, draftKey);
+            }}>{text("annotation.action")}</button>}
             {item.preview === null ? <span className="composer-attachment-name">{item.name}</span> : null}
             {item.state === "failed" ? (
               <button className={buttonClass("ghost", "icon-xs", "ui-icon-button composer-upload-retry")} type="button" aria-label={text("attach.retry", { name: item.name })} title={text("attach.retry", { name: item.name })} onClick={() => attaching.retry(item.key)}>

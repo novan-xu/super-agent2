@@ -340,7 +340,58 @@ async function showBoardCard(page: Page, selector: string): Promise<void> {
   await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
 }
 
+async function drawAnnotation(page: Page, width: Width, tool: string, from: [number, number], to: [number, number], note: string) {
+  await page.locator(".ann-tools").getByRole("button", { name: tool, exact: true }).click();
+  const canvas = page.locator(".ann-photo canvas");
+  await canvas.waitFor();
+  const rect = (await canvas.boundingBox())!;
+  const start = { x: rect.x + from[0] * rect.width, y: rect.y + from[1] * rect.height };
+  const end = { x: rect.x + to[0] * rect.width, y: rect.y + to[1] * rect.height };
+  if (width === "phone") {
+    const touch = await page.context().newCDPSession(page);
+    try {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+      await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    } finally { await touch.detach(); }
+  } else {
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(end.x, end.y, { steps: 5 });
+    await page.mouse.up();
+  }
+  await page.locator(".ann-note textarea").fill(note);
+}
+
+async function showAnnotation(page: Page, width: Width, sheet: boolean) {
+  await page.locator(".conv-main .msg-text").first().waitFor();
+  const image = await page.locator(".conv-main").screenshot();
+  await page.locator('.conv-main .composer input[type="file"]').setInputFiles({ name: "conversation.png", mimeType: "image/png", buffer: image });
+  await page.locator(".ann-chip:enabled").click();
+  await drawAnnotation(page, width, "框", [.08, .05], [.82, .16], "标题和正文之间多留一点空间");
+  await page.locator(".ann-note button[type=submit]").click();
+  await drawAnnotation(page, width, "箭头", [.28, .8], [.73, .65], "这里的文字再大一点");
+  if (sheet) {
+    await page.locator(".ann-note button[type=submit]").click();
+    await page.locator(".ann-tools .ann-primary").click();
+    await page.reload();
+    await page.locator(".ann-pill").click();
+  }
+}
+
 const views = {
+  "image-annotation": {
+    route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
+    ready: ".ann-note textarea",
+    targets: { "drawing surface": ".ann-photo canvas", "drawing tools": ".ann-tools", "annotation note": ".ann-note" },
+    prepare: (page, width) => showAnnotation(page, width, false),
+  },
+  "annotation-tray": {
+    route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
+    ready: ".ann-sheet .ann-row",
+    targets: { "annotation sheet": ".ann-sheet", "annotation rows": ".ann-row" },
+    prepare: (page, width) => showAnnotation(page, width, true),
+  },
   code: {
     route: { view: "home" },
     ready: ".msg-text table",

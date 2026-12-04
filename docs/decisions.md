@@ -5166,3 +5166,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** A fragment link inside the preview can add a browser history step, so a single `history.back()` may leave the preview open.
   The top-level API keeps forward navigation to the preview available while skipping the iframe's entries on close.
 - **Other options:** Always replace the preview route on close, which loses that forward entry, or depend on the document inside the sandbox to manage its own navigation history.
+
+## 2026-12-04 — Keep image annotations with the topic until the owner sends them
+
+- Store notes, original-pixel marks and attachment references with the topic or stream draft on the device.
+- An image from a file preview is copied to ordinary attachment storage when the owner finishes marking it, so removing a transfer file later does not invalidate the draft.
+- A composer image reuses its original upload.
+- Generate the numbered PNG when sending and keep its attachment id after an unsuccessful send so the existing message retry mechanism can reuse the same request.
+- An alternative was to keep image bytes in browser storage and upload both versions on every send.
+- File previews outside a conversation use the current workspace conversation or the last topic or stream visited in that tab, falling back to the code stream on a fresh visit.
+- This lets the owner collect screenshots from tickets and transfer files without picking a destination again for each image.

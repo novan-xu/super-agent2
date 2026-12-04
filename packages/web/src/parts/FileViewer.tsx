@@ -1,3 +1,4 @@
+import { useImageEditor } from "./annotations/AnnotationHost.js";
 import { text } from "@super-agent2/catalog";
 import { useEffect, useRef, useState } from "react";
 import type { ViewFile } from "../live/file-preview.js";
@@ -69,6 +70,7 @@ function PreviewContent({ file, files, index, onSelect, close, dismiss, external
   readonly dismiss: (() => void) | undefined;
   readonly external: string | undefined;
 }) {
+  const editImage = useImageEditor();
   const [mime, setMime] = useState(file.mime);
   const [source, setSource] = useState(false);
   useEffect(() => {
@@ -92,6 +94,7 @@ function PreviewContent({ file, files, index, onSelect, close, dismiss, external
           <span className="num">{index + 1} / {files.length}</span>
           <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-next" type="button" disabled={index === files.length - 1} onClick={() => onSelect(index + 1)} aria-label={text("viewer.next")} title={text("viewer.next")}><Icon name="chev" size={16} /></button>
         </div>}
+        {editImage && (kind === "image" || kind === "vector") && <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm fv-annotate" onClick={() => editImage({ ...file, mime })}>{text("annotation.action")}</button>}
         {kind === "html" ? <button className="ui-button ui-button-variant-outline ui-button-size-sm fv-toggle" type="button" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}
         <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-download" href={file.url} download={file.name} aria-label={text("viewer.download")} title={text("viewer.download")}><Icon name="download" /></a>
         {external === undefined ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-external" href={external} target="_blank" rel="noopener noreferrer" aria-label={text("viewer.openTab")} title={text("viewer.openTab")}><Icon name="ext" size={20} /></a>}

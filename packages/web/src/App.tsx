@@ -1,3 +1,4 @@
+import { AnnotationHost, useAnnotationDestination } from "./parts/annotations/AnnotationHost.js";
 import { text } from "@super-agent2/catalog";
 import { isLocalProjectId, remotePeerRoute, ticketProject, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
@@ -247,6 +248,9 @@ export function App() {
   const selected = desktop ? activeTab(workspace) : undefined;
   const workspaceAddress = selected?.address ?? { route: { view: "home" } } as const;
   const address = desktop && !standalone ? workspace.outside?.address ?? workspaceAddress : phone.address;
+  const route = phone.address.route;
+  const standaloneDraft = !standalone || (route.view !== "code" && route.view !== "daily") ? undefined
+    : route.conversation ? `topic:${route.conversation}` : `scope:${topicScopeKey(route.view === "daily" ? dailyScope : workbenchScope(route.repository))}`;
   const fullscreenPreview = standalone || !desktop ? phone.address.preview : undefined;
   const popupTitle = workspace.ticket === undefined ? undefined : knownTitle(workspace.ticket.address.route, page);
   const pageTitle = workspace.ticket !== undefined ? popupTitle ?? text("ticket.popup")
@@ -292,7 +296,7 @@ export function App() {
         <RoutedPage {...routed} address={address} origin={phone.origin} controller={controller} page={page} />
       </FilePreviewProvider>;
 
-  return <FeatureContext.Provider value={features}>
+  return <FeatureContext.Provider value={features}><AnnotationHost standaloneDraft={standaloneDraft}>
     {standalone ? null : <div className="shell-host" hidden={fullscreenPreview !== undefined}>
       <Shell route={address.route} preset={desktop && workspace.outside === undefined ? workspace.preset : undefined} ticketFrom={phone.origin ?? "tickets"}
         navigate={navigate} destinationOf={routeOf} hrefOf={hrefOf} fill={false}
@@ -308,7 +312,7 @@ export function App() {
     </TicketPopup>}
     {fullscreenPreview === undefined ? null : <FilePreviewPage address={phone.address} files={phone.files} open={openPreview} close={closePreview} />}
     {media === undefined ? null : <MediaPopup view={media} select={(index) => showMedia({ files: media.files, index })} close={closeMedia} />}
-  </FeatureContext.Provider>;
+  </AnnotationHost></FeatureContext.Provider>;
 }
 
 function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
@@ -378,6 +382,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     : codeRepository === undefined ? (codePage ? codeScope : undefined) : { kind: "repository" as const, repository: codeRepository },
     [route.view, codePage, codeRepository]);
   const scope = useMemo(() => scopeOfTopic(selectedTopic, conversationId !== null && preferredScope?.kind === "code" ? undefined : preferredScope), [conversationId, selectedTopic, preferredScope]);
+  useAnnotationDestination(visible && (inConversation || (inFlows && flowTopic !== null))
+    ? conversationId ? `topic:${conversationId}` : `scope:${topicScopeKey(scope)}` : undefined);
   useEffect(() => {
     if (!visible || !isTopic || conversationId === null || selectedTopic === undefined || preferredScope === scope) return;
     navigate(conversationPage(conversationId, scope, route.entry), true);

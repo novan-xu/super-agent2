@@ -1,0 +1,55 @@
+.ann-dialog {
+  padding: 0; width: min(900px, calc(100% - 24px)); height: min(900px, calc(100dvh - 40px));
+  max-width: 100%; max-height: 100dvh; margin: auto; overflow: hidden; color: var(--fg);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); box-shadow: var(--elev-dialog);
+}
+.ann-dialog[open] { display: flex; flex-direction: column; }
+.ann-dialog::backdrop { background: var(--scrim); }
+.ann-dialog button, .ann-pill, .ann-chip { border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg-2); cursor: pointer; }
+.ann-dialog button { min-height: 40px; padding: 4px 10px; font: inherit; font-size: var(--text-sm); }
+.ann-dialog button:hover { background: var(--control-hover); }
+.ann-dialog button:disabled { opacity: .45; cursor: default; }
+.ann-dialog button.ann-primary { color: var(--accent-on); background: var(--accent); font-weight: 650; }
+.ann-header, .ann-tools, .ann-actions, .ann-groups header, .ann-row { display: flex; align-items: center; gap: 8px; }
+.ann-header { padding: 4px 12px; border-bottom: 1px solid var(--border-soft); }
+.ann-header strong, .ann-groups strong { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ann-header small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ann-header button { display: grid; place-items: center; }
+.ann-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; container-type: size;
+  background: radial-gradient(var(--border) 1px, transparent 1px) center/16px 16px var(--sunk); }
+.ann-photo { position: relative; width: fit-content; line-height: 0; user-select: none; }
+.ann-photo img { display: block; max-width: calc(100cqw - 16px); max-height: calc(100cqh - 16px); object-fit: contain; }
+.ann-photo canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+.ann-dialog button.ann-badge, .ann-number { display: grid; place-items: center; border-radius: 50%; font: bold 14px/1 var(--font-body); color: white; background: #da392f; }
+.ann-dialog button.ann-badge { position: absolute; transform: translate(-50%, -50%); padding: 0; width: 24px; height: 24px; min-height: 0; box-shadow: 0 0 0 1px white; }
+.ann-badge::after { content: ""; position: absolute; inset: -5px; }
+.ann-tools { padding: 6px 10px; border-top: 1px solid var(--border-soft); }
+.ann-tools button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
+.ann-tools button[aria-pressed="true"] { background: var(--accent-soft); color: var(--meta); }
+.ann-tools .ann-primary { margin-left: auto; }
+.ann-note { position: fixed; z-index: 1; width: 270px; padding: 12px; box-sizing: border-box; overflow: auto; display: grid; gap: 8px;
+  color: var(--fg); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); box-shadow: var(--elev-raised); }
+.ann-note textarea { font-size: 16px; max-width: 100%; min-height: 64px; resize: none; }
+.ann-actions { justify-content: flex-end; }
+.ann-dialog .ann-remove { color: var(--danger); }
+.ann-actions .ann-remove { margin-right: auto; }
+.ann-dialog .ann-error { position: absolute; background: var(--surface); color: var(--danger); }
+.ann-chip { position: absolute; bottom: 0; inset-inline: 0; height: 22px; border-radius: 0 0 var(--radius-sm) var(--radius-sm); font-size: 12px; background: #252321de; color: white; }
+.ann-pill { display: flex; align-items: center; gap: 6px; width: fit-content; margin-bottom: 4px; padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--border-soft); color: var(--meta); background: var(--surface); font-size: var(--text-sm); }
+.ann-sheet { width: min(540px, calc(100% - 24px)); height: auto; max-height: 80dvh; }
+.ann-groups { padding: 12px; overflow: auto; display: grid; gap: 12px; }
+.ann-groups section { border: 1px solid var(--border-soft); border-radius: var(--radius-md); overflow: hidden; }
+.ann-groups header { padding: 5px 8px; background: var(--sunk); font-size: var(--text-sm); }
+.ann-groups header img { width: 36px; height: 36px; object-fit: contain; }
+.ann-row { padding: 3px 6px; border-top: 1px solid var(--border-soft); }
+.ann-row > span:nth-child(2) { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ann-number { min-width: 22px; height: 22px; }
+.ann-toast { inset: auto 0 12%; margin: 0 auto; padding: 8px 14px; border: 0; border-radius: var(--radius-pill); color: var(--fg); background: var(--surface); box-shadow: var(--elev-raised); }
+.ann-send-error { color: var(--danger); }
+@media (max-width: 600px) {
+  .ann-dialog { width: calc(100% - 12px); height: calc(100dvh - 20px); }
+  .ann-tools { gap: 2px; padding: 5px; }
+  .ann-tools button { min-width: 40px; flex-direction: column; gap: 2px; font-size: 12px; }
+  .ann-tools button .ui-icon { width: 16px; height: 16px; }
+  .ann-sheet { margin: auto auto 0; width: 100%; height: auto; padding-bottom: env(safe-area-inset-bottom); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+}
