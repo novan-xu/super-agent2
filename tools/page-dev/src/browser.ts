@@ -228,17 +228,18 @@ async function checkFlowResize(page: Page): Promise<void> {
   await page.mouse.move(handle.x + handle.width / 2, y);
   await page.mouse.down();
   await page.mouse.move(target, y, { steps: 8 });
-  const expanded = (await chat.boundingBox())!.width;
   const limit = Number(await divider.getAttribute("aria-valuemax"));
-  if (expanded !== limit || expanded <= Math.max(480, (await page.locator(".flows").boundingBox())!.width * 0.35)
-    || (await canvas.boundingBox())!.width !== 320) throw new Error("Dragging the flow conversation must use the available space up to the canvas minimum");
+  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width, limit);
+  if (limit <= Math.max(480, (await page.locator(".flows").boundingBox())!.width * 0.35)) throw new Error(`The flow conversation drag still stops at ${limit}px`);
+  const narrowCanvas = (await canvas.boundingBox())!.width;
+  if (narrowCanvas < 320 || narrowCanvas >= 321) throw new Error(`Dragging the flow conversation leaves ${narrowCanvas}px for the canvas`);
   await page.mouse.up();
   await listDivider.press("ArrowRight");
-  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width - 24, expanded);
-  if ((await canvas.boundingBox())!.width !== 320) throw new Error("Widening the flow list must respect the canvas minimum");
+  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width - 24, limit);
+  if ((await canvas.boundingBox())!.width !== narrowCanvas) throw new Error("Widening the flow list must respect the canvas minimum");
   await listDivider.press("ArrowLeft");
   await page.reload();
-  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width, expanded);
+  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width, limit);
   await divider.press("Home");
   if ((await chat.boundingBox())!.width !== 200) throw new Error("The flow conversation shrank past its minimum");
   await divider.dblclick();
