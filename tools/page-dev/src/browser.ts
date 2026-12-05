@@ -151,7 +151,8 @@ async function checkFlowCanvas(page: Page): Promise<void> {
     });
   }, enlarged);
   await page.locator('.flows-head [role="tab"][aria-selected="true"]').filter({ hasText: "温室巡检周报" }).waitFor();
-  const source = canvas.locator('.flow-handle[data-node="analyze"][data-side="output"][data-port="summary"]');
+  const sourceSelector = '.flow-handle[data-node="analyze"][data-side="output"][data-port="summary"]';
+  const source = canvas.locator(sourceSelector);
   const incompatible = canvas.locator('.flow-handle[data-node="render"][data-side="input"][data-port="report"]');
   const compatible = canvas.locator('.flow-handle[data-node="review"][data-side="input"][data-port="summary"]');
   const edges = canvas.locator(".flow-edge");
@@ -178,12 +179,13 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await editor.fill(Array(12).fill(original).join("\n"));
   if (await editor.evaluate((element) => element.clientHeight) <= height) throw new Error("Editing a multiline prompt did not grow the node");
   const wire = canvas.locator('.flow-edge').filter({ has: page.locator("title", { hasText: "summary" }) }).first().locator(".flow-edge-line");
-  const at = await wire.evaluate((line: SVGPathElement) => {
+  const { at, handle } = await wire.evaluate(async (line: SVGPathElement, selector) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const point = line.getPointAtLength(0).matrixTransform(line.getScreenCTM()!);
-    return { x: point.x, y: point.y };
-  });
-  const handle = await source.boundingBox();
-  if (!handle || Math.hypot(at.x - handle.x - handle.width / 2, at.y - handle.y - handle.height / 2) > 1) throw new Error("The resized node's wire missed its output handle");
+    const box = line.closest(".flows-board")?.querySelector(selector)?.getBoundingClientRect();
+    return { at: { x: point.x, y: point.y }, handle: box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null };
+  }, sourceSelector);
+  if (!handle || Math.hypot(at.x - handle.x, at.y - handle.y) > 1) throw new Error(`The resized node's wire missed its output handle: ${JSON.stringify({ at, handle })}`);
   await editor.fill(original);
   if (await editor.evaluate((element) => element.clientHeight) !== height) throw new Error("Shortening the prompt did not shrink the node");
   if ((await canvas.boundingBox())!.width !== before!.width) throw new Error("Editing a node resized the canvas");
