@@ -292,7 +292,7 @@ export async function checkWorktreePath(git: Git, paths: WorkPaths): Promise<voi
   }
 }
 
-async function currentBranch(git: Git, worktree: string): Promise<string | undefined> {
+export async function currentBranch(git: Git, worktree: string): Promise<string | undefined> {
   const result = await git.run(["rev-parse", "--abbrev-ref", "HEAD"], worktree);
   return result.code === 0 ? result.stdout.trim() : undefined;
 }

@@ -133,7 +133,7 @@ export function needsCatchUp(state: HistoryState, ticket: Ticket): boolean {
   );
 }
 
-export type HistoryAppearance = "merged" | "delivered" | "stopped";
+export type HistoryAppearance = "merged" | "delivered" | "awaitingReview" | "stopped";
 
 export interface HistoryLine {
   readonly how: HistoryAppearance;
@@ -141,6 +141,9 @@ export interface HistoryLine {
 }
 
 export function historyLine(ticket: Ticket): HistoryLine {
+  if (ticket.state === "delivered" && ticket.form === "code") {
+    return { how: "awaitingReview", reason: null };
+  }
   if (ticket.state === "merged" || ticket.state === "delivered") {
     return { how: ticket.state, reason: null };
   }

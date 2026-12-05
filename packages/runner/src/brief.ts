@@ -9,11 +9,31 @@ import { screenshotFolder } from "./screenshots.js";
 
 export const workerGuidanceFile = fileURLToPath(new URL("../guidance/WORKER.md", import.meta.url));
 
+export const contributorGuidanceFile = fileURLToPath(new URL("../guidance/CONTRIBUTOR.md", import.meta.url));
+
 let guidance: string | undefined;
+let contributorText: string | undefined;
 
 export function workerGuidance(): string {
   guidance ??= readFileSync(workerGuidanceFile, "utf8").trim();
   return guidance;
+}
+
+export function contributorGuidance(): string {
+  contributorText ??= readFileSync(contributorGuidanceFile, "utf8").trim();
+  return contributorText;
+}
+
+function branchLine(task: WorkTask, place: BriefPlace): string {
+  const wave = task.contributor;
+  if (wave === undefined) return `Branch: ${task.branch}, made from ${place.base}, which is the default branch`;
+  return wave.pullRequest === null
+    ? `Branch: ${task.branch}, a provisional name made from ${place.base}, which is the default branch. No wave is open: rename the branch under the repository's convention before your first push and open the wave's pull request from it.`
+    : `Branch: ${task.branch}, the branch of the open wave's pull request #${wave.pullRequest}. Update #${wave.pullRequest}; do not open another pull request.`;
+}
+
+function handInLines(task: WorkTask, place: BriefPlace): string[] {
+  return task.contributor === undefined ? screenshotLines(place) : [];
 }
 
 export interface BriefPlace {
@@ -70,19 +90,19 @@ export function taskText(task: WorkTask, place: BriefPlace): string {
     `Working folder: ${place.worktree}`,
     ...artifactLines(place.artifacts),
     ...(place.shared ? [`This worktree shares the project's Git configuration. Use the session's Git identity and credentials. Push with \`git push https://github.com/${task.repository}.git HEAD\` and leave the repository's configuration and upstream settings alone.`] : []),
-    `Branch: ${task.branch}, made from ${place.base}, which is the default branch`,
+    branchLine(task, place),
     `Chain: ${task.title}`,
     "",
     ...issueLines(task),
     "",
     `Hand in each pull request by writing the JSON file at: ${place.handback}`,
     failedHandback,
-    ...screenshotLines(place),
+    ...handInLines(task, place),
   ].join("\n");
 }
 
 export function brief(task: WorkTask, place: BriefPlace): string {
-  const parts = [workerGuidance(), taskText(task, place)];
+  const parts = [workerGuidance(), ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
   if (task.note !== null) {
     parts.push(`# A note from the hub\n\n${task.note}`);
   }
@@ -99,14 +119,14 @@ export function resumeText(task: WorkTask, place: BriefPlace): string {
     task.note === null ? "" : `\n${task.note}`,
     "",
     ...issueLines(task),
-    ...screenshotLines(place),
+    ...handInLines(task, place),
   ]
     .join("\n")
     .trim();
 }
 
 export function continueText(task: WorkTask, place: BriefPlace, note: string): string {
-  return [`[hub] ${task.ticketReference === undefined ? "" : `Continue ticket ${task.ticketReference}. `}${note}`, "", ...issueLines(task), "", `Hand in the pull request by writing the JSON file at ${place.handback}, as before.`, failedHandback, ...artifactLines(place.artifacts), ...screenshotLines(place)].join("\n");
+  return [`[hub] ${task.ticketReference === undefined ? "" : `Continue ticket ${task.ticketReference}. `}${note}`, "", ...issueLines(task), "", `Hand in the pull request by writing the JSON file at ${place.handback}, as before.`, failedHandback, ...artifactLines(place.artifacts), ...handInLines(task, place)].join("\n");
 }
 
 export interface LeftoverPlace {

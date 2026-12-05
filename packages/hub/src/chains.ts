@@ -147,6 +147,12 @@ export interface ChainsOptions {
   readonly work?: TicketWork;
   readonly tell?: Tell;
   readonly defaults: ChainDefaults;
+  readonly contributor?: ContributorStarts;
+}
+
+export interface ContributorStarts {
+  occupant(ticket: Ticket): number | undefined;
+  starting(ticket: Ticket): void;
 }
 
 const everyTicket = 100_000;
@@ -291,12 +297,15 @@ export function createChains(options: ChainsOptions): Chains {
     );
   };
 
+  const occupied = (ticket: Ticket): boolean => options.contributor?.occupant(ticket) !== undefined;
+
   const begin = (ids: readonly number[]) => {
     for (const id of ids) {
       const ticket = tickets.get(id);
       if (ticket === undefined || ticket.state !== "working") {
         continue;
       }
+      options.contributor?.starting(ticket);
       const task = (async () => {
         try {
           await work?.begin(ticket);
@@ -344,7 +353,7 @@ export function createChains(options: ChainsOptions): Chains {
         const began = tickets.change((writes) =>
           ready.filter((id) => {
             const ticket = writes.get(id);
-            if (ticket?.state !== "waiting") {
+            if (ticket?.state !== "waiting" || occupied(ticket)) {
               return false;
             }
             if (ticket.chosenAt === null && (ticket.light !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
@@ -428,6 +437,7 @@ export function createChains(options: ChainsOptions): Chains {
       if (ticket.repairedBy === null) {
         tellStopped(ticket);
       }
+      if (options.contributor !== undefined) queueMicrotask(advance);
       return;
     }
     if (ticket.state === "merged" || ticket.state === "delivered" || ticket.state === "waiting") {
@@ -532,7 +542,7 @@ export function createChains(options: ChainsOptions): Chains {
               lookup.set(before.id, before);
             }
           }
-          if (readyToBegin(ticket, lookup)) {
+          if (readyToBegin(ticket, lookup) && !occupied(ticket)) {
             writes.move(id, "working");
             insertBegin.run(id, clock.now());
             now.push(id);

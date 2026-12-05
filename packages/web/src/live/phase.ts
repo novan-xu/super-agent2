@@ -19,6 +19,7 @@ export const ticketPhases = [
   "stuck",
   "merged",
   "delivered",
+  "awaitingReview",
   "stopped",
 ] as const;
 export type TicketPhase = (typeof ticketPhases)[number];
@@ -44,6 +45,7 @@ export const phaseLooks: Readonly<Record<TicketPhase, { readonly tone: Tone; rea
   stuck: { tone: "warn", live: false },
   merged: { tone: "ok", live: false },
   delivered: { tone: "info", live: false },
+  awaitingReview: { tone: "info", live: false },
   stopped: { tone: "mute", live: false },
 };
 
@@ -53,10 +55,11 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
       return ticket.verification?.state === "failed" ? "verifyFailed" : ticket.verification?.state === "conflict" ? "conflicted" : "verifying";
     case "waiting":
       return ticket.startBlock?.pinned ? "pinnedWaiting" : "waiting";
+    case "delivered":
+      return ticket.form === "code" ? "awaitingReview" : "delivered";
     case "pending":
     case "stuck":
     case "merged":
-    case "delivered":
     case "stopped":
       return ticket.state;
     case "working": {

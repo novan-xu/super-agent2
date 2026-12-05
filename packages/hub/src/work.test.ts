@@ -12,6 +12,7 @@ import { testCredentials } from "./testing/commands.js";
 import { FakeRunners } from "./testing/runners.js";
 import { createTicketService, type TicketService } from "./tickets.js";
 import { createWorkService, type WorkService } from "./work.js";
+import { createContributorWaves } from "./contributor.js";
 
 const repository = "novan-xu/super-agent-sandbox";
 
@@ -227,6 +228,24 @@ describe("work for a started ticket", () => {
     runners.connect("pc", 2);
     expect(runners.of("work.start", "pc")[0]?.task.extraMcp).toEqual(extraMcp);
   });
+  it("gives a contributor ticket a provisional branch, records the branch it hands back, and puts the next ticket on the open wave", () => {
+    work.close();
+    const waves = createContributorWaves(database, clock);
+    work = createWorkService({ database, clock, tickets, runners, credentials: testCredentials, branchSuffix: () => "beef", contributor: (name) => name === repository, waves });
+    const first = working([21]);
+    work.begin(first);
+    runners.connect("pc", 2);
+    expect(runners.of("work.start", "pc")[0]?.task).toMatchObject({ branch: "sa2/aa-2026-11-17-beef", contributor: { pullRequest: null } });
+    emit("pc", first.id, 1, 1, { kind: "finished", pullRequest: 77, url: `https://github.com/${repository}/pull/77`, report: { en: "Done", zh: "完成了" }, branch: "feat/greeting" });
+    expect(current(first.id)).toMatchObject({ state: "verifying", branch: "feat/greeting", pullRequest: 77 });
+    waves.join(repository, "feat/greeting", 77, first.id);
+    tickets.move(first.id, "delivered");
+    const second = working([22]);
+    work.begin(second);
+    expect(current(second.id).branch).toBe("feat/greeting");
+    expect(runners.of("work.start", "pc").at(-1)?.task).toMatchObject({ ticket: second.id, branch: "feat/greeting", contributor: { pullRequest: 77 } });
+  });
+
   it("queues the first attempt, starts it on the chosen machine with the owner's token, and begins only once", () => {
     const ticket = working([21, 22]);
     work.begin(ticket);

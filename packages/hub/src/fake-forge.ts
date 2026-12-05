@@ -24,7 +24,31 @@ export interface FakeRepository {
   readonly texts: Map<string, string>;
   readonly mainline: string[];
   readonly branches: Set<string>;
+  readonly checkRuns: Map<string, FakeCheckRun[]>;
+  readonly statuses: Map<string, FakeStatus[]>;
+  readonly reviews: Map<number, FakeReview[]>;
+  readonly issueBodies: Map<number, string>;
+  required: string[];
   squash: boolean;
+}
+
+export interface FakeCheckRun {
+  name: string;
+  status: string;
+  conclusion: string | null;
+}
+
+export interface FakeStatus {
+  context: string;
+  state: string;
+}
+
+export interface FakeReview {
+  id: number;
+  user: string;
+  state: string;
+  body: string;
+  comments: { path: string; line: number | null; body: string }[];
 }
 
 export interface FakeStep {
@@ -119,7 +143,8 @@ export function fakeForge(): FakeForge {
     if (found !== undefined) {
       return found;
     }
-    const created: FakeRepository = { pulls: new Map(), issues: new Map(), issueComments: new Map(), issueClosures: new Map(), trees: new Map(), texts: new Map(), mainline: [], branches: new Set(), squash: true };
+    const created: FakeRepository = { pulls: new Map(), issues: new Map(), issueComments: new Map(), issueClosures: new Map(), trees: new Map(), texts: new Map(), mainline: [], branches: new Set(),
+      checkRuns: new Map(), statuses: new Map(), reviews: new Map(), issueBodies: new Map(), required: [], squash: true };
     github.set(name, created);
     return created;
   };
@@ -237,6 +262,30 @@ export function fakeForge(): FakeForge {
         allow_squash_merge: repository.squash, allow_merge_commit: true, allow_rebase_merge: true,
       });
     }
+    const checksMatch = /^commits\/([^/]+)\/(check-runs|status)$/.exec(rest);
+    if (checksMatch !== null && method === "GET") {
+      const sha = checksMatch[1] ?? "";
+      if (checksMatch[2] === "status") {
+        return json(200, { state: "pending", statuses: (repository.statuses.get(sha) ?? []).map((status) => ({ context: status.context, state: status.state, target_url: null })) });
+      }
+      const runs = repository.checkRuns.get(sha) ?? [];
+      return json(200, { total_count: runs.length, check_runs: runs.map((run) => ({ name: run.name, status: run.status, conclusion: run.conclusion, html_url: `https://github.com/${name}/runs/${run.name}` })) });
+    }
+    if (/^rules\/branches\/.+$/.test(rest) && method === "GET") {
+      return json(200, repository.required.length === 0 ? [] : [{ type: "required_status_checks", parameters: { required_status_checks: repository.required.map((context) => ({ context })) } }]);
+    }
+    if (/^branches\/.+$/.test(rest) && method === "GET") {
+      return json(200, { name: rest.slice("branches/".length), protected: false });
+    }
+    const reviewsMatch = /^pulls\/(\d+)\/reviews(?:\/(\d+)\/comments)?$/.exec(rest);
+    if (reviewsMatch !== null && method === "GET") {
+      const reviews = repository.reviews.get(Number(reviewsMatch[1])) ?? [];
+      if (reviewsMatch[2] !== undefined) {
+        return json(200, reviews.find((review) => review.id === Number(reviewsMatch[2]))?.comments ?? []);
+      }
+      const page = Number(url.searchParams.get("page") ?? "1");
+      return json(200, page > 1 ? [] : reviews.map((review) => ({ id: review.id, user: { login: review.user }, state: review.state, body: review.body, html_url: `https://github.com/${name}/pull/${reviewsMatch[1]}#review-${review.id}` })));
+    }
     const pullMatch = /^pulls\/(\d+)(\/files|\/merge)?$/.exec(rest);
     if (pullMatch !== null) {
       const pull = repository.pulls.get(Number(pullMatch[1]));
@@ -341,7 +390,7 @@ export function fakeForge(): FakeForge {
       if (issueMatch[2] === "/timeline") {
         return json(200, closure?.timeline ?? []);
       }
-      return json(200, { number, state, state_reason: state === "closed" ? closure?.reason : null, closed_at: state === "closed" ? closure?.at : null, comments: closure?.timeline.length });
+      return json(200, { number, state, state_reason: state === "closed" ? closure?.reason : null, closed_at: state === "closed" ? closure?.at : null, comments: closure?.timeline.length, body: repository.issueBodies.get(number) ?? null });
     }
     const refMatch = /^git\/refs\/heads\/(.+)$/.exec(rest);
     if (refMatch !== null && method === "DELETE") {

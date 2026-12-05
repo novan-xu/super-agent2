@@ -49,11 +49,39 @@ export interface MergeMethods {
   readonly rebase: boolean;
 }
 
+export interface CheckRun {
+  readonly name: string;
+  readonly status: string;
+  readonly conclusion: string | null;
+  readonly url: string | null;
+}
+
+export interface CommitStatus {
+  readonly context: string;
+  readonly state: string;
+  readonly url: string | null;
+}
+
+export interface PullReview {
+  readonly id: number;
+  readonly reviewer: string;
+  readonly state: string;
+  readonly body: string;
+  readonly url: string | null;
+}
+
+export interface ReviewComment {
+  readonly path: string;
+  readonly line: number | null;
+  readonly body: string;
+}
+
 interface IssueState {
   readonly state: "open" | "closed";
   readonly stateReason: string | null;
   readonly closedAt: string | null;
   readonly comments: number;
+  readonly body?: string;
 }
 
 export interface GitHubApi {
@@ -82,6 +110,11 @@ export interface GitHubApi {
   tree(repository: string, commit: string): Promise<{ path: string; size: number }[]>;
   putFile(repository: string, path: string, content: string, message: string): Promise<void>;
   createIssue(repository: string, title: string, body: string): Promise<{ number: number; url: string }>;
+  checkRuns(repository: string, ref: string): Promise<CheckRun[]>;
+  commitStatuses(repository: string, ref: string): Promise<CommitStatus[]>;
+  requiredChecks(repository: string, branch: string): Promise<string[]>;
+  reviews(repository: string, number: number): Promise<PullReview[]>;
+  reviewComments(repository: string, number: number, review: number): Promise<ReviewComment[]>;
 }
 
 export interface GitHubApiOptions {
@@ -138,11 +171,40 @@ export type GitHubRepository = z.infer<typeof RepositoryListing>;
 
 const MergeJson = z.looseObject({ sha: z.string() });
 
+const CheckRunsJson = z.looseObject({
+  total_count: z.number().int().nonnegative(),
+  check_runs: z.array(z.looseObject({ name: z.string(), status: z.string(), conclusion: z.string().nullable().optional(), html_url: z.string().nullable().optional() })),
+});
+const CombinedStatusJson = z.looseObject({
+  statuses: z.array(z.looseObject({ context: z.string(), state: z.string(), target_url: z.string().nullable().optional() })),
+});
+const RuleJson = z.looseObject({
+  type: z.string(),
+  parameters: z.looseObject({ required_status_checks: z.array(z.looseObject({ context: z.string() })).optional() }).optional(),
+});
+const BranchJson = z.looseObject({
+  protection: z.looseObject({
+    required_status_checks: z.looseObject({
+      contexts: z.array(z.string()).optional(),
+      checks: z.array(z.looseObject({ context: z.string() })).optional(),
+    }).nullable().optional(),
+  }).nullable().optional(),
+});
+const ReviewJson = z.looseObject({
+  id: z.number().int(),
+  user: z.looseObject({ login: z.string() }).nullable().optional(),
+  state: z.string(),
+  body: z.string().nullable().optional(),
+  html_url: z.string().nullable().optional(),
+});
+const ReviewCommentJson = z.looseObject({ path: z.string(), line: z.number().int().nullable().optional(), body: z.string() });
+
 const IssueJson = z.looseObject({
   state: z.enum(["open", "closed"]),
   state_reason: z.string().nullable().optional(),
   closed_at: z.string().nullable().optional(),
   comments: z.number().int().nonnegative().default(0),
+  body: z.string().nullable().optional(),
 });
 const IssueCommentJson = z.object({ body: z.string(), html_url: z.url() });
 
@@ -463,7 +525,7 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
         return null;
       }
       const issue = await readResponse(path, response, IssueJson);
-      return { state: issue.state, stateReason: issue.state_reason?.toUpperCase() ?? null, closedAt: issue.closed_at ?? null, comments: issue.comments };
+      return { state: issue.state, stateReason: issue.state_reason?.toUpperCase() ?? null, closedAt: issue.closed_at ?? null, comments: issue.comments, ...(issue.body == null ? {} : { body: issue.body }) };
     },
     closingComment: async (repository, number) => {
       const events: TimelineEvent[] = [];
@@ -535,6 +597,50 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
         }
         after = references.pageInfo.endCursor;
       }
+    },
+    checkRuns: async (repository, ref) => {
+      const runs: CheckRun[] = [];
+      for (let page = 1; page <= filePages; page += 1) {
+        const batch = await read(`${repo(repository)}/commits/${encodeURIComponent(ref)}/check-runs?filter=latest&per_page=${pageSize}&page=${page}`, CheckRunsJson);
+        runs.push(...batch.check_runs.map((run) => ({ name: run.name, status: run.status, conclusion: run.conclusion ?? null, url: run.html_url ?? null })));
+        if (batch.check_runs.length < pageSize || runs.length >= batch.total_count) break;
+      }
+      return runs;
+    },
+    commitStatuses: async (repository, ref) => {
+      const combined = await read(`${repo(repository)}/commits/${encodeURIComponent(ref)}/status?per_page=${pageSize}`, CombinedStatusJson);
+      return combined.statuses.map((status) => ({ context: status.context, state: status.state, url: status.target_url ?? null }));
+    },
+    requiredChecks: async (repository, branch) => {
+      const names = new Set<string>();
+      const rulesPath = `${repo(repository)}/rules/branches/${pathOf(branch)}?per_page=${pageSize}`;
+      const rules = await send("GET", rulesPath);
+      if (rules.status !== 404) {
+        for (const rule of await readResponse(rulesPath, rules, z.array(RuleJson))) {
+          if (rule.type === "required_status_checks") for (const check of rule.parameters?.required_status_checks ?? []) names.add(check.context);
+        }
+      }
+      const branchPath = `${repo(repository)}/branches/${pathOf(branch)}`;
+      const found = await send("GET", branchPath);
+      if (found.status !== 404) {
+        const required = (await readResponse(branchPath, found, BranchJson)).protection?.required_status_checks;
+        for (const context of required?.contexts ?? []) names.add(context);
+        for (const check of required?.checks ?? []) names.add(check.context);
+      }
+      return [...names].sort();
+    },
+    reviews: async (repository, number) => {
+      const reviews: PullReview[] = [];
+      for (let page = 1; page <= filePages; page += 1) {
+        const batch = await read(`${repo(repository)}/pulls/${number}/reviews?per_page=${pageSize}&page=${page}`, z.array(ReviewJson));
+        reviews.push(...batch.map((review) => ({ id: review.id, reviewer: review.user?.login ?? "", state: review.state, body: review.body ?? "", url: review.html_url ?? null })));
+        if (batch.length < pageSize) break;
+      }
+      return reviews;
+    },
+    reviewComments: async (repository, number, review) => {
+      const comments = await read(`${repo(repository)}/pulls/${number}/reviews/${review}/comments?per_page=${pageSize}`, z.array(ReviewCommentJson));
+      return comments.map((comment) => ({ path: comment.path, line: comment.line ?? null, body: comment.body }));
     },
     deleteBranch: async (repository, branch) => {
       const path = `${repo(repository)}/git/refs/heads/${pathOf(branch)}`;
