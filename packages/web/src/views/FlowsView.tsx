@@ -478,6 +478,15 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       if (file !== undefined) void importFile(file, true);
     }} />
     <TopicPaneDivider controls={listId} widthKey={`flows.listWidth:${installation}`} fraction={0.25} defaultWidth={248} label={text("flows.resizeList")} />
+    <section className="flows-pane flows-chat" id={sideId} aria-label={text("flows.conversation")}>
+      <div className="flows-chat-head"><span>{text("flows.conversation")}</span>
+        <span className={flowSummary === undefined ? "z-badge z-badge-variant-secondary flows-focus" : "z-badge z-badge-variant-primary-light flows-focus"}
+          title={flowSummary?.title}>{flowSummary === undefined ? text("flows.focusNone") : text("flows.focus", { flow: flowSummary.title })}</span>
+      </div>
+      <div className="flows-topic">{conversationTopic !== null && conversation ? conversation : <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} />}</div>
+    </section>
+    <TopicPaneDivider controls={sideId} widthKey={`flows.chatWidth:${installation}`} remaining={{ before: listId, minimum: 320 }}
+      property="--flow-chat-width" className="flows-chat-divider" defaultWidth={336} label={text("workbench.resizePanel")} />
     <FlowTabs flows={allFlows} selected={flow} select={pick} />
     <section className="flows-pane flows-canvas" aria-label={text("flows.canvas")} onKeyDown={keys} tabIndex={-1}>
       <div className="flows-overlay-top">
@@ -580,14 +589,6 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); });
         }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} run={canvasRun} unrunEdges={unrunEdges} dispatch={dispatch} tools={tools} inspector={editor.selected === null ? null : inspector} />
       </>}
-    </section>
-    <TopicPaneDivider controls={sideId} widthKey={`flows.chatWidth:${installation}`} fraction={0.35} property="--flow-chat-width" end defaultWidth={336} label={text("workbench.resizePanel")} />
-    <section className="flows-pane flows-chat" id={sideId} aria-label={text("flows.conversation")}>
-      <div className="flows-chat-head"><span>{text("flows.conversation")}</span>
-        <span className={flowSummary === undefined ? "z-badge z-badge-variant-secondary flows-focus" : "z-badge z-badge-variant-primary-light flows-focus"}
-          title={flowSummary?.title}>{flowSummary === undefined ? text("flows.focusNone") : text("flows.focus", { flow: flowSummary.title })}</span>
-      </div>
-      <div className="flows-topic">{conversationTopic !== null && conversation ? conversation : <Empty icon="chat" title={text("flows.conversationEmpty")} hint={text("flows.conversationEmptyHint")} />}</div>
     </section>
   </div>;
 }

@@ -200,18 +200,54 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await expectProject(page, null);
   await page.locator('.side a[title="流程"]').click();
   await expectProject(page, undefined, ".flows-project");
-  for (const [side, step] of [["调整流程列表宽度", "ArrowRight"], ["调整对话面板宽度", "ArrowLeft"]] as const) {
+  for (const side of ["调整流程列表宽度", "调整对话面板宽度"]) {
     const divider = page.getByRole("separator", { name: side });
     const width = Number(await divider.getAttribute("aria-valuenow"));
-    await divider.press(step);
-    await page.reload();
-    await page.waitForFunction(({ side, width }) => {
+    const waitForWidth = (expected: number) => page.waitForFunction(({ side, expected }) => {
       const divider = [...document.querySelectorAll('[role="separator"]')].find((item) => item.getAttribute("aria-label") === side);
       const pane = document.getElementById(divider?.getAttribute("aria-controls") ?? "");
-      return pane?.getBoundingClientRect().width === width + 24;
-    }, { side, width });
+      return pane?.getBoundingClientRect().width === expected;
+    }, { side, expected });
+    await divider.press("ArrowRight");
+    await page.reload();
+    await waitForWidth(width + 24);
     await divider.dblclick();
+    await waitForWidth(width);
   }
+  await checkFlowResize(page);
+}
+
+async function checkFlowResize(page: Page): Promise<void> {
+  const divider = page.getByRole("separator", { name: "调整对话面板宽度" });
+  const listDivider = page.getByRole("separator", { name: "调整流程列表宽度" });
+  await divider.hover();
+  const handle = (await divider.boundingBox())!;
+  const chat = page.locator(".flows-chat");
+  const canvas = page.locator(".flows-canvas");
+  const waitForChatWidth = (width: number) => page.waitForFunction((expected) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === expected, width);
+  const initial = (await chat.boundingBox())!;
+  const board = (await canvas.boundingBox())!;
+  const target = board.x + board.width - 100;
+  const y = handle.y + handle.height / 2;
+  await page.mouse.move(handle.x + handle.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(target, y, { steps: 8 });
+  const limit = Number(await divider.getAttribute("aria-valuemax"));
+  await waitForChatWidth(limit);
+  if (limit <= Math.max(480, (await page.locator(".flows").boundingBox())!.width * 0.35)) throw new Error(`The flow conversation drag still stops at ${limit}px`);
+  const narrowCanvas = (await canvas.boundingBox())!.width;
+  if (narrowCanvas < 320 || narrowCanvas >= 321) throw new Error(`Dragging the flow conversation leaves ${narrowCanvas}px for the canvas`);
+  await page.mouse.up();
+  await listDivider.press("ArrowRight");
+  await waitForChatWidth(limit - 24);
+  if ((await canvas.boundingBox())!.width !== narrowCanvas) throw new Error("Widening the flow list must respect the canvas minimum");
+  await listDivider.press("ArrowLeft");
+  await page.reload();
+  await waitForChatWidth(limit);
+  await divider.press("Home");
+  await waitForChatWidth(200);
+  await divider.dblclick();
+  await waitForChatWidth(initial.width);
 }
 
 async function checkFlowPanes(page: Page, width: Width): Promise<void> {
@@ -227,8 +263,11 @@ async function checkFlowPanes(page: Page, width: Width): Promise<void> {
     if (!shown(".flows-canvas-empty")) return "The canvas empty state is hidden";
     if (!shown(".flows-chat .composer")) return "The project conversation is hidden without a selected flow";
     if (shown(".flows-chat .flows-empty")) return "The conversation shows its empty state although the project conversation is open";
-    const boxes = [".flows-list", ".flows-canvas", ".flows-chat"].map((selector) => document.querySelector(selector)!.getBoundingClientRect());
-    if (boxes.some((box, index) => index > 0 && box.left < boxes[index - 1]!.right - 1)) return "The flow panes overlap";
+    const [list, chat, canvas, tabs, divider] = [".flows-list", ".flows-chat", ".flows-canvas", ".flows-head", ".flows-chat-divider"]
+      .map((selector) => document.querySelector(selector)!.getBoundingClientRect());
+    if (list!.right > chat!.left + 1 || chat!.right > canvas!.left + 1) return "Flow panes must run left to right in list, conversation, canvas order";
+    if (Math.abs(tabs!.left - canvas!.left) > 1 || Math.abs(tabs!.right - canvas!.right) > 1) return "Flow tabs must sit above the canvas";
+    if (Math.abs(divider!.left + divider!.width / 2 - chat!.right) > 1) return "The conversation divider must sit on the right edge of the conversation";
     return "";
   }, width === "phone");
   if (problem !== "") throw new Error(problem);

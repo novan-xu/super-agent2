@@ -1102,10 +1102,11 @@ The hub sends `flows.changed` with the flow and its project on the live connecti
 
 ### Flow editor and conversation
 
-On a desktop, 流程 keeps a searchable flow list on the left, the selected flow's canvas in the middle and the project's flow conversation on the right.
+On a desktop, 流程 keeps a searchable flow list on the left, the project's flow conversation in the middle and the selected flow's canvas on the right.
 The list groups flows under their project alias or 日常 and can show only flows with triggers.
 Selecting a flow opens its address and selects its header tab, including when a link points outside the current project filter.
 Open flow tabs and the two adjustable column widths are remembered per installation, and closing a tab leaves its flow in the list.
+The conversation divider sits on its right edge and lets the conversation take the available width between the list and the canvas minimum.
 Opening a flow restores its archived topic if it has one of its own.
 The canvas adds nodes of every kind from a palette, moves them, connects an output port to an input port by dragging, and deletes the selection, with undo and redo in the page.
 A floating inspector beside the selected node edits its title, prompt, command, trigger, source, destination, ports and connections and closes on Escape or deselection.

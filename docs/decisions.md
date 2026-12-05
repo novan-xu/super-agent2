@@ -5213,3 +5213,9 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Mount the annotation button and picker in the rendered HTML preview and position the button within its pane.
 - **Why:** The button stays with the document it annotates on split screens, and closing the document or switching to source ends the session.
 - **Other options:** Keep the viewport-level button and detect the active preview with a document observer.
+
+## 2026-12-04 — Flow conversation resizing (#594)
+
+- **Chosen:** Reserve 320 px for the canvas when space permits, and limit that reservation to half of the space after the list in narrow workspace panes.
+- **Why:** The canvas has room for its tools at the widest conversation setting, and a narrow split pane can still show both the canvas and the conversation.
+- **Other options:** Enforce a fixed canvas minimum in every split pane, or switch narrow workspace panes to the phone layout.

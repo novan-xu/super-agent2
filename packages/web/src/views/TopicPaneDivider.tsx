@@ -13,16 +13,19 @@ function savedWidth(widthKey: string, defaultWidth: number): number {
   return defaultWidth;
 }
 
-export function TopicPaneDivider({ controls, widthKey = "conversation.topicPaneWidth", defaultWidth = 280, property = "--topic-pane-width", end = false, fraction = 0.5, label = text("projects.resize") }: {
+export function TopicPaneDivider({ controls, widthKey = "conversation.topicPaneWidth", defaultWidth = 280, property = "--topic-pane-width",
+  fraction = 0.5, remaining, className = "", label = text("projects.resize") }: {
   readonly controls: string;
   readonly widthKey?: string;
   readonly defaultWidth?: number;
   readonly property?: string;
-  readonly end?: boolean;
   readonly fraction?: number;
+  readonly remaining?: { readonly before: string; readonly minimum: number };
+  readonly className?: string;
   readonly label?: string;
 }) {
-  const direction = end ? -1 : 1;
+  const beforeId = remaining?.before;
+  const remainingMinimum = remaining?.minimum;
   const divider = useRef<HTMLDivElement>(null);
   const drag = useRef<{ readonly pointer: number; readonly x: number; readonly width: number } | null>(null);
   const [preferred, setPreferred] = useState(() => savedWidth(widthKey, defaultWidth));
@@ -35,17 +38,25 @@ export function TopicPaneDivider({ controls, widthKey = "conversation.topicPaneW
   useLayoutEffect(() => {
     const layout = divider.current?.parentElement;
     if (layout === undefined || layout === null) return;
+    const before = beforeId === undefined ? null : document.getElementById(beforeId);
     const measure = () => {
-      if (layout.clientWidth > 0) setLimit(Math.min(maxWidth, Math.max(fraction === 0.5 ? minimumWidth : 1, Math.floor(layout.clientWidth * fraction))));
+      if (layout.clientWidth === 0) return;
+      if (before !== null && remainingMinimum !== undefined) {
+        const available = Math.floor(layout.getBoundingClientRect().width - before.getBoundingClientRect().width);
+        setLimit(Math.max(1, available - Math.min(remainingMinimum, Math.floor(available / 2))));
+      } else {
+        setLimit(Math.min(maxWidth, Math.max(fraction === 0.5 ? minimumWidth : 1, Math.floor(layout.clientWidth * fraction))));
+      }
     };
     measure();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
     observer?.observe(layout);
+    if (before !== null) observer?.observe(before);
     return () => {
       observer?.disconnect();
       layout.style.removeProperty(property);
     };
-  }, [fraction, property]);
+  }, [beforeId, fraction, property, remainingMinimum]);
 
   useLayoutEffect(() => {
     divider.current?.parentElement?.style.setProperty(property, `${width}px`);
@@ -56,8 +67,8 @@ export function TopicPaneDivider({ controls, widthKey = "conversation.topicPaneW
     try { storageOf()?.setItem(widthKey, String(next)); } catch {}
   };
 
-  return <div ref={divider} className="topic-pane-divider" role="separator" tabIndex={0}
-    data-end={end || undefined} aria-label={label} aria-orientation="vertical" aria-controls={controls}
+  return <div ref={divider} className={`topic-pane-divider ${className}`.trim()} role="separator" tabIndex={0}
+    aria-label={label} aria-orientation="vertical" aria-controls={controls}
     aria-valuemin={minWidth} aria-valuemax={limit} aria-valuenow={width} aria-valuetext={text("projects.width", { width })}
     data-dragging={preview !== null || undefined}
     onDoubleClick={() => save(defaultWidth)}
@@ -70,12 +81,12 @@ export function TopicPaneDivider({ controls, widthKey = "conversation.topicPaneW
     }}
     onPointerMove={(event) => {
       const start = drag.current;
-      if (start?.pointer === event.pointerId) setPreview(clamp(start.width + direction * (event.clientX - start.x)));
+      if (start?.pointer === event.pointerId) setPreview(clamp(start.width + event.clientX - start.x));
     }}
     onPointerUp={(event) => {
       const start = drag.current;
       if (start?.pointer !== event.pointerId) return;
-      if (event.clientX !== start.x) save(clamp(start.width + direction * (event.clientX - start.x)));
+      if (event.clientX !== start.x) save(clamp(start.width + event.clientX - start.x));
       drag.current = null;
       setPreview(null);
     }}
@@ -85,7 +96,7 @@ export function TopicPaneDivider({ controls, widthKey = "conversation.topicPaneW
       setPreview(null);
     }}
     onKeyDown={(event) => {
-      const next = event.key === "ArrowLeft" ? width - direction * 24 : event.key === "ArrowRight" ? width + direction * 24
+      const next = event.key === "ArrowLeft" ? width - 24 : event.key === "ArrowRight" ? width + 24
         : event.key === "Home" ? minWidth : event.key === "End" ? limit : null;
       if (next === null) return;
       event.preventDefault();
