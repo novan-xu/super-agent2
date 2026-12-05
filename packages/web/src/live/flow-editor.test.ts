@@ -25,6 +25,12 @@ describe("the flow editor", () => {
     expect(state.draft.graph.edges).toEqual([{ from: { node: "input-2", port: "file" }, to: { node: "agent-1", port: "file" } }]);
     expect(run(state, { type: "connect", from: { node: "input-1", port: "missing" }, to: { node: "agent-1", port: "file" } })).toBe(state);
     expect(run(state, { type: "connect", from: { node: "agent-1", port: "result" }, to: { node: "agent-1", port: "file" } })).toBe(state);
+    const firstWire = { type: "connect", from: { node: "input-1", port: "file" }, to: { node: "agent-1", port: "file" } } as const;
+    expect(run(state, { ...firstWire, mode: "add" })).toBe(state);
+    expect(run(state, { ...firstWire, mode: "remove" })).toBe(state);
+    const disconnected = run(state, { ...firstWire, from: { node: "input-2", port: "file" }, mode: "remove" });
+    expect(disconnected.draft.graph.edges).toEqual([]);
+    expect(run(disconnected, { ...firstWire, mode: "add" }).draft.graph.edges).toEqual([{ from: firstWire.from, to: firstWire.to }]);
     expect(compatibleOutputs(state.draft.graph, "agent-1", { name: "file", kind: "file" })).toEqual([{ node: "input-1", port: "file" }, { node: "input-2", port: "file" }]);
     expect(compatibleOutputs(state.draft.graph, "agent-1", { name: "notes", kind: "text" })).toEqual([]);
   });

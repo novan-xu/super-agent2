@@ -24,6 +24,7 @@ import {
   upgradeModuleNode,
 } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useState } from "react";
+import { defaultTrigger, defaultSource, defaultDestination, triggerTypes, sourceTypes, destinationTypes, type FlowChoice } from "../live/flow-palette.js";
 import { describeCron } from "../live/flow-trigger.js";
 import { compatibleOutputs, type FlowEditAction, type FlowSelection } from "../live/flow-editor.js";
 
@@ -185,25 +186,9 @@ function PortList<P extends FlowOutputPort | FlowInputPort>({ title, ports, side
   </fieldset>;
 }
 
-export interface FlowChoice {
-  readonly id: string;
-  readonly title: string;
-}
-
-function defaultTrigger(type: FlowTrigger["type"], flows: readonly FlowChoice[]): FlowTrigger {
-  switch (type) {
-    case "manual": return { type };
-    case "cron": return { type, cron: "0 9 * * *" };
-    case "once": return { type, at: Date.now() + 86_400_000 };
-    case "service": return { type, source: "service" };
-    case "folder": return { type, path: "inputs", pattern: "????-??-??_*", items: "folders" };
-    case "flow": return { type, flow: flows[0]?.id ?? "00000000-0000-4000-8000-000000000000", on: "success" };
-  }
-}
-
 function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigger; readonly change: (trigger: FlowTrigger) => void; readonly flows: readonly FlowChoice[] }) {
   return <>
-    <Choice label={text("flows.field.triggerType")} name="trigger" value={trigger.type} options={["manual", "cron", "once", "service", "folder", "flow"] as const}
+    <Choice label={text("flows.field.triggerType")} name="trigger" value={trigger.type} options={triggerTypes}
       labelOf={(type) => text(`flows.trigger.${type}`)}
       change={(type) => change(defaultTrigger(type, flows))} />
     {trigger.type === "folder" ? <>
@@ -235,10 +220,9 @@ function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigg
 
 function SourceFields({ source, change }: { readonly source: FlowInputSource; readonly change: (source: FlowInputSource) => void }) {
   return <>
-    <Choice label={text("flows.field.sourceType")} value={source.type} options={["project-path", "project-source", "parameters", "owner", "live-document", "flow-history"] as const}
+    <Choice label={text("flows.field.sourceType")} value={source.type} options={sourceTypes}
       labelOf={(type) => text(`flows.source.${type}`)}
-      change={(type) => change(type === "project-path" ? { type, path: "inputs/file" } : type === "project-source" ? { type, name: "wireframe" } : type === "parameters" ? { type, schema: { type: "object" } }
-        : type === "owner" ? { type, ask: "Provide the material." } : type === "flow-history" ? { type } : { type: "live-document", application: "rhino" })} />
+      change={(type) => change(defaultSource(type))} />
     {source.type === "project-source" ? <TextField label={text("flows.field.sourceName")} value={source.name} commit={(name) => change({ type: "project-source", name: name.trim() })} /> : null}
     {source.type === "project-path" ? <TextField label={text("flows.field.path")} value={source.path} commit={(path) => change({ type: "project-path", path })} /> : null}
     {source.type === "parameters" ? <TextField label={text("flows.field.schema")} multiline value={JSON.stringify(source.schema, null, 2)}
@@ -254,9 +238,9 @@ function SourceFields({ source, change }: { readonly source: FlowInputSource; re
 function DestinationFields({ destination, change }: { readonly destination: FlowOutputDestination; readonly change: (destination: FlowOutputDestination) => void }) {
   const optional = <K extends string>(key: K, value: string) => value.trim() === "" ? {} : { [key]: value.trim() } as Record<K, string>;
   return <>
-    <Choice label={text("flows.field.destination")} value={destination.type} options={["project-path", "transfer", "topic", "mail-draft", "issue", "proposals"] as const}
+    <Choice label={text("flows.field.destination")} value={destination.type} options={destinationTypes}
       labelOf={(type) => text(`flows.destination.${type}`)}
-      change={(type) => change(type === "project-path" ? { type, path: "deliverables/result" } : { type })} />
+      change={(type) => change(defaultDestination(type))} />
     {destination.type === "project-path" ? <TextField label={text("flows.field.path")} value={destination.path} commit={(path) => change({ type: "project-path", path })} /> : null}
     {destination.type === "mail-draft" ? <>
       <TextField label={text("flows.field.to")} value={destination.to ?? ""} commit={(to) => change({ type: "mail-draft", ...optional("subject", destination.subject ?? ""), ...optional("to", to) })} />
@@ -380,6 +364,7 @@ export function FlowInspector({ draft, selected, problems, dispatch, modules, ru
       <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" onClick={() => dispatch({ type: "disconnect", edge: selected.edge })}>{text("flows.deleteEdge")}</button>
     </div>;
   }
+  if (selected !== null && "nodes" in selected) return null;
   const node = selected === null ? undefined : draft.graph.nodes.find((item) => item.id === selected.node);
   if (node === undefined) {
     return <div className="flows-inspector">
