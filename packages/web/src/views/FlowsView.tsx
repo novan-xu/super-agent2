@@ -285,6 +285,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const problems = useMemo(() => checkFlowDefinition(editor.draft, { runnable: true }).problems, [editor.draft]);
   const latest = detail?.revisions.at(-1);
   const pending = latest?.state === "pending" ? latest : undefined;
+  const completion = pending && !editor.dirty ? detail?.completion : undefined;
   const confirmedDefinition = detail?.confirmedRevision === null || detail === null ? undefined : definitions.get(detail.confirmedRevision);
   const newer = detail !== null && base !== null && detail.latestRevision !== base;
   const parent = pending?.origin === "brain" ? detail?.revisions.find((revision) => revision.revision === pending.basedOn) : undefined;
@@ -531,13 +532,13 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </div>}
         </div>
         {detail === null ? null : <div className="flows-status" role="status">
-          {detail.completion && pending && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text(detail.completion === "pending" ? "flows.completing" : "flows.completionReview")}</span>
+          {completion ? <span className="flows-completion z-badge z-badge-variant-warning-light">{text(completion === "pending" ? "flows.completing" : "flows.completionReview")}</span>
             : pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: text(`flows.origin.${pending.origin}`) })}</span>
             : detail.confirmedRevision === null ? <span className="z-badge z-badge-variant-secondary">{text("flows.notRunnable")}</span>
               : <span className="z-badge z-badge-variant-primary-light">{text("flows.runnable", { revision: detail.confirmedRevision })}</span>}
           {shownRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span>}
           {editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.unsaved")}</span> : null}
-          <span className={problems.length === 0 ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-destructive-light"}>{problems.length === 0 ? text("flows.valid") : text("flows.problems", { count: problems.length })}</span>
+          {completion === "pending" ? null : <span className={problems.length === 0 ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-destructive-light"}>{problems.length === 0 ? text("flows.valid") : text("flows.problems", { count: problems.length })}</span>}
           {message === null ? null : <span className="z-badge z-badge-variant-destructive-light flows-message">{message}</span>}
           {newer ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-reload" onClick={() => { if (detail !== null) void load(detail.id, true); }}>{text("flows.newerRevision", { revision: detail.latestRevision })} · {text("flows.reload")}</button> : null}
         </div>}
@@ -588,7 +589,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             <button type="submit" className="ui-button ui-button-variant-default ui-button-size-sm" disabled={busy || ownerInputs.some((input) => (runForm[input.id] ?? "").trim() === "")}>{text("flows.run.submit")}</button>
           </div>
         </form>}
-        {problems.length === 0 ? null : <ul className="flows-problems flows-problems--all">
+        {problems.length === 0 || completion === "pending" ? null : <ul className="flows-problems flows-problems--all">
           {problems.map((problem, index) => <li key={index}>
             <button type="button" className="link" onClick={() => { if (problem.node !== undefined && editor.draft.graph.nodes.some((node) => node.id === problem.node)) dispatch({ type: "select", selected: { node: problem.node } }); }}>
               <strong>{text(`flows.rule.${problem.rule}`)}</strong> {problem.message}

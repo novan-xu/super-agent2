@@ -802,6 +802,8 @@ button.flow-chip:hover, button.flow-port-name:hover, .flow-add-port:hover, .flow
 @media (max-width: 767px) {
   .flows { display: flex; flex-direction: column; overflow-y: auto; }
   .flows .flows-head, .flows .topic-pane-divider, .flows-chat, .flows .flows-toolbar, .flows-status, .flows-problems--all, .flows-empty-new, .flows-description, .flows-activity-heading, .flows .flows-add-menu { display: none; }
+  .flows-status:has(.flows-completion) { display: flex; }
+  .flows-status:has(.flows-completion) > :not(.flows-completion) { display: none; }
   .flows .flows-list { flex-shrink: 0; }
   .flows:has(.flows-board) .flows-list { max-height: 34dvh; }
   .flows .flows-board { flex: 0 0 clamp(220px, 38dvh, 360px); margin: 0 8px; border-radius: var(--radius-card); }
