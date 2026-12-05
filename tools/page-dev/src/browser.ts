@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections } from "@super-agent2/protocol";
-import { chromium, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
+import { chromium, errors, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
@@ -212,7 +212,7 @@ async function checkFlowCanvas(page: Page): Promise<void> {
         const spot = wire.getPointAtLength(wire.getTotalLength() * fraction).matrixTransform(matrix);
         if (document.elementFromPoint(spot.x, spot.y) === wire) {
           const start = wire.getPointAtLength(0).matrixTransform(matrix);
-          return { x: spot.x, y: spot.y, sourceY: start.y };
+          return { x: spot.x, y: spot.y, sourceY: start.y, edgeCount: paths.length };
         }
       }
     }
@@ -220,10 +220,25 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   });
   await page.mouse.dblclick(onWire.x, onWire.y);
   const relay = canvas.locator(".flow-node--relay.is-selected");
-  await relay.waitFor();
-  const dot = (await relay.boundingBox())!;
-  const center = { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 };
-  if (Math.hypot(center.x - onWire.x, center.y - onWire.y) > 2 || await edges.count() !== edgeCount + 1) throw new Error("The relay did not split the clicked wire at the pointer");
+  await page.waitForFunction((expected) => {
+    const board = document.querySelector(".flows-board");
+    return board?.querySelector(".flow-node--relay.is-selected") && board.querySelectorAll(".flow-edge").length === expected;
+  }, onWire.edgeCount + 1).catch((error: unknown) => { if (!(error instanceof errors.TimeoutError)) throw error; });
+  const { center, edgesAfter, scale } = await canvas.evaluate(async (board) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const dot = board.querySelector(".flow-node--relay.is-selected")?.getBoundingClientRect();
+    const surface = board.querySelector(".flow-surface")!;
+    return {
+      center: dot ? { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 } : null,
+      edgesAfter: board.querySelectorAll(".flow-edge").length,
+      scale: new DOMMatrixReadOnly(getComputedStyle(surface).transform).a,
+    };
+  });
+  const pointer = { x: onWire.x, y: onWire.y };
+  const distance = center && Math.hypot(center.x - pointer.x, center.y - pointer.y);
+  if (!center || distance === null || distance > 2 || edgesAfter !== onWire.edgeCount + 1) {
+    throw new Error(`The relay did not split the clicked wire at the pointer: ${JSON.stringify({ pointer, center, distance, edgesBefore: onWire.edgeCount, edgesAfter, scale })}`);
+  }
   await page.mouse.move(center.x, center.y);
   await page.mouse.down();
   await page.mouse.move(center.x + 12, onWire.sourceY + 1);
@@ -235,7 +250,7 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await page.mouse.up();
   await viewport.press("Delete");
   await relay.waitFor({ state: "detached" });
-  if (await edges.count() !== edgeCount) throw new Error("Deleting the relay did not restore its wire");
+  if (await edges.count() !== onWire.edgeCount) throw new Error("Deleting the relay did not restore its wire");
   const project = await page.locator(".flows-project").getAttribute("title");
   const selected = new URL(page.url()).searchParams.get("flow");
   await page.locator('.side a[title="工单"]').click();

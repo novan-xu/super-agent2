@@ -138,9 +138,12 @@ export function boxNodes(graph: FlowGraph, positions: ReadonlyMap<string, FlowPo
   }).map((node) => node.id);
 }
 
+function boundCoordinate(value: number): number {
+  return Math.max(-100_000, Math.min(100_000, value));
+}
+
 export function boundedPosition(x: number, y: number): FlowPosition {
-  const bound = (value: number) => Math.max(-100_000, Math.min(100_000, Math.round(value)));
-  return { x: bound(x), y: bound(y) };
+  return { x: boundCoordinate(Math.round(x)), y: boundCoordinate(Math.round(y)) };
 }
 
 export function portPoint(node: FlowNode, position: FlowPosition, side: "input" | "output", port: string): { readonly x: number; readonly y: number } | undefined {
@@ -262,7 +265,7 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       const port = { ...output, kind, ...(schema && { schema }) };
       const id = action.id;
       if (graph.nodes.some((node) => node.id === id)) return state;
-      const position = boundedPosition(action.center.x - relaySize / 2, action.center.y - relaySize / 2);
+      const position = { x: boundCoordinate(action.center.x - relaySize / 2), y: boundCoordinate(action.center.y - relaySize / 2) };
       const relay = { id, kind: "relay", title: action.title, port, position } as const;
       const end = { node: id, port: port.name };
       const edges = [...graph.edges];

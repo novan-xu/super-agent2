@@ -344,9 +344,12 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
                 if (readOnly) return;
                 event.stopPropagation();
                 fitted.current = false;
+                const matrix = event.currentTarget.getScreenCTM();
+                if (!matrix) return;
+                const center = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
                 const id = `relay-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
-                dispatch({ type: "relay", id, edge: index, center: world(screen(event)), title: text("flows.node.relay") });
-              }} onClick={() => { if (!readOnly) { viewport.current?.focus(); dispatch({ type: "select", selected: { edge: index } }); } }} />
+                dispatch({ type: "relay", id, edge: index, center, title: text("flows.node.relay") });
+              }} onClick={() => { if (!readOnly) { viewport.current?.focus({ preventScroll: true }); dispatch({ type: "select", selected: { edge: index } }); } }} />
               <path className="flow-edge-line" d={line} />
             </g>;
           })}

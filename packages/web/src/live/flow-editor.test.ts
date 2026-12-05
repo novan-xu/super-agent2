@@ -44,8 +44,8 @@ describe("the flow editor", () => {
         ...["one", "two"].map((id) => ({ id, title: id, kind: "output" as const, destination: { type: "topic" as const }, inputs: [{ name: "data", kind: "json" as const, required: false }] })),
       ], edges: [wire],
     } };
-    const split = editFlow(editorOf(draft), { type: "relay", id: "relay-1", edge: 0, center: { x: 60, y: 40 }, title: "Relay" });
-    expect(split.draft.graph.nodes.at(-1)).toMatchObject({ kind: "relay", port, position: { x: 50, y: 30 } });
+    const split = editFlow(editorOf(draft), { type: "relay", id: "relay-1", edge: 0, center: { x: 60.75, y: 40.25 }, title: "Relay" });
+    expect(split.draft.graph.nodes.at(-1)).toMatchObject({ kind: "relay", port, position: { x: 50.75, y: 30.25 } });
     expect(checkFlowDefinition(split.draft, { runnable: true }).ok).toBe(true);
     expect(layoutOf(split.draft.graph).get("one")).toEqual(layoutOf(draft.graph).get("one"));
     expect(editFlow(split, { type: "undo" }).draft).toEqual(draft);
