@@ -1202,7 +1202,10 @@ It records a pending revision with the brain as its origin and links to the targ
 ### Flow runs
 
 The owner runs the confirmed revision of a flow with 运行 on the canvas, giving the text of any input that asks the owner at run time.
-A run is a light task in the flow's topic and project, recorded in `flow_runs` with the flow, the revision and the inputs, and it starts without a separate 开始.
+A run is a light task in the flow's project, recorded in `flow_runs` with the flow, the revision and the inputs, and it starts without a separate 开始.
+Manual and triggered starts and resumes all use the flow's topic, following merges to their destination and reopening archived topics.
+If that topic cannot accept the run, the hub uses the project's flow conversation and creates a new one if needed.
+The hub records the start as activity in the same transaction as the ticket and uses the ticket's topic for the run's messages.
 A flow of a local project belongs to one workstream, or to the project level, named by `workstream` in its definition, so a revision changes it like any other part, `read_flow` shows it and `propose_flow_revision` sets it.
 Its runs are runs of that workstream, with the workstream on the ticket, and the hub refuses a revision that names a workstream or source the runners do not report from the project's declaration.
 The flow settings on the canvas edit the workstream, and the 流程 list groups a project's flows by workstream.

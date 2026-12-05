@@ -44,7 +44,7 @@ export function createTopicResolver(database: HubDatabase): (id: string) => stri
   const canonical = database.connection.prepare(`
     WITH RECURSIVE chain(id, target) AS (
       SELECT id, merged_into FROM conversations WHERE id = ?
-      UNION ALL SELECT c.id, c.merged_into FROM conversations c JOIN chain ON c.id = chain.target
+      UNION SELECT c.id, c.merged_into FROM conversations c JOIN chain ON c.id = chain.target
     ) SELECT id FROM chain WHERE target IS NULL
   `);
   return (id) => Id.safeParse(canonical.get(id)).data?.id;

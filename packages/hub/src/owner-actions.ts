@@ -20,6 +20,7 @@ import { changeOnMachine, type LocalProjectOutcome, type ProjectChangeOutcome, t
 import { ModuleRefused } from "./module-library.js";
 import type { HubServerOptions } from "./server.js";
 import { TicketWriteRefused, type TicketTurn } from "./ticket-versions.js";
+import { TicketError } from "./tickets.js";
 import { TodoRefused } from "./todos.js";
 import { publishAttachmentTransfer, publishTransfer, removeTransfer, TransferPost, transferFileBytes, transferFileCount, transferStore, transferUploadAllowed } from "./transfer.js";
 
@@ -166,7 +167,8 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
             return refusal(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : error.code === "invalid" ? 422 : 503, error.code, { reason: error.message.slice(0, refusalReasonLength) });
           }
           if (error instanceof TodoRefused) return refusal(error.code === "not_found" ? 404 : error.code === "conflict" ? 409 : 400, error.code);
-          if (error instanceof TicketWriteRefused) return refusal(409, "conflict", { reason: error.message });
+          if (error instanceof TicketError) return refusal(409, "refused", { reason: error.message.slice(0, refusalReasonLength) });
+          if (error instanceof TicketWriteRefused) return refusal(409, "conflict", { reason: error.message.slice(0, refusalReasonLength) });
           throw error;
         }
       },

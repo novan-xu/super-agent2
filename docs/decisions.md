@@ -5301,3 +5301,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   Apply the rule to a scheduled step's topic reply and keep the runner's existing step hand-back format.
   The reply is the scheduled step's declared text output, and an execution-time instruction also covers saved prompts that predate the rule.
   Other options were to rely on each saved prompt to specify the default or require English for every output regardless of the owner's instruction.
+
+## 2026-12-05 — Flow run topic activity and fallback (#610)
+
+- **Chosen:** Count each successful run start as topic activity under the existing idle archive rule.
+- **Why:** A reopened topic stays active for the normal idle window while the run has yet to post its first message.
+- **Other options:** Reopen the topic without marking activity or exempt flow topics from archival.
+
+- **Chosen:** Create a replacement project flow conversation when the existing one cannot accept the run, keeping the old conversation and its history.
+- **Why:** A run can still start when both the legacy topic and the stored project conversation are unavailable for its ticket.
+- **Other options:** Wait until the existing conversation accepts tickets or put each affected run in its own conversation.

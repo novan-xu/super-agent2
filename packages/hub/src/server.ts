@@ -162,6 +162,7 @@ const maximumListLimit = 500;
 
 export interface HubServerOptions {
   readonly features?: readonly HubFeature[];
+  readonly report?: (line: string) => void;
   readonly database: HubDatabase;
   readonly converterUrl?: string;
   readonly commands: CommandService;
@@ -1556,9 +1557,14 @@ export function createHubServer(options: HubServerOptions): HubServer {
   };
 
   const server = createServer((request, response) => {
-    handle(request, response).catch(() => {
+    handle(request, response).catch((error: unknown) => {
+      const method = request.method ?? "GET";
+      const path = URL.parse(request.url ?? "/", "http://hub")?.pathname ?? "<invalid path>";
+      const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+      const report = options.report ?? ((line) => process.stderr.write(`${line}\n`));
+      report(`HTTP ${method} ${path} failed: ${detail}`);
       if (!response.headersSent) {
-        sendJson(response, 403, { error: "forbidden" });
+        sendJson(response, 500, { error: "server_error" }, method === "HEAD");
       } else {
         response.destroy();
       }
