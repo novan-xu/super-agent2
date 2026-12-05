@@ -2251,12 +2251,11 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         if (!phone) await interim.hover();
       }
       if (name === "flows-folder-trigger" && !phone) {
-        const head = (await page.locator('.flow-node[data-node="arrived"] .flow-node-head').boundingBox())!;
-        const x = head.x + head.width / 2;
-        const y = head.y + head.height / 2;
-        await page.mouse.move(x, y);
+        const trigger = page.locator('.flow-node[data-node="arrived"] .flow-node-head');
+        await trigger.hover();
+        const head = (await trigger.boundingBox())!;
         await page.mouse.down();
-        await page.mouse.move(x - 8, y + 2);
+        await page.mouse.move(head.x + head.width / 2 - 8, head.y + head.height / 2 + 2, { steps: 3 });
         await page.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
       }
       if (name === "flows-canvas" && !phone) {
