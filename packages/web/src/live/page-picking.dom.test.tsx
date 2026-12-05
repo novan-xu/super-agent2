@@ -16,20 +16,24 @@ it("describes the semantic target and locates it uniquely after a sibling is add
 });
 
 it("includes scroll offsets in saved boxes and maps a saved region back into view", () => {
-  document.body.innerHTML = '<main data-page-url="/tickets"><section style="overflow-y:auto"><h1>Care plan</h1></section></main>';
-  const container = document.querySelector("section")!, heading = document.querySelector("h1")!;
-  Object.defineProperty(window, "scrollY", { configurable: true, value: 180 });
+  const frame = document.createElement("iframe");
+  frame.srcdoc = '<section style="overflow-y:auto"><h1>Care plan</h1></section>';
+  document.body.append(frame);
+  const doc = frame.contentDocument!;
+  const container = doc.querySelector("section")!, heading = doc.querySelector("h1")!;
+  Object.defineProperty(doc.defaultView!, "scrollY", { configurable: true, value: 180 });
   Object.defineProperties(container, { scrollTop: { configurable: true, writable: true, value: 75 }, scrollHeight: { value: 460 }, clientHeight: { value: 160 } });
+  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(new DOMRect(40, 70, 390, 600));
   vi.spyOn(heading, "getBoundingClientRect").mockReturnValue(new DOMRect(20, 40, 120, 24));
   vi.spyOn(container, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 200, 160));
-  vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(390);
-  vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(844);
-  const surface = { doc: document, frame: null };
+  vi.spyOn(doc.documentElement, "clientWidth", "get").mockReturnValue(390);
+  vi.spyOn(doc.documentElement, "clientHeight", "get").mockReturnValue(600);
+  const surface = { doc, frame, name: "plan.html", url: new URL("/plan", location.href).href };
   const pick = elementPick(heading, surface);
-  expect(pick.url).toBe(new URL("/tickets", location.href).href);
+  expect(pick).toMatchObject({ name: "plan.html", url: surface.url });
   expect(pick.mark).toMatchObject({ tag: "h1", label: "Care plan", box: { x: 20, y: 295, w: 120, h: 24 } });
   const region = regionPick(heading, surface, { x: 70, y: 100 }, { x: 30, y: 55 });
   expect(region.mark).toMatchObject({ kind: "region", box: { x: 30, y: 310, w: 40, h: 45 } });
   container.scrollTop += 20;
-  expect(screenBox(region)).toEqual({ x: 30, y: 35, w: 40, h: 45 });
+  expect(screenBox(region)).toEqual({ x: 70, y: 105, w: 40, h: 45 });
 });

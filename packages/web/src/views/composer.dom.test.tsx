@@ -276,12 +276,14 @@ it("retries an annotated message with the same originals, PNGs and send id, clea
   expect(sendButton().disabled).toBe(false);
   await type("Review");
   await submit();
+  expect(send).toHaveBeenCalledTimes(1);
   expect(readTray(draftKey)).toEqual([first, second, page]);
   const args = send.mock.calls[0]!;
   expect(args[0]).toBe("Review\n\n图片 one.png（100×50）\n1. 框 x=0,y=5,w=15,h=15 — Move\n\n图片 two.png（100×50）\n2. 框 x=0,y=5,w=15,h=15 — Move\n\n页面 plan.html（/plan）\n3. 元素 h1「Plan」 选择器 #title · x=0,y=140,w=80,h=24 — Enlarge\n4. 区域 x=4,y=190,w=56,h=30 — Tighten");
   expect(args[1]).toEqual([first.original, first.png, second.original, second.png]);
   expect(args[4]).toEqual(anyId);
   await submit();
+  expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]).toEqual(args);
   expect(readTray(draftKey)).toEqual([]);
   expect(host.querySelector(".ann-pill")).toBeNull();
