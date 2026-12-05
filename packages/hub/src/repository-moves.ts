@@ -31,6 +31,7 @@ const CatalogRow = z.object({
   listed: z.number(),
   retained: z.number(),
   github_archived: z.number(),
+  contributor: z.number(),
 });
 
 const gitHubPage = "https://github.com/";
@@ -107,7 +108,7 @@ export function createRepositoryMoves(database: HubDatabase, clock: Clock): Repo
     const pinnedHere = kept.pinned === 1;
     run("DELETE FROM repositories WHERE repository = ?", stale.repository);
     run(
-      `UPDATE repositories SET repository = ?, account = ?, pinned = ?, pinned_order = ?, pinned_at = ?, alias = ?, listed = ?, retained = ? WHERE repository = ?`,
+      `UPDATE repositories SET repository = ?, account = ?, pinned = ?, pinned_order = ?, pinned_at = ?, alias = ?, listed = ?, retained = ?, contributor = ? WHERE repository = ?`,
       to,
       kept.account ?? stale.account,
       Math.max(kept.pinned, stale.pinned),
@@ -116,6 +117,7 @@ export function createRepositoryMoves(database: HubDatabase, clock: Clock): Repo
       kept.alias ?? stale.alias,
       Math.max(kept.listed, stale.listed),
       Math.max(kept.retained, stale.retained),
+      Math.max(kept.contributor, stale.contributor),
       kept.repository,
     );
     return 1;

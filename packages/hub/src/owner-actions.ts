@@ -3,7 +3,7 @@ import {
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
-  RepositoryAccountChange, RepositoryAliasChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
+  RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
   TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
   WorkerMessage, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
@@ -25,7 +25,7 @@ import { publishAttachmentTransfer, publishTransfer, removeTransfer, TransferPos
 
 const groups = {
   ticket_action: "Change ticket choices, reassign or stop a ticket, relay a worker message or answer, or review a recorded decision. Use the numeric ticket ID from read_ticket.",
-  repository_settings: "Link, create, pin, rename, order, refresh, or select the GitHub account for a repository.",
+  repository_settings: "Link, create, pin, rename, order, refresh, select the GitHub account for, or switch contributor mode of a repository. Contributor mode marks a repository owned by someone else, where the owner works under that project's rules; it cannot change while a ticket of the repository is working or verifying.",
   flow_action: "Create or edit a flow, set its layout or pin order, confirm or discard a pending revision, pause or resume triggers, delete a flow, or start, resume or decide a flow run.",
   module_library: "Configure or refresh the flow module library or promote a node into it.",
   hub_settings: "Change hub preferences, model order or machine settings, manage local projects, or refresh allowance readings.",
@@ -241,6 +241,11 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     repositoryChanged(repositories?.setPinned(given.repository, given.pinned)), withSettings);
   add("repository_settings", "alias", "POST", "/api/repositories/alias", RepositoryAliasChange.strict(), (_, given) =>
     repositoryChanged(repositories?.setAlias(given.repository, given.alias)), withSettings);
+  add("repository_settings", "contributor", "POST", "/api/repositories/contributor", RepositoryContributorChange.strict(), (_, given) => {
+    const outcome = repositories?.setContributor(given.repository, given.contributor);
+    if (outcome === "busy") return refusal(409, "conflict", { reason: "A ticket of this repository is working or verifying; contributor mode can change once it has finished." });
+    return repositoryChanged(outcome === "changed");
+  }, withSettings);
   add("repository_settings", "order", "POST", "/api/repositories/order", z.strictObject({ repositories: z.array(RepositoryName) }), (_, given) =>
     repositoryChanged(repositories?.setOrder(given.repositories), () => refusal(409, "pinned_set_changed")), withSettings);
   add("repository_settings", "account", "PUT", "/api/repositories/account", RepositoryAccountChange.strict(), (_, given) =>

@@ -203,6 +203,7 @@ export const hubApi = {
   setFlowPinned: (project: FlowPinChange["project"], pinned: boolean) => call("/api/flows/pin", SettingsSnapshot, { project, pinned }),
   setFlowOrder: (projects: FlowOrderChange["projects"]) => call("/api/flows/order", SettingsSnapshot, { projects }),
   setAlias: (repository: string, alias: string | null) => call("/api/repositories/alias", SettingsSnapshot, { repository, alias }),
+  setContributor: (repository: string, contributor: boolean) => call("/api/repositories/contributor", SettingsSnapshot, { repository, contributor }),
   refreshRepositories: () => call("/api/repositories/refresh", z.object({}), {}),
   setTable: (table: EngineTable) => call("/api/engine-table", EngineTableBody, { table }, "PUT"),
   pushKey: () => call("/api/push", PushKey),

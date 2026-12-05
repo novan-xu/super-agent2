@@ -27,6 +27,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
     setAccount: vi.fn(async () => true),
     setPinned: vi.fn(async () => true),
     setAlias: vi.fn(async () => true),
+    setContributor: vi.fn(async (): Promise<"saved" | "busy" | "failed"> => "saved"),
     setTable: vi.fn(async () => "saved" as const),
     setAppearance: vi.fn(),
     notify: vi.fn(),
@@ -170,6 +171,22 @@ it("applies a switch at once without the save bar", async () => {
   expect(actions.setTodoReminders).toHaveBeenCalledWith({ enabled: true });
   await frame();
   expect(saveBar()).toBeNull();
+});
+
+it("switches contributor mode of a repository and says why when a running ticket blocks it", async () => {
+  const repository = "org/island";
+  const settings = settingsSnapshot({ repositories: [{ repository, account: "novan-xu", chosen: false, pinned: true }] });
+  const setContributor = vi.fn(async (): Promise<"saved" | "busy" | "failed"> => "busy");
+  const actions = await show({ view: "settings", section: "repositories", detail: repository }, settings, actionsWith({ setContributor }));
+  const control = switchNamed(text("repositories.contributorTitle"))!;
+  expect(control.checked).toBe(false);
+  expect(host.textContent).toContain(text("repositories.contributorHelp"));
+  await act(async () => control.click());
+  expect(setContributor).toHaveBeenCalledWith(repository, true);
+  expect(actions.notify).toHaveBeenCalledWith(text("repositories.contributorBusy"), "error");
+  await show({ view: "settings", section: "repositories", detail: repository }, settingsSnapshot({ repositories: [{ repository, account: "novan-xu", chosen: false, pinned: true, contributor: true }] }));
+  const on = switchNamed(text("repositories.contributorTitle"))!;
+  expect(on.checked).toBe(true);
 });
 
 it("lists this device, every push category, the to-do summary time and the subscribed devices under 通知", async () => {

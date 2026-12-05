@@ -16,10 +16,18 @@ export interface RepositoryAccounts {
   sweepInactive(): number;
   setOrder(repositories: readonly string[]): boolean;
   setAlias(repository: string, alias: string | null): boolean;
+  setContributor(repository: string, contributor: boolean): ContributorChange;
+  isContributor(repository: string): boolean;
   replaceDiscovered(accounts: readonly GitHubAccount[], found: readonly DiscoveredRepository[]): void;
   canonical(repository: string): string;
   canonicalValues<T>(value: T): T;
   move(from: string, to: string): RepositoryMove | undefined;
+}
+
+export type ContributorChange = "changed" | "not_found" | "busy";
+
+export function isContributorRepository(repositories: Pick<RepositoryAccounts, "isContributor"> | undefined, repository: string | null | undefined): boolean {
+  return repositories !== undefined && typeof repository === "string" && RepositoryName.safeParse(repository).success && repositories.isContributor(repository);
 }
 
 export interface DiscoveredRepository {
@@ -40,7 +48,9 @@ const CatalogRow = z.object({
   listed: z.number(),
   retained: z.number(),
   github_archived: z.number(),
+  contributor: z.number(),
 });
+const ContributorRow = z.object({ contributor: z.number() });
 
 function sortedNames(names: ReadonlyMap<string, string>): string[] {
   return [...names.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, name]) => name);
@@ -76,6 +86,11 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
      ON CONFLICT (repository) DO UPDATE SET account = excluded.account, retained = 1, github_archived = 0`,
   );
   const setAlias = connection.prepare("INSERT INTO repositories (repository, alias) VALUES (?, ?) ON CONFLICT (repository) DO UPDATE SET alias = excluded.alias");
+  const setContributor = connection.prepare("INSERT INTO repositories (repository, contributor) VALUES (?, ?) ON CONFLICT (repository) DO UPDATE SET contributor = excluded.contributor");
+  const selectContributor = connection.prepare("SELECT contributor FROM repositories WHERE repository = ?");
+  const selectRunning = connection.prepare(
+    "SELECT 1 FROM tickets WHERE (repository = ? COLLATE NOCASE OR project = ? COLLATE NOCASE) AND state IN ('working', 'verifying') LIMIT 1",
+  );
   const clearListed = connection.prepare("UPDATE repositories SET listed = 0 WHERE account = ? AND listed = 1");
   const record = connection.prepare(`
     INSERT INTO repositories (repository, account, listed, github_archived) VALUES (?, ?, ?, ?)
@@ -128,7 +143,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       const key = repository.toLowerCase();
       const stored = catalog.get(key);
       const override = overrides.get(key);
-      return { repository, account: override ?? stored?.account ?? accountFor(repository), chosen: override !== undefined, pinned: stored?.pinned === 1, ...(stored?.pinned_order == null ? {} : { pinnedOrder: stored.pinned_order }), ...(stored?.alias == null ? {} : { alias: stored.alias }) };
+      return { repository, account: override ?? stored?.account ?? accountFor(repository), chosen: override !== undefined, pinned: stored?.pinned === 1, ...(stored?.pinned_order == null ? {} : { pinnedOrder: stored.pinned_order }), ...(stored?.alias == null ? {} : { alias: stored.alias }), ...(stored?.contributor === 1 ? { contributor: true } : {}) };
     });
   };
 
@@ -227,6 +242,19 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       if (known === undefined) return false;
       setAlias.run(known.repository, alias?.trim() || null);
       return true;
+    },
+    setContributor: (repository, contributor) => {
+      const key = moves.canonical(repository).toLowerCase();
+      const known = list().find((row) => row.repository.toLowerCase() === key);
+      if (known === undefined) return "not_found";
+      if ((known.contributor === true) === contributor) return "changed";
+      if (selectRunning.get(known.repository, known.repository) !== undefined) return "busy";
+      setContributor.run(known.repository, Number(contributor));
+      return "changed";
+    },
+    isContributor: (given) => {
+      const row = selectContributor.get(moves.canonical(given));
+      return row !== undefined && ContributorRow.parse(row).contributor === 1;
     },
     replaceDiscovered: (accounts, found) => {
       connection.exec("BEGIN IMMEDIATE");

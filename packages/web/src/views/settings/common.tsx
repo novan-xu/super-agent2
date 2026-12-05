@@ -29,6 +29,7 @@ export interface SettingsActions {
   readonly setAccount: (repository: string, account: GitHubAccount) => Promise<boolean>;
   readonly setPinned: (repository: string, pinned: boolean) => Promise<boolean>;
   readonly setAlias: (repository: string, alias: string | null) => Promise<boolean>;
+  readonly setContributor: (repository: string, contributor: boolean) => Promise<"saved" | "busy" | "failed">;
   readonly setTable: (table: SettingsSnapshot["table"]) => Promise<"saved" | "unsupported" | "failed">;
   readonly setAppearance: (change: Partial<Appearance>) => void;
   readonly notify: (message: string, tone: ToastTone) => void;

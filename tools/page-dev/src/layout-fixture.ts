@@ -568,6 +568,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   }
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
   hub.repositories.setAlias(repositories[0], "花园笔记");
+  if (hub.repositories.setContributor(repositories[4], true) !== "changed") throw new Error("Could not seed a contributor repository");
   seedPreviewDelivery(hub, detail, [code, daily], icon, now);
   hub.repositories.link("demo/empty-project-for-pane-links", "novan-xu");
   const legacyScheduleProposals = seedSchedules(hub, code, now);
