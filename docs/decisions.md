@@ -5314,7 +5314,7 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 
 ## 2026-12-05 — Manual flow sync between paired installations (#611)
 
-- **Chosen:** Bind each opted-in flow to one paired installation and request changes in both directions when the owner presses 同步.
+- **Chosen:** Bind each opted-in flow to one paired installation and exchange changes in both directions with the selected installation when the owner presses 同步.
 - **Why:** The per-flow choice grants consent for that destination and a single press also retrieves flows created on the other installation.
 - **Other options:** Broadcast NAS flows to every paired machine or require a separate push from each installation.
 

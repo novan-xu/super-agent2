@@ -318,8 +318,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     after?.();
   };
 
-  const sync = () => run(async () => {
-    const answer = await api.sync();
+  const sync = (peer: string) => run(async () => {
+    const answer = await api.sync(peer);
     if (answer.ok) {
       setPeers(answer.value.peers);
       setSyncNotice(answer.value.blocked ? text("flows.sync.blocked", { count: answer.value.blocked }) : text("flows.sync.queued"));
@@ -508,7 +508,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         onClick={() => setPhonePane(pane)}>{text(`flows.phone.${pane}`)}</button>)}
     </div>
     <FlowBrowser id={listId} flows={flows} projects={projects} current={flow} select={pick} triggersOnly={triggersOnly} toggleFilter={() => setTriggersOnly(!triggersOnly)}
-      peers={peers} sync={() => void sync()} setSync={(item, target) => void setSync(item, target)} syncNotice={syncNotice}
+      peers={peers} sync={(peer) => void sync(peer)} setSync={(item, target) => void setSync(item, target)} syncNotice={syncNotice}
       busy={busy} create={() => void create()} distil={project?.local === true ? () => void create(distilFlowDefinition()) : undefined}
       importFlow={() => newImporter.current?.click()} summary={flowPreview} runBadge={runBadge}>
       {local === undefined ? null : <details className="flows-project-info"><summary>{local.path}</summary><MachineReach project={local} machines={machines} /></details>}

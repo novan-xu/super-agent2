@@ -129,14 +129,14 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
       flows.announce(flow);
       return flows.get(flow)!;
     },
-    sync: () => atomic(() => {
+    sync: (peer?: string) => atomic(() => {
       const paired = targets();
       if (!paired.length) throw new FlowRefused("There is no paired installation.", "conflict");
-      let blocked = 0;
-      for (const target of paired) {
-        blocked += send(target.id);
-        queue?.enqueue({ kind: "flow-pull" }, target.id);
-      }
+      const name = peer ?? (paired.length === 1 ? paired[0]?.name : undefined);
+      const target = paired.find((item) => item.name === name);
+      if (!target) throw new FlowRefused("Choose a paired installation to sync.", "conflict");
+      const blocked = send(target.id);
+      queue?.enqueue({ kind: "flow-pull" }, target.id);
       return { peers: peers(), blocked };
     }),
     delivered: (target: string, payload: PeerPayload) => {

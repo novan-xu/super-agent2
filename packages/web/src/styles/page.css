@@ -518,6 +518,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-item { border: 0; background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer; }
 .flows-sync-bar, .flows-sync-row { display: flex; align-items: center; gap: 6px; }
 .flows-sync-bar { padding: 0 10px 6px; flex-wrap: wrap; }
+.flows-sync-bar select { max-width: 65%; width: auto; }
 .flows-sync-bar [role=status] { font-size: 12px; }
 .flows-sync-row .flows-item { flex: 1; min-width: 0; }
 .flows-sync-row .flows-item:has(small) { height: auto; }

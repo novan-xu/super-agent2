@@ -269,8 +269,8 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     repositoryChanged(flowProjects?.setPinned(given.project, given.pinned)), withSettings);
   add("flow_action", "order", "POST", "/api/flows/order", FlowOrderChange.strict(), (_, given) =>
     repositoryChanged(flowProjects?.setOrder(given.projects), () => refusal(409, "pinned_set_changed")), withSettings);
-  add("flow_action", "sync", "POST", "/api/flows/sync", empty, () =>
-    options.peerFlows === undefined ? missing() : ok(options.peerFlows.sync(), 202));
+  add("flow_action", "sync", "POST", "/api/flows/sync", z.strictObject({ peer: z.string().optional() }), (_, given) =>
+    options.peerFlows === undefined ? missing() : ok(options.peerFlows.sync(given.peer), 202));
   add("flow_action", "set_sync", "POST", "/api/flows/:flow/sync", z.strictObject({ enabled: z.boolean(), peer: z.string().optional() }), ({ flow }, given) =>
     options.peerFlows === undefined ? missing() : ok({ flow: options.peerFlows.set(flow, given.enabled, given.peer) }));
   add("flow_action", "create", "POST", "/api/flows", FlowCreate, (_, given, context) =>

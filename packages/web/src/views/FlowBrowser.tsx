@@ -9,7 +9,7 @@ import type { ProjectItem } from "./ProjectTabs.js";
 
 export function FlowBrowser({ id, flows, projects, current, select, triggersOnly, toggleFilter, create, importFlow, distil, busy, summary, runBadge, peers, sync, setSync, syncNotice, children }: {
   readonly peers: FlowPeers;
-  readonly sync: () => void;
+  readonly sync: (peer: string) => void;
   readonly setSync: (flow: FlowSummary, peer: string) => void;
   readonly syncNotice: string;
   readonly id: string;
@@ -30,7 +30,7 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState("");
   const peer = peers.find((item) => item.name === target) ?? peers[0];
-  const notices = peers.flatMap((item) => item.status === "online" ? [] : [text(`flows.sync.${item.status}`, { peer: item.name })]);
+  const peerNotice = peer && peer.status !== "online" ? text(`flows.sync.${peer.status}`, { peer: peer.name }) : "";
   const needle = query.trim().toLocaleLowerCase();
   const groups = new Map<string, FlowSummary[]>();
   for (const flow of flows) {
@@ -61,11 +61,11 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
     </div>
     <div className="flows-sync-bar">
       <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy || !peer}
-        title={!peer ? text("flows.sync.unpaired") : undefined} onClick={sync}>{text("flows.sync")}</button>
-      {peers.length > 1 ? <select aria-label={text("flows.sync.target")} value={peer?.name} onChange={(event) => setTarget(event.target.value)}>
+        title={!peer ? text("flows.sync.unpaired") : undefined} onClick={() => peer && sync(peer.name)}>{text("flows.sync")}</button>
+      {peers.length > 1 ? <select className="ui-native-select" data-size="sm" aria-label={text("flows.sync.target")} value={peer?.name} onChange={(event) => setTarget(event.target.value)}>
         {peers.map((item) => <option key={item.name}>{item.name}</option>)}
       </select> : null}
-      <span className="muted" role="status">{peer ? [syncNotice, ...notices].filter(Boolean).join(" · ") : text("flows.sync.unpaired")}</span>
+      <span className="muted" role="status">{peer ? [syncNotice, peerNotice].filter(Boolean).join(" · ") : text("flows.sync.unpaired")}</span>
     </div>
     <div className="topic-browser-scroll">
       {[...groups].map(([key, rows]) => <section key={key} className="flows-group">
@@ -83,7 +83,7 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
             </span>
           </button>
           {peer || flow.sync ? <span className="flows-sync-switch" title={text("flows.sync.switch", { peer: flow.sync?.peer ?? peer!.name, title: flow.title })}>
-            <Switch size="sm" checked={flow.sync?.enabled ?? false} disabled={busy || (!flow.sync?.enabled && !peer)}
+            <Switch size="sm" checked={flow.sync?.enabled ?? false} disabled={busy || (!flow.sync?.enabled && !peer) || (!!peer && !!flow.sync && flow.sync.peer !== peer.name)}
               aria-label={text("flows.sync.switch", { peer: flow.sync?.peer ?? peer!.name, title: flow.title })} onChange={() => setSync(flow, flow.sync?.peer ?? peer!.name)} />
           </span> : null}
         </li>)}</ul>

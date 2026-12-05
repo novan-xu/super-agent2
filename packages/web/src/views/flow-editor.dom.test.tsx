@@ -830,7 +830,7 @@ it("opts a single flow into sync and shows an offline request from the list", as
   const api: FlowApi = {
     ...fake.api,
     all: async () => ({ ok: true, value: { flows: [flow], peers } }),
-    sync: async () => { fake.calls.push("sync"); return { ok: true, value: { peers, blocked: 0 } }; },
+    sync: async (peer) => { fake.calls.push(`sync ${peer}`); return { ok: true, value: { peers, blocked: 0 } }; },
     setSync: async (id, enabled, peer) => {
       fake.calls.push(`set ${id} ${enabled} ${peer}`);
       flow = { ...flow, sync: { peer, enabled, unknownProject: false, lastSynced: null } };
@@ -845,7 +845,7 @@ it("opts a single flow into sync and shows an offline request from the list", as
   expect(fake.calls.at(-1)).toBe(`set ${flow.id} true NAS`);
   expect(toggle.checked).toBe(true);
   await click(button(text("flows.sync")));
-  expect(fake.calls.at(-1)).toBe("sync");
+  expect(fake.calls.at(-1)).toBe("sync NAS");
   const status = host.querySelector('.flows-sync-bar [role="status"]')?.textContent;
   expect(status).toContain(text("flows.sync.queued"));
   expect(status).toContain(text("flows.sync.offline", { peer: "NAS" }));

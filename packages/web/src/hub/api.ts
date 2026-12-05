@@ -223,7 +223,7 @@ export const flowApi = {
   flows: (project: string) => call(`/api/flows?project=${encodeURIComponent(project)}`, FlowList),
   all: () => call("/api/flows", FlowList),
   peers: () => call("/api/flows/sync", z.object({ peers: FlowPeers })),
-  sync: () => call("/api/flows/sync", z.object({ peers: FlowPeers, blocked: z.number().int() }), {}),
+  sync: (peer: string) => call("/api/flows/sync", z.object({ peers: FlowPeers, blocked: z.number().int() }), { peer }),
   setSync: (id: string, enabled: boolean, peer: string) => call(`${flowPath(id)}/sync`, FlowAnswer, { enabled, peer }),
   act: (id: string, action: FlowTriggerAction) => call(`${flowPath(id)}/${action}`, z.object({ flow: FlowDetail.optional(), deleted: z.literal(true).optional() }), {}),
   legacyProposal: (proposal: string) => call(`/api/flows/schedule-proposals/${encodeURIComponent(proposal)}`, z.object({ flow: z.string() })),
