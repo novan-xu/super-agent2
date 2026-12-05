@@ -1,18 +1,11 @@
 import { text } from "@super-agent2/catalog";
 import {
   type FlowDefinition,
-  type FlowInputPort,
+  FlowJsonSchema,
   type FlowInputSource,
   type FlowNode,
   type FlowOutputDestination,
-  type FlowOutputPort,
-  type FlowPortKind,
-  type FlowProblem,
-  type FlowRun,
   type FlowTrigger,
-  flowInputs,
-  flowOutputs,
-  flowPortKinds,
   isPromotable,
   type ModuleDiff,
   moduleDiff,
@@ -23,10 +16,10 @@ import {
   compareModuleVersions,
   upgradeModuleNode,
 } from "@super-agent2/protocol";
-import { type ReactNode, useEffect, useState } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 import { defaultTrigger, defaultSource, defaultDestination, triggerTypes, sourceTypes, destinationTypes, type FlowChoice } from "../live/flow-palette.js";
 import { describeCron } from "../live/flow-trigger.js";
-import { compatibleOutputs, type FlowEditAction, type FlowSelection } from "../live/flow-editor.js";
+import { type FlowEditAction } from "../live/flow-editor.js";
 
 export interface FlowModuleTools {
   readonly modules: readonly ModuleSummary[];
@@ -34,17 +27,6 @@ export interface FlowModuleTools {
   readonly saved: (node: string) => boolean;
   readonly promote: (node: string) => void;
   readonly busy: boolean;
-}
-
-export interface FlowInspectorProps {
-  readonly draft: FlowDefinition;
-  readonly selected: FlowSelection;
-  readonly problems: readonly FlowProblem[];
-  readonly dispatch: (action: FlowEditAction) => void;
-  readonly run?: FlowRun | undefined;
-  readonly modules?: FlowModuleTools | undefined;
-  readonly flows?: readonly FlowChoice[] | undefined;
-  readonly local?: boolean | undefined;
 }
 
 function changeLine(changes: ModuleDiff["inputs"]): string {
@@ -62,6 +44,7 @@ function DiffLines({ diff }: { readonly diff: ModuleDiff }) {
 }
 
 function ModuleFields({ node, update, tools }: { readonly node: Extract<FlowNode, { kind: "module" }>; readonly update: (node: FlowNode) => void; readonly tools: FlowModuleTools | undefined }) {
+  const mode = useContext(NodeMode);
   const pin = node.module;
   const summary = tools?.modules.find((item) => item.library.toLowerCase() === pin.library.toLowerCase() && item.id === pin.id);
   const current = summary?.versions.find((item) => item.version === pin.version && item.commit === pin.commit);
@@ -69,14 +52,15 @@ function ModuleFields({ node, update, tools }: { readonly node: Extract<FlowNode
   const newer = latest !== undefined && compareModuleVersions(latest.version, pin.version) > 0 ? latest : undefined;
   const { parameters: _parameters, ...rest } = node;
   return <>
-    <p className="muted flows-module-pin">{text("flows.modules.pinned", { id: pin.id, version: pin.version, library: pin.library })}</p>
-    <TextField label={text("flows.modules.parameters")} name="module-parameters" multiline value={JSON.stringify(node.parameters ?? {}, null, 2)} commit={(value) => {
+    <span className="flow-chip flows-module-pin">{text("flows.modules.pinned", { id: pin.id, version: pin.version, library: pin.library })}</span>
+    <TextField label={text("flows.modules.parameters")} name="module-parameters" multiline display={Object.keys(node.parameters ?? {}).join(", ")} value={JSON.stringify(node.parameters ?? {}, null, 2)} commit={(value) => {
       const parameters = parseJson(value);
       if (parameters === undefined) return;
-      update(Object.keys(parameters).length === 0 ? rest : { ...rest, parameters: parameters as never });
+      update(Object.keys(parameters).length === 0 ? rest : { ...rest, parameters });
     }} />
-    <p className="muted">{text("flows.modules.ports")}</p>
-    {newer === undefined ? <p className="muted">{text("flows.modules.latest")}</p> : <section className="flows-module-upgrade">
+
+    {tools && latest && !newer && mode === "selected" ? <span className="flow-chip">{text("flows.modules.latest")}</span> : null}
+    {newer === undefined || !tools ? null : <section className="flows-module-upgrade">
       {current === undefined ? null : <DiffLines diff={moduleDiff(current.manifest, newer.manifest)} />}
       <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-module-upgrade-button" disabled={tools?.busy === true}
         onClick={() => update(upgradeModuleNode(node, { library: summary!.library, id: pin.id, version: newer.version, commit: newer.commit }, newer.manifest))}>
@@ -103,42 +87,64 @@ function Promotion({ node, update, tools }: { readonly node: FlowNode; readonly 
   </section>;
 }
 
-function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
-  return <label className="flows-field"><span className="muted">{label}</span>{children}</label>;
+const NodeMode = createContext<"read" | "edit" | "selected">("edit");
+
+function Chip({ label, value, name, hiddenValue = false, children }: {
+  readonly label: string;
+  readonly value: string;
+  readonly name?: string | undefined;
+  readonly hiddenValue?: boolean;
+  readonly children: (close: () => void) => ReactNode;
+}) {
+  const mode = useContext(NodeMode);
+  const [editing, setEditing] = useState(false);
+  if ((!value || hiddenValue) && mode !== "selected") return null;
+  const caption = hiddenValue || !value ? label : `${label} · ${value}`;
+  if (mode === "read") return <span className="flow-chip" title={caption}>{caption}</span>;
+  if (editing) return <label className="flow-chip-editor"><span>{label}</span>{children(() => setEditing(false))}</label>;
+  return <button type="button" className="flow-chip" data-field={name} title={caption} onClick={() => setEditing(true)}>{caption}</button>;
 }
 
-function TextField({ label, value, commit, multiline = false, name }: { readonly label: string; readonly value: string; readonly commit: (value: string) => void; readonly multiline?: boolean; readonly name?: string }) {
-  const [current, setCurrent] = useState(value);
-  useEffect(() => setCurrent(value), [value]);
-  const done = () => { if (current !== value) commit(current); };
-  return <Field label={label}>
-    {multiline
-      ? <textarea className="ui-textarea" data-size="md" name={name} rows={4} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done} />
-      : <input className="ui-input" data-size="md" name={name} value={current} onChange={(event) => setCurrent(event.target.value)} onBlur={done}
-        onKeyDown={(event) => { if (event.key === "Enter") done(); }} />}
-  </Field>;
+function TextField({ label, value, commit, multiline = false, name, hiddenValue = false, display }: {
+  readonly label: string; readonly value: string; readonly commit: (value: string) => void; readonly multiline?: boolean;
+  readonly name?: string; readonly hiddenValue?: boolean; readonly display?: string;
+}) {
+  return <Chip label={label} value={display ?? value} name={name} hiddenValue={hiddenValue}>{(close) => {
+    const props = { className: "ui-input", name, defaultValue: value, autoFocus: true,
+      onBlur: (event: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (event.target.value !== value) commit(event.target.value);
+        close();
+      },
+      onKeyDown: (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+        if (event.key === "Escape" || (event.key === "Enter" && !multiline && !event.nativeEvent.isComposing)) {
+          event.stopPropagation();
+          event.currentTarget.blur();
+        }
+      },
+    };
+    return multiline ? <textarea {...props} rows={3} /> : <input {...props} />;
+  }}</Chip>;
 }
 
 function Choice<T extends string>({ label, value, options, labelOf, change, name }: {
   readonly label: string; readonly value: T; readonly options: readonly T[]; readonly labelOf: (value: T) => string; readonly change: (value: T) => void; readonly name?: string;
 }) {
-  return <Field label={label}>
-    <select className="ui-native-select" data-size="md" name={name} value={value} onChange={(event) => change(event.target.value as T)}>
+  return <Chip label={label} value={value ? labelOf(value) : ""} name={name}>{(close) =>
+    <select autoFocus name={name} defaultValue={value} onChange={(event) => { change(event.target.value as T); close(); }} onBlur={close}>
       {options.map((option) => <option key={option} value={option}>{labelOf(option)}</option>)}
-    </select>
-  </Field>;
+    </select>}</Chip>;
 }
 
 function Toggle({ label, value, change }: { readonly label: string; readonly value: boolean; readonly change: (value: boolean) => void }) {
-  return <label className="flows-check"><input type="checkbox" checked={value} onChange={(event) => change(event.target.checked)} />{label}</label>;
+  const mode = useContext(NodeMode);
+  if (!value && mode !== "selected") return null;
+  if (mode === "read") return <span className="flow-chip">{label}</span>;
+  return <label className="flow-chip"><input type="checkbox" checked={value} onChange={(event) => change(event.target.checked)} />{label}</label>;
 }
 
-const portKind = (kind: FlowPortKind) => text(`flows.port.${kind}`);
-
-function parseJson(value: string): Record<string, unknown> | undefined {
+function parseJson(value: string): FlowJsonSchema | undefined {
   try {
-    const parsed: unknown = JSON.parse(value);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed as Record<string, unknown> : undefined;
+    return FlowJsonSchema.safeParse(JSON.parse(value)).data;
   } catch {
     return undefined;
   }
@@ -147,43 +153,6 @@ function parseJson(value: string): Record<string, unknown> | undefined {
 function localTime(at: number): string {
   const date = new Date(at - new Date(at).getTimezoneOffset() * 60_000);
   return date.toISOString().slice(0, 16);
-}
-
-function PortList<P extends FlowOutputPort | FlowInputPort>({ title, ports, side, change }: {
-  readonly title: string; readonly ports: readonly P[]; readonly side: "input" | "output"; readonly change: (ports: P[]) => void;
-}) {
-  const update = (index: number, port: P) => change(ports.map((item, at) => at === index ? port : item));
-  const add = () => {
-    let index = ports.length + 1;
-    while (ports.some((port) => port.name === `${side}_${index}`)) index++;
-    change([...ports, { name: `${side}_${index}`, kind: "file" } as P]);
-  };
-  return <fieldset className="flows-ports-edit">
-    <legend>{title}</legend>
-    {ports.length === 0 ? <p className="muted">{text("flows.noPorts")}</p> : null}
-    {ports.map((port, index) => <div className="flows-port-row" key={`${index}-${port.name}`}>
-      <input className="ui-input" data-size="md" aria-label={text("flows.portName")} defaultValue={port.name}
-        onBlur={(event) => { if (event.target.value !== port.name) update(index, { ...port, name: event.target.value.trim() }); }} />
-      <select className="ui-native-select" data-size="md" aria-label={text("flows.portKind")} value={port.kind}
-        onChange={(event) => {
-          const kind = event.target.value as FlowPortKind;
-          const { schema: _schema, ...rest } = port;
-          update(index, (kind === "json" ? { ...port, kind } : { ...rest, kind }) as P);
-        }}>
-        {flowPortKinds.map((kind) => <option key={kind} value={kind}>{portKind(kind)}</option>)}
-      </select>
-      {side === "input" ? <label className="flows-check" title={text("flows.required")}>
-        <input type="checkbox" checked={(port as FlowInputPort).required !== false}
-          onChange={(event) => {
-            const { required: _required, ...rest } = port as FlowInputPort;
-            update(index, (event.target.checked ? rest : { ...rest, required: false }) as P);
-          }} />{text("flows.required")}
-      </label> : null}
-      <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" aria-label={text("flows.removePort", { port: port.name })}
-        onClick={() => change(ports.filter((_, at) => at !== index))}>×</button>
-    </div>)}
-    <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" onClick={add}>{text("flows.addPort")}</button>
-  </fieldset>;
 }
 
 function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigger; readonly change: (trigger: FlowTrigger) => void; readonly flows: readonly FlowChoice[] }) {
@@ -207,13 +176,13 @@ function TriggerFields({ trigger, change, flows }: { readonly trigger: FlowTrigg
       <Choice label={text("flows.field.on")} name="trigger-on" value={trigger.on} options={["success", "end"] as const}
         labelOf={(on) => text(`flows.on.${on}`)} change={(on) => change({ ...trigger, on })} />
     </> : null}
-    {trigger.type === "cron" ? <><TextField label={text("flows.field.cron")} name="trigger-cron" value={trigger.cron} commit={(cron) => change({ type: "cron", cron })} /><p className="muted flows-cron-preview">{describeCron(trigger.cron)}</p></> : null}
-    {trigger.type === "once" ? <Field label={text("flows.field.at")}>
-      <input className="ui-input" data-size="md" type="datetime-local" value={localTime(trigger.at)} onChange={(event) => {
+    {trigger.type === "cron" ? <><TextField label={text("flows.field.cron")} name="trigger-cron" value={trigger.cron} display={describeCron(trigger.cron)} commit={(cron) => change({ type: "cron", cron })} /></> : null}
+    {trigger.type === "once" ? <Chip label={text("flows.field.at")} value={localTime(trigger.at)}>{(close) =>
+      <input className="ui-input" data-size="md" autoFocus onBlur={close} type="datetime-local" value={localTime(trigger.at)} onChange={(event) => {
         const at = new Date(event.target.value).getTime();
         if (Number.isFinite(at)) change({ type: "once", at });
       }} />
-    </Field> : null}
+    }</Chip> : null}
     {trigger.type === "service" ? <TextField label={text("flows.field.service")} value={trigger.source} commit={(source) => change({ type: "service", source })} /> : null}
   </>;
 }
@@ -225,10 +194,7 @@ function SourceFields({ source, change }: { readonly source: FlowInputSource; re
       change={(type) => change(defaultSource(type))} />
     {source.type === "project-source" ? <TextField label={text("flows.field.sourceName")} value={source.name} commit={(name) => change({ type: "project-source", name: name.trim() })} /> : null}
     {source.type === "project-path" ? <TextField label={text("flows.field.path")} value={source.path} commit={(path) => change({ type: "project-path", path })} /> : null}
-    {source.type === "parameters" ? <TextField label={text("flows.field.schema")} multiline value={JSON.stringify(source.schema, null, 2)}
-      commit={(value) => { const schema = parseJson(value); if (schema !== undefined) change({ ...source, schema: schema as never }); }} /> : null}
     {source.type === "owner" ? <>
-      <TextField label={text("flows.field.ask")} value={source.ask} commit={(ask) => change({ ...source, ask })} />
       <Toggle label={text("flows.field.attachment")} value={source.attachment === true} change={(attachment) => change({ type: "owner", ask: source.ask, ...(attachment ? { attachment } : {}) })} />
     </> : null}
     {source.type === "live-document" ? <TextField label={text("flows.field.application")} value={source.application} commit={(application) => change({ type: "live-document", application })} /> : null}
@@ -277,7 +243,6 @@ function KindFields({ node, update, flows }: { readonly node: FlowNode; readonly
     case "agent": {
       const { machine: _machine, tools: _tools, separateSession: _separate, ...rest } = node;
       return <>
-        <TextField label={text("flows.field.prompt")} name="prompt" multiline value={node.prompt} commit={(prompt) => update({ ...node, prompt })} />
         <TextField label={text("flows.field.tools")} value={(node.tools ?? []).join(", ")} commit={(value) => {
           const tools = value.split(",").map((item) => item.trim()).filter((item) => item !== "");
           update({ ...rest, ...(node.machine === undefined ? {} : { machine: node.machine }), ...(node.separateSession === true ? { separateSession: true } : {}), ...(tools.length === 0 ? {} : { tools }) });
@@ -292,7 +257,6 @@ function KindFields({ node, update, flows }: { readonly node: FlowNode; readonly
     case "script": {
       const { parameters: _parameters, ...rest } = node;
       return <>
-        <TextField label={text("flows.field.command")} name="command" value={node.command} commit={(command) => update({ ...node, command })} />
         <TextField label={text("flows.field.parameters")} multiline value={parametersText(node.parameters)} commit={(value) => {
           const parameters = parametersOf(value);
           update(parameters === undefined ? rest : { ...rest, parameters });
@@ -301,7 +265,6 @@ function KindFields({ node, update, flows }: { readonly node: FlowNode; readonly
     }
     case "check":
       return <>
-        <TextField label={text("flows.field.command")} name="command" value={node.command} commit={(command) => update({ ...node, command })} />
         <TextField label={text("flows.field.exitCode")} value={String(node.pass.exitCode)} commit={(value) => {
           const exitCode = Number(value);
           if (Number.isInteger(exitCode)) update({ ...node, pass: { exitCode } });
@@ -311,7 +274,6 @@ function KindFields({ node, update, flows }: { readonly node: FlowNode; readonly
       const { images: _images, ...rest } = node;
       const choices = ["", ...node.inputs.filter((port) => port.kind === "images").map((port) => port.name)];
       return <>
-        <TextField label={text("flows.field.summary")} name="summary" multiline value={node.summary} commit={(summary) => update({ ...node, summary })} />
         <Choice label={text("flows.field.images")} value={node.images ?? ""} options={choices} labelOf={(value) => value === "" ? text("flows.field.none") : value}
           change={(images) => update(images === "" ? rest : { ...rest, images })} />
       </>;
@@ -321,84 +283,43 @@ function KindFields({ node, update, flows }: { readonly node: FlowNode; readonly
   }
 }
 
-function withPorts(node: FlowNode, side: "input" | "output", ports: FlowInputPort[] | FlowOutputPort[]): FlowNode {
-  if (side === "input" && "inputs" in node) return { ...node, inputs: ports as FlowInputPort[] } as FlowNode;
-  if (side === "output" && node.kind !== "output") return { ...node, outputs: ports as FlowOutputPort[] } as FlowNode;
-  return node;
+export function NodeSettings({ node, update, selected, readOnly, modules, flows }: {
+  readonly node: FlowNode;
+  readonly update: (value: FlowNode) => void;
+  readonly selected: boolean;
+  readonly readOnly: boolean;
+  readonly modules?: FlowModuleTools | undefined;
+  readonly flows: readonly FlowChoice[];
+}) {
+  return <NodeMode.Provider value={readOnly ? "read" : selected ? "selected" : "edit"}>
+    <div className="flow-node-chips">
+      {node.kind === "module" ? <ModuleFields node={node} update={update} tools={readOnly ? undefined : modules} /> : <KindFields node={node} update={update} flows={flows} />}
+      {node.kind === "module" || node.kind === "script" ? <TextField label={text("flows.field.machine")} value={node.machine ?? ""} commit={(value) => {
+        const { machine: _machine, ...rest } = node;
+        update(value.trim() ? { ...rest, machine: value.trim() } : rest);
+      }} /> : null}
+      {node.kind === "agent" ? <TextField label={text("flows.field.requirements")} value={(node.requirements ?? []).join("\n")} multiline commit={(value) => {
+        const { requirements: _previous, ...rest } = node;
+        const requirements = value.split("\n").map((line) => line.trim()).filter(Boolean);
+        update(requirements.length ? { ...rest, requirements } : rest);
+      }} /> : null}
+      <TextField label={text("flows.field.id")} name="node-id" hiddenValue value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
+      <TextField label={text("flows.field.title")} name="node-title" hiddenValue value={node.title} commit={(title) => update({ ...node, title })} />
+      {selected && !readOnly && modules && isPromotable(node) ? <Promotion node={node} update={update} tools={modules} /> : null}
+    </div>
+  </NodeMode.Provider>;
 }
 
-function Connections({ draft, node, dispatch }: { readonly draft: FlowDefinition; readonly node: FlowNode; readonly dispatch: (action: FlowEditAction) => void }) {
-  const inputs = flowInputs(node);
-  if (inputs.length === 0) return null;
-  return <fieldset className="flows-ports-edit">
-    <legend>{text("flows.connectFrom")}</legend>
-    {inputs.map((port) => {
-      const index = draft.graph.edges.findIndex((edge) => edge.to.node === node.id && edge.to.port === port.name);
-      const current = index < 0 ? "" : `${draft.graph.edges[index]!.from.node}.${draft.graph.edges[index]!.from.port}`;
-      const options = compatibleOutputs(draft.graph, node.id, port).map((endpoint) => `${endpoint.node}.${endpoint.port}`);
-      return <Field key={port.name} label={port.name}>
-        <select className="ui-native-select" data-size="md" name={`connect-${port.name}`} value={current} onChange={(event) => {
-          const value = event.target.value;
-          if (value === "") {
-            if (index >= 0) dispatch({ type: "disconnect", edge: index });
-            return;
-          }
-          const [from, output] = value.split(".") as [string, string];
-          dispatch({ type: "connect", from: { node: from, port: output }, to: { node: node.id, port: port.name } });
-        }}>
-          <option value="">{text("flows.unconnected")}</option>
-          {options.includes(current) || current === "" ? null : <option value={current}>{current}</option>}
-          {options.map((option) => <option key={option} value={option}>{option}</option>)}
-        </select>
-      </Field>;
-    })}
-  </fieldset>;
-}
-
-export function FlowInspector({ draft, selected, problems, dispatch, modules, run, flows = [], local = false }: FlowInspectorProps) {
-  if (selected !== null && "edge" in selected) {
-    const edge = draft.graph.edges[selected.edge];
-    if (edge === undefined) return null;
-    return <div className="flows-inspector">
-      <h3>{text("flows.edge", { from: `${edge.from.node}.${edge.from.port}`, to: `${edge.to.node}.${edge.to.port}` })}</h3>
-      <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" onClick={() => dispatch({ type: "disconnect", edge: selected.edge })}>{text("flows.deleteEdge")}</button>
-    </div>;
-  }
-  if (selected !== null && "nodes" in selected) return null;
-  const node = selected === null ? undefined : draft.graph.nodes.find((item) => item.id === selected.node);
-  if (node === undefined) {
-    return <div className="flows-inspector">
-      <h3>{text("flows.flowSettings")}</h3>
-      <TextField label={text("flows.field.title")} name="flow-title" value={draft.title} commit={(title) => dispatch({ type: "describe", title, description: draft.description ?? "" })} />
-      <TextField label={text("flows.field.description")} multiline value={draft.description ?? ""} commit={(description) => dispatch({ type: "describe", title: draft.title, description })} />
-      {local ? <>
-        <TextField label={text("flows.field.workstream")} name="flow-workstream" value={draft.workstream ?? ""} commit={(value) => dispatch({ type: "workstream", workstream: value.trim() === "" ? undefined : value.trim() })} />
-        <p className="muted">{text("flows.field.workstreamHint", { project: "project" })}</p>
-      </> : null}
-      <p className="muted">{text("flows.select")}</p>
-    </div>;
-  }
-  const update = (value: FlowNode) => dispatch({ type: "update", node: node.id, value });
-  const own = problems.filter((problem) => problem.node === node.id);
-  const status = run?.nodes[node.id];
-  const note = run?.notes[node.id];
-  return <div className="flows-inspector" data-node={node.id}>
-    <header className="flows-inspector-head">
-      <h3>{node.title}</h3>
-      <span className="muted">{text(`flows.node.${node.kind}`)}</span>
-    </header>
-    {status === undefined ? null : <section className="flows-node-result" aria-label={text("flows.run.note")}>
-      <strong>{text(`flows.run.node.${status}`)}</strong>
-      {note ? <p>{note}</p> : null}
-    </section>}
-    {own.length === 0 ? null : <ul className="flows-problems">{own.map((problem, index) => <li key={index}><strong>{text(`flows.rule.${problem.rule}`)}</strong> {problem.message}</li>)}</ul>}
-    {node.kind === "trigger" ? null : <><TextField label={text("flows.field.id")} name="node-id" value={node.id} commit={(id) => update({ ...node, id: id.trim() })} />
-    <TextField label={text("flows.field.title")} name="node-title" value={node.title} commit={(title) => update({ ...node, title })} /></>}
-    {node.kind === "module" ? <ModuleFields node={node} update={update} tools={modules} /> : <KindFields node={node} update={update} flows={flows} />}
-    {modules !== undefined && isPromotable(node) ? <Promotion node={node} update={update} tools={modules} /> : null}
-    {"inputs" in node && node.kind !== "module" ? <PortList title={text("flows.inputs")} side="input" ports={node.inputs} change={(ports) => update(withPorts(node, "input", ports))} /> : null}
-    {node.kind === "output" || node.kind === "module" || node.kind === "trigger" ? null : <PortList title={text("flows.outputs")} side="output" ports={[...flowOutputs(node)]} change={(ports) => update(withPorts(node, "output", ports))} />}
-    <Connections draft={draft} node={node} dispatch={dispatch} />
-    <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-delete" onClick={() => dispatch({ type: "remove", node: node.id })}>{text("flows.deleteNode")}</button>
+export function FlowSettings({ draft, local, dispatch }: {
+  readonly draft: FlowDefinition; readonly local: boolean; readonly dispatch: (action: FlowEditAction) => void;
+}) {
+  return <div className="flow-settings">
+    <h3>{text("flows.flowSettings")}</h3>
+    <label className="flows-field">{text("flows.field.title")}<input className="ui-input" name="flow-title" value={draft.title} onChange={(event) => dispatch({ type: "describe", title: event.target.value, description: draft.description ?? "" })} /></label>
+    <label className="flows-field">{text("flows.field.description")}<textarea className="ui-textarea" value={draft.description ?? ""} onChange={(event) => dispatch({ type: "describe", title: draft.title, description: event.target.value })} /></label>
+    {local ? <label className="flows-field">{text("flows.field.workstream")}<input key={draft.workstream} name="flow-workstream" className="ui-input" defaultValue={draft.workstream ?? ""} onBlur={(event) => {
+      const workstream = event.target.value.trim() || undefined;
+      if (workstream !== draft.workstream) dispatch({ type: "workstream", workstream });
+    }} /><small>{text("flows.field.workstreamHint", { project: "project" })}</small></label> : null}
   </div>;
 }

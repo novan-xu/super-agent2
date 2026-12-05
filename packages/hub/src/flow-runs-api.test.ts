@@ -137,7 +137,7 @@ describe("flow runs", () => {
     show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
     show(run.ticket, 1, { kind: "flow.artifacts", folder: "/runs/r1/flow" });
     for (const [node, state] of [["start", "done"], ["brief", "done"], ["draft", "running"], ["draft", "done"], ["check", "running"], ["check", "done"], ["review", "waiting"]] as const) {
-      show(run.ticket, 1, { kind: "flow.node", node, state });
+      show(run.ticket, 1, { kind: "flow.node", node, state, ...(node === "draft" && state === "done" ? { outputs: { draft: "Hello" } } : {}) });
     }
     const approval = "00000000-0000-4000-8000-0000000000aa";
     show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [] });
@@ -146,7 +146,7 @@ describe("flow runs", () => {
     expect(seen.every((id) => id === flow)).toBe(true);
     const listed = ((await (await call("GET", `/api/flows/${flow}/runs`)).json()) as { runs: FlowRun[] }).runs;
     expect(listed).toHaveLength(1);
-    expect(listed[0]).toMatchObject({ state: "working", nodes: { start: "done", draft: "done", check: "done", review: "waiting" }, approval: { id: approval, node: "review", decision: null } });
+    expect(listed[0]).toMatchObject({ state: "working", outputs: { draft: { draft: "Hello" } }, nodes: { start: "done", draft: "done", check: "done", review: "waiting" }, approval: { id: approval, node: "review", decision: null } });
     const topic = hub.flows.topicOf(flow);
     const notices = hub.conversations.stream(Number.MAX_SAFE_INTEGER, 50, { kind: "repository", repository: "local:rhino" }).entries.filter((item) => item.topic.id === topic);
     expect(notices.some((item) => item.entry.kind === "notice")).toBe(true);

@@ -82,6 +82,8 @@ describe("the flow engine", () => {
     let step: FlowAdvance = await advance(initialFlowState(plan(), place));
     expect(step.step).toMatchObject({ kind: "agent", node: "design", separate: false });
     expect(step.state.done).toEqual(["start", "brief", "site"]);
+    expect(step.changes.find((change) => change.node === "brief")?.outputs).toEqual({ brief: "Three floors." });
+    expect(step.changes.find((change) => change.node === "site")?.outputs).toEqual({ site: "inputs/site.txt" });
     const prompt = step.step.kind === "agent" ? step.step.prompt : "";
     expect(prompt).toContain(`- brief (text): ${join(place.artifacts, "brief", "brief.txt")}`);
     expect(prompt).toContain(`- site (file): ${join(root, "inputs", "site.txt")}`);
@@ -91,6 +93,7 @@ describe("the flow engine", () => {
 
     work();
     step = await advance(step.state);
+    expect(step.changes.find((change) => change.node === "design")?.outputs?.facts).toBe('{"floors":3}');
     expect(commands.map((item) => item.command)).toEqual(["render", "verify"]);
     expect(commands[0]?.env.FLOW_INPUT_MODEL).toBe(join(place.artifacts, "design", "model.3dm"));
     expect(step.step).toMatchObject({ kind: "approval", node: "review", title: "Review", summary: "Look at the renders." });

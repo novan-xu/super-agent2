@@ -55,7 +55,7 @@ export function nodeChoices(flows: readonly FlowChoice[], modules: readonly Modu
   for (const type of sourceTypes) {
     const title = text(`flows.source.${type}`);
     const kind = type === "parameters" || type === "flow-history" ? "json" : type === "owner" ? "text" : "file";
-    add(`input ${type}`, `${text("flows.node.input")} · ${title}`, () => ({ ...base(title), kind: "input", source: defaultSource(type), outputs: [{ name: kind, kind }] }));
+    add(`input ${type}`, `${text("flows.node.input")} · ${title}`, () => ({ ...base(title), kind: "input", source: defaultSource(type), outputs: [{ name: type === "parameters" ? "settings" : kind, kind }] }));
   }
   for (const kind of ["agent", "script", "check", "approval"] as const) {
     const title = text(`flows.node.${kind}`);

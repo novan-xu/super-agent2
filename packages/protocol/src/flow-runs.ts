@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FlowDefinition, FlowId, FlowNodeId } from "./flows.js";
+import { FlowDefinition, FlowId, FlowNodeId, FlowPortName } from "./flows.js";
 import { ModuleBundle } from "./modules.js";
 import { ProjectName } from "./repositories.js";
 
@@ -28,11 +28,15 @@ export type FlowPreviewImage = z.infer<typeof FlowPreviewImage>;
 export const flowPreviewImageLimit = 4;
 export const flowPreviewImageBytes = 512 * 1024;
 
+export const flowOutputPreviewLimit = 240;
+const OutputPreviews = z.record(FlowPortName, z.string().max(flowOutputPreviewLimit));
+
 export const FlowNodeEvent = z.object({
   kind: z.literal("flow.node"),
   node: FlowNodeId,
   state: FlowNodeState,
   note: z.string().max(4000).optional(),
+  outputs: OutputPreviews.optional(),
 });
 export type FlowNodeEvent = z.infer<typeof FlowNodeEvent>;
 
@@ -88,6 +92,7 @@ export const FlowRun = z.object({
   createdAt: z.number().int(),
   resumeOf: z.number().int().positive().nullable(),
   nodes: z.record(z.string(), FlowNodeState),
+  outputs: z.record(FlowNodeId, OutputPreviews).optional(),
   notes: z.record(z.string(), z.string()),
   approval: FlowRunApproval.nullable(),
   resumable: z.boolean(),

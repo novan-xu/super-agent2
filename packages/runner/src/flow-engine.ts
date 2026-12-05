@@ -1,5 +1,5 @@
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, relative } from "node:path";
+import { closeSync, fstatSync, openSync, readSync, realpathSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import {
   type DistilProposal,
   DistilProposals,
@@ -10,6 +10,7 @@ import {
   flowInputs,
   flowOrder,
   flowOutputs,
+  flowOutputPreviewLimit,
   flowPreviewImageBytes,
   flowPreviewImageLimit,
   type FlowRunPlan,
@@ -54,6 +55,7 @@ export interface FlowNodeChange {
   readonly node: string;
   readonly state: FlowNodeState;
   readonly note?: string;
+  readonly outputs?: Record<string, string>;
 }
 
 export type FlowStep =
@@ -186,6 +188,38 @@ export function resolveArtifact(plan: FlowRunPlan, place: FlowPlace, node: strin
   if (output === undefined) return undefined;
   if (found.kind === "input" || found.kind === "trigger") return inputSourcePath(plan, place, found, output);
   return locate(place, node, output);
+}
+
+function outputPreviews(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): Record<string, string> {
+  const previews: Record<string, string> = {};
+  for (const port of flowOutputs(node)) {
+    try {
+      const path = resolveArtifact(plan, place, node.id, port.name);
+      if (path === undefined) continue;
+      if (port.kind !== "text" && port.kind !== "json") {
+        const displayPath = relative(place.root, path).split(sep).join("/") || ".";
+        previews[port.name] = displayPath.slice(0, flowOutputPreviewLimit);
+        continue;
+      }
+      const real = realpathSync(path);
+      const roots = [place.root, place.artifacts, ...Object.values(place.sources ?? {})];
+      if (!roots.some((root) => {
+        const inside = relative(realpathSync(root), real);
+        return inside === "" || (!inside.startsWith("..") && !isAbsolute(inside));
+      }) || !statSync(real).isFile()) continue;
+      const file = openSync(real, "r");
+      try {
+        const buffer = Buffer.alloc(flowOutputPreviewLimit * 4);
+        const count = fstatSync(file).isFile() ? readSync(file, buffer, 0, buffer.length, 0) : 0;
+        previews[port.name] = buffer.toString("utf8", 0, count).slice(0, flowOutputPreviewLimit);
+      } finally {
+        closeSync(file);
+      }
+    } catch {
+      continue;
+    }
+  }
+  return previews;
 }
 
 function defaultArtifact(place: FlowPlace, node: FlowNode, port: string): string | undefined {
@@ -516,7 +550,8 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
     }
     state = { ...state, done: [...state.done, id] };
     const report = node.kind === "agent" ? state.reports[id] : undefined;
-    changes.push({ node: id, state: "done", ...(report ? { note: report } : {}) });
+    const outputs = outputPreviews(plan, place, node);
+    changes.push({ node: id, state: "done", ...(Object.keys(outputs).length ? { outputs } : {}), ...(report ? { note: report } : {}) });
   }
   const reports = order.flatMap((id) => state.reports[id] === undefined ? [] : [`${id}: ${state.reports[id]}`]);
   return {

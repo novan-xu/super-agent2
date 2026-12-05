@@ -746,7 +746,7 @@ export function createWorks(options: WorksOptions): Works {
     if (generation !== work.generation || work.record.ended || work.stopping) return;
     work.record = { ...work.record, flow: advanced.state };
     save(work);
-    for (const change of advanced.changes) emit(work, { kind: "flow.node", node: change.node, state: change.state, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
+    for (const change of advanced.changes) emit(work, { kind: "flow.node", ...change, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
     const step = advanced.step;
     if (step.kind === "agent") {
       const previous = flowNudges.get(work.record.ticket);
@@ -1746,7 +1746,7 @@ ${output}` },
       if (decided === undefined) return;
       work.record = { ...work.record, flow: decided.state };
       save(work);
-      for (const change of decided.changes) emit(work, { kind: "flow.node", node: change.node, state: change.state, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
+      for (const change of decided.changes) emit(work, { kind: "flow.node", ...change, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
       track(check(work));
       return;
     }

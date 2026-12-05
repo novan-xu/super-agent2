@@ -79,7 +79,7 @@ describe("a flow run on the runner", () => {
       "start:done", "draft:running", "draft:done", "polish:running", "polish:done", "pack:running", "pack:done", "verify:running", "verify:done", "review:waiting",
       "review:approved", "review:done", "tell:done", "send:done",
     ]);
-    expect(events(70).map(({ event }) => event)).toContainEqual({ kind: "flow.node", node: "draft", state: "done", note: "draft done" });
+    expect(events(70).map(({ event }) => event)).toContainEqual({ kind: "flow.node", node: "draft", state: "done", note: "draft done", outputs: { report: "first draft" } });
     expect(events(70).some(({ event }) => event.kind === "flow.artifacts")).toBe(true);
     expect(existsSync(join(taskPaths(home, 70).folder, "handback.json"))).toBe(true);
   });

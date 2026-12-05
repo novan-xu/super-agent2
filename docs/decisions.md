@@ -5254,3 +5254,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** The instruction-file check runs before the GitHub checks and also before a skip of the rules, and it sends the pull request back to the same worker without counting a guided round.
 - **Why:** The owner required it to be enforced by code, so skipping the CI rules does not lift it; only the issue line does.
 - **Other options:** Treat it as a failure in the guided failure loop; let a skip of the rules bypass it.
+
+## 2026-12-04 — Flow node editing and run settings (#590, #591)
+
+- **Chosen:** Keep a port's typed Chinese label in its description and retain a valid identifier for its connections.
+- **Why:** Owners can name ports in their own language while saved definitions and existing runners continue to use the established port format.
+- **Other options:** Limit port names in the editor to ASCII or migrate the protocol and existing runners to Unicode identifiers.
+
+- **Chosen:** Show a read-only summary for nested run settings and warn about placeholders on their individual fields.
+- **Why:** Owners can edit flat settings directly and keep structured data intact when saving a revision.
+- **Other options:** Add a recursive form editor and prompt about placeholders each time a run starts.
