@@ -1918,6 +1918,12 @@ export const migrations: readonly Migration[] = [
       END;
       CREATE UNIQUE INDEX flow_revision_completion ON flow_revisions (completion_entry) WHERE completion_entry IS NOT NULL;
       ALTER TABLE flows ADD COLUMN peer_paused INTEGER NOT NULL DEFAULT 0 CHECK (peer_paused IN (0, 1));
+      CREATE TABLE peer_flow_unlinks (
+        source TEXT NOT NULL,
+        flow TEXT NOT NULL,
+        generation INTEGER NOT NULL,
+        PRIMARY KEY (source, flow)
+      ) STRICT;
       CREATE TABLE flow_sync (
         flow TEXT PRIMARY KEY REFERENCES flows (id),
         target TEXT NOT NULL,

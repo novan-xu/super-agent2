@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { checkFlowDefinition, type FlowPeers, largestMessageBytes } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import { holdsCredential } from "./credentials.js";
@@ -25,6 +24,9 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
   const setState = db.prepare("UPDATE flow_sync SET state = ?, generation = ? WHERE flow = ?");
   const received = db.prepare("UPDATE flow_sync SET seen = ?, peer_seen = ?, applied = ?, synced_at = ? WHERE flow = ?");
   const delivered = db.prepare("UPDATE flow_sync SET synced_at = ? WHERE flow = ? AND target = ? AND generation = ? AND state = 'on'");
+  const firstUnlink = db.prepare(`INSERT INTO peer_flow_unlinks (source, flow, generation) VALUES (?, ?, ?)
+    ON CONFLICT (source, flow) DO UPDATE SET generation = max(generation, excluded.generation)`);
+  const withdrawn = db.prepare("SELECT 1 FROM peer_flow_unlinks WHERE source = ? AND flow = ? AND generation >= ?");
   const cancel = db.prepare("DELETE FROM peer_outbox WHERE target = ? AND item = ?");
   const peers = (): FlowPeers => targets().map(({ id, name }) => ({ name, status: queue?.status(id) ?? "offline" }));
   const atomic = <T>(work: () => T): T => {
@@ -76,11 +78,15 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
     const row = linkOf.get(flow);
     if (row && (row.target !== source.id || Number(row.generation) > generation)) return;
     if (payload.kind === "flow-unlink") {
-      if (!row) return;
+      if (!row) {
+        if (!exists.get(flow)) firstUnlink.run(source.id, flow, generation);
+        return;
+      }
       cancel.run(source.id, `flow:${flow}`);
       setState.run(row.state === "off" ? "off" : "peer-off", generation, flow);
       return () => flows.announce(flow);
     }
+    if (!row && withdrawn.get(source.id, flow, generation)) return;
     if (row?.state === "off" || (row?.state === "peer-off" && row.generation === generation)) {
       queue?.enqueue({ kind: "flow-unlink", flow, generation }, source.id);
       return;
@@ -92,16 +98,11 @@ export function createPeerFlows(database: HubDatabase, clock: Clock, flows: Flow
     if (!checkFlowDefinition(payload.definition, { runnable: true }).ok || containsCredential(payload.definition, secrets())) return;
     if (row) setState.run("on", generation, flow);
     if (row && (Number(row.seen) > payload.revision || (row.seen === payload.revision && Number(row.peer_seen) >= payload.seen))) return () => flows.announce(flow);
-    const current = flows.confirmed(flow);
-    let applied = row?.applied ?? null;
-    if (current && isDeepStrictEqual(current.definition, payload.definition)) {
-      applied = current.revision;
-    } else {
-      const conflict = !!detail && (detail.revisions.some((item) => item.state === "pending" && item.origin !== "peer")
-        || (current !== undefined && current.revision > payload.seen && current.revision !== applied));
-      const revision = flows.receiveCopy(flow, payload.project, payload.definition, source.name, conflict);
-      if (!conflict) applied = revision;
-    }
+    const current = detail?.confirmedRevision;
+    const conflict = !!detail && (detail.revisions.some((item) => item.state === "pending" && item.origin !== "peer")
+      || (current != null && current > payload.seen && current !== row?.applied));
+    const revision = flows.receiveCopy(flow, payload.project, payload.definition, source.name, conflict);
+    const applied = !conflict || revision === current ? revision : row?.applied ?? null;
     if (!row) insert.run(flow, source.id, source.name, 1, generation);
     cancel.run(source.id, `flow:${flow}`);
     received.run(payload.revision, payload.seen, applied, clock.now(), flow);

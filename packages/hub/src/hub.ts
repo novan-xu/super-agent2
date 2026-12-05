@@ -361,7 +361,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       queueMicrotask(() => schedules?.changed());
     },
     unlink: (id) => peerFlows.unlink(id),
-    removed: (id) => {
+    deactivate: (id) => {
       schedules?.remove(id);
       flowTriggers?.clear(id);
       queueMicrotask(() => schedules?.changed());

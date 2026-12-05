@@ -59,7 +59,7 @@ interface FlowOptions {
   };
   readonly confirmed?: ((flow: { readonly id: string; readonly project: string | null; readonly topic: string | null }, definition: FlowDefinition) => void) | undefined;
   readonly unlink?: ((id: string) => void) | undefined;
-  readonly removed?: ((id: string) => void) | undefined;
+  readonly deactivate?: ((id: string) => void) | undefined;
   readonly problems?: ((definition: FlowDefinition) => FlowProblem[]) | undefined;
   readonly declared?: ((project: string) => LocalProjectDeclared | undefined) | undefined;
 }
@@ -134,7 +134,7 @@ function relayRouting(definition: FlowDefinition, other: FlowDefinition) {
   return { relays, connections };
 }
 
-export function createFlows({ database, clock, owner, project, topic, describe, completion, confirmed: onConfirmed, removed, unlink, problems: problemsOf, declared }: FlowOptions): Flows {
+export function createFlows({ database, clock, owner, project, topic, describe, completion, confirmed: onConfirmed, deactivate, unlink, problems: problemsOf, declared }: FlowOptions): Flows {
   const { connection } = database;
   const selectFlow = connection.prepare("SELECT * FROM flows WHERE id = ? AND deleted = 0");
   const selectSync = connection.prepare("SELECT peer_name, received_copy, state, synced_at FROM flow_sync WHERE flow = ?");
@@ -267,6 +267,11 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     return found;
   };
 
+  const setPeerPaused = connection.prepare("UPDATE flows SET peer_paused = ? WHERE id = ?");
+  const pauseReceived = (id: string) => {
+    setPeerPaused.run(1, id);
+    deactivate?.(id);
+  };
   const activate = (id: string, definition: FlowDefinition) => {
     const row = flowRow(id);
     onConfirmed?.({ id, project: row.project, topic: row.schedule_topic ?? row.topic ?? conversationOf(row.project) }, definition);
@@ -343,7 +348,8 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       const found = row === undefined ? undefined : RevisionRow.optional().parse(selectRevision.get(id, revision));
       if (row === undefined || found === undefined) return undefined;
       const definition = withLayout(id, definitionOf(found));
-      return { ...summaryOf(found, row.confirmed_revision), definition, problems: [...checkFlowDefinition(definition, { runnable: true }).problems, ...(problemsOf?.(definition) ?? [])] };
+      const bindings = found.origin === "peer" ? bindingProblems(definition, row.project, row.project === null ? undefined : declared?.(row.project)) : [];
+      return { ...summaryOf(found, row.confirmed_revision), definition, problems: [...checkFlowDefinition(definition, { runnable: true }).problems, ...bindings, ...(problemsOf?.(definition) ?? [])] };
     },
     confirmed: (id) => {
       const row = FlowRow.optional().parse(selectFlow.get(id));
@@ -381,10 +387,8 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
         retireNotice.run(found.completion_entry);
         confirmRevision.run(now, owner, id, revision);
         setConfirmed.run(revision, now, id);
-        if (found.origin === "peer") {
-          connection.prepare("UPDATE flows SET peer_paused = 1 WHERE id = ?").run(id);
-          removed?.(id);
-        } else if (!row.peer_paused) activate(id, definition);
+        if (found.origin === "peer") pauseReceived(id);
+        else if (!row.peer_paused) activate(id, definition);
         return row.project;
       });
       announce(id, name);
@@ -421,7 +425,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       if (!checked.success) throw new FlowRefused("The flow export has unexpected fields.", "invalid", [{ rule: "schema", message: checked.error.issues[0]?.message ?? "Unexpected fields." }]);
       return propose(id, checked.data.flow, "import");
     },
-    receiveCopy: (id, name, definition, peer, conflict) => {
+    receiveCopy: (id, name, definition, peer, conflict) => atomic(() => {
       const now = clock.now();
       const prior = selectFlow.get(id);
       if (!prior) insertFlow.run(id, name === null ? "" : project(name) ?? name, null, now, now);
@@ -431,15 +435,15 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
           if (pending.peer_conflict && stateOf(pending, row.confirmed_revision) === "pending") discardRevision.run(now, id, pending.revision);
         }
       }
+      if (row.confirmed_revision !== null && isDeepStrictEqual(definitionOf(revisionRow(id, row.confirmed_revision)), definition)) return row.confirmed_revision;
       const revision = addRevision(id, definition, "peer", row.confirmed_revision, null, peer, conflict);
       if (!conflict) {
         confirmRevision.run(now, peer, id, revision);
         setConfirmed.run(revision, now, id);
-        connection.prepare("UPDATE flows SET peer_paused = 1 WHERE id = ?").run(id);
-        removed?.(id);
+        pauseReceived(id);
       } else touch.run(now, id);
       return revision;
-    },
+    }),
     resumePeerTriggers: (id) => {
       const row = flowRow(id);
       if (!row.peer_paused || row.confirmed_revision === null) return false;
@@ -447,7 +451,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       const definition = valid(definitionOf(revisionRow(id, row.confirmed_revision)), true, row.project);
       transaction(() => {
         activate(id, definition);
-        connection.prepare("UPDATE flows SET peer_paused = 0 WHERE id = ?").run(id);
+        setPeerPaused.run(0, id);
       });
       announce(id, row.project);
       return true;
@@ -459,7 +463,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
         retireNotice.run(revisionsOf(id).at(-1)?.completion_entry ?? null);
         unlink?.(id);
         deleteFlow.run(clock.now(), id);
-        removed?.(id);
+        deactivate?.(id);
       });
       announce(id, row.project);
       return true;

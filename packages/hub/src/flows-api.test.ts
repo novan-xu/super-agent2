@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { type BrainInput, type FlowDetail, type FlowExport, type FlowGraph, type FlowList, type FlowProblem, type FlowRevision, protocolVersion, type RunningTurn } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type BrainLink, storeTopic } from "./conversations.js";
+import { createPeerFlows } from "./peer-flows.js";
+import { createPeerQueue, type PeerPayload } from "./peer-exchange.js";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { attachBrain, requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
@@ -511,4 +513,22 @@ describe("flow conversations and brain tools", () => {
     expect(stale.text).toContain("read revision 2");
     expect(hub.flows.get(flow.id)?.latestRevision).toBe(2);
   });
+});
+
+it("keeps an unlink that arrives before its first copy across retries", () => {
+  const source = { id: "paired", name: "Laptop" };
+  const queue = createPeerQueue(hub.database, () => [source.id]);
+  const sync = createPeerFlows(hub.database, clock, hub.flows, queue, () => [source], () => []);
+  const flow = randomUUID();
+  const copy = { kind: "flow-copy", flow, definition: { title: "Report", graph: graph() }, project: null, generation: 1, revision: 1, seen: 0 } as const;
+  const deliver = (payload: Extract<PeerPayload, { kind: "flow-copy" | "flow-unlink" }>, id = randomUUID()) =>
+    queue.receive(source, { id, payload }, () => sync.receive(source, payload));
+  deliver({ kind: "flow-unlink", flow, generation: 1 });
+  deliver(copy);
+  expect(hub.flows.get(flow)).toBeUndefined();
+  const receipt = randomUUID();
+  deliver({ ...copy, generation: 2 }, receipt);
+  deliver({ ...copy, generation: 2 }, receipt);
+  deliver({ kind: "flow-unlink", flow, generation: 1 });
+  expect(hub.flows.get(flow)).toMatchObject({ latestRevision: 1, sync: { enabled: true } });
 });
