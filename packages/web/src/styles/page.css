@@ -590,7 +590,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-status { display: flex; align-items: center; flex-wrap: wrap; justify-self: start; gap: 4px; max-width: 100%; }
 .flows-status .z-badge { height: auto; min-height: 22px; white-space: normal; }
 .flows-status button { pointer-events: auto; }
-.flows-canvas { position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); container: flow-canvas / inline-size; }
+.flows-canvas { position: relative; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); }
 .flows-board, .flows-canvas-empty { grid-area: 1 / 1 / 3; }
 .flows-overlay-top { anchor-name: --flow-controls; }
 .flows-activity, .flows-run-form { border-radius: var(--radius-card); background: var(--surface); box-shadow: var(--ui-menu-panel-shadow); }
