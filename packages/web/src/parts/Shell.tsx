@@ -54,7 +54,6 @@ export interface Toast {
 }
 
 interface PageFrameProps {
-  readonly pageUrl?: string;
   readonly view: PageView;
   readonly bare?: boolean;
   readonly subtitle?: string | null | undefined;
@@ -68,14 +67,14 @@ interface PageFrameProps {
   readonly desktop?: boolean;
 }
 
-export function PageFrame({ pageUrl, view, bare = false, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
+export function PageFrame({ view, bare = false, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
   const id = useId();
-  if (bare) return <div data-page-url={pageUrl} className="body body--bare" onClick={onClick}>
+  if (bare) return <div className="body body--bare" onClick={onClick}>
     <div className={fill ? "main is-fill" : "main"} id={id} tabIndex={-1}>{children}</div>
   </div>;
   const hideTitle = back === undefined && (headerTabs !== undefined || desktop && subtitle == null);
   const headerClass = headerTabs !== undefined ? "top top--workbench" : desktop && hideTitle && actions === undefined ? "top sr-only" : "top";
-  return <div data-page-url={pageUrl} className="body" onClick={onClick}>
+  return <div className="body" onClick={onClick}>
     <header className={headerClass}>
       <div className={hideTitle ? "sr-only" : "top-title"}>
         {back}
