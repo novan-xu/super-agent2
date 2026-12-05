@@ -75,9 +75,12 @@ const end = (ticket: number, state: "delivered" | "stopped", text: string | null
 const folder = { type: "folder", path: "inputs", pattern: "????-??-??_*", items: "folders" } as const;
 
 describe("folder triggers", () => {
-  it("sends the watch to a runner that reaches the project and starts exactly one run per arrived item, one after another", async () => {
+  it("reopens an archived topic and starts one folder-triggered run per item, one after another", async () => {
     const { watches, arrive } = connectRunner();
     const flow = confirmed("Drawings", folder);
+    const topic = hub.flows.topicOf(flow);
+    expect(hub.conversations.archive(topic).ok).toBe(true);
+    expect(hub.conversations.get(topic)?.topicState).toBe("archived");
     await settle();
     const [watch] = watches();
     expect(watch).toMatchObject({ flow, node: "when", project: "local:rhino", root: join(dataDir, "rhino"), path: "inputs", pattern: "????-??-??_*", items: "folders" });
@@ -88,6 +91,8 @@ describe("folder triggers", () => {
     await settle();
     const first = hub.flowRuns.list(flow);
     expect(first).toHaveLength(1);
+    expect(hub.tickets.get(first[0]!.ticket)?.conversation).toBe(topic);
+    expect(hub.conversations.get(topic)?.topicState).toBe("active");
     expect(hub.flowRuns.plan(first[0]!.ticket)?.inputs).toEqual({ when: JSON.stringify({ item: { path: "inputs/2026-11-29_drawings" } }) });
 
     arrive(watch!, "inputs/2026-11-30_photos");

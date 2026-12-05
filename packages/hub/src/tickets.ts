@@ -209,6 +209,7 @@ export type GiveUpOutcome =
 export interface TicketWrites {
   get(id: number): Ticket | undefined;
   topic(id: number): string;
+  activateLightTopic(topic: string, project: string | undefined): boolean;
   open(request: TicketToOpen): number;
   setIssues(id: number, issues: readonly TicketIssue[]): void;
   describe(id: number, description: TicketDescription): void;
@@ -646,12 +647,14 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
      WHERE id = ? AND system = 0 AND merged_into IS NULL AND repository IS NULL AND needs_classification = 0
      AND ${noTopicMerge} AND ${noConflictingTickets}`,
   );
-  const lightTopic = connection.prepare(
-    `SELECT 1 FROM conversations WHERE id = ? AND system = 0 AND merged_into IS NULL AND topic_state = 'active'
+  const lightTopicScope = `id = ? AND system = 0 AND merged_into IS NULL
      AND ${noTopicMerge} AND (
        (repository IS NULL AND needs_repository = 0)
        OR repository = ? COLLATE NOCASE
-     )`,
+     )`;
+  const lightTopic = connection.prepare(`SELECT 1 FROM conversations WHERE topic_state = 'active' AND ${lightTopicScope}`);
+  const activateLightTopic = connection.prepare(
+    `UPDATE conversations SET topic_state = 'active', activity_at = max(activity_at, ?), updated_at = ? WHERE ${lightTopicScope}`,
   );
   const lightTopicAllows = (topic: string, project: string | undefined): boolean => lightTopic.get(topic, project ?? null) !== undefined;
   const changeTopicHistory = connection.prepare("UPDATE topic_history_revision SET revision = revision + 1");
@@ -1122,6 +1125,12 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     };
     const writes: TicketWrites = {
       get,
+      activateLightTopic: (topic, project) => {
+        const now = clock.now();
+        if (activateLightTopic.run(now, now, topic, project ?? null).changes === 0) return false;
+        changedTopics.add(topic);
+        return true;
+      },
       topic: (id) => {
         const current = topicOf(id);
         if (current !== undefined) {

@@ -42,7 +42,7 @@ export type Health = z.infer<typeof Health>;
 export const refusalReasonLength = 500;
 
 export const Refusal = z.object({
-  error: z.enum(["forbidden", "not_found", "unsupported_media_type", "bad_request", "conflict", "refused", "unsupported", "incomplete", "unavailable", "cloudflare", "cloudflare_refused", "release", "too_large", "invalid_flow"]),
+  error: z.enum(["forbidden", "not_found", "unsupported_media_type", "bad_request", "conflict", "refused", "unsupported", "incomplete", "unavailable", "server_error", "cloudflare", "cloudflare_refused", "release", "too_large", "invalid_flow"]),
   reason: z.string().max(refusalReasonLength).optional(),
 });
 

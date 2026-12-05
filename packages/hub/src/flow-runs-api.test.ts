@@ -1,13 +1,15 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
+import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, Refusal, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { storeTopic } from "./conversations.js";
 import type { Hub } from "./hub.js";
 import { createPushDevice, receivePush } from "./push-device.js";
 import { generateVapidKeys } from "./push.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { startTestHub } from "./testing/http.js";
+import { defaultTopicArchiveMilliseconds } from "./topic-corrections.js";
 
 const mac: MachineReport = {
   hostname: "mac", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 2, free: 2 },
@@ -42,6 +44,7 @@ let key: SigningKey;
 let hub: Hub;
 let tickWork: () => void;
 let pushes: Buffer[];
+let reports: string[];
 const vapid = generateVapidKeys();
 
 beforeEach(async () => {
@@ -49,8 +52,10 @@ beforeEach(async () => {
   key = await signingKey("key-1");
   clock = new TestClock();
   pushes = [];
+  reports = [];
   hub = await startTestHub({
     config: { ...testConfig(dataDir), vapid }, keySource: staticKeySource(keySet(key)), clock,
+    report: (line) => { reports.push(line); },
     pushFetch: (_input, init) => { pushes.push(Buffer.from(init?.body as Uint8Array)); return Promise.resolve(new Response(null, { status: 201 })); },
     workTicker: (tick) => {
       tickWork = tick;
@@ -96,6 +101,12 @@ function confirmedFlow(): string {
   return flow.id;
 }
 
+function legacyTopic(flow: string, repository = "local:rhino"): string {
+  const topic = storeTopic(hub.database, clock.now(), "Letter", { repository });
+  hub.database.connection.prepare("UPDATE flows SET topic = ? WHERE id = ?").run(topic, flow);
+  return topic;
+}
+
 async function startRun(flow: string, inputs: Record<string, string> = { brief: "Thank the gardener." }): Promise<FlowRun> {
   const response = await call("POST", `/api/flows/${flow}/runs`, { inputs });
   expect(response.status).toBe(201);
@@ -113,18 +124,98 @@ describe("flow runs", () => {
     expect(hub.tickets.list()).toEqual([]);
   });
 
-  it("starts a light task in the flow's topic that carries the confirmed revision to the runner", async () => {
+  it("starts a light task and delivers in the flow's reopened topic after idle archival", async () => {
     const flow = confirmedFlow();
-    const { sent } = connectRunner();
+    const topic = legacyTopic(flow);
+    clock.advance(defaultTopicArchiveMilliseconds);
+    hub.conversations.archiveIdle();
+    expect(hub.conversations.get(topic)?.topicState).toBe("archived");
+    const { sent, show } = connectRunner();
     const run = await startRun(flow);
     expect(run).toMatchObject({ flow, revision: 1, state: "working", nodes: {}, approval: null, resumable: false, resumeOf: null });
     const ticket = hub.tickets.get(run.ticket)!;
-    expect(ticket).toMatchObject({ light: "transfer", project: "local:rhino", repository: null, conversation: hub.flows.topicOf(flow) });
+    expect(ticket).toMatchObject({ light: "transfer", project: "local:rhino", repository: null, conversation: topic });
+    hub.conversations.archiveIdle();
+    expect(hub.conversations.get(topic)?.topicState).toBe("active");
     tickWork();
     const task = sent.find((message) => message.type === "work.task");
     expect(task?.type === "work.task" ? task.task.flow : undefined).toMatchObject({ flow, revision: 1, project: "local:rhino", inputs: { brief: "Thank the gardener." }, completed: [] });
     expect(task?.type === "work.task" ? task.task.flow?.definition.graph.nodes.map((node) => node.id) : []).toEqual(["start", "brief", "draft", "check", "review", "tell"]);
     expect(task?.type === "work.task" ? task.task.localProject : undefined).toMatchObject({ id: "local:rhino" });
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "delivered", text: "Dear gardener", files: [], report: { en: "Sent", zh: "已发送" } });
+    expect(hub.conversations.entries(topic).at(-1)).toMatchObject({ kind: "delivery", ticket: run.ticket, text: "Dear gardener" });
+  });
+
+  it("follows successive topic merges and reopens the final destination", async () => {
+    const flow = confirmedFlow();
+    const topic = legacyTopic(flow);
+    const intermediate = storeTopic(hub.database, clock.now(), "Intermediate", { repository: "local:rhino" });
+    const destination = storeTopic(hub.database, clock.now(), "Destination", { repository: "local:rhino" });
+    const merge = hub.database.connection.prepare("UPDATE conversations SET merged_into = ?, topic_state = 'archived' WHERE id = ?");
+    merge.run(intermediate, topic);
+    merge.run(destination, intermediate);
+    expect(hub.conversations.archive(destination).ok).toBe(true);
+    const run = await startRun(flow);
+    expect(hub.tickets.get(run.ticket)?.conversation).toBe(destination);
+    expect(hub.conversations.get(destination)?.topicState).toBe("active");
+    expect(hub.database.connection.prepare("SELECT topic_state FROM conversations WHERE id = ?").get(topic)).toEqual({ topic_state: "archived" });
+  });
+
+  it.each(["missing", "outside the project"])("uses the project's archived flow conversation when the legacy topic is %s", async (state) => {
+    const flow = confirmedFlow();
+    const shared = hub.flows.conversation("local:rhino");
+    const topic = legacyTopic(flow, "owner/other");
+    expect(hub.conversations.archive(shared).ok).toBe(true);
+    expect(hub.conversations.archive(topic).ok).toBe(true);
+    if (state === "missing") hub.database.connection.prepare("DELETE FROM conversations WHERE id = ?").run(topic);
+    const run = await startRun(flow);
+    expect(hub.tickets.get(run.ticket)?.conversation).toBe(shared);
+    expect(hub.conversations.get(shared)?.topicState).toBe("active");
+    expect(hub.conversations.get(topic)?.topicState).toBe(state === "missing" ? undefined : "archived");
+  });
+
+  it("replaces a stored project conversation that cannot accept the flow's ticket", async () => {
+    const flow = confirmedFlow();
+    const shared = hub.flows.conversation("local:rhino");
+    hub.database.connection.prepare("UPDATE conversations SET repository = 'owner/other' WHERE id = ?").run(shared);
+    const run = await startRun(flow);
+    const replacement = hub.flows.conversation("local:rhino");
+    expect(replacement).not.toBe(shared);
+    expect(hub.tickets.get(run.ticket)?.conversation).toBe(replacement);
+    expect(hub.conversations.get(replacement)).toMatchObject({ topicState: "active", repository: "local:rhino" });
+  });
+
+  it("returns the ticket refusal's reason and leaves the topic archived when a run cannot open a ticket", async () => {
+    const flow = confirmedFlow();
+    const topic = hub.flows.topicOf(flow);
+    const run = await startRun(flow);
+    hub.database.connection.prepare("UPDATE tickets SET code = 'zz' WHERE id = ?").run(run.ticket);
+    expect(hub.conversations.archive(topic).ok).toBe(true);
+    const response = await call("POST", `/api/flows/${flow}/runs`, { inputs: { brief: "Try again." } });
+    expect(response.status).toBe(409);
+    expect(Refusal.parse(await response.json())).toEqual({ error: "refused", reason: expect.stringContaining("ticket codes") });
+    expect(hub.conversations.get(topic)?.topicState).toBe("archived");
+    expect(hub.flowRuns.list(flow)).toHaveLength(1);
+  });
+
+  it("logs an unexpected owner action failure and reports a generic 500", async () => {
+    const flow = confirmedFlow();
+    const topic = hub.flows.topicOf(flow);
+    expect(hub.conversations.archive(topic).ok).toBe(true);
+    hub.database.connection.exec(`CREATE TEMP TRIGGER fail_flow_run BEFORE INSERT ON flow_runs BEGIN
+      SELECT RAISE(ABORT, 'Injected run storage failure');
+    END`);
+    const path = `/api/flows/${flow}/runs`;
+    const response = await call("POST", `${path}?sample=private`, { inputs: { brief: "Try to run." } });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual(Refusal.parse({ error: "server_error" }));
+    const logged = reports.find((line) => line.includes(`HTTP POST ${path} failed:`));
+    expect(logged).toContain("Injected run storage failure");
+    expect(logged).not.toContain("sample=private");
+    expect(hub.conversations.get(topic)?.topicState).toBe("archived");
+    expect(hub.flowRuns.list(flow)).toEqual([]);
+    expect(hub.tickets.list()).toEqual([]);
   });
 
   it("records node states, pauses at an approval with a notice, and sends the owner's decision to the worker once", async () => {
@@ -171,10 +262,15 @@ describe("flow runs", () => {
     expect((await call("POST", `/api/tickets/${run.ticket}/stop`, {})).status).toBe(202);
     const stopped = hub.flowRuns.run(run.ticket);
     expect(stopped).toMatchObject({ state: "stopped", resumable: true });
+    const topic = hub.flows.topicOf(flow);
+    expect(hub.conversations.archive(topic).ok).toBe(true);
+    expect(hub.conversations.get(topic)?.topicState).toBe("archived");
     const resumed = await call("POST", `/api/flows/runs/${run.ticket}/resume`, {});
     expect(resumed.status).toBe(201);
     const next = ((await resumed.json()) as { run: FlowRun }).run;
     expect(next).toMatchObject({ resumeOf: run.ticket, revision: 1, state: "working" });
+    expect(hub.tickets.get(next.ticket)?.conversation).toBe(topic);
+    expect(hub.conversations.get(topic)?.topicState).toBe("active");
     expect(hub.flowRuns.run(run.ticket)?.resumable).toBe(false);
     expect(hub.flowRuns.plan(next.ticket)).toMatchObject({ completed: ["start", "brief"], artifactsFrom: "/runs/r1/flow", inputs: { brief: "Thank the gardener." } });
     expect((await call("POST", `/api/flows/runs/${run.ticket}/resume`, {})).status).toBe(409);

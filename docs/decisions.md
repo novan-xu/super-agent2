@@ -5289,3 +5289,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   Writing each output as soon as its approval passed would allow partial delivery across sources.
 - Verified originals stay in the existing run-specific backup tree with the approval and source in their path.
   This works for project-level and workstream runs and keeps permanent backup files off the share.
+
+## 2026-12-05 — Flow run topic activity and fallback (#610)
+
+- **Chosen:** Count each successful run start as topic activity under the existing idle archive rule.
+- **Why:** A reopened topic stays active for the normal idle window while the run has yet to post its first message.
+- **Other options:** Reopen the topic without marking activity or exempt flow topics from archival.
+
+- **Chosen:** Create a replacement project flow conversation when the existing one cannot accept the run, keeping the old conversation and its history.
+- **Why:** A run can still start when both the legacy topic and the stored project conversation are unavailable for its ticket.
+- **Other options:** Wait until the existing conversation accepts tickets or put each affected run in its own conversation.
