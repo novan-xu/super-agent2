@@ -28,7 +28,7 @@ const graph: FlowGraph = {
     { id: "brief", kind: "input", title: "Brief", source: { type: "owner", ask: "Describe it." }, outputs: [{ name: "brief", kind: "text" }] },
     { id: "site", kind: "input", title: "Site", source: { type: "project-path", path: "inputs/site.txt" }, outputs: [{ name: "site", kind: "file" }] },
     {
-      id: "design", kind: "agent", title: "Design", prompt: "Model it.",
+      id: "design", kind: "agent", title: "Design", prompt: "建立模型。请用简体中文撰写模型说明。",
       inputs: [{ name: "brief", kind: "text" }, { name: "site", kind: "file" }],
       outputs: [{ name: "model", kind: "file" }, { name: "renders", kind: "images" }, { name: "facts", kind: "json", schema: { type: "object", required: ["floors"] } }],
     },
@@ -105,10 +105,12 @@ describe("the flow engine", () => {
     expect(step.changes.find((change) => change.node === "brief")?.outputs).toEqual({ brief: "Three floors." });
     expect(step.changes.find((change) => change.node === "site")?.outputs).toEqual({ site: "inputs/site.txt" });
     const prompt = step.step.kind === "agent" ? step.step.prompt : "";
+    expect(prompt).toContain("Write all step outputs in English unless the step's own instructions explicitly specify another language for an output.");
+    expect(prompt).toContain("建立模型。请用简体中文撰写模型说明。");
     expect(prompt).toContain(`- brief (text): ${join(place.artifacts, "brief", "brief.txt")}`);
     expect(prompt).toContain(`- site (file): ${join(root, "inputs", "site.txt")}`);
     expect(prompt).toContain(`- model (file): ${join(place.artifacts, "design", "model")}.<extension>`);
-    expect(prompt).toContain(handbackPath(place, "design"));
+    expect(prompt).toContain(`{"outcome":"done","report":"<one line in English>"} to ${handbackPath(place, "design")}`);
     expect(readFileSync(join(place.artifacts, "brief", "brief.txt"), "utf8")).toBe("Three floors.");
 
     work();

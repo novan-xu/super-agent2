@@ -23,12 +23,12 @@ export function scheduleDefinition(fields: ScheduleFields): FlowDefinition {
     title: fields.title,
     graph: {
       nodes: [
-        { id: scheduleNodes.trigger, kind: "trigger", title: trigger.type === "cron" ? trigger.cron : trigger.type === "once" ? "Once" : trigger.type === "service" ? trigger.source : "Manual", trigger },
+        { id: scheduleNodes.trigger, kind: "trigger", title: trigger.type === "cron" ? trigger.cron : trigger.type === "once" ? "一次性触发" : trigger.type === "service" ? trigger.source : "手动触发", trigger },
         {
           id: scheduleNodes.step, kind: "agent", title: fields.title, prompt: fields.instruction, executor: "brain", inputs: [], outputs: [{ name: "answer", kind: "text" }],
           ...(fields.machine === undefined ? {} : { machine: fields.machine }),
         },
-        { id: scheduleNodes.output, kind: "output", title: "Topic", destination: { type: "topic" }, inputs: [{ name: "answer", kind: "text" }] },
+        { id: scheduleNodes.output, kind: "output", title: "流程对话", destination: { type: "topic" }, inputs: [{ name: "answer", kind: "text" }] },
       ],
       edges: [{ from: { node: scheduleNodes.step, port: "answer" }, to: { node: scheduleNodes.output, port: "answer" } }],
     },

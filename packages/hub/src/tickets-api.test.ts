@@ -147,7 +147,7 @@ describe("the brain's ticket tools", () => {
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
-    const listed = (await response.json()) as { result: { tools: { name: string }[] } };
+    const listed = (await response.json()) as { result: { tools: { name: string; description: string }[] } };
     expect(listed.result.tools.map((tool) => tool.name)).toEqual([
       "run_command",
       "read_command",
@@ -197,6 +197,9 @@ describe("the brain's ticket tools", () => {
       "search_topic_history",
       "read_seed_material",
     ]);
+    const schedule = listed.result.tools.find((tool) => tool.name === "propose_schedule");
+    expect(schedule?.description).toContain("in Simplified Chinese by default");
+    expect(schedule?.description).toContain("all step outputs are written in English by default");
   });
 
   it("file an issue, list it, read it and stop it, and the page sees each change", async () => {

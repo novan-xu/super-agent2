@@ -507,7 +507,7 @@ Service-triggered schedules use `{ "trigger": "<source>" }` and have no next run
 A single run uses an absolute timestamp and keeps its history after completion.
 The schedule records who confirmed its plan and when.
 
-During an active owner turn, the brain calls `propose_schedule` with an English instruction, which creates a flow or a pending revision of the schedule's flow, and briefly links to it on 流程.
+During an active owner turn, the brain calls `propose_schedule` with a title and instruction in Simplified Chinese by default, which creates a flow or a pending revision of the schedule's flow, and briefly links to it on 流程.
 The owner confirms, edits and confirms, or discards the pending revision on the canvas.
 The hub applies a confirmed revision as a new schedule or revision and posts a confirmation notice in the flow's topic.
 `list_schedules` reads the schedules and the flows with pending revisions, and `pause_schedule`, `resume_schedule` and `delete_schedule` act on a flow's triggers by its ID, whether the brain or a worker runs its step.
@@ -515,6 +515,7 @@ The owner can also create and edit scheduled flows directly on 流程 by choosin
 
 At a due time or on a service trigger the hub records a run and posts its instruction into its topic as a scheduled input.
 The brain takes this input in a dedicated turn and decides what the work needs at that time.
+Its reply to the topic is a step output and follows the step's output language, which defaults to English.
 It can answer directly, call `run_scheduled_light_task`, open a visible task ticket, or file issues and arrange chains and deployments.
 It states defaults for any visible work in that turn.
 New tickets carry the run ID, including chains assembled from tickets of that run.
@@ -1172,7 +1173,8 @@ The sketch retains stable node and port references, and confirming or running st
 Each content save records the pending editor revision and one completion request together, then publishes a notice naming the flow, revision and changes in the project's 流程 conversation.
 Offline requests survive a hub restart, and a newer save retires the earlier queued request for that flow.
 A completion turn must propose against its own latest pending sketch and cannot rebase itself after the owner saves, confirms or discards it.
-The brain fills in titles, port names and kinds, unambiguous wiring, English prompts or commands, parameter schemas and technical settings while keeping the owner's words visible in the description.
+The brain fills in titles, descriptions and prompts in Simplified Chinese by default and keeps the owner's words visible in the node description.
+It also fills in port names and kinds, unambiguous wiring, script commands, parameter schemas and technical settings.
 It reports assumptions or asks about ambiguous choices in the same conversation.
 The canvas shows 正在补全… until a proposal arrives or the turn ends with the sketch still pending, in which case it points the owner to the conversation.
 A brain proposal is a pending revision with its changes highlighted against its parent sketch, and a live update preserves unsaved edits.
@@ -1211,6 +1213,7 @@ The work assignment carries the run plan: the revision's definition, the inputs,
 
 The runner walks the graph in its run order inside one worker session.
 The first turn gives the worker an overview of the flow, and each agent step then arrives as its own prompt with the paths of its inputs, the outputs it must write and a per-step hand-back file.
+Both the worker and the brain receive a standing instruction to write step outputs in English unless the step explicitly specifies another language for an output.
 A step marked to run separately gets a fresh session with only its own prompt, and the flow's session resumes after it.
 Artifacts live in `flow/<node>/` in the run folder: a file output is `<port>.<any extension>`, JSON is `<port>.json`, text is `<port>.txt`, and folders and image sets are folders named after the port.
 After each agent step the runner checks every declared output against its kind and JSON Schema, and a missing or invalid output goes back to the worker with the port named.
@@ -1308,9 +1311,9 @@ A choice that would have been the owner's, made without the owner so that work d
 
 ## Language
 
-Everything written is English: code, issues, pull requests, commits, documents, and what workers are told.
+English is the default for code, issues, pull requests, commits, documents and worker instructions.
 
-Everything the software shows the owner is Chinese, and only Chinese.
+The interface uses Chinese.
 Proper nouns and technical terms may stay as they are.
 
 - The interface's own text comes from one Chinese catalog.
@@ -1318,7 +1321,11 @@ Proper nouns and technical terms may stay as they are.
 - Text an LLM generates for the owner to see is kept twice: the English original, which goes to GitHub and to other LLMs, and a Chinese copy written at the same time by whoever generated it.
   That covers a ticket's title and summary, a worker's report, the brain's guidance, the reason a ticket stopped, and notices.
   The page shows the Chinese copy.
-- The memory is the one exception: it is the owner's own text, kept once, in Chinese, and given to the brain as it is.
+- Memory is the owner's own text, kept once in Chinese and given to the brain as it is.
+- Flow titles and descriptions, node titles and descriptions, and agent prompts default to Simplified Chinese for the owner and workers, including the prompt of a scheduled step the brain runs.
+  Node IDs, port names, script commands, paths and cron fields retain their technical form, and saved flows keep their text until revised.
+  Step outputs default to English, including files, documents, reports, issues, mail drafts, other output-port content and a scheduled step's topic reply.
+  The step prompt can specify another language for any output the owner requests in that language.
 - The brain converses with the owner in Chinese.
 - Raw material is shown as it is: command output, logs, code and diffs.
 

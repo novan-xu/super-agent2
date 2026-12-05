@@ -3,6 +3,8 @@ import { FlowDefinition, FlowId, FlowNodeId, FlowPortName } from "./flows.js";
 import { ModuleBundle } from "./modules.js";
 import { ProjectName } from "./repositories.js";
 
+export const flowStepOutputLanguage = "Write all step outputs in English unless the step's own instructions explicitly specify another language for an output.";
+
 export const flowNodeStates = ["running", "done", "failed", "waiting", "approved", "rejected"] as const;
 export const FlowNodeState = z.enum(flowNodeStates);
 export type FlowNodeState = z.infer<typeof FlowNodeState>;

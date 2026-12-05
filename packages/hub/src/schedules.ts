@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { text } from "@super-agent2/catalog";
-import { openTicketStates, ScheduleFields, ScheduleState, TicketState, type ScheduleList, type ScheduleRun, type ScheduleAction, type ScheduleRecurrence } from "@super-agent2/protocol";
+import { flowStepOutputLanguage, openTicketStates, ScheduleFields, ScheduleState, TicketState, type ScheduleList, type ScheduleRun, type ScheduleAction, type ScheduleRecurrence } from "@super-agent2/protocol";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import type { Chains } from "./chains.js";
@@ -77,7 +77,9 @@ function runPrompt(id: string, fields: ScheduleFields): string {
     ...(fields.repository === undefined ? [] : [`Related repository: ${fields.repository}.`]),
     ...(fields.machine === undefined ? [] : [`Requested work machine: ${fields.machine}.`]),
     "Choose the normal path for this work: answer directly, use run_scheduled_light_task for quiet worker work, or open visible task tickets or issue chains. For code, arrange the chains and any required deployments in this turn. State defaults for every visible ticket this run opens.",
-    "Arrange only work opened by this run and report relevant work that is already pending. The hub starts this run's work at turn end and delivers light-task results here. Summarize the result or arrangement in Chinese in this topic.",
+    "Arrange only work opened by this run and report relevant work that is already pending. The hub starts this run's work at turn end and delivers light-task results here. Summarize the result or arrangement in this topic when you delegate.",
+    flowStepOutputLanguage,
+    "Your reply in this topic is a step output. Pass the output language requirements to any worker producing outputs for this step.",
     `Instruction:\n${fields.instruction}`,
   ].join("\n");
 }

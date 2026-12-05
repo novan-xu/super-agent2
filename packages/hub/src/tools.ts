@@ -852,7 +852,8 @@ function scheduleDefinitions(agentWring: boolean) {
       name: "propose_schedule",
       description: [
         "Read list_schedules first for existing plans and the hub time zone.",
-        "Write the run's scope and limits in English and give the card a short title in the owner's language.",
+        "Write a short title and the instruction, including the run's scope and limits, in Simplified Chinese by default.",
+        "State in the instruction that all step outputs are written in English by default, including the reply posted to the topic, and specify any language the owner requests for a particular output.",
         "Use a five-field numeric cron in hub time, an epoch timestamp in milliseconds, or a registered service name. Pass schedule to revise a plan.",
         "The plan becomes a pending flow revision whose step the brain runs. Confirm or discard it with flow_action only when the owner explicitly asks in the current message.",
       ].join(" "),

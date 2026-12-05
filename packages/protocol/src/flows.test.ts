@@ -294,6 +294,9 @@ describe("scheduled flows", () => {
     const definition = scheduleDefinition(fields);
     expect(isBrainFlow(definition.graph)).toBe(true);
     expect(checkFlowDefinition(definition, { runnable: true }).ok).toBe(true);
+    expect(definition.graph.nodes.find((node) => node.id === "when")).toMatchObject({ title: fields.recurrence.cron });
+    expect(definition.graph.nodes.find((node) => node.id === "topic")).toMatchObject({ title: "流程对话" });
+    expect(scheduleDefinition({ ...fields, recurrence: { at: 1_900_000_000_000 } }).graph.nodes.find((node) => node.id === "when")).toMatchObject({ title: "一次性触发" });
     expect(scheduleOfDefinition(definition, "owner/repo")).toEqual(fields);
     expect(scheduleOfDefinition(definition, "local:rhino")).toEqual({ title: fields.title, instruction: fields.instruction, machine: "mac-mini", recurrence: fields.recurrence });
     for (const recurrence of [{ at: 1_900_000_000_000 }, { trigger: "loom" }]) {
