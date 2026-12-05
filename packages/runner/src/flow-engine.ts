@@ -13,6 +13,7 @@ import {
   flowOutputPreviewLimit,
   flowPreviewImageBytes,
   flowPreviewImageLimit,
+  flowStepOutputLanguage,
   type FlowRunPlan,
   type LocalRunExpected,
   type FlowNodeState,
@@ -316,6 +317,7 @@ function agentPrompt(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode
   return [
     ...(fix === null ? [] : [`[flow] ${fix}`, ""]),
     `[flow] Agent step ${node.id} ${JSON.stringify(node.title)} (${sequence.indexOf(node.id) + 1} of ${sequence.length} agent steps in ${JSON.stringify(plan.definition.title)}).`,
+    flowStepOutputLanguage,
     "",
     node.prompt,
     "",

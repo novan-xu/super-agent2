@@ -565,7 +565,7 @@ describe("the brain's session", () => {
     const request = await programs.gpt.next();
     const planned = await callTool(request.handle.options, "propose_schedule", {
       title: "空间检查",
-      instruction: "Check available disk space.",
+      instruction: "检查可用磁盘空间。",
       recurrence: { at: clock.now() + 60_000 },
     });
     const found = /Schedule proposal for flow ([a-f0-9-]+) is pending as revision ([0-9]+)/.exec(planned);
@@ -587,9 +587,12 @@ describe("the brain's session", () => {
     expect(approval.handle.steers).toEqual([]);
     approval.handle.finish("定时任务已启用。");
     const scheduled = await programs.gpt.next();
-    expect(scheduled.text).toContain("Check available disk space.");
+    expect(scheduled.text).toContain("检查可用磁盘空间。");
+    expect(scheduled.text).toContain("Write all step outputs in English unless the step's own instructions explicitly specify another language for an output.");
+    expect(scheduled.text).toContain("Your reply in this topic is a step output.");
+    expect(scheduled.text).not.toContain("Summarize the result or arrangement in Chinese");
     expect(scheduled.text).not.toContain("解释一下这个设置。");
-    scheduled.handle.finish("磁盘空间充足。");
+    scheduled.handle.finish("There is enough disk space.");
     const nextOwner = await programs.gpt.next();
     expect(nextOwner.text.endsWith("解释一下这个设置。")).toBe(true);
     nextOwner.handle.finish("这个设置控制运行时间。");

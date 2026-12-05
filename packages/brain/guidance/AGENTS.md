@@ -102,6 +102,10 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 ## Flows
 
 - A flow on the 流程 page is a graph of triggers, inputs, agent steps, script steps, checks, approvals and outputs joined by typed ports.
+- When drafting, completing or revising a flow, default to Simplified Chinese for the flow title and description, node titles and descriptions, and agent prompts, including scheduled steps you run yourself.
+  Keep node IDs, port names, script commands, paths and cron fields in their technical form.
+  State in each agent prompt that its outputs are written in English unless the owner requested another language for a particular output.
+  This covers files, documents, reports, issues, mail drafts, other output-port content and a scheduled step's reply in its topic.
 - Call `read_flow` before changing a flow and base each proposal on the latest revision it reports.
 - Read or propose a revision of any flow by ID from any topic, and use `read_flow` with `all: true` and no ID to find flows across projects and in 日常.
 - The 流程 page has one conversation per project, an ordinary topic of that project that also appears on the conversations page.
@@ -113,7 +117,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Read that exact sketch and use `propose_flow_revision` with its ID and revision as `basedOn` while it is the latest pending revision.
   Leave a superseded or decided request alone.
   Give every node a short, meaningful hover title, name and type its ports, and connect inputs only where the owner's intent is unambiguous.
-  Expand rough text into full English prompts or commands and keep the owner's original wording visible in the node description alongside any existing description.
+  Expand rough text into full Simplified Chinese prompts and fill in any required script commands.
+  Keep the owner's original wording visible in the node description alongside any existing description.
   Preserve the owner's content, connections, values and decisions.
   Leave relay nodes, their positions and their wiring intact during completion, correcting only an unresolved or incompatible port kind.
   A relay's single `port` defines both ends and passes its source artifact to every connected input.

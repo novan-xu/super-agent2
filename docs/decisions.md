@@ -5289,3 +5289,15 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   Writing each output as soon as its approval passed would allow partial delivery across sources.
 - Verified originals stay in the existing run-specific backup tree with the approval and source in their path.
   This works for project-level and workstream runs and keeps permanent backup files off the share.
+
+## 2026-12-05 — Flow text and output languages (#609)
+
+- Default flow titles, descriptions and prompts to Simplified Chinese, including the generated titles for a schedule's one-time trigger and topic output.
+  Preserve technical identifiers and keep existing flow revisions as stored.
+  The owner reads and edits the flow on 流程, and technical values still need to work in the same graph.
+  Other options were to keep English flow text or translate saved revisions in bulk.
+
+- Give runner and brain steps the same English output default and let the step's own prompt set a different language for a particular output.
+  Apply the rule to a scheduled step's topic reply and keep the runner's existing step hand-back format.
+  The reply is the scheduled step's declared text output, and an execution-time instruction also covers saved prompts that predate the rule.
+  Other options were to rely on each saved prompt to specify the default or require English for every output regardless of the owner's instruction.
