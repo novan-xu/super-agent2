@@ -76,6 +76,7 @@ import { ScheduleRefused } from "./schedules.js";
 import { randomUUID as newId } from "node:crypto";
 import { createProjectRepositories, type ProjectRepositories } from "./project-repositories.js";
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
+import { contributorOccupant, createContributorWaves } from "./contributor.js";
 import { describeMove, type RepositoryMove } from "./repository-moves.js";
 import { createLocalProjects, declaredOn, type LocalProjects, projectWatchPath } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
@@ -304,6 +305,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     if (repositories.pinForWork(repository)) settingsChanged();
   };
   const accountOf = (repository: string) => repositories.accountOf(repository);
+  const contributor = (repository: string) => repositories.isContributor(repository);
+  const waves = createContributorWaves(database, clock);
   const followed = (move: RepositoryMove) => {
     settingsChanged();
     for (const topic of move.topics) conversations.announce(topic);
@@ -630,6 +633,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         },
         report: (report) => loop?.failed(report),
         accountOf,
+        contributor,
+        waves,
       });
       work.subscribe(told.taskProgress);
     }
@@ -642,6 +647,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       defaults,
       tell: told.tell,
       work: ticketWork,
+      contributor: {
+        occupant: (ticket) => ticket.repository !== null && contributor(ticket.repository) ? contributorOccupant(database, ticket) : undefined,
+        starting: (ticket) => verification?.contributorStarting(ticket),
+      },
     });
     schedules = createSchedules({
       database, clock, conversations, tickets, chains, owner: ownerEmail, ticker: options.scheduleTicker,
@@ -667,6 +676,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       tell: told.tell,
       report: (report) => loop?.failed(report),
       accountOf,
+      contributor,
+      waves,
       moved: (from: string, to: string) => {
         const move = repositories.move(from, to);
         if (move !== undefined) followed(move);

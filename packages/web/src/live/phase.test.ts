@@ -7,6 +7,8 @@ const none = new Map();
 describe("what a ticket's row and panel say", () => {
   it("names the state of the worker, not only the ticket's", () => {
     expect(ticketPhase(ticket(1, { state: "working" }))).toBe("starting");
+    expect(ticketPhase(ticket(1, { state: "delivered", form: "code" }))).toBe("awaitingReview");
+    expect(ticketPhase(ticket(1, { state: "delivered", form: "task" }))).toBe("delivered");
     expect(ticketPhase(ticket(1, { state: "working", beginFailure: "boom" }))).toBe("beginFailed");
     expect(ticketPhase(ticket(1, { state: "working", work: workStatus({ state: "queued" }) }))).toBe("queued");
     expect(ticketPhase(ticket(1, { state: "working", work: workStatus({ state: "preparing" }) }))).toBe("preparing");

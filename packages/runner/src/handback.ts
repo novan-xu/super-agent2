@@ -96,7 +96,7 @@ export function readBranchPullWith(run: ProcessRunner, gh: string): BranchPullRe
 }
 
 export type HandbackOutcome =
-  | { readonly ok: true; readonly outcome: "finished"; readonly pullRequest: number; readonly url: string; readonly closes: readonly number[]; readonly report: GeneratedText; readonly decisions: readonly Decision[];
+  | { readonly ok: true; readonly outcome: "finished"; readonly pullRequest: number; readonly url: string; readonly closes: readonly number[]; readonly report: GeneratedText; readonly decisions: readonly Decision[]; readonly branch: string;
       readonly screenshots?: { readonly head: string; readonly images: readonly HandbackScreenshot[]; readonly newViews: string[] } }
   | { readonly ok: true; readonly outcome: "settled" }
   | { readonly ok: true; readonly outcome: "failed"; readonly report: GeneratedText }
@@ -110,6 +110,12 @@ export interface HandbackCheck extends GitHubContext {
   readonly readClosedIssues: ClosedIssueReader;
   readonly read: PullRequestReader;
   readonly readBranchPull: BranchPullReader;
+  readonly contributor?: ContributorHandback | undefined;
+}
+
+export interface ContributorHandback {
+  readonly pullRequest: number | null;
+  readonly provisional: string;
 }
 
 function listed(numbers: readonly number[]): string {
@@ -182,6 +188,13 @@ async function checkPullHandback(check: HandbackCheck, open: readonly number[], 
   if (typeof state === "string") {
     return { ok: false, problem: `Pull request #${handback.pullRequest} named in the hand-back file could not be read: ${state}` };
   }
+  const contributor = check.contributor;
+  if (contributor?.pullRequest != null && handback.pullRequest !== contributor.pullRequest) {
+    return { ok: false, problem: `This repository works in one wave with one pull request: update the open wave's pull request #${contributor.pullRequest} from ${check.branch} instead of #${handback.pullRequest}, close #${handback.pullRequest} if you opened it, and hand back #${contributor.pullRequest}.` };
+  }
+  if (contributor !== undefined && contributor.pullRequest === null && state.head === contributor.provisional) {
+    return { ok: false, problem: `Pull request #${handback.pullRequest} is from ${contributor.provisional}, the hub's provisional name. Name the branch as the repository's instructions prescribe (git branch -m <name>), push it, open the pull request from it, close #${handback.pullRequest}, and hand back the new number.` };
+  }
   if (state.head !== check.branch) {
     return { ok: false, problem: `Pull request #${handback.pullRequest} is from the branch ${state.head}, not from your branch ${check.branch}. Open the pull request from ${check.branch} and hand back its number.` };
   }
@@ -196,10 +209,17 @@ async function checkPullHandback(check: HandbackCheck, open: readonly number[], 
       problem: `Pull request #${handback.pullRequest} closes none of the open issues of the chain (${listed(open)}). Edit its body so that it has a line "Closes #<number>" for each open issue it resolves (gh pr edit ${handback.pullRequest} --body-file <file>), then write the hand-back file again.`,
     };
   }
+  const unresolved = contributor === undefined ? [] : open.filter((issue) => !state.closes.includes(issue));
+  if (unresolved.length > 0) {
+    return {
+      ok: false,
+      problem: `This repository works in one wave with one pull request, so #${handback.pullRequest} must close every open issue of your chain; it does not close ${listed(unresolved)}. Finish them, add a line "Closes #<number>" for each (gh pr edit ${handback.pullRequest} --body-file <file>), then write the hand-back file again.`,
+    };
+  }
   const images = handback.screenshots ?? [];
   if (images.length > 0 && state.commit === undefined) {
     return { ok: false, problem: `GitHub did not supply the head commit of pull request #${state.number}. Check the pull request and hand in the screenshots again.` };
   }
-  return { ok: true, outcome: "finished", pullRequest: state.number, url: state.url, closes: closing, report: handback.summary, decisions: handback.decisions,
+  return { ok: true, outcome: "finished", pullRequest: state.number, url: state.url, closes: closing, report: handback.summary, decisions: handback.decisions, branch: state.head,
     ...(images.length === 0 || state.commit === undefined ? {} : { screenshots: { head: state.commit, images, newViews: handback.newViews ?? [] } }) };
 }

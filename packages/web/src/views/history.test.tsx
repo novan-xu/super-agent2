@@ -66,7 +66,7 @@ describe("历史", () => {
     const html = render(
       shown([
         ended(3, 3000, { state: "stopped", stopReason: { en: "The owner stopped it", zh: "你停止了它" } }),
-        ended(2, 2000, { state: "delivered", kind: "writing", repository: null, issues: [], title: { en: "Notice", zh: "给邻居的通知" } }),
+        ended(2, 2000, { state: "delivered", form: "task", kind: "writing", repository: null, issues: [], title: { en: "Notice", zh: "给邻居的通知" } }),
         ended(1, 1000),
       ]),
     );
@@ -96,7 +96,7 @@ describe("历史", () => {
     };
     const html = render(
       shown([
-        ended(2, 2000, { state: "delivered", kind: "writing", repository: null, issues: [], title: { en: "Notice", zh: "给邻居的通知" } }),
+        ended(2, 2000, { state: "delivered", form: "task", kind: "writing", repository: null, issues: [], title: { en: "Notice", zh: "给邻居的通知" } }),
         ended(1, 1000, { kind: "fix", pullRequest: 12, pullRequests: [merged] }),
       ]),
     );

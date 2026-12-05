@@ -81,7 +81,7 @@ import { replaceFile } from "./replace-file.js";
 import { screenshotTransferFolder, stageScreenshots } from "./screenshots.js";
 import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./storage.js";
 import { boundaryNote, cachedSandboxProbe, localWriteRoots, type SandboxProbe, writeEnforcement } from "./write-boundary.js";
-import { folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
+import { currentBranch, folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
 import { withFlowBuiltins } from "./distillation.js";
 import { expandModules } from "./modules.js";
 import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
@@ -574,13 +574,21 @@ export function createWorks(options: WorksOptions): Works {
     outstanding: task.issues.filter((issue) => !task.merged?.includes(issue.number)).map((issue) => issue.number),
   });
 
+  const workingBranch = async (work: Work, task: WorkTask): Promise<string> => {
+    if (task.contributor === undefined || !existsSync(work.paths.worktree)) return task.branch;
+    const current = await currentBranch(gitFor(task, work.paths.shared), work.paths.worktree);
+    return current === undefined || current === "HEAD" ? task.branch : current;
+  };
+
   const checkCode = async (work: Work, task: WorkTask, closedOutside?: readonly number[]): Promise<Checked> => {
     const context = issueContext(work, task);
     try {
+      const branch = await workingBranch(work, task);
       const outcome = await checkHandback({
         ...context,
         path: work.paths.handback,
-        branch: task.branch,
+        branch,
+        contributor: task.contributor === undefined ? undefined : { pullRequest: task.contributor.pullRequest, provisional: task.branch },
         closedOutside,
         readClosedIssues,
         read: readPullRequest,
@@ -594,6 +602,10 @@ export function createWorks(options: WorksOptions): Works {
       }
       if (outcome.outcome === "failed") {
         return { ok: true, event: { kind: "failed", failure: "no-pull-request", reason: outcome.report.en, report: outcome.report } };
+      }
+      if (task.contributor !== undefined && work.record.branch !== outcome.branch) {
+        work.record = { ...work.record, branch: outcome.branch };
+        save(work);
       }
       let screenshots;
       if (outcome.screenshots !== undefined) {
@@ -614,6 +626,7 @@ export function createWorks(options: WorksOptions): Works {
           report: outcome.report,
           ...(outcome.decisions.length === 0 ? {} : { decisions: [...outcome.decisions] }),
           ...(screenshots === undefined ? {} : { screenshots }),
+          ...(task.contributor === undefined ? {} : { branch: outcome.branch }),
         },
       };
     } catch (error) {
@@ -666,7 +679,7 @@ export function createWorks(options: WorksOptions): Works {
     if (credentialed === undefined) {
       return null;
     }
-    const ref = work.task === undefined ? "HEAD" : `refs/heads/${work.task.branch}`;
+    const ref = work.task === undefined || work.task.contributor !== undefined ? "HEAD" : `refs/heads/${work.task.branch}`;
     const result = await gitFor(credentialed, work.paths.shared).run(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], work.paths.worktree);
     return result.code === 0 ? result.stdout.trim() : null;
   };
@@ -1805,7 +1818,10 @@ ${output}` },
     if (keep && task !== undefined) {
       emit(work, { kind: "phase", phase: "saving", detail: "Saving the work on the branch" });
       const pushTo = work.paths.shared ? remote(task.repository) : "origin";
-      saved = await saveWork(gitFor(task, work.paths.shared), work.record.branch, work.paths, pushTo).catch((error: unknown) => ({ saved: false, detail: messageOf(error) }));
+      const branch = task.contributor === undefined ? work.record.branch : await workingBranch(work, task).catch(() => task.branch);
+      saved = task.contributor !== undefined && task.contributor.pullRequest === null && branch === task.branch
+        ? { saved: false, detail: "Left the work in the folder: the contributor branch has not been named under the repository's convention yet, so nothing was pushed" }
+        : await saveWork(gitFor(task, work.paths.shared), branch, work.paths, pushTo).catch((error: unknown) => ({ saved: false, detail: messageOf(error) }));
     }
     if (open || (keep && task !== undefined)) {
       if (open) {

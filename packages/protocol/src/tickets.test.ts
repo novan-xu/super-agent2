@@ -128,6 +128,8 @@ describe("ticket states", () => {
     expect(canMoveTicket("task", "working", "verifying")).toBe(false);
     expect(canMoveTicket("task", "verifying", "merged")).toBe(false);
     expect(canMoveTicket("code", "working", "delivered")).toBe(false);
+    expect(canMoveTicket("code", "verifying", "delivered")).toBe(true);
+    expect(canMoveTicket("task", "verifying", "delivered")).toBe(false);
   });
 });
 

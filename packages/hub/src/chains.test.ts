@@ -11,7 +11,8 @@ import {
 } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AccessVerifier } from "./access.js";
-import { type ChainDefaults, type Chains, type ChainSpec, chainFingerprint, createChains } from "./chains.js";
+import { type ChainDefaults, type Chains, type ChainSpec, chainFingerprint, type ContributorStarts, createChains } from "./chains.js";
+import { contributorOccupant } from "./contributor.js";
 import { type HubDatabase, openDatabase } from "./database.js";
 import { TestClock } from "./testing/access.js";
 import { createTicketService, type TicketService, type TicketWork } from "./tickets.js";
@@ -110,7 +111,7 @@ interface Setup {
   readonly told: Told[];
 }
 
-function setup(work?: Partial<TicketWork>, strict = false, machines?: MachineChoice[]): Setup {
+function setup(work?: Partial<TicketWork>, strict = false, machines?: MachineChoice[], contributor?: ContributorStarts): Setup {
   const database = openDatabase({ dataDir, clock });
   opened.push(database);
   const begun: number[] = [];
@@ -129,6 +130,7 @@ function setup(work?: Partial<TicketWork>, strict = false, machines?: MachineCho
       ...(work?.reassign === undefined ? {} : { reassign: work.reassign }),
     },
     tell: (ticket, notice, prompt) => told.push({ ticket, notice, prompt }),
+    ...(contributor === undefined ? {} : { contributor }),
   });
   made.push(chains);
   chains.resume();
@@ -367,6 +369,48 @@ describe("starting", () => {
     expect(state(tickets, 2)).toBe("working");
     await chains.idle();
     expect(begun).toEqual([1, 2]);
+  });
+
+  it("runs the code tickets of a contributor repository one at a time and tells each start", async () => {
+    const starting: number[] = [];
+    let database: HubDatabase | undefined;
+    const contributor: ContributorStarts = {
+      occupant: (ticket) => ticket.repository === sandbox && database !== undefined ? contributorOccupant(database, ticket) : undefined,
+      starting: (ticket) => void starting.push(ticket.id),
+    };
+    const { tickets, chains, begun } = setup(undefined, false, undefined, contributor);
+    database = opened.at(-1);
+    file(tickets, 1);
+    file(tickets, 2);
+    file(tickets, 9, other);
+    chains.arranger.arrange([chain("first", [1]), chain("second", [2]), { name: "third", repository: other, issues: [9] }]);
+    await startOf(chains, 1, 2, 3);
+    expect([state(tickets, 1), state(tickets, 2), state(tickets, 3)]).toEqual(["working", "waiting", "working"]);
+    tickets.move(1, "verifying");
+    expect(state(tickets, 2)).toBe("waiting");
+    tickets.move(1, "delivered");
+    expect(state(tickets, 2)).toBe("working");
+    await chains.idle();
+    expect(begun).toEqual([1, 3, 2]);
+    expect(starting).toEqual([1, 3, 2]);
+  });
+
+  it("lets the next contributor ticket begin when the one before it is stopped", async () => {
+    let database: HubDatabase | undefined;
+    const contributor: ContributorStarts = {
+      occupant: (ticket) => database === undefined ? undefined : contributorOccupant(database, ticket),
+      starting: () => undefined,
+    };
+    const { tickets, chains } = setup(undefined, false, undefined, contributor);
+    database = opened.at(-1);
+    file(tickets, 1);
+    file(tickets, 2);
+    chains.arranger.arrange([chain("first", [1]), chain("second", [2])]);
+    await startOf(chains, 1, 2);
+    expect([state(tickets, 1), state(tickets, 2)]).toEqual(["working", "waiting"]);
+    tickets.move(1, "stopped");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state(tickets, 2)).toBe("working");
   });
 
   it("begins a ticket after a deployment only when the brain reports the deployment", async () => {

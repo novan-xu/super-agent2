@@ -513,7 +513,12 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       pin(id, number);
       hub.tickets.move(id, "waiting");
     }
-    if (index >= 12) {
+    if (index === 22 && repository === repositories[4]) {
+      hub.tickets.move(id, "working");
+      hub.tickets.change((writes) => writes.setPullRequest(id, 41, { en: "The change waits for review", zh: "改动等待审核" }));
+      hub.tickets.move(id, "verifying");
+      hub.tickets.move(id, "delivered");
+    } else if (index >= 12) {
       stopped = id;
       hub.tickets.stop(id, { en: "Done for this season", zh: "本季的工作已经完成" });
     }

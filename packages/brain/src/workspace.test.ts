@@ -31,6 +31,16 @@ describe("the brain's workspace", () => {
     }
   });
 
+  it("tells the brain how to work in a contributor repository and points at the design document for the rules", () => {
+    const startup = source("AGENTS.md");
+    const section = startup.slice(startup.indexOf("## Contributor repositories"), startup.indexOf("## Changing tickets"));
+    expect(section).toContain("docs/design.md#contributor-repositories");
+    expect(section).toContain("Allow-instruction-file-changes: yes");
+    expect(section).toContain("`repository_settings`");
+    expect(section.split("\n").length).toBeLessThan(25);
+    expect(source("deployment.md")).toContain("contributor mode");
+  });
+
   it("puts the guidance back when it is prepared again", () => {
     prepareWorkspace(directory);
     writeFileSync(join(directory, "AGENTS.md"), "Old startup guide");

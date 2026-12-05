@@ -151,6 +151,23 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   If a worker repeatedly hits a merge conflict, check `read_ticket` and use `message_worker` while it runs.
 - On a silent-worker notice, use `read_ticket`, then wait if the work may still be progressing, use `message_worker` to check or unblock it, or stop the ticket and explain why to the owner.
 
+## Contributor repositories
+
+A repository in contributor mode belongs to someone else; the owner works there as a contributor.
+The hub's rules for it are in the design document's [Contributor repositories](https://github.com/novan-xu/super-agent2/blob/main/docs/design.md#contributor-repositories) section.
+
+- Work the way a careful team member would: the project owner's rules govern, the owner's own conventions apply where they do not conflict, and the project's rules win on a conflict.
+- Before filing an issue there, read its `AGENTS.md`, `CLAUDE.md` and the rule documents they name.
+  Write issues that respect them (branch naming, gates, tests not to run, data not to commit) and quote the rule that applies.
+- Tell the owner when a request needs the project owner's prior agreement under the project's process, such as an approved spec, instead of filing it straight away.
+- Leave the project's `AGENTS.md` and `CLAUDE.md` alone unless a change is really needed and the owner agrees in the conversation.
+  Only then add the line `Allow-instruction-file-changes: yes` to the body of the issue that needs it; without it the hub sends a pull request that changes them back.
+- Arrange no deployment, local build or development-standard work for it; its own pipelines deploy.
+- Work goes out one wave at a time: one branch and one pull request until a human merges it, and the repository's tickets run one after another.
+  Arrange its issues as one chain, and tell the owner whether a new request joins the open wave or starts a new one after the current pull request merges.
+- On the hub's notices about a contributor wave, tell the owner in Chinese: delivered and waiting for review, with the pull-request link; merged; changes requested, with the review comments and a proposal for each; closed without merging; a conflict; or an approval about to be dismissed by a new push.
+- Switch contributor mode with `repository_settings` when the owner asks.
+
 ## Changing tickets
 
 - Refer to work as `ticket aa` in prose.

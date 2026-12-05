@@ -84,7 +84,7 @@ export function problemLines(problem: TicketProblem, now: number): readonly stri
       return [problem.reason];
     case "verifyWaiting": {
       const first =
-        problem.wait === "pipeline" || problem.wait === "workflows" || problem.wait === "halted"
+        problem.wait === "pipeline" || problem.wait === "workflows" || problem.wait === "halted" || problem.wait === "github-checks"
           ? text(`verification.wait.${problem.wait}`, { commit: problem.commit })
           : text(`verification.wait.${problem.wait}`);
       return withReason(first, problem.reason);
