@@ -5311,3 +5311,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Create a replacement project flow conversation when the existing one cannot accept the run, keeping the old conversation and its history.
 - **Why:** A run can still start when both the legacy topic and the stored project conversation are unavailable for its ticket.
 - **Other options:** Wait until the existing conversation accepts tickets or put each affected run in its own conversation.
+
+## 2026-12-05 — Manual flow sync between paired installations (#611)
+
+- **Chosen:** Bind each opted-in flow to one paired installation and request changes in both directions when the owner presses 同步.
+- **Why:** The per-flow choice grants consent for that destination and a single press also retrieves flows created on the other installation.
+- **Other options:** Broadcast NAS flows to every paired machine or require a separate push from each installation.
+
+- **Chosen:** Stage divergent definitions for review, pause triggers on an accepted peer revision, and preserve the peer copy after unlinking or deletion.
+- **Why:** Each installation controls which definition runs locally, and removing one copy preserves the other installation's work.
+- **Other options:** Prefer the latest timestamp, activate imported triggers immediately or propagate deletion.

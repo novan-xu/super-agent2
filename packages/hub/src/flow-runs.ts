@@ -146,6 +146,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
     start: (flow, given, resumeOf) => {
       const detail = flows.get(flow);
       if (detail === undefined) throw new FlowRefused("This flow does not exist.", "not_found");
+      if (detail.sync?.unknownProject) throw new FlowRefused(`Project ${detail.project} is not registered on this installation.`, "conflict");
       const previous = resumeOf === undefined ? undefined : rowOf(resumeOf);
       if (resumeOf !== undefined) {
         const run = previous === undefined ? undefined : runOf(previous);

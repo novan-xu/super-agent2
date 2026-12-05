@@ -1,12 +1,17 @@
 import { text } from "@super-agent2/catalog";
-import type { FlowSummary } from "@super-agent2/protocol";
+import type { FlowPeers, FlowSummary } from "@super-agent2/protocol";
 import { type ReactNode, useState } from "react";
 import { Icon } from "../parts/icons.js";
+import { Switch } from "../ui/Switch.js";
 import { Menu, MenuItem } from "../ui/Menu.js";
 import { projectLabel } from "./ProjectSelect.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 
-export function FlowBrowser({ id, flows, projects, current, select, triggersOnly, toggleFilter, create, importFlow, distil, busy, summary, runBadge, children }: {
+export function FlowBrowser({ id, flows, projects, current, select, triggersOnly, toggleFilter, create, importFlow, distil, busy, summary, runBadge, peers, sync, setSync, syncNotice, children }: {
+  readonly peers: FlowPeers;
+  readonly sync: () => void;
+  readonly setSync: (flow: FlowSummary, peer: string) => void;
+  readonly syncNotice: string;
   readonly id: string;
   readonly flows: readonly FlowSummary[];
   readonly projects: readonly ProjectItem[];
@@ -23,11 +28,14 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
   readonly children?: ReactNode;
 }) {
   const [query, setQuery] = useState("");
+  const [target, setTarget] = useState("");
+  const peer = peers.find((item) => item.name === target) ?? peers[0];
+  const notices = peers.flatMap((item) => item.status === "online" ? [] : [text(`flows.sync.${item.status}`, { peer: item.name })]);
   const needle = query.trim().toLocaleLowerCase();
   const groups = new Map<string, FlowSummary[]>();
   for (const flow of flows) {
     const project = flow.project?.toLowerCase() ?? null;
-    const key = `${project ?? ""}|${flow.workstream ?? ""}`;
+    const key = `${flow.sync?.unknownProject ? flow.sync.peer : ""}|${project ?? ""}|${flow.workstream ?? ""}`;
     if (triggersOnly && flow.triggers.length === 0) continue;
     if (!`${flow.title} ${flow.description} ${flow.project ?? ""} ${projectLabel(project, projects)}`.toLocaleLowerCase().includes(needle)) continue;
     const group = groups.get(key) ?? [];
@@ -51,10 +59,18 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
         {distil === undefined ? null : <MenuItem className="flows-new-distil" onSelect={distil}><Icon name="flow" />{text("flows.newDistil")}</MenuItem>}
       </Menu>
     </div>
+    <div className="flows-sync-bar">
+      <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy || !peer}
+        title={!peer ? text("flows.sync.unpaired") : undefined} onClick={sync}>{text("flows.sync")}</button>
+      {peers.length > 1 ? <select aria-label={text("flows.sync.target")} value={peer?.name} onChange={(event) => setTarget(event.target.value)}>
+        {peers.map((item) => <option key={item.name}>{item.name}</option>)}
+      </select> : null}
+      <span className="muted" role="status">{peer ? [syncNotice, ...notices].filter(Boolean).join(" · ") : text("flows.sync.unpaired")}</span>
+    </div>
     <div className="topic-browser-scroll">
       {[...groups].map(([key, rows]) => <section key={key} className="flows-group">
-        <h3>{projectLabel(rows[0]!.project, projects)}{rows[0]!.workstream ? <span className="flows-group-workstream muted"> · {rows[0]!.workstream === "project" ? text("flows.workstream.project") : text("flows.workstream.badge", { workstream: rows[0]!.workstream })}</span> : null}</h3>
-        <ul className="topic-rows">{rows.map((flow) => <li key={flow.id} className="sidebar-agent-item">
+        <h3>{rows[0]!.sync?.unknownProject ? `${rows[0]!.sync.peer} · ${rows[0]!.project}` : projectLabel(rows[0]!.project, projects)}{rows[0]!.workstream ? <span className="flows-group-workstream muted"> · {rows[0]!.workstream === "project" ? text("flows.workstream.project") : text("flows.workstream.badge", { workstream: rows[0]!.workstream })}</span> : null}</h3>
+        <ul className="topic-rows">{rows.map((flow) => <li key={flow.id} className="sidebar-agent-item flows-sync-row">
           <button type="button" className={`flows-item agent-row${current === flow.id ? " agent-row-active" : ""}`} aria-current={current === flow.id ? "true" : undefined} onClick={() => select(flow.id)}>
             <span className="agent-row-avatar"><span className="topic-avatar-mark"><Icon name="flow" /></span></span>
             <span className="agent-row-copy">
@@ -63,8 +79,13 @@ export function FlowBrowser({ id, flows, projects, current, select, triggersOnly
                 {current === flow.id && runBadge ? <span className="z-badge z-badge-variant-warning-light agent-role-badge">{runBadge}</span> : flow.pending > 0 ? <span className="z-badge z-badge-variant-warning-light agent-role-badge">{text("flows.state.pending")}</span> : null}
               </span></span>
               <span className={flow.triggers.length > 0 ? "agent-row-preview flows-trigger" : "agent-row-preview"} title={summary(flow)}>{summary(flow)}</span>
+              {flow.sync?.lastSynced == null ? null : <small className="agent-row-preview">{text("flows.sync.last", { time: new Date(flow.sync.lastSynced).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) })}</small>}
             </span>
           </button>
+          {peer || flow.sync ? <span className="flows-sync-switch" title={text("flows.sync.switch", { peer: flow.sync?.peer ?? peer!.name, title: flow.title })}>
+            <Switch size="sm" checked={flow.sync?.enabled ?? false} disabled={busy || (!flow.sync?.enabled && !peer)}
+              aria-label={text("flows.sync.switch", { peer: flow.sync?.peer ?? peer!.name, title: flow.title })} onChange={() => setSync(flow, flow.sync?.peer ?? peer!.name)} />
+          </span> : null}
         </li>)}</ul>
       </section>)}
       {groups.size > 0 ? null : <p className="rail-empty">{text(needle || triggersOnly ? "flows.noMatch" : "flows.listEmpty")}</p>}

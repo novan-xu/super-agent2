@@ -1,6 +1,7 @@
 import type { Server } from "node:http";
 import { createPeerQueue, nasPeer, sharedUpdateRepository, type PeerExchange } from "./peer-exchange.js";
 import { createPeerUpdates, type PeerUpdates } from "./peer-updates.js";
+import { createPeerFlows, type PeerFlows } from "./peer-flows.js";
 import { createPeerHandoffs, type PeerHandoffs } from "./peer-handoffs.js";
 import { receivePrinciple } from "./peer-principles.js";
 import { connectToPeer } from "./peer-link.js";
@@ -209,8 +210,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const verifyPeer = accessVerifier?.(config.accessPeerAudience);
   const peerStore = verifyPeer === undefined ? undefined : createPeerStore(database);
   const nas = config.outboundPeer === undefined ? undefined : nasPeer(config.outboundPeer.hub, config.outboundPeer.clientId);
-  const peerQueue = nas !== undefined ? createPeerQueue(database, () => [nas.id])
-    : peerStore === undefined ? undefined : createPeerQueue(database, () => peerStore.list().map(({ clientId }) => clientId));
+  const flowPeers = () => nas !== undefined ? [nas] : (peerStore?.list() ?? []).map(({ name, clientId }) => ({ name, id: clientId }));
+  let peerFlows: PeerFlows;
+  const peerQueue = nas === undefined && peerStore === undefined ? undefined
+    : createPeerQueue(database, () => flowPeers().map(({ id }) => id), (target, payload) => peerFlows.delivered(target, payload));
   let peerExchange: PeerExchange | undefined;
   let peerUpdates: PeerUpdates | undefined;
   let peerHandoffs: PeerHandoffs | undefined;
@@ -357,6 +360,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       }
       queueMicrotask(() => schedules?.changed());
     },
+    unlink: (id) => peerFlows.unlink(id),
     removed: (id) => {
       schedules?.remove(id);
       flowTriggers?.clear(id);
@@ -417,6 +421,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   );
   const flowAction = (flow: string, action: FlowTriggerAction): boolean => {
     if (flows.get(flow) === undefined) return false;
+    if (action === "resume" && flows.resumePeerTriggers(flow)) return true;
     if (schedules?.exists(flow) === true) {
       schedules.change(flow, action);
       if (action === "delete") flows.remove(flow);
@@ -483,10 +488,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       brainSecret, ...(vapidKey === undefined ? [] : [vapidKey]),
       ...(config.outboundPeer === undefined ? [] : [config.outboundPeer.token, config.outboundPeer.clientSecret]),
     ]);
+    peerFlows = createPeerFlows(database, clock, flows, peerQueue, flowPeers, secrets);
     memories = createMemoryService({ database, clock, secrets, ...(peerQueue === undefined ? {} : { peerQueue, proposePrinciples: nas !== undefined }) });
     peerExchange = peerQueue === undefined ? undefined : {
       queue: peerQueue,
       receive: (source, payload) => {
+        if (payload.kind === "flow-copy" || payload.kind === "flow-unlink" || payload.kind === "flow-pull") return peerFlows.receive(source, payload);
         if (payload.kind === "update") return peerUpdates?.receive(payload.commit);
         if (payload.kind === "handoff" || payload.kind === "handoff-reply") return peerHandoffs?.receive(source, payload);
         if (payload.kind === "principle") {
@@ -876,6 +883,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       adoptions: adoptionService,
       refreshRepositories: repositoryDiscovery.refresh,
       flowProjects,
+      peerFlows,
       flows,
       flowRuns,
       flowProposals: proposals,

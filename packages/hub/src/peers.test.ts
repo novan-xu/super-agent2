@@ -728,3 +728,110 @@ it("hands filed issues to the paired installation, which arranges them while the
     rmSync(directory, { recursive: true, force: true });
   }
 }, 35_000);
+
+it("syncs only opted-in confirmed flow definitions both ways through the paired outbox", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "hub-peer-flows-"));
+  const clock = new TestClock();
+  const key = await signingKey("peer-flows");
+  const owner = await assertion({ key, clock, claims: personClaims() });
+  const signed = await assertion({ key, clock, claims: { ...serviceClaims(), aud: [peerAudience], common_name: clientId } });
+  const nas = await startTestHub({ clock, config: { ...testConfig(join(directory, "nas")), accessPeerAudience: peerAudience }, keySource: staticKeySource(keySet(key)) });
+  const edge = await fakeEdge(() => nas, signed);
+  edge.setOnline(false);
+  const token = createPeerStore(nas.database).add({ name: "work-laptop", clientId, accessTokenId: "flows-token" });
+  const localDir = join(directory, "local");
+  const local = await startTestHub({
+    clock, config: { dataDir: localDir, host: "127.0.0.1", port: 0, ownerEmail: "owner@local.invalid", projectFolders: [],
+      brainTokenFile: join(localDir, "brain.token"), outboundPeer: { hub: edge.url, clientId, clientSecret, token } },
+  });
+  const post = async (hub: Hub, path: string, body: object = {}) => {
+    const origin = urlOf(hub.address);
+    const result = await fetch(`${origin}/api/flows${path}`, { method: "POST", headers: { origin, "content-type": "application/json",
+      ...(hub === nas ? { [assertionHeader]: owner } : {}) }, body: JSON.stringify(body) });
+    const reply = await result.json();
+    expect(result.ok, JSON.stringify(reply)).toBe(true);
+    return reply;
+  };
+  const make = (hub: Hub, project: string | null, title: string) => {
+    const flow = hub.flows.create(project, { title, graph: { nodes: [
+      { kind: "trigger", id: "when", title: "Cron", trigger: { type: "cron", cron: "0 8 * * *" } },
+      { kind: "agent", id: "draft", title: "Draft", prompt: "Draft a report. ".repeat(1150), inputs: [], outputs: [] },
+      { kind: "agent", id: "review", title: "Review", prompt: "Review the report. ".repeat(950), inputs: [], outputs: [] },
+    ], edges: [] } });
+    hub.flows.confirm(flow.id, 1);
+    return flow.id;
+  };
+  const edit = (hub: Hub, flow: string, title: string) => {
+    const current = hub.flows.confirmed(flow)!;
+    const updated = hub.flows.propose(flow, { ...current.definition, title }, "brain");
+    hub.flows.confirm(flow, updated.revision);
+  };
+  const wait = (hub: Hub, condition: () => boolean) => new Promise<void>((resolve) => {
+    if (condition()) return resolve();
+    const stop = hub.flows.subscribe(() => { if (condition()) { stop(); resolve(); } });
+  });
+  try {
+    expect(local.localProjects.create({ slug: "device", name: "Device", path: join(localDir, "device") }).ok).toBe(true);
+    const privateFlow = make(local, null, "Only on laptop");
+    const withdrawn = make(local, null, "Withdrawn before delivery");
+    const sensitive = make(local, null, "Do not share embedded credentials");
+    local.flows.confirm(sensitive, local.flows.propose(sensitive, { ...local.flows.confirmed(sensitive)!.definition, description: token }, "brain").revision);
+    await post(local, `/${sensitive}/sync`, { enabled: true });
+    const shared = make(local, "local:device", "Device report");
+    const onNas = make(nas, null, "NAS report");
+    await post(nas, `/${onNas}/sync`, { enabled: true });
+    await post(local, `/${withdrawn}/sync`, { enabled: true });
+    await post(local, `/${shared}/sync`, { enabled: true });
+    const queued = await post(local, "/sync");
+    expect(queued).toMatchObject({ peers: [{ name: "NAS", status: "offline" }], blocked: 1 });
+    await post(local, `/${withdrawn}/sync`, { enabled: false });
+    const rows = local.database.connection.prepare("SELECT target, payload FROM peer_outbox").all();
+    expect(JSON.stringify(rows)).not.toContain(privateFlow);
+    expect(JSON.stringify(rows)).not.toContain(token);
+    expect(JSON.stringify(rows)).not.toContain("Withdrawn before delivery");
+    const target = String(rows[0]!.target);
+    expect(createPeerQueue(local.database, () => [target]).next(target, { updates: true, handoffs: true })).toBeUndefined();
+    edge.setOnline(true);
+    await Promise.all([wait(nas, () => !!nas.flows.get(shared)), wait(local, () => !!local.flows.get(onNas))]);
+    expect(nas.flows.get(privateFlow)).toBeUndefined();
+    expect(nas.flows.get(withdrawn)).toBeUndefined();
+    expect(nas.flows.get(sensitive)).toBeUndefined();
+    expect(nas.flows.confirmed(shared)?.definition).toEqual(local.flows.confirmed(shared)?.definition);
+    expect(nas.flows.get(shared)).toMatchObject({ project: "local:device", sync: { peer: "work-laptop", enabled: true, unknownProject: true },
+      triggers: [{ state: "paused" }], revisions: [{ origin: "peer", peer: "work-laptop" }] });
+    expect(() => nas.flowRuns.start(shared, {})).toThrow(/local:device is not registered/);
+    expect(() => nas.flowAction(shared, "resume")).toThrow(/local:device is not registered/);
+    expect(local.flowAction(onNas, "resume")).toBe(true);
+    expect(local.flows.get(onNas)?.triggers[0]?.state).toBe("active");
+    expect(nas.flowRuns.list(shared)).toEqual([]);
+    edit(local, shared, "Second report");
+    await post(nas, "/sync");
+    await wait(nas, () => nas.flows.get(shared)?.title === "Second report");
+    expect(nas.flows.get(shared)?.latestRevision).toBe(2);
+    expect(local.flows.get(onNas)?.latestRevision).toBe(1);
+    edit(local, shared, "Laptop edit");
+    edit(nas, shared, "NAS edit");
+    await post(nas, "/sync");
+    await wait(local, () => local.flows.get(shared)?.pending === 1);
+    expect(local.flows.confirmed(shared)?.title).toBe("Laptop edit");
+    expect(local.flows.get(shared)?.revisions.at(-1)).toMatchObject({ origin: "peer", conflict: true, state: "pending", title: "NAS edit" });
+    local.flows.discard(shared, local.flows.get(shared)!.latestRevision);
+    await post(local, "/sync");
+    await wait(nas, () => nas.flows.confirmed(shared)?.title === "Laptop edit");
+    await post(local, `/${shared}/sync`, { enabled: false });
+    await wait(nas, () => nas.flows.get(shared)?.sync?.enabled === false);
+    expect(nas.flows.confirmed(shared)?.title).toBe("Laptop edit");
+    await post(local, `/${shared}/sync`, { enabled: true });
+    await post(local, "/sync");
+    await wait(nas, () => nas.flows.get(shared)?.sync?.enabled === true);
+    expect(nas.flows.get(shared)?.latestRevision).toBe(4);
+    local.flows.remove(onNas);
+    await wait(nas, () => nas.flows.get(onNas)?.sync?.enabled === false);
+    expect(nas.flows.get(onNas)?.title).toBe("NAS report");
+  } finally {
+    edge.close();
+    await local.close();
+    await nas.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});

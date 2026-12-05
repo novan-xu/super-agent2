@@ -516,6 +516,12 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flows-group { margin-block: 10px; }
 .flows-group h3 { margin: 0 8px 4px; font-size: var(--text-sm); font-weight: 500; color: var(--muted); }
 .flows-item { border: 0; background: transparent; color: inherit; text-align: start; font: inherit; cursor: pointer; }
+.flows-sync-bar, .flows-sync-row { display: flex; align-items: center; gap: 6px; }
+.flows-sync-bar { padding: 0 10px 6px; flex-wrap: wrap; }
+.flows-sync-bar [role=status] { font-size: 12px; }
+.flows-sync-row .flows-item { flex: 1; min-width: 0; }
+.flows-sync-row .flows-item:has(small) { height: auto; }
+.flows-sync-switch { display: inline-flex; margin-inline-end: 8px; }
 .flows-item .agent-role-badge { flex: none; }
 .flows-project-info { margin: 16px 8px; overflow-wrap: anywhere; font-size: var(--text-sm); color: var(--muted); }
 .flows-project-info summary { cursor: pointer; }

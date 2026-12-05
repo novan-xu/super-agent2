@@ -1877,6 +1877,61 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX flow_revision_completion ON flow_revisions (completion_entry) WHERE completion_entry IS NOT NULL;
     `,
   },
+  {
+    version: 104,
+    sql: `
+      DROP TRIGGER flow_revisions_fixed;
+      DROP TRIGGER flow_revisions_decided;
+      DROP TRIGGER flow_revisions_kept;
+      CREATE TABLE flow_revisions_next (
+        flow TEXT NOT NULL REFERENCES flows (id),
+        revision INTEGER NOT NULL CHECK (revision > 0),
+        definition TEXT NOT NULL,
+        based_on INTEGER,
+        origin TEXT NOT NULL CHECK (origin IN ('editor', 'import', 'brain', 'distillation', 'peer')),
+        proposed_at INTEGER NOT NULL,
+        confirmed_at INTEGER,
+        confirmed_by TEXT,
+        discarded_at INTEGER,
+        completion_entry TEXT,
+        source_name TEXT,
+        peer_conflict INTEGER NOT NULL DEFAULT 0 CHECK (peer_conflict IN (0, 1)),
+        CHECK ((confirmed_at IS NULL) = (confirmed_by IS NULL)),
+        CHECK (confirmed_at IS NULL OR discarded_at IS NULL),
+        PRIMARY KEY (flow, revision)
+      ) STRICT;
+      INSERT INTO flow_revisions_next SELECT flow, revision, definition, based_on, origin, proposed_at, confirmed_at, confirmed_by, discarded_at, completion_entry, NULL, 0 FROM flow_revisions;
+      DROP TABLE flow_revisions;
+      ALTER TABLE flow_revisions_next RENAME TO flow_revisions;
+      CREATE TRIGGER flow_revisions_fixed BEFORE UPDATE OF flow, revision, definition, based_on, origin, proposed_at, source_name, peer_conflict ON flow_revisions
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revisions are immutable');
+      END;
+      CREATE TRIGGER flow_revisions_decided BEFORE UPDATE OF confirmed_at, confirmed_by, discarded_at ON flow_revisions
+      WHEN OLD.confirmed_at IS NOT NULL OR OLD.discarded_at IS NOT NULL
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revision already decided');
+      END;
+      CREATE TRIGGER flow_revisions_kept BEFORE DELETE ON flow_revisions
+      BEGIN
+        SELECT RAISE(ABORT, 'flow revisions are kept');
+      END;
+      CREATE UNIQUE INDEX flow_revision_completion ON flow_revisions (completion_entry) WHERE completion_entry IS NOT NULL;
+      ALTER TABLE flows ADD COLUMN peer_paused INTEGER NOT NULL DEFAULT 0 CHECK (peer_paused IN (0, 1));
+      CREATE TABLE flow_sync (
+        flow TEXT PRIMARY KEY REFERENCES flows (id),
+        target TEXT NOT NULL,
+        peer_name TEXT NOT NULL,
+        received_copy INTEGER NOT NULL CHECK (received_copy IN (0, 1)),
+        state TEXT NOT NULL CHECK (state IN ('on', 'off', 'peer-off')),
+        generation INTEGER NOT NULL DEFAULT 1,
+        seen INTEGER NOT NULL DEFAULT 0,
+        peer_seen INTEGER NOT NULL DEFAULT 0,
+        applied INTEGER,
+        synced_at INTEGER
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
