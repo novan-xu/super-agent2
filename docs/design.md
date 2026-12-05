@@ -1157,6 +1157,7 @@ Double-clicking a wire inserts a relay at the pointer and splits the connection 
 Its output can feed several inputs, all of which resolve to the original artifact when the flow runs.
 Deleting a relay with one destination reconnects that destination to the source, and deleting a branching relay removes its wires.
 Hovering the relay shows its incoming wire's preview.
+Automatic completion may correct a relay's port type and schema while the hub preserves the relay and its connections to neighbouring nodes.
 Dragging a node, relay or selection aligns its bounds to nearby edges and centres, aligns connected ports horizontally and centres equal gaps between neighbours.
 Guides appear within six screen pixels at any zoom, and holding Alt allows free placement.
 Each wire shows its endpoints on hover and includes a bounded excerpt of the source port's output when the selected run recorded one.
