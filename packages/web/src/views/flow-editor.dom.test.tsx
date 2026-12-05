@@ -43,6 +43,7 @@ function fakeApi() {
     return {
       id, project: "local:rhino", title: latest.definition.title, description: "", latestRevision: revisions.length, confirmedRevision: confirmed,
       pending: revisions.filter((revision) => revision.state === "pending").length, topic: "topic-1", scheduled: false, triggers: [], createdAt: 1, updatedAt: 1,
+      ...(latest.origin === "editor" && latest.basedOn !== null && latest.state === "pending" ? { completion: "pending" as const } : {}),
       revisions: revisions.map((revision, index) => ({
         revision: index + 1, title: revision.definition.title, origin: revision.origin, basedOn: revision.basedOn, proposedAt: 1,
         confirmedAt: revision.state === "confirmed" ? 2 : null, confirmedBy: revision.state === "confirmed" ? "owner@example.com" : null, discardedAt: null, state: revision.state,
@@ -72,7 +73,7 @@ function fakeApi() {
     },
     propose: (_flow, definition, basedOn) => {
       calls.push(`propose ${basedOn}`);
-      const checked = checkFlowDefinition(definition);
+      const checked = checkFlowDefinition(definition, { sketch: true });
       if (!checked.ok) return Promise.resolve({ ok: false, error: "invalid_flow" });
       revisions.push({ definition: checked.definition, state: "pending", origin: "editor", basedOn });
       return ok({ flow: detail(), revision: revisions.length });
@@ -243,6 +244,7 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   await click(inputs.querySelector(".flow-add-port")!);
   await choose(inputs.querySelector("select")!, "file");
   await click(outputs.querySelector(".flow-add-port")!);
+  await choose(outputs.querySelector("select")!, "text");
   expect(problems()).toBe(text("flows.problems", { count: 2 }));
   await choose(host.querySelector<HTMLSelectElement>(".flow-node[data-node='agent-1'] select[name='connect-input_1']")!, "input-1.file");
   await settle();
@@ -268,6 +270,57 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect([...host.querySelectorAll(".flows-revision .z-badge")].map((chip) => chip.textContent)).toEqual([
     text("flows.state.confirmed"), text("flows.origin.editor"), text("flows.state.superseded"), text("flows.origin.editor"),
   ]);
+});
+
+it("reloads a completed sketch, highlights the brain's edits and keeps the owner's wording visible", async () => {
+  const fake = fakeApi();
+  const start = { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } } as const;
+  await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [start], edges: [] } });
+  await fake.api.confirm(id, 1);
+  const step = { id: "plan", kind: "agent", title: "", prompt: "", description: "整理模型", inputs: [], outputs: [{ name: "summary", kind: "untyped" }] } as const;
+  await fake.api.propose(id, { title: "Flow", graph: { nodes: [start, step], edges: [] } }, 1);
+  const props = { projects, selected: "local:rhino", localProjects: [], machines: [], flow: id, api: fake.api };
+  await act(async () => root.render(<FlowsView {...props} />));
+  await settle();
+  expect(host.querySelector(".flows-status")?.textContent).toContain(text("flows.completing"));
+  expect(button(text("flows.confirm", { revision: 2 })).disabled).toBe(true);
+  fake.brain({ title: "Flow", graph: { nodes: [start, { ...step, title: "整理", prompt: "Organize the model.", inputs: [], outputs: [{ name: "summary", kind: "text" }] }], edges: [] } });
+  await act(async () => root.render(<FlowsView {...props} update={{ type: "flows.changed", project: props.selected, flow: id }} />));
+  await settle();
+  const node = host.querySelector(".flow-node[data-node='plan']")!;
+  expect(node.classList.contains("is-changed")).toBe(true);
+  expect(node.querySelector(".flow-node-description")?.textContent).toBe(step.description);
+  expect(host.querySelector(".flows-status")?.textContent).not.toContain(text("flows.completing"));
+  await click(button(text("flows.confirm", { revision: 3 })));
+  expect(fake.calls.at(-1)).toBe("confirm 3");
+});
+
+it("preserves a local edit made while a live revision is loading", async () => {
+  const fake = fakeApi();
+  const definition: FlowDefinition = { title: "Flow", graph: { nodes: [{ id: "step", kind: "agent", title: "Plan", prompt: "Plan.", inputs: [], outputs: [] }], edges: [] } };
+  await fake.api.create("local:rhino", definition);
+  const paused = Promise.withResolvers<void>();
+  let slow = false;
+  const api: FlowApi = { ...fake.api, flow: async (...args) => {
+    if (slow) await paused.promise;
+    return fake.api.flow(...args);
+  } };
+  const props = { projects, selected: "local:rhino", localProjects: [], machines: [], flow: id, api };
+  await act(async () => root.render(<FlowsView {...props} />));
+  await settle();
+  slow = true;
+  fake.brain({ ...definition, title: "Completed" });
+  await act(async () => root.render(<FlowsView {...props} update={{ type: "flows.changed", project: props.selected, flow: id }} />));
+  const field = host.querySelector<HTMLTextAreaElement>("textarea.flow-node-content")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Also list changes.");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => paused.resolve());
+  await settle();
+  expect(field.value).toBe("Also list changes.");
+  expect(host.querySelector(".flows-status")?.textContent).toContain(text("flows.unsaved"));
+  expect(host.querySelector(".flows-reload")?.textContent).toContain(text("flows.newerRevision", { revision: 2 }));
 });
 
 it("shows a brain revision as pending with its changes highlighted until the owner discards it", async () => {

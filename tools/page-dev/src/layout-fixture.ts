@@ -245,7 +245,7 @@ function seedFlows(hub: Hub, project: string): void {
 }
 
 function seedFolderTriggers(hub: Hub, project: string, weekly: string): void {
-  const drawings = hub.flows.create(project, {
+  const definition: FlowDefinition = {
     title: "图纸到达",
     workstream: "drawings",
     graph: {
@@ -259,8 +259,11 @@ function seedFolderTriggers(hub: Hub, project: string, weekly: string): void {
         { from: { node: "read", port: "notes" }, to: { node: "tell", port: "notes" } },
       ],
     },
-  });
+  };
+  const drawings = hub.flows.create(project, definition);
   hub.flows.confirm(drawings.id, 1);
+  hub.flows.propose(drawings.id, { ...definition, graph: { ...definition.graph, nodes: definition.graph.nodes.map((node) =>
+    node.kind === "agent" ? { ...node, prompt: "核对图纸，再列出改动的楼层", outputs: [...node.outputs, { name: "floors", kind: "untyped" }] } : node) } }, "editor", 1);
   const archive = hub.flows.create(project, {
     title: "周报后归档",
     graph: {

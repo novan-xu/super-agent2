@@ -5264,3 +5264,9 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Show a read-only summary for nested run settings and warn about placeholders on their individual fields.
 - **Why:** Owners can edit flat settings directly and keep structured data intact when saving a revision.
 - **Other options:** Add a recursive form editor and prompt about placeholders each time a run starts.
+
+## 2026-12-04 — Flow completion on save (#592)
+
+- **Chosen:** Send each saved sketch for completion immediately and retire superseded requests for that flow.
+- **Why:** A single save gets an immediate response, and a late reply cannot replace a newer sketch or an owner's decision.
+- **Other options:** Wait ten seconds after the last save or let the brain rebase a stale proposal.

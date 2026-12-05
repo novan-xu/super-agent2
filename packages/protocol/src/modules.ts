@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  ConcretePortKind,
   FlowInputPort,
   type FlowNode,
   FlowOutputPort,
@@ -51,8 +52,8 @@ export const ModuleManifest = z.strictObject({
   title: z.string().trim().min(1).max(120),
   description: z.string().trim().min(1).max(4000),
   node: ModuleNodeTemplate,
-  inputs: z.array(FlowInputPort).max(16),
-  outputs: z.array(FlowOutputPort).max(16),
+  inputs: z.array(FlowInputPort.extend({ kind: ConcretePortKind })).max(16),
+  outputs: z.array(FlowOutputPort.extend({ kind: ConcretePortKind })).max(16),
   parameters: z.array(ModuleParameter).max(32).default([]),
   tools: z.array(FlowToolGroup).max(20).optional(),
   platform: z.enum(["windows", "macos", "any"]).optional(),

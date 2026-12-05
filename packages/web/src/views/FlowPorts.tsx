@@ -1,10 +1,10 @@
 import { text } from "@super-agent2/catalog";
-import { FlowPortName, type FlowGraph, type FlowInputPort, type FlowNode, type FlowPortKind, flowInputs, flowOutputs, flowPortKinds } from "@super-agent2/protocol";
+import { compatiblePortKinds, FlowPortName, type FlowGraph, type FlowInputPort, type FlowNode, type FlowPortKind, flowInputs, flowOutputs, flowPortKinds } from "@super-agent2/protocol";
 import { useState } from "react";
 import { compatibleOutputs, type FlowEditAction } from "../live/flow-editor.js";
 import { Icon, type IconName } from "../parts/icons.js";
 
-const portIcon: Record<FlowPortKind, IconName> = { file: "doc", folder: "folder", json: "braces", text: "text", images: "picture" };
+const portIcon: Record<FlowPortKind, IconName> = { untyped: "question", file: "doc", folder: "folder", json: "braces", text: "text", images: "picture" };
 
 export function FlowPorts({ node, side, graph, readOnly, pending, connected, dispatch }: {
   readonly node: FlowNode; readonly side: "input" | "output"; readonly graph: FlowGraph; readonly readOnly: boolean;
@@ -25,7 +25,7 @@ export function FlowPorts({ node, side, graph, readOnly, pending, connected, dis
     let n = 1;
     while (ports.some((port) => port.name === `${side}_${n}`)) n++;
     const name = `${side}_${n}`;
-    setPorts([...ports, { name, kind: "text" }]);
+    setPorts([...ports, { name, kind: "untyped" }]);
     setEditing(name);
     setDuplicate(false);
   };
@@ -40,7 +40,7 @@ export function FlowPorts({ node, side, graph, readOnly, pending, connected, dis
   return <div className={`flow-ports flow-ports--${side}`}>
     {ports.map((port) => {
       const key = `${node.id}:${port.name}`;
-      const target = pending !== null && input && pending.from.node !== node.id && pending.portKind === port.kind;
+      const target = pending !== null && input && pending.from.node !== node.id && compatiblePortKinds(pending.portKind, port.kind);
       const origin = pending !== null && !input && pending.from.node === node.id && pending.from.port === port.name;
       const label = `${port.name} · ${text(`flows.port.${port.kind}`)}`;
       return <div key={port.name} className="flow-port" title={label}>

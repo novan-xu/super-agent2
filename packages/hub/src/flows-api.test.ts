@@ -253,6 +253,56 @@ describe("flow conversations and brain tools", () => {
     return { conversation: topic, turn };
   }
 
+  it("queues the newest offline sketch and lets the brain complete it once for owner confirmation", async () => {
+    const flow = await create();
+    await call("POST", `/api/flows/${flow.id}/revisions/1/confirm`, {});
+    const topic = await projectConversation("local:rhino");
+    const endpoint = `/api/flows/${flow.id}/revisions`;
+    const step = { ...agentStep, title: "", prompt: "", description: "整理模型", inputs: [{ name: "model" }] };
+    const sketch = { title: "First sketch", graph: { nodes: [...graph().nodes, step], edges: graph().edges } };
+    expect((await call("POST", endpoint, { definition: sketch, basedOn: 1 })).status).toBe(201);
+    const saved = await call("POST", endpoint, { definition: { ...sketch, title: "Latest sketch" }, basedOn: 2 });
+    expect(await saved.json()).toMatchObject({ flow: { completion: "pending", confirmedRevision: 1 }, revision: 3 });
+    const revision = hub.flows.revision(flow.id, 3)!;
+    expect(revision.definition.graph.nodes.at(-1)).toMatchObject({ prompt: "", inputs: [{ name: "model", kind: "untyped" }] });
+    expect((await call("POST", `${endpoint}/3/confirm`, {})).status).toBe(422);
+    const { link, inputs } = capturingBrain();
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]!.text).toContain("basedOn 3");
+    expect(inputs[0]!.text).toContain("Latest sketch");
+    const turn = { conversation: topic, turn: randomUUID() };
+    link.receive({ type: "turn.started", ...turn, provider: "gpt", model: "test", inputs: [inputs[0]!.id] });
+    const completed = await requestBrainTool(hub, "propose_flow_revision", { flow: flow.id, basedOn: 3, patch: { replaceNodes: [{ ...agentStep, description: step.description }], addEdges: [summaryEdge] } }, turn);
+    expect(completed.isError, completed.text).toBe(false);
+    expect(inputs).toHaveLength(1);
+    expect(hub.flows.get(flow.id)?.completion).toBeUndefined();
+    expect(hub.flows.revision(flow.id, 4)).toMatchObject({ origin: "brain", basedOn: 3, state: "pending", problems: [] });
+    expect(hub.flows.confirmed(flow.id)?.revision).toBe(1);
+    expect((await call("POST", `${endpoint}/4/confirm`, {})).status).toBe(200);
+  });
+
+  it("refuses stale completion turns even against a fresh base and signals an unresolved request", async () => {
+    const flow = await create();
+    const topic = await projectConversation("local:rhino");
+    const { link, inputs } = capturingBrain();
+    const save = (title: string, basedOn: number) => call("POST", `/api/flows/${flow.id}/revisions`, { definition: { title, graph: graph() }, basedOn });
+    await save("First", 1);
+    const first = { conversation: topic, turn: randomUUID() };
+    link.receive({ type: "turn.started", ...first, provider: "gpt", model: "test", inputs: [inputs[0]!.id] });
+    await save("Second", 2);
+    for (const basedOn of [2, 3]) {
+      const refused = await requestBrainTool(hub, "propose_flow_revision", { flow: flow.id, basedOn, patch: { title: "Stale" } }, first);
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain("superseded");
+    }
+    link.receive({ type: "turn.finished", ...first, outcome: "completed", reason: null });
+    expect(hub.flows.get(flow.id)?.completion).toBe("pending");
+    const second = { conversation: topic, turn: randomUUID() };
+    link.receive({ type: "turn.started", ...second, provider: "gpt", model: "test", inputs: [inputs[1]!.id] });
+    link.receive({ type: "turn.finished", ...second, outcome: "completed", reason: null });
+    expect(hub.flows.get(flow.id)).toMatchObject({ latestRevision: 3, completion: "needs-review" });
+  });
+
   it("creates flows without a topic of their own and keeps one conversation per project", async () => {
     const flow = await create();
     const second = await create({ title: "Second", graph: graph() });

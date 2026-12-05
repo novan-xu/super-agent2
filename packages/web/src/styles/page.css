@@ -658,6 +658,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flow-node-copy { min-width: 0; margin: 0 6px; padding: 8px; border-radius: var(--radius-md); background: var(--flow-field); }
 .flow-node-content { display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; font-size: var(--text-sm); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 textarea.flow-node-content { field-sizing: content; resize: none; user-select: text; }
+.flow-node-description { display: block; margin-top: 4px; color: var(--muted); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .flow-node-note { margin: 5px 10px 0; min-width: 0; overflow: hidden; color: var(--muted); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
 .flow-ports { display: grid; align-content: start; min-width: 0; }
 .flow-port { position: relative; display: flex; align-items: center; min-width: 0; height: var(--flow-port-height); font-size: var(--text-xs); }

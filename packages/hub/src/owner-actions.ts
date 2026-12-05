@@ -267,8 +267,8 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     repositoryChanged(flowProjects?.setPinned(given.project, given.pinned)), withSettings);
   add("flow_action", "order", "POST", "/api/flows/order", FlowOrderChange.strict(), (_, given) =>
     repositoryChanged(flowProjects?.setOrder(given.projects), () => refusal(409, "pinned_set_changed")), withSettings);
-  add("flow_action", "create", "POST", "/api/flows", FlowCreate, (_, given) =>
-    flows === undefined ? missing() : ok({ flow: flows.create(given.project, given.definition, given.origin) }, 201));
+  add("flow_action", "create", "POST", "/api/flows", FlowCreate, (_, given, context) =>
+    flows === undefined ? missing() : ok({ flow: flows.create(given.project, given.definition, given.origin ?? (context.source === "brain" ? "brain" : "editor")) }, 201));
   add("topic_action", "open_flow_topic", "POST", "/api/flows/:flow/open", empty, ({ flow }) => {
     const found = flows?.get(flow);
     if (found === undefined) return missing();
@@ -286,9 +286,9 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     flows.layout(flow, given.node, given.position);
     return ok({});
   });
-  add("flow_action", "propose_revision", "POST", "/api/flows/:flow/revisions", FlowPropose, ({ flow }, given) => {
+  add("flow_action", "propose_revision", "POST", "/api/flows/:flow/revisions", FlowPropose, ({ flow }, given, context) => {
     if (flows === undefined) return missing();
-    const result = flows.propose(flow, given.definition, "editor", given.basedOn);
+    const result = flows.propose(flow, given.definition, context.source === "brain" ? "brain" : "editor", given.basedOn, turn(context)?.id);
     return ok({ flow: result.flow, revision: result.revision }, 201);
   });
   add("flow_action", "import_revision", "POST", "/api/flows/:flow/import", z.unknown().refine((value) => value !== undefined), ({ flow }, given) => {

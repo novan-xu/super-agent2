@@ -167,6 +167,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const [libraryName, setLibraryName] = useState("");
   const [selectedRun, setSelectedRun] = useState<number | null>(null);
   const [runForm, setRunForm] = useState<Record<string, string> | null>(null);
+  const editorRef = useRef(editor);
+  editorRef.current = editor;
   const loadedFlow = useRef<string | null>(null);
   const loadRequest = useRef(0);
   const layoutWrites = useRef(Promise.resolve());
@@ -191,7 +193,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     return () => { live = false; };
   }, [api, update]);
 
-  const load = useCallback(async (id: string, force: boolean) => {
+  const load = useCallback(async (id: string, force: boolean | "clean") => {
     if (activeFlow.current !== id) return;
     const request = ++loadRequest.current;
     const answer = await api.flow(id, loadedFlow.current !== id);
@@ -206,7 +208,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     setAllFlows((current) => current.some((item) => item.id === id) ? current.map((item) => item.id === id ? found : item) : [...current, found]);
     setDefinitions(map);
     const latest = map.get(found.latestRevision);
-    if (latest !== undefined && (force || loadedFlow.current !== id)) {
+    if (latest !== undefined && (loadedFlow.current !== id || force === true || (force === "clean" && !editorRef.current.dirty))) {
       dispatch({ type: "load", definition: latest });
       loadedFlow.current = id;
       setBase(found.latestRevision);
@@ -220,7 +222,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
 
   useEffect(() => {
     if (flowUpdate === undefined || flow === undefined) return;
-    void load(flow, !editor.dirty);
+    void load(flow, "clean");
   }, [flowUpdate]);
 
   useEffect(() => {
@@ -285,7 +287,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const pending = latest?.state === "pending" ? latest : undefined;
   const confirmedDefinition = detail?.confirmedRevision === null || detail === null ? undefined : definitions.get(detail.confirmedRevision);
   const newer = detail !== null && base !== null && detail.latestRevision !== base;
-  const diff = pending !== undefined && !editor.dirty && !newer ? flowDiff(confirmedDefinition?.graph, editor.draft.graph) : null;
+  const parent = pending?.origin === "brain" ? detail?.revisions.find((revision) => revision.revision === pending.basedOn) : undefined;
+  const diffBase = parent?.origin === "editor" && parent.state === "pending" ? definitions.get(parent.revision) : confirmedDefinition;
+  const diff = pending !== undefined && !editor.dirty && !newer ? flowDiff(diffBase?.graph, editor.draft.graph) : null;
 
   const run = async (work: () => Promise<Answer<unknown>>, after?: () => void) => {
     setBusy(true);
@@ -308,7 +312,11 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const create = (template?: FlowDefinition) => run(() => createFlow(template));
   const save = () => detail === null ? undefined : run(async () => {
     const answer = await api.propose(detail.id, editor.draft, base ?? detail.latestRevision);
-    if (answer.ok) await load(detail.id, true);
+    if (answer.ok && activeFlow.current === detail.id) {
+      setBase(answer.value.revision);
+      if (editorRef.current.draft === editor.draft) dispatch({ type: "load", definition: editor.draft });
+      await load(detail.id, "clean");
+    }
     return answer;
   });
   const decide = (action: "confirm" | "discard") => detail === null || pending === undefined ? undefined : run(async () => {
@@ -523,7 +531,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </div>}
         </div>
         {detail === null ? null : <div className="flows-status" role="status">
-          {pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: text(`flows.origin.${pending.origin}`) })}</span>
+          {detail.completion && pending && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text(detail.completion === "pending" ? "flows.completing" : "flows.completionReview")}</span>
+            : pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: text(`flows.origin.${pending.origin}`) })}</span>
             : detail.confirmedRevision === null ? <span className="z-badge z-badge-variant-secondary">{text("flows.notRunnable")}</span>
               : <span className="z-badge z-badge-variant-primary-light">{text("flows.runnable", { revision: detail.confirmedRevision })}</span>}
           {shownRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span>}
