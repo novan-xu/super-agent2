@@ -289,7 +289,7 @@ export const messages = {
   "flows.proposals.deletionGroup": "{folder}：{files} 个文件，{size}",
   "flows.destination.source-write-back": "写回已登记的源文件",
   "flows.run.writeBack": "批准后覆盖的原件",
-  "flows.run.writeBackFile": "{target} · {size} B",
+  "flows.run.writeBackFile": "{target} · {size} 字节",
   "flows.run.noWriteBack": "源文件内容未变，无需写回。",
   "flows.destination.project-path": "项目里的文件或文件夹",
   "flows.destination.transfer": "传输",

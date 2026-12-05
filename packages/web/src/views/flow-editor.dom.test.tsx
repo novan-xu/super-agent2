@@ -406,7 +406,7 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   expect(host.querySelector(".flow-node[data-node='review'] .flow-node-run")?.textContent).toBe(text("flows.run.node.waiting"));
   const approval = host.querySelector(".flows-approval")!;
   expect(approval.textContent).toContain("Dear gardener");
-  expect(approval.textContent).toContain("/share/Report.xlsx · 123 B");
+  expect(approval.textContent).toContain("/share/Report.xlsx · 123 字节");
   expect(approval.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw==");
   const comment = approval.querySelector<HTMLTextAreaElement>("textarea")!;
   await act(async () => {
