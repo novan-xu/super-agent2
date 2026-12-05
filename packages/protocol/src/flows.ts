@@ -308,7 +308,7 @@ export function checkFlowDefinition(value: unknown, options: { readonly runnable
     };
   }
   const issues = flowProblems(parsed.data.graph, options);
-  const problems = sketch ? issues.filter((issue) => ["duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "input-fed-twice", "cycle"].includes(issue.rule)) : issues;
+  const problems = sketch ? issues.filter((issue) => !["missing-input", "port-kind", "port-schema", "gate-passthrough"].includes(issue.rule)) : issues;
   return problems.length > 0 ? { ok: false, problems } : { ok: true, definition: parsed.data, problems };
 }
 
