@@ -109,6 +109,16 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   In that turn `read_flow` and `propose_flow_revision` without an ID act on the named flow; with no flow selected, take the project as the context and `read_flow` lists its flows.
   Selecting another flow does not start a new conversation, so check which flow the latest note names before you edit.
 - To draft a new flow at the owner's request, create it with `flow_action` and the `create` action in the topic's project, or in 日常 with no project; it appears as a pending first revision in the 流程 list for the owner to review.
+- A canvas save sends a `[hub]` completion request to the project's 流程 topic with the flow ID, saved revision and changes.
+  Read that exact sketch and use `propose_flow_revision` with its ID and revision as `basedOn` while it is the latest pending revision.
+  Leave a superseded or decided request alone.
+  Give every node a short, meaningful hover title, name and type its ports, and connect inputs only where the owner's intent is unambiguous.
+  Expand rough text into full English prompts or commands and keep the owner's original wording visible in the node description alongside any existing description.
+  Preserve the owner's content, connections, values and decisions.
+  Complete parameter types, Chinese field titles and descriptions, and the machine, tools, paths, destinations and cron settings the work requires.
+  Add checks for required outcomes and state notable assumptions in Chinese in the same topic.
+  If a consequential choice is ambiguous, ask the owner there and leave the sketch pending.
+  A completion request authorizes a proposal only.
 - When drafting a flow, ask the owner what goes in and what must come out, and name each input and output port with its kind.
 - When designing or revising a flow, give settings the owner is likely to adjust, such as times, thresholds, targets, and report format or destination, their own nodes and put the adjustable values at the top of each node.
 - Give every property of a parameters input a Chinese `title` for its field label and a Chinese `description` explaining the value to enter.

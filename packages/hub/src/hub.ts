@@ -331,6 +331,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         triggers: confirmed.graph.nodes.flatMap((node) => node.kind === "trigger" ? [{ node: node.id, trigger: node.trigger, state: status?.state ?? "paused", nextAt: status?.nextAt ?? null }] : []),
       };
     },
+    completion: {
+      write: (entry, topic, title, revision, changes, prompt) => conversations.writePromptNotice(entry, topic, text("flows.completionNotice", { title, revision, changes }), prompt, "hub"),
+      publish: (entry) => conversations.publishPromptNotice(entry),
+    },
     confirmed: (flow, definition) => {
       const fields = scheduleOfDefinition(definition, flow.project);
       if (fields !== undefined) {
@@ -530,6 +534,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         report: options.report ?? ((line) => process.stderr.write(`${line}
 `)),
       },
+    });
+    conversations.subscribe((event) => {
+      if (event.type === "turn" && event.turn.state !== "running") flows.completionTurnEnded(event.turn.id);
     });
     todos = createTodos(database, clock, conversations);
     const told = conversations;

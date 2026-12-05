@@ -1159,7 +1159,17 @@ The canvas details panel holds the flow title and description, run history, appr
 The page runs the same validation as the hub and marks the nodes and edges a problem concerns.
 Saving proposes a revision based on the revision the canvas loaded, and confirm and discard act on the latest pending revision.
 The revision history shows each revision's state, origin and a summary of the nodes and edges it added, removed or changed.
-A pending revision is shown with the nodes and edges it adds or changes highlighted against the confirmed revision.
+An editor save may leave port kinds unspecified, required inputs unwired, and prompts or commands empty.
+The sketch retains stable node and port references, and confirming or running still requires a complete, valid definition.
+Each content save records the pending editor revision and one completion request together, then publishes a notice naming the flow, revision and changes in the project's 流程 conversation.
+Offline requests survive a hub restart, and a newer save retires the earlier queued request for that flow.
+A completion turn must propose against its own latest pending sketch and cannot rebase itself after the owner saves, confirms or discards it.
+The brain fills in titles, port names and kinds, unambiguous wiring, English prompts or commands, parameter schemas and technical settings while keeping the owner's words visible in the description.
+It reports assumptions or asks about ambiguous choices in the same conversation.
+The canvas shows 正在补全… until a proposal arrives or the turn ends with the sketch still pending, in which case it points the owner to the conversation.
+A brain proposal is a pending revision with its changes highlighted against its parent sketch, and a live update preserves unsaved edits.
+Other pending revisions show changes against the confirmed revision.
+Only editor content saves request completion, so imports, layout changes and the brain's own proposals do not start another turn.
 A phone shows the list, a read-only canvas with one-finger pan and pinch zoom, the steps in run order and pending revision decisions, and can switch to the flow conversation.
 
 The conversation on 流程 is always available, with or without a selected flow and before the project has any flow.

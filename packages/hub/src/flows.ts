@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { text } from "@super-agent2/catalog";
 import {
   checkFlowDefinition,
   FlowDefinition,
+  FlowSketch,
+  flowDiff,
+  flowEdgeKey,
   FlowExport,
   flowExportFormat,
   type FlowPosition,
@@ -31,6 +35,7 @@ const FlowRow = z.object({
   id: z.string(), project: z.string().transform((value) => value === "" ? null : value), topic: z.string().nullable(), schedule_topic: z.string().nullable(), confirmed_revision: z.number().int().nullable(), created_at: z.number().int(), updated_at: z.number().int(),
 });
 const RevisionRow = z.object({
+  completion_entry: z.string().nullable(),
   flow: z.string(), revision: z.number().int(), definition: z.string(), based_on: z.number().int().nullable(), origin: FlowOrigin,
   proposed_at: z.number().int(), confirmed_at: z.number().int().nullable(), confirmed_by: z.string().nullable(), discarded_at: z.number().int().nullable(),
 });
@@ -43,6 +48,10 @@ interface FlowOptions {
   readonly project: (name: string) => string | undefined;
   readonly topic: (title: string, project: string | null) => string;
   readonly describe?: ((id: string, confirmed: FlowDefinition | undefined) => { readonly scheduled: boolean; readonly triggers: FlowTriggerInfo[] }) | undefined;
+  readonly completion?: {
+    write(entry: string, topic: string, title: string, revision: number, changes: string, prompt: string): void;
+    publish(entry: string): void;
+  };
   readonly confirmed?: ((flow: { readonly id: string; readonly project: string | null; readonly topic: string | null }, definition: FlowDefinition) => void) | undefined;
   readonly removed?: ((id: string) => void) | undefined;
   readonly problems?: ((definition: FlowDefinition) => FlowProblem[]) | undefined;
@@ -86,7 +95,7 @@ export interface Flows {
   confirmed(id: string): FlowRevision | undefined;
   create(project: string | null, definition: unknown, origin?: FlowOrigin, topic?: string): FlowDetail;
   remove(id: string): boolean;
-  propose(id: string, definition: unknown, origin: FlowOrigin, basedOn?: number): { readonly flow: FlowDetail; readonly revision: number };
+  propose(id: string, definition: unknown, origin: FlowOrigin, basedOn?: number, turn?: string): { readonly flow: FlowDetail; readonly revision: number };
   layout(id: string, node: string, position: FlowPosition): void;
   confirm(id: string, revision: number): FlowDetail;
   discard(id: string, revision: number): FlowDetail;
@@ -96,10 +105,11 @@ export interface Flows {
   forTopic(topic: string): FlowSummary | undefined;
   conversation(project: string | null): string;
   topicOf(id: string): string;
+  completionTurnEnded(turn: string): void;
   announce(flow: string): void;
 }
 
-export function createFlows({ database, clock, owner, project, topic, describe, confirmed: onConfirmed, removed, problems: problemsOf, declared }: FlowOptions): Flows {
+export function createFlows({ database, clock, owner, project, topic, describe, completion, confirmed: onConfirmed, removed, problems: problemsOf, declared }: FlowOptions): Flows {
   const { connection } = database;
   const selectFlow = connection.prepare("SELECT * FROM flows WHERE id = ? AND deleted = 0");
   const selectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 ORDER BY created_at, rowid");
@@ -108,8 +118,11 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
   const selectRevisions = connection.prepare("SELECT * FROM flow_revisions WHERE flow = ? ORDER BY revision");
   const selectRevision = connection.prepare("SELECT * FROM flow_revisions WHERE flow = ? AND revision = ?");
   const insertFlow = connection.prepare("INSERT INTO flows (id, project, schedule_topic, created_at, updated_at) VALUES (?, ?, ?, ?, ?)");
-  const insertRevision = connection.prepare(`INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at)
-    VALUES (?, (SELECT coalesce(max(revision), 0) + 1 FROM flow_revisions WHERE flow = ?), ?, ?, ?, ?) RETURNING revision`);
+  const insertRevision = connection.prepare(`INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at, completion_entry)
+    VALUES (?, (SELECT coalesce(max(revision), 0) + 1 FROM flow_revisions WHERE flow = ?), ?, ?, ?, ?, ?) RETURNING revision`);
+  const completionTurn = connection.prepare("SELECT t.state FROM conversation_entries e JOIN turns t ON t.id = e.turn_id WHERE e.id = ?");
+  const turnSketches = connection.prepare("SELECT r.flow, r.revision FROM conversation_entries e JOIN flow_revisions r ON r.completion_entry = e.id WHERE e.turn_id = ? ORDER BY r.revision");
+  const retireNotice = connection.prepare("UPDATE conversation_entries SET prompt = NULL, taken = NULL WHERE id = ? AND taken = 0");
   const confirmRevision = connection.prepare("UPDATE flow_revisions SET confirmed_at = ?, confirmed_by = ? WHERE flow = ? AND revision = ?");
   const discardRevision = connection.prepare("UPDATE flow_revisions SET discarded_at = ? WHERE flow = ? AND revision = ?");
   const selectByTopic = connection.prepare("SELECT * FROM flows WHERE topic = ? AND deleted = 0 ORDER BY created_at DESC, rowid DESC LIMIT 1");
@@ -138,7 +151,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     for (const listener of listeners) listener(flow, name);
   };
 
-  const definitionOf = (row: RevisionRow): FlowDefinition => FlowDefinition.parse(JSON.parse(row.definition));
+  const definitionOf = (row: RevisionRow): FlowDefinition => FlowSketch.parse(JSON.parse(row.definition));
   const withLayout = (id: string, definition: FlowDefinition): FlowDefinition => {
     const rows = z.array(z.object({ node: z.string(), x: z.number(), y: z.number() })).parse(selectLayout.all(id));
     const positions = new Map(rows.map(({ node, x, y }) => [node, { x, y }]));
@@ -197,17 +210,23 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
   const detail = (id: string): FlowDetail => {
     const row = flowRow(id);
     const revisions = revisionsOf(id);
-    return { ...summary(row, revisions), revisions: revisions.map((revision) => summaryOf(revision, row.confirmed_revision)) };
+    const latest = revisions.at(-1)!;
+    let completion: FlowDetail["completion"];
+    if (latest.completion_entry !== null && stateOf(latest, row.confirmed_revision) === "pending") {
+      const turn = completionTurn.get(latest.completion_entry);
+      completion = turn === undefined || turn["state"] === "running" ? "pending" : "needs-review";
+    }
+    return { ...summary(row, revisions), ...(completion && { completion }), revisions: revisions.map((revision) => summaryOf(revision, row.confirmed_revision)) };
   };
-  const valid = (value: unknown, runnable = false, owner: string | null | undefined = undefined): FlowDefinition => {
-    const checked = checkFlowDefinition(value, { runnable });
+  const valid = (value: unknown, runnable = false, owner: string | null | undefined = undefined, sketch = false): FlowDefinition => {
+    const checked = checkFlowDefinition(value, { runnable, sketch });
     const bound = !checked.ok || owner === undefined ? [] : bindingProblems(checked.definition, owner, owner === null ? undefined : declared?.(owner));
     const problems = !checked.ok ? checked.problems : [...bound, ...(runnable ? problemsOf?.(checked.definition) ?? [] : [])];
     if (!checked.ok || problems.length > 0) throw new FlowRefused(`The flow is not valid: ${problems.map((problem) => `${problem.rule}: ${problem.message}`).join(" ")}`, "invalid", problems);
     return checked.definition;
   };
-  const addRevision = (id: string, definition: FlowDefinition, origin: FlowOrigin, basedOn: number | null): number =>
-    z.object({ revision: z.number().int() }).parse(insertRevision.get(id, id, JSON.stringify(definition), basedOn, origin, clock.now())).revision;
+  const addRevision = (id: string, definition: FlowDefinition, origin: FlowOrigin, basedOn: number | null, entry: string | null = null): number =>
+    z.object({ revision: z.number().int() }).parse(insertRevision.get(id, id, JSON.stringify(definition), basedOn, origin, clock.now(), entry)).revision;
 
   const conversationOf = (resolved: string | null): string => {
     const key = resolved ?? "";
@@ -226,23 +245,45 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     return found;
   };
 
-  const propose = (id: string, value: unknown, origin: FlowOrigin, basedOn?: number) => {
-    const definition = valid(value, false, flowRow(id).project);
+  const propose = (id: string, value: unknown, origin: FlowOrigin, basedOn?: number, turn?: string) => {
     const result = transaction(() => {
       const row = flowRow(id);
       const last = revisionsOf(id).at(-1)!;
       const latest = last.revision;
+      const request = turn === undefined ? undefined : turnSketches.all(turn).findLast((item) => item["flow"] === id);
+      if (request && (request["revision"] !== latest || basedOn !== latest || stateOf(last, row.confirmed_revision) !== "pending")) {
+        throw new FlowRefused("This completion request has been superseded or decided. Leave the newer revision to its own request.", "conflict");
+      }
       if (basedOn !== undefined && basedOn !== latest) throw new FlowRefused(`The flow changed since revision ${basedOn}; read revision ${latest} and propose again.`, "conflict");
+      const definition = valid(value, request !== undefined, row.project, origin === "editor" || origin === "import");
       const before = definitionOf(last);
       const withoutPositions = (item: FlowDefinition) => ({ ...item, graph: { ...item.graph, nodes: item.graph.nodes.map(({ position: _position, ...node }) => node) } });
-      if (isDeepStrictEqual(withoutPositions(before), withoutPositions(definition))) {
+      const completesSketch = origin === "brain" && last.completion_entry !== null && stateOf(last, row.confirmed_revision) === "pending";
+      if (!completesSketch && isDeepStrictEqual(withoutPositions(before), withoutPositions(definition))) {
         for (const node of definition.graph.nodes) if (node.position !== undefined) saveLayout.run(id, node.id, node.position.x, node.position.y);
         return { project: row.project, revision: latest };
       }
-      const revision = addRevision(id, definition, origin, basedOn ?? latest);
+      retireNotice.run(last.completion_entry);
+      const entry = origin === "editor" && completion ? randomUUID() : null;
+      const revision = addRevision(id, definition, origin, basedOn ?? latest, entry);
+      if (entry && completion) {
+        const diff = flowDiff(before.graph, definition.graph);
+        const fields = (["title", "description", "workstream"] as const).filter((field) => before[field] !== definition[field]);
+        const changes = { fields, ...diff, addedEdges: diff.addedEdges.map(flowEdgeKey), removedEdges: diff.removedEdges.map(flowEdgeKey) };
+        const prompt = [
+          `[hub] Complete the owner's saved sketch for flow ${JSON.stringify(definition.title)} (ID ${id}), revision ${revision}.`,
+          `Changes since revision ${latest}: ${JSON.stringify(changes).slice(0, 2000)}`,
+          `Read this flow by ID. If revision ${revision} is still latest and pending, use propose_flow_revision with flow ${id} and basedOn ${revision}.`,
+          "Follow the flow completion guidance. Preserve owner content and choices. Explain assumptions in Chinese in this topic, or ask here if intent is ambiguous. Never confirm the revision or retry against a newer base.",
+        ].join("\n");
+        const counts = text("flows.diff", { added: diff.added.length, removed: diff.removed.length, changed: diff.changed.length, edgesAdded: diff.addedEdges.length, edgesRemoved: diff.removedEdges.length });
+        const summary = [...fields.map((field) => text(`flows.field.${field}`)), counts].join(" · ");
+        completion.write(entry, conversationOf(row.project), definition.title, revision, summary, prompt);
+      }
       touch.run(clock.now(), id);
-      return { project: row.project, revision };
+      return { project: row.project, revision, entry };
     });
+    if (result.entry) completion?.publish(result.entry);
     announce(id, result.project);
     return { flow: detail(id), revision: result.revision };
   };
@@ -280,7 +321,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     create: (name, value, origin = "editor", given) => {
       const resolved = name === null ? null : project(name);
       if (resolved === undefined) throw new FlowRefused(`Project ${name} is not registered.`, "not_found");
-      const definition = valid(value, false, resolved);
+      const definition = valid(value, false, resolved, origin === "import");
       const id = randomUUID();
       transaction(() => {
         const now = clock.now();
@@ -303,6 +344,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
         if (state !== "pending") throw new FlowRefused(`Revision ${revision} is ${state} and cannot be confirmed.`, "conflict");
         const definition = valid(definitionOf(found), true, row.project);
         const now = clock.now();
+        retireNotice.run(found.completion_entry);
         confirmRevision.run(now, owner, id, revision);
         setConfirmed.run(revision, now, id);
         onConfirmed?.({ id, project: row.project, topic: row.schedule_topic ?? row.topic ?? conversationOf(row.project) }, definition);
@@ -317,6 +359,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
         const found = revisionRow(id, revision);
         const state = stateOf(found, row.confirmed_revision);
         if (state !== "pending") throw new FlowRefused(`Revision ${revision} is ${state} and cannot be discarded.`, "conflict");
+        retireNotice.run(found.completion_entry);
         discardRevision.run(clock.now(), id, revision);
         touch.run(clock.now(), id);
         return row.project;
@@ -335,7 +378,7 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       if (!parsed.success) {
         throw new FlowRefused("The file is not a Super Agent flow export.", "invalid", [{ rule: "schema", message: "The file must be a flow export with format super-agent2/flow and version 1." }]);
       }
-      valid(parsed.data.flow);
+      valid(parsed.data.flow, false, undefined, true);
       const checked = FlowExport.safeParse(file);
       if (!checked.success) throw new FlowRefused("The flow export has unexpected fields.", "invalid", [{ rule: "schema", message: checked.error.issues[0]?.message ?? "Unexpected fields." }]);
       return propose(id, checked.data.flow, "import");
@@ -344,11 +387,19 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       const row = FlowRow.optional().parse(selectFlow.get(id));
       if (row === undefined) return false;
       transaction(() => {
+        retireNotice.run(revisionsOf(id).at(-1)?.completion_entry ?? null);
         deleteFlow.run(clock.now(), id);
         removed?.(id);
       });
       announce(id, row.project);
       return true;
+    },
+    completionTurnEnded: (turn) => {
+      for (const item of turnSketches.all(turn)) {
+        const id = z.string().parse(item["flow"]);
+        const row = FlowRow.optional().parse(selectFlow.get(id));
+        if (row) announce(id, row.project);
+      }
     },
     announce: (id) => {
       const row = FlowRow.optional().parse(selectFlow.get(id));

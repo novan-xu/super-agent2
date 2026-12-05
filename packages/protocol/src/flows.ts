@@ -9,7 +9,7 @@ export const FlowNodeId = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);
 export type FlowNodeId = z.infer<typeof FlowNodeId>;
 export const FlowPortName = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/);
 export type FlowPortName = z.infer<typeof FlowPortName>;
-export const flowPortKinds = ["file", "folder", "json", "text", "images"] as const;
+export const flowPortKinds = ["file", "folder", "json", "text", "images", "untyped"] as const;
 export const FlowPortKind = z.enum(flowPortKinds);
 export type FlowPortKind = z.infer<typeof FlowPortKind>;
 export const flowNodeKinds = ["trigger", "input", "agent", "script", "check", "approval", "output", "module"] as const;
@@ -34,7 +34,11 @@ export function workPath(projectRoot: string, workstreamRoot: string | undefined
 
 const Title = z.string().trim().min(1).max(120);
 const Note = z.string().trim().max(2000);
-const Command = z.string().trim().min(1).max(4000);
+export const ConcretePortKind = FlowPortKind.exclude(["untyped"]);
+
+export function compatiblePortKinds(a: FlowPortKind, b: FlowPortKind): boolean {
+  return a === b || a === "untyped" || b === "untyped";
+}
 
 export const FlowOutputPort = z.strictObject({
   name: FlowPortName,
@@ -49,9 +53,6 @@ export const FlowInputPort = FlowOutputPort.extend({
   default: z.json().optional(),
 });
 export type FlowInputPort = z.infer<typeof FlowInputPort>;
-
-const Inputs = z.array(FlowInputPort).max(16);
-const Outputs = z.array(FlowOutputPort).max(16);
 
 export const FlowTrigger = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("manual") }),
@@ -98,29 +99,38 @@ export const FlowToolGroup = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$
 export const FlowPosition = z.strictObject({ x: z.number().finite().min(-100_000).max(100_000), y: z.number().finite().min(-100_000).max(100_000) });
 export type FlowPosition = z.infer<typeof FlowPosition>;
 
-const Base = { id: FlowNodeId, title: Title, description: Note.optional(), position: FlowPosition.optional() };
+function nodeSchema(sketch: boolean) {
+  const kind = sketch ? FlowPortKind.default("untyped") : ConcretePortKind;
+  const Inputs = z.array(FlowInputPort.extend({ kind })).max(16);
+  const Outputs = z.array(FlowOutputPort.extend({ kind })).max(16);
+  const content = (max: number) => z.string().trim().min(sketch ? 0 : 1).max(max);
+  const inputSource = sketch ? z.union([FlowInputSource, z.strictObject({ type: z.literal("owner"), ask: content(2000), attachment: z.boolean().optional() })]) : FlowInputSource;
+  const Base = { id: FlowNodeId, title: sketch ? z.string().trim().max(120).default("") : Title, description: Note.optional(), position: FlowPosition.optional() };
 
-export const FlowNode = z.discriminatedUnion("kind", [
-  z.strictObject({ ...Base, kind: z.literal("trigger"), trigger: FlowTrigger, outputs: Outputs.optional() }),
-  z.strictObject({ ...Base, kind: z.literal("input"), source: FlowInputSource, outputs: Outputs }),
-  z.strictObject({
-    ...Base, kind: z.literal("agent"), prompt: z.string().trim().min(1).max(20_000), inputs: Inputs, outputs: Outputs,
-    tools: z.array(FlowToolGroup).max(20).optional(), machine: z.string().trim().min(1).max(100).optional(),
-    requirements: z.array(z.string().trim().min(1).max(100)).max(20).optional(), separateSession: z.boolean().optional(),
-    executor: z.enum(["worker", "brain"]).optional(),
-  }),
-  z.strictObject({
-    ...Base, kind: z.literal("script"), command: Command, parameters: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(4000)).optional(),
-    inputs: Inputs, outputs: Outputs, machine: z.string().trim().min(1).max(100).optional(),
-  }),
-  z.strictObject({ ...Base, kind: z.literal("check"), command: Command, pass: z.strictObject({ exitCode: z.number().int().min(0).max(255) }), inputs: Inputs, outputs: Outputs.optional() }),
-  z.strictObject({ ...Base, kind: z.literal("approval"), summary: z.string().trim().min(1).max(4000), images: FlowPortName.optional(), inputs: Inputs, outputs: Outputs.optional() }),
-  z.strictObject({ ...Base, kind: z.literal("output"), destination: FlowOutputDestination, inputs: Inputs }),
-  z.strictObject({
-    ...Base, kind: z.literal("module"), module: ModulePin, parameters: z.record(ModuleParameterName, z.json()).optional(),
-    inputs: Inputs, outputs: Outputs, machine: z.string().trim().min(1).max(100).optional(),
-  }),
-]);
+  return z.discriminatedUnion("kind", [
+    z.strictObject({ ...Base, kind: z.literal("trigger"), trigger: FlowTrigger, outputs: Outputs.optional() }),
+    z.strictObject({ ...Base, kind: z.literal("input"), source: inputSource, outputs: Outputs }),
+    z.strictObject({
+      ...Base, kind: z.literal("agent"), prompt: content(20_000), inputs: Inputs, outputs: Outputs,
+      tools: z.array(FlowToolGroup).max(20).optional(), machine: z.string().trim().min(1).max(100).optional(),
+      requirements: z.array(z.string().trim().min(1).max(100)).max(20).optional(), separateSession: z.boolean().optional(),
+      executor: z.enum(["worker", "brain"]).optional(),
+    }),
+    z.strictObject({
+      ...Base, kind: z.literal("script"), command: content(4000), parameters: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,63}$/), z.string().max(4000)).optional(),
+      inputs: Inputs, outputs: Outputs, machine: z.string().trim().min(1).max(100).optional(),
+    }),
+    z.strictObject({ ...Base, kind: z.literal("check"), command: content(4000), pass: z.strictObject({ exitCode: z.number().int().min(0).max(255) }), inputs: Inputs, outputs: Outputs.optional() }),
+    z.strictObject({ ...Base, kind: z.literal("approval"), summary: content(4000), images: FlowPortName.optional(), inputs: Inputs, outputs: Outputs.optional() }),
+    z.strictObject({ ...Base, kind: z.literal("output"), destination: FlowOutputDestination, inputs: Inputs }),
+    z.strictObject({
+      ...Base, kind: z.literal("module"), module: ModulePin, parameters: z.record(ModuleParameterName, z.json()).optional(),
+      inputs: Inputs, outputs: Outputs, machine: z.string().trim().min(1).max(100).optional(),
+    }),
+  ]);
+}
+
+export const FlowNode = nodeSchema(false);
 export type FlowNode = z.infer<typeof FlowNode>;
 
 export const FlowEndpoint = z.strictObject({ node: FlowNodeId, port: FlowPortName });
@@ -132,6 +142,8 @@ export const FlowGraph = z.strictObject({ nodes: z.array(FlowNode).max(200), edg
 export type FlowGraph = z.infer<typeof FlowGraph>;
 
 export const FlowDefinition = z.strictObject({ title: Title, description: z.string().trim().max(4000).optional(), workstream: TicketWorkstream.optional(), graph: FlowGraph });
+
+export const FlowSketch = FlowDefinition.extend({ graph: FlowGraph.extend({ nodes: z.array(nodeSchema(true)).max(200) }) });
 
 export function flowSources(definition: Pick<FlowDefinition, "graph">): string[] {
   const names = definition.graph.nodes.flatMap((node) => {
@@ -284,17 +296,19 @@ export function isBrainFlow(graph: FlowGraph): boolean {
   return graph.nodes.some((node) => node.kind === "agent" && node.executor === "brain");
 }
 
-export function checkFlowDefinition(value: unknown, options: { readonly runnable?: boolean } = {}):
+export function checkFlowDefinition(value: unknown, options: { readonly runnable?: boolean; readonly sketch?: boolean } = {}):
   | { readonly ok: true; readonly definition: FlowDefinition; readonly problems: FlowProblem[] }
   | { readonly ok: false; readonly problems: FlowProblem[] } {
-  const parsed = FlowDefinition.safeParse(value);
+  const sketch = options.sketch === true && !options.runnable;
+  const parsed = (sketch ? FlowSketch : FlowDefinition).safeParse(value);
   if (!parsed.success) {
     return {
       ok: false,
       problems: parsed.error.issues.slice(0, 20).map((issue) => ({ rule: "schema" as const, path: issue.path.map(String).join("."), message: `${issue.path.map(String).join(".") || "flow"}: ${issue.message}` })),
     };
   }
-  const problems = flowProblems(parsed.data.graph, options);
+  const issues = flowProblems(parsed.data.graph, options);
+  const problems = sketch ? issues.filter((issue) => !["missing-input", "port-kind", "port-schema", "gate-passthrough"].includes(issue.rule)) : issues;
   return problems.length > 0 ? { ok: false, problems } : { ok: true, definition: parsed.data, problems };
 }
 
@@ -302,7 +316,7 @@ export const flowExportFormat = "super-agent2/flow";
 export const FlowExport = z.strictObject({
   format: z.literal(flowExportFormat),
   version: z.literal(1),
-  flow: FlowDefinition,
+  flow: FlowSketch,
   source: z.strictObject({ flow: FlowId, revision: z.number().int().positive(), project: ProjectName.nullable() }).optional(),
 });
 export type FlowExport = z.infer<typeof FlowExport>;
@@ -326,7 +340,7 @@ export const FlowRevisionSummary = z.object({
 });
 export type FlowRevisionSummary = z.infer<typeof FlowRevisionSummary>;
 
-export const FlowRevision = FlowRevisionSummary.extend({ definition: FlowDefinition, problems: z.array(FlowProblem) });
+export const FlowRevision = FlowRevisionSummary.extend({ definition: FlowSketch, problems: z.array(FlowProblem) });
 export type FlowRevision = z.infer<typeof FlowRevision>;
 
 export const flowTriggerStates = ["active", "paused", "completed"] as const;
@@ -358,7 +372,7 @@ export const FlowSummary = z.object({
 });
 export type FlowSummary = z.infer<typeof FlowSummary>;
 
-export const FlowDetail = FlowSummary.extend({ revisions: z.array(FlowRevisionSummary) });
+export const FlowDetail = FlowSummary.extend({ completion: z.enum(["pending", "needs-review"]).optional(), revisions: z.array(FlowRevisionSummary) });
 export type FlowDetail = z.infer<typeof FlowDetail>;
 
 export const FlowList = z.object({ flows: z.array(FlowSummary) });

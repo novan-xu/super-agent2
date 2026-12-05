@@ -8,6 +8,7 @@ import {
   type FlowNodeKind,
   type FlowOutputPort,
   type FlowPosition,
+  compatiblePortKinds,
   flowInputs,
   flowOrder,
   flowOutputs,
@@ -190,7 +191,7 @@ function change(state: FlowEditor, graph: FlowGraph, selected: FlowSelection = s
 
 export function compatibleOutputs(graph: FlowGraph, target: string, port: FlowInputPort): readonly FlowEndpoint[] {
   return graph.nodes.filter((node) => node.id !== target).flatMap((node) =>
-    flowOutputs(node).filter((output: FlowOutputPort) => output.kind === port.kind).map((output) => ({ node: node.id, port: output.name })));
+    flowOutputs(node).filter((output: FlowOutputPort) => compatiblePortKinds(output.kind, port.kind)).map((output) => ({ node: node.id, port: output.name })));
 }
 
 export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor {
@@ -240,7 +241,7 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       const feedsInput = (edge: FlowEdge) => edge.to.node === action.to.node && edge.to.port === action.to.port;
       const existing = graph.edges.findIndex((edge) => feedsInput(edge) && edge.from.node === action.from.node && edge.from.port === action.from.port);
       if (action.mode === "remove") return editFlow(state, { type: "disconnect", edge: existing });
-      if (output.kind !== input.kind || existing >= 0 || (action.mode === "add" && graph.edges.some(feedsInput))) return state;
+      if (!compatiblePortKinds(output.kind, input.kind) || existing >= 0 || (action.mode === "add" && graph.edges.some(feedsInput))) return state;
       const edges = graph.edges.filter((edge) => !feedsInput(edge));
       edges.push({ from: action.from, to: action.to });
       return change(state, { nodes: graph.nodes, edges }, { edge: edges.length - 1 });

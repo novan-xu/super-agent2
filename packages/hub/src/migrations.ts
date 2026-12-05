@@ -1870,6 +1870,13 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX contributor_waves_open ON contributor_waves (repository) WHERE state = 'open';
     `,
   },
+  {
+    version: 103,
+    sql: `
+      ALTER TABLE flow_revisions ADD COLUMN completion_entry TEXT;
+      CREATE UNIQUE INDEX flow_revision_completion ON flow_revisions (completion_entry) WHERE completion_entry IS NOT NULL;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

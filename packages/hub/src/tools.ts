@@ -1359,7 +1359,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           definition = patched.definition;
         }
         try {
-          const proposed = flows.propose(id, definition, "brain", given.basedOn);
+          const proposed = flows.propose(id, definition, "brain", given.basedOn, turn.id);
           const link = pagePath({ view: "flows", flow: id });
           return { text: `Revision ${proposed.revision} of flow ${id} is pending on the canvas at [流程](${link}). Tell the owner briefly in Chinese what changed. Use flow_action to confirm or discard the revision only at the owner's explicit request.` };
         } catch (error) {
