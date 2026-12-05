@@ -213,8 +213,7 @@ async function checkFlowCanvas(page: Page): Promise<void> {
       for (const fraction of [0.5, 0.35, 0.65]) {
         const spot = wire.getPointAtLength(wire.getTotalLength() * fraction).matrixTransform(matrix);
         if (document.elementFromPoint(spot.x, spot.y) === wire) {
-          const start = wire.getPointAtLength(0).matrixTransform(matrix);
-          return { x: spot.x, y: spot.y, sourceY: start.y, edgeCount: paths.length };
+          return { x: spot.x, y: spot.y, edge: wire.parentElement!.getAttribute("data-edge"), edgeCount: paths.length };
         }
       }
     }
@@ -241,9 +240,17 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   if (!center || distance === null || distance > 2 || edgesAfter !== onWire.edgeCount + 1) {
     throw new Error(`The relay did not split the clicked wire at the pointer: ${JSON.stringify({ pointer, center, distance, edgesBefore: onWire.edgeCount, edgesAfter, scale })}`);
   }
-  await page.mouse.move(center.x, center.y);
+  const dot = relay.locator(".flow-relay-dot");
+  await dot.hover();
   await page.mouse.down();
-  await page.mouse.move(center.x + 12, onWire.sourceY + 1);
+  const target = await canvas.locator(`.flow-edge[data-edge="${onWire.edge}"] .flow-edge-line`).evaluate((line: SVGPathElement) => {
+    const source = line.getPointAtLength(0);
+    const input = line.getPointAtLength(line.getTotalLength());
+    const matrix = line.getScreenCTM()!;
+    const box = line.closest(".flows-board")!.querySelector(".flow-node--relay.is-selected")!.getBoundingClientRect();
+    return { x: box.x + box.width / 2 + 12, y: box.y + box.height / 2 + (source.y - input.y) * matrix.d + 1 };
+  });
+  await page.mouse.move(target.x, target.y);
   await canvas.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
   await page.keyboard.down("Alt");
   await canvas.locator(".flow-snap-guide").first().waitFor({ state: "detached" });
