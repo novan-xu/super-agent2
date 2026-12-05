@@ -52,6 +52,9 @@ function fakeApi() {
   };
   const ok = <T,>(value: T): Promise<Answer<T>> => Promise.resolve({ ok: true, value });
   const api: FlowApi = {
+    peers: () => ok({ peers: [] }),
+    sync: () => ok({ peers: [], blocked: 0 }),
+    setSync: () => ok({ flow: detail() }),
     flows: () => ok({ flows: revisions.length === 0 ? [] : [detail()] }),
     all: () => ok({ flows: revisions.length === 0 ? [] : [detail()] }),
     act: (_flow, action) => {
@@ -816,4 +819,34 @@ it("allows only navigation on a coarse pointer, including pan, pinch and continu
   expect(host.querySelector(".flows-review-confirm")).not.toBeNull();
   expect(host.querySelectorAll(".flow-node")).toHaveLength(1);
   expect(fake.calls.some((call) => call.startsWith("layout"))).toBe(false);
+});
+
+it("opts a single flow into sync and shows an offline request from the list", async () => {
+  const fake = fakeApi();
+  const created = await fake.api.create("local:rhino", { title: "Report", graph: { nodes: [], edges: [] } });
+  if (!created.ok) throw new Error("Could not create a flow");
+  let flow = created.value.flow;
+  const peers = [{ name: "NAS", status: "offline" as const }];
+  const api: FlowApi = {
+    ...fake.api,
+    all: async () => ({ ok: true, value: { flows: [flow], peers } }),
+    sync: async (peer) => { fake.calls.push(`sync ${peer}`); return { ok: true, value: { peers, blocked: 0 } }; },
+    setSync: async (id, enabled, peer) => {
+      fake.calls.push(`set ${id} ${enabled} ${peer}`);
+      flow = { ...flow, sync: { peer, enabled, unknownProject: false, lastSynced: null } };
+      return { ok: true, value: { flow } };
+    },
+  };
+  await act(async () => root.render(<Page api={api} topics={() => undefined} />));
+  await settle();
+  const toggle = host.querySelector<HTMLInputElement>('.flows-list input[role="switch"]')!;
+  expect(toggle.checked).toBe(false);
+  await click(toggle);
+  expect(fake.calls.at(-1)).toBe(`set ${flow.id} true NAS`);
+  expect(toggle.checked).toBe(true);
+  await click(button(text("flows.sync")));
+  expect(fake.calls.at(-1)).toBe("sync NAS");
+  const status = host.querySelector('.flows-sync-bar [role="status"]')?.textContent;
+  expect(status).toContain(text("flows.sync.queued"));
+  expect(status).toContain(text("flows.sync.offline", { peer: "NAS" }));
 });

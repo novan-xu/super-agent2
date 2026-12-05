@@ -146,6 +146,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
     start: (flow, given, resumeOf) => {
       const detail = flows.get(flow);
       if (detail === undefined) throw new FlowRefused("This flow does not exist.", "not_found");
+      if (detail.sync?.unknownProject) throw new FlowRefused(`Project ${detail.project} is not registered on this installation.`, "conflict");
       const previous = resumeOf === undefined ? undefined : rowOf(resumeOf);
       if (resumeOf !== undefined) {
         const run = previous === undefined ? undefined : runOf(previous);
@@ -154,8 +155,10 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
       }
       const revision = previous?.revision ?? detail.confirmedRevision;
       if (revision === null) throw new FlowRefused("Confirm a revision of the flow before running it.", "conflict");
-      const definition = flows.revision(flow, revision)?.definition;
-      if (definition === undefined) throw new FlowRefused("The revision to run is missing.", "not_found");
+      const selected = flows.revision(flow, revision);
+      if (selected === undefined) throw new FlowRefused("The revision to run is missing.", "not_found");
+      if (selected.origin === "peer" && selected.problems.length) throw new FlowRefused(selected.problems.map((item) => item.message).join(" "), "invalid", selected.problems);
+      const definition = selected.definition;
       if (isBrainFlow(definition.graph)) throw new FlowRefused("A flow whose step the brain runs starts only from its trigger.", "conflict");
       const parsed = FlowRunInputs.safeParse(previous === undefined ? given ?? {} : JSON.parse(previous.inputs));
       if (!parsed.success) throw new FlowRefused("The run's inputs are not valid.", "invalid");

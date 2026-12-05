@@ -106,6 +106,9 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Keep node IDs, port names, script commands, paths and cron fields in their technical form.
   State in each agent prompt that its outputs are written in English unless the owner requested another language for a particular output.
   This covers files, documents, reports, issues, mail drafts, other output-port content and a scheduled step's reply in its topic.
+- Enable sync for a flow only when the owner explicitly chooses its paired destination.
+  A synced copy uses local triggers and run history, and a pending peer conflict needs the owner's decision before confirmation or discard.
+  Register a missing project locally before trying to run its received flow.
 - Call `read_flow` before changing a flow and base each proposal on the latest revision it reports.
 - Read or propose a revision of any flow by ID from any topic, and use `read_flow` with `all: true` and no ID to find flows across projects and in 日常.
 - The 流程 page has one conversation per project, an ordinary topic of that project that also appears on the conversations page.

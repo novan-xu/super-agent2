@@ -339,7 +339,7 @@ export const FlowExport = z.strictObject({
 });
 export type FlowExport = z.infer<typeof FlowExport>;
 
-export const flowOrigins = ["editor", "import", "brain", "distillation"] as const;
+export const flowOrigins = ["editor", "import", "brain", "distillation", "peer"] as const;
 export const FlowOrigin = z.enum(flowOrigins);
 export type FlowOrigin = z.infer<typeof FlowOrigin>;
 export const FlowRevisionState = z.enum(["pending", "confirmed", "superseded", "discarded"]);
@@ -349,6 +349,8 @@ export const FlowRevisionSummary = z.object({
   revision: z.number().int().positive(),
   title: z.string(),
   origin: FlowOrigin,
+  peer: z.string().optional(),
+  conflict: z.boolean().optional(),
   basedOn: z.number().int().positive().nullable(),
   proposedAt: z.number().int(),
   confirmedAt: z.number().int().nullable(),
@@ -376,6 +378,7 @@ export type FlowTriggerInfo = z.infer<typeof FlowTriggerInfo>;
 export const FlowSummary = z.object({
   id: FlowId,
   project: ProjectName.nullable(),
+  sync: z.object({ enabled: z.boolean(), peer: z.string(), lastSynced: z.number().int().nullable(), unknownProject: z.boolean() }).optional(),
   workstream: TicketWorkstream.nullable().optional(),
   title: z.string(),
   description: z.string(),
@@ -393,7 +396,10 @@ export type FlowSummary = z.infer<typeof FlowSummary>;
 export const FlowDetail = FlowSummary.extend({ completion: z.enum(["pending", "needs-review"]).optional(), revisions: z.array(FlowRevisionSummary) });
 export type FlowDetail = z.infer<typeof FlowDetail>;
 
-export const FlowList = z.object({ flows: z.array(FlowSummary) });
+export const FlowPeer = z.object({ name: z.string(), status: z.enum(["offline", "unsupported", "online"]) });
+export const FlowPeers = z.array(FlowPeer);
+export type FlowPeers = z.infer<typeof FlowPeers>;
+export const FlowList = z.object({ flows: z.array(FlowSummary), peers: FlowPeers.optional() });
 export type FlowList = z.infer<typeof FlowList>;
 
 export const FlowCreate = z.strictObject({ project: ProjectName.nullable(), definition: z.unknown(), origin: z.literal("import").optional() });

@@ -85,6 +85,7 @@ import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
 import type { FlowProjects } from "./flow-projects.js";
+import type { PeerFlows } from "./peer-flows.js";
 import type { Flows } from "./flows.js";
 import type { FlowProposals } from "./flow-proposals.js";
 import type { ModuleLibrary } from "./module-library.js";
@@ -205,6 +206,7 @@ export interface HubServerOptions {
   readonly refreshRepositories?: () => Promise<void>;
   readonly flowProjects?: FlowProjects;
   readonly flows?: Flows;
+  readonly peerFlows?: PeerFlows;
   readonly flowRuns?: FlowRuns;
   readonly flowProposals?: FlowProposals;
   readonly modules?: ModuleLibrary;
@@ -963,9 +965,13 @@ export function createHubServer(options: HubServerOptions): HubServer {
   };
 
   const serveFlows = async (request: IncomingMessage, response: ServerResponse, path: string, method: string, flows: Flows): Promise<boolean> => {
+    if (path === `${flowsPath}/sync` && method === "GET") {
+      sendJson(response, 200, { peers: options.peerFlows?.peers() ?? [] });
+      return true;
+    }
     if (path === flowsPath && method === "GET") {
       const project = new URL(request.url ?? "/", "http://hub").searchParams.get("project");
-      sendJson(response, 200, { flows: flows.list(project ?? undefined) });
+      sendJson(response, 200, { flows: flows.list(project ?? undefined), peers: options.peerFlows?.peers() });
       return true;
     }
     const legacy = legacyProposalRoute.exec(path);

@@ -100,6 +100,8 @@ Existing memories and new memories without the owner's explicit sharing selectio
 An approved edit to a shared item offers a replacement and retracting it offers removal, each requiring confirmation by the destination owner.
 A retraction withdraws any pending suggestion for that item.
 Records for the exchange contain approved payloads and delivery IDs, while remote page traffic remains outside this storage.
+A manual flow sync queues confirmed definitions and a request for the peer's opted-in definitions on this exchange.
+The receiver commits each delivery receipt with its flow changes, and peers that have not advertised flow support continue exchanging other supported events.
 
 The local brain can draft a cross-project principle for owner approval in 记忆.
 Approval sends the short proposal to the NAS, where it becomes a notice for the brain in the super-agent2 project.
@@ -1106,6 +1108,20 @@ A project check runs before each run and a run check after each hand-back, and a
 A flow expresses work with several inputs and outputs as a graph of nodes on the 流程 page, for a repository or a local project.
 The model, its validation and its export format live in `packages/protocol/src/flows.ts`, and the hub stores flows in `flows` and `flow_revisions`.
 
+A new flow starts with sync off.
+The owner can enable its switch for a paired installation and press 同步 on either installation to exchange the latest confirmed definitions in both directions.
+Each flow keeps its UUID on both installations and each copy has its own revisions, runs and trigger state.
+The payload contains the definition including its title and description, its project key and the link metadata needed to detect concurrent edits.
+Run inputs, approvals, attachments, history and outputs stay on their own installation, and the sender withholds definitions containing recognized credentials.
+Switching sync off or deleting a flow cancels its queued definition and sends an unlink that leaves the other copy in place.
+The flow list shows the switch, last delivery time and peer availability.
+An offline peer receives queued changes after reconnecting.
+
+A received revision names the source installation and arrives with its triggers paused until the owner resumes them locally.
+A definition that diverges from a locally edited revision or encounters a pending local draft becomes a pending conflict for owner review.
+Receiving the same confirmed content again preserves the current revision and trigger state.
+A matching repository maps by name, and a received flow with an unregistered project appears under the peer and project name with runs and trigger activation refused until the project is registered.
+
 Each node has a stable identifier, a title and a kind from a closed list:
 
 - a trigger, started by hand, by a five-field cron time, once at a time, by a service source, by new material in a folder of a local project, or by the end of another flow;
@@ -1127,7 +1143,7 @@ Validation refuses a graph with the failing rule named, from this closed list: `
 A required input needs an edge or a default, and `no-trigger` applies only when a revision is confirmed.
 The run order is a topological order that keeps the listed order between independent nodes.
 
-Every change is a new immutable revision with its origin (the editor, an import, the brain or a consolidation), the revision it was based on and when it was proposed.
+Every change is a new immutable revision with its origin (the editor, an import, the brain, a consolidation or a paired installation), the revision it was based on and when it was proposed.
 SQLite triggers refuse any change to a stored definition, a second decision on a revision, and deleting a revision.
 A flow is runnable only from the revision the owner confirmed last, which records who confirmed it and when.
 A pending revision older than the confirmed one counts as superseded, and the owner can discard a pending revision.

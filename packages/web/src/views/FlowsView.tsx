@@ -6,6 +6,7 @@ import {
   distilFlowDefinition,
   type FlowDefinition,
   type FlowDetail,
+  type FlowPeers,
   FlowExport,
   flowDiff,
   flowEdgeKey,
@@ -156,6 +157,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const [editor, dispatch] = useReducer(editFlow, emptyDefinition, editorOf);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [peers, setPeers] = useState<FlowPeers>([]);
+  const [syncNotice, setSyncNotice] = useState("");
   const listId = useId();
   const sideId = useId();
   const [activityOpen, setActivityOpen] = useState(false);
@@ -190,9 +193,21 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
 
   useEffect(() => {
     let live = true;
-    void api.all().then((answer) => { if (live && answer.ok) setAllFlows(answer.value.flows); });
+    void api.all().then((answer) => { if (live && answer.ok) { setAllFlows(answer.value.flows); setPeers(answer.value.peers ?? []); } });
     return () => { live = false; };
   }, [api, update]);
+
+  useEffect(() => {
+    let live = true;
+    const refresh = async () => {
+      if (document.hidden) return;
+      const answer = await api.peers();
+      if (live && answer.ok) setPeers(answer.value.peers);
+    };
+    const timer = window.setInterval(refresh, 10_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { live = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
+  }, [api]);
 
   const load = useCallback(async (id: string, force: boolean | "clean") => {
     if (activeFlow.current !== id) return;
@@ -208,7 +223,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     setDetail(found);
     setAllFlows((current) => current.some((item) => item.id === id) ? current.map((item) => item.id === id ? found : item) : [...current, found]);
     setDefinitions(map);
-    const latest = map.get(found.latestRevision);
+    const visible = found.revisions.findLast((item) => item.state !== "discarded" && item.state !== "superseded");
+    const latest = map.get(visible?.revision ?? found.latestRevision);
     if (latest !== undefined && (loadedFlow.current !== id || force === true || (force === "clean" && !editorRef.current.dirty))) {
       dispatch({ type: "load", definition: latest });
       loadedFlow.current = id;
@@ -284,7 +300,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   }, [flowUpdate]);
 
   const problems = useMemo(() => checkFlowDefinition(editor.draft, { runnable: true }).problems, [editor.draft]);
-  const latest = detail?.revisions.at(-1);
+  const latest = detail?.revisions.findLast((item) => item.state !== "discarded" && item.state !== "superseded");
   const pending = latest?.state === "pending" ? latest : undefined;
   const completion = pending && !editor.dirty ? detail?.completion : undefined;
   const confirmedDefinition = detail?.confirmedRevision === null || detail === null ? undefined : definitions.get(detail.confirmedRevision);
@@ -302,6 +318,23 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     after?.();
   };
 
+  const sync = (peer: string) => run(async () => {
+    const answer = await api.sync(peer);
+    if (answer.ok) {
+      setPeers(answer.value.peers);
+      setSyncNotice(answer.value.blocked ? text("flows.sync.blocked", { count: answer.value.blocked }) : text("flows.sync.queued"));
+    } else setSyncNotice(failure(answer));
+    return answer;
+  });
+  const setSync = (item: FlowSummary, peer: string) => run(async () => {
+    const answer = await api.setSync(item.id, !item.sync?.enabled, peer);
+    if (answer.ok) {
+      setSyncNotice("");
+      setAllFlows((rows) => rows.map((row) => row.id === item.id ? answer.value.flow : row));
+      if (activeFlow.current === item.id) setDetail(answer.value.flow);
+    } else setSyncNotice(failure(answer));
+    return answer;
+  });
   const createFlow = async (template?: FlowDefinition, origin?: "import") => {
     const definition = template ?? { title: text("flows.newTitle"), graph: { nodes: [newNode("trigger", "trigger-1", { x: 24, y: 24 }, text("flows.node.trigger"))], edges: [] } };
     const answer = await api.create(project?.id ?? null, definition, origin);
@@ -349,6 +382,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   });
 
   const runnable = detail === null || detail.confirmedRevision === null ? undefined : definitions.get(detail.confirmedRevision);
+  const unknownProject = detail?.sync?.unknownProject === true;
   const ownerInputs = runnable?.graph.nodes.flatMap((node) => node.kind === "input" && node.source.type === "owner" ? [{ id: node.id, title: node.title, ask: node.source.ask }] : []) ?? [];
   const startRun = (inputs: Record<string, string>) => detail === null ? undefined : run(async () => {
     const answer = await api.startRun(detail.id, inputs);
@@ -474,6 +508,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         onClick={() => setPhonePane(pane)}>{text(`flows.phone.${pane}`)}</button>)}
     </div>
     <FlowBrowser id={listId} flows={flows} projects={projects} current={flow} select={pick} triggersOnly={triggersOnly} toggleFilter={() => setTriggersOnly(!triggersOnly)}
+      peers={peers} sync={(peer) => void sync(peer)} setSync={(item, target) => void setSync(item, target)} syncNotice={syncNotice}
       busy={busy} create={() => void create()} distil={project?.local === true ? () => void create(distilFlowDefinition()) : undefined}
       importFlow={() => newImporter.current?.click()} summary={flowPreview} runBadge={runBadge}>
       {local === undefined ? null : <details className="flows-project-info"><summary>{local.path}</summary><MachineReach project={local} machines={machines} /></details>}
@@ -504,7 +539,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             <div className="flows-actions">
               {readOnly ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-save" disabled={busy || !editor.dirty} onClick={() => void save()}>{text(busy ? "flows.saving" : "flows.save")}</button>}
               {reviewable ? reviewButtons("flows-confirm", "flows-discard") : null}
-              {detail.scheduled ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-run-start" disabled={busy || runnable === undefined}
+              {detail.scheduled ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-run-start" disabled={busy || runnable === undefined || unknownProject}
                 title={runnable === undefined ? text("flows.run.needsConfirm") : undefined}
                 onClick={() => { if (ownerInputs.length === 0) void startRun({}); else setRunForm(Object.fromEntries(ownerInputs.map((input) => [input.id, ""]))); }}>{text("flows.run.start")}</button>}
             </div>
@@ -533,10 +568,11 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           </div>}
         </div>
         {detail === null ? null : <div className="flows-status" role="status">
+          {unknownProject ? <span className="z-badge z-badge-variant-warning-light">{text("flows.sync.unknown", { project: detail.project ?? "" })}</span> : null}
           {completion ? <span className="flows-completion z-badge z-badge-variant-warning-light">{text(completion === "pending" ? "flows.completing" : "flows.completionReview")}</span>
-            : pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: text(`flows.origin.${pending.origin}`) })}</span>
+            : pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: pending.conflict ? text("flows.sync.conflict", { peer: pending.peer ?? "" }) : pending.peer ?? text(`flows.origin.${pending.origin}`) })}</span>
             : detail.confirmedRevision === null ? <span className="z-badge z-badge-variant-secondary">{text("flows.notRunnable")}</span>
-              : <span className="z-badge z-badge-variant-primary-light">{text("flows.runnable", { revision: detail.confirmedRevision })}</span>}
+              : unknownProject ? null : <span className="z-badge z-badge-variant-primary-light">{text("flows.runnable", { revision: detail.confirmedRevision })}</span>}
           {shownRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span>}
           {editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.unsaved")}</span> : null}
           {completion === "pending" ? null : <span className={problems.length === 0 ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-destructive-light"}>{problems.length === 0 ? text("flows.valid") : text("flows.problems", { count: problems.length })}</span>}
@@ -572,7 +608,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
                 <div className="flows-revision-head">
                   <strong>{text("flows.revisionLine", { revision: revision.revision })}</strong>
                   <span className={stateChip(revision.state)}>{text(`flows.state.${revision.state}`)}</span>
-                  <span className="z-badge z-badge-variant-secondary">{text(`flows.origin.${revision.origin}`)}</span>
+                  <span className="z-badge z-badge-variant-secondary">{revision.conflict ? text("flows.sync.conflict", { peer: revision.peer ?? "" }) : revision.peer ?? text(`flows.origin.${revision.origin}`)}</span>
                 </div>
                 <span className="muted">{diffLine(revision.basedOn === null ? undefined : definitions.get(revision.basedOn), definitions.get(revision.revision))}</span>
               </li>)}
