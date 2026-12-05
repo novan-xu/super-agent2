@@ -5280,3 +5280,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Snap within six screen pixels to node bounds, horizontal connections and equal gaps between neighbours, with Alt for free placement.
 - **Why:** The threshold feels the same at every zoom, and a selected group can move together without changing its internal spacing.
 - **Other options:** Use a fixed distance in graph coordinates or align only to a grid.
+
+## 2026-12-05 — Flow run topic activity and fallback (#610)
+
+- **Chosen:** Count each successful run start as topic activity under the existing idle archive rule.
+- **Why:** A reopened topic stays active for the normal idle window while the run has yet to post its first message.
+- **Other options:** Reopen the topic without marking activity or exempt flow topics from archival.
+
+- **Chosen:** Create a replacement project flow conversation when the existing one cannot accept the run, keeping the old conversation and its history.
+- **Why:** A run can still start when both the legacy topic and the stored project conversation are unavailable for its ticket.
+- **Other options:** Wait until the existing conversation accepts tickets or put each affected run in its own conversation.

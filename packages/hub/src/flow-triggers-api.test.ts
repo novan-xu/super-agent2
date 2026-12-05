@@ -54,13 +54,16 @@ async function post(path: string): Promise<Response> {
 const runs = (flow: string) => hub.flowRuns.list(flow);
 
 describe("flow triggers", () => {
-  it("starts a run at a cron time without a manual start once confirmed, and skips while a run is active", async () => {
+  it("starts a cron run in an archived topic once confirmed and skips while a run is active", async () => {
     const pending = hub.flows.create("local:rhino", definition({ type: "cron", cron: "*/10 * * * *" }));
     expect(hub.flows.get(pending.id)?.triggers).toEqual([]);
     clock.advance(30 * minute);
     hub.flowTriggers.tick();
     expect(runs(pending.id)).toEqual([]);
     hub.flows.confirm(pending.id, 1);
+    const topic = hub.flows.topicOf(pending.id);
+    expect(hub.conversations.archive(topic).ok).toBe(true);
+    expect(hub.conversations.get(topic)?.topicState).toBe("archived");
     const next = hub.flows.get(pending.id)!.triggers[0]!;
     expect(next).toMatchObject({ node: "when-1", state: "active", trigger: { type: "cron", cron: "*/10 * * * *" } });
     expect(next.nextAt).toBeGreaterThan(clock.now());
@@ -70,12 +73,13 @@ describe("flow triggers", () => {
     clock.advance(1);
     hub.flowTriggers.tick();
     expect(runs(pending.id)).toMatchObject([{ revision: 1, state: "waiting" }]);
+    expect(hub.tickets.get(runs(pending.id)[0]!.ticket)?.conversation).toBe(topic);
+    expect(hub.conversations.get(topic)?.topicState).toBe("active");
     expect(hub.flows.get(pending.id)!.triggers[0]!.nextAt).toBe(next.nextAt! + 10 * minute);
 
     clock.advance(10 * minute);
     hub.flowTriggers.tick();
     expect(runs(pending.id)).toHaveLength(1);
-    const topic = hub.flows.topicOf(pending.id);
     expect(hub.conversations.entries(topic).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("跳过") });
     expect((await post(`/api/tickets/${runs(pending.id)[0]!.ticket}/stop`)).status).toBe(202);
     clock.advance(10 * minute);

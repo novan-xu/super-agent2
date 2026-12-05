@@ -365,7 +365,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     problems: (definition) => moduleLibrary?.problems(definition) ?? [],
     topic: (title, project) => {
       const id = storeTopic(database, clock.now(), title, { repository: project });
-      if (project !== null) workStarted(project);
+      if (project !== null && repositories.pinForWork(project)) queueMicrotask(() => settingsChanged());
       queueMicrotask(() => conversations?.announce(id));
       return id;
     },
@@ -813,6 +813,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     health = createHealthNotices({ database, clock, runners, defaults, conversations, push, ticker: options.healthTicker, report: options.report ?? ((line) => process.stderr.write(`${line}\n`)) });
     server = createHubServer({
       features: enabled,
+      ...(options.report === undefined ? {} : { report: options.report }),
       ...(config.converterUrl === undefined ? {} : { converterUrl: config.converterUrl }),
       database,
       commands,
