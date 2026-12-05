@@ -207,6 +207,7 @@ function DestinationFields({ destination, change }: { readonly destination: Flow
     <Choice label={text("flows.field.destination")} value={destination.type} options={destinationTypes}
       labelOf={(type) => text(`flows.destination.${type}`)}
       change={(type) => change(defaultDestination(type))} />
+    {destination.type === "source-write-back" ? <TextField label={text("flows.field.sourceName")} value={destination.name} commit={(name) => change({ type: "source-write-back", name: name.trim() })} /> : null}
     {destination.type === "project-path" ? <TextField label={text("flows.field.path")} value={destination.path} commit={(path) => change({ type: "project-path", path })} /> : null}
     {destination.type === "mail-draft" ? <>
       <TextField label={text("flows.field.to")} value={destination.to ?? ""} commit={(to) => change({ type: "mail-draft", ...optional("subject", destination.subject ?? ""), ...optional("to", to) })} />

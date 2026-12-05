@@ -121,6 +121,9 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Add checks for required outcomes and state notable assumptions in Chinese in the same topic.
   If a consequential choice is ambiguous, ask the owner there and leave the sketch pending.
   A completion request authorizes a proposal only.
+- When a local flow must update registered originals, have the producer edit files in the run folder and preserve the relative names of a folder source.
+  Pass its file or folder through the owner's approval node directly into a `source-write-back` output naming the source.
+  Use this output for the final replacement so the runner can present the changed files, check for conflicts and keep backups.
 - When drafting a flow, ask the owner what goes in and what must come out, and name each input and output port with its kind.
 - When designing or revising a flow, give settings the owner is likely to adjust, such as times, thresholds, targets, and report format or destination, their own nodes and put the adjustable values at the top of each node.
 - Give every property of a parameters input a Chinese `title` for its field label and a Chinese `description` explaining the value to enter.

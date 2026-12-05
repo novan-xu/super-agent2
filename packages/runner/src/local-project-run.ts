@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   checkReport,
   checksOf,
@@ -25,6 +25,7 @@ import {
   localRunSchemaVersion,
   type LocalRunSummary,
   type LocalSource,
+  type SourceWriteBack,
   LocalSourceUse,
   type LocalWorkstream,
   mergeFailures,
@@ -655,6 +656,7 @@ function earlierRun(root: string, workstream: RunWorkstream | null, ticket: numb
 }
 
 export interface FinishRun {
+  readonly writeBacks?: readonly SourceWriteBack[];
   readonly state: LocalRunState;
   readonly reference: string | null;
   readonly title: string;
@@ -675,6 +677,12 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
   const { root, run, base } = state;
   return withRepository(root, async () => {
     const specs = runScopeSpecs(state.workstream, run).filter((spec) => spec === "." || existsSync(join(root, ...spec.slice(":(literal)".length).split("/"))));
+    const originals = (given.writeBacks ?? []).map((file) => relative(root, file.target))
+      .filter((path) => !isAbsolute(path) && !path.startsWith(`..${sep}`) && path !== "..").map((path) => literal(path.split(sep).join("/")));
+    if (originals.length && state.workstream !== null) {
+      const stageableOriginals = split(await git.must(["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...originals], root));
+      specs.push(...stageableOriginals.map(literal));
+    }
     await stage(git, root, specs, state.largeFileBytes);
     const manifest = readManifest(root, run);
     const { tracked, untracked } = await runChanges(git, root, manifest, state.ticket);
@@ -693,6 +701,7 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
       commits: { owner: state.ownerChanges, base },
       tracked,
       untracked,
+      ...(given.writeBacks?.length ? { writeBacks: [...given.writeBacks] } : {}),
       ...(state.sources.length === 0 ? {} : { sources: state.sources }),
     };
     const folder = runFolderOf(root, run, state.workstream);
@@ -702,7 +711,7 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
     writeFileSync(recordFile, `${JSON.stringify(earlier.length === 0 ? record : { ...record, failures: earlier }, null, 2)}\n`);
     const protectedNow = await protectedEntries(root, manifest.protected.map((entry) => entry.path), new Map(manifest.protected.map((entry) => [entry.path, entry])), manifest.hashLimit);
     const log = await logTexts(git, root, base, state.workstream);
-    const checks = checksOf(await runCheck({ root, run, manifest, changes: { tracked, untracked }, protectedNow, options: given.checks, log }));
+    const checks = checksOf(await runCheck({ root, run, manifest, changes: { tracked, untracked }, protectedNow, options: given.checks, writeBacks: given.writeBacks ?? [], log }));
     const failures = mergeFailures(earlier, failuresOf(checks));
     writeFileSync(recordFile, `${JSON.stringify({ ...record, checks, ...(failures.length === 0 ? {} : { failures }) }, null, 2)}\n`);
     if (!checks.passed) return { ok: false, checks };

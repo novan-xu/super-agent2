@@ -743,6 +743,17 @@ const views = {
       await page.locator(".flows-item[aria-current='true']").waitFor({ state: "attached" });
     },
   },
+  "flows-approval": {
+    route: { view: "flows" },
+    ready: ".flows-approval",
+    targets: { "approval card": ".flows-approval", "approval decision": ".flows-approve" },
+    prepare: async (page, width) => {
+      await pickFlowProject(page, "温室控制");
+      await page.locator(".flows-item", { hasText: "温室巡检周报" }).click();
+      if (width === "desktop") await page.locator(".flows-activity-button").click();
+      await page.locator(".flows-approval").evaluate((card) => card.scrollIntoView({ block: "center" }));
+    },
+  },
   "flows-proposals": {
     route: { view: "flows" },
     ready: ".flows-proposals .flows-proposal",

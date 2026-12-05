@@ -201,6 +201,10 @@ describe("the flow engine", () => {
     const completed = waiting.state.done;
     const resumed = initialFlowState(plan({ completed }), place);
     expect(resumed.done).toEqual(["design", "render", "verify"]);
+    const writeBack = plan({ completed: [...completed, "review"] });
+    writeBack.definition.graph.nodes.push({ id: "replace", kind: "output", title: "Report", destination: { type: "source-write-back", name: "report" }, inputs: [{ name: "pdf", kind: "file" }] });
+    writeBack.definition.graph.edges.push({ from: { node: "review", port: "pdf" }, to: { node: "replace", port: "pdf" } });
+    expect(initialFlowState(writeBack, place).approvals).toEqual([]);
     const step = await advance(resumed);
     expect(step.step).toMatchObject({ kind: "approval", node: "review" });
     expect(commands.filter((item) => item.command === "render")).toHaveLength(1);

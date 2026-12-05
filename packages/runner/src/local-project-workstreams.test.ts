@@ -8,6 +8,7 @@ import type { Git } from "./git.js";
 import { finishLocalRun, type LocalRunState, openLocalRun, readRunLock, releaseLocalRun } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { latestCopy } from "./local-project-sources.js";
+import { applyWriteBack, planWriteBack } from "./source-write-back.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 const options = { platform: process.platform, environment: process.env };
@@ -130,6 +131,37 @@ describe("runs in workstreams", () => {
     expect(report).toContain(`${stn}/docs/notes.md: added, but it belongs to the workstream stn`);
     expect(report).toContain("shared/grid.csv: added, but it is read-only (shared/**); the project level changes only in a project-level task");
     expect(report).toContain("MET - Wireframe.3dm: protected, and its content changed during the run");
+  });
+
+  it("commits an approved in-project original and checks it, its backup and the other protected sources on retry", async () => {
+    const target = "inputs/registered/model.txt";
+    write(target, "original");
+    const declaration = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
+    write(localProjectFile, JSON.stringify({ ...declaration, sources: [...declaration.sources, { name: "local-model", kind: "file", path: target }] }));
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register the model");
+    const state = await opened(1, "eps");
+    const context = { ...state, receipts: join(root, "runner") };
+    const replacement = `${eps}/runs/${state.run}/output/model.txt`;
+    write(replacement, "approved");
+    const writes = await applyWriteBack(context, await planWriteBack(context, "local-model", join(path, replacement), "file", "review"));
+    workIn(eps, "Model updated.");
+    const finish = () => projectGit((git) => finishLocalRun(git, { state, writeBacks: writes, reference: null, title: "Update model", outcome: "done", now: new Date(), checks: options }));
+    write(target, "tampered");
+    const first = await finish();
+    expect(first.ok ? "" : checkReport(first.checks)).toContain("differs from the approved write-back");
+    write(target, "approved");
+    write(writes[0]!.backup, "corrupted backup");
+    const second = await finish();
+    expect(second.ok ? "" : checkReport(second.checks)).toContain("differs from its original hash");
+    write(writes[0]!.backup, "original");
+    const other = join(root, "MET - Wireframe.3dm");
+    writeFileSync(other, "modified outside approval");
+    const third = await finish();
+    expect(third.ok ? "" : checkReport(third.checks)).toContain(`${other}: protected`);
+    writeFileSync(other, "wireframe v1");
+    const result = await finish();
+    expect(result.ok ? "" : checkReport(result.checks)).toBe("");
+    expect(git("show", `HEAD:${target}`)).toBe("approved");
   });
 
   it("copies a source only when it changed and records the copy it used in run.json", async () => {

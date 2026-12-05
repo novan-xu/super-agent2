@@ -78,6 +78,7 @@ export const FlowInputSource = z.discriminatedUnion("type", [
 export type FlowInputSource = z.infer<typeof FlowInputSource>;
 
 export const FlowOutputDestination = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("source-write-back"), name: LocalSourceName }),
   z.strictObject({ type: z.literal("project-path"), path: FlowWorkPath }),
   z.strictObject({ type: z.literal("transfer") }),
   z.strictObject({ type: z.literal("topic") }),
@@ -146,8 +147,19 @@ export const FlowDefinition = z.strictObject({ title: Title, description: z.stri
 
 export const FlowSketch = FlowDefinition.extend({ graph: FlowGraph.extend({ nodes: z.array(nodeSchema(true)).max(200) }) });
 
+export function writeBackGate(graph: FlowGraph, node: FlowNode): string | undefined {
+  if (node.kind !== "output" || node.destination.type !== "source-write-back" || node.inputs.length !== 1) return undefined;
+  const port = node.inputs[0]!;
+  if (!["file", "folder"].includes(port.kind) || port.required === false || port.default !== undefined) return undefined;
+  const edges = graph.edges.filter((edge) => edge.to.node === node.id && edge.to.port === port.name);
+  if (edges.length !== 1) return undefined;
+  const from = edges[0]!.from;
+  return graph.nodes.find((item) => item.id === from.node && item.kind === "approval" && flowOutputs(item).some((output) => output.name === from.port && output.kind === port.kind))?.id;
+}
+
 export function flowSources(definition: Pick<FlowDefinition, "graph">): string[] {
   const names = definition.graph.nodes.flatMap((node) => {
+    if (node.kind === "output" && node.destination.type === "source-write-back") return [node.destination.name];
     if (node.kind === "input" && node.source.type === "project-source") return [node.source.name];
     if (node.kind === "trigger" && node.trigger.type === "folder" && node.trigger.source !== undefined) return [node.trigger.source];
     return [];
@@ -237,6 +249,9 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
           problems.push({ rule: "gate-passthrough", node: node.id, port: port.name, message: `Output ${node.id}.${port.name} must pass through an input of the same name and kind.` });
         }
       }
+    }
+    if (node.kind === "output" && node.destination.type === "source-write-back" && writeBackGate(graph, node) === undefined) {
+      problems.push({ rule: "gate-passthrough", node: node.id, message: `Write-back ${node.id} needs one required file or folder connected directly to a matching approval output.` });
     }
     const jsonOnly = node.kind === "input" && node.source.type === "flow-history" ? flowOutputs(node) : node.kind === "output" && node.destination.type === "proposals" ? flowInputs(node) : [];
     for (const port of jsonOnly.filter((item) => item.kind !== "json")) {

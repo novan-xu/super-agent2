@@ -78,12 +78,15 @@ export function bindingProblems(definition: FlowDefinition, project: string | nu
   }
   for (const node of definition.graph.nodes) {
     const name = node.kind === "input" && node.source.type === "project-source" ? node.source.name
+      : node.kind === "output" && node.destination.type === "source-write-back" ? node.destination.name
       : node.kind === "trigger" && node.trigger.type === "folder" ? node.trigger.source : undefined;
     if (name === undefined) continue;
     const found = declared.sources.find((item) => item.name === name);
     if (found === undefined) {
       const names = declared.sources.map((item) => item.name).join(", ");
       problems.push({ rule: "source", node: node.id, message: `Node ${node.id} uses the source ${name}, which ${project} does not register; its sources are ${names === "" ? "none" : names}.` });
+    } else if (node.kind === "output" && found.kind === "folder" && node.inputs[0]?.kind === "file") {
+      problems.push({ rule: "source", node: node.id, message: `Write-back ${node.id} needs a folder of source-relative files for the folder source ${name}.` });
     } else if (node.kind === "trigger" && found.kind !== "folder") {
       problems.push({ rule: "source", node: node.id, message: `Trigger ${node.id} watches the source ${name}, which is a file, not a folder.` });
     }
