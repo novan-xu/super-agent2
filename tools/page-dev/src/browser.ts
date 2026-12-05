@@ -203,14 +203,16 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   for (const side of ["调整流程列表宽度", "调整对话面板宽度"]) {
     const divider = page.getByRole("separator", { name: side });
     const width = Number(await divider.getAttribute("aria-valuenow"));
-    await divider.press("ArrowRight");
-    await page.reload();
-    await page.waitForFunction(({ side, width }) => {
+    const waitForWidth = (expected: number) => page.waitForFunction(({ side, expected }) => {
       const divider = [...document.querySelectorAll('[role="separator"]')].find((item) => item.getAttribute("aria-label") === side);
       const pane = document.getElementById(divider?.getAttribute("aria-controls") ?? "");
-      return pane?.getBoundingClientRect().width === width + 24;
-    }, { side, width });
+      return pane?.getBoundingClientRect().width === expected;
+    }, { side, expected });
+    await divider.press("ArrowRight");
+    await page.reload();
+    await waitForWidth(width + 24);
     await divider.dblclick();
+    await waitForWidth(width);
   }
   await checkFlowResize(page);
 }
@@ -218,9 +220,11 @@ async function checkFlowCanvas(page: Page): Promise<void> {
 async function checkFlowResize(page: Page): Promise<void> {
   const divider = page.getByRole("separator", { name: "调整对话面板宽度" });
   const listDivider = page.getByRole("separator", { name: "调整流程列表宽度" });
+  await divider.hover();
   const handle = (await divider.boundingBox())!;
   const chat = page.locator(".flows-chat");
   const canvas = page.locator(".flows-canvas");
+  const waitForChatWidth = (width: number) => page.waitForFunction((expected) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === expected, width);
   const initial = (await chat.boundingBox())!;
   const board = (await canvas.boundingBox())!;
   const target = board.x + board.width - 100;
@@ -229,21 +233,21 @@ async function checkFlowResize(page: Page): Promise<void> {
   await page.mouse.down();
   await page.mouse.move(target, y, { steps: 8 });
   const limit = Number(await divider.getAttribute("aria-valuemax"));
-  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width, limit);
+  await waitForChatWidth(limit);
   if (limit <= Math.max(480, (await page.locator(".flows").boundingBox())!.width * 0.35)) throw new Error(`The flow conversation drag still stops at ${limit}px`);
   const narrowCanvas = (await canvas.boundingBox())!.width;
   if (narrowCanvas < 320 || narrowCanvas >= 321) throw new Error(`Dragging the flow conversation leaves ${narrowCanvas}px for the canvas`);
   await page.mouse.up();
   await listDivider.press("ArrowRight");
-  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width - 24, limit);
+  await waitForChatWidth(limit - 24);
   if ((await canvas.boundingBox())!.width !== narrowCanvas) throw new Error("Widening the flow list must respect the canvas minimum");
   await listDivider.press("ArrowLeft");
   await page.reload();
-  await page.waitForFunction((width) => document.querySelector(".flows-chat")?.getBoundingClientRect().width === width, limit);
+  await waitForChatWidth(limit);
   await divider.press("Home");
-  if ((await chat.boundingBox())!.width !== 200) throw new Error("The flow conversation shrank past its minimum");
+  await waitForChatWidth(200);
   await divider.dblclick();
-  if ((await chat.boundingBox())!.width !== initial.width) throw new Error("Double-click did not restore the default flow conversation width");
+  await waitForChatWidth(initial.width);
 }
 
 async function checkFlowPanes(page: Page, width: Width): Promise<void> {
