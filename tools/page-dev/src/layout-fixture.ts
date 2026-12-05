@@ -224,7 +224,7 @@ function seedFlows(hub: Hub, project: string): void {
       kind: "flow.node", node, state: "done", ...(node === "analyze" ? { note: "已汇总温湿度记录并生成图表。" } : {}),
     })),
     { kind: "flow.node", node: "review", state: "waiting" },
-    { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", images: [] },
+    { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", writeBacks: [{ target: "V:\\Greenhouse\\Reports\\Weekly inspection.pdf", size: 147520 }], images: [] },
   ];
   const insert = hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
   events.forEach((event, index) => insert.run(run.id, index + 1, Date.now(), JSON.stringify(event)));

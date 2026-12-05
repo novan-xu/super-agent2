@@ -394,7 +394,7 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   expect(host.querySelector(".flows-run[aria-current='true']")?.textContent).toContain("AA-1");
 
   fake.runs[0] = { ...fake.runs[0]!, nodes: { start: "done", brief: "done", draft: "done", review: "waiting" }, notes: { draft: "Drafted the reply." }, outputs: { draft: { draft: "Dear gardener" } },
-    approval: { id: "00000000-0000-4000-8000-0000000000aa", node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "a.png", data: "data:image/png;base64,iVBORw==" }], decision: null, comment: null } };
+    approval: { id: "00000000-0000-4000-8000-0000000000aa", node: "review", title: "Review", writeBacks: [{ target: "/share/Report.xlsx", size: 123 }], summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "a.png", data: "data:image/png;base64,iVBORw==" }], decision: null, comment: null } };
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api}
     update={{ type: "flows.changed", flow: id, project: "local:rhino" }} />));
   await settle();
@@ -406,6 +406,7 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   expect(host.querySelector(".flow-node[data-node='review'] .flow-node-run")?.textContent).toBe(text("flows.run.node.waiting"));
   const approval = host.querySelector(".flows-approval")!;
   expect(approval.textContent).toContain("Dear gardener");
+  expect(approval.textContent).toContain("/share/Report.xlsx · 123 B");
   expect(approval.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw==");
   const comment = approval.querySelector<HTMLTextAreaElement>("textarea")!;
   await act(async () => {

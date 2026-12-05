@@ -20,7 +20,7 @@ export function defaultTrigger(type: FlowTrigger["type"], flows: readonly FlowCh
 
 export const triggerTypes = ["manual", "cron", "once", "service", "folder", "flow"] as const;
 export const sourceTypes = ["project-path", "project-source", "parameters", "owner", "live-document", "flow-history"] as const;
-export const destinationTypes = ["project-path", "transfer", "topic", "mail-draft", "issue", "proposals"] as const;
+export const destinationTypes = ["project-path", "source-write-back", "transfer", "topic", "mail-draft", "issue", "proposals"] as const;
 
 export function defaultSource(type: FlowInputSource["type"]): FlowInputSource {
   switch (type) {
@@ -34,6 +34,7 @@ export function defaultSource(type: FlowInputSource["type"]): FlowInputSource {
 }
 
 export function defaultDestination(type: FlowOutputDestination["type"]): FlowOutputDestination {
+  if (type === "source-write-back") return { type, name: "wireframe" };
   return type === "project-path" ? { type, path: "deliverables/result" } : { type };
 }
 
@@ -63,7 +64,7 @@ export function nodeChoices(flows: readonly FlowChoice[], modules: readonly Modu
   }
   for (const type of destinationTypes) {
     const title = text(`flows.destination.${type}`);
-    add(`output ${type}`, `${text("flows.node.output")} · ${title}`, () => ({ ...base(title), kind: "output", destination: defaultDestination(type), inputs: [{ name: "result", kind: type === "proposals" ? "json" : "text" }] }));
+    add(`output ${type}`, `${text("flows.node.output")} · ${title}`, () => ({ ...base(title), kind: "output", destination: defaultDestination(type), inputs: [{ name: "result", kind: type === "source-write-back" ? "folder" : type === "proposals" ? "json" : "text" }] }));
   }
   for (const item of modules) {
     const latest = item.versions[0];

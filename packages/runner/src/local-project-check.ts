@@ -22,6 +22,7 @@ import {
   localRunRecordFile,
   type LocalVerifyScript,
   type LocalWorkstream,
+  type SourceWriteBack,
   projectRequiredPaths,
   runFolderPath,
   type RunWorkstream,
@@ -369,6 +370,7 @@ export interface RunCheckInput {
   readonly run: string;
   readonly manifest: LocalRunManifest;
   readonly changes: RunChanges;
+  readonly writeBacks?: readonly SourceWriteBack[];
   readonly protectedNow: readonly ProtectedEntry[];
   readonly options: CheckOptions;
   readonly log?: LogTexts;
@@ -447,6 +449,14 @@ async function hashOf(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
   return hash.digest("hex");
+}
+
+async function matchesHash(path: string, hash: string): Promise<boolean> {
+  try {
+    return lstatSync(path).isFile() && await hashOf(path) === hash;
+  } catch {
+    return false;
+  }
 }
 
 export function archivedPath(path: string, workstream: Pick<RunWorkstream, "path">): string | undefined {
@@ -574,11 +584,26 @@ export async function runCheck(input: RunCheckInput): Promise<LocalCheckResult[]
   const workstream = manifest.workstream;
   const declaration = readProjectDeclaration(root);
   const project = declaration.project;
+  const writes = new Map(input.writeBacks?.map((file) => [file.target, file]));
+  const otherChanges = (list: LocalRunChanges): LocalRunChanges => ({
+    ...list, changed: list.changed.filter((path) => !writes.has(resolve(root, path))),
+  });
+  const other = writes.size ? { tracked: otherChanges(changes.tracked), untracked: otherChanges(changes.untracked) } : changes;
   const built: LocalCheckResult[] = project === undefined
     ? [result("writable-paths", [`${localProjectFile}: missing or not valid, so the run's paths cannot be checked`])]
-    : [checkRunPaths(project, run, changes, workstream)];
-  built.push(checkProtected(manifest.protected, input.protectedNow));
-  if (project !== undefined) built.push(await checkBackups(root, run, project, manifest, changes.untracked));
+    : [checkRunPaths(project, run, other, workstream)];
+  const unchanged = manifest.protected.filter((entry) => !writes.has(resolve(root, entry.path)));
+  const problems = checkProtected(unchanged, input.protectedNow).problems;
+  const backups: string[] = [];
+  for (const { target, before, after, backup } of writes.values()) {
+    if (!await matchesHash(target, after)) problems.push(`${target}: protected, and its content differs from the approved write-back`);
+    if (!await matchesHash(join(root, backup), before)) backups.push(`${backup}: the backup of ${target} is missing or differs from its original hash`);
+  }
+  built.push(result("protected", problems));
+  if (project !== undefined) {
+    const binaries = await checkBackups(root, run, project, manifest, other.untracked);
+    built.push(result(binaries.name, [...binaries.problems, ...backups]));
+  }
   built.push(checkRunRecord(root, run, workstream), checkStatusUpdated(changes, workstream), checkLogUpdated(changes, workstream, input.log), checkExpectedOutputs(root, run, workstream));
   built.push(...await checkVerifyScripts(root, run, workstream, declaration.check?.verify ?? [], options));
   return [...built, ...await projectCheck(root, options)];

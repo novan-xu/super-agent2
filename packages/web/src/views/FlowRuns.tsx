@@ -25,6 +25,10 @@ function Approval({ run, decide, busy }: { readonly run: FlowRun; readonly decid
   return <section className="flows-approval" aria-label={text("flows.run.approvalTitle", { node: approval.title })}>
     <h3>{text("flows.run.approvalTitle", { node: approval.title })}</h3>
     <p className="flows-approval-summary">{approval.summary}</p>
+    {approval.writeBacks === undefined ? null : approval.writeBacks.length === 0 ? <p>{text("flows.run.noWriteBack")}</p> : <div>
+      <strong>{text("flows.run.writeBack")}</strong>
+      <ul className="flows-approval-summary">{approval.writeBacks.map(({ target, size }) => <li key={target}>{text("flows.run.writeBackFile", { target, size: size.toLocaleString() })}</li>)}</ul>
+    </div>}
     {approval.images.length === 0 ? null : <div className="flows-approval-images">
       {approval.images.map((image) => <img key={image.name} src={image.data} alt={image.name} />)}
     </div>}

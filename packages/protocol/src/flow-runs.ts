@@ -43,12 +43,15 @@ export type FlowNodeEvent = z.infer<typeof FlowNodeEvent>;
 export const FlowArtifactsEvent = z.object({ kind: z.literal("flow.artifacts"), folder: z.string().min(1).max(1000) });
 export type FlowArtifactsEvent = z.infer<typeof FlowArtifactsEvent>;
 
+const WriteBackPreview = z.array(z.object({ target: z.string().min(1), size: z.number().int().nonnegative() }));
+
 export const FlowApprovalEvent = z.object({
   kind: z.literal("flow.approval"),
   id: z.uuid(),
   node: FlowNodeId,
   title: z.string().max(200),
   summary: z.string().max(8000),
+  writeBacks: WriteBackPreview.optional(),
   images: z.array(FlowPreviewImage).max(flowPreviewImageLimit),
 });
 export type FlowApprovalEvent = z.infer<typeof FlowApprovalEvent>;
@@ -77,6 +80,7 @@ export const FlowRunApproval = z.object({
   node: FlowNodeId,
   title: z.string(),
   summary: z.string(),
+  writeBacks: WriteBackPreview.optional(),
   images: z.array(FlowPreviewImage),
   decision: z.enum(["approved", "rejected"]).nullable(),
   comment: z.string().nullable(),

@@ -109,6 +109,19 @@ describe("flows bound to workstreams", () => {
     };
     const manual = { type: "manual" } as const;
     expect(refusal(() => hub.flows.create("local:met", flow(manual, "embeds"))).problems).toEqual([expect.objectContaining({ rule: "workstream", message: expect.stringContaining("has no workstream embeds; its workstreams are eps, stn") })]);
+    const port = { name: "item", kind: "file" } as const;
+    const writeBack = (name: string) => {
+      const definition = flow(manual, undefined, [
+        { id: "review", kind: "approval", title: "Review", summary: "Review the update.", inputs: [port], outputs: [port] },
+        { id: "replace", kind: "output", title: "Replace", destination: { type: "source-write-back", name }, inputs: [port] },
+      ]);
+      definition.graph.edges.push({ from: { node: "when", port: "item" }, to: { node: "review", port: "item" } }, { from: { node: "review", port: "item" }, to: { node: "replace", port: "item" } });
+      return definition;
+    };
+    expect(refusal(() => hub.flows.create("local:met", writeBack("unknown"))).problems).toMatchObject([{ rule: "source", node: "replace" }]);
+    expect(refusal(() => hub.flows.create("local:met", writeBack("shop-dwgs"))).problems).toMatchObject([{ rule: "source", node: "replace" }]);
+    expect(refusal(() => hub.flows.create(null, writeBack("wireframe"))).problems).toMatchObject([{ rule: "source" }]);
+    expect(hub.flows.create("local:met", writeBack("wireframe")).id).toBeTruthy();
     const sourceInput = [{ id: "model", kind: "input" as const, title: "Model", source: { type: "project-source" as const, name: "survey" }, outputs: [{ name: "model", kind: "file" as const }] }];
     expect(refusal(() => hub.flows.create("local:met", flow(manual, "eps", sourceInput))).problems).toEqual([expect.objectContaining({ rule: "source", node: "model" })]);
     expect(refusal(() => hub.flows.create("local:met", flow({ type: "folder", path: ".", source: "wireframe", pattern: "*", items: "files" }, "eps"))).problems).toEqual([expect.objectContaining({ rule: "source", message: expect.stringContaining("is a file, not a folder") })]);

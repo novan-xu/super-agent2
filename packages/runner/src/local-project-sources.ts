@@ -1,17 +1,21 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { type LocalSource, type LocalSourceUse, LocalSourceCopy, sourceCopiesFolder } from "@super-agent2/protocol";
 
 export const sourceRecordFile = "source.json";
 
-async function hashFile(path: string): Promise<string> {
+export async function hashFile(path: string): Promise<string> {
   const hash = createHash("sha256");
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
   return hash.digest("hex");
 }
 
 const two = (value: number) => String(value).padStart(2, "0");
+
+export function sourceDigest(files: readonly Pick<FileState, "path" | "hash">[]): string {
+  return createHash("sha256").update(files.map((file) => `${file.path}\0${file.hash}`).join("\n")).digest("hex");
+}
 
 export function copyDate(at: Date): string {
   return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
@@ -110,13 +114,17 @@ export async function copySource(root: string, source: LocalSource, at: Date): P
       : await hashFile(source.kind === "file" ? original : join(original, ...item.path.split("/")));
     files.push({ ...item, hash });
   }
-  const digest = createHash("sha256").update(files.map((file) => `${file.path}\0${file.hash}`).join("\n")).digest("hex");
-  const sameContent = latest !== undefined && latest.hash === digest;
-  if (sameContent) {
-    const use: LocalSourceUse = { name: source.name, path: source.path, kind: source.kind, hash: digest, copy: latest.copy, files: latest.files.length, ...(source.kind === "file" ? { size: files[0]!.size, modified: files[0]!.modified } : {}) };
-    return { ok: true, use, created: false };
+  const digest = sourceDigest(files);
+  const use: LocalSourceUse = {
+    name: source.name, kind: source.kind, path: source.path, original: realpathSync(original), hash: digest, files: files.length,
+    copy: `${sourceCopiesFolder}/${source.name}/${copyDate(at)}_${digest.slice(0, 8)}`,
+    ...(source.include === undefined ? {} : { include: source.include }),
+    ...(source.kind === "file" ? { size: files[0]!.size, modified: files[0]!.modified } : {}),
+  };
+  if (latest?.hash === digest) {
+    return { ok: true, use: { ...use, copy: latest.copy }, created: false };
   }
-  const copy = `${sourceCopiesFolder}/${source.name}/${copyDate(at)}_${digest.slice(0, 8)}`;
+  const copy = use.copy;
   const target = join(root, ...copy.split("/"));
   const partial = `${target}.partial`;
   rmSync(partial, { recursive: true, force: true });
@@ -137,7 +145,6 @@ export async function copySource(root: string, source: LocalSource, at: Date): P
     rmSync(partial, { recursive: true, force: true });
     return { ok: false, name: source.name, reason: `the source ${source.name} could not be copied: ${error instanceof Error ? error.message : String(error)}` };
   }
-  const use: LocalSourceUse = { name: source.name, path: source.path, kind: source.kind, hash: digest, copy, files: files.length, ...(source.kind === "file" ? { size: files[0]!.size, modified: files[0]!.modified } : {}) };
   return { ok: true, use, created: true };
 }
 
