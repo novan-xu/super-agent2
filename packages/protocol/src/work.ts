@@ -82,6 +82,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
     report: GeneratedText,
     decisions: z.array(Decision).optional(),
     screenshots: ScreenshotSet.optional(),
+    branch: z.string().min(1).optional(),
   }),
   z.object({
     kind: z.literal("delivered"),
@@ -170,6 +171,7 @@ export const WorkTask = z.object({
   }).optional(),
   environment: z.record(z.string(), z.string()),
   extraMcp: z.array(ExtraMcpServer).optional(),
+  contributor: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
 });
 export type WorkTask = z.infer<typeof WorkTask>;
 

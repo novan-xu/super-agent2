@@ -1852,6 +1852,24 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 101, sql: `ALTER TABLE repositories ADD COLUMN contributor INTEGER NOT NULL DEFAULT 0 CHECK (contributor IN (0, 1));` },
+  {
+    version: 102,
+    sql: `
+      CREATE TABLE contributor_waves (
+        id INTEGER PRIMARY KEY,
+        repository TEXT NOT NULL COLLATE NOCASE,
+        branch TEXT NOT NULL,
+        pull_request INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('open', 'merged', 'abandoned')),
+        tickets TEXT NOT NULL DEFAULT '[]',
+        approved INTEGER NOT NULL DEFAULT 0 CHECK (approved IN (0, 1)),
+        told TEXT NOT NULL DEFAULT '[]',
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER
+      ) STRICT;
+      CREATE UNIQUE INDEX contributor_waves_open ON contributor_waves (repository) WHERE state = 'open';
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

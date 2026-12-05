@@ -234,7 +234,8 @@ describe("a ticket's ending, through the page", () => {
 describe("what a row says", () => {
   it("says merged and delivered by themselves", () => {
     expect(historyLine(ended(1, 1000))).toEqual({ how: "merged", reason: null });
-    expect(historyLine(ended(1, 1000, { state: "delivered", kind: "writing", repository: null }))).toEqual({ how: "delivered", reason: null });
+    expect(historyLine(ended(1, 1000, { state: "delivered", form: "task", kind: "writing", repository: null }))).toEqual({ how: "delivered", reason: null });
+    expect(historyLine(ended(1, 1000, { state: "delivered", form: "code" }))).toEqual({ how: "awaitingReview", reason: null });
   });
 
   it("says why a ticket was stopped, in Chinese, when the hub recorded it", () => {

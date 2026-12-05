@@ -26,6 +26,7 @@ import type { Clock } from "./clock.js";
 import type { CredentialSource } from "./credentials.js";
 import type { HubDatabase } from "./database.js";
 import { accountFor } from "./filing.js";
+import { type ContributorWaves, createWaveWatch, instructionAllowance, instructionFiles, instructionsAllowed, readChecks } from "./contributor.js";
 import { createFollowUpRecords } from "./follow-ups.js";
 import { createGitHubApi, type Fetch, type GitHubApi, type MergeMethod, type MergeMethods, type PullRequestState } from "./github-api.js";
 import type { FailureReport } from "./failure-loop.js";
@@ -74,6 +75,8 @@ export interface VerificationOptions {
   readonly report?: (report: FailureReport) => void;
   readonly runners?: Runners;
   readonly firstAllowanceMinutes?: number;
+  readonly contributor?: (repository: string) => boolean;
+  readonly waves?: ContributorWaves;
 }
 
 export interface WaitedFor {
@@ -94,6 +97,7 @@ export interface VerificationService {
   resume(): void;
   idle(): Promise<void>;
   close(): void;
+  contributorStarting(ticket: Ticket): void;
 }
 
 export const defaultVerificationPoll = 30_000;
@@ -178,6 +182,7 @@ const ruleWords: Readonly<Record<VerificationRule, string>> = {
   none: "the repository has no Woodpecker workflow, so there was no rule to wait for",
   skipped: "you merged it with the rules skipped",
   outside: "it was merged on GitHub outside the hub",
+  "github-checks": "the repository's own GitHub checks on the head commit passed",
 };
 
 type Patch = Partial<Omit<VerificationRow, "ticket_id">>;
@@ -233,6 +238,10 @@ const logLimit = 20_000;
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function capitalized(words: string): string {
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 }
 
 function methodOf(methods: MergeMethods): MergeMethod {
@@ -930,6 +939,98 @@ export function createVerification(options: VerificationOptions): VerificationSe
     return undefined;
   };
 
+  const isContributor = (repository: string): boolean => options.contributor?.(repository) === true && options.waves !== undefined;
+  const watch = options.waves === undefined ? undefined : createWaveWatch({ waves: options.waves, tickets, gitHubFor, tell, closed: () => closed });
+
+  const deliver = (ticket: Ticket, pull: PullRequestState, branch: string, why: string, passed: readonly string[]) => {
+    const id = ticket.id;
+    let moved = false;
+    tickets.change((writes) => {
+      if (writes.get(id)?.state !== "verifying") return;
+      write(id, { rule: "github-checks", state: "checking", waiting: null, reason: `Delivered at ${short(pull.head)}: ${why}; the pull request waits for a human review`, ...unwatched });
+      writes.move(id, "delivered", { en: `${capitalized(why)}; the pull request waits for a human review`, zh: text("verification.delivered") });
+      moved = true;
+    });
+    if (!moved || closed) return;
+    const closes = ticket.pullRequests.find((entry) => entry.number === pull.number)?.closes ?? [];
+    tell(id, text("notice.contributorDelivered", { ticket: ticket.code, pull: pull.number }), [
+      `[hub] ${capitalized(described(ticket))} is delivered: ${why}, on head ${pull.head} of pull request #${pull.number} (${pull.url}) on branch ${branch}.`,
+      ...(passed.length === 0 ? [] : [`Passed checks: ${passed.join(", ")}.`]),
+      `The pull request closes ${closes.length === 0 ? "no issue of the chain" : closes.map((number) => `#${number}`).join(", ")} when it is merged.`,
+      `${ticket.repository ?? ""} is in contributor mode: the hub never merges its pull requests; a human reviews and merges them, and the hub tells you when the pull request is merged, closed, gets a review asking for changes, or conflicts.`,
+      "Tell the owner in Chinese, in a line or two, that it waits for review, with the pull-request link.",
+      ...decisionReport(ticket),
+    ].join("\n"));
+  };
+
+  const contributorExamine = async (ticket: Ticket, gitHub: GitHubApi, pull: PullRequestState, entry: number, waves: ContributorWaves): Promise<void> => {
+    const id = ticket.id;
+    const repository = ticket.repository ?? "";
+    if (pull.merged) {
+      deliver(ticket, pull, pull.headRef, "the pull request was merged on GitHub", []);
+      return;
+    }
+    if (!pull.open) {
+      wait(id, "closed", `The pull request #${pull.number} was closed without merging`);
+      tellOnce(ticket, `closed:${entry}:${pull.head}`, text("notice.pullRequestClosed", { ticket: ticket.code }),
+        `[hub] The pull request #${pull.number} of ${described(ticket)} was closed on GitHub without merging. The ticket stays verifying, and is delivered by its rules if the pull request is reopened. Tell the owner in Chinese; stop it with stop_ticket if the work is abandoned.`);
+      return;
+    }
+    const open = waves.open(repository);
+    if (open !== undefined && open.pullRequest !== pull.number) {
+      const known = rowOf(id);
+      if (known?.waiting === "wave" && known.head === pull.head && known.entry === entry) return;
+      const note = `This repository's open wave is pull request #${open.pullRequest} on branch ${open.branch}. Put your work on ${open.branch}, add a "Closes #<number>" line to #${open.pullRequest} for each issue it resolves, close #${pull.number}, and hand in #${open.pullRequest}.`;
+      const outcome = options.sendBack?.(id, note, { en: `The pull request is not the wave's pull request #${open.pullRequest}; it went back to the worker`, zh: text("verification.waveReturned", { pull: open.pullRequest }) });
+      save(id, { entry, head: pull.head, rule: "github-checks", state: "waiting", waiting: "wave", reason: outcome?.ok === true ? note : `${note} It could not go back to the worker: ${outcome?.reason ?? "the hub has no worker service"}.`, ...unwatched });
+      return;
+    }
+    const wave = waves.join(repository, pull.headRef, pull.number, id);
+    const known = rowOf(id);
+    if (known === undefined || known.head !== pull.head || known.entry !== entry) {
+      save(id, { entry, head: pull.head, level: null, ui_required: null, ui_base: null, rule: "github-checks", state: "checking", waiting: null, reason: null, head_at: clock.now(), ...unwatched,
+        pipeline: null, workflows: "[]", failures: "[]", logs: "[]", merging_head: null, merging_rule: null, closes: null });
+    }
+    const touched = instructionFiles(await gitHub.files(repository, pull.number));
+    if (touched.length > 0 && !(await instructionsAllowed(gitHub, repository, pull.number))) {
+      if (closed || tickets.get(id)?.state !== "verifying") return;
+      const current = rowOf(id);
+      if (current?.waiting === "instructions" && current.head === pull.head) return;
+      const note = `Pull request #${pull.number} changes the project's instruction files: ${touched.join(", ")}. Restore each to its version on ${pull.base} (for example git checkout origin/${pull.base} -- <path>, and bring back a deleted or renamed file under its old name), push, and hand in the same pull request. These files may change only when one of the issues the pull request closes has the line "${instructionAllowance}".`;
+      const outcome = options.sendBack?.(id, note, { en: `The pull request changes ${touched.join(", ")}; it went back to the worker`, zh: text("verification.instructionsReturned") });
+      wait(id, "instructions", outcome?.ok === true ? note : `${note} It could not go back to the worker: ${outcome?.reason ?? "the hub has no worker service"}.`, { rule: "github-checks" });
+      return;
+    }
+    if (closed || tickets.get(id)?.state !== "verifying") return;
+    const row = rowOf(id);
+    if (row === undefined) return;
+    if (row.skip_at !== null) {
+      deliver(ticket, pull, wave.branch, `the owner skipped the verification rules (${row.skip_reason ?? "no reason given"})`, []);
+      return;
+    }
+    if (row.state === "failed") return;
+    const verdict = await readChecks(gitHub, repository, pull.head, pull.base);
+    if (closed || tickets.get(id)?.state !== "verifying") return;
+    if (verdict.kind === "waiting") {
+      wait(id, "github-checks", verdict.reason, { rule: "github-checks" });
+      return;
+    }
+    if (verdict.kind === "red") {
+      const failures = verdict.failed.map((check) => ({ workflow: check.name, step: check.conclusion, exitCode: null }));
+      save(id, { rule: "github-checks", state: "failed", waiting: null, reason: verdict.reason, failures: JSON.stringify(failures), ...unwatched });
+      const lines = [
+        `The repository's own GitHub checks failed for ${described(ticket)}: ${verdict.reason}.`,
+        `Pull request #${pull.number} in ${repository}, head ${pull.head}, branch ${wave.branch}.`,
+        ...verdict.failed.map((check) => `${check.name}: ${check.conclusion}${check.url === null ? "" : ` (${check.url})`}`),
+        "Read the logs with gh run view --log-failed or the links above. Fix the cause on the same branch; never weaken a test or a check.",
+      ];
+      reportOnce(ticket, `checks-failed:${entry}:${pull.head}`, { ticket: id, failure: { kind: "workflow", detail: verdict.reason }, evidence: lines.join("\n") },
+        text("notice.verificationFailed", { ticket: ticket.code }), `[hub] ${lines.join("\n")}\nTell the owner in Chinese what failed.`);
+      return;
+    }
+    deliver(ticket, pull, wave.branch, "the repository's own GitHub checks passed", verdict.passed);
+  };
+
   const examine = async (id: number): Promise<void> => {
     const ticket = tickets.get(id);
     if (ticket === undefined || closed) {
@@ -976,6 +1077,10 @@ export function createVerification(options: VerificationOptions): VerificationSe
       return;
     }
     const entry = entryOf(id);
+    if (isContributor(repository) && options.waves !== undefined) {
+      await contributorExamine(ticket, gitHub, pull, entry, options.waves);
+      return;
+    }
     const known = rowOf(id);
     if (pull.merged) {
       const ours = known !== undefined && known.merging_head === pull.head ? known.merging_rule : null;
@@ -1174,6 +1279,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
     const ids = [...selectVerifying.all(), ...selectUnreported.all(), ...selectSettling.all()].map((row) => IdRow.parse(row).ticket_id);
     await Promise.all([...new Set(ids)].map((id) => check(id)));
     if (!closed) checks.cancelRetired();
+    if (!closed) await watch?.poll();
   };
 
   const unsubscribe = tickets.subscribe((ticket) => {
@@ -1244,6 +1350,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
       while (tails.size > 0) {
         await Promise.all([...tails.values()]);
       }
+    },
+    contributorStarting: (ticket) => {
+      if (ticket.repository !== null && isContributor(ticket.repository)) watch?.starting(ticket);
     },
     close: () => {
       closed = true;

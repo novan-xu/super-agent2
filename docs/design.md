@@ -778,6 +778,7 @@ The level is computed from its changed files, not judged by an LLM.
 
 The worker's own test run is part of the work, not a verification stage.
 The brain can skip the CI rules when the owner wants that.
+A repository in contributor mode uses its own GitHub checks instead and is never merged by the hub (see [Contributor repositories](#contributor-repositories)).
 
 Without Woodpecker, the hub reads `.superagent2/check.json` from the exact pull request head and expects a JSON object with a single `command` field containing one line of at most 4096 characters.
 An absent declaration produces a direct merge with the rule recorded on the ticket.
@@ -808,6 +809,37 @@ When a ticket's pipeline for its head, or the wait for one to appear, reaches th
 A repository with fewer than three green runs uses a first-time allowance instead, `HUB_FIRST_PIPELINE_ALLOWANCE_MINUTES`, 120 by default.
 The brain looks without interrupting and steps in only when the look finds a real problem.
 The notice changes no state: nothing fails, no round is counted, nothing is cancelled.
+
+## Contributor repositories
+
+The owner also works in repositories that belong to someone else, as a contributor with push but not admin rights.
+A repository is marked as one with the 贡献者模式 switch in its settings, or by the brain's `repository_settings` tool when the owner asks.
+The switch is manual, off by default, and refused while a ticket of the repository is working or verifying.
+A repository that is not marked keeps every rule described elsewhere in this document.
+
+In a contributor repository the project owner's rules govern the work.
+The owner's own conventions apply to the code a worker writes where they do not conflict with the project's rules, and the project's rules win on a conflict.
+Nothing of Super Agent's own is added to it: no `.superagent2/` files, no Woodpecker configuration, no check command and no development-standard retrofit, and the hub arranges no deployment or local build for it.
+
+Work goes out in waves.
+A wave is one branch made from the up-to-date default branch and one pull request, and the hub keeps at most one open wave per repository.
+The repository's code tickets run one at a time: a ticket waits while another code ticket of the same repository is working, verifying or stuck.
+The first ticket of a wave gets a provisional `sa2/` branch, and its worker renames it under the repository's convention before the first push; the runner refuses a pull request from the provisional name and reports the chosen branch in the hand-back.
+Later tickets check out the wave's branch and update its pull request, which must close every open issue of their chain.
+The hub records the wave when a ticket hands in its pull request and sends back a pull request that is not the wave's.
+
+Verification reads the repository's own GitHub checks on the pushed head instead of Woodpecker or `.superagent2/check.json`.
+The head passes when every check run and commit status reported for it has completed, none ended as `failure`, `cancelled`, `timed_out` or `action_required` (or `failure` or `error` for a status), and every required status check named by the default branch's rules is present and successful.
+`success`, `neutral` and `skipped` all count as passing.
+A head that defines GitHub Actions workflows but has no check reported yet waits.
+A pending or unreported check waits and is never failed because of time; a failing check enters the guided failure loop and goes back to the worker on the same branch.
+When the head passes, the ticket ends as delivered, never merged: the hub makes no merge call, closes no issue and deletes no branch, and its card reads 等待审核.
+Skipping the rules at the owner's request delivers the ticket without waiting for the checks.
+
+On every verification poll the hub reads the open wave's pull request and tells the brain, in the topic of the wave's latest ticket and once for each event, when a human merges it, when it is closed without merging, when a review requests changes (with the review and its comments), and when it conflicts with its base.
+A merge or a close ends the wave, and the next ticket starts a new branch from the updated default branch.
+Review comments go to the brain and the owner, never to a worker automatically.
+When a ticket is about to push to a wave that has an approving review, the hub tells the brain before the ticket starts that the push may dismiss the approval.
 
 ## Code constraints
 
@@ -864,6 +896,11 @@ This is the complete list.
 12. **Owner action parity.**
     The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
     Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
+13. **Instruction files in contributor repositories.**
+    The owner explicitly required a contributor repository's `AGENTS.md` and `CLAUDE.md` to stay unchanged unless the owner agrees, enforced by code.
+    Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.
+    It passes only when an issue the pull request closes has the line `Allow-instruction-file-changes: yes` in its body, which the brain adds only when the owner agreed in the conversation.
+    `CLAUDE.local.md` and other files are not covered.
 
 ## Personal app gateway
 

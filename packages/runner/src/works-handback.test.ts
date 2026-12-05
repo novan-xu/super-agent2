@@ -54,6 +54,43 @@ describe("a worker on the runner", () => {
     expect(await ended(6)).toMatchObject({ kind: "finished", pullRequest: 41, closes: [11, 12] });
   });
 
+  it("briefs a contributor worker, refuses the provisional branch and a partial pull request, and hands back the renamed branch", async () => {
+    const works = start();
+    works.receive({ type: "work.start", task: task(80, { contributor: { pullRequest: null } }) });
+    let handle = await programs.prompted(1);
+    expect(handle.prompts[0]).toContain("# Working in someone else's repository");
+    expect(handle.prompts[0]).toContain("a provisional name made from");
+    expect(handle.prompts[0]).toContain("Allow-instruction-file-changes: yes");
+    expect(handle.prompts[0]).not.toContain(".superagent2/ui.json");
+    handBack(80, 51, [11, 12]);
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    handle = await programs.prompted(2, handle);
+    expect(handle.prompts[1]).toContain("the hub's provisional name");
+    const cwd = handle.options.workspace;
+    await git(cwd).must(["branch", "-m", "feat/water-log"], cwd);
+    handBack(80, 52, [11], "feat/water-log");
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    handle = await programs.prompted(3, handle);
+    expect(handle.prompts[2]).toContain("must close every open issue of your chain; it does not close #12");
+    handBack(80, 52, [11, 12], "feat/water-log");
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    expect(await ended(80)).toMatchObject({ kind: "finished", pullRequest: 52, closes: [11, 12], branch: "feat/water-log" });
+  });
+
+  it("keeps a contributor worker on the open wave's pull request", async () => {
+    const works = start();
+    works.receive({ type: "work.start", task: task(81, { branch: "feat/water-log", contributor: { pullRequest: 52 } }) });
+    let handle = await programs.prompted(1);
+    expect(handle.prompts[0]).toContain("the branch of the open wave's pull request #52");
+    handBack(81, 53, [11, 12], "feat/water-log");
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    handle = await programs.prompted(2, handle);
+    expect(handle.prompts[1]).toContain("update the open wave's pull request #52");
+    handBack(81, 52, [11, 12], "feat/water-log");
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    expect(await ended(81)).toMatchObject({ kind: "finished", pullRequest: 52, branch: "feat/water-log" });
+  });
+
   it("hands back a bilingual code failure even when GitHub cannot be reached", async () => {
     let offline = false;
     const works = start({ readClosedIssues: async () => {

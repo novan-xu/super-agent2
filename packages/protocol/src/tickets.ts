@@ -46,7 +46,7 @@ export const ticketMoves: Readonly<Record<TicketState, readonly TicketState[]>> 
   pending: ["waiting", "working", "stopped"],
   waiting: ["working", "stopped"],
   working: ["verifying", "merged", "delivered", "stuck", "stopped"],
-  verifying: ["working", "merged", "stuck", "stopped"],
+  verifying: ["working", "merged", "delivered", "stuck", "stopped"],
   stuck: ["working", "verifying", "stopped"],
   merged: [],
   delivered: [],
@@ -55,7 +55,7 @@ export const ticketMoves: Readonly<Record<TicketState, readonly TicketState[]>> 
 
 export const statesOutsideForm: Readonly<Record<TicketForm, readonly TicketState[]>> = {
   task: ["verifying", "merged"],
-  code: ["delivered"],
+  code: [],
 };
 
 export const doneTicketStates: readonly TicketState[] = ["merged", "delivered"];
@@ -73,6 +73,7 @@ export function isOpenTicket(state: TicketState): boolean {
 }
 
 export function canMoveTicket(form: TicketForm, from: TicketState, to: TicketState): boolean {
+  if (to === "delivered") return from === (form === "code" ? "verifying" : "working");
   return ticketMoves[from].includes(to) && !statesOutsideForm[form].includes(to);
 }
 

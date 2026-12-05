@@ -5213,3 +5213,24 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Mount the annotation button and picker in the rendered HTML preview and position the button within its pane.
 - **Why:** The button stays with the document it annotates on split screens, and closing the document or switching to source ends the session.
 - **Other options:** Keep the viewport-level button and detect the active preview with a document observer.
+
+## 2026-12-04 — GitHub checks as the gate of a contributor repository (#596)
+
+- **Chosen:** In a contributor repository a pull request passes when every check run and commit status on its head has completed without `failure`, `cancelled`, `timed_out` or `action_required`, and every required status check of the default branch's rules is present and successful; `success`, `neutral` and `skipped` all pass.
+- **Why:** Other projects routinely skip conditional jobs, and a skipped job is not a failure of the change; the hub's own standard does not apply to someone else's repository.
+- **Other options:** Count only `success`, which would leave every pull request with a skipped job waiting forever.
+
+## 2026-12-04 — Waves, delivery and notices in contributor repositories (#596)
+
+- **Chosen:** The worker of a wave's first ticket renames a provisional `sa2/` branch under the repository's convention, and the runner reports it in the hand-back; the wave is recorded when the first pull request is handed in.
+  The repository's code tickets wait while another one is working, verifying or stuck.
+  A head that defines GitHub Actions workflows but has no check yet waits rather than passing.
+  The approval warning is a notice only and does not hold the ticket.
+- **Why:** The hub cannot know a project's branch convention, the worker reads it; recording at hand-in keeps a later ticket off a second branch even before the first is delivered; a stuck ticket still owns the wave's branch; a head without checks reported is usually one whose checks have not started yet; holding the ticket would need the owner at the computer.
+- **Other options:** Let the brain choose the branch name when filing; record the wave only on delivery; deliver a head with no checks at once; hold a ticket that would dismiss an approval until the owner confirms.
+
+## 2026-12-04 — Instruction files in contributor repositories (#597)
+
+- **Chosen:** The instruction-file check runs before the GitHub checks and also before a skip of the rules, and it sends the pull request back to the same worker without counting a guided round.
+- **Why:** The owner required it to be enforced by code, so skipping the CI rules does not lift it; only the issue line does.
+- **Other options:** Treat it as a failure in the guided failure loop; let a skip of the rules bypass it.

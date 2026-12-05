@@ -64,12 +64,15 @@ import { createWorkerSilence } from "./worker-silence.js";
 import { switchOf, type TicketService, type TicketWork, type TicketWrites } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { intervalTicker, type Ticker } from "./verification.js";
+import type { ContributorWaves } from "./contributor.js";
 
 export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "subscribe">;
 
 export interface WorkServiceOptions {
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
   readonly accountOf?: (repository: string) => GitHubAccount;
+  readonly contributor?: (repository: string) => boolean;
+  readonly waves?: ContributorWaves;
   readonly database: HubDatabase;
   readonly clock: Clock;
   readonly tickets: TicketService;
@@ -461,6 +464,10 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     return { source, fromCommit, note, takeoverNote };
   };
 
+  const isContributor = (ticket: Ticket): boolean =>
+    ticket.form === "code" && ticket.repository !== null && options.waves !== undefined && options.contributor?.(ticket.repository) === true;
+  const waveOf = (ticket: Ticket) => isContributor(ticket) && ticket.repository !== null ? options.waves?.open(ticket.repository) : undefined;
+
   const taskOf = (ticket: Ticket, attempt: Attempt): WorkTask | string => {
     if (ticket.repository === null) {
       return `Ticket ${ticketReference(ticket)} has no repository`;
@@ -475,6 +482,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     }
     const followUp = followUpContext(ticket);
     const session = attempt.session ?? attempt.resume_session;
+    const contributor = isContributor(ticket) ? { pullRequest: waveOf(ticket)?.pullRequest ?? null } : undefined;
     return {
       ticket: ticket.id,
       ticketReference: ticketReference(ticket),
@@ -503,6 +511,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }),
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
+      ...(contributor === undefined ? {} : { contributor }),
     };
   };
 
@@ -832,7 +841,10 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (previous !== undefined && (previous.state === "queued" || isActive(previous.state))) {
         end(ticket.id, previous.attempt, "replaced", null, null);
       }
-      if (ticket.branch === null && ticket.form === "code") {
+      const wave = ticket.form === "code" ? waveOf(ticket) : undefined;
+      if (wave !== undefined && ticket.branch !== wave.branch) {
+        writes.setBranch(ticket.id, wave.branch);
+      } else if (ticket.branch === null && ticket.form === "code") {
         writes.setBranch(ticket.id, branchFor(ticket, suffix()));
       }
       insertAttempt.run(ticket.id, number, machine, engine.data, ticket.model, ticket.effort, resume, note, handover ? 1 : 0, passing.takeover ? 1 : 0, clock.now());
@@ -975,6 +987,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const acceptPull = (writes: TicketWrites, ticket: Ticket, number: number, event: FinishedEvent, screenshots?: ScreenshotSet) => {
+    if (event.branch !== undefined && event.branch !== ticket.branch && isContributor(ticket)) writes.setBranch(ticket.id, event.branch);
     writes.setPullRequest(ticket.id, event.pullRequest, event.report, { url: event.url, closes: event.closes ?? [], screenshots });
     writes.recordDecisions(ticket.id, "worker", event.decisions ?? [], { attempt: number, pullRequest: event.pullRequest });
     if (ticket.state === "working") writes.move(ticket.id, "verifying");
