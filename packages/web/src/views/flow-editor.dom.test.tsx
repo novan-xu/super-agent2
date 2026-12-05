@@ -238,18 +238,19 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(host.querySelector(".flows-problems--all")?.textContent).toContain(text("flows.rule.missing-input"));
 
   await selectNode("agent-1");
-  const inputs = host.querySelectorAll<HTMLFieldSetElement>(".flows-inspector .flows-ports-edit")[0]!;
-  await click([...inputs.querySelectorAll("button")].find((item) => item.textContent === text("flows.addPort"))!);
-  await selectNode("agent-1");
-  const outputs = host.querySelectorAll<HTMLFieldSetElement>(".flows-inspector .flows-ports-edit")[1]!;
-  await click([...outputs.querySelectorAll("button")].find((item) => item.textContent === text("flows.addPort"))!);
+  const inputs = host.querySelector(".flow-node[data-node='agent-1'] .flow-ports--input")!;
+  const outputs = host.querySelector(".flow-node[data-node='agent-1'] .flow-ports--output")!;
+  await click(inputs.querySelector(".flow-add-port")!);
+  await choose(inputs.querySelector("select")!, "file");
+  await click(outputs.querySelector(".flow-add-port")!);
   expect(problems()).toBe(text("flows.problems", { count: 2 }));
-  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='connect-input_1']")!, "input-1.file");
+  await choose(host.querySelector<HTMLSelectElement>(".flow-node[data-node='agent-1'] select[name='connect-input_1']")!, "input-1.file");
   await settle();
   expect(problems()).toBe(text("flows.problems", { count: 1 }));
 
   await selectNode("output-1");
-  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='connect-result']")!, "agent-1.result");
+  await click(host.querySelector(".flow-node[data-node='output-1'] .flow-port-name")!);
+  await choose(host.querySelector<HTMLSelectElement>(".flow-node[data-node='output-1'] select[name='connect-result']")!, "agent-1.result");
   await settle();
   expect(problems()).toBe(text("flows.valid"));
   expect(host.querySelectorAll("svg .flow-edge")).toHaveLength(2);
@@ -339,7 +340,7 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   expect(host.querySelector(".flows-run-form")).toBeNull();
   expect(host.querySelector(".flows-run[aria-current='true']")?.textContent).toContain("AA-1");
 
-  fake.runs[0] = { ...fake.runs[0]!, nodes: { start: "done", brief: "done", draft: "done", review: "waiting" }, notes: { draft: "Drafted the reply." },
+  fake.runs[0] = { ...fake.runs[0]!, nodes: { start: "done", brief: "done", draft: "done", review: "waiting" }, notes: { draft: "Drafted the reply." }, outputs: { draft: { draft: "Dear gardener" } },
     approval: { id: "00000000-0000-4000-8000-0000000000aa", node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "a.png", data: "data:image/png;base64,iVBORw==" }], decision: null, comment: null } };
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api}
     update={{ type: "flows.changed", flow: id, project: "local:rhino" }} />));
@@ -347,7 +348,7 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   expect(host.querySelector(".flow-node[data-node='draft']")?.classList.contains("run-done")).toBe(true);
   expect(host.querySelector(".flow-node[data-node='draft'] .flow-node-note")?.textContent).toBe("Drafted the reply.");
   await selectNode("draft");
-  expect(host.querySelector(".flows-inspector .flows-node-result")?.textContent).toContain("Drafted the reply.");
+  expect(host.querySelectorAll(".flow-edge title")[1]?.textContent).toContain("Dear gardener");
   expect(host.querySelector(".flow-node[data-node='review']")?.classList.contains("run-waiting")).toBe(true);
   expect(host.querySelector(".flow-node[data-node='review'] .flow-node-run")?.textContent).toBe(text("flows.run.node.waiting"));
   const approval = host.querySelector(".flows-approval")!;
@@ -510,39 +511,95 @@ it("keeps a node selected when the browser sends the click of a node press to th
   expect(host.querySelector(".flow-node.is-selected")).toBeNull();
 });
 
-it("edits folder and flow-completion triggers in the inspector", async () => {
+it("edits the four drawing-set settings and saves schema and value edits together", async () => {
+  const fake = fakeApi();
+  const schema = {
+    type: "object", required: ["drawing_set", "set_tag"], properties: {
+      drawing_set: { type: "string", format: "folder-path", title: "Drawing folder", description: "Folder containing the drawings." },
+      set_tag: { type: "string", description: "Drawing set tag", enum: ["draft", "final"] },
+      rows: { type: "integer", minimum: 1, maximum: 20, description: "Rows per sheet" },
+      run_name: { type: "string" },
+    },
+  };
+  await fake.api.create(null, { title: "STN surfaces", graph: { nodes: [
+    { id: "settings", title: "Run settings", kind: "input", source: { type: "parameters", schema, value: { drawing_set: "<yyyy-mm-dd>", rows: 2, run_name: "December" } }, outputs: [{ name: "settings", kind: "json", schema }] },
+  ], edges: [] } });
+  await act(async () => root.render(<FlowsView projects={[]} selected={null} localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const card = host.querySelector(".flow-node[data-node=settings]")!;
+  const form = card.querySelector(".flow-parameters")!;
+  const field = (name: string) => form.querySelector<HTMLInputElement>(`input[name='${name}']`)!;
+  const fill = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  };
+  expect(card.getAttribute("title")).toContain("Run settings");
+  expect(card.textContent).not.toContain("Run settings");
+  expect(form.textContent).not.toMatch(/JSON|properties|\{/u);
+  expect([...form.querySelectorAll("label")].map((item) => item.textContent)).toEqual(["Drawing folder *", "Drawing set tag *", "Rows per sheet", "run_name"]);
+  expect(form.textContent).toContain("Folder containing the drawings.");
+  expect(field("drawing_set").placeholder).toBe(text("flows.setting.path"));
+  expect(form.textContent).toContain(text("flows.setting.placeholder"));
+  expect(form.textContent).toContain(text("flows.setting.required"));
+  await fill(field("drawing_set"), "inputs/December");
+  await choose(form.querySelector("select")!, "1");
+  await fill(field("rows"), "25");
+  expect(field("rows").getAttribute("aria-invalid")).toBe("true");
+  await fill(field("rows"), "8");
+  expect(field("rows").getAttribute("aria-invalid")).toBe("false");
+  await click(form.querySelector(".flow-add-setting")!);
+  await fill(form.querySelector(".flow-setting-add input")!, "Sheet size");
+  await act(async () => form.querySelector("form")!.requestSubmit());
+  expect(field("Sheet size").value).toBe("");
+  await click(form.querySelectorAll(".flow-remove")[1]!);
+  await click(button(text("flows.save")));
+  const node = fake.revisions.at(-1)?.definition.graph.nodes[0];
+  if (node?.kind !== "input" || node.source.type !== "parameters") throw new Error("Expected saved settings");
+  expect(node.source.value).toEqual({ drawing_set: "inputs/December", rows: 8, run_name: "December", "Sheet size": "" });
+  expect(node.source.schema.required).toEqual(["drawing_set"]);
+  expect(node.source.schema.properties).toEqual({ drawing_set: schema.properties.drawing_set, rows: schema.properties.rows, run_name: schema.properties.run_name, "Sheet size": { type: "string", title: "Sheet size" } });
+  expect(node.outputs[0]?.schema).toEqual(node.source.schema);
+});
+
+it("edits folder and flow-completion triggers on the node", async () => {
   const fake = fakeApi();
   await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } });
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
   await settle();
   await selectNode("start");
-  expect(host.querySelector(".flows-inspector input[name='node-id']")).toBeNull();
-  expect(host.querySelector(".flows-inspector input[name='node-title']")).toBeNull();
-  expect(host.querySelector(".flows-inspector .flows-ports-edit")).toBeNull();
-  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "cron");
+  const chip = (name: string) => host.querySelector(`.flow-node[data-node=start] [data-field='${name}']`)!;
+  const chooseChip = async (name: string, value: string) => {
+    await click(chip(name));
+    await choose(host.querySelector<HTMLSelectElement>(`.flow-node select[name='${name}']`)!, value);
+  };
+  expect(host.querySelector(".flow-node[data-node=start]")?.getAttribute("title")).toBe("Start");
+  await chooseChip("trigger", "cron");
   await settle();
-  const cron = host.querySelector<HTMLInputElement>(".flows-inspector input[name='trigger-cron']")!;
+  await click(chip("trigger-cron"));
+  const cron = host.querySelector<HTMLInputElement>(".flow-node input[name='trigger-cron']")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(cron, "30 17 * * *");
     cron.dispatchEvent(new Event("input", { bubbles: true }));
   });
   await act(async () => { cron.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
   await settle();
-  expect(host.querySelector(".flows-cron-preview")?.textContent).toBe("每天 17:30");
-  expect(host.querySelector(".flow-node[data-node='start'] .flow-trigger-label")?.textContent).toBe("定时触发每天 17:30");
+  expect(chip("trigger-cron").textContent).toContain("每天 17:30");
+  expect(host.querySelector<HTMLTextAreaElement>(".flow-node-content")?.placeholder).toContain("每天 17:30");
   await click(button(text("flows.save")));
   expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ trigger: { type: "cron", cron: "30 17 * * *" } });
   await selectNode("start");
-  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "folder");
+  await chooseChip("trigger", "folder");
   await settle();
-  expect(host.querySelector<HTMLInputElement>(".flows-inspector input[name='trigger-pattern']")?.value).toBe("????-??-??_*");
+  expect(chip("trigger-pattern").textContent).toContain("????-??-??_*");
   expect(host.querySelectorAll(".flow-node[data-node='start'] .flow-ports--output .flow-port")).toHaveLength(1);
-  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger-items']")!, "both");
+  await chooseChip("trigger-items", "both");
   await settle();
-  await choose(host.querySelector<HTMLSelectElement>(".flows-inspector select[name='trigger']")!, "flow");
+  await chooseChip("trigger", "flow");
   await settle();
-  expect(host.querySelector(".flows-inspector select[name='trigger-on']")).not.toBeNull();
-  expect(host.querySelector(".flows-inspector select[name='trigger-flow']")).not.toBeNull();
+  expect(chip("trigger-on")).not.toBeNull();
+  expect(chip("trigger-flow")).not.toBeNull();
   await click(button(text("flows.save")));
   expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ trigger: { type: "flow", on: "success" }, outputs: [{ name: "item", kind: "folder" }] });
 });
@@ -558,8 +615,9 @@ it("shows the title of a source flow in another project", async () => {
   const api: FlowApi = { ...fake.api, all: () => Promise.resolve({ ok: true, value: { flows: [current.value.flow, other] } }) };
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={api} />));
   await settle();
-  expect(host.querySelector(".flow-trigger-label")?.textContent).toContain("「Source flow」结束后");
+  expect(host.querySelector<HTMLTextAreaElement>(".flow-node-content")?.placeholder).toContain("「Source flow」结束后");
   await selectNode("start");
+  await click(host.querySelector(".flow-node [data-field=trigger-flow]")!);
   expect(host.querySelector<HTMLSelectElement>("select[name='trigger-flow']")?.selectedOptions[0]?.textContent).toBe("Source flow");
 });
 
@@ -671,7 +729,7 @@ it("pans with the right button, zooms at the cursor and inserts a searched subty
   await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
   await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })); });
   await click(button(text("flows.save")));
-  expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ kind: "trigger", trigger: { type: "cron" }, position: { x: -20, y: 2 } });
+  expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ kind: "trigger", trigger: { type: "cron" }, position: { x: -12, y: 55 } });
 });
 
 it("allows only navigation on a coarse pointer, including pan, pinch and continuing with one finger", async () => {

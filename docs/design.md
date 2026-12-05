@@ -1113,7 +1113,11 @@ Right or middle drag pans, the wheel zooms at the pointer and 0 fits the graph.
 A left-to-right box selects enclosed nodes and a right-to-left box selects touched nodes, with Shift to add and Ctrl to subtract.
 Dragging a selected group moves it together, and Delete removes it in one undoable edit.
 Dragging from an output replaces the wire into an input, Shift preserves any existing wire and Ctrl removes the matching connection.
-A floating inspector beside the selected node edits its title, prompt, command, trigger, source, destination, ports and connections and closes on Escape or deselection.
+Edit the primary text directly between the input and output ports, and click a technical setting on the node to edit it.
+The card grows with its contents, and its title appears on hover.
+Each wire shows its endpoints on hover and includes a bounded excerpt of the source port's output when the selected run recorded one.
+Parameter inputs present the schema properties as labelled controls with descriptions and inline validation.
+Adding and removing settings updates the schema and values together, and nested values have a read-only summary.
 The canvas details panel holds the flow title and description, run history, approvals, schedule review, proposals and revisions.
 The page runs the same validation as the hub and marks the nodes and edges a problem concerns.
 Saving proposes a revision based on the revision the canvas loaded, and confirm and discard act on the latest pending revision.
@@ -1183,12 +1187,12 @@ Refreshing the library reads its tags and caches each valid tagged version's fil
 The canvas includes the library's modules in node search, and adding one creates a module node pinned to the latest version by library, identifier, version and commit, with the module's ports and default parameters.
 A module node exposes only its parameters, and its ports change only with the version.
 Confirming a revision refuses a module node whose pinned version is not in the cache or whose parameters do not fit it, under the rule `module`.
-A newer version changes no flow: the inspector shows the added, removed and changed ports and parameters, and upgrading is an edit the owner saves and confirms as a revision.
+A newer version changes no flow: the module node shows the added, removed and changed ports and parameters, and upgrading is an edit the owner saves and confirms as a revision.
 A run carries the files of each pinned version in its plan, and the runner writes them read-only to `flow/_modules/<id>@<version>/` and runs the step as an agent step with the module's prompt and parameters, or as a script or check that runs the module's script with Node.
 Project-specific values stay in the flow as parameters, not in the module.
 
 提升为模块 on a saved agent, script or check step drafts a module from it at version 0.1.0 and files an issue in the library with each file of the draft.
-After the module is merged and tagged, the inspector offers to replace the step with the module node, as an edit the owner confirms.
+After the module is merged and tagged, the selected node offers to replace the step with the module node, as an edit the owner confirms.
 
 ### Consolidation
 

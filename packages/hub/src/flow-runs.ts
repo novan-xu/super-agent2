@@ -39,6 +39,7 @@ interface FlowRunOptions {
 
 interface RunView {
   readonly nodes: Record<string, FlowNodeState>;
+  readonly outputs: Record<string, Record<string, string>>;
   readonly notes: Record<string, string>;
   readonly artifacts: string | undefined;
   readonly approval: Omit<FlowRunApproval, "decision" | "comment"> | undefined;
@@ -84,12 +85,15 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
 
   const viewOf = (ticket: number): RunView => {
     const nodes: Record<string, FlowNodeState> = {};
+    const outputs: RunView["outputs"] = Object.create(null);
     const notes: Record<string, string> = {};
     let artifacts: string | undefined;
     let approval: RunView["approval"];
     for (const event of eventsOf(ticket)) {
       if (event.kind === "flow.node") {
         nodes[event.node] = event.state;
+        if (event.outputs === undefined) delete outputs[event.node];
+        else outputs[event.node] = event.outputs;
         if (event.note === undefined) delete notes[event.node];
         else notes[event.node] = event.note;
       } else if (event.kind === "flow.artifacts") {
@@ -98,7 +102,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
         approval = { id: event.id, node: event.node, title: event.title, summary: event.summary, images: event.images };
       }
     }
-    return { nodes, notes, artifacts, approval };
+    return { nodes, notes, outputs, artifacts, approval };
   };
 
   const chain = (row: RunRow): RunRow[] => {
@@ -130,6 +134,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
       resumeOf: row.resume_of,
       nodes: view.nodes,
       notes: view.notes,
+      ...(Object.keys(view.outputs).length ? { outputs: view.outputs } : {}),
       approval,
       resumable: ticket.state === "stopped" && resumedBy.get(row.ticket) === undefined,
     };

@@ -113,10 +113,10 @@ describe("the flow editor", () => {
     expect(flowProblems(definition.graph)).toEqual([]);
     const layout = layoutOf(definition.graph);
     expect(layout.get("a")).toEqual({ x: 24, y: 24 });
-    expect(layout.get("b")).toEqual({ x: 24 + nodeWidth + 72, y: 24 });
+    expect(layout.get("b")).toEqual({ x: 24 + nodeWidth(definition.graph.nodes[0]!) + 72, y: 24 });
     expect(layout.get("c")).toEqual({ x: 500, y: 10 });
-    expect(portPoint(definition.graph.nodes[0]!, layout.get("a")!, "output", "b")).toEqual({ x: 24 + nodeWidth, y: 24 + headerHeight + 1.5 * portHeight });
-    expect(portPoint(definition.graph.nodes[1]!, layout.get("b")!, "input", "a")).toEqual({ x: 24 + nodeWidth + 72, y: 24 + headerHeight + portHeight / 2 });
+    expect(portPoint(definition.graph.nodes[0]!, layout.get("a")!, "output", "b")).toEqual({ x: 24 + nodeWidth(definition.graph.nodes[0]!), y: 24 + headerHeight + 1.5 * portHeight });
+    expect(portPoint(definition.graph.nodes[1]!, layout.get("b")!, "input", "a")).toEqual({ x: 24 + nodeWidth(definition.graph.nodes[0]!) + 72, y: 24 + headerHeight + portHeight / 2 });
     expect(portPoint(definition.graph.nodes[1]!, layout.get("b")!, "output", "a")).toBeUndefined();
   });
 });

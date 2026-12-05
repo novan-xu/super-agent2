@@ -182,7 +182,7 @@ function seedFlows(hub: Hub, project: string): void {
     nodes: [
       { id: "start", kind: "trigger", title: "每周一早上", trigger: { type: "cron", cron: "0 8 * * 1" } },
       { id: "logs", kind: "input", title: "传感器记录", source: { type: "project-path", path: "inputs/sensor-logs" }, outputs: [{ name: "logs", kind: "folder" }] },
-      { id: "limits", kind: "input", title: "报警阈值", source: { type: "parameters", schema: { type: "object" }, value: { humidity: 85 } }, outputs: [{ name: "limits", kind: "json", schema: { type: "object" } }] },
+      { id: "limits", kind: "input", title: "报警阈值", source: { type: "parameters", schema: { type: "object", properties: { humidity: { type: "number", title: "湿度上限", description: "超过此百分比时报警。", minimum: 0, maximum: 100 } } }, value: { humidity: 85 } }, outputs: [{ name: "limits", kind: "json", schema: { type: "object" } }] },
       {
         id: "analyze", kind: "agent", title: "分析一周数据", prompt: "Summarize the week's sensor logs against the limits and draw the charts.",
         inputs: [{ name: "logs", kind: "folder" }, { name: "limits", kind: "json" }],

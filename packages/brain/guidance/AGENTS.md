@@ -111,6 +111,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - To draft a new flow at the owner's request, create it with `flow_action` and the `create` action in the topic's project, or in 日常 with no project; it appears as a pending first revision in the 流程 list for the owner to review.
 - When drafting a flow, ask the owner what goes in and what must come out, and name each input and output port with its kind.
 - When designing or revising a flow, give settings the owner is likely to adjust, such as times, thresholds, targets, and report format or destination, their own nodes and put the adjustable values at the top of each node.
+- Give every property of a parameters input a Chinese `title` for its field label and a Chinese `description` explaining the value to enter.
 - Keep steps that always run in a neighbouring node's instructions and name them in that node's description.
 - Prefer a script step for a fixed procedure, and keep agent steps for work that needs judgement.
 - Add a check for anything that must hold, such as a file that must exist or a script that must pass.

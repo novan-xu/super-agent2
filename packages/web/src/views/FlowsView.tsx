@@ -34,7 +34,7 @@ import { FlowBrowser } from "./FlowBrowser.js";
 import { FlowTabs } from "./FlowTabs.js";
 import { TopicPaneDivider } from "./TopicPaneDivider.js";
 import { remoteName } from "../parts/app-path.js";
-import { FlowInspector } from "./FlowInspector.js";
+import { FlowSettings } from "./FlowNodeSettings.js";
 import { FlowProposals } from "./FlowProposals.js";
 import { FlowRuns, waitingApproval } from "./FlowRuns.js";
 import { MachineReach } from "./NewProjectDialogs.js";
@@ -457,8 +457,6 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   };
   const runBadge = runs.some(waitingApproval) ? text("flows.run.node.waiting") : runs[0]?.state === "stopped" ? text("ticket.state.stopped")
     : runs[0]?.state === "working" ? text("ticket.state.working") : undefined;
-  const inspector = <FlowInspector draft={editor.draft} selected={editor.selected} problems={problems} dispatch={dispatch} modules={moduleTools} run={canvasRun} local={project?.local === true}
-    flows={allFlows.filter((item) => item.id !== detail?.id).map((item) => ({ id: item.id, title: item.title }))} />;
   return <div className="flows" data-project={project?.id} data-phone-pane={phonePane} data-readonly={readOnly || undefined}>
     <div className="flows-phone-switch" role="group" aria-label={text("flows.conversation")}>
       {(["flows", "conversation"] as const).map((pane) => <button key={pane} type="button" aria-pressed={phonePane === pane}
@@ -539,7 +537,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
         <FlowCanvas key={`${detail.id}-${readOnly}`} readOnly={readOnly} choices={choices} flows={allFlows} saveLayout={(node, position) => {
           const id = detail.id;
           layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); });
-        }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} run={canvasRun} unrunEdges={unrunEdges} dispatch={dispatch} tools={tools} inspector={editor.selected === null || "nodes" in editor.selected ? null : inspector} />
+        }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} run={canvasRun} unrunEdges={unrunEdges} dispatch={dispatch} tools={tools} modules={moduleTools} flowId={detail.id} />
         <div className="flows-activity" data-open={activityOpen}>
           <div className="flows-activity-heading"><strong>{text("flows.activity")}</strong>
             <button type="button" className="sidebar-icon-button" aria-label={text("flows.form.close")} onClick={() => setActivityOpen(false)}><Icon name="x" /></button>
@@ -569,7 +567,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
               </li>)}
             </ol>
           </section>
-          {readOnly ? null : <div className="flows-description"><FlowInspector draft={editor.draft} selected={null} problems={problems} dispatch={dispatch} local={project?.local === true} /></div>}
+          {readOnly ? null : <div className="flows-description"><FlowSettings draft={editor.draft} dispatch={dispatch} local={project?.local === true} /></div>}
         </div>
         {runForm === null ? null : <form className="flows-run-form" onSubmit={(event) => { event.preventDefault(); void startRun(runForm); }}>
           <strong>{text("flows.run.inputsTitle")}</strong>

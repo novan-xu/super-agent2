@@ -5233,3 +5233,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Reserve 320 px for the canvas when space permits, and limit that reservation to half of the space after the list in narrow workspace panes.
 - **Why:** The canvas has room for its tools at the widest conversation setting, and a narrow split pane can still show both the canvas and the conversation.
 - **Other options:** Enforce a fixed canvas minimum in every split pane, or switch narrow workspace panes to the phone layout.
+
+## 2026-12-04 — Flow node editing and run settings (#590, #591)
+
+- **Chosen:** Keep a port's typed Chinese label in its description and retain a valid identifier for its connections.
+- **Why:** Owners can name ports in their own language while saved definitions and existing runners continue to use the established port format.
+- **Other options:** Limit port names in the editor to ASCII or migrate the protocol and existing runners to Unicode identifiers.
+
+- **Chosen:** Show a read-only summary for nested run settings and warn about placeholders on their individual fields.
+- **Why:** Owners can edit flat settings directly and keep structured data intact when saving a revision.
+- **Other options:** Add a recursive form editor and prompt about placeholders each time a run starts.

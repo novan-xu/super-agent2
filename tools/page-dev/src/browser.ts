@@ -172,14 +172,22 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await page.keyboard.press("Escape");
   await side.locator(".flows-topic .composer").waitFor();
   await canvas.locator('.flow-node[data-node="analyze"] .flow-node-head').click();
-  const inspector = canvas.locator(".flow-inspector-overlay");
-  await inspector.waitFor();
-  const panel = await inspector.boundingBox();
-  if (!before || !panel || panel.width === 0 || panel.height === 0 || panel.x < before.x || panel.x + panel.width > before.x + before.width + 1 ||
-      panel.y < before.y || panel.y + panel.height > before.y + before.height + 1) throw new Error("The inspector leaves the canvas");
-  if ((await canvas.boundingBox())!.width !== before.width) throw new Error("Inspecting a node resized the canvas");
-  await page.keyboard.press("Escape");
-  await inspector.waitFor({ state: "detached" });
+  const editor = canvas.locator('.flow-node.is-selected textarea.flow-node-content');
+  const original = await editor.inputValue();
+  const height = await editor.evaluate((element) => element.clientHeight);
+  await editor.fill(Array(12).fill(original).join("\n"));
+  if (await editor.evaluate((element) => element.clientHeight) <= height) throw new Error("Editing a multiline prompt did not grow the node");
+  const wire = canvas.locator('.flow-edge').filter({ has: page.locator("title", { hasText: "summary" }) }).first().locator(".flow-edge-line");
+  const at = await wire.evaluate((line: SVGPathElement) => {
+    const point = line.getPointAtLength(0).matrixTransform(line.getScreenCTM()!);
+    return { x: point.x, y: point.y };
+  });
+  const handle = await source.boundingBox();
+  if (!handle || Math.hypot(at.x - handle.x - handle.width / 2, at.y - handle.y - handle.height / 2) > 1) throw new Error("The resized node's wire missed its output handle");
+  await editor.fill(original);
+  if (await editor.evaluate((element) => element.clientHeight) !== height) throw new Error("Shortening the prompt did not shrink the node");
+  if ((await canvas.boundingBox())!.width !== before!.width) throw new Error("Editing a node resized the canvas");
+  await editor.press("Escape");
   const viewport = canvas.locator(".flow-viewport");
   const blank = await viewport.evaluate((element) => {
     const rect = element.getBoundingClientRect();
@@ -192,9 +200,9 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   });
   await page.mouse.dblclick(blank.x, blank.y);
   const search = canvas.getByRole("combobox", { name: "添加节点" });
-  await search.fill("参数");
+  await search.fill("运行设置");
   await search.press("Enter");
-  await canvas.locator('.flow-node.is-selected .flow-node-content').filter({ hasText: "参数" }).waitFor();
+  await canvas.locator(".flow-node.is-selected .flow-parameters").waitFor();
   await viewport.press("Control+z");
   await canvas.locator(".flow-node.is-selected").waitFor({ state: "detached" });
   const project = await page.locator(".flows-project").getAttribute("title");
@@ -715,10 +723,10 @@ const views = {
   },
   "flows-folder-trigger": {
     route: { view: "flows" },
-    ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flows-inspector input[name='trigger-pattern']",
+    ready: (width: Width) => width === "phone" ? ".flows-steps .flows-step" : ".flow-node.is-selected [data-field='trigger-pattern']",
     targets: flowBar,
     phone: { "selected flow": ".flows-item[aria-current='true']", "read-only steps": ".flows-step", "read-only note": ".flows-readonly", "trigger chips": ".flows-trigger" },
-    desktop: { "trigger node": ".flow-node[data-node='arrived']", "folder fields": ".flows-inspector :is(.ui-input, .ui-textarea, .ui-native-select)" },
+    desktop: { "trigger node": ".flow-node[data-node='arrived']", "folder fields": ".flow-node.is-selected [data-field='trigger-path']" },
     prepare: async (page, width) => {
       await pickFlowProject(page, "温室控制");
       await page.locator(".flows-item", { hasText: "图纸到达" }).click();
