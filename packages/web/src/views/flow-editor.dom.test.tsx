@@ -225,7 +225,11 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(host.querySelector(".flows-head [role=tab]")?.textContent).toBe(text("flows.newTitle"));
   expect(host.querySelector(".flow-node[data-node='trigger-1']")).not.toBeNull();
 
-  for (const kind of flowPaletteKinds) await click(host.querySelector(`.flows-add--${kind}`)!);
+  for (const kind of flowPaletteKinds) {
+    await click(host.querySelector(".flow-search-hint")!);
+    const choice = kind === "output" ? "output topic" : kind;
+    await click(host.querySelector(`[data-choice^='${choice}']`)!);
+  }
   expect([...host.querySelectorAll(".flow-node")].map((node) => node.getAttribute("data-node"))).toEqual(
     ["trigger-1", "trigger-2", "input-1", "agent-1", "script-1", "check-1", "approval-1", "output-1"]);
   expect(host.textContent).toContain(text("flows.unsaved"));
@@ -450,7 +454,8 @@ it("enables the module library, adds a pinned module from the palette, upgrades 
   const commit = (digit: string) => digit.repeat(40);
   fake.library.state = { ...fake.library.state, modules: [{ library: "novan-xu/super-agent-modules", id: "sheet", versions: [{ version: "1.0.0", commit: commit("a"), manifest: manifest("1.0.0") }] }] };
   await click(host.querySelector(".flows-module-refresh")!);
-  await click(host.querySelector(".flows-add--module")!);
+  await click(host.querySelector(".flow-search-hint")!);
+  await click(host.querySelector("[data-choice='module sheet']")!);
   const added = fake.revisions.length === 1 ? host.querySelector(".flow-node[data-node='module-1']") : null;
   expect(added).not.toBeNull();
   expect(host.querySelector(".flows-module-pin")?.textContent).toBe(text("flows.modules.pinned", { id: "sheet", version: "1.0.0", library: "novan-xu/super-agent-modules" }));
@@ -602,4 +607,101 @@ it("groups and searches flows, remembers tabs and follows their topics without d
   expect(tabs().map((tab) => tab.textContent)).toEqual(["Daily notes"]);
   expect(host.querySelectorAll(".flows-item")).toHaveLength(3);
   expect(fake.calls).not.toContain("act delete");
+});
+
+it("box-selects by direction, extends and subtracts, moves the group and deletes it in one undo", async () => {
+  const fake = fakeApi();
+  await fake.api.create(null, { title: "Flow", graph: { nodes: ["a", "b"].map((id, index) => ({
+    id, kind: "trigger", title: id, trigger: { type: "manual" }, position: { x: 50 + index * 300, y: 50 },
+  })), edges: [] } });
+  await act(async () => root.render(<FlowsView projects={[]} selected={null} localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const viewport = host.querySelector(".flow-viewport")!;
+  const drag = async (target: Element, x: number, y: number, endX: number, endY: number, modifier: MouseEventInit = {}) => {
+    await act(async () => {
+      target.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, clientX: x, clientY: y, ...modifier }));
+      viewport.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: endX, clientY: endY, ...modifier }));
+      viewport.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientX: endX, clientY: endY, ...modifier }));
+    });
+  };
+  const selected = () => [...host.querySelectorAll<HTMLElement>(".flow-node.is-selected")].map((node) => node.dataset.node);
+  await drag(viewport, 0, 0, 400, 250);
+  expect(selected()).toEqual(["a"]);
+  await drag(viewport, 650, 0, 560, 100, { shiftKey: true });
+  expect(selected()).toEqual(["a", "b"]);
+  await drag(viewport, 0, 0, 300, 250, { ctrlKey: true });
+  expect(selected()).toEqual(["b"]);
+  await drag(viewport, 5, 5, 600, 250);
+  await drag(host.querySelector(".flow-node[data-node=a]")!, 55, 55, 75, 65);
+  expect(fake.calls).toContain("layout a 70 60");
+  expect(fake.calls).toContain("layout b 370 60");
+  await act(async () => { viewport.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Delete" })); });
+  expect(host.querySelectorAll(".flow-node")).toHaveLength(0);
+  await act(async () => { viewport.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "z", ctrlKey: true })); });
+  expect(host.querySelectorAll(".flow-node")).toHaveLength(2);
+});
+
+it("pans with the right button, zooms at the cursor and inserts a searched subtype at the original world point", async () => {
+  const fake = fakeApi();
+  await fake.api.create(null, { title: "Flow", graph: { nodes: [], edges: [] } });
+  await act(async () => root.render(<FlowsView projects={[]} selected={null} localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const viewport = host.querySelector(".flow-viewport")!;
+  const surface = host.querySelector<HTMLElement>(".flow-surface")!;
+  await act(async () => {
+    viewport.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 2, clientX: 5, clientY: 5 }));
+    viewport.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 15, clientY: 25 }));
+    viewport.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 2, clientX: 15, clientY: 25 }));
+  });
+  expect(surface.style.transform).toBe("translate(10px, 20px) scale(1)");
+  await act(async () => { viewport.dispatchEvent(Object.assign(new MouseEvent("wheel", { clientX: 110, clientY: 120 }), { deltaY: -25 })); });
+  const scale = Math.exp(0.15);
+  expect(surface.style.transform).toBe(`translate(${110 - 100 * scale}px, ${120 - 100 * scale}px) scale(${scale})`);
+  const open = async () => { await act(async () => { viewport.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 110, clientY: 120 })); }); };
+  await open();
+  expect(document.activeElement).toBe(host.querySelector(".flow-node-search input"));
+  await act(async () => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+  expect(host.querySelector(".flow-node-search")).toBeNull();
+  await open();
+  const input = host.querySelector<HTMLInputElement>(".flow-node-search input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "trigger");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
+  await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Enter" })); });
+  await click(button(text("flows.save")));
+  expect(fake.revisions.at(-1)?.definition.graph.nodes[0]).toMatchObject({ kind: "trigger", trigger: { type: "cron" }, position: { x: -20, y: 2 } });
+});
+
+it("allows only navigation on a coarse pointer, including pan, pinch and continuing with one finger", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("pointer: coarse") }));
+  const fake = fakeApi();
+  await fake.api.create(null, { title: "Flow", graph: { nodes: [{ id: "a", title: "A", kind: "trigger", trigger: { type: "manual" } }], edges: [] } });
+  await act(async () => root.render(<FlowsView projects={[]} selected={null} localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const node = host.querySelector(".flow-node")!;
+  const viewport = host.querySelector(".flow-viewport")!;
+  const surface = host.querySelector<HTMLElement>(".flow-surface")!;
+  const touch = async (type: string, pointerId: number, clientX: number) => {
+    await act(async () => { node.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "touch", pointerId, clientX, clientY: 50 })); });
+  };
+  await touch("pointerdown", 1, 50);
+  await touch("pointermove", 1, 60);
+  expect(surface.style.transform).toBe("translate(10px, 0px) scale(1)");
+  await touch("pointerdown", 2, 80);
+  await touch("pointermove", 2, 100);
+  expect(surface.style.transform).toBe("translate(-40px, -50px) scale(2)");
+  await touch("pointerup", 2, 100);
+  await touch("pointermove", 1, 70);
+  expect(surface.style.transform).toBe("translate(-30px, -50px) scale(2)");
+  await touch("pointerup", 1, 70);
+  await act(async () => {
+    viewport.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    viewport.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Delete" }));
+  });
+  expect(host.querySelector(".flow-search-hint, .flow-node-search, .flows-save, .flow-inspector-overlay")).toBeNull();
+  expect(host.querySelector(".flows-review-confirm")).not.toBeNull();
+  expect(host.querySelectorAll(".flow-node")).toHaveLength(1);
+  expect(fake.calls.some((call) => call.startsWith("layout"))).toBe(false);
 });

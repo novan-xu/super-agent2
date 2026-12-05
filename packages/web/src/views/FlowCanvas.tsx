@@ -1,7 +1,9 @@
 import { text } from "@super-agent2/catalog";
 import { type FlowDiff, type FlowEndpoint, type FlowGraph, type FlowNode, type FlowPortKind, type FlowProblem, type FlowRun, flowEdgeKey, flowInputs, flowOutputs } from "@super-agent2/protocol";
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type FlowEditAction, type FlowSelection, headerHeight, layoutOf, nodeHeight, nodeWidth, portHeight, portPoint } from "../live/flow-editor.js";
+import { type FlowEditAction, type FlowSelection, boundedPosition, boxNodes, nodeSelection, selectedNodes, headerHeight, layoutOf, nodeHeight, nodeWidth, portHeight, portPoint } from "../live/flow-editor.js";
+import { FlowNodeSearch } from "./FlowNodeSearch.js";
+import type { NodeChoice } from "../live/flow-palette.js";
 import { triggerCondition } from "../live/flow-trigger.js";
 import { Icon, type IconName } from "../parts/icons.js";
 
@@ -9,12 +11,15 @@ type Point = { readonly x: number; readonly y: number };
 type Camera = Point & { readonly scale: number };
 type ViewSize = { readonly width: number; readonly height: number };
 type Gesture = { readonly pointer: number } & (
-  | { readonly kind: "node"; readonly node: string; readonly start: Point; readonly offset: Point }
+  | { readonly kind: "node"; readonly nodes: readonly string[]; readonly start: Point }
   | { readonly kind: "edge"; readonly from: FlowEndpoint; readonly portKind: FlowPortKind }
+  | { readonly kind: "box"; readonly start: Point }
   | { readonly kind: "pan"; readonly start: Point; readonly camera: Camera }
 );
 
 export interface FlowCanvasProps {
+  readonly readOnly: boolean;
+  readonly choices: readonly NodeChoice[];
   readonly graph: FlowGraph;
   readonly selected: FlowSelection;
   readonly problems: readonly FlowProblem[];
@@ -31,7 +36,7 @@ export interface FlowCanvasProps {
 const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 const zoomStep = 1.2;
 const portIcon: Record<FlowPortKind, IconName> = { file: "doc", folder: "folder", json: "braces", text: "text", images: "picture" };
-export const flowNodeIcons: Record<FlowNode["kind"], IconName> = {
+const flowNodeIcons: Record<FlowNode["kind"], IconName> = {
   trigger: "calendar", input: "doc", agent: "chat", script: "terminal", check: "check", approval: "todos", module: "repo", output: "ext",
 };
 const labelHeight = 24;
@@ -92,17 +97,21 @@ function Ports({ node, side, connected, pending }: {
   </ul>;
 }
 
-export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, dispatch, saveLayout, flows, tools, inspector }: FlowCanvasProps) {
+export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff, run, unrunEdges, dispatch, saveLayout, flows, tools, inspector }: FlowCanvasProps) {
   const viewport = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture | null>(null);
-  const pressedSurface = useRef(true);
+  const blankPress = useRef(true);
+  const touches = useRef(new Map<number, Point>());
+  const [search, setSearch] = useState<{ screen: Point; world: Point } | null>(null);
+  const [box, setBox] = useState<{ start: Point; end: Point } | null>(null);
+  const selectedIds = selectedNodes(selected);
   const fitted = useRef(true);
   const [camera, setCamera] = useState(initialCamera);
   const [size, setSize] = useState<ViewSize>({ width: 0, height: 0 });
   const [pending, setPending] = useState<(Extract<Gesture, { kind: "edge" }> & Point) | null>(null);
   const [panning, setPanning] = useState(false);
-  const [moving, setMoving] = useState<{ readonly node: string; readonly position: Point } | null>(null);
+  const [moving, setMoving] = useState<ReadonlyMap<string, Point> | null>(null);
   const positions = useMemo(() => layoutOf(graph), [graph]);
   const byId = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph]);
   const troubled = new Set(problems.flatMap((problem) => problem.node === undefined ? [] : [problem.node]));
@@ -159,64 +168,94 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
     const wheel = (event: WheelEvent) => {
       if (gesture.current !== null) return;
       event.preventDefault();
-      if (event.ctrlKey || event.metaKey) {
-        const rect = element.getBoundingClientRect();
-        zoom(Math.exp(Math.max(-0.18, Math.min(0.18, -event.deltaY * 0.006))), { x: event.clientX - rect.left, y: event.clientY - rect.top });
-      } else {
-        fitted.current = false;
-        setCamera((before) => ({ ...before, x: before.x - event.deltaX, y: before.y - event.deltaY }));
-      }
+      const rect = element.getBoundingClientRect();
+      zoom(Math.exp(Math.max(-0.18, Math.min(0.18, -event.deltaY * 0.006))), { x: event.clientX - rect.left, y: event.clientY - rect.top });
     };
     element.addEventListener("wheel", wheel, { passive: false });
     return () => element.removeEventListener("wheel", wheel);
   }, [zoom]);
 
-  const screen = (event: ReactPointerEvent): Point => {
+  const screen = (event: { clientX: number; clientY: number }): Point => {
     const box = viewport.current?.getBoundingClientRect();
     return { x: event.clientX - (box?.left ?? 0), y: event.clientY - (box?.top ?? 0) };
   };
   const world = (point: Point): Point => ({ x: (point.x - camera.x) / camera.scale, y: (point.y - camera.y) / camera.scale });
 
+  const openSearch = (point: Point) => {
+    fitted.current = false;
+    dispatch({ type: "select", selected: null });
+    setSearch({ screen: point, world: world(point) });
+  };
+  const closeSearch = useCallback(() => { setSearch(null); viewport.current?.focus({ preventScroll: true }); }, []);
+
   const start = (event: ReactPointerEvent) => {
-    if (event.button !== 0 && event.button !== 1 || gesture.current !== null) return;
+    const point = screen(event);
+    if (event.pointerType === "touch") {
+      if (touches.current.size >= 2 || gesture.current !== null) return;
+      touches.current.set(event.pointerId, point);
+      viewport.current?.setPointerCapture?.(event.pointerId);
+      return;
+    }
+    if (event.button > 2 || gesture.current !== null || touches.current.size > 0) return;
     const target = event.target as Element;
     const handle = target.closest<HTMLElement>(".flow-handle");
     const node = target.closest<HTMLElement>(".flow-node");
-    const point = screen(event);
-    pressedSurface.current = target === surface.current || target === viewport.current;
-    if (event.button === 1 || pressedSurface.current) {
+    blankPress.current = target === surface.current || target === viewport.current;
+    if (readOnly || event.button === 1 || event.button === 2) {
       gesture.current = { kind: "pan", pointer: event.pointerId, start: point, camera };
+    } else if (blankPress.current) {
+      gesture.current = { kind: "box", pointer: event.pointerId, start: point };
     } else if (handle?.dataset.side === "output") {
       const edge = { kind: "edge", from: { node: handle.dataset.node!, port: handle.dataset.port! }, portKind: handle.dataset.kind as FlowPortKind, pointer: event.pointerId } as const;
       gesture.current = edge;
       setPending({ ...edge, ...world(point) });
     } else if (handle === null && node !== null) {
       const id = node.dataset.node!;
-      const position = positions.get(id)!;
-      dispatch({ type: "select", selected: { node: id } });
-      const local = world(point);
-      gesture.current = { kind: "node", node: id, pointer: event.pointerId, start: point, offset: { x: local.x - position.x, y: local.y - position.y } };
+      const nodes = selectedIds.includes(id) ? selectedIds : [id];
+      if (!selectedIds.includes(id)) dispatch({ type: "select", selected: { node: id } });
+      gesture.current = { kind: "node", nodes, pointer: event.pointerId, start: point };
     } else return;
+    event.preventDefault();
+    viewport.current?.focus({ preventScroll: true });
     viewport.current?.setPointerCapture?.(event.pointerId);
   };
 
-  const movedNode = (point: Point, offset: Point): Point => {
-    const local = world(point);
-    return { x: Math.max(-100_000, Math.min(100_000, Math.round(local.x - offset.x))), y: Math.max(-100_000, Math.min(100_000, Math.round(local.y - offset.y))) };
-  };
+  const movedNodes = (current: Extract<Gesture, { kind: "node" }>, point: Point) =>
+    new Map(current.nodes.map((id) => {
+      const position = positions.get(id)!;
+      return [id, boundedPosition(position.x + (point.x - current.start.x) / camera.scale, position.y + (point.y - current.start.y) / camera.scale)];
+    }));
 
+  const moveTouch = (pointer: number, point: Point) => {
+    const previous = touches.current.get(pointer)!;
+    const other = [...touches.current].find(([id]) => id !== pointer)?.[1];
+    touches.current.set(pointer, point);
+    fitted.current = false;
+    setCamera((before) => {
+      if (!other) return { ...before, x: before.x + point.x - previous.x, y: before.y + point.y - previous.y };
+      const distance = Math.max(1, Math.hypot(previous.x - other.x, previous.y - other.y));
+      const scale = Math.max(minScale, Math.min(2, before.scale * Math.hypot(point.x - other.x, point.y - other.y) / distance));
+      const ratio = scale / before.scale;
+      return {
+        x: (other.x + point.x) / 2 - ((other.x + previous.x) / 2 - before.x) * ratio,
+        y: (other.y + point.y) / 2 - ((other.y + previous.y) / 2 - before.y) * ratio,
+        scale,
+      };
+    });
+  };
   const move = (event: ReactPointerEvent) => {
+    const point = screen(event);
+    if (touches.current.has(event.pointerId)) { moveTouch(event.pointerId, point); return; }
     const current = gesture.current;
     if (current === null || current.pointer !== event.pointerId) return;
-    const point = screen(event);
-    if (current.kind === "edge") {
-      setPending({ ...current, ...world(point) });
+    if (current.kind === "edge") { setPending({ ...current, ...world(point) }); return; }
+    if (Math.hypot(point.x - current.start.x, point.y - current.start.y) <= 3 && !moving && !box && !panning) return;
+    if (current.kind === "box") {
+      setBox({ start: current.start, end: point });
     } else if (current.kind === "node") {
-      if (moving === null && Math.hypot(point.x - current.start.x, point.y - current.start.y) <= 3) return;
       fitted.current = false;
-      setMoving({ node: current.node, position: movedNode(point, current.offset) });
-    } else if (!pressedSurface.current || Math.hypot(point.x - current.start.x, point.y - current.start.y) > 3) {
-      pressedSurface.current = false;
+      setMoving(movedNodes(current, point));
+    } else {
       fitted.current = false;
       setPanning(true);
       setCamera({ ...current.camera, x: current.camera.x + point.x - current.start.x, y: current.camera.y + point.y - current.start.y });
@@ -224,27 +263,35 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
   };
 
   const finish = (event: ReactPointerEvent) => {
+    if (touches.current.delete(event.pointerId)) return;
     const current = gesture.current;
     if (current === null || current.pointer !== event.pointerId) return;
     gesture.current = null;
     setPanning(false);
     setPending(null);
     setMoving(null);
-    if (fitted.current) setCamera(fit);
-    if (event.type !== "pointerup") return;
-    if (current.kind === "node") {
-      const point = screen(event);
+    setBox(null);
+    if (event.type !== "pointerup" || readOnly) return;
+    const point = screen(event);
+    if (current.kind === "box") {
+      const hits = Math.hypot(point.x - current.start.x, point.y - current.start.y) <= 3 ? [] : boxNodes(graph, positions, world(current.start), world(point));
+      const ids = event.ctrlKey || event.metaKey ? selectedIds.filter((id) => !hits.includes(id))
+        : event.shiftKey ? [...new Set([...selectedIds, ...hits])] : hits;
+      dispatch({ type: "select", selected: nodeSelection(ids) });
+    } else if (current.kind === "node") {
       if (Math.hypot(point.x - current.start.x, point.y - current.start.y) <= 3 && moving === null) return;
-      const position = movedNode(point, current.offset);
-      dispatch({ type: "drag", node: current.node, position });
-      saveLayout(current.node, position);
+      for (const [node, position] of movedNodes(current, point)) {
+        dispatch({ type: "drag", node, position });
+        saveLayout(node, position);
+      }
     } else if (current.kind === "edge") {
       const target = document.elementFromPoint?.(event.clientX, event.clientY)?.closest<HTMLElement>(".flow-handle[data-target]");
-      if (target !== undefined && target !== null) dispatch({ type: "connect", from: current.from, to: { node: target.dataset.node!, port: target.dataset.port! } });
+      if (target) dispatch({ type: "connect", from: current.from, to: { node: target.dataset.node!, port: target.dataset.port! },
+        mode: event.ctrlKey || event.metaKey ? "remove" : event.shiftKey ? "add" : "replace" });
     }
   };
 
-  const shownPosition = (node: string) => moving?.node === node ? moving.position : positions.get(node)!;
+  const shownPosition = (node: string) => moving?.get(node) ?? positions.get(node)!;
   const endpoint = (end: FlowEndpoint, side: "input" | "output") => {
     const node = byId.get(end.node);
     return node === undefined ? undefined : portPoint(node, shownPosition(node.id), side, end.port);
@@ -261,7 +308,10 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
   return <div className="flows-board">
     <div className="flow-viewport" ref={viewport} data-panning={panning || undefined} tabIndex={0} aria-label={text("flows.canvas")}
       onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}
-      onClick={(event) => { if ((event.target === viewport.current || event.target === surface.current) && pressedSurface.current) dispatch({ type: "select", selected: null }); }}
+      onContextMenu={(event) => event.preventDefault()}
+      onDoubleClick={(event) => {
+        if (!readOnly && blankPress.current && (event.target === viewport.current || event.target === surface.current)) openSearch(screen(event));
+      }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey) return;
         if (event.key === "0") fitView();
@@ -288,7 +338,7 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
             const classes = ["flow-edge", troubledEdges.has(index) ? "has-problem" : "", addedEdges.has(flowEdgeKey(edge)) ? "is-added" : "", isSelected ? "is-selected" : "", done ? "is-done" : ""].filter(Boolean).join(" ");
             const line = curve(a, b);
             return <g key={`${flowEdgeKey(edge)}-${index}`} className={classes} data-edge={index}>
-              <path className="flow-edge-hit" d={line} onClick={() => dispatch({ type: "select", selected: { edge: index } })} />
+              <path className="flow-edge-hit" d={line} onClick={() => { if (!readOnly) { viewport.current?.focus(); dispatch({ type: "select", selected: { edge: index } }); } }} />
               <path className="flow-edge-line" d={line} />
             </g>;
           })}
@@ -296,7 +346,7 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
         </svg>
         {graph.nodes.map((node) => {
           const position = shownPosition(node.id);
-          const isSelected = selected !== null && "node" in selected && selected.node === node.id;
+          const isSelected = !readOnly && selectedIds.includes(node.id);
           const status = run?.nodes[node.id];
           const note = run?.notes[node.id];
           const preview = previewOf(node, flows);
@@ -304,8 +354,8 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
             : "machine" in node ? node.machine : undefined;
           const classes = ["flow-node", `flow-node--${node.kind}`, isSelected ? "is-selected" : "", troubled.has(node.id) ? "has-problem" : "", added.has(node.id) ? "is-added" : "", changed.has(node.id) ? "is-changed" : "", status === undefined ? "" : `run-${status}`].filter(Boolean).join(" ");
           return <div key={node.id} className={classes} data-node={node.id} style={{ left: position.x, top: position.y, width: nodeWidth, minHeight: nodeHeight(node) }}>
-            <button type="button" className="flow-node-head" aria-pressed={isSelected} title={node.title}
-              onClick={() => dispatch({ type: "select", selected: { node: node.id } })}>
+            <button type="button" className="flow-node-head" disabled={readOnly} aria-pressed={isSelected} title={node.title}
+              onClick={(event) => { if (!readOnly && event.detail === 0) dispatch({ type: "select", selected: { node: node.id } }); }}>
               <Icon name={flowNodeIcons[node.kind]} />
               <span className="flow-node-title ui-text-truncate">{node.title}</span>
             </button>
@@ -329,7 +379,14 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
         })}
       </div>
     </div>
-    {inspector == null ? null : <aside className="flow-inspector-overlay" aria-label={text("flows.inspector")}
+    {box === null ? null : <div className="flow-selection-box" data-crossing={box.end.x < box.start.x || undefined} style={{
+      left: Math.min(box.start.x, box.end.x), top: Math.min(box.start.y, box.end.y), width: Math.abs(box.end.x - box.start.x), height: Math.abs(box.end.y - box.start.y),
+    }} />}
+    {search === null || readOnly ? null : <FlowNodeSearch at={search.screen} choices={choices} close={closeSearch} choose={(node) => {
+      dispatch({ type: "insert", node, center: search.world });
+      closeSearch();
+    }} />}
+    {readOnly || inspector == null ? null : <aside className="flow-inspector-overlay" aria-label={text("flows.inspector")}
       style={{ left: panelX, width: panelWidth, "--node-y": `${panelY}px` } as CSSProperties}>
       <button type="button" className="sidebar-icon-button" aria-label={text("flows.form.close")} onClick={() => dispatch({ type: "select", selected: null })}><Icon name="x" /></button>
       {inspector}
@@ -340,6 +397,9 @@ export function FlowCanvas({ graph, selected, problems, diff, run, unrunEdges, d
       <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flow-zoom-in" aria-label={text("flows.zoomIn")} title={text("flows.zoomIn")} disabled={camera.scale >= 2} onClick={() => zoomFromCenter(zoomStep)}><Icon name="plus" /></button>
       <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button flow-fit" aria-label={text("flows.fit")} title={text("flows.fit")} onClick={fitView}><Icon name="fit" /></button>
     </div>
-    {tools}
+    {readOnly ? null : <div className="flow-hud flow-hud-tools">
+      <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm flow-search-hint" onClick={() => openSearch({ x: size.width / 2, y: size.height / 2 })}>{text("flows.searchHint")}</button>
+      {tools}
+    </div>}
   </div>;
 }

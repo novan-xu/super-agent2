@@ -1139,19 +1139,24 @@ The hub sends `flows.changed` with the flow and its project on the live connecti
 
 ### Flow editor and conversation
 
-On a desktop, 流程 keeps a searchable flow list on the left, the selected flow's canvas in the middle and the project's flow conversation on the right.
+On a desktop, 流程 keeps a searchable flow list on the left, the project's flow conversation in the middle and the selected flow's canvas on the right.
 The list groups flows under their project alias or 日常 and can show only flows with triggers.
 Selecting a flow opens its address and selects its header tab, including when a link points outside the current project filter.
 Open flow tabs and the two adjustable column widths are remembered per installation, and closing a tab leaves its flow in the list.
+The conversation divider sits on its right edge and lets the conversation take the available width between the list and the canvas minimum.
 Opening a flow restores its archived topic if it has one of its own.
-The canvas adds nodes of every kind from a palette, moves them, connects an output port to an input port by dragging, and deletes the selection, with undo and redo in the page.
+Double-clicking empty canvas opens a Chinese and English node search at the pointer and centres the chosen node there.
+Right or middle drag pans, the wheel zooms at the pointer and 0 fits the graph.
+A left-to-right box selects enclosed nodes and a right-to-left box selects touched nodes, with Shift to add and Ctrl to subtract.
+Dragging a selected group moves it together, and Delete removes it in one undoable edit.
+Dragging from an output replaces the wire into an input, Shift preserves any existing wire and Ctrl removes the matching connection.
 A floating inspector beside the selected node edits its title, prompt, command, trigger, source, destination, ports and connections and closes on Escape or deselection.
 The canvas details panel holds the flow title and description, run history, approvals, schedule review, proposals and revisions.
 The page runs the same validation as the hub and marks the nodes and edges a problem concerns.
 Saving proposes a revision based on the revision the canvas loaded, and confirm and discard act on the latest pending revision.
 The revision history shows each revision's state, origin and a summary of the nodes and edges it added, removed or changed.
 A pending revision is shown with the nodes and edges it adds or changes highlighted against the confirmed revision.
-A phone shows the flow list and each flow as its steps in run order with their ports, read-only, and switches between them and the flow conversation with two buttons at the top.
+A phone shows the list, a read-only canvas with one-finger pan and pinch zoom, the steps in run order and pending revision decisions, and can switch to the flow conversation.
 
 The conversation on 流程 is always available, with or without a selected flow and before the project has any flow.
 It is one ordinary topic per project, titled 流程对话, or one for 日常, which the hub records in `flow_conversations` and creates the first time `/api/flows/conversation` asks for it.
@@ -1212,7 +1217,7 @@ A version is published by tagging a commit `<module-id>/v<x.y.z>`.
 The hub names one library in `module_library`, suggested as `novan-xu/super-agent-modules`, and creates it as a private repository on first use.
 Refreshing the library reads its tags and caches each valid tagged version's files in `module_versions`, and lists the versions that fail validation as problems.
 
-The canvas lists the library's modules beside the node palette, and adding one creates a module node pinned to the latest version by library, identifier, version and commit, with the module's ports and default parameters.
+The canvas includes the library's modules in node search, and adding one creates a module node pinned to the latest version by library, identifier, version and commit, with the module's ports and default parameters.
 A module node exposes only its parameters, and its ports change only with the version.
 Confirming a revision refuses a module node whose pinned version is not in the cache or whose parameters do not fit it, under the rule `module`.
 A newer version changes no flow: the inspector shows the added, removed and changed ports and parameters, and upgrading is an edit the owner saves and confirms as a revision.
@@ -1373,7 +1378,7 @@ Edits that are saved together, such as an engine's difficulty table, a machine's
 Invalid values show an inline error under their row, and saved changes and failures show a toast.
 Usage tables and the topic list use the same cards, and wide tables scroll inside their card on phones.
 On phones, 其他 is the settings list, and each section and sub-page opens with a back button in the page header.
-Flows open as a canvas on desktop and as a read-only sequence on phones, with schedules available from the trigger filter.
+Flows open as a canvas on desktop and as a read-only canvas and sequence on phones, with schedules available from the trigger filter.
 List and settings pages share the same grouped surfaces and focus treatments in both themes.
 
 A brain turn that opens or arranges work waiting for the owner shows a compact start card in its own topic.
@@ -1408,7 +1413,7 @@ A changed arrangement cannot be started from its older card.
   `POST /api/repositories` links an existing repository by `owner/name` or creates a private repository under a chosen GitHub account, with the account's GitHub token.
   新本地项目 posts to `/api/local-projects`, optionally with the scaffold, and then lists the machines that report the folder reachable.
   Each project shows a flow list, a canvas and a conversation pane, each with an empty state until flows exist.
-  On a phone the page shows the dropdown and the flow list read-only and hides the canvas and the conversation.
+  On a phone the page shows the dropdown and read-only flows, with a switch to the conversation.
 - 流程 took over 定时: 全部 lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
   `/schedules` opens 流程 with that filter, and an old proposal link opens the flow it became.
   The canvas pauses, resumes and deletes a flow's triggers, and the workbench marks tickets that came from schedules.
