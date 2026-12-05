@@ -389,6 +389,7 @@ export const messages = {
   "flows.run.decided.rejected": "已退回：{comment}",
   "flows.run.showing": "画布显示 {reference} 的节点状态",
   "flows.origin.distillation": "整理",
+  "flows.node.relay": "中继",
   "flows.node.module": "模块",
   "flows.trigger.folder": "文件夹出现新内容",
   "flows.trigger.flow": "另一个流程结束后",

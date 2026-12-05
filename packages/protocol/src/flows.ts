@@ -12,7 +12,7 @@ export type FlowPortName = z.infer<typeof FlowPortName>;
 export const flowPortKinds = ["file", "folder", "json", "text", "images", "untyped"] as const;
 export const FlowPortKind = z.enum(flowPortKinds);
 export type FlowPortKind = z.infer<typeof FlowPortKind>;
-export const flowNodeKinds = ["trigger", "input", "agent", "script", "check", "approval", "output", "module"] as const;
+export const flowNodeKinds = ["trigger", "input", "agent", "script", "check", "approval", "output", "module", "relay"] as const;
 export const flowPaletteKinds = ["trigger", "input", "agent", "script", "check", "approval", "output"] as const;
 export const FlowNodeKind = z.enum(flowNodeKinds);
 export type FlowNodeKind = z.infer<typeof FlowNodeKind>;
@@ -108,6 +108,7 @@ function nodeSchema(sketch: boolean) {
   const Base = { id: FlowNodeId, title: sketch ? z.string().trim().max(120).default("") : Title, description: Note.optional(), position: FlowPosition.optional() };
 
   return z.discriminatedUnion("kind", [
+    z.strictObject({ ...Base, kind: z.literal("relay"), port: FlowOutputPort.extend({ kind }) }),
     z.strictObject({ ...Base, kind: z.literal("trigger"), trigger: FlowTrigger, outputs: Outputs.optional() }),
     z.strictObject({ ...Base, kind: z.literal("input"), source: inputSource, outputs: Outputs }),
     z.strictObject({
@@ -173,10 +174,12 @@ export const FlowProblem = z.object({
 export type FlowProblem = z.infer<typeof FlowProblem>;
 
 export function flowInputs(node: FlowNode): readonly FlowInputPort[] {
+  if (node.kind === "relay") return [node.port];
   return "inputs" in node ? node.inputs : [];
 }
 
 export function flowOutputs(node: FlowNode): readonly FlowOutputPort[] {
+  if (node.kind === "relay") return [node.port];
   return "outputs" in node ? node.outputs ?? [] : [];
 }
 

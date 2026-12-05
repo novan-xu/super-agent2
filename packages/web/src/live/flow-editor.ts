@@ -33,6 +33,7 @@ export type FlowEditAction =
   | { readonly type: "update"; readonly node: string; readonly value: FlowNode; readonly renamedPort?: { side: "input" | "output"; from: string; to: string } }
   | { readonly type: "remove"; readonly node: string }
   | { readonly type: "connect"; readonly mode?: "add" | "remove" | "replace"; readonly from: FlowEndpoint; readonly to: FlowEndpoint }
+  | { readonly type: "relay"; readonly id: string; readonly edge: number; readonly center: FlowPosition; readonly title: string }
   | { readonly type: "disconnect"; readonly edge: number }
   | { readonly type: "describe"; readonly title: string; readonly description: string }
   | { readonly type: "workstream"; readonly workstream: string | undefined }
@@ -41,6 +42,7 @@ export type FlowEditAction =
   | { readonly type: "undo" }
   | { readonly type: "redo" };
 
+export const relaySize = 20;
 export const headerHeight = 30;
 export const portHeight = 26;
 
@@ -61,6 +63,7 @@ export function withNodeText(node: FlowNode, value: string): FlowNode {
 }
 
 export function nodeWidth(node: FlowNode): number {
+  if (node.kind === "relay") return relaySize;
   const longest = nodeText(node).split("\n").reduce((longest, line) => Math.max(longest, line.length), 0);
   const parameters = node.kind === "input" && node.source.type === "parameters";
   const sides = (flowInputs(node).length ? 68 : 24) + (flowOutputs(node).length ? 68 : 24);
@@ -76,16 +79,18 @@ export function editorOf(definition: FlowDefinition): FlowEditor {
 }
 
 export function nodeHeight(node: FlowNode): number {
+  if (node.kind === "relay") return relaySize;
   const lines = nodeText(node).split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 36)), 0);
   return headerHeight + Math.max((Math.max(flowInputs(node).length, flowOutputs(node).length) + 1) * portHeight, lines * 18 + 12) + 30;
 }
 
 export function layoutOf(graph: FlowGraph, measured?: ReadonlyMap<string, number>): ReadonlyMap<string, FlowPosition> {
   const { order, cyclic } = flowOrder(graph);
+  const relays = new Set(graph.nodes.filter((node) => node.kind === "relay").map((node) => node.id));
   const depth = new Map<string, number>();
   for (const id of [...order, ...cyclic]) {
     const incoming = graph.edges.filter((edge) => edge.to.node === id).map((edge) => depth.get(edge.from.node) ?? -1);
-    depth.set(id, Math.max(-1, ...incoming) + 1);
+    depth.set(id, Math.max(0, Math.max(-1, ...incoming) + (relays.has(id) ? 0 : 1)));
   }
   const widths: number[] = [];
   for (const node of graph.nodes) {
@@ -133,16 +138,19 @@ export function boxNodes(graph: FlowGraph, positions: ReadonlyMap<string, FlowPo
   }).map((node) => node.id);
 }
 
+function boundCoordinate(value: number): number {
+  return Math.max(-100_000, Math.min(100_000, value));
+}
+
 export function boundedPosition(x: number, y: number): FlowPosition {
-  const bound = (value: number) => Math.max(-100_000, Math.min(100_000, Math.round(value)));
-  return { x: bound(x), y: bound(y) };
+  return { x: boundCoordinate(Math.round(x)), y: boundCoordinate(Math.round(y)) };
 }
 
 export function portPoint(node: FlowNode, position: FlowPosition, side: "input" | "output", port: string): { readonly x: number; readonly y: number } | undefined {
   const ports: readonly { readonly name: string }[] = side === "input" ? flowInputs(node) : flowOutputs(node);
   const index = ports.findIndex((item) => item.name === port);
   if (index < 0) return undefined;
-  return { x: position.x + (side === "input" ? 0 : nodeWidth(node)), y: position.y + headerHeight + index * portHeight + portHeight / 2 };
+  return { x: position.x + (side === "input" ? 0 : nodeWidth(node)), y: position.y + (node.kind === "relay" ? relaySize / 2 : headerHeight + index * portHeight + portHeight / 2) };
 }
 
 function uniqueId(graph: FlowGraph, kind: FlowNodeKind): string {
@@ -228,10 +236,8 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       const edges = keepValidEdges(nodes, wires);
       return change(state, { nodes, edges }, { node: action.value.id });
     }
-    case "remove": {
-      const nodes = graph.nodes.filter((node) => node.id !== action.node);
-      return change(state, { nodes, edges: graph.edges.filter((edge) => edge.from.node !== action.node && edge.to.node !== action.node) }, null);
-    }
+    case "remove":
+      return editFlow({ ...state, selected: { node: action.node } }, { type: "delete" });
     case "connect": {
       const from = graph.nodes.find((node) => node.id === action.from.node);
       const to = graph.nodes.find((node) => node.id === action.to.node);
@@ -245,6 +251,26 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       const edges = graph.edges.filter((edge) => !feedsInput(edge));
       edges.push({ from: action.from, to: action.to });
       return change(state, { nodes: graph.nodes, edges }, { edge: edges.length - 1 });
+    }
+    case "relay": {
+      const edge = graph.edges[action.edge];
+      if (!edge || graph.nodes.length >= 200 || graph.edges.length >= 1000) return state;
+      const source = graph.nodes.find((node) => node.id === edge.from.node);
+      const target = graph.nodes.find((node) => node.id === edge.to.node);
+      const output = source && flowOutputs(source).find((port) => port.name === edge.from.port);
+      const input = target && flowInputs(target).find((port) => port.name === edge.to.port);
+      if (!output || !input) return state;
+      const kind = output.kind === "untyped" ? input.kind : output.kind;
+      const schema = output.schema ?? (input.kind === kind ? input.schema : undefined);
+      const port = { ...output, kind, ...(schema && { schema }) };
+      const id = action.id;
+      if (graph.nodes.some((node) => node.id === id)) return state;
+      const position = { x: boundCoordinate(action.center.x - relaySize / 2), y: boundCoordinate(action.center.y - relaySize / 2) };
+      const relay = { id, kind: "relay", title: action.title, port, position } as const;
+      const end = { node: id, port: port.name };
+      const edges = [...graph.edges];
+      edges.splice(action.edge, 1, { from: edge.from, to: end }, { from: end, to: edge.to });
+      return change(state, { nodes: [...graph.nodes, relay], edges }, { node: id });
     }
     case "disconnect":
       if (graph.edges[action.edge] === undefined) return state;
@@ -263,10 +289,24 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
       if (selected === null) return state;
       if ("edge" in selected) return editFlow(state, { type: "disconnect", edge: selected.edge });
       const removed = new Set(selectedNodes(selected));
-      return change(state, {
-        nodes: graph.nodes.filter((node) => !removed.has(node.id)),
-        edges: graph.edges.filter((edge) => !removed.has(edge.from.node) && !removed.has(edge.to.node)),
-      }, null);
+      const bypass = new Map<string, FlowEndpoint>();
+      for (const node of graph.nodes) {
+        if (node.kind !== "relay" || !removed.has(node.id)) continue;
+        const incoming = graph.edges.find((edge) => edge.to.node === node.id);
+        if (incoming && graph.edges.filter((edge) => edge.from.node === node.id).length === 1) bypass.set(node.id, incoming.from);
+      }
+      const edges: FlowEdge[] = [];
+      for (const edge of graph.edges) {
+        if (removed.has(edge.to.node)) continue;
+        let from = edge.from;
+        const visited = new Set<string>();
+        while (bypass.has(from.node) && !visited.has(from.node)) {
+          visited.add(from.node);
+          from = bypass.get(from.node)!;
+        }
+        if (!removed.has(from.node)) edges.push({ from, to: edge.to });
+      }
+      return change(state, { nodes: graph.nodes.filter((node) => !removed.has(node.id)), edges }, null);
     }
     case "undo": {
       const previous = state.past.at(-1);

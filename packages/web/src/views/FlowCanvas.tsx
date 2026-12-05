@@ -1,7 +1,8 @@
 import { text } from "@super-agent2/catalog";
-import { type FlowDiff, type FlowEndpoint, type FlowGraph, type FlowNode, type FlowPortKind, type FlowProblem, type FlowRun, flowEdgeKey, flowInputs, flowOutputs } from "@super-agent2/protocol";
+import { type FlowDiff, type FlowEdge, type FlowEndpoint, type FlowGraph, type FlowNode, type FlowPortKind, type FlowProblem, type FlowRun, compatiblePortKinds, flowEdgeKey, flowInputs, flowOutputs } from "@super-agent2/protocol";
 import { type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type FlowEditAction, type FlowSelection, boundedPosition, boxNodes, nodeSelection, selectedNodes, nodeText, withNodeText, headerHeight, layoutOf, nodeHeight, nodeWidth, portHeight, portPoint } from "../live/flow-editor.js";
+import { snapDrag, type SnapGuide } from "../live/flow-snap.js";
 import { FlowPorts } from "./FlowPorts.js";
 import { FlowParameters } from "./FlowParameters.js";
 import { NodeSettings, type FlowModuleTools } from "./FlowNodeSettings.js";
@@ -39,7 +40,7 @@ export interface FlowCanvasProps {
 
 const initialCamera: Camera = { x: 0, y: 0, scale: 1 };
 const zoomStep = 1.2;
-const flowNodeIcons: Record<FlowNode["kind"], IconName> = {
+const flowNodeIcons: Record<Exclude<FlowNode["kind"], "relay">, IconName> = {
   trigger: "calendar", input: "doc", agent: "chat", script: "terminal", check: "check", approval: "todos", module: "repo", output: "ext",
 };
 const hudBand = 72;
@@ -64,6 +65,8 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
   const [size, setSize] = useState<ViewSize>({ width: 0, height: 0 });
   const [pending, setPending] = useState<(Extract<Gesture, { kind: "edge" }> & Point) | null>(null);
   const [panning, setPanning] = useState(false);
+  const lastDrag = useRef<Point | null>(null);
+  const [guides, setGuides] = useState<SnapGuide[]>([]);
   const [moving, setMoving] = useState<ReadonlyMap<string, Point> | null>(null);
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
   const insertion = useRef<Point | null>(null);
@@ -200,11 +203,24 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
     viewport.current?.setPointerCapture?.(event.pointerId);
   };
 
-  const movedNodes = (current: Extract<Gesture, { kind: "node" }>, point: Point) =>
-    new Map(current.nodes.map((id) => {
-      const position = positions.get(id)!;
-      return [id, boundedPosition(position.x + (point.x - current.start.x) / camera.scale, position.y + (point.y - current.start.y) / camera.scale)];
-    }));
+  const dragAt = (current: Extract<Gesture, { kind: "node" }>, point: Point, free: boolean) => {
+    const raw = { x: (point.x - current.start.x) / camera.scale, y: (point.y - current.start.y) / camera.scale };
+    const { delta, guides } = free ? { delta: raw, guides: [] } : snapDrag(graph, positions, heights, current.nodes, raw, camera.scale);
+    const moved = new Map<string, Point>();
+    for (const id of current.nodes) {
+      const position = positions.get(id);
+      if (position) moved.set(id, boundedPosition(position.x + delta.x, position.y + delta.y));
+    }
+    return { moved, guides };
+  };
+
+  const showDrag = (point: Point, free: boolean) => {
+    if (gesture.current?.kind !== "node") return;
+    lastDrag.current = point;
+    const result = dragAt(gesture.current, point, free);
+    setMoving(result.moved);
+    setGuides(result.guides);
+  };
 
   const moveTouch = (pointer: number, point: Point) => {
     const previous = touches.current.get(pointer)!;
@@ -234,7 +250,7 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
       setBox({ start: current.start, end: point });
     } else if (current.kind === "node") {
       fitted.current = false;
-      setMoving(movedNodes(current, point));
+      showDrag(point, event.altKey);
     } else {
       fitted.current = false;
       setPanning(true);
@@ -250,6 +266,8 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
     setPanning(false);
     setPending(null);
     setMoving(null);
+    setGuides([]);
+    lastDrag.current = null;
     setBox(null);
     if (event.type !== "pointerup" || readOnly) return;
     const point = screen(event);
@@ -260,7 +278,7 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
       dispatch({ type: "select", selected: nodeSelection(ids) });
     } else if (current.kind === "node") {
       if (Math.hypot(point.x - current.start.x, point.y - current.start.y) <= 3 && moving === null) return;
-      for (const [node, position] of movedNodes(current, point)) {
+      for (const [node, position] of dragAt(current, point, event.altKey).moved) {
         dispatch({ type: "drag", node, position });
         saveLayout(node, position);
       }
@@ -276,6 +294,14 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
     const node = byId.get(end.node);
     return node === undefined ? undefined : portPoint(node, shownPosition(node.id), side, end.port);
   };
+  const edgePreview = (edge: FlowEdge) => {
+    const source = byId.get(edge.from.node);
+    const target = byId.get(edge.to.node);
+    const output = source && flowOutputs(source).find((port) => port.name === edge.from.port);
+    const input = target && flowInputs(target).find((port) => port.name === edge.to.port);
+    const value = run?.nodes[edge.from.node] && !unrunEdges?.has(flowEdgeKey(edge)) ? run?.outputs?.[edge.from.node]?.[edge.from.port] : undefined;
+    return [`${edge.from.port} (${output ? text(`flows.port.${output.kind}`) : "?"}) → ${edge.to.port} (${input ? text(`flows.port.${input.kind}`) : "?"})`, value].filter(Boolean).join("\n");
+  };
   const pendingStart = pending === null ? undefined : endpoint(pending.from, "output");
 
   return <div className="flows-board">
@@ -285,7 +311,9 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
       onDoubleClick={(event) => {
         if (!readOnly && blankPress.current && (event.target === viewport.current || event.target === surface.current)) openSearch(screen(event));
       }}
+      onKeyUp={(event) => { if (event.key === "Alt" && lastDrag.current) showDrag(lastDrag.current, false); }}
       onKeyDown={(event) => {
+        if (event.key === "Alt" && lastDrag.current) { event.preventDefault(); showDrag(lastDrag.current, true); return; }
         if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey) return;
         if (event.key === "0") fitView();
         else if (event.key === "+" || event.key === "=") zoomFromCenter(zoomStep);
@@ -310,18 +338,22 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
             const done = !unrunEdges?.has(flowEdgeKey(edge)) && (fromState === "done" || fromState === "approved") && (toState === "done" || toState === "approved");
             const classes = ["flow-edge", troubledEdges.has(index) ? "has-problem" : "", addedEdges.has(flowEdgeKey(edge)) ? "is-added" : "", isSelected ? "is-selected" : "", done ? "is-done" : ""].filter(Boolean).join(" ");
             const line = curve(a, b);
-            const source = byId.get(edge.from.node);
-            const target = byId.get(edge.to.node);
-            const output = source && flowOutputs(source).find((port) => port.name === edge.from.port);
-            const input = target && flowInputs(target).find((port) => port.name === edge.to.port);
-            const value = fromState && !unrunEdges?.has(flowEdgeKey(edge)) ? run?.outputs?.[edge.from.node]?.[edge.from.port] : undefined;
-            const preview = [`${edge.from.port} (${output ? text(`flows.port.${output.kind}`) : "?"}) → ${edge.to.port} (${input ? text(`flows.port.${input.kind}`) : "?"})`, value].filter(Boolean).join("\n");
             return <g key={`${flowEdgeKey(edge)}-${index}`} className={classes} data-edge={index}>
-              <title>{preview}</title>
-              <path className="flow-edge-hit" d={line} onClick={() => { if (!readOnly) { viewport.current?.focus(); dispatch({ type: "select", selected: { edge: index } }); } }} />
+              <title>{edgePreview(edge)}</title>
+              <path className="flow-edge-hit" d={line} onDoubleClick={(event) => {
+                if (readOnly) return;
+                event.stopPropagation();
+                fitted.current = false;
+                const matrix = event.currentTarget.getScreenCTM();
+                if (!matrix) return;
+                const center = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+                const id = `relay-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
+                dispatch({ type: "relay", id, edge: index, center, title: text("flows.node.relay") });
+              }} onClick={() => { if (!readOnly) { viewport.current?.focus({ preventScroll: true }); dispatch({ type: "select", selected: { edge: index } }); } }} />
               <path className="flow-edge-line" d={line} />
             </g>;
           })}
+          {guides.map((guide, index) => <line key={index} className="flow-snap-guide" {...guide} />)}
           {pending !== null && pendingStart !== undefined ? <path className="flow-edge-line flow-edge--pending" d={curve(pendingStart, pending)} /> : null}
         </svg>
         {graph.nodes.map((node) => {
@@ -335,6 +367,18 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
           const update = (value: FlowNode) => dispatch({ type: "update", node: node.id, value });
           const portProps = { node, graph, readOnly, pending, dispatch };
           const classes = ["flow-node", `flow-node--${node.kind}`, isSelected ? "is-selected" : "", troubled.has(node.id) ? "has-problem" : "", added.has(node.id) ? "is-added" : "", changed.has(node.id) ? "is-changed" : "", status === undefined ? "" : `run-${status}`].filter(Boolean).join(" ");
+          if (node.kind === "relay") {
+            const incoming = graph.edges.find((edge) => edge.to.node === node.id);
+            const label = incoming ? edgePreview(incoming) : `${node.port.name} (${text(`flows.port.${node.port.kind}`)})`;
+            return <div key={node.id} className={classes} data-node={node.id} title={label}
+              style={{ left: position.x, top: position.y, width: nodeWidth(node), height: nodeHeight(node) }}>
+              <button className="flow-node-head flow-relay-dot" type="button" aria-label={label} aria-pressed={isSelected} disabled={readOnly}
+                onClick={(event) => { if (event.detail === 0) dispatch({ type: "select", selected: { node: node.id } }); }} />
+              {(["input", "output"] as const).map((side) => <span key={side} className={`flow-handle flow-handle--${node.port.kind}`}
+                data-node={node.id} data-port={node.port.name} data-kind={node.port.kind} data-side={side}
+                data-target={side === "input" && pending && pending.from.node !== node.id && compatiblePortKinds(pending.portKind, node.port.kind) || undefined} />)}
+            </div>;
+          }
           return <div key={node.id} className={classes} data-node={node.id} title={title}
             style={{ left: position.x, top: position.y, width: nodeWidth(node), "--flow-header": `${headerHeight}px`, "--flow-port-height": `${portHeight}px` } as CSSProperties}>
             <div className="flow-node-card">

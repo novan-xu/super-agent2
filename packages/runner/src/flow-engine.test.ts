@@ -78,6 +78,26 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the flow engine", () => {
+  it("passes a relayed value to both destinations and reports the wire preview without creating a relay artifact", async () => {
+    const port = { name: "brief", kind: "text" } as const;
+    const given = plan({ definition: { title: "Relay", graph: {
+      nodes: [
+        graph.nodes[0]!, graph.nodes[1]!,
+        { id: "junction", title: "Relay", kind: "relay", port },
+        ...["one", "two"].map((id) => ({ id, title: id, kind: "output" as const, destination: { type: "topic" as const }, inputs: [port] })),
+      ],
+      edges: [
+        { from: { node: "brief", port: "brief" }, to: { node: "junction", port: "brief" } },
+        ...["one", "two"].map((node) => ({ from: { node: "junction", port: "brief" }, to: { node, port: "brief" } })),
+      ],
+    } } });
+    const result = await advance(initialFlowState(given, place), given);
+    expect(result.step).toMatchObject({ kind: "finished", text: "Three floors.\n\nThree floors." });
+    expect(result.changes.find((change) => change.node === "junction")).toMatchObject({ state: "done", outputs: { brief: "Three floors." } });
+    expect(commands).toHaveLength(0);
+    expect(existsSync(nodeFolder(place, "junction"))).toBe(false);
+  });
+
   it("runs the graph in order, gives the agent its resolved inputs and declared outputs, and finishes after approval", async () => {
     let step: FlowAdvance = await advance(initialFlowState(plan(), place));
     expect(step.step).toMatchObject({ kind: "agent", node: "design", separate: false });

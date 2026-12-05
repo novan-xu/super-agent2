@@ -101,6 +101,7 @@ export function FlowSteps({ definition }: { readonly definition: FlowDefinition 
   return <ol className="flows-steps" aria-label={text("flows.steps")}>
     {[...order, ...cyclic].map((id) => {
       const node = byId.get(id)!;
+      if (node.kind === "relay") return null;
       const inputs = flowInputs(node);
       const outputs = flowOutputs(node);
       return <li key={id} className={`flows-step flows-step--${node.kind}`}>

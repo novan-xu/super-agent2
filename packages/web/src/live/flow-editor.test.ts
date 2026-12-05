@@ -35,6 +35,29 @@ describe("the flow editor", () => {
     expect(compatibleOutputs(state.draft.graph, "agent-1", { name: "notes", kind: "text" })).toEqual([]);
   });
 
+  it("splits a wire at the pointer with its JSON schema and reconnects only a single destination", () => {
+    const port = { name: "report", kind: "json", schema: { type: "object" } } as const;
+    const wire = { from: { node: "source", port: "report" }, to: { node: "one", port: "data" } };
+    const draft: FlowDefinition = { title: "Flow", graph: {
+      nodes: [
+        { id: "source", title: "Start", kind: "trigger", trigger: { type: "manual" }, outputs: [port] },
+        ...["one", "two"].map((id) => ({ id, title: id, kind: "output" as const, destination: { type: "topic" as const }, inputs: [{ name: "data", kind: "json" as const, required: false }] })),
+      ], edges: [wire],
+    } };
+    const split = editFlow(editorOf(draft), { type: "relay", id: "relay-1", edge: 0, center: { x: 60.75, y: 40.25 }, title: "Relay" });
+    expect(split.draft.graph.nodes.at(-1)).toMatchObject({ kind: "relay", port, position: { x: 50.75, y: 30.25 } });
+    expect(checkFlowDefinition(split.draft, { runnable: true }).ok).toBe(true);
+    expect(layoutOf(split.draft.graph).get("one")).toEqual(layoutOf(draft.graph).get("one"));
+    expect(editFlow(split, { type: "undo" }).draft).toEqual(draft);
+    expect(editFlow(split, { type: "delete" }).draft).toEqual(draft);
+    const chained = editFlow(split, { type: "relay", id: "relay-2", edge: 1, center: { x: 90, y: 40 }, title: "Relay" });
+    expect(run(chained, { type: "select", selected: { nodes: ["relay-1", "relay-2"] } }, { type: "delete" }).draft).toEqual(draft);
+    const fan = editFlow(split, { type: "connect", from: { node: "relay-1", port: "report" }, to: { node: "two", port: "data" } });
+    expect(fan.draft.graph.edges).toHaveLength(3);
+    expect(checkFlowDefinition(fan.draft, { runnable: true }).ok).toBe(true);
+    expect(editFlow(fan, { type: "remove", node: "relay-1" }).draft.graph.edges).toEqual([]);
+  });
+
   it("renames a node's edges with it and drops edges to ports that no longer exist", () => {
     let state = run(editorOf(empty), { type: "add", kind: "input", title: "A" }, { type: "add", kind: "output", title: "Out" });
     const output = state.draft.graph.nodes[1]!;

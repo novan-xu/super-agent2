@@ -631,16 +631,17 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .flow-node-search [role="option"]:is(:hover, [aria-selected="true"]) { background: var(--control-active); }
 .flow-viewport[data-panning] { cursor: grabbing; }
 .flow-viewport:focus-visible { outline-offset: -2px; }
-.flow-surface { position: absolute; top: 0; left: 0; transform-origin: 0 0; }
+.flow-surface { position: absolute; top: 0; left: 0; transform-origin: 0 0; transition-property: none; }
 .flow-edges { position: absolute; inset: 0; overflow: visible; }
+.flow-snap-guide { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .flow-edge-line { fill: none; stroke: color-mix(in srgb, var(--fg) 32%, transparent); stroke-linecap: round; stroke-width: 1.5; stroke-dasharray: 5 5; pointer-events: none; transition: stroke var(--motion-hover) var(--ease-standard); }
-.flow-edge-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; }
+.flow-edge-hit { fill: none; stroke: transparent; stroke-width: 12; pointer-events: stroke; cursor: pointer; transition-property: none; }
 .flow-edge:is(.is-selected, .is-done, :hover) .flow-edge-line { stroke-dasharray: none; }
 .flow-edge.is-done .flow-edge-line { stroke: var(--success); }
 .flow-edge:is(.is-selected, .is-added) .flow-edge-line, .flow-edge--pending { stroke: var(--accent); }
 .flow-edge:hover .flow-edge-line { stroke-width: 2; }
 .flow-edge.has-problem .flow-edge-line { stroke: var(--danger); }
-.flow-node { position: absolute; min-width: 0; }
+.flow-node { position: absolute; min-width: 0; transition-property: none; }
 .flow-node.is-selected { z-index: 1; }
 .flow-node-card { display: grid; min-width: 0; border-radius: var(--openbot-radius-lg); background: var(--flow-card); box-shadow: 0 0 0 1px var(--flow-ring); outline: 1.5px solid transparent; outline-offset: 2px; }
 .flow-node-head { display: flex; align-items: center; gap: 6px; height: var(--flow-header); min-width: 0; padding: 0 10px; border: 0; border-radius: inherit; background: transparent; color: var(--openbot-text-secondary); text-align: start; cursor: grab; }
@@ -683,6 +684,14 @@ button.flow-chip:hover, button.flow-port-name:hover, .flow-add-port:hover, .flow
 .flow-setting small:empty { display: none; }
 .flow-setting-problem { display: block; color: var(--danger); }
 .flow-setting > .flow-remove { opacity: 0; }
+.flow-node--relay .flow-relay-dot { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border-radius: 50%; background: var(--flow-port); box-shadow: inset 0 0 0 2px var(--flow-ring-strong); }
+.flow-relay-dot::after { content: ""; position: absolute; inset: 36%; border-radius: 50%; background: var(--fg); }
+.flow-node--relay.is-selected .flow-relay-dot { outline: 2px solid var(--accent); outline-offset: 2px; }
+.flow-node--relay.is-added .flow-relay-dot { border: 1px dashed var(--success); }
+.flow-node--relay .flow-handle { width: 9px; height: 12px; opacity: 0; }
+.flow-node--relay .flow-handle[data-side="input"] { left: -4.5px; }
+.flow-node--relay .flow-handle[data-side="output"] { right: -4.5px; }
+.flow-node--relay:hover .flow-handle, .flow-node--relay .flow-handle[data-target] { opacity: 1; }
 .flow-setting:is(:hover, :focus-within) > .flow-remove { opacity: 1; }
 .flow-add-setting { justify-self: start; }
 .flow-setting-add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; font-size: var(--text-xs); }

@@ -251,11 +251,13 @@ function seedFolderTriggers(hub: Hub, project: string, weekly: string): void {
     graph: {
       nodes: [
         { id: "arrived", kind: "trigger", title: "新图纸文件夹", trigger: { type: "folder", path: ".", source: "shop-dwgs", pattern: "????-??-??_*", items: "folders" }, outputs: [{ name: "item", kind: "folder" }] },
+        { id: "junction", kind: "relay", title: "中继", port: { name: "item", kind: "folder" }, position: { x: 274, y: 57 } },
         { id: "read", kind: "agent", title: "核对图纸", prompt: "Compare the received drawings with the model.", inputs: [{ name: "drawings", kind: "folder" }], outputs: [{ name: "notes", kind: "text" }] },
         { id: "tell", kind: "output", title: "发到流程对话", destination: { type: "topic" }, inputs: [{ name: "notes", kind: "text" }] },
       ],
       edges: [
-        { from: { node: "arrived", port: "item" }, to: { node: "read", port: "drawings" } },
+        { from: { node: "arrived", port: "item" }, to: { node: "junction", port: "item" } },
+        { from: { node: "junction", port: "item" }, to: { node: "read", port: "drawings" } },
         { from: { node: "read", port: "notes" }, to: { node: "tell", port: "notes" } },
       ],
     },

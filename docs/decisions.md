@@ -5270,3 +5270,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Send each saved sketch for completion immediately and retire superseded requests for that flow.
 - **Why:** A single save gets an immediate response, and a late reply cannot replace a newer sketch or an owner's decision.
 - **Other options:** Wait ten seconds after the last save or let the brain rebase a stale proposal.
+
+## 2026-12-04 — Flow relays and snapping (#593)
+
+- **Chosen:** Store each relay as a graph node with one port definition shared by its input and output.
+- **Why:** A relay can feed several destinations and reuse the original artifact and preview while keeping the kind and schema consistent on both sides.
+- **Other options:** Store routing points on individual wires or keep separate input and output definitions on each relay.
+
+- **Chosen:** Snap within six screen pixels to node bounds, horizontal connections and equal gaps between neighbours, with Alt for free placement.
+- **Why:** The threshold feels the same at every zoom, and a selected group can move together without changing its internal spacing.
+- **Other options:** Use a fixed distance in graph coordinates or align only to a grid.

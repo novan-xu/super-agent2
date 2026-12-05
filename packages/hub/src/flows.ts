@@ -7,6 +7,9 @@ import {
   FlowSketch,
   flowDiff,
   flowEdgeKey,
+  flowInputs,
+  flowOutputs,
+  type FlowEndpoint,
   FlowExport,
   flowExportFormat,
   type FlowPosition,
@@ -107,6 +110,20 @@ export interface Flows {
   topicOf(id: string): string;
   completionTurnEnded(turn: string): void;
   announce(flow: string): void;
+}
+
+function relayRouting(definition: FlowDefinition, other: FlowDefinition) {
+  const relays = new Map(definition.graph.nodes.filter((node) => node.kind === "relay").map(({ port, ...node }) =>
+    [node.id, { ...node, port: port.name, label: port.description }]));
+  const peers = new Map(other.graph.nodes.map((node) => [node.id, node]));
+  const endpoint = (end: FlowEndpoint, side: "input" | "output") => {
+    const peer = peers.get(end.node);
+    const ports = peer && (side === "input" ? flowInputs(peer) : flowOutputs(peer));
+    return ports?.some((port) => port.name === end.port) ? `${end.node}.${end.port}` : end.node;
+  };
+  const connections = definition.graph.edges.filter(({ from, to }) => relays.has(from.node) || relays.has(to.node))
+    .map(({ from, to }) => `${endpoint(from, "output")}>${endpoint(to, "input")}`).sort();
+  return { relays, connections };
 }
 
 export function createFlows({ database, clock, owner, project, topic, describe, completion, confirmed: onConfirmed, removed, problems: problemsOf, declared }: FlowOptions): Flows {
@@ -257,6 +274,13 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
       if (basedOn !== undefined && basedOn !== latest) throw new FlowRefused(`The flow changed since revision ${basedOn}; read revision ${latest} and propose again.`, "conflict");
       const definition = valid(value, request !== undefined, row.project, origin === "editor" || origin === "import");
       const before = definitionOf(last);
+      if (request) {
+        const sketch = withLayout(id, before);
+        if (!isDeepStrictEqual(relayRouting(sketch, definition), relayRouting(definition, sketch))) {
+          const message = "Keep the saved relay nodes, their positions and their connections when completing a sketch. Only correct their port types.";
+          throw new FlowRefused(message, "invalid", [{ rule: "schema", message }]);
+        }
+      }
       const withoutPositions = (item: FlowDefinition) => ({ ...item, graph: { ...item.graph, nodes: item.graph.nodes.map(({ position: _position, ...node }) => node) } });
       const completesSketch = origin === "brain" && last.completion_entry !== null && stateOf(last, row.confirmed_revision) === "pending";
       if (!completesSketch && isDeepStrictEqual(withoutPositions(before), withoutPositions(definition))) {

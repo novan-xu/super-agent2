@@ -180,7 +180,7 @@ export function resolveArtifact(plan: FlowRunPlan, place: FlowPlace, node: strin
   const found = nodes.get(node);
   if (found === undefined || seen.has(`${node}.${port}`)) return undefined;
   seen.add(`${node}.${port}`);
-  if (found.kind === "check" || found.kind === "approval") {
+  if (found.kind === "check" || found.kind === "approval" || found.kind === "relay") {
     const edge = plan.definition.graph.edges.find((item) => item.to.node === node && item.to.port === port);
     return edge === undefined ? defaultArtifact(place, found, port) : resolveArtifact(plan, place, edge.from.node, edge.from.port, seen);
   }
@@ -454,6 +454,7 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
     }
     if (state.done.includes(id)) continue;
     switch (node.kind) {
+      case "relay": break;
       case "trigger":
       case "input": {
         const problem = materialize(plan, place, node);

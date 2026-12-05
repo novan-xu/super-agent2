@@ -281,6 +281,26 @@ describe("flow conversations and brain tools", () => {
     expect((await call("POST", `${endpoint}/4/confirm`, {})).status).toBe(200);
   });
 
+  it("keeps relay routing during automatic completion while accepting a corrected port type", async () => {
+    const flow = await create();
+    const original = graph();
+    const edge = original.edges[0]!;
+    const relay = { id: "junction", title: "Relay", kind: "relay" as const, port: { name: "site", kind: "untyped" as const }, position: { x: 300, y: 40 } };
+    const end = { node: relay.id, port: relay.port.name };
+    const sketch = { title: "Massing", graph: { nodes: [...original.nodes, relay], edges: [{ from: edge.from, to: end }, { from: end, to: edge.to }, ...original.edges.slice(1)] } };
+    const topic = await projectConversation("local:rhino");
+    const { link, inputs } = capturingBrain();
+    expect((await call("POST", `/api/flows/${flow.id}/revisions`, { basedOn: 1, definition: sketch })).status).toBe(201);
+    const turn = { conversation: topic, turn: randomUUID() };
+    link.receive({ type: "turn.started", ...turn, provider: "gpt", model: "test", inputs: [inputs[0]!.id] });
+    const bypass = await requestBrainTool(hub, "propose_flow_revision", { flow: flow.id, basedOn: 2, definition: { title: "Massing", graph: original } }, turn);
+    expect(bypass.isError).toBe(true);
+    expect(bypass.text).toContain("Keep the saved relay nodes");
+    const completed = await requestBrainTool(hub, "propose_flow_revision", { flow: flow.id, basedOn: 2, patch: { replaceNodes: [{ ...relay, port: { name: "site", kind: "file" } }] } }, turn);
+    expect(completed.isError, completed.text).toBe(false);
+    expect(hub.flows.revision(flow.id, 3)?.definition.graph.edges).toEqual(sketch.graph.edges);
+  });
+
   it("refuses stale completion turns even against a fresh base and signals an unresolved request", async () => {
     const flow = await create();
     const topic = await projectConversation("local:rhino");

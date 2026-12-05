@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections } from "@super-agent2/protocol";
-import { chromium, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
+import { chromium, errors, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
@@ -151,7 +151,8 @@ async function checkFlowCanvas(page: Page): Promise<void> {
     });
   }, enlarged);
   await page.locator('.flows-head [role="tab"][aria-selected="true"]').filter({ hasText: "温室巡检周报" }).waitFor();
-  const source = canvas.locator('.flow-handle[data-node="analyze"][data-side="output"][data-port="summary"]');
+  const sourceSelector = '.flow-handle[data-node="analyze"][data-side="output"][data-port="summary"]';
+  const source = canvas.locator(sourceSelector);
   const incompatible = canvas.locator('.flow-handle[data-node="render"][data-side="input"][data-port="report"]');
   const compatible = canvas.locator('.flow-handle[data-node="review"][data-side="input"][data-port="summary"]');
   const edges = canvas.locator(".flow-edge");
@@ -178,12 +179,13 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await editor.fill(Array(12).fill(original).join("\n"));
   if (await editor.evaluate((element) => element.clientHeight) <= height) throw new Error("Editing a multiline prompt did not grow the node");
   const wire = canvas.locator('.flow-edge').filter({ has: page.locator("title", { hasText: "summary" }) }).first().locator(".flow-edge-line");
-  const at = await wire.evaluate((line: SVGPathElement) => {
+  const { at, handle } = await wire.evaluate(async (line: SVGPathElement, selector) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const point = line.getPointAtLength(0).matrixTransform(line.getScreenCTM()!);
-    return { x: point.x, y: point.y };
-  });
-  const handle = await source.boundingBox();
-  if (!handle || Math.hypot(at.x - handle.x - handle.width / 2, at.y - handle.y - handle.height / 2) > 1) throw new Error("The resized node's wire missed its output handle");
+    const box = line.closest(".flows-board")?.querySelector(selector)?.getBoundingClientRect();
+    return { at: { x: point.x, y: point.y }, handle: box ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null };
+  }, sourceSelector);
+  if (!handle || Math.hypot(at.x - handle.x, at.y - handle.y) > 1) throw new Error(`The resized node's wire missed its output handle: ${JSON.stringify({ at, handle })}`);
   await editor.fill(original);
   if (await editor.evaluate((element) => element.clientHeight) !== height) throw new Error("Shortening the prompt did not shrink the node");
   if ((await canvas.boundingBox())!.width !== before!.width) throw new Error("Editing a node resized the canvas");
@@ -205,6 +207,59 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await canvas.locator(".flow-node.is-selected .flow-parameters").waitFor();
   await viewport.press("Control+z");
   await canvas.locator(".flow-node.is-selected").waitFor({ state: "detached" });
+  const onWire = await canvas.locator(".flow-edge-hit").evaluateAll((paths) => {
+    for (const wire of paths as SVGPathElement[]) {
+      const matrix = wire.getScreenCTM()!;
+      for (const fraction of [0.5, 0.35, 0.65]) {
+        const spot = wire.getPointAtLength(wire.getTotalLength() * fraction).matrixTransform(matrix);
+        if (document.elementFromPoint(spot.x, spot.y) === wire) {
+          return { x: spot.x, y: spot.y, edge: wire.parentElement!.getAttribute("data-edge"), edgeCount: paths.length };
+        }
+      }
+    }
+    throw new Error("No visible wire to split");
+  });
+  await page.mouse.dblclick(onWire.x, onWire.y);
+  const relay = canvas.locator(".flow-node--relay.is-selected");
+  await page.waitForFunction((expected) => {
+    const board = document.querySelector(".flows-board");
+    return board?.querySelector(".flow-node--relay.is-selected") && board.querySelectorAll(".flow-edge").length === expected;
+  }, onWire.edgeCount + 1).catch((error: unknown) => { if (!(error instanceof errors.TimeoutError)) throw error; });
+  const { center, edgesAfter, scale } = await canvas.evaluate(async (board) => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const dot = board.querySelector(".flow-node--relay.is-selected")?.getBoundingClientRect();
+    const surface = board.querySelector(".flow-surface")!;
+    return {
+      center: dot ? { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 } : null,
+      edgesAfter: board.querySelectorAll(".flow-edge").length,
+      scale: new DOMMatrixReadOnly(getComputedStyle(surface).transform).a,
+    };
+  });
+  const pointer = { x: onWire.x, y: onWire.y };
+  const distance = center && Math.hypot(center.x - pointer.x, center.y - pointer.y);
+  if (!center || distance === null || distance > 2 || edgesAfter !== onWire.edgeCount + 1) {
+    throw new Error(`The relay did not split the clicked wire at the pointer: ${JSON.stringify({ pointer, center, distance, edgesBefore: onWire.edgeCount, edgesAfter, scale })}`);
+  }
+  const dot = relay.locator(".flow-relay-dot");
+  await dot.hover();
+  await page.mouse.down();
+  const target = await canvas.locator(`.flow-edge[data-edge="${onWire.edge}"] .flow-edge-line`).evaluate((line: SVGPathElement) => {
+    const source = line.getPointAtLength(0);
+    const input = line.getPointAtLength(line.getTotalLength());
+    const matrix = line.getScreenCTM()!;
+    const box = line.closest(".flows-board")!.querySelector(".flow-node--relay.is-selected")!.getBoundingClientRect();
+    return { x: box.x + box.width / 2 + 12, y: box.y + box.height / 2 + (source.y - input.y) * matrix.d + 1 };
+  });
+  await page.mouse.move(target.x, target.y);
+  await canvas.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
+  await page.keyboard.down("Alt");
+  await canvas.locator(".flow-snap-guide").first().waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await canvas.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
+  await page.mouse.up();
+  await viewport.press("Delete");
+  await relay.waitFor({ state: "detached" });
+  if (await edges.count() !== onWire.edgeCount) throw new Error("Deleting the relay did not restore its wire");
   const project = await page.locator(".flows-project").getAttribute("title");
   const selected = new URL(page.url()).searchParams.get("flow");
   await page.locator('.side a[title="工单"]').click();
@@ -2218,6 +2273,14 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         const interim = page.locator(".stream .chat-message-row .msg-text").getByText(interimReply, { exact: true });
         await interim.evaluate((element) => element.scrollIntoView({ block: "center" }));
         if (!phone) await interim.hover();
+      }
+      if (name === "flows-folder-trigger" && !phone) {
+        const trigger = page.locator('.flow-node[data-node="arrived"] .flow-node-head');
+        await trigger.hover();
+        const head = (await trigger.boundingBox())!;
+        await page.mouse.down();
+        await page.mouse.move(head.x + head.width / 2 - 8, head.y + head.height / 2 + 2, { steps: 3 });
+        await page.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
       }
       if (name === "flows-canvas" && !phone) {
         const table = page.locator(".stream .chat-message .msg-text table").first();
