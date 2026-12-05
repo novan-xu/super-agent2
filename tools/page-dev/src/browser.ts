@@ -205,6 +205,37 @@ async function checkFlowCanvas(page: Page): Promise<void> {
   await canvas.locator(".flow-node.is-selected .flow-parameters").waitFor();
   await viewport.press("Control+z");
   await canvas.locator(".flow-node.is-selected").waitFor({ state: "detached" });
+  const onWire = await canvas.locator(".flow-edge-hit").evaluateAll((paths) => {
+    for (const wire of paths as SVGPathElement[]) {
+      const matrix = wire.getScreenCTM()!;
+      for (const fraction of [0.5, 0.35, 0.65]) {
+        const spot = wire.getPointAtLength(wire.getTotalLength() * fraction).matrixTransform(matrix);
+        if (document.elementFromPoint(spot.x, spot.y) === wire) {
+          const start = wire.getPointAtLength(0).matrixTransform(matrix);
+          return { x: spot.x, y: spot.y, sourceY: start.y };
+        }
+      }
+    }
+    throw new Error("No visible wire to split");
+  });
+  await page.mouse.dblclick(onWire.x, onWire.y);
+  const relay = canvas.locator(".flow-node--relay.is-selected");
+  await relay.waitFor();
+  const dot = (await relay.boundingBox())!;
+  const center = { x: dot.x + dot.width / 2, y: dot.y + dot.height / 2 };
+  if (Math.hypot(center.x - onWire.x, center.y - onWire.y) > 2 || await edges.count() !== edgeCount + 1) throw new Error("The relay did not split the clicked wire at the pointer");
+  await page.mouse.move(center.x, center.y);
+  await page.mouse.down();
+  await page.mouse.move(center.x + 12, onWire.sourceY + 1);
+  await canvas.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
+  await page.keyboard.down("Alt");
+  await canvas.locator(".flow-snap-guide").first().waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await canvas.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
+  await page.mouse.up();
+  await viewport.press("Delete");
+  await relay.waitFor({ state: "detached" });
+  if (await edges.count() !== edgeCount) throw new Error("Deleting the relay did not restore its wire");
   const project = await page.locator(".flows-project").getAttribute("title");
   const selected = new URL(page.url()).searchParams.get("flow");
   await page.locator('.side a[title="工单"]').click();
@@ -2218,6 +2249,15 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         const interim = page.locator(".stream .chat-message-row .msg-text").getByText(interimReply, { exact: true });
         await interim.evaluate((element) => element.scrollIntoView({ block: "center" }));
         if (!phone) await interim.hover();
+      }
+      if (name === "flows-folder-trigger" && !phone) {
+        const head = (await page.locator('.flow-node[data-node="arrived"] .flow-node-head').boundingBox())!;
+        const x = head.x + head.width / 2;
+        const y = head.y + head.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x - 8, y + 2);
+        await page.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
       }
       if (name === "flows-canvas" && !phone) {
         const table = page.locator(".stream .chat-message .msg-text table").first();

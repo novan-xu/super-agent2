@@ -1114,6 +1114,7 @@ Each node has a stable identifier, a title and a kind from a closed list:
 - a check, with a deterministic command and the exit code that passes;
 - an approval, with a summary and an optional image-set input shown to the owner;
 - an output, to a relative project path, 传输, the flow's topic, a mail draft, a filed issue or proposal cards;
+- a relay, whose single port definition supplies an identical input and output kind and schema;
 - a module, a pinned version of a step from the module library with its own ports and parameters.
 
 Ports are named and typed as a file, a folder, JSON with an optional schema, text or an image set.
@@ -1152,6 +1153,12 @@ Dragging a selected group moves it together, and Delete removes it in one undoab
 Dragging from an output replaces the wire into an input, Shift preserves any existing wire and Ctrl removes the matching connection.
 Edit the primary text directly between the input and output ports, and click a technical setting on the node to edit it.
 The card grows with its contents, and its title appears on hover.
+Double-clicking a wire inserts a relay at the pointer and splits the connection in one undoable edit.
+Its output can feed several inputs, all of which resolve to the original artifact when the flow runs.
+Deleting a relay with one destination reconnects that destination to the source, and deleting a branching relay removes its wires.
+Hovering the relay shows its incoming wire's preview.
+Dragging a node, relay or selection aligns its bounds to nearby edges and centres, aligns connected ports horizontally and centres equal gaps between neighbours.
+Guides appear within six screen pixels at any zoom, and holding Alt allows free placement.
 Each wire shows its endpoints on hover and includes a bounded excerpt of the source port's output when the selected run recorded one.
 Parameter inputs present the schema properties as labelled controls with descriptions and inline validation.
 Adding and removing settings updates the schema and values together, and nested values have a read-only summary.

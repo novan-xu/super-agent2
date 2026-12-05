@@ -115,6 +115,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Give every node a short, meaningful hover title, name and type its ports, and connect inputs only where the owner's intent is unambiguous.
   Expand rough text into full English prompts or commands and keep the owner's original wording visible in the node description alongside any existing description.
   Preserve the owner's content, connections, values and decisions.
+  Leave relay nodes, their positions and their wiring intact during completion, correcting only an unresolved or incompatible port kind.
+  A relay's single `port` defines both ends and passes its source artifact to every connected input.
   Complete parameter types, Chinese field titles and descriptions, and the machine, tools, paths, destinations and cron settings the work requires.
   Add checks for required outcomes and state notable assumptions in Chinese in the same topic.
   If a consequential choice is ambiguous, ask the owner there and leave the sketch pending.

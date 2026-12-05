@@ -61,6 +61,21 @@ const edit = (change: (graph: FlowGraph) => void): FlowGraph => {
 const node = (graph: FlowGraph, id: string) => graph.nodes.find((item) => item.id === id)!;
 
 describe("flow schemas", () => {
+  it("uses one port contract on both sides of a relay and requires a typed, connected input to run", () => {
+    const relay = { id: "junction", kind: "relay", title: "Relay", port: { name: "site", kind: "file" } } as const;
+    const graph = sampleGraph();
+    graph.nodes.push(relay);
+    const source = graph.edges[0]!;
+    graph.edges.splice(0, 1, { from: source.from, to: { node: relay.id, port: "site" } }, { from: { node: relay.id, port: "site" }, to: source.to });
+    expect(checkFlowDefinition({ title: "Flow", graph }, { runnable: true }).ok).toBe(true);
+    expect(FlowNode.safeParse({ ...relay, outputs: [{ name: "site", kind: "folder" }] }).success).toBe(false);
+    graph.edges.shift();
+    expect(rulesOf(graph)).toContain("missing-input");
+    graph.nodes[graph.nodes.length - 1] = { ...relay, port: { name: "site", kind: "untyped" } };
+    expect(checkFlowDefinition({ title: "Flow", graph }, { sketch: true }).ok).toBe(true);
+    expect(checkFlowDefinition({ title: "Flow", graph }, { runnable: true }).ok).toBe(false);
+  });
+
   it("accepts every node kind with several inputs and outputs per node", () => {
     const graph = FlowGraph.parse(sampleGraph());
     expect(new Set(graph.nodes.map((item) => item.kind))).toEqual(new Set(["trigger", "input", "agent", "script", "check", "approval", "output"]));
