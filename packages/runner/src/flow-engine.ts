@@ -1,5 +1,5 @@
 import { closeSync, fstatSync, openSync, readSync, realpathSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import {
   type DistilProposal,
   DistilProposals,
@@ -197,7 +197,8 @@ function outputPreviews(plan: FlowRunPlan, place: FlowPlace, node: FlowNode): Re
       const path = resolveArtifact(plan, place, node.id, port.name);
       if (path === undefined) continue;
       if (port.kind !== "text" && port.kind !== "json") {
-        previews[port.name] = (relative(place.root, path) || ".").slice(0, flowOutputPreviewLimit);
+        const displayPath = relative(place.root, path).split(sep).join("/") || ".";
+        previews[port.name] = displayPath.slice(0, flowOutputPreviewLimit);
         continue;
       }
       const real = realpathSync(path);
