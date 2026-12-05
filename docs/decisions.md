@@ -5221,3 +5221,9 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Keep the existing phone step list below the new touch canvas.
 - **Why:** The graph shows connections, while the list keeps port names readable without zooming.
 - **Other options:** Replace the step list with the touch canvas.
+
+## 2026-12-04 — Keep page picking inside the HTML preview (#599)
+
+- **Chosen:** Mount the annotation button and picker in the rendered HTML preview and position the button within its pane.
+- **Why:** The button stays with the document it annotates on split screens, and closing the document or switching to source ends the session.
+- **Other options:** Keep the viewport-level button and detect the active preview with a document observer.

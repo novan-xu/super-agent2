@@ -1,6 +1,5 @@
 import { text } from "@super-agent2/catalog";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { nextNumber, readTray, writeTray, type AnnotationGroup, type Box, type PageGroup, type Point } from "../../live/annotations.js";
 import { elementDescription, elementPick, pickedElement, regionPick, screenBox, type PagePick, type PickSurface } from "../../live/page-picking.js";
 import { Icon } from "../icons.js";
@@ -31,7 +30,7 @@ function storePicks(key: string, picks: PagePick[]) {
   writeTray(key, [...groups.values()]);
 }
 
-function PickerSession({ draftKey, close, done }: { draftKey: string; close: () => void; done: (count: number) => void }) {
+function PickerSession({ surface, draftKey, close, done }: { surface: PickSurface; draftKey: string; close: () => void; done: (count: number) => void }) {
   const [mode, setMode] = useState<Mode>("pick");
   const [picks, setPicks] = useState<PagePick[]>([]);
   const [highlight, setHighlight] = useState<PagePick>();
@@ -39,7 +38,7 @@ function PickerSession({ draftKey, close, done }: { draftKey: string; close: () 
   const [edit, setEdit] = useState<Edit>();
   const [, refresh] = useState(0);
   const controls = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ id: number; target: Element; start: Point; surface: PickSurface } | undefined>(undefined);
+  const drag = useRef<{ id: number; target: Element; start: Point } | undefined>(undefined);
 
   function changeMode(value: Mode) {
     drag.current = undefined;
@@ -48,33 +47,37 @@ function PickerSession({ draftKey, close, done }: { draftKey: string; close: () 
     setTouch(false);
   }
 
-  const pointer = useEffectEvent((event: PointerEvent, surface: PickSurface) => {
+  const pointer = useEffectEvent((event: PointerEvent) => {
     const target = event.target as Element | null;
-    if (!target?.closest || controls.current?.contains(target)) return;
+    if (!target?.closest) return;
     event.stopImmediatePropagation();
     if (!event.isPrimary || event.button > 0 || edit) return;
     const point = { x: event.clientX, y: event.clientY };
-    if (event.type === "pointercancel") {
+    if (event.type === "pointerout") {
+      if (mode === "pick" && event.pointerType !== "touch" && event.relatedTarget === null) {
+        drag.current = undefined;
+        setHighlight(undefined);
+      }
+    } else if (event.type === "pointercancel") {
       drag.current = undefined;
       if (mode === "region") setHighlight(undefined);
     } else if (event.type === "pointerdown") {
       event.preventDefault();
-      drag.current = { id: event.pointerId, target, start: point, surface };
+      drag.current = { id: event.pointerId, target, start: point };
       if (mode === "region") {
         target.setPointerCapture(event.pointerId);
         setHighlight(undefined);
       }
     } else if (event.type === "pointermove") {
       if (mode === "region" && drag.current?.id === event.pointerId) {
-        setHighlight(regionPick(drag.current.target, drag.current.surface, drag.current.start, point));
+        setHighlight(regionPick(drag.current.target, surface, drag.current.start, point));
       } else if (mode === "pick" && event.pointerType !== "touch" && !drag.current) {
         setTouch(false);
         if (pickedElement(target) !== highlight?.anchor) setHighlight(elementPick(target, surface));
       }
     } else if (event.type === "pointerup" && drag.current?.id === event.pointerId) {
-      const { start, target: first, surface: initial } = drag.current;
+      const { start, target: first } = drag.current;
       drag.current = undefined;
-      if (initial.doc !== surface.doc) return;
       const isRegion = mode === "region";
       if (!isRegion && Math.hypot(point.x - start.x, point.y - start.y) > 8) return;
       const pick = isRegion ? regionPick(first, surface, start, point) : elementPick(target, surface);
@@ -83,22 +86,22 @@ function PickerSession({ draftKey, close, done }: { draftKey: string; close: () 
       setHighlight(pick);
       setTouch(firstTap);
       if (!firstTap) {
-        const frame = surface.frame?.getBoundingClientRect();
-        setEdit({ pick, point: { x: point.x + (frame?.left ?? 0), y: point.y + (frame?.top ?? 0) } });
+        const frame = surface.frame.getBoundingClientRect();
+        setEdit({ pick, point: { x: point.x + frame.left, y: point.y + frame.top } });
       }
     }
   });
 
+  function cancel() {
+    if (edit) cancelEdit();
+    else close();
+  }
+
   const keyboard = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key === "Escape" && !event.isComposing) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (edit) { setEdit(undefined); setHighlight(undefined); } else close();
-    } else if (!controls.current?.contains(event.target as Node)) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      if (event.key === "Tab") controls.current?.querySelector<HTMLButtonElement>("button")?.focus();
-    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (event.key === "Escape" && !event.isComposing) cancel();
+    else if (event.key === "Tab") controls.current?.querySelector<HTMLButtonElement>("button")?.focus();
   });
 
   useLayoutEffect(() => {
@@ -107,67 +110,49 @@ function PickerSession({ draftKey, close, done }: { draftKey: string; close: () 
   }, []);
 
   useEffect(() => {
-    const cleanup: (() => void)[] = [];
+    const { doc, frame } = surface;
+    const view = doc.defaultView;
+    if (!view) return;
     let raf = 0;
     const redraw = () => {
       if (!raf) raf = requestAnimationFrame(() => { raf = 0; refresh(value => value + 1); });
     };
-    const attach = (surface: PickSurface) => {
-      const view = surface.doc.defaultView;
-      if (!view) return;
-      const resize = new ResizeObserver(redraw);
-      resize.observe(surface.doc.documentElement);
-      const onPointer = (event: Event) => pointer(event as PointerEvent, surface);
-      const swallow = (event: Event) => {
-        if (controls.current?.contains(event.target as Node)) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      };
-      const previous = surface.doc.documentElement.style.touchAction;
-      if (mode === "region") surface.doc.documentElement.style.touchAction = "none";
-      const style = surface.doc.createElement("style");
-      style.textContent = mode === "region"
-        ? "* {touch-action:none!important} iframe:not([data-picker-active]) {pointer-events:none!important}"
-        : "iframe:not([data-picker-active]) {pointer-events:none!important}";
-      surface.doc.head.append(style);
-      const listeners: [string, EventListener][] = [
-        ...["pointerdown", "pointermove", "pointerup", "pointercancel"].map((type): [string, EventListener] => [type, onPointer]),
-        ...["click", "dblclick", "auxclick", "mousedown", "mouseup", "contextmenu", "dragstart", "submit"].map((type): [string, EventListener] => [type, swallow]),
-        ["keydown", keyboard as EventListener], ["scroll", redraw], ["resize", redraw],
-      ];
-      for (const [type, fn] of listeners) view.addEventListener(type, fn, true);
-      cleanup.push(() => {
-        resize.disconnect();
-        surface.doc.documentElement.style.touchAction = previous;
-        style.remove();
-        for (const [type, fn] of listeners) view.removeEventListener(type, fn, true);
-      });
+    const resize = new ResizeObserver(redraw);
+    resize.observe(doc.documentElement);
+    resize.observe(frame);
+    const swallow = (event: Event) => {
+      event.preventDefault();
+      event.stopImmediatePropagation();
     };
-    attach({ doc: document, frame: null });
-    for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe[data-pick-file]")) {
-      const connect = () => {
-        const doc = frame.contentDocument;
-        delete frame.dataset.pickerActive;
-        if (doc?.head && doc.URL.split("#")[0] === frame.src) {
-          frame.dataset.pickerActive = "";
-          attach({ doc, frame });
-        }
-      };
-      connect();
-      frame.addEventListener("load", connect);
-      cleanup.push(() => { delete frame.dataset.pickerActive; frame.removeEventListener("load", connect); });
-    }
+    const style = doc.createElement("style");
+    style.textContent = mode === "region" ? "* {touch-action:none!important} iframe {pointer-events:none!important}" : "iframe {pointer-events:none!important}";
+    doc.head.append(style);
+    const listeners: [string, EventListener][] = [
+      ...["pointerdown", "pointermove", "pointerup", "pointercancel", "pointerout"].map((type): [string, EventListener] => [type, pointer as EventListener]),
+      ...["click", "dblclick", "auxclick", "mousedown", "mouseup", "contextmenu", "dragstart", "submit"].map((type): [string, EventListener] => [type, swallow]),
+      ["keydown", keyboard as EventListener], ["scroll", redraw], ["resize", redraw],
+    ];
+    for (const [type, fn] of listeners) view.addEventListener(type, fn, true);
+    window.addEventListener("scroll", redraw, true);
     window.addEventListener("popstate", close);
     return () => {
       cancelAnimationFrame(raf);
-      for (const release of cleanup) release();
+      resize.disconnect();
+      style.remove();
+      for (const [type, fn] of listeners) view.removeEventListener(type, fn, true);
+      window.removeEventListener("scroll", redraw, true);
       window.removeEventListener("popstate", close);
     };
-  }, [mode, close]);
+  }, [surface, mode, close]);
 
   const box = highlight && screenBox(highlight);
   const cancelEdit = () => { setEdit(undefined); setHighlight(undefined); setTouch(false); };
-  return <div ref={controls} className="pick-overlay" popover="manual">
+  return <div ref={controls} className="pick-overlay" popover="manual" onKeyDown={event => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancel();
+  }}>
     {picks.map(pick => {
       const rect = screenBox(pick);
       if (!rect) return null;
@@ -199,19 +184,10 @@ function PickerSession({ draftKey, close, done }: { draftKey: string; close: () 
   </div>;
 }
 
-export function PagePicker({ draftKey, saved }: { draftKey: string; saved: (count: number) => void }) {
-  const [session, setSession] = useState<string>();
-  const [host, setHost] = useState<Element>();
-  useLayoutEffect(() => {
-    const inspect = () => setHost(Array.from(document.querySelectorAll("dialog[open]")).at(-1) ?? document.body);
-    inspect();
-    const observer = new MutationObserver(inspect);
-    observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
-    return () => observer.disconnect();
-  }, []);
+export function PagePicker({ surface, draftKey, saved }: { surface: PickSurface; draftKey: string; saved: (count: number) => void }) {
+  const [session, setSession] = useState<{ surface: PickSurface; draftKey: string }>();
   const close = useCallback(() => setSession(undefined), []);
-  if (!host || host.matches(".ann-dialog, .media-popup")) return null;
-  return createPortal(session
-    ? <PickerSession draftKey={session} close={close} done={count => { setSession(undefined); saved(count); }} />
-    : <button type="button" className="pick-launch" onClick={() => setSession(draftKey)}><Icon name="compose" size={16} />{text("annotation.action")}</button>, host);
+  return session?.surface === surface
+    ? <PickerSession surface={surface} draftKey={session.draftKey} close={close} done={count => { close(); saved(count); }} />
+    : <button type="button" className="pick-launch" onClick={() => setSession({ surface, draftKey })}><Icon name="compose" size={16} />{text("annotation.action")}</button>;
 }

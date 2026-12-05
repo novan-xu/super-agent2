@@ -1,7 +1,9 @@
-import { useImageEditor } from "./annotations/AnnotationHost.js";
+import { useImageEditor, usePageAnnotation } from "./annotations/AnnotationHost.js";
+import { PagePicker } from "./annotations/PagePicker.js";
 import { text } from "@super-agent2/catalog";
 import { useEffect, useRef, useState } from "react";
 import type { ViewFile } from "../live/file-preview.js";
+import type { PickSurface } from "../live/page-picking.js";
 import { Icon } from "./icons.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
@@ -21,8 +23,22 @@ function PdfView({ url, fail }: { url: string; fail: () => void }) {
   return <div ref={element} className="fv-pdf-host" />;
 }
 
+function HtmlPreview({ file }: { file: ViewFile }) {
+  const annotation = usePageAnnotation();
+  const [surface, setSurface] = useState<PickSurface>();
+  return <>
+    <iframe className="fv-html" title={file.name} sandbox={annotation ? "allow-same-origin" : ""}
+      src={`${file.url}/render${annotation ? "?annotate=1" : ""}`} onLoad={annotation ? event => {
+        const frame = event.currentTarget;
+        const doc = frame.contentDocument;
+        setSurface(doc?.head && doc.URL.split("#")[0] === frame.src
+          ? { doc, frame, name: file.name, url: new URL(file.url, location.href).href } : undefined);
+      } : undefined} />
+    {annotation?.enabled && surface && <PagePicker surface={surface} draftKey={annotation.draftKey} saved={annotation.saved} />}
+  </>;
+}
+
 function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; source: boolean }) {
-  const pickable = !!useImageEditor();
   const [data, setData] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [reason, setReason] = useState("");
@@ -56,7 +72,7 @@ function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; sourc
   if (kind === "office" && !officeReady) return null;
   if (kind === "pdf" || kind === "office") return <PdfView url={kind === "office" ? `${file.url}/preview` : file.url} fail={fail} />;
   if (data === null) return null;
-  if (kind === "html" && !source) return <iframe className="fv-html" title={file.name} sandbox={pickable ? "allow-same-origin" : ""} data-pick-file={pickable ? file.url : undefined} src={`${file.url}/render${pickable ? "?annotate=1" : ""}`} />;
+  if (kind === "html" && !source) return <HtmlPreview file={file} />;
   if (kind === "markdown") return <article className="fv-document"><Markdown text={data} /></article>;
   if (kind === "table") { const table = parseTable(data, delimiterOf(data, file.name)); return <div className="fv-table"><table><tbody>{table.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => i === 0 ? <th key={j}>{cell}</th> : <td key={j}>{cell}</td>)}</tr>)}</tbody></table>{table.total > table.rows.length ? <p>{table.rows.length} / {table.total}</p> : null}</div>; }
   return <pre className="fv-text">{data}</pre>;

@@ -444,19 +444,14 @@ const views = {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
     ready: ".pick-label",
     targets: { "element outline": ".pick-outline", "element label": ".pick-label", "picker toolbar": ".pick-tools" },
-    prepare: async (page, width) => {
-      const target = page.locator(".stream .msg-files a[download]").first();
-      await target.scrollIntoViewIfNeeded();
+    prepare: async (page, width, { deliveredPreview }) => {
+      await showFile(page, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.html }), "html");
+      const frame = page.frameLocator(".fv-html");
       await page.locator(".pick-launch").click();
-      if (width === "phone") await target.tap();
-      else await target.hover();
-      await page.locator(".pick-label").waitFor();
-      if (width === "phone") await target.tap();
-      else await target.click();
-      await page.locator(".ann-note textarea").fill("附件链接旁显示文件大小");
+      await pickTarget(page, width, frame.locator("h1"));
+      await page.locator(".ann-note textarea").fill("标题字号再大一点");
       await page.locator(".ann-note button[type=submit]").click();
-      if (await page.locator(".fv-body").count()) throw new Error("Picking opened the attachment");
-      const next = page.locator(".stream .msg-files a[download]").nth(1);
+      const next = frame.getByRole("link");
       if (width === "phone") await next.tap();
       else await next.hover();
     },
@@ -1640,7 +1635,22 @@ async function checkStandaloneHtml(page: Page, width: Width, viewer: Locator): P
 async function checkFilePreview(page: Page, width: Width, name: FileViewName, fixture: LayoutFixture): Promise<void> {
   const source = name === "ticket-preview" ? ".timeline" : ".stream";
   const viewer = page.locator(".fv");
+  const launcher = viewer.locator(".pick-launch");
+  const picker = viewer.locator(".pick-overlay");
   if (name === "code-preview" || name === "transfer") await checkHtmlInteractions(page, width);
+  if (name === "code-preview") {
+    await launcher.click();
+    await picker.waitFor();
+    const title = viewer.locator(".fv-header strong");
+    if (width === "phone") await title.tap();
+    else { await title.hover(); await title.click(); }
+    if (await picker.locator(".pick-outline, .ann-note").count() !== 0) throw new Error("Picking selected preview chrome");
+    await viewer.locator(".fv-toggle").click();
+    await viewer.locator(".fv-text").waitFor();
+    if (await launcher.count() || await picker.count()) throw new Error("Picking remained available in HTML source view");
+    await viewer.locator(".fv-toggle").click();
+    await launcher.waitFor();
+  }
   if (name === "daily-preview") {
     await checkMediaPopup(page, width, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.image }));
     await showFile(page, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.html }), "html");
@@ -1655,9 +1665,11 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     });
     if (!full || await page.locator(".tabbar").isVisible()) throw new Error("Phone preview did not fill the viewport");
     if (name === "transfer") await checkStandaloneHtml(page, width, viewer);
+    if (name === "code-preview") await launcher.click();
     await viewer.locator(".fv-close").click();
     await viewer.waitFor({ state: "hidden" });
     await page.locator(source).waitFor();
+    if (await page.locator(".pick-launch, .pick-overlay").count()) throw new Error("Picking remained available after closing the preview");
     if (name === "transfer") {
       await page.goForward();
       await viewer.waitFor();
@@ -1724,6 +1736,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     for (let left = 2; left > 0; left--) await viewer.locator(".fv-dismiss").click();
     await previewPane.locator(".fv").waitFor({ state: "detached" });
     if (await savedPreviews(page) !== 0) throw new Error("Closing the preview left it in the pane");
+    if (await page.locator(".pick-launch, .pick-overlay").count()) throw new Error("Picking remained available after closing the preview");
   }
   if (name === "transfer") {
     const initial = await viewer.boundingBox();
@@ -1932,6 +1945,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     const readyElement = page.locator(ready).first().waitFor();
     if (view.after) await previewStep(`The preview source did not become visible (${ready})`, readyElement);
     else await readyElement;
+    if (mode.kind === "check" && !await page.locator(".fv-html").isVisible() && await page.locator(".pick-launch").count()) {
+      throw new Error("The page picker appeared without a rendered HTML preview");
+    }
     const assets = Promise.all([loadImages(page.locator(".att-image img")), page.evaluate(async () => { await document.fonts.ready; })]);
     if (view.after) await previewStep("The source images or fonts did not load", assets);
     else await assets;
@@ -1991,7 +2007,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await loadImages(page.locator(".att-image img"));
       if (name === "ticket" && !phone) await page.locator(".ticket-jump button").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
     }
-    const phoneNavigation: LayoutTargets = name === "preview-region" ? { "preview navigation": ".fv-header" } : { "bottom navigation": ".tabbar" };
+    const phoneNavigation: LayoutTargets = name === "page-element" || name === "preview-region" ? { "preview navigation": ".fv-header" } : { "bottom navigation": ".tabbar" };
     const navigation: LayoutTargets = phone ? phoneNavigation : { "page rail": ".side" };
     const targets = { ...navigation, ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];
