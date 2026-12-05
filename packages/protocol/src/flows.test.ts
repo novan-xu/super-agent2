@@ -331,3 +331,22 @@ describe("flows bound to workstreams", () => {
     expect(applyFlowPatch({ title: "T", graph }, { workstream: "eps" })).toMatchObject({ ok: true, definition: { workstream: "eps" } });
   });
 });
+
+it("requires the write-back material itself to pass through an approval", () => {
+  const port = { name: "files", kind: "folder" } as const;
+  const graph: FlowGraph = {
+    nodes: [
+      { id: "input", title: "Drawings", kind: "input", source: { type: "project-path", path: "runs/drawings" }, outputs: [port] },
+      { id: "review", title: "Review drawings", kind: "approval", summary: "Review the originals.", inputs: [port], outputs: [port] },
+      { id: "replace", title: "Update drawings", kind: "output", destination: { type: "source-write-back", name: "drawings" }, inputs: [port] },
+    ],
+    edges: [
+      { from: { node: "input", port: "files" }, to: { node: "review", port: "files" } },
+      { from: { node: "review", port: "files" }, to: { node: "replace", port: "files" } },
+    ],
+  };
+  expect(flowProblems(graph)).toEqual([]);
+  expect(flowSources({ graph })).toEqual(["drawings"]);
+  graph.edges[1]!.from.node = "input";
+  expect(flowProblems(graph)).toEqual([expect.objectContaining({ node: "replace", rule: "gate-passthrough" })]);
+});

@@ -99,7 +99,7 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
       } else if (event.kind === "flow.artifacts") {
         artifacts = event.folder;
       } else if (event.kind === "flow.approval") {
-        approval = { id: event.id, node: event.node, title: event.title, summary: event.summary, images: event.images };
+        approval = { id: event.id, node: event.node, title: event.title, summary: event.summary, images: event.images, ...(event.writeBacks === undefined ? {} : { writeBacks: event.writeBacks }) };
       }
     }
     return { nodes, notes, outputs, artifacts, approval };

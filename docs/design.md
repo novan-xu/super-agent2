@@ -1113,7 +1113,7 @@ Each node has a stable identifier, a title and a kind from a closed list:
 - a script step, with a fixed command and parameters, run without an LLM;
 - a check, with a deterministic command and the exit code that passes;
 - an approval, with a summary and an optional image-set input shown to the owner;
-- an output, to a relative project path, 传输, the flow's topic, a mail draft, a filed issue or proposal cards;
+- an output, to a relative project path, a registered source through owner-approved write-back, 传输, the flow's topic, a mail draft, a filed issue or proposal cards;
 - a relay, whose single port definition supplies an identical input and output kind and schema;
 - a module, a pinned version of a step from the module library with its own ports and parameters.
 
@@ -1220,7 +1220,11 @@ An approval pauses the run, posts a notice in the flow's topic, sends a push not
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
 In a local project, project paths of inputs and outputs are relative to the flow's workstream folder, and a path that starts with `/` is relative to the project root, so a flow reads project-level `inputs` and `shared` as `/inputs/...` and `/shared/...` and writes inside its workstream.
-An input of the kind `project-source` names a registered source and resolves to the copy the runner made for the run, and a flow run copies only the sources its inputs and folder triggers name.
+A local `source-write-back` output names a registered source and accepts one file or folder directly from an approval node.
+The owner sees the changed targets and byte sizes before approving the exact replacement contents for this run.
+The runner verifies the original hashes and backups for the batch before replacement, verifies the resulting originals and records the target paths, backups and hashes in `run.json`.
+The protected check uses the approved after-hash for each replaced original.
+An input of the kind `project-source` names a registered source and resolves to the copy the runner made for the run, and a flow run copies only the sources its inputs, folder triggers and write-back outputs name.
 A repository project has no project folder in a run, so its project paths resolve in the run's scratch folder and project outputs arrive as files.
 In a local project the worker then gets one last turn to update the workstream's `docs/status.md` and append to its `docs/log.md`.
 When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `expected.json` in the run folder, so the run check from the local project rules verifies them.

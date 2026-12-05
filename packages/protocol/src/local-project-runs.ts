@@ -39,7 +39,19 @@ export const LocalSourceCopy = z.object({
 });
 export type LocalSourceCopy = z.infer<typeof LocalSourceCopy>;
 
+export const SourceWriteBack = z.object({
+  source: LocalSourceName,
+  target: z.string().min(1),
+  size: z.number().int().nonnegative(),
+  before: Sha256,
+  after: Sha256,
+  backup: z.string().min(1),
+});
+export type SourceWriteBack = z.infer<typeof SourceWriteBack>;
+
 export const LocalSourceUse = z.object({
+  original: z.string().min(1).optional(),
+  include: z.string().optional(),
   name: LocalSourceName,
   path: z.string().min(1),
   kind: z.enum(localSourceKinds),
@@ -188,6 +200,7 @@ export const LocalRunRecord = z.object({
   checks: LocalRunChecks.optional(),
   failures: z.array(LocalRunFailure).max(localRunFailureLimit).optional(),
   sources: z.array(LocalSourceUse).max(100).optional(),
+  writeBacks: z.array(SourceWriteBack).optional(),
 });
 export type LocalRunRecord = z.infer<typeof LocalRunRecord>;
 

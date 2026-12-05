@@ -19,10 +19,15 @@ import {
   type FlowTriggerPortValue,
   parseTriggerValue,
   workPath,
+  writeBackGate,
+  SourceWriteBack,
+  type FlowApprovalEvent,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { CommandRunner } from "./local-project-check.js";
 import { validateAgainst } from "./local-project-check.js";
+import { applyWriteBack, planWriteBack, WriteBackFile, type WriteBackContext } from "./source-write-back.js";
+import { withRepository } from "./project-git.js";
 
 export const FlowRunState = z.object({
   done: z.array(z.string()).default([]),
@@ -33,6 +38,8 @@ export const FlowRunState = z.object({
   reports: z.record(z.string(), z.string()).default({}),
   failed: z.string().nullable().default(null),
   separate: z.object({ node: z.string(), main: z.string().nullable() }).nullable().default(null),
+  writeBackPlans: z.record(z.string(), z.array(WriteBackFile)).default({}),
+  writeBacks: z.array(SourceWriteBack).nullable().default(null),
   wrapped: z.boolean().default(false),
 });
 export type FlowRunState = z.output<typeof FlowRunState>;
@@ -43,6 +50,7 @@ export interface FlowPlace {
   readonly output: string;
   readonly local: boolean;
   readonly workstreamRoot?: string | undefined;
+  readonly writeBack?: WriteBackContext | undefined;
   readonly sources?: Readonly<Record<string, string>> | undefined;
 }
 
@@ -60,7 +68,7 @@ export interface FlowNodeChange {
 
 export type FlowStep =
   | { readonly kind: "agent"; readonly node: string; readonly prompt: string; readonly separate: boolean }
-  | { readonly kind: "approval"; readonly id: string; readonly node: string; readonly title: string; readonly summary: string; readonly images: FlowPreviewImage[] }
+  | { readonly kind: "approval"; readonly id: string; readonly node: string; readonly title: string; readonly summary: string; readonly images: FlowPreviewImage[]; readonly writeBacks?: FlowApprovalEvent["writeBacks"] }
   | { readonly kind: "waiting" }
   | { readonly kind: "finished"; readonly files: string[]; readonly text: string | null; readonly report: string; readonly proposals: DistilProposal[] | null }
   | { readonly kind: "failed"; readonly reason: string };
@@ -416,6 +424,7 @@ export function initialFlowState(plan: FlowRunPlan, place: FlowPlace): FlowRunSt
   const done = flowSequence(plan).filter((id) => {
     const node = nodes.get(id);
     if (node === undefined || !plan.completed.includes(id) || !carried.has(node.kind)) return false;
+    if (node.kind === "approval" && plan.definition.graph.nodes.some((output) => writeBackGate(plan.definition.graph, output) === id)) return false;
     return node.kind === "agent" || node.kind === "script" ? outputProblems(place, node).length === 0 : true;
   });
   const prefix: string[] = [];
@@ -438,8 +447,15 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
   const files: string[] = [];
   const texts: string[] = [];
   const proposals: DistilProposal[] = [];
+  const writeBackNodes = plan.definition.graph.nodes.flatMap((node) => node.kind === "output" && node.destination.type === "source-write-back" ? [{ node, source: node.destination.name, gate: writeBackGate(plan.definition.graph, node) }] : []);
+  const fail = (node: string, error: unknown): FlowAdvance => {
+    const reason = error instanceof Error ? error.message : String(error);
+    changes.push({ node, state: "failed", note: reason });
+    return { state: { ...state, failed: reason }, step: { kind: "failed", reason }, changes };
+  };
   for (const id of order) {
     const node = nodes.get(id)!;
+    if (node.kind === "output" && node.destination.type === "source-write-back") continue;
     if (node.kind === "output") {
       const problem = deliver(plan, place, node, files, texts, proposals);
       if (problem !== undefined) {
@@ -537,11 +553,25 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
           return value === undefined ? [] : [`${port.name}:\n${value}`];
         });
         const pending = { id: newId(), node: id };
+        const previews: NonNullable<FlowApprovalEvent["writeBacks"]> = [];
+        const gated = writeBackNodes.filter(({ gate }) => gate === id);
+        for (const { node: output, source } of gated) {
+          const port = output.inputs[0]!;
+          const artifact = inputPath(plan, place, output, port);
+          if (artifact === undefined || place.writeBack === undefined) return fail(output.id, "Write-back needs a local source and a file or folder to approve.");
+          try {
+            const files = await planWriteBack(place.writeBack, source, artifact, port.kind, pending.id);
+            for (const file of files) if (file.after !== file.before) previews.push({ target: file.target, size: file.size });
+            state = { ...state, writeBackPlans: { ...state.writeBackPlans, [output.id]: files } };
+          } catch (error) {
+            return fail(output.id, error);
+          }
+        }
         changes.push({ node: id, state: "waiting" });
         return {
           state: { ...state, pending },
           step: {
-            kind: "approval", id: pending.id, node: id, title: node.title,
+            kind: "approval", id: pending.id, node: id, title: node.title, ...(gated.length ? { writeBacks: previews } : {}),
             summary: [node.summary, ...texts].join("\n\n").slice(0, 8000),
             images: previewImages(node.images === undefined ? undefined : inputPath(plan, place, node, node.inputs.find((port) => port.name === node.images)!)),
           },
@@ -553,6 +583,23 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
     const report = node.kind === "agent" ? state.reports[id] : undefined;
     const outputs = outputPreviews(plan, place, node);
     changes.push({ node: id, state: "done", ...(Object.keys(outputs).length ? { outputs } : {}), ...(report ? { note: report } : {}) });
+  }
+  if (writeBackNodes.length && state.writeBacks === null) {
+    const files: WriteBackFile[] = [];
+    const context = place.writeBack;
+    if (!context) return fail(writeBackNodes[0]!.node.id, "Write-back requires a local project.");
+    for (const { node: output, gate } of writeBackNodes) {
+      const planned = state.writeBackPlans[output.id];
+      if (gate === undefined || !state.approvals.includes(gate) || !Array.isArray(planned)) return fail(output.id, "Write-back requires owner approval for this run.");
+      for (const file of planned) files.push(file);
+    }
+    try {
+      const writeBacks = await withRepository(place.root, () => applyWriteBack(context, files));
+      state = { ...state, writeBacks, done: [...state.done, ...writeBackNodes.map(({ node }) => node.id)] };
+      for (const { node: output } of writeBackNodes) changes.push({ node: output.id, state: "done" });
+    } catch (error) {
+      return fail(writeBackNodes[0]!.node.id, error);
+    }
   }
   const reports = order.flatMap((id) => state.reports[id] === undefined ? [] : [`${id}: ${state.reports[id]}`]);
   return {

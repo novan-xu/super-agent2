@@ -647,7 +647,7 @@ export function createWorks(options: WorksOptions): Works {
         emit(work, { kind: "phase", phase: "checking", detail: `Running the run check of ${local.project} on ${runFolderPath(local.workstream, local.run)}` });
         let finished;
         try {
-          finished = await projectGit((git) => finishLocalRun(git, { state: local, reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()), checks: checkOptions }));
+          finished = await projectGit((git) => finishLocalRun(git, { state: local, writeBacks: work.record.flow?.writeBacks ?? [], reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()), checks: checkOptions }));
         } catch (error) {
           return { ok: true, event: { kind: "failed", failure: "prepare", reason: `The worker handed back, but the run in ${local.root} could not be recorded: ${messageOf(error)}` } };
         }
@@ -696,6 +696,7 @@ export function createWorks(options: WorksOptions): Works {
   };
 
   const flowPlace = (work: Work, assignment: TaskAssignment): FlowPlace => {
+    const generation = work.generation;
     const local = work.record.local;
     const scratch = scratchFolder(work.paths);
     const sources = local === null ? undefined : Object.fromEntries(local.sources.map((source) => [
@@ -707,6 +708,7 @@ export function createWorks(options: WorksOptions): Works {
       artifacts: join(scratch, "flow"),
       output: outputFolder(work.paths),
       local: local !== null,
+      writeBack: local === null ? undefined : { root: local.root, run: local.run, sources: local.sources, receipts: join(work.paths.folder, "source-write-backs"), active: () => generation === work.generation && !work.record.ended && !work.stopping },
       ...(local?.workstream === null || local?.workstream === undefined ? {} : { workstreamRoot: join(local.root, local.workstream.path) }),
       ...(sources === undefined ? {} : { sources }),
     };
@@ -775,7 +777,7 @@ export function createWorks(options: WorksOptions): Works {
       return;
     }
     if (step.kind === "approval") {
-      emit(work, { kind: "flow.approval", id: step.id, node: step.node, title: step.title.slice(0, 200), summary: step.summary, images: step.images });
+      emit(work, { kind: "flow.approval", id: step.id, node: step.node, title: step.title.slice(0, 200), summary: step.summary, images: step.images, ...(step.writeBacks === undefined ? {} : { writeBacks: step.writeBacks }) });
       return;
     }
     if (step.kind === "waiting") return;

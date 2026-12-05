@@ -5281,6 +5281,15 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** The threshold feels the same at every zoom, and a selected group can move together without changing its internal spacing.
 - **Other options:** Use a fixed distance in graph coordinates or align only to a grid.
 
+## 2026-12-05 — Write approved flow outputs back to registered originals (#608)
+
+- Each write-back accepts a single file or a folder of source-relative files directly from an approval node.
+  This binds the displayed targets and contents to the approval and lets a producer return any subset of a folder without a separate path-list format.
+- The runner collects approved outputs until the end of the graph and preflights them together, so a conflict in a second source also protects the first.
+  Writing each output as soon as its approval passed would allow partial delivery across sources.
+- Verified originals stay in the existing run-specific backup tree with the approval and source in their path.
+  This works for project-level and workstream runs and keeps permanent backup files off the share.
+
 ## 2026-12-05 — Flow run topic activity and fallback (#610)
 
 - **Chosen:** Count each successful run start as topic activity under the existing idle archive rule.

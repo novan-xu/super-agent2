@@ -213,12 +213,31 @@ Each copy holds `source.json` with the original path, the copy time, a hash over
 The hash in the copy's name is the first eight characters of that hash, so the same content on the same day always lands in the same folder.
 A task copies every registered source.
 A source that cannot be reached is noted for the worker and does not refuse the run.
-The worker is told the copy of each source and works on the copies, and the run check fails a run that changed a source in place, because the runner adds every file of the registered sources to the run's protected files.
+The worker is told the copy of each source and works on the copies, and the run check fails a run that changed a source in place without an approved write-back, because the runner adds every file of the registered sources to the run's protected files.
 `run.json` records in `sources` the name, path, kind, hash, size and modification time of a file source, the number of files, and the copy the run used, so a deliverable can be traced to the exact model version.
 Copies are added under the append-only `inputs`, kept out of Git by the binary rules like other inputs, and committed with the run that made them.
 
+### Writing changes back to a source
+
+For a flow that updates a registered original, write replacement files in the run folder and connect them through an approval node to an output with destination `{"type":"source-write-back","name":"stone-worksession"}`.
+Each such output takes one required file or folder directly from an approval output of the same kind.
+A file replaces the single file of a file source, regardless of its artifact name.
+A folder can contain any subset of the copied files under their original relative names, including nested folders.
+The copy manifest limits the targets to existing files that matched the source registration at the start of the run.
+Omitted files stay in place and new names are refused.
+
+The approval card lists the absolute target and replacement size in bytes for each changed file.
+The runner binds the decision to those bytes and requests a fresh decision when resuming in a new run.
+After all flow steps have succeeded, the runner preflights the originals across the approved outputs against the copy hashes and stages the replacement bytes before replacing any files.
+It keeps verified originals under `.superagent2/backup/<run>/source-backups/<approval>/<source>/`.
+A conflict identifies the affected path and stops the batch.
+A replacement error rolls back earlier replacements if they still contain the approved bytes and reports any backup that needs manual recovery.
+The `writeBacks` list in `run.json` records the source, target, replacement size, before and after SHA-256 hashes and project-relative backup path.
+The protected check reads each replaced file again and requires its approved after-hash.
+
 ### After the worker hands back
 
+The runner also stages changed registered originals inside the project that Git tracks or admits.
 The runner stages the changes in the workstream's folder, in `inputs` and in the run's manifest and backups, leaving newly added files above `largeFileBytes` out of Git.
 It lists the added, changed and deleted files in Git in the workstream's folder against the commit the run started from, and elsewhere against the latest commit, skipping the folders of workstreams other tickets hold and the files that were already changed when the run started and still have the same content.
 It compares a new scan of the files outside Git with the manifest, reusing a recorded hash when the size and modification time are unchanged, and lists the added, changed and deleted ones, together with new or missing files outside Git in the folders of idle workstreams.
@@ -332,7 +351,7 @@ JSON Schemas are validated with Ajv, using draft 2020-12 or 2019-09 when the sch
 This list is closed; anything else a project needs goes in its check command or its verification scripts.
 
 1. `writable-paths`: no changed path is in another workstream's folder, and every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and a `writable` pattern, with `{workstream}` standing for the run's workstream folder.
-2. `protected`: every protected path has the same content hash, or without a hash the same size and modification time, as before the run.
+2. `protected`: each original replaced by an approved write-back must match its recorded after-hash, and every other protected path must have the same content hash, or without a hash the same size and modification time, as before the run.
 3. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`, or, when it was deleted from a run folder, at the same place in that run's archived folder.
 4. `run-record`: the run's `run.json` exists and is a complete record of this run and its workstream.
 5. `status-updated`: the workstream's `docs/status.md` changed in the run.
