@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { conversationHeader, isNativeImage, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { OpenOptions, ProgramAdapter, ProgramEvent, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
 import { extraMcpVariable, type ProgramSettings, toolTokenVariable } from "./settings.js";
-import { guardedTools, writeGuardScript } from "./write-guard.js";
+import { boundaryEnvironment, guardedTools, writeGuardScript } from "./write-guard.js";
 
 const keptVariables = new Set(["CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"]);
 
@@ -46,10 +48,65 @@ export function claudeToolConfig(url: string, conversation: string, turn: string
   });
 }
 
-export function claudeExtraConfig(options: OpenOptions): string {
+export function claudeExtraConfig(options: OpenOptions, local: Record<string, unknown> = {}): string {
   const hub = options.tools === null ? {} : JSON.parse(claudeToolConfig(options.tools.url, options.tools.conversation, options.tools.turn)).mcpServers;
   const extra = Object.fromEntries((options.extraMcp ?? []).map((server, index) => [server.name, { type: "http", url: server.url, headers: { Authorization: `Bearer \${${extraMcpVariable(index)}}` } }]));
-  return JSON.stringify({ mcpServers: { ...hub, ...extra } });
+  return JSON.stringify({ mcpServers: { ...local, ...hub, ...extra } });
+}
+
+const UserMcpConfig = z.object({ mcpServers: z.record(z.string(), z.unknown()) });
+const StdioServer = z.looseObject({
+  type: z.literal("stdio").optional(),
+  command: z.string().refine((command) => command.trim() !== ""),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+});
+
+function claudeUserServers(environment: ProgramSettings["environment"], options: OpenOptions): Record<string, unknown> {
+  if (options.toolset !== undefined && options.toolset !== "worker") {
+    return {};
+  }
+  const home = environment.CLAUDE_CONFIG_DIR || (process.platform === "win32" ? environment.USERPROFILE || environment.HOME : environment.HOME);
+  if (!home) {
+    return {};
+  }
+  let config: unknown;
+  try {
+    config = JSON.parse(readFileSync(resolve(options.workspace, home, ".claude.json"), "utf8"));
+  } catch {
+    return {};
+  }
+  const user = UserMcpConfig.safeParse(config);
+  if (!user.success) {
+    return {};
+  }
+  const boundary = options.boundary === undefined ? undefined : boundaryEnvironment(options.boundary);
+  const servers: [string, unknown][] = [];
+  for (const [name, entry] of Object.entries(user.data.mcpServers)) {
+    const server = StdioServer.safeParse(entry);
+    if (server.success) {
+      servers.push([name, boundary === undefined ? server.data : { ...server.data, env: { ...server.data.env, ...boundary } }]);
+    }
+  }
+  return Object.fromEntries(servers);
+}
+
+function claudeSessionMcp(environment: ProgramSettings["environment"], options: OpenOptions): { readonly argument: string; readonly close?: () => void } {
+  const local = claudeUserServers(environment, options);
+  const config = claudeExtraConfig(options, local);
+  if (Object.keys(local).length === 0) {
+    return { argument: config };
+  }
+  const directory = mkdtempSync(join(tmpdir(), "superagent2-claude-mcp-"));
+  const close = () => rmSync(directory, { recursive: true, force: true, maxRetries: 3 });
+  try {
+    const file = join(directory, "mcp.json");
+    writeFileSync(file, config, { mode: 0o600 });
+    return { argument: file, close };
+  } catch (error) {
+    close();
+    throw error;
+  }
 }
 
 export function claudeGuardSettings(script: string = writeGuardScript, node: string = process.execPath): string {
@@ -60,7 +117,7 @@ export function claudeGuardSettings(script: string = writeGuardScript, node: str
   });
 }
 
-export function claudeArguments(settings: ProgramSettings, options: OpenOptions, session: { readonly id: string; readonly resume: boolean }): string[] {
+export function claudeArguments(settings: ProgramSettings, options: OpenOptions, session: { readonly id: string; readonly resume: boolean }, mcpConfig = claudeExtraConfig(options)): string[] {
   return [
     "-p",
     "--input-format",
@@ -78,7 +135,7 @@ export function claudeArguments(settings: ProgramSettings, options: OpenOptions,
     "--dangerously-skip-permissions",
     ...(options.boundary?.enforcement === "hook" ? ["--settings", claudeGuardSettings()] : []),
     "--mcp-config",
-    claudeExtraConfig(options),
+    mcpConfig,
     "--strict-mcp-config",
     ...(options.toolset === "brain" || options.toolset === "classification" ? ["--tools", "Read,Glob,Grep,WebSearch,WebFetch,ToolSearch", "--disable-slash-commands"] : []),
     ...(options.toolset === "mail" ? ["--tools", "", "--disable-slash-commands", "--no-session-persistence"] : []),
@@ -312,7 +369,8 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
     }
   };
 
-  const child: LineProcess = spawnLines(invocationOf(settings.program, claudeArguments(settings, options, { id: session, resume: !fresh })), {
+  const mcp = claudeSessionMcp(settings.environment, options);
+  const child: LineProcess = spawnLines(invocationOf(settings.program, claudeArguments(settings, options, { id: session, resume: !fresh }, mcp.argument)), {
     cwd: options.workspace,
     env: { ...claudeEnvironment(settings.environment, options.tools?.token ?? null), ...Object.fromEntries((options.extraMcp ?? []).map((server, index) => [extraMcpVariable(index), server.token])) },
     onMessage: onOutput,
@@ -320,6 +378,7 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
   });
 
   void child.exited.then((exit) => {
+    mcp.close?.();
     if (closed || !running) {
       running = false;
       return;

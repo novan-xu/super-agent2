@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 function settings(program: string, model: string, effort: string): ProgramSettings {
-  return { program, model, effort, environment: { ...process.env, FAKE_LOG: logFile }, clock: { now: () => now } };
+  return { program, model, effort, environment: { ...process.env, CLAUDE_CONFIG_DIR: directory, FAKE_LOG: logFile }, clock: { now: () => now } };
 }
 
 function options(session: string | null): OpenOptions {
@@ -114,14 +114,16 @@ describe("brain-only toolsets", () => {
     { name: "Agent_wring", url: "http://example.test/wring", token: "wring-token" },
     { name: "Loom", url: "http://example.test/loom", token: "loom-token" },
   ];
-  it("restricts Claude built-ins while keeping all MCP servers configured", async () => {
+  it.each(["brain", "classification", "mail"] as const)("keeps the restricted Claude arguments for %s when user MCP servers are installed", async (toolset) => {
+    writeFileSync(join(directory, ".claude.json"), JSON.stringify({ mcpServers: { pencil: { command: "pencil" } } }));
     const log = new EventLog();
     const adapter = claudeAdapter(settings(writeFake(directory, "claude-brain.mjs", fakeClaudeSource), "claude", "high"));
-    track(adapter.open({ ...options(null), toolset: "brain", extraMcp: extra }, log.listener)).start("hello");
+    track(adapter.open({ ...options(null), toolset, extraMcp: extra }, log.listener)).start("hello");
     await log.ended();
     const { args } = readLog(logFile)[0] as { args: string[] };
-    expect(args[args.indexOf("--tools") + 1]).toBe("Read,Glob,Grep,WebSearch,WebFetch,ToolSearch");
+    expect(args[args.indexOf("--tools") + 1]).toBe(toolset === "mail" ? "" : "Read,Glob,Grep,WebSearch,WebFetch,ToolSearch");
     expect(args).toContain("--disable-slash-commands");
+    expect(args).toContain("--strict-mcp-config");
     const config = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
     expect(Object.keys(config.mcpServers).sort()).toEqual(["Agent_wring", "Loom", "hub"]);
   });

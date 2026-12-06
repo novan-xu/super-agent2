@@ -37,7 +37,7 @@ function settings(program: string, model: string, effort: string): ProgramSettin
     program,
     model,
     effort,
-    environment: { ...process.env, FAKE_LOG: logFile, FAKE_REPORT_MODEL: "1", GH_TOKEN: "test-worker-token" },
+    environment: { ...process.env, CLAUDE_CONFIG_DIR: directory, FAKE_LOG: logFile, FAKE_REPORT_MODEL: "1", GH_TOKEN: "test-worker-token" },
     clock: { now: () => 0 },
     client: "super-agent2-worker",
     codexConfig: { "shell_environment_policy.inherit": "all" },
@@ -102,6 +102,97 @@ describe("programs opened for a worker, without the hub's tools", () => {
     expect(first.env).toEqual({ mode: "danger-full-access", token: null, conversation: null });
     expect(dshPatch(null)).not.toContain("super-agent-hub");
     expect(dshPatch(null)).toContain("session-log-deepseek");
+  });
+});
+
+describe("Claude Code worker user MCP servers", () => {
+  const tools = { url: "http://hub/mcp", token: "hub-token", conversation: "conversation", turn: "turn" };
+  const extraMcp = [{ name: "extra", url: "http://extra/mcp", token: "extra-token" }];
+
+  async function startClaude(options: OpenOptions, environment: ProgramSettings["environment"] = {}) {
+    const base = settings(writeFake(directory, "claude.mjs", fakeClaudeSource), "claude", "low");
+    const adapter = claudeAdapter({ ...base, environment: { ...base.environment, ...environment } });
+    const log = new EventLog();
+    const handle = track(adapter.open(options, log.listener));
+    handle.start("work");
+    await log.ended();
+    const { args } = readLog(logFile)[0] as { args: string[] };
+    return { args, handle, config: args[args.indexOf("--mcp-config") + 1]! };
+  }
+
+  it("merges user stdio servers into the strict worker config and gives each the boundary environment", async () => {
+    const pencil = {
+      type: "stdio",
+      command: "C:\\Program Files\\Pen\\mcp-server-windows-x64.exe",
+      args: ["--app", "desktop", "--agent", "claudeCodeCLI"],
+      env: { APP_TOKEN: "local-secret", SUPERAGENT2_WRITE_ROOTS: "old-roots" },
+    };
+    writeFileSync(join(directory, ".claude.json"), JSON.stringify({
+      mcpServers: {
+        pencil,
+        stdioWithoutType: { command: "node" },
+        hub: { command: "local-hub" },
+        extra: { command: "local-extra" },
+        remote: { type: "http", url: "http://remote/mcp" },
+        sse: { type: "sse", url: "http://remote/sse", command: "invalid" },
+        invalid: { command: "node", args: [1] },
+      },
+      projects: { [directory]: { mcpServers: { localProject: { command: "node" } } } },
+    }));
+    const boundary = { projectRoot: directory, workstreamRoot: join(directory, "stream"), writeRoots: [directory, join(directory, "outputs")], enforcement: "hook" } as const;
+    const { args, handle, config } = await startClaude(
+      { ...workerOptions(), toolset: "worker", tools, extraMcp, boundary },
+      { HOME: join(directory, "other-home"), USERPROFILE: join(directory, "other-profile") },
+    );
+    const variables = {
+      SUPERAGENT2_WRITE_ROOTS: boundary.writeRoots.join(process.platform === "win32" ? ";" : ":"),
+      SUPERAGENT2_PROJECT_ROOT: boundary.projectRoot,
+      SUPERAGENT2_WORKSTREAM_ROOT: boundary.workstreamRoot,
+    };
+    expect(args).toContain("--strict-mcp-config");
+    expect(args.join(" ")).not.toContain(pencil.env.APP_TOKEN);
+    expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({
+      mcpServers: {
+        pencil: { ...pencil, env: { ...pencil.env, ...variables } },
+        stdioWithoutType: { command: "node", env: variables },
+        hub: { type: "http", url: tools.url, headers: expect.any(Object), alwaysLoad: true },
+        extra: { type: "http", url: extraMcp[0]!.url, headers: { Authorization: "Bearer ${SUPER_AGENT_EXTRA_MCP_TOKEN_0}" } },
+      },
+    });
+    await handle.close();
+    expect(existsSync(config)).toBe(false);
+  });
+
+  it("loads unbounded workers' user stdio servers from the platform home", async () => {
+    const server = { command: "node", args: ["server.js"], env: { VALUE: "test" } };
+    writeFileSync(join(directory, ".claude.json"), JSON.stringify({ mcpServers: { installed: server } }));
+    const { config } = await startClaude(workerOptions(), {
+      CLAUDE_CONFIG_DIR: "",
+      HOME: process.platform === "win32" ? join(directory, "other-home") : directory,
+      USERPROFILE: process.platform === "win32" ? directory : join(directory, "other-profile"),
+    });
+    expect(JSON.parse(readFileSync(config, "utf8"))).toEqual({ mcpServers: { installed: server } });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["unreadable as a file", null],
+    ["empty", ""],
+    ["malformed", "{"],
+    ["unexpected shape", '{"mcpServers":[]}'],
+  ])("keeps the configured servers when the user config is %s", async (_case, contents) => {
+    if (contents === null) {
+      mkdirSync(join(directory, ".claude.json"));
+    } else if (contents !== undefined) {
+      writeFileSync(join(directory, ".claude.json"), contents);
+    }
+    const { config } = await startClaude({ ...workerOptions(), tools, extraMcp });
+    expect(JSON.parse(config)).toEqual({
+      mcpServers: {
+        hub: { type: "http", url: tools.url, headers: expect.any(Object), alwaysLoad: true },
+        extra: { type: "http", url: extraMcp[0]!.url, headers: { Authorization: "Bearer ${SUPER_AGENT_EXTRA_MCP_TOKEN_0}" } },
+      },
+    });
   });
 });
 

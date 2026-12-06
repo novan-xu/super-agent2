@@ -1694,6 +1694,13 @@ Antigravity loads extra servers from a temporary configuration directory passed 
 The configuration starts a stdio bridge that authenticates to the HTTP MCP server with the token from its environment.
 The per-session permissions allow calls to the configured MCP servers, and the adapter removes the temporary directory when it closes.
 
+Claude Code worker sessions also load top-level user-scope stdio servers from the machine's `.claude.json`.
+The adapter looks in `CLAUDE_CONFIG_DIR` when set and otherwise uses the user's home directory (`USERPROFILE` on Windows).
+When the file is unavailable, empty, or malformed, the adapter uses the configured hub and extra servers alone.
+Claude Code itself still checks its configuration on startup and can exit when its global file contains invalid JSON.
+Hub and extra server definitions take precedence on a name collision, and the local project write boundary overrides matching environment values on imported servers.
+Brain, classification, and mail sessions receive only their configured hub and extra servers.
+
 Pinned workbench repositories are automatically unpinned after seven days without an open ticket, a ticket state change or merge, a topic message, or an owner pin.
 Existing pins keep their activity dates, and automatically unpinned repositories remain available in the catalog and topic routing.
 A repository that receives new work is pinned automatically: when a ticket opens for it, a topic is created in it or a topic is assigned to it, the hub pins it at the end of the order with the pin date set to now and tells connected pages as for a manual pin.
