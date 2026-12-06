@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   flowSources,
+  flowWorkerMachines,
   workPath,
   scheduleDefinition,
   scheduleOfDefinition,
@@ -139,8 +140,21 @@ describe("flow validation rules", () => {
   it("names every rule in the closed list", () => {
     expect([...flowRules]).toEqual([
       "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module", "workstream", "source",
+      "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module", "workstream", "source", "worker-machines",
     ]);
+  });
+
+  it("collects worker agent, script and module machines and ignores the brain's machine", () => {
+    const graph: FlowGraph = {
+      nodes: [
+        { id: "brain", kind: "agent", title: "Brain", prompt: "Summarize.", executor: "brain", machine: "brain-host", inputs: [], outputs: [] },
+        { id: "worker", kind: "agent", title: "Worker", prompt: "Draft.", machine: "mac-mini", inputs: [], outputs: [] },
+        { id: "script", kind: "script", title: "Script", command: "node draft.mjs", machine: "mac-mini", inputs: [], outputs: [] },
+        { id: "module", kind: "module", title: "Module", module: { library: "owner/library", id: "render", version: "1.0.0", commit: "a".repeat(40) }, machine: "render-pc", inputs: [], outputs: [] },
+      ],
+      edges: [],
+    };
+    expect(flowWorkerMachines(graph)).toEqual(["mac-mini", "render-pc"]);
   });
 
   it("refuses a duplicate node id", () => {

@@ -377,7 +377,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   let flowProposals: FlowProposals | undefined;
   let moduleLibrary: ModuleLibrary | undefined;
   const flowRuns = createFlowRuns({
-    database, clock, flows, tickets,
+    database, clock, flows, tickets, machines: () => runners.statuses(),
     history: (flow) => flowProposals?.history(flow) ?? "{}",
     modules: (definition) => moduleLibrary?.bundles(definition) ?? [],
     message: (ticket, body) => {

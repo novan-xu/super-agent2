@@ -79,12 +79,13 @@ async function call(method: string, path: string, body?: unknown): Promise<Respo
   });
 }
 
-function connectRunner() {
-  hub.machines.add({ name: "mac", accessClientId: "mac.access" });
-  const machine = hub.machines.get("mac")!;
+function connectRunner(name = "mac", free = 2) {
+  if (hub.machines.get(name) === undefined) hub.machines.add({ name, accessClientId: `${name}.access` });
+  const machine = hub.machines.get(name)!;
   const sent: HubToRunner[] = [];
   const runner = hub.runners.attach(machine, { send: (message) => void sent.push(message), close: () => undefined });
-  runner.receive({ type: "hello", protocol: protocolVersion, machine: { ...mac, localProjects: [{ id: "local:rhino", path: join(dataDir, "rhino"), reachable: true }] }, works: [] });
+  const report = (available: number): MachineReport => ({ ...mac, hostname: name, slots: { total: 2, free: available }, localProjects: [{ id: "local:rhino", path: join(dataDir, "rhino"), reachable: true }] });
+  runner.receive({ type: "hello", protocol: protocolVersion, machine: report(free), works: [] });
   const sequences = new Map<string, number>();
   const show = (ticket: number, attempt: number, event: WorkEvent) => {
     const id = `${ticket}:${attempt}`;
@@ -92,11 +93,16 @@ function connectRunner() {
     sequences.set(id, seq);
     runner.receive({ type: "work.event", ticket, attempt, seq, at: clock.now(), event });
   };
-  return { sent, show };
+  const assignments = () => sent.flatMap((item) => item.type === "work.task" ? [item.task] : []);
+  return { sent, show, assignments, slots: (available: number) => runner.receive({ type: "report", machine: report(available) }) };
 }
 
-function confirmedFlow(): string {
-  const flow = hub.flows.create("local:rhino", { title: "Letter", graph });
+function onMachine(machine: string): FlowGraph {
+  return { ...graph, nodes: graph.nodes.map((node) => node.kind === "agent" ? { ...node, machine } : node) };
+}
+
+function confirmedFlow(definition = graph): string {
+  const flow = hub.flows.create("local:rhino", { title: "Letter", graph: definition });
   hub.flows.confirm(flow.id, 1);
   return flow.id;
 }
@@ -114,6 +120,81 @@ async function startRun(flow: string, inputs: Record<string, string> = { brief: 
 }
 
 describe("flow runs", () => {
+  it("assigns the named machine even when another runner has more free slots", async () => {
+    const air = connectRunner("macbook-air");
+    const mini = connectRunner("mac-mini", 1);
+    const run = await startRun(confirmedFlow(onMachine("mac-mini")));
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ requiredMachine: "mac-mini", platform: "macos", machine: "mac-mini" });
+    expect((await call("POST", `/api/tickets/${run.ticket}/reassign`, { machine: "macbook-air" })).status).toBe(422);
+    expect(mini.assignments()).toMatchObject([{ ticket: run.ticket, flow: { flow: run.flow } }]);
+    expect(air.assignments()).toEqual([]);
+
+    mini.show(run.ticket, 1, { kind: "delivered", text: null, files: [], report: { en: "Done", zh: "已完成" } });
+    const unpinned = await startRun(confirmedFlow());
+    expect(hub.tickets.get(unpinned.ticket)).toMatchObject({ requiredMachine: null, platform: "any", machine: "macbook-air" });
+    expect(air.assignments()).toMatchObject([{ ticket: unpinned.ticket, flow: { flow: unpinned.flow } }]);
+  });
+
+  it("waits visibly while the required runner is offline or has no slots", async () => {
+    const air = connectRunner("macbook-air");
+    hub.machines.add({ name: "mac-mini", accessClientId: "mini.access", system: "macos" });
+    const run = await startRun(confirmedFlow(onMachine("mac-mini")));
+    expect(hub.tickets.get(run.ticket)).toMatchObject({
+      state: "waiting", requiredMachine: "mac-mini", platform: "macos", machine: null,
+      startBlock: { pinned: true, en: expect.stringContaining("mac-mini (machine)") },
+    });
+
+    const mini = connectRunner("mac-mini", 0);
+    await Promise.resolve();
+    expect(hub.tickets.get(run.ticket)).toMatchObject({
+      state: "waiting", machine: null, startBlock: { pinned: true, en: expect.stringContaining("mac-mini (slot)") },
+    });
+    expect(mini.assignments()).toEqual([]);
+    expect(air.assignments()).toEqual([]);
+
+    mini.slots(1);
+    await Promise.resolve();
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "working", machine: "mac-mini", startBlock: null });
+    expect(mini.assignments()).toMatchObject([{ ticket: run.ticket }]);
+    expect(air.assignments()).toEqual([]);
+  });
+
+  it("keeps a guided retry on the required runner and waits for its next free slot", async () => {
+    const air = connectRunner("macbook-air");
+    const mini = connectRunner("mac-mini", 1);
+    const run = await startRun(confirmedFlow(onMachine("mac-mini")));
+    mini.show(run.ticket, 1, { kind: "delivered", outcome: "failed", text: null, files: [], report: { en: "No result", zh: "没有结果" } });
+    mini.slots(0);
+    expect(hub.loop.guide(run.ticket, { en: "Retry the failed step.", zh: "重试失败的步骤。" }).ok).toBe(true);
+    expect(hub.tickets.get(run.ticket)).toMatchObject({
+      requiredMachine: "mac-mini", machine: "mac-mini", work: { attempt: 2, state: "queued", machine: "mac-mini" },
+    });
+    expect(mini.assignments()).toHaveLength(1);
+    expect(air.assignments()).toEqual([]);
+    mini.slots(1);
+    expect(mini.assignments()).toMatchObject([{ ticket: run.ticket, attempt: 1 }, { ticket: run.ticket, attempt: 2 }]);
+    expect(air.assignments()).toEqual([]);
+  });
+
+  it("rejects conflicting worker machines on save and when starting a previously confirmed revision", async () => {
+    const pinned = onMachine("mac-mini");
+    const conflict: FlowGraph = {
+      ...pinned,
+      nodes: [...pinned.nodes, { id: "render", kind: "script", title: "Render", command: "node render.mjs", machine: "macbook-air", inputs: [], outputs: [] }],
+    };
+    const definition = { title: "Letter", graph: conflict };
+    expect(() => hub.flows.create("local:rhino", definition)).toThrow(/worker-machines.*mac-mini, macbook-air/);
+
+    const flow = confirmedFlow(pinned);
+    hub.database.connection.prepare(`INSERT INTO flow_revisions (flow, revision, definition, based_on, origin, proposed_at, confirmed_at, confirmed_by)
+      VALUES (?, 2, ?, 1, 'editor', ?, ?, 'owner')`).run(flow, JSON.stringify(definition), clock.now(), clock.now());
+    hub.database.connection.prepare("UPDATE flows SET confirmed_revision = 2 WHERE id = ?").run(flow);
+    const response = await call("POST", `/api/flows/${flow}/runs`, { inputs: { brief: "Thank the gardener." } });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toMatchObject({ problems: [{ rule: "worker-machines", message: expect.stringContaining("mac-mini, macbook-air") }] });
+    expect(hub.tickets.list()).toEqual([]);
+  });
+
   it("refuses to run a flow without a confirmed revision or without the owner's inputs", async () => {
     const flow = hub.flows.create("local:rhino", { title: "Letter", graph });
     expect((await call("POST", `/api/flows/${flow.id}/runs`, {})).status).toBe(409);
@@ -251,8 +332,9 @@ describe("flow runs", () => {
   });
 
   it("resumes a stopped run as a new run that carries the finished nodes and their artifacts", async () => {
-    const flow = confirmedFlow();
-    const { sent, show } = connectRunner();
+    const flow = confirmedFlow(onMachine("mac-mini"));
+    const air = connectRunner("macbook-air");
+    const { assignments, show } = connectRunner("mac-mini", 1);
     const run = await startRun(flow);
     tickWork();
     show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
@@ -265,16 +347,19 @@ describe("flow runs", () => {
     const topic = hub.flows.topicOf(flow);
     expect(hub.conversations.archive(topic).ok).toBe(true);
     expect(hub.conversations.get(topic)?.topicState).toBe("archived");
+    const newer = hub.flows.propose(flow, { title: "Letter", graph: onMachine("macbook-air") }, "editor");
+    hub.flows.confirm(flow, newer.revision);
     const resumed = await call("POST", `/api/flows/runs/${run.ticket}/resume`, {});
     expect(resumed.status).toBe(201);
     const next = ((await resumed.json()) as { run: FlowRun }).run;
     expect(next).toMatchObject({ resumeOf: run.ticket, revision: 1, state: "working" });
-    expect(hub.tickets.get(next.ticket)?.conversation).toBe(topic);
+    expect(hub.tickets.get(next.ticket)).toMatchObject({ conversation: topic, requiredMachine: "mac-mini", machine: "mac-mini" });
     expect(hub.conversations.get(topic)?.topicState).toBe("active");
     expect(hub.flowRuns.run(run.ticket)?.resumable).toBe(false);
     expect(hub.flowRuns.plan(next.ticket)).toMatchObject({ completed: ["start", "brief"], artifactsFrom: "/runs/r1/flow", inputs: { brief: "Thank the gardener." } });
     expect((await call("POST", `/api/flows/runs/${run.ticket}/resume`, {})).status).toBe(409);
-    expect(sent.length).toBeGreaterThan(0);
+    expect(assignments()).toMatchObject([{ ticket: run.ticket }, { ticket: next.ticket }]);
+    expect(air.assignments()).toEqual([]);
   });
 
   it("pushes a finished or failed run under 定时任务完成 only while it is on, and not the owner's own stop", async () => {

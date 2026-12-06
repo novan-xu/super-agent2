@@ -55,7 +55,9 @@ const runs = (flow: string) => hub.flowRuns.list(flow);
 
 describe("flow triggers", () => {
   it("starts a cron run in an archived topic once confirmed and skips while a run is active", async () => {
-    const pending = hub.flows.create("local:rhino", definition({ type: "cron", cron: "*/10 * * * *" }));
+    const nightly = definition({ type: "cron", cron: "*/10 * * * *" });
+    nightly.graph.nodes = nightly.graph.nodes.map((node) => node.kind === "agent" ? { ...node, machine: "mac-mini" } : node);
+    const pending = hub.flows.create("local:rhino", nightly);
     expect(hub.flows.get(pending.id)?.triggers).toEqual([]);
     clock.advance(30 * minute);
     hub.flowTriggers.tick();
@@ -73,7 +75,9 @@ describe("flow triggers", () => {
     clock.advance(1);
     hub.flowTriggers.tick();
     expect(runs(pending.id)).toMatchObject([{ revision: 1, state: "waiting" }]);
-    expect(hub.tickets.get(runs(pending.id)[0]!.ticket)?.conversation).toBe(topic);
+    expect(hub.tickets.get(runs(pending.id)[0]!.ticket)).toMatchObject({
+      conversation: topic, requiredMachine: "mac-mini", startBlock: { pinned: true, zh: expect.stringContaining("mac-mini") },
+    });
     expect(hub.conversations.get(topic)?.topicState).toBe("active");
     expect(hub.flows.get(pending.id)!.triggers[0]!.nextAt).toBe(next.nextAt! + 10 * minute);
 

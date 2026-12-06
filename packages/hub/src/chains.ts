@@ -208,7 +208,7 @@ function antigravityForCode(ticket: Ticket, owner: OwnerChoice): boolean {
 }
 
 function pinnedBlock(ticket: Ticket, choice: StartChoice): string {
-  const where = ticket.machinePinned === true ? choice.machine : null;
+  const where = ticket.machinePinned === true ? choice.machine : ticket.light !== undefined ? ticket.requiredMachine : null;
   const engine = ticket.enginePin === undefined ? null : choice.engine;
   const en = where === null ? [] : [`machine ${where}`];
   const zh = where === null ? [] : [`指定机器 ${where}`];
@@ -222,7 +222,7 @@ function pinnedBlock(ticket: Ticket, choice: StartChoice): string {
         : text(`chains.missing.${part}`),
   );
   return JSON.stringify({
-    en: `Waiting for the owner's ${en.join(" and ")} (${choice.missing.join(", ")}).`,
+    en: `Waiting for ${en.join(" and ")} (${choice.missing.join(", ")}).`,
     zh: `等待${zh.join("和")}（${reasons.join("、")}）`,
     pinned: true,
   });
@@ -360,7 +360,7 @@ export function createChains(options: ChainsOptions): Chains {
               const choice = defaults.resolve(ticket);
               const run = chosenRun(choice);
               if (run === undefined) {
-                if (hasStartPins(ticket)) {
+                if (hasStartPins(ticket) || (ticket.light !== undefined && ticket.requiredMachine !== null)) {
                   const block = pinnedBlock(ticket, choice);
                   const key = `start_block:${id}`;
                   if (selectBlock.get(key)?.["value"] !== block) {

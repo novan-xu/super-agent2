@@ -296,6 +296,7 @@ export const messages = {
   "flows.workstream.project": "项目级",
   "flows.rule.workstream": "工作线不存在",
   "flows.rule.source": "登记的外部来源不存在",
+  "flows.rule.worker-machines": "同一流程的工作步骤必须使用同一台机器",
   "flows.proposals.kind.deletion": "清理删除",
   "flows.proposals.deletion": "{files} 个文件，共 {size}，归档或闲置超过 {days} 天；日志、运行记录、归档摘要和决定记录不会列入。",
   "flows.proposals.deletionGroup": "{folder}：{files} 个文件，{size}",

@@ -235,6 +235,7 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
         platform: ticket.platform,
         requiredMachine: requiredMachineFor(ticket, owner),
         machinePinned: ticket.machinePinned,
+        waitForSlot: ticket.light !== undefined && ticket.requiredMachine !== null,
         enginePin: ticket.enginePin,
         stated: ticket.difficultyReason !== null && ticket.platform !== null && ticket.difficulty !== null,
         owner,

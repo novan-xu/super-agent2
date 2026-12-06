@@ -709,7 +709,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         }
         continue;
       }
-      if (activeOn(attempt.machine) >= report.slots.total) {
+      if ((ticket.light !== undefined && ticket.requiredMachine !== null && report.slots.free === 0)
+        || activeOn(attempt.machine) >= report.slots.total) {
         continue;
       }
       const message = startOf(ticket, attempt);
