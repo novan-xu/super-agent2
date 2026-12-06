@@ -473,6 +473,53 @@ async function selectRepository(repository: string) {
   await act(async () => host.querySelector<HTMLAnchorElement>(`.repository-row[data-project="${key}"] a`)!.click());
 }
 
+it.each(["desktop", "phone"])("opens scope history after a to-do hand-off on %s and follows classification", async (width) => {
+  const matchMedia = window.matchMedia.bind(window);
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const media = matchMedia(query);
+    if (query === "(min-width: 768px)") Object.defineProperty(media, "matches", { value: width === "desktop" });
+    return media;
+  });
+  const todo = { id: "ad9f19d6-a31c-47aa-9189-af31e589f600", title: "Water the garden", notes: "", list: null,
+    date: null, time: null, doneAt: null, position: 0, createdAt: at, updatedAt: at, topic: null };
+  const topic: Conversation = { ...topics[0]!, id: "handed-off", title: todo.title, updatedAt: at + 1 };
+  const entry = { id: "handoff", conversation: topic.id, seq: 1, at: at + 1, kind: "owner" as const, text: todo.title, attachments: [], taken: true };
+  const handoff = (conversation: Conversation): StreamEntry => ({
+    position: 4, topic: { id: topic.id, title: topic.title, repository: conversation.repository }, entry,
+  });
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path === "/api/conversations?all=1") return Response.json({ conversations: topics, repositories, brain: { linked: true } });
+    if (path === "/api/todos") return Response.json({ todos: [todo], lists: [], timeZone: "UTC" });
+    if (path === `/api/todos/${todo.id}/handoff`) return Response.json({ topic: topic.id });
+    return Response.json({}, { status: 404 });
+  }));
+  await open("/todos?view=inbox");
+  await act(async () => host.querySelector<HTMLButtonElement>(".todo-topic button")!.click());
+  const socket = TestSocket.current;
+  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: topic.id }));
+  await act(async () => socket.deliver({ type: "topic.detail", requested: topic.id, conversation: topic, entries: [entry], turns: [] }));
+  expect(location.pathname).toBe(`/daily/${topic.id}`);
+  const personal = socket.messages.findLast((message) => message.type === "watch.stream" && message.scope?.kind === "daily");
+  if (personal?.type !== "watch.stream") throw new Error("Daily stream was not requested");
+  await act(async () => showPage(personal.subscription, [daily, handoff(topic)], { before: daily.position }));
+  const messages = () => [...host.querySelectorAll(".stream:where(:not([hidden] *)) [data-entry] .msg-text")].map((element) => element.textContent);
+  expect(messages()).toEqual(["Daily reply", todo.title]);
+  expect(host.querySelector(".stream-older")).not.toBeNull();
+
+  const classified: Conversation = { ...topic, repository: repositories[0]!, updatedAt: at + 2 };
+  await act(async () => socket.deliver({ type: "conversation", conversation: classified }));
+  expect(location.pathname + location.search).toBe(`/code/${topic.id}?repository=owner%2Fone&stream=1`);
+  const repository = socket.messages.findLast((message) => message.type === "watch.stream" && message.scope?.kind === "repository");
+  expect(repository).toMatchObject({ scope: { kind: "repository", repository: repositories[0] } });
+  if (repository?.type !== "watch.stream") throw new Error("Repository stream was not requested");
+  expect(repository.after).toBeUndefined();
+  await act(async () => {
+    showPage(personal.subscription, [daily, handoff(topic)]);
+    showPage(repository.subscription, [first, handoff(classified)]);
+  });
+  expect(messages()).toEqual(["First repository reply", todo.title]);
+});
+
 describe("switching conversation streams", () => {
   it("labels code stream topics with their alias, short name, local name, or pending status", async () => {
     await open("/conversations");

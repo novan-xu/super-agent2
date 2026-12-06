@@ -48,7 +48,7 @@
 .msg { display: grid; gap: var(--space-1); }
 .msg-who { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-xs); }
 .msg-who strong { color: var(--fg-2); font-size: var(--text-sm); }
-.msg-text { font-size: calc(1em * var(--chat-font-scale, 1)); color: var(--fg); line-height: 1.7; overflow-wrap: anywhere; }
+.msg-text { min-width: 0; font-size: calc(1em * var(--chat-font-scale, 1)); color: var(--fg); line-height: 1.7; overflow-wrap: anywhere; }
 .msg-text p + p { margin-top: var(--space-2); }
 .msg-text code { font-family: var(--font-mono); font-size: 0.86em; padding: 1px 5px; border-radius: 5px; background: var(--surface-warm); color: var(--fg-2); }
 .msg--me { justify-items: end; }

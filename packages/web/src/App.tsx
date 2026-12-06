@@ -377,9 +377,10 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   const inTransfer = route.view === "transfer";
   const conversationId = inFlows ? flowTopic : isTopic ? route.conversation : null;
   const topicListOnly = !desktop && codePage && conversationId === null && (route.view === "home" || route.stream !== true);
-  const inStream = inConversation && conversationId === null && !topicListOnly;
   const currentTopic = page.current?.id === conversationId ? page.current : null;
   const selectedTopic = currentTopic?.conversation ?? page.list.find((topic) => topic.id === conversationId);
+  const inStream = inConversation && !topicListOnly && (conversationId === null
+    || (isTopic && route.stream === true && selectedTopic !== undefined));
   const preferredScope = useMemo(() => route.view === "daily" ? dailyScope
     : codeRepository === undefined ? (codePage ? codeScope : undefined) : { kind: "repository" as const, repository: codeRepository },
     [route.view, codePage, codeRepository]);
@@ -388,7 +389,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     ? conversationId ? `topic:${conversationId}` : `scope:${topicScopeKey(scope)}` : undefined);
   useEffect(() => {
     if (!visible || !isTopic || conversationId === null || selectedTopic === undefined || preferredScope === scope) return;
-    navigate(conversationPage(conversationId, scope, route.entry), true);
+    navigate(conversationPage(conversationId, scope, route.entry, route.stream), true);
   }, [conversationId, isTopic, navigate, preferredScope, route, scope, selectedTopic, visible]);
   const listRoute = useMemo<PageRoute>(() => route.view === "daily" ? { view: "code", conversation: null } : conversationPage(null, scope), [route.view, scope]);
   const streamRoute = useMemo(() => conversationPage(null, scope, undefined, desktop ? undefined : true), [desktop, scope]);
@@ -478,9 +479,9 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   useEffect(() => {
     const redirect = page.topicRedirect;
     if (visible && redirect !== null && redirect.from === conversationId) {
-      navigate(conversationPage(redirect.to.id, scopeOfTopic(redirect.to, preferredScope)), true);
+      navigate(conversationPage(redirect.to.id, scopeOfTopic(redirect.to, preferredScope), undefined, isTopic ? route.stream : undefined), true);
     }
-  }, [conversationId, navigate, page.topicRedirect, preferredScope, visible]);
+  }, [conversationId, isTopic, navigate, page.topicRedirect, preferredScope, route, visible]);
 
   const topicActions = useMemo<TopicActions>(() => ({
     rename: (source: string, title: string) => controller.renameTopic(source, title),
@@ -490,8 +491,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
     move: (source, message, destination) => controller.moveMessage(source, message, destination),
   }), [controller]);
 
-  const topicRoute = useCallback((conversation: string): PageRoute =>
-    conversationPage(conversation, scopeOfTopic(page.list.find((topic) => topic.id === conversation), scope.kind === "code" ? undefined : scope)), [page.list, scope]);
+  const topicRoute = useCallback((conversation: string, stream?: true): PageRoute =>
+    conversationPage(conversation, scopeOfTopic(page.list.find((topic) => topic.id === conversation), scope.kind === "code" ? undefined : scope), undefined, stream), [page.list, scope]);
   const conversationHref = useCallback((conversation: string) => pagePath(topicRoute(conversation)), [topicRoute]);
   const openConversation = useCallback((conversation: string) => navigate(topicRoute(conversation)), [navigate, topicRoute]);
   const openStream = useCallback(() => navigate(streamRoute), [navigate, streamRoute]);

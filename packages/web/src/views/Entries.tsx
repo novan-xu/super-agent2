@@ -51,7 +51,7 @@ const OwnerMessage = memo(function OwnerMessage({ entry, topic, action, match, q
         {topic}
       </div>
       {quoted}
-      {entry.text === "" ? null : <div className="msg-text msg-plain">{entry.text}</div>}
+      {entry.text === "" ? null : <div className="msg-text"><Markdown text={entry.text} preserveBreaks /></div>}
       <SentAttachments attachments={entry.attachments} />
       {match}
     </div>
@@ -123,7 +123,9 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
         {light === true ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button message-quote" href={ticketAddress(ticket)} aria-label={text("notice.lightTaskLog")} title={text("notice.lightTaskLog")}><Icon name="doc" size={16} /></a> : null}
         {action}
       </div>
-      {body === null ? report === null ? null : <div className="msg-text msg-plain">{report}</div> : <div className="msg-text msg-plain delivery-text">{body}</div>}
+      {body === null && report === null ? null : (
+        <div className={body === null ? "msg-text" : "msg-text delivery-text"}><Markdown text={body ?? report ?? ""} preserveBreaks /></div>
+      )}
       {files.length === 0 ? null : (
         <div className="msg-files">
           {files.map((file, index) => (

@@ -1,5 +1,6 @@
 import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
+import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 
 interface MarkdownNode {
@@ -22,6 +23,7 @@ function remarkHtmlAsText() {
 }
 
 const plugins = [remarkGfm, remarkHtmlAsText];
+const pluginsWithBreaks = [remarkBreaks, ...plugins];
 
 const components: Components = {
   a: ({ href, children }) => (
@@ -36,9 +38,9 @@ const components: Components = {
   ),
 };
 
-export const Markdown = memo(function Markdown({ text }: { readonly text: string }) {
+export const Markdown = memo(function Markdown({ text, preserveBreaks = false }: { readonly text: string; readonly preserveBreaks?: boolean }) {
   return (
-    <ReactMarkdown remarkPlugins={plugins} components={components} skipHtml={false}>
+    <ReactMarkdown remarkPlugins={preserveBreaks ? pluginsWithBreaks : plugins} components={components} skipHtml={false}>
       {text}
     </ReactMarkdown>
   );

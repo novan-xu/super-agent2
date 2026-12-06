@@ -28,6 +28,7 @@ import { followLink } from "../parts/Shell.js";
 import { Menu, MenuMark, MenuRadio } from "../ui/Menu.js";
 import { centerIn } from "../parts/scroll.js";
 import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
+import { continueList } from "./composer-list.js";
 import { useComposerRows } from "./composer-rows.js";
 
 import { HeaderSlot } from "./header-slot.js";
@@ -83,6 +84,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
   const [preview, setPreview] = useState<StreamPreview>();
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const editedCaret = useRef<number | undefined>(undefined);
   const rows = useComposerRows(draftKey);
   const attaching = useAttachments(draftKey);
   const groups = useTray(draftKey);
@@ -119,6 +121,10 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
   useLayoutEffect(() => {
     const element = field.current;
     if (element !== null) {
+      if (editedCaret.current !== undefined) {
+        element.setSelectionRange(editedCaret.current, editedCaret.current);
+        editedCaret.current = undefined;
+      }
       element.style.height = "auto";
       element.style.height = `${element.scrollHeight}px`;
     }
@@ -133,6 +139,32 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
   useEffect(() => {
     saveComposerDraft(draftKey, { text: draft, destination: choice, attempt, ...(quote === undefined ? {} : { quote }) });
   }, [attempt, choice, draft, draftKey, quote]);
+
+  const updateDraft = useCallback((value: string) => {
+    setDraft(value);
+    saveComposerDraft(draftKey, { text: value, destination: choice, attempt, ...(quote === undefined ? {} : { quote }) });
+  }, [attempt, choice, draftKey, quote]);
+
+  useEffect(() => {
+    const element = field.current;
+    if (element === null) return;
+    const insert = (event: InputEvent) => {
+      if (!event.cancelable || event.defaultPrevented || event.isComposing
+        || (event.inputType !== "insertLineBreak" && event.inputType !== "insertParagraph")) return;
+      const edit = continueList(element.value, element.selectionStart, element.selectionEnd);
+      if (edit === undefined) return;
+      event.preventDefault();
+      element.setSelectionRange(edit.start, edit.end);
+      const edited = edit.text === "" ? document.execCommand?.("delete") : document.execCommand?.("insertText", false, edit.text);
+      if (!edited) {
+        element.setRangeText(edit.text, edit.start, edit.end, "end");
+        editedCaret.current = edit.start + edit.text.length;
+      }
+      updateDraft(element.value);
+    };
+    element.addEventListener("beforeinput", insert);
+    return () => element.removeEventListener("beforeinput", insert);
+  }, [updateDraft]);
 
   const submit = useCallback(async () => {
     if (empty || sending) {
@@ -247,11 +279,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
           rows={1}
           value={draft}
           aria-label={text("composer.label")}
-          onChange={(event) => {
-            const value = event.target.value;
-            setDraft(value);
-            saveComposerDraft(draftKey, { text: value, destination: choice, attempt, ...(quote === undefined ? {} : { quote }) });
-          }}
+          onChange={(event) => updateDraft(event.target.value)}
           onKeyDown={keyDown}
           onPaste={attaching.paste}
         />
@@ -489,7 +517,7 @@ export function ConversationView(props: ConversationViewProps) {
           </div>
         </header>}
         {props.transferContent === undefined ? <>
-        <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry}
+        <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry} quoteTopic={conversation}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} />
         <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
@@ -533,6 +561,7 @@ function toneOf(id: string): number {
 }
 
 interface TopicStreamProps {
+  readonly quoteTopic?: string | null;
   readonly mediaOpen?: boolean;
   readonly waiting?: WaitingState | undefined;
   readonly tickets?: readonly Ticket[] | undefined;
@@ -571,7 +600,7 @@ function restoreStreamTop(element: HTMLElement, top: number, following: RefObjec
   return element.scrollTop;
 }
 
-export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, selectQuote, move, openEdit, waiting, tickets, startChains, answerHold, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
+export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, quoteTopic, selectQuote, move, openEdit, waiting, tickets, startChains, answerHold, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const mediaScrollTop = useRef<number | null>(null);
   const restoredScroll = useRef<{ readonly top: number; applied: number } | null>(null);
@@ -616,7 +645,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     restoredScroll.current = null;
     older.current = null;
     focused.current = undefined;
-  }, [following, streamKey]);
+  }, [following, streamKey, scope]);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (element === null) return;
@@ -732,7 +761,8 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
           if (entry?.kind === "hold" && waiting !== undefined && answerHold !== undefined) return <div key={item.key} data-entry={entry.id} className="stream-item"><ConversationHold entry={entry} waiting={waiting} answer={answerHold} /></div>;
           return <div key={item.key} data-entry={entry?.id} className="stream-item"><StreamEntry item={item} thisYear={thisYear} topic={id === undefined ? undefined : topicLabel(id)}
             onQuestionSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))}
-            quote={entry === undefined || entry.kind === "question" || entry.kind === "chains" || entry.kind === "hold" ? undefined : () => selectQuote(entry)}
+            quote={entry === undefined || (quoteTopic != null && quoteTopic !== entry.conversation) || entry.kind === "question" || entry.kind === "chains" || entry.kind === "hold"
+              ? undefined : () => selectQuote(entry)}
             move={entry?.kind !== "owner" ? undefined : () => openEdit({ source: entry.conversation, message: entry.id })}
             split={canSplit ? () => move(entry.conversation, entry.id, null) : undefined}
             quoted={entry?.kind === "owner" && entry.quotedMessage !== undefined ? (

@@ -115,7 +115,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
   readonly setEditing: (id: string | null) => void;
   readonly apply: Apply;
   readonly navigate: Navigate;
-  readonly topicRoute: (id: string) => PageRoute;
+  readonly topicRoute: (id: string, stream?: true) => PageRoute;
 }) {
   const [drop, setDrop] = useState<TodoReorder | null>(null);
   const dragged = useRef<string | null>(null);
@@ -139,7 +139,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
       const list = lists.find(({ id }) => id === todo.list);
       const openTopic = async () => {
         const result = await apply(() => todoApi.handoff(todo.id));
-        if (result !== undefined) navigate(topicRoute(result.topic));
+        if (result !== undefined) navigate(topicRoute(result.topic, true));
       };
       return <li className="todo-row" key={todo.id} data-todo-id={todo.id} data-state={done ? "done" : "pending"} data-drop={drop?.anchor === todo.id ? drop.side : undefined}>
           <button className="todo-check" type="button" data-done={done} aria-label={text(done ? "todo.undo" : "todo.done")} title={text(done ? "todo.undo" : "todo.done")}
@@ -159,7 +159,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
         <div className="todo-topic">
           {todo.topic === null
             ? done ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-sm" type="button" disabled={busy} onClick={() => void openTopic()}><Icon name="hub" size={15} />{text("todo.handoff")}</button>
-            : <a className="ui-button ui-button-variant-ghost ui-button-size-sm" href={pagePath(topicRoute(todo.topic))} onClick={(event) => followLink(event, () => navigate(topicRoute(todo.topic!)))}><Icon name="chat" size={15} />{text("todo.openTopic")}</a>}
+            : <a className="ui-button ui-button-variant-ghost ui-button-size-sm" href={pagePath(topicRoute(todo.topic, true))} onClick={(event) => followLink(event, () => navigate(topicRoute(todo.topic!, true)))}><Icon name="chat" size={15} />{text("todo.openTopic")}</a>}
           {todo.sourceTopic == null ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-sm todo-source-topic" href={pagePath(topicRoute(todo.sourceTopic))}
             onClick={(event) => followLink(event, () => navigate(topicRoute(todo.sourceTopic!)))}><Icon name="chat" size={15} />{text("todo.sourceTopic")}</a>}
         </div>
@@ -285,7 +285,7 @@ export function TodosView({ selection, focused, navigate, topicRoute, online, up
   readonly selection: TodoView;
   readonly focused: string | undefined;
   readonly navigate: Navigate;
-  readonly topicRoute: (id: string) => PageRoute;
+  readonly topicRoute: (id: string, stream?: true) => PageRoute;
   readonly online: boolean;
   readonly update: TodoChanged | undefined;
   readonly now: number;

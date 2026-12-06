@@ -82,7 +82,7 @@ export function pageRoute(path: string, search = ""): PageRoute | undefined {
     const repository = ProjectName.safeParse(params.get("repository"));
     const entry = MessageId.safeParse(params.get("entry"));
     const focused = conversation !== undefined && entry.success ? { entry: entry.data } : {};
-    const stream = conversation === undefined && params.get("stream") === "1" ? { stream: true as const } : {};
+    const stream = params.get("stream") === "1" ? { stream: true as const } : {};
     if (view === "daily") return { view, conversation: conversation ?? null, ...focused, ...stream };
     if (view === "code") return { view, conversation: conversation ?? null, ...(repository.success ? { repository: repository.data } : {}), ...focused, ...stream };
     if (conversation === undefined && params.get("scope") === "transfer") return { view: "transfer" };
@@ -136,7 +136,7 @@ export function pagePath(route: PageRoute): string {
       const params = new URLSearchParams();
       if (route.view === "code" && route.repository !== undefined) params.set("repository", route.repository);
       if (route.entry !== undefined && route.conversation !== null) params.set("entry", route.entry);
-      if (route.stream === true && route.conversation === null) params.set("stream", "1");
+      if (route.stream === true) params.set("stream", "1");
       return params.size === 0 ? path : `${path}?${params}`;
     }
     case "conversations": {

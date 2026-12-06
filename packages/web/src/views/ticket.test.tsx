@@ -174,16 +174,21 @@ describe("a ticket's detail", () => {
     expect(html).not.toContain("发给工作者的消息");
   });
 
-  it("shows a delivered writing ticket's text and files", () => {
+  it("formats a writing ticket's delivery text and report and shows its files", () => {
     const writing = ticket(2, { state: "delivered", kind: "writing", repository: null, issues: [], title: { en: "Letter", zh: "写一封信" }, work: workStatus({ state: "finished", engine: "antigravity" }) });
+    const report = "# Results\n\n**Ready**\n\n- Review\n\n| Item | State |\n| -- | -- |\n| Letter | Done |";
     const html = render(
       detailOf(writing, [
-        workEvent(1, { kind: "delivered", text: "Dear friend", files: [{ name: "letter.md", size: 12, mediaType: "text/markdown" }], report: { en: "Done", zh: "写好了" } }, { ticket: 2 }),
+        workEvent(1, { kind: "delivered", text: "`Dear friend`\n[Letter](https://example.com/letter)", files: [{ name: "letter.md", size: 12, mediaType: "text/markdown" }], report: { en: report, zh: report } }, { ticket: 2 }),
       ]),
     );
-    expect(html).toContain("Dear friend");
+    expect(html).toContain("<code>Dear friend</code><br/>");
+    expect(html).toContain('href="https://example.com/letter"');
     expect(html).toContain('href="/api/tickets/2/files/letter.md"');
-    expect(html).toContain("写好了");
+    expect(html).toContain("<h1>Results</h1>");
+    expect(html).toContain("<strong>Ready</strong>");
+    expect(html).toContain("<li>Review</li>");
+    expect(html).toContain("<table>");
     expect(html).not.toContain("分支");
     expect(text(html)).not.toContain("|停止|");
   });
