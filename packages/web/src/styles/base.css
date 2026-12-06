@@ -167,7 +167,7 @@ dialog:not([open]) {
 
   #app {
     position: fixed;
-    inset: 0;
-    height: auto;
+    inset: var(--composer-viewport-top, 0px) 0 0;
+    height: var(--composer-viewport-height, auto);
   }
 }

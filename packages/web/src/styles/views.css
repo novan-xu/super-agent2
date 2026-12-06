@@ -84,7 +84,7 @@
   .stream-inner { padding: var(--space-3) var(--space-3) var(--space-4); gap: var(--space-3); }
   .msg-text { font-size: calc(var(--text-md) * var(--chat-font-scale, 1)); line-height: 1.6; }
   .msg--me .msg-text { padding: var(--space-2) var(--space-3); }
-  .composer-wrap { padding: 0 var(--space-3) var(--space-2); }
+  .composer-wrap { padding: 0 var(--space-3) var(--composer-bottom-padding, var(--space-2)); }
   .composer { padding: var(--space-2); }
 }
 .msg-files { display: flex; flex-wrap: wrap; gap: var(--space-2); }

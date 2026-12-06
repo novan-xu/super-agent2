@@ -10,6 +10,7 @@ import { chromium, errors, type Browser, type Locator, type Page, type WebSocket
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
+import { checkComposerKeyboard, showSimulatedKeyboard } from "./keyboard-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof viewports;
@@ -1087,7 +1088,7 @@ const views = {
 
 type ViewName = keyof typeof views;
 type FileViewName = "code-preview" | "daily-preview" | "ticket-preview" | "transfer";
-type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark"; readonly desktopWidth: number | undefined; readonly desktopHeight: number | undefined };
+type Mode = { readonly kind: "check" } | { readonly kind: "screenshot"; readonly out: string; readonly theme: "light" | "dark"; readonly desktopWidth: number | undefined; readonly desktopHeight: number | undefined; readonly phoneKeyboard: boolean };
 
 async function prepareAllowanceScreenshot(page: Page): Promise<void> {
   const readAt = Date.UTC(2026, 11, 2, 12);
@@ -2122,6 +2123,7 @@ function offerPush(): void {
 
 async function visit(browser: Browser, url: string, fixture: LayoutFixture, name: ViewName, width: Width, mode: Mode): Promise<void> {
   const phone = width === "phone";
+  const showKeyboard = phone && mode.kind === "screenshot" && mode.phoneKeyboard;
   const desktopViewport = name === "workbench-portrait" ? { width: 900, height: 1180 } : viewports.desktop;
   const viewport = phone ? viewports.phone : mode.kind === "check" ? desktopViewport
     : { width: mode.desktopWidth ?? desktopViewport.width, height: mode.desktopHeight ?? desktopViewport.height };
@@ -2194,6 +2196,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await page.setViewportSize(viewports.phone);
       await checkPhoneComposer(page);
     }
+    if (mode.kind === "check" && (name === "code" || name === "transfer" && phone)) await checkComposerKeyboard(page, phone);
     if (mode.kind === "check" && name === "workbench-canvas") {
       await checkCanvasColumns(page, width);
       await checkCanvasGraphs(page, fixture.graphs);
@@ -2299,7 +2302,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && phone && name === "more" && issues.length === 0) await checkPhoneNavigation(page, fixture);
     if (mode.kind === "check" && name === "machines" && width === "desktop" && issues.length === 0) await checkLoadSettings(page);
-    if (view.after !== undefined && issues.length === 0) {
+    if (view.after !== undefined && issues.length === 0 && !showKeyboard) {
       await previewStep("Could not open and render the file attachment", view.after(page, width, fixture));
       if (mode.kind === "check") issues.push(...await checkLayout(page, width, {
         "file preview": ".fv-body",
@@ -2403,6 +2406,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           stream.scrollTop += box.top + box.height / 2 - (view.top + view.height / 2);
         });
       }
+      if (showKeyboard) await showSimulatedKeyboard(page);
       const file = join(mode.out, `${name}-${width}.png`);
       await page.evaluate(() => {
         for (const animation of document.getAnimations()) {
@@ -2929,13 +2933,13 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { view: { type: "string", multiple: true }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "desktop-width": { type: "string" }, "desktop-height": { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, help: { type: "boolean" } },
+  options: { view: { type: "string", multiple: true }, width: { type: "string" }, out: { type: "string" }, theme: { type: "string" }, "desktop-width": { type: "string" }, "desktop-height": { type: "string" }, "page-dir": { type: "string" }, "minimal-integrations": { type: "boolean" }, "remote-fixture": { type: "boolean" }, "phone-keyboard": { type: "boolean" }, help: { type: "boolean" } },
 });
 const names = Object.keys(views) as ViewName[];
 const widths = Object.keys(viewports) as Width[];
 const usage = [
   "pnpm layout [--view <name>] [--page-dir <built page dir>]",
-  `pnpm screenshot --view <${names.join("|")}> [--width phone|desktop] [--desktop-width <pixels>] [--desktop-height <pixels>] [--out <dir>] [--theme light|dark] [--page-dir <built page dir>] [--minimal-integrations] [--remote-fixture]`,
+  `pnpm screenshot --view <${names.join("|")}> [--width phone|desktop] [--desktop-width <pixels>] [--desktop-height <pixels>] [--out <dir>] [--theme light|dark] [--page-dir <built page dir>] [--minimal-integrations] [--remote-fixture] [--phone-keyboard]`,
 ].join("\n");
 const [command] = positionals;
 const desktopWidth = values["desktop-width"] === undefined ? undefined : Number(values["desktop-width"]);
@@ -2947,7 +2951,7 @@ if (values.help) {
 } else if (command === "screenshot" && positionals.length === 1 && values.view !== undefined && values.view.every((view) => names.includes(view as ViewName)) && (values.width === undefined || widths.includes(values.width as Width)) && (values.theme === undefined || values.theme === "light" || values.theme === "dark") && (desktopWidth === undefined || Number.isSafeInteger(desktopWidth) && desktopWidth >= 768) && (desktopHeight === undefined || Number.isSafeInteger(desktopHeight) && desktopHeight > 0)) {
   const out = resolve(values.out || process.env.SUPERAGENT2_ARTIFACTS_DIR || ".");
   await mkdir(out, { recursive: true });
-  await run(values.view as ViewName[], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light", desktopWidth, desktopHeight }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
+  await run(values.view as ViewName[], values.width === undefined ? widths : [values.width as Width], { kind: "screenshot", out, theme: values.theme === "dark" ? "dark" : "light", desktopWidth, desktopHeight, phoneKeyboard: values["phone-keyboard"] ?? false }, values["page-dir"], values["minimal-integrations"], values["remote-fixture"]);
 } else {
   process.stderr.write(`${usage}\n`);
   process.exitCode = 1;

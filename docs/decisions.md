@@ -5340,3 +5340,17 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - The phone destination pill opens the shared keyboard-accessible action menu and uses the same draft destination and send state as the desktop select.
   This gives the header control room for a long title and lets it show the current choice without adding a second draft state.
   The other option was a separate topic sheet.
+
+## 2026-12-06 — Phone conversation keyboard spacing (#620)
+
+- Fit the phone conversation to the visual viewport while the composer keyboard is open and remove its bottom spacing for that state.
+  The visual viewport reports the usable edge even on iOS versions that ignore the viewport resize directive.
+  The other option was to rely on `interactive-widget=resizes-content`.
+
+- Use a 16 px minimum font size for the phone conversation editor to avoid Safari zooming automatically when it receives focus.
+  Pinch zoom remains available, and the conversation text keeps its own size preference.
+  The other option was to disable page zoom in the viewport declaration.
+
+- Keep the standard form controls and the native Safari accessory bar.
+  WebKit provides no web API to hide the bar, and it appears even for single-field editors.
+  The other option would require controlling the browser in a native wrapper.
