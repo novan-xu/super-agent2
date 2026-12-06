@@ -56,9 +56,9 @@ describe("a delivery in the conversation", () => {
     }
     const html = renderToString(<StreamEntry item={item} thisYear={2026} />);
     expect(html).toContain("翻译一则通知");
-    expect(html).toContain("Hello, &lt;b&gt;world&lt;/b&gt;.");
+    expect(html.replaceAll("<!-- -->", "")).toContain("Hello, &lt;b&gt;world&lt;/b&gt;.");
     expect(html).not.toContain("<b>world</b>");
-    expect(html).toContain('class="msg-text msg-plain delivery-text"');
+    expect(html).toContain('class="msg-text delivery-text"');
     expect(html).not.toContain("翻译好了");
     expect(html).toContain('href="/api/tickets/4/files/%E8%AF%91%E6%96%87%201.pdf"');
     expect(html).toContain('download="译文 1.pdf"');
@@ -92,6 +92,16 @@ describe("a delivery in the conversation", () => {
     expect(html).not.toContain("msg-files");
   });
 
+  it("renders a report as Markdown and preserves its single line breaks", () => {
+    const report = "# Results\n\nFirst line\nSecond line with **findings**.\n\n- Review\n\n| Item | State |\n| -- | -- |\n| Review | Done |";
+    const entry = { ...delivery, text: null, report: { en: report, zh: report } };
+    const html = renderToString(<StreamEntry item={{ kind: "entry", key: "report", entry, lead: false, live: false }} thisYear={2026} />);
+    expect(html).toContain("<h1>Results</h1>");
+    expect(html.replaceAll("<!-- -->", "")).toContain("First line<br/>\nSecond line with <strong>findings</strong>");
+    expect(html).toContain("<li>Review</li>");
+    expect(html).toContain("<table>");
+  });
+
   it("writes sizes in the nearest unit", () => {
     expect([0, 12, 1024, 1536, 10_240, 4_300_000, 3_221_225_472].map(sizeOf)).toEqual(["0 B", "12 B", "1 KB", "1.5 KB", "10 KB", "4.1 MB", "3 GB"]);
   });
@@ -108,6 +118,17 @@ describe("the owner's attachments in the conversation", () => {
     expect(html).toContain(sizeOf(2_048));
     expect(html).not.toContain("msg-text");
   });
+});
+
+it("renders the owner's lists and plain line breaks with the same Markdown safety rules", () => {
+  const entry = { id: "owner", conversation: id, seq: 1, at, kind: "owner" as const, attachments: [], taken: true,
+    text: "First line\nSecond line\n\n- Bullet\n\n1. Numbered\n\n<script>text</script>\n\n[bad](javascript:alert(1))" };
+  const html = renderToString(<StreamEntry item={{ kind: "entry", key: entry.id, entry, lead: false, live: false }} thisYear={2026} />);
+  expect(html.replaceAll("<!-- -->", "")).toContain("First line<br/>\nSecond line");
+  expect(html).toMatch(/<ul>\s*<li>Bullet<\/li>/);
+  expect(html).toMatch(/<ol>\s*<li>Numbered<\/li>/);
+  expect(html).toContain("&lt;script&gt;text&lt;/script&gt;");
+  expect(html).not.toContain("javascript:");
 });
 
 describe("the brain status", () => {

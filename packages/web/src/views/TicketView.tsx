@@ -9,6 +9,7 @@ import type { LogItem } from "../live/work.js";
 import { AttachButton, PendingList, SentAttachments, useAttachments } from "../parts/Attachments.js";
 import { Icon } from "../parts/icons.js";
 import { sendsOnEnter } from "../parts/keys.js";
+import { Markdown } from "../parts/Markdown.js";
 import { followLink } from "../parts/Shell.js";
 import type { TicketOrigin } from "../parts/route.js";
 import { AdoptionCard } from "./AdoptionCard.js";
@@ -61,7 +62,7 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: {
             <strong>{text(`timeline.from.${item.from}`)}</strong>
             <span className="num">{clockOf(item.at)}</span>
           </span>
-          {item.text === "" ? null : <span className="work-msg-text">{item.text}</span>}
+          {item.text === "" ? null : <div className="msg-text work-msg-text"><Markdown text={item.text} preserveBreaks /></div>}
           <SentAttachments attachments={item.attachments} />
         </div>
       );
@@ -73,19 +74,19 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: {
             {text("timeline.pullRequest", { number: item.pullRequest })}
             <Icon name="ext" />
           </a>
-          {item.report.zh === "" ? null : <p className="work-report">{chineseOf(item.report)}</p>}
+          {item.report.zh === "" ? null : <div className="msg-text work-report"><Markdown text={chineseOf(item.report)} preserveBreaks /></div>}
         </div>
       );
     case "delivered":
       return item.failed ? (
         <div className="reason">
           <strong>{text("work.failure.task-failed")}</strong>
-          {item.report.zh === "" ? null : <span>{chineseOf(item.report)}</span>}
+          {item.report.zh === "" ? null : <div className="msg-text"><Markdown text={chineseOf(item.report)} preserveBreaks /></div>}
         </div>
       ) : (
         <div className="work-end">
           <DeliveryBody ticket={ticket.id} title={chineseOf(ticket.title)} at={item.at} text={item.text} files={item.files} />
-          {item.report.zh === "" ? null : <p className="work-report">{chineseOf(item.report)}</p>}
+          {item.report.zh === "" ? null : <div className="msg-text work-report"><Markdown text={chineseOf(item.report)} preserveBreaks /></div>}
         </div>
       );
     case "failed":
@@ -136,7 +137,7 @@ function AttemptEntry({ entry, ticket, now, actions }: { readonly entry: Extract
               <strong>{entry.round.round === null ? text("timeline.retry") : text("timeline.round", { round: entry.round.round })}</strong>
               <span className="muted">{text(`loop.failure.${entry.round.failure.kind}`)}</span>
             </span>
-            <span className="work-msg-text">{chineseOf(entry.round.guidance)}</span>
+            <div className="msg-text work-msg-text"><Markdown text={chineseOf(entry.round.guidance)} preserveBreaks /></div>
           </div>
         )}
         <div className="work-log">

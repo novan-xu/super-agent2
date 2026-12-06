@@ -201,12 +201,12 @@ a.back:hover { text-decoration: none; }
 .work-msg--me { border-color: transparent; background: var(--surface-warm); }
 .work-msg-who { display: flex; align-items: baseline; gap: var(--space-2); color: var(--muted); font-size: var(--text-xs); }
 .work-msg-who strong { color: var(--fg-2); }
-.work-msg-text { color: var(--fg); font-size: calc(var(--text-md) * var(--chat-font-scale, 1)); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-msg-text { color: var(--fg); font-size: calc(var(--text-md) * var(--chat-font-scale, 1)); line-height: 1.6; }
 .work-end { display: grid; gap: var(--space-2); }
 .work-pr { display: inline-flex; align-items: center; gap: var(--space-2); width: fit-content; color: var(--success); font-weight: 600; font-size: var(--text-md); text-decoration: none; }
 .work-pr:hover { text-decoration: underline; }
 .work-pr .ui-icon { --icon-size: 15px; }
-.work-report { color: var(--fg-2); font-size: var(--text-md); line-height: 1.65; overflow-wrap: anywhere; }
+.work-report { color: var(--fg-2); font-size: var(--text-md); line-height: 1.65; }
 .steer .reply textarea { flex: 1; min-height: var(--ctl-h); max-height: 200px; resize: none; }
 .steer .reply .ui-button { align-self: flex-end; }
 
@@ -445,6 +445,11 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .chat-message-row { display: flex; align-items: stretch; gap: var(--space-1); min-width: 0; }
 .chat-message .msg-text { box-sizing: border-box; width: fit-content; min-width: 0; max-width: 90%; padding: var(--space-3) var(--space-4); border-radius: 20px; overflow: hidden; }
 .chat-message.msg--me .msg-text { color: var(--accent-on); background: var(--accent); }
+.chat-message.msg--me .msg-text a { color: inherit; text-decoration: underline; }
+.chat-message.msg--me .msg-text :is(th, :not(pre) > code) { color: inherit; background: color-mix(in oklab, var(--accent) 88%, var(--accent-on)); }
+.chat-message.msg--me .msg-text blockquote { color: inherit; border-color: currentColor; }
+.chat-message.msg--me .msg-text :is(th, td) { border-color: color-mix(in oklab, var(--accent-on) 35%, transparent); }
+.chat-message.msg--me .msg-text hr { background: color-mix(in oklab, var(--accent-on) 35%, transparent); }
 .chat-message.msg--brain .msg-text {
   padding: 8px 12px;
   border: 1px solid transparent;

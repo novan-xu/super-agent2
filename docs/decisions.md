@@ -5354,3 +5354,21 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - Keep the standard form controls and the native Safari accessory bar.
   WebKit provides no web API to hide the bar, and it appears even for single-field editors.
   The other option would require controlling the browser in a native wrapper.
+
+## 2026-12-06 — Conversation history after a to-do hand-off (#623)
+
+- Keep the handed-off topic selected for replies and use its current scope for history, including when the topic is opened again from the to-do.
+  This follows later classification and lets the owner reply directly to the task while seeing the earlier conversation.
+  The other option was to open the scope without selecting a topic.
+
+## 2026-12-06 — Conversation and ticket Markdown (#624)
+
+- Enable single-line breaks with `remark-breaks` for newly rendered owner messages, deliveries, ticket reports and ticket correspondence.
+  These messages can contain Markdown and frequently use one sentence per line.
+  The other options were to convert line breaks by hand or apply the new line-break rule to existing brain replies too.
+
+## 2026-12-06 — Composer list continuation (#625)
+
+- Continue only the current list item when the browser inserts a line break and use the browser's undo history when available.
+  This works with Shift+Enter and with the phone keyboard while preserving the send shortcut.
+  The other options were to handle keyboard shortcuts alone or also renumber following items.

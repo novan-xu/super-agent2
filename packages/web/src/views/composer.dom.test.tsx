@@ -84,6 +84,69 @@ async function submit() {
   });
 }
 
+function enter(options: KeyboardEventInit = {}) {
+  return field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...options }));
+}
+
+function lineBreak(options: InputEventInit = {}) {
+  return field().dispatchEvent(new InputEvent("beforeinput", { inputType: "insertLineBreak", bubbles: true, cancelable: true, ...options }));
+}
+
+describe("list continuation in the composer", () => {
+  it.each([
+    ["1. a", "1. a\n2. "],
+    ["- a", "- a\n- "],
+    ["  * a", "  * a\n  * "],
+    ["\t09) a", "\t09) a\n\t10) "],
+    ["1. a\n2. ", "1. a\n"],
+  ])("edits the current item and saves the new draft for %j", async (draft, expected) => {
+    const preview = vi.fn<Preview>();
+    const send = vi.fn<Props["send"]>();
+    await render(preview, send, { routing: undefined });
+    await type(draft);
+    await act(async () => {
+      field().setSelectionRange(draft.length, draft.length);
+      expect(enter({ shiftKey: true })).toBe(true);
+      expect(lineBreak()).toBe(false);
+    });
+    expect(field().value).toBe(expected);
+    expect(field().selectionStart).toBe(expected.length);
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await render(preview, send, { routing: undefined });
+    expect(field().value).toBe(expected);
+  });
+
+  it("keeps text after the caret and leaves ordinary line breaks to the browser", async () => {
+    await render(vi.fn(), vi.fn(), { routing: undefined, phone: true });
+    await type("Notes\n+ abc\nEnd");
+    await act(async () => {
+      field().setSelectionRange(5, 5);
+      expect(lineBreak()).toBe(true);
+      field().setSelectionRange(9, 10);
+      expect(lineBreak({ inputType: "insertParagraph" })).toBe(false);
+    });
+    expect(field().value).toBe("Notes\n+ a\n+ c\nEnd");
+    expect(field().selectionStart).toBe("Notes\n+ a\n+ ".length);
+  });
+
+  it("ignores IME confirmation and keeps desktop Enter for sending", async () => {
+    const send = vi.fn<Props["send"]>().mockResolvedValue(true);
+    await render(vi.fn(), send, { routing: undefined });
+    await type("1. a");
+    await act(async () => {
+      field().setSelectionRange(4, 4);
+      expect(enter({ isComposing: true })).toBe(true);
+      expect(lineBreak({ isComposing: true })).toBe(true);
+    });
+    expect(field().value).toBe("1. a");
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => expect(enter()).toBe(false));
+    expect(send).toHaveBeenCalledWith("1. a", [], undefined, undefined, anyId);
+  });
+});
+
 describe("stream composer destinations", () => {
   it("shows a debounced suggestion in the same control without disturbing focus or using an older response", async () => {
     const firstEdit = Promise.withResolvers<StreamPreview>();
