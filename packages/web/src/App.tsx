@@ -633,7 +633,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       onClick={(event) => followLink(event, () => backOnPhone(backTarget))}><Icon name="back" /></a>
   ) : undefined;
   const inSettings = route.view === "settings" && !phoneSettingsIndex;
-  const remoteReturn = peer === undefined ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="ui-text-truncate">{peer}</span><span>{text("remote.back")}</span></a>;
+  const remoteReturn = peer === undefined ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm remote-return" href="/remote" aria-label={text("remote.back")} title={peer}><Icon name="screen" /><span className="ui-text-truncate">{peer}</span><span>{text("remote.back")}</span></a>;
   const newMemory = section === "memory" ? (
     <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={openAdding}>
       <Icon name="plus" />
@@ -671,7 +671,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           open={openConversation}
           streamHref={pagePath(streamRoute)}
           openStream={openStream}
-          transferContent={inTransfer ? (transferAvailable ? <TransferView phone={!desktop} /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
+          phoneHeaderAction={remoteReturn}
+          transferContent={inTransfer ? (transferAvailable ? <TransferView phone={!desktop} headerAction={remoteReturn} /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
           browser={{ visible, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
             repositoryLabel: (repository) => projectLabel(repository, workProjects),
             projects: workProjects, selected: codeSelection, projectHref, choose: selectProject, pin: pinProject,

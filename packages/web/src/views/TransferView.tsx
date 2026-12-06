@@ -59,7 +59,7 @@ export function RecentFiles({ items, open }: { readonly items: readonly Item[]; 
   </li>)}</ul>;
 }
 
-export function TransferView({ phone = false }: { readonly phone?: boolean }) {
+export function TransferView({ phone = false, headerAction }: { readonly phone?: boolean; readonly headerAction?: ReactNode }) {
   const deviceTransfer = useFeature("deviceTransfer");
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
@@ -123,6 +123,7 @@ export function TransferView({ phone = false }: { readonly phone?: boolean }) {
     <div className="conv-toolbar">
       {phone ? <><PhoneMenuButton /><h2 className="conv-title ui-text-truncate">{t("conversation.transfer")}</h2></> : null}
       {filesButton}
+      {phone ? headerAction : null}
     </div>
   </div> : createPortal(filesButton, headerSlot)}
     <div className="stream" ref={scroller} onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>

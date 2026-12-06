@@ -160,6 +160,14 @@
   .conv-toolbar > .conv-title { flex: 1; }
   .conv--topics[data-phone] .conv-toolbar > .topic-picker-button { flex: none; height: 32px; min-height: 32px; }
   .conv--topics[data-phone] .conv-toolbar > .topic-picker-button > .ui-icon { --icon-size: 16px; }
+  :is(.conv-toolbar, .topic-browser-topbar) > .remote-return {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  :is(.conv-toolbar, .topic-browser-topbar) > .remote-return > span { display: none; }
   .phone-destination-slot:empty { display: none; }
   .phone-destination-slot { display: flex; min-width: 0; }
   .phone-destination.ui-button {

@@ -312,6 +312,7 @@ interface ConversationBrowser {
 
 export interface ConversationViewProps {
   readonly phone?: boolean;
+  readonly phoneHeaderAction?: ReactNode;
   readonly mediaOpen?: boolean;
   readonly transferContent?: ReactNode;
   readonly waiting?: WaitingState;
@@ -449,7 +450,8 @@ export function ConversationView(props: ConversationViewProps) {
       {browser === undefined ? null : <RepositoryBrowser id={browserId} shown={browser.phone ? browser.listOnly : panel !== "closed"}
         projects={browser.projects} summary={summary} selected={selectedRow} hrefOf={browser.projectHref} unpin={(id) => void browser.pin(id, false)} saveOrder={browser.order} select={choose}
         pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}
-        creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")} now={now} />}
+        creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")}
+        headerAction={browser.phone && browser.listOnly ? props.phoneHeaderAction : null} now={now} />}
       {browser?.phone === false && panel !== "closed" ? <TopicPaneDivider controls={browserId} /> : null}
       <div className="conv-main" data-transfer={props.transferContent !== undefined || undefined} hidden={browser?.listOnly}>
         {browser?.phone === false ? <header className="conv-bar conversation-header pane-tab-row tab-shape-row">
@@ -483,6 +485,7 @@ export function ConversationView(props: ConversationViewProps) {
             <span className="spacer" />
             {conversation === null ? topicButton : null}
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
+            {browser?.phone === true ? props.phoneHeaderAction : null}
           </div>
         </header>}
         {props.transferContent === undefined ? <>
