@@ -5330,3 +5330,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Stage divergent definitions for review, pause triggers on an accepted peer revision, and preserve the peer copy after unlinking or deletion.
 - **Why:** Each installation controls which definition runs locally, and removing one copy preserves the other installation's work.
 - **Other options:** Prefer the latest timestamp, activate imported triggers immediately or propagate deletion.
+
+## 2026-12-06 — Phone navigation and destination picker (#620)
+
+- The phone drawer gives 设置 its own section index at `/settings` and keeps the existing 其他 overview, including its settings shortcuts and system status.
+  This gives both destinations a distinct purpose while preserving links to the existing overview.
+  The other option was to send both drawer links to the same page.
+
+- The phone destination pill opens the shared keyboard-accessible action menu and uses the same draft destination and send state as the desktop select.
+  This gives the header control room for a long title and lets it show the current choice without adding a second draft state.
+  The other option was a separate topic sheet.

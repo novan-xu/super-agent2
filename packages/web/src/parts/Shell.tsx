@@ -2,7 +2,9 @@ import { text } from "@super-agent2/catalog";
 import { remotePeerPrefix, type PageRoute, type PageView, type PeerStatus } from "@super-agent2/protocol";
 import { type MouseEvent, type ReactNode, useId } from "react";
 import type { SocketStatus } from "../hub/socket.js";
+import { remoteName } from "./app-path.js";
 import { Icon, type IconName, Logo } from "./icons.js";
+import { PhoneMenuButton, PhoneNavigation } from "./PhoneNavigation.js";
 import { RailPopover } from "./RailPopover.js";
 import type { Navigate } from "./route.js";
 
@@ -65,17 +67,19 @@ interface PageFrameProps {
   readonly children?: ReactNode;
   readonly onClick?: ((event: MouseEvent) => void) | undefined;
   readonly desktop?: boolean;
+  readonly hideHeader?: boolean;
 }
 
-export function PageFrame({ view, bare = false, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false }: PageFrameProps) {
+export function PageFrame({ view, bare = false, heading, back, subtitle, fill, actions, headerTabs, children, onClick, desktop = false, hideHeader = false }: PageFrameProps) {
   const id = useId();
   if (bare) return <div className="body body--bare" onClick={onClick}>
     <div className={fill ? "main is-fill" : "main"} id={id} tabIndex={-1}>{children}</div>
   </div>;
   const hideTitle = back === undefined && (headerTabs !== undefined || desktop && subtitle == null);
   const headerClass = headerTabs !== undefined ? "top top--workbench" : desktop && hideTitle && actions === undefined ? "top sr-only" : "top";
-  return <div className="body" onClick={onClick}>
-    <header className={headerClass}>
+  return <div className={hideHeader ? "body body--headerless" : "body"} onClick={onClick}>
+    {hideHeader ? null : <header className={headerClass}>
+      <PhoneMenuButton />
       <div className={hideTitle ? "sr-only" : "top-title"}>
         {back}
         <h1>{heading ?? titleOf(view)}</h1>
@@ -83,7 +87,7 @@ export function PageFrame({ view, bare = false, heading, back, subtitle, fill, a
       </div>
       {headerTabs}
       {actions === undefined ? null : <div className="top-actions">{actions}</div>}
-    </header>
+    </header>}
     {desktop
       ? <div className={fill ? "main is-fill" : "main"} id={id} tabIndex={-1}>{children}</div>
       : <main className={fill ? "main is-fill" : "main"} id="main" tabIndex={-1}>{children}</main>}
@@ -91,6 +95,7 @@ export function PageFrame({ view, bare = false, heading, back, subtitle, fill, a
 }
 
 export interface ShellProps {
+  readonly phone?: boolean;
   readonly route: PageRoute;
   readonly preset?: PageView | undefined;
   readonly ticketFrom?: PageView;
@@ -155,24 +160,33 @@ export function HubStatus({ status, linked, model, rail = false }: {
 export function Shell(props: ShellProps) {
   const footDestinations = props.hasPeers ? [remote, ...foot] : foot;
   const solePeer = props.peers?.length === 1 ? props.peers[0] : undefined;
+  const phoneOnPeer = props.phone === true && remoteName() !== undefined;
+  const remoteOffline = !phoneOnPeer && solePeer?.online === false;
+  const directRemote = phoneOnPeer ? "/remote" : solePeer?.online ? `${remotePeerPrefix(solePeer.name)}/` : undefined;
   const current = viewOf(props.route, props.ticketFrom);
-  const phoneCurrent = current === "daily" || current === "transfer" ? "code" : phoneDestinations.some(({ view }) => view === current) ? current : "more";
+  const phoneCurrent = current === "daily" || current === "transfer" ? "code" : current;
   const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount);
-  const link = (destination: Destination, className: string, inner: ReactNode, active = props.preset ?? current) => {
-    const offline = destination.view === "remote" && solePeer !== undefined && !solePeer.online;
+  const link = (destination: Destination, className: string, inner: ReactNode, active = props.preset ?? current, close?: () => void) => {
+    const offline = destination.view === "remote" && remoteOffline;
+    const remoteHref = destination.view === "remote" ? directRemote : undefined;
     const label = offline ? `${destination.label} · ${text("remote.offline")}` : destination.label;
     return (
     <a
       key={destination.view}
       className={className}
-      href={destination.view === "remote" && solePeer?.online ? `${remotePeerPrefix(solePeer.name)}/` : props.hrefOf(destination.view)}
+      href={remoteHref ?? props.hrefOf(destination.view)}
       aria-disabled={offline || undefined}
+      tabIndex={offline && close !== undefined ? -1 : undefined}
       aria-label={count(destination.view) > 0 ? `${label} ${count(destination.view)}` : label}
       aria-current={active === destination.view ? "page" : undefined}
       title={label}
-      onClick={destination.view === "remote" && solePeer?.online ? undefined : event => {
+      onClick={remoteHref !== undefined && close === undefined ? undefined : event => {
         if (offline) event.preventDefault();
-        else followLink(event, () => props.navigate(props.destinationOf(destination.view)));
+        else if (remoteHref !== undefined) close?.();
+        else followLink(event, () => {
+          close?.();
+          props.navigate(props.destinationOf(destination.view));
+        });
       }}
     >
       {inner}
@@ -191,9 +205,22 @@ export function Shell(props: ShellProps) {
       )}
     </li>
   );
+  const content = props.content ?? <PageFrame view={current} subtitle={props.subtitle} fill={props.fill} actions={props.actions} headerTabs={props.headerTabs}>
+    {props.children}
+  </PageFrame>;
   return (
     <>
       <div className="app">
+        {props.phone ? <PhoneNavigation pending={props.waiting + (props.settingsCount ?? 0)} drawer={(close) => <>
+          <nav className="phone-drawer-nav" aria-label={text("navigation.main")}>
+            {[...phoneDestinations, remote, ...foot].map((destination) => link(destination, "phone-drawer-link", <>
+              <Icon name={destination.icon} />
+              <span className="phone-drawer-label">{destination.label}{destination.view === "remote" && remoteOffline ? ` · ${text("remote.offline")}` : ""}</span>
+              {count(destination.view) > 0 && <span className="phone-drawer-badge" aria-hidden="true">{Math.min(count(destination.view), 99)}{count(destination.view) > 99 ? "+" : null}</span>}
+            </>, phoneCurrent, close))}
+          </nav>
+          {props.allowance == null && props.status == null ? null : <div className="phone-drawer-status">{props.allowance}{props.status}</div>}
+        </>}>{content}</PhoneNavigation> : <>
         <nav className="side" aria-label={text("navigation.main")}>
           <div className="rail-brand" title={text("app.name")}><Logo size={20} /></div>
           <ul className="rail-group">{main.map(navItem)}</ul>
@@ -205,25 +232,8 @@ export function Shell(props: ShellProps) {
             <ul className="rail-group">{footDestinations.map(navItem)}</ul>
           </div>
         </nav>
-        {props.content ?? <PageFrame view={current} subtitle={props.subtitle} fill={props.fill} actions={props.actions} headerTabs={props.headerTabs}>
-          {props.children}
-        </PageFrame>}
-        <nav className="tabbar" aria-label={text("navigation.main")}>
-          {phoneDestinations.map((destination) =>
-            link(
-              destination,
-              "tab",
-              <>
-                <span>
-                  <Icon name={destination.icon} />
-                </span>
-                <span>{destination.label}{destination.view === "remote" && solePeer !== undefined && !solePeer.online ? ` · ${text("remote.offline")}` : ""}</span>
-                {count(destination.view) > 0 ? <span className="tab-badge">{Math.min(count(destination.view), 99)}{count(destination.view) > 99 ? "+" : null}</span> : null}
-              </>,
-              phoneCurrent,
-            ),
-          )}
-        </nav>
+        {content}
+        </>}
       </div>
       <div className="toasts" aria-live="polite">
         {props.toast === null ? null : (

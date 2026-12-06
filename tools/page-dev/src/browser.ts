@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections } from "@super-agent2/protocol";
+import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections, type StreamEntry } from "@super-agent2/protocol";
 import { chromium, errors, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
@@ -13,7 +13,22 @@ import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.j
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof viewports;
-const phoneTabs = ["/code", "/tickets", "/todos", "/flows", "/more"];
+const phoneDestinations = ["/code", "/tickets", "/todos", "/flows", "/more", "/remote", "/settings"];
+const phoneMenu = ".phone-menu-button:visible";
+const phoneDrawer = ".phone-drawer[open]";
+
+async function openPhoneDrawer(page: Page): Promise<Locator> {
+  await page.locator(phoneMenu).click();
+  const drawer = page.locator(phoneDrawer);
+  await drawer.waitFor();
+  return drawer;
+}
+
+async function navigateFromDrawer(page: Page, path: string): Promise<void> {
+  const drawer = await openPhoneDrawer(page);
+  await drawer.locator(`.phone-drawer-nav a[href="${path}"]`).click();
+  await drawer.waitFor({ state: "hidden" });
+}
 
 interface View {
   readonly route: PageRoute | ((fixture: LayoutFixture) => PageRoute);
@@ -651,7 +666,7 @@ const views = {
     desktop: { "portrait panes": ".workspace-grid[data-axis=rows]", "linked conversation": ".conv", "pane divider": ".workspace-divider--rows" },
     prepare: async (page, width) => {
       if (width === "phone") {
-        await page.locator('.tabbar a[href="/tickets"]').click();
+        await navigateFromDrawer(page, "/tickets");
         return;
       }
       const canvas = page.locator(".wb-canvas");
@@ -917,7 +932,7 @@ const views = {
     route: { view: "settings" },
     ready: (width) => width === "phone" ? ".more-nav" : ".machine-load input",
     targets: {},
-    phone: { "other menu": ".more-nav" },
+    phone: { "settings index": ".more-nav" },
     desktop: { ...settingsMenu, "machine load settings": ".machine-load input" },
   },
   more: {
@@ -1189,18 +1204,44 @@ async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]>
 
 async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
   for (const viewport of [{ width: 390, height: 844 }, { width: 375, height: 667 }]) {
-    const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true });
+    const page = await browser.newPage({ viewport, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
     try {
       await page.goto(url + pagePath({ view: "ticket", ticket: fixture.ticket }));
       await page.locator(".timeline").waitFor();
-      const nav = await page.locator(".tabbar a").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
-      if (nav.join("|") !== phoneTabs.join("|")) throw new Error(`Unexpected phone navigation at ${viewport.width}px: ${nav.join(", ")}`);
+      const drawer = await openPhoneDrawer(page);
+      const nav = await drawer.locator(".phone-drawer-link").evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+      if (nav.join("|") !== phoneDestinations.join("|")) throw new Error(`Unexpected phone navigation at ${viewport.width}px: ${nav.join(", ")}`);
+      const close = drawer.locator(".phone-drawer-close");
+      const last = drawer.locator("button:visible, .phone-drawer-link:visible").last();
+      await close.focus();
+      await page.keyboard.press("Shift+Tab");
+      if (!await last.evaluate((element) => element === document.activeElement)) throw new Error("Drawer focus did not wrap to the last control");
+      await page.keyboard.press("Tab");
+      if (!await close.evaluate((element) => element === document.activeElement)) throw new Error("Drawer focus did not wrap to the first control");
+      const menu = page.locator(phoneMenu);
+      await menu.focus();
+      if (await menu.evaluate((element) => element === document.activeElement)) throw new Error("Phone background received focus while the drawer was open");
+      await page.keyboard.press("Escape");
+      await drawer.waitFor({ state: "hidden" });
+      await page.waitForFunction((selector) => document.activeElement?.matches(selector), ".phone-menu-button");
+      await openPhoneDrawer(page);
+      await page.mouse.click(viewport.width - 8, viewport.height / 2);
+      await drawer.waitFor({ state: "hidden" });
+      await openPhoneDrawer(page);
+      await drawer.locator(".phone-drawer-panel").evaluate((panel) => {
+        const start = new Touch({ identifier: 0, target: panel, clientX: 170, clientY: 100 });
+        const end = new Touch({ identifier: 0, target: panel, clientX: 80, clientY: 104 });
+        panel.dispatchEvent(new TouchEvent("touchstart", { bubbles: true, touches: [start] }));
+        panel.dispatchEvent(new TouchEvent("touchend", { bubbles: true, changedTouches: [end] }));
+      });
+      await drawer.waitFor({ state: "hidden" });
+      if (await page.locator(".tabbar").count()) throw new Error("Phone still renders a bottom tab bar");
       const result = await page.evaluate(() => {
         const pane = document.querySelector<HTMLElement>(".main")!;
         const target = document.querySelector<HTMLElement>(".timeline")!;
         target.scrollIntoView({ block: "end" });
         window.scrollTo(0, 300);
-        return { height: document.scrollingElement!.scrollHeight, viewport: innerHeight, scroll: scrollY, bottom: document.querySelector(".tabbar")!.getBoundingClientRect().bottom, top: document.querySelector(".top")!.getBoundingClientRect().top, pane: pane.clientHeight };
+        return { height: document.scrollingElement!.scrollHeight, viewport: innerHeight, scroll: scrollY, bottom: pane.getBoundingClientRect().bottom, top: document.querySelector(".top")!.getBoundingClientRect().top, pane: pane.clientHeight };
       });
       if (result.height !== result.viewport || result.scroll !== 0 || Math.abs(result.bottom - result.viewport) > 1 || result.top !== 0 || result.pane === 0) throw new Error(`Mobile shell escaped viewport at ${viewport.width}px: ${JSON.stringify(result)}`);
     } finally {
@@ -1209,12 +1250,57 @@ async function checkMobileShell(browser: Browser, url: string, fixture: LayoutFi
   }
 }
 
+async function checkPhoneComposer(page: Page): Promise<void> {
+  const composer = page.locator(".conv-main form.composer");
+  const field = composer.locator("textarea");
+  const destination = page.locator(".conv-bar .phone-destination:not(:disabled)");
+  await destination.waitFor();
+  if (await composer.locator("select").count() || await page.locator(".tabbar").count()) throw new Error("Old phone conversation controls are present");
+  const pill = async () => {
+    const [form, input, attach, send] = await Promise.all([
+      composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-send").boundingBox(),
+    ]);
+    if (!form || !input || !attach || !send || form.height > 48 || attach.height < 32 || send.height < 32
+      || Math.abs(attach.y + attach.height / 2 - input.y - input.height / 2) > 1
+      || Math.abs(send.y - attach.y) > 1 || attach.x >= input.x || input.x >= send.x) {
+      throw new Error(`The phone composer is not a single-row pill (${JSON.stringify({ form, input, attach, send })})`);
+    }
+  };
+  await pill();
+  await destination.click();
+  await page.getByRole("menuitemradio", { name: "新话题" }).click();
+  if (await destination.textContent() !== "新话题") throw new Error("Picking a new topic did not change the phone destination");
+  await field.fill("First line");
+  await pill();
+  const message = "First line\nSecond line\nThird line";
+  await field.fill(message);
+  await page.waitForFunction(() => (document.querySelector(".conv-main form.composer")?.getBoundingClientRect().height ?? 0) > 48);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await destination.waitFor();
+  if (await destination.textContent() !== "新话题" || await field.inputValue() !== message) throw new Error("The phone draft or its destination did not survive reload");
+  await page.route("**/api/stream", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const draft = route.request().postDataJSON() as { id: string; text: string; newTopic?: boolean };
+    if (draft.text !== message || draft.newTopic !== true) throw new Error("The phone composer sent the wrong message or destination");
+    const reply: StreamEntry = {
+      position: 1, topic: { id: "phone-layout", title: "Layout check", repository: null },
+      entry: { kind: "owner", conversation: "phone-layout", id: draft.id, text: draft.text, at: 0, seq: 1, taken: false, attachments: [] },
+    };
+    await route.fulfill({ json: reply });
+  });
+  await composer.locator(".composer-send").click();
+  await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".conv-main form.composer textarea")?.value === "");
+  await pill();
+}
+
 async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise<void> {
   page.setDefaultTimeout(12_000);
-  const tabs = page.locator(".tabbar a");
-  const labels = await tabs.locator(":scope > span:nth-child(2)").allTextContents();
-  if (labels.join("|") !== "对话|工单|待办|流程|其他" || await page.locator(".workspace-pane, .workspace-mode").count() !== 0) {
-    throw new Error("Phone navigation does not show the five tabs by themselves");
+  const drawer = await openPhoneDrawer(page);
+  const labels = await drawer.locator(".phone-drawer-label").allTextContents();
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  if (labels.join("|") !== "对话|工单|待办|流程|其他|远程控制|设置" || await page.locator(".workspace-pane, .workspace-mode").count() !== 0) {
+    throw new Error("Phone navigation is missing main destinations or shows the desktop workspace");
   }
   const paths = await page.locator(".more-nav a").evaluateAll((links) => links.map((link) => link.getAttribute("href")).sort());
   const expected = ["/flows", "/remote", ...settingsSections.map((section) => `/settings/${section}`)].sort();
@@ -1223,25 +1309,30 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
   await page.locator(".more-allowance .allowance-panel").waitFor();
   await page.locator(".more-status .hub-card").waitFor();
 
-  for (const path of phoneTabs) {
-    await page.locator(`.tabbar a[href="${path}"]`).click();
+  for (const path of phoneDestinations) {
+    await navigateFromDrawer(page, path);
     await page.waitForURL((url) => url.pathname === path);
-    await page.locator(`.tabbar a[href="${path}"][aria-current="page"]`).waitFor();
-    const problems = await checkLayout(page, "phone", { "bottom navigation": ".tabbar" });
+    const problems = await checkLayout(page, "phone", { "navigation menu button": ".phone-menu-button" });
     if (problems.length > 0) throw new Error(`${path}: ${problems.join(", ")}`);
   }
+  await page.locator('.more-nav a[href="/settings/appearance"]').click();
+  await page.waitForURL((url) => url.pathname === "/settings/appearance");
+  await page.locator('.top-back[href="/settings"]').click();
+  await page.waitForURL((url) => url.pathname === "/settings");
+  await navigateFromDrawer(page, "/more");
 
   for (const path of expected) {
     await page.locator(`.more-nav a[href="${path}"]`).click();
     await page.waitForURL((url) => url.pathname === path);
-    await page.locator(`.tabbar a[href="${path === "/flows" ? "/flows" : "/more"}"][aria-current="page"]`).waitFor();
+    const active = path === "/flows" || path === "/remote" ? path : "/settings";
+    if (await page.locator(`.phone-drawer-nav a[href="${active}"][aria-current="page"]`).count() !== 1) throw new Error(`Incorrect active destination for ${path}`);
     const problems = await checkLayout(page, "phone", { "back to Other": ".top-back" });
     if (problems.length > 0) throw new Error(`${path}: ${problems.join(", ")}`);
     await page.locator(".top-back").click();
     await page.waitForURL((url) => url.pathname === "/more");
   }
 
-  await page.locator('.tabbar a[href="/tickets"]').click();
+  await navigateFromDrawer(page, "/tickets");
   const canvas = page.locator(".wb-canvas");
   await pickProject(page, "demo/garden-notes");
   const filtered = pagePath({ view: "tickets", repository: "demo/garden-notes" });
@@ -1257,7 +1348,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
   await page.goBack();
   await page.waitForURL(`**${filtered}`);
 
-  await page.locator('.tabbar a[href="/code"]').click();
+  await navigateFromDrawer(page, "/code");
   const garden = page.locator('.repository-row[data-project="repo:demo/garden-notes"] .repository-row-link');
   await garden.click();
   await page.waitForURL((url) => url.pathname === "/code" && url.searchParams.get("repository") === "demo/garden-notes" && url.searchParams.get("stream") === "1");
@@ -1783,7 +1874,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
       return bounds.top === 0 && bounds.left === 0 && bounds.width === innerWidth && bounds.height === innerHeight
         && document.documentElement.scrollWidth === innerWidth;
     });
-    if (!full || await page.locator(".tabbar").isVisible()) throw new Error("Phone preview did not fill the viewport");
+    if (!full || !await viewer.locator(phoneMenu).isVisible()) throw new Error("Phone preview did not fill the viewport or lacks navigation");
     if (name === "transfer") await checkStandaloneHtml(page, width, viewer);
     if (name === "code-preview") await launcher.click();
     await viewer.locator(".fv-close").click();
@@ -2101,6 +2192,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         window.dispatchEvent(new Event("superagent2-appearance"));
       });
       await page.setViewportSize(viewports.phone);
+      await checkPhoneComposer(page);
     }
     if (mode.kind === "check" && name === "workbench-canvas") {
       await checkCanvasColumns(page, width);
@@ -2127,7 +2219,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await loadImages(page.locator(".att-image img"));
       if (name === "ticket" && !phone) await page.locator(".ticket-jump button").first().waitFor({ timeout: 20_000 }).catch(() => undefined);
     }
-    const phoneNavigation: LayoutTargets = name === "page-element" || name === "preview-region" ? { "preview navigation": ".fv-header" } : { "bottom navigation": ".tabbar" };
+    const phoneNavigation: LayoutTargets = { "navigation menu button": ".phone-menu-button" };
     const navigation: LayoutTargets = phone ? phoneNavigation : { "page rail": ".side" };
     const targets = { ...navigation, ...view.targets, ...view[width] };
     const issues = mode.kind === "check" ? await checkLayout(page, width, targets) : [];

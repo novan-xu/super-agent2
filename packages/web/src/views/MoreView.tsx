@@ -15,9 +15,10 @@ interface MoreViewProps {
   readonly allowance: ReactNode;
   readonly status: ReactNode;
   readonly peers: readonly PeerStatus[];
+  readonly settingsOnly?: boolean;
 }
 
-export function MoreView({ navigate, settings, memoryCount, allowance, status, peers }: MoreViewProps) {
+export function MoreView({ navigate, settings, memoryCount, allowance, status, peers, settingsOnly = false }: MoreViewProps) {
   const machines = settings?.machines ?? [];
   const entry = (route: PageRoute, label: string, icon: IconName, badge?: ReactNode) => {
     const localRemote = route.view === "remote" && remoteName() !== undefined;
@@ -37,11 +38,11 @@ export function MoreView({ navigate, settings, memoryCount, allowance, status, p
     </a>;
   };
   return <div className="page more-page">
-    <nav className="more-nav" aria-label={text("navigation.more")}>
-      <ul className="settings-link-group settings-link-group-inset">
+    <nav className="more-nav" aria-label={text(settingsOnly ? "navigation.settings" : "navigation.more")}>
+      {settingsOnly ? null : <ul className="settings-link-group settings-link-group-inset">
         <li>{entry({ view: "remote" }, text("navigation.remote"), "screen")}</li>
         <li>{entry({ view: "flows" }, text("navigation.flows"), "flow")}</li>
-      </ul>
+      </ul>}
       {settingsGroups.map(({ group, sections }) => <section className="settings-link-section" key={group} aria-labelledby={`more-${group}`}>
         <h2 className="settings-link-section-title" id={`more-${group}`}>{text(`settings.group.${group}`)}</h2>
         <ul className="settings-link-group settings-link-group-inset">
@@ -53,6 +54,6 @@ export function MoreView({ navigate, settings, memoryCount, allowance, status, p
         </ul>
       </section>)}
     </nav>
-    <div className="more-status">{allowance}{status}</div>
+    {settingsOnly ? null : <div className="more-status">{allowance}{status}</div>}
   </div>;
 }

@@ -4,6 +4,7 @@ import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "reac
 import { activityOf, isWaiting, type RepositorySummary } from "../live/repository-summary.js";
 import type { Project } from "../live/workspace-links.js";
 import { Icon } from "../parts/icons.js";
+import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
 import { followLink } from "../parts/Shell.js";
 import { cx } from "../ui/cx.js";
 import { Menu, MenuRadio, MenuSeparator, MenuSub } from "../ui/Menu.js";
@@ -251,6 +252,7 @@ export function RepositoryBrowser({ id, shown, projects, summary, selected, href
   }, [shown]);
   return <aside className="topic-browser repository-browser sidebar" id={id} aria-label={text("projects.list")}>
     <div className="sidebar-topbar topic-browser-topbar">
+      {shown ? <PhoneMenuButton /> : null}
       <h2 className="sidebar-server-name repository-browser-title"><Icon name="repo" /><span className="sidebar-server-name-label"><span>{text("conversation.repository")}</span></span></h2>
       {collapse === undefined ? null : <div className="sidebar-topbar-actions">
         <button className="sidebar-icon-button topic-icon" type="button" aria-label={text("projects.hide")} title={text("projects.hide")} onClick={collapse}><Icon name="panel" /></button>

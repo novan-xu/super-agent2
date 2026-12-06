@@ -162,6 +162,7 @@ interface RoutedPageProps {
   readonly tabId?: string | undefined;
   readonly origin?: TicketOrigin | undefined;
   readonly desktop?: boolean;
+  readonly fromSettingsIndex?: boolean;
   readonly popup?: boolean;
   readonly back?: ReactNode;
   readonly now: number;
@@ -252,6 +253,8 @@ export function App() {
   const standaloneDraft = !standalone || (route.view !== "code" && route.view !== "daily") ? undefined
     : route.conversation ? `topic:${route.conversation}` : `scope:${topicScopeKey(route.view === "daily" ? dailyScope : workbenchScope(route.repository))}`;
   const fullscreenPreview = standalone || !desktop ? phone.address.preview : undefined;
+  const previewPage = fullscreenPreview === undefined ? null
+    : <FilePreviewPage address={phone.address} files={phone.files} open={openPreview} close={closePreview} />;
   const popupTitle = workspace.ticket === undefined ? undefined : knownTitle(workspace.ticket.address.route, page);
   const pageTitle = workspace.ticket !== undefined ? popupTitle ?? text("ticket.popup")
     : workspace.outside !== undefined ? viewTitle(viewOf(workspace.outside.address.route))
@@ -293,29 +296,30 @@ export function App() {
       </div>}
     </>
     : <FilePreviewProvider open={openPreview}>
-        <RoutedPage {...routed} address={address} origin={phone.origin} controller={controller} page={page} />
+        <RoutedPage {...routed} address={address} origin={phone.origin} fromSettingsIndex={phone.from === pagePath({ view: "settings" })} controller={controller} page={page} />
       </FilePreviewProvider>;
 
   return <FeatureContext.Provider value={features}><AnnotationHost standaloneDraft={standaloneDraft}>
-    {standalone ? null : <div className="shell-host" hidden={fullscreenPreview !== undefined}>
-      <Shell route={address.route} preset={desktop && workspace.outside === undefined ? workspace.preset : undefined} ticketFrom={phone.origin ?? "tickets"}
+    {standalone ? null : <div className="shell-host">
+      <Shell phone={!desktop} route={address.route} preset={desktop && workspace.outside === undefined ? workspace.preset : undefined} ticketFrom={phone.origin ?? "tickets"}
         navigate={navigate} destinationOf={routeOf} hrefOf={hrefOf} fill={false}
         toast={toast}
         waiting={page.waiting.cards.length + page.list.reduce((count, topic) => count + (topic.pendingQuestions?.length ?? 0), 0)} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []}
         allowance={<AllowanceRings report={page.allowance} now={now} />}
-        status={<HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} rail />} content={contents} />
+        status={<HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} rail />}
+        content={desktop ? contents : <><div className="phone-page" hidden={fullscreenPreview !== undefined}>{contents}</div>{previewPage}</>} />
     </div>}
     {!desktop || standalone || workspace.ticket === undefined ? null : <TicketPopup close={closeTicket}>
       <FilePreviewProvider open={openPreview}>
         <SecondaryPage {...routed} showFailure={showFailure} address={workspace.ticket.address} origin={workspace.ticket.origin} desktop popup />
       </FilePreviewProvider>
     </TicketPopup>}
-    {fullscreenPreview === undefined ? null : <FilePreviewPage address={phone.address} files={phone.files} open={openPreview} close={closePreview} />}
+    {standalone ? previewPage : null}
     {media === undefined ? null : <MediaPopup view={media} select={(index) => showMedia({ files: media.files, index })} close={closeMedia} />}
   </AnnotationHost></FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
@@ -452,13 +456,12 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   const settingsDetail = route.view === "settings" && "detail" in route ? route.detail : undefined;
   const [settingsTitle, setSettingsTitle] = useState<string | null>(null);
   const phoneSettingsIndex = !desktop && route.view === "settings" && section === null;
-  const inMore = route.view === "more" || phoneSettingsIndex;
+  const inMore = route.view === "more";
   useEffect(() => {
-    if (phoneSettingsIndex) navigate({ view: "more" }, true);
     if (desktop && page.settings !== null && section !== null && !settingsSectionEnabled(section, page.settings)) {
       navigate({ view: "settings" }, true);
     }
-  }, [desktop, navigate, page.settings, phoneSettingsIndex, section]);
+  }, [desktop, navigate, page.settings, section]);
   useEffect(() => {
     if (inRepositories && page.status === "open") void hubApi.refreshRepositories();
   }, [inRepositories, page.status]);
@@ -620,14 +623,16 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
 
   const { linked, model } = page.brain;
   const phoneSettingsDetail = !desktop && section !== null && settingsDetail !== undefined && settingsTitle !== null;
-  const backTarget: PageRoute = phoneSettingsDetail ? settingsRoute(section) : { view: "more" };
-  const backLabel = phoneSettingsDetail ? text("settings.backTo", { name: text(`settings.section.${section}`) }) : text("navigation.backToMore");
+  const settingsBack = section === null ? null : phoneSettingsDetail ? section : fromSettingsIndex ? "index" : null;
+  const backTarget: PageRoute = settingsBack === null ? { view: "more" } : settingsRoute(settingsBack === "index" ? null : settingsBack);
+  const backLabel = settingsBack === null ? text("navigation.backToMore")
+    : text("settings.backTo", { name: text(settingsBack === "index" ? "navigation.settings" : `settings.section.${settingsBack}`) });
   const backToMore = !desktop && (section !== null || inFlows || route.view === "remote") ? (
     <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button top-back" href={pagePath(backTarget)}
       aria-label={backLabel} title={backLabel}
       onClick={(event) => followLink(event, () => backOnPhone(backTarget))}><Icon name="back" /></a>
   ) : undefined;
-  const inSettings = route.view === "settings" && !inMore;
+  const inSettings = route.view === "settings" && !phoneSettingsIndex;
   const remoteReturn = peer === undefined ? null : <a className="ui-button ui-button-variant-outline ui-button-size-sm remote-return" href="/remote" aria-label={text("remote.back")}><Icon name="screen" /><span className="ui-text-truncate">{peer}</span><span>{text("remote.back")}</span></a>;
   const newMemory = section === "memory" ? (
     <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={openAdding}>
@@ -643,6 +648,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       onClick={linkedClick}
       fill={inConversation || inTransfer || inWorkbench || inFlows || inSettings || route.view === "todos"}
       bare={desktop && inSettings}
+      hideHeader={!desktop && (inConversation || (inTransfer && transferAvailable === true))}
       back={desktop && inSettings ? undefined : back ?? backToMore}
       heading={!desktop && section !== null ? (phoneSettingsDetail ? settingsTitle : null) ?? text(`settings.section.${section}`) : undefined}
       actions={newMemory === null && remoteReturn === null ? undefined : <>{remoteReturn}{newMemory}</>}
@@ -665,7 +671,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           open={openConversation}
           streamHref={pagePath(streamRoute)}
           openStream={openStream}
-          transferContent={inTransfer ? (transferAvailable ? <TransferView /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
+          transferContent={inTransfer ? (transferAvailable ? <TransferView phone={!desktop} /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
           browser={{ visible, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
             repositoryLabel: (repository) => projectLabel(repository, workProjects),
             projects: workProjects, selected: codeSelection, projectHref, choose: selectProject, pin: pinProject,
@@ -705,6 +711,7 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
           <FlowsView projects={workProjects} selected={flowRepository} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
             flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged}
             conversation={flowTopic === null ? null : <ConversationView key={flowTopic}
+              phone={!desktop}
               mediaOpen={mediaOpen}
               waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)} answerHold={cardActions.answer}
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
@@ -721,8 +728,8 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       ) : route.view === "ticket" ? (
         <TicketView detail={detail} known={known} actions={ticketActions} origin={origin} popup={popup} backLabel={desktop ? undefined : text("navigation.back")}
           backHref={pagePath(backRoute)} back={backFromTicket} ticketHref={ticketHref} openTicket={openLinked} now={now} />
-      ) : inMore ? (
-        <MoreView navigate={navigate} settings={page.settings} memoryCount={settingsCounts.memory} peers={page.peers ?? []}
+      ) : inMore || phoneSettingsIndex ? (
+        <MoreView navigate={navigate} settings={page.settings} memoryCount={settingsCounts.memory} peers={page.peers ?? []} settingsOnly={phoneSettingsIndex}
           allowance={<AllowanceDetails report={page.allowance} now={now} refresh={() => void controller.refreshAllowance()} />}
           status={<HubStatus status={page.status} linked={linked} model={model} />} />
       ) : route.view === "settings" ? (

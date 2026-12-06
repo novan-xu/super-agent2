@@ -37,6 +37,7 @@ interface BrowserEntry {
 }
 interface PhonePage {
   readonly address: Address;
+  readonly from?: string | undefined;
   readonly origin?: TicketOrigin | undefined;
   readonly files?: readonly ViewFile[] | undefined;
 }
@@ -96,7 +97,7 @@ function restoreEntry(workspace: Workspace, address: Address, entry: Partial<Bro
 
 function phonePage(address: Address): PhonePage {
   const entry = browserEntry();
-  return { address, origin: entry.origin, files: address.preview === undefined ? undefined : previewFiles(address.preview.file, entry.files) };
+  return { address, from: entry.from, origin: entry.origin, files: address.preview === undefined ? undefined : previewFiles(address.preview.file, entry.files) };
 }
 
 export function useNavigation(topics: readonly Conversation[]) {
@@ -192,7 +193,7 @@ export function useNavigation(topics: readonly Conversation[]) {
       const origin = address.route.view === "ticket" ? options.origin ?? (previous.route.view === "ticket" ? entry.origin : undefined) : undefined;
       if (addressPath(address) === addressPath(previous) && origin === entry.origin) return;
       writeAddress(address, options.replace ? "replace" : "push", { tab: null, from, origin });
-      setPhone({ address, origin });
+      setPhone({ address, from, origin });
       return;
     }
     apply((state) => {
@@ -253,7 +254,7 @@ export function useNavigation(topics: readonly Conversation[]) {
     const entry = browserEntry();
     const fromPage = !standalone && (!paging || entry.fromPage) ? true : undefined;
     writeAddress(address, paging ? "replace" : "push", { tab: null, files: group, origin: phone.origin, from: entry.from, ...(fromPage === undefined ? {} : { fromPage }) });
-    setPhone({ address, files: group, origin: phone.origin });
+    setPhone({ address, files: group, from: entry.from, origin: phone.origin });
   }, [apply, desktop, phone, showMedia, standalone]);
   const closePreview = useCallback(() => {
     const address = { ...phone.address, preview: undefined };
