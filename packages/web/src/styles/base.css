@@ -170,4 +170,9 @@ dialog:not([open]) {
     inset: 0;
     height: auto;
   }
+
+  #app[data-composer-keyboard] {
+    inset-block: var(--composer-viewport-top) auto;
+    height: var(--composer-viewport-height);
+  }
 }
