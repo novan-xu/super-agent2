@@ -187,7 +187,6 @@
   .composer[data-compact] { grid-template-columns: 32px minmax(0, 1fr) auto; min-height: 44px; padding: 5px 6px; }
   .composer[data-compact][data-multiline] .composer-toolbar > :is(.composer-button, .composer-primary-actions) { align-self: end; }
   .conv-main .composer textarea.composer-editor-surface { font-size: max(16px, calc(var(--openbot-text-xl) * var(--chat-font-scale, 1))); }
-  #app[data-composer-keyboard] .conv-main > .composer-wrap { padding-block-end: 0; }
   .composer-extras { display: grid; gap: var(--space-1); margin-block-end: var(--space-1); }
   .composer-extras .composer-quote .ui-icon-button { width: 32px; height: 32px; min-height: 32px; }
 }

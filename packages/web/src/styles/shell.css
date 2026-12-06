@@ -110,10 +110,9 @@
   .app {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) var(--composer-bottom-padding, env(safe-area-inset-bottom)) env(safe-area-inset-left);
     background: var(--panel);
   }
-  #app[data-composer-keyboard] .app { padding-block-end: 0; }
   .side { display: none; }
   .side :popover-open { display: none; }
   .phone-page { display: contents; }
