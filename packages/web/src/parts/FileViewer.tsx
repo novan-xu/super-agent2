@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ViewFile } from "../live/file-preview.js";
 import type { PickSurface } from "../live/page-picking.js";
 import { Icon } from "./icons.js";
+import { PhoneMenuButton } from "./PhoneNavigation.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
 import { canDrawBytes, decodeText, delimiterOf, kindOf, parseTable, svgImage, type FileKind } from "./filekind.js";
@@ -103,6 +104,7 @@ function PreviewContent({ file, files, index, onSelect, close, dismiss, external
   const kind = detectedKind === "office" && !officePreviews ? "other" : detectedKind;
   return <>
     <header className="fv-header">
+      {close === undefined ? null : <PhoneMenuButton />}
       {close === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-close" type="button" onClick={close} aria-label={text("viewer.close")} title={text("viewer.close")}><Icon name="back" /></button>}
       <strong title={file.name}>{file.name}</strong>
       <div className="fv-actions">

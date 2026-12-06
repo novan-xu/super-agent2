@@ -43,7 +43,4 @@
   .history-list .lrow { grid-template-columns: minmax(0, 1fr); gap: var(--space-1-5); }
   .history-list .lrow-side { grid-template-columns: auto auto minmax(0, 1fr); justify-items: start; }
   .history-list .lrow-side .chain-numbers { grid-column: 3; justify-self: end; flex-wrap: wrap; }
-  .tabbar .tab { border-radius: var(--radius-md); }
-  .tabbar .tab[aria-current="page"] { background: var(--hover); }
-  .tabbar .tab:active { background: var(--control-active); }
 }

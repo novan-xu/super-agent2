@@ -154,11 +154,41 @@
   .conv--topics[data-phone] { grid-template-columns: minmax(0, 1fr); }
   .conv--topics[data-phone]:not([data-list-only]) > .topic-browser { display: none; }
   .conv--topics[data-phone] > .topic-browser::after { content: none; }
+  .conv--topics[data-phone] .conv-main > .conv-bar, .conv--transfer .conv-bar { height: 44px; min-height: 44px; }
+  .conv--topics[data-phone] .conv-toolbar .topic-actions-button { width: 32px; height: 32px; min-height: 32px; }
   .conv--topics .conv-toolbar .brain-chip { flex: none; }
+  .conv-toolbar > .conv-title { flex: 1; }
+  .conv--topics[data-phone] .conv-toolbar > .topic-picker-button { flex: none; height: 32px; min-height: 32px; }
+  .conv--topics[data-phone] .conv-toolbar > .topic-picker-button > .ui-icon { --icon-size: 16px; }
+  :is(.conv-toolbar, .topic-browser-topbar) > .remote-return {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+  }
+  :is(.conv-toolbar, .topic-browser-topbar) > .remote-return > span { display: none; }
+  .phone-destination-slot:empty { display: none; }
+  .phone-destination-slot { display: flex; min-width: 0; }
+  .phone-destination.ui-button {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 32px;
+    padding-inline: var(--space-3) var(--space-2);
+    border-radius: var(--radius-pill);
+    background: var(--surface);
+  }
+  .phone-destination > span { min-width: 0; }
+  .phone-destination > .ui-icon { flex: none; }
+  .conv-toolbar:has(.phone-destination) > .conv-title { display: none; }
+  .phone-destination-menu.ui-action-menu { max-height: min(60dvh, 420px); overflow-y: auto; }
   .topic-picker.ui-dialog-content { width: 100%; }
-  .composer-foot :is(.composer-button, .composer-action) { width: 36px; height: 36px; }
-  .composer[data-compact] { grid-template-columns: 36px minmax(0, 1fr) auto; }
+  .composer-foot :is(.composer-button, .composer-action) { width: 32px; height: 32px; }
+  .composer[data-compact] { grid-template-columns: 32px minmax(0, 1fr) auto; min-height: 44px; padding: 5px 6px; }
+  .composer[data-compact][data-multiline] .composer-toolbar > :is(.composer-button, .composer-primary-actions) { align-self: end; }
   .composer .composer-editor-surface { font-size: calc(var(--text-base) * var(--chat-font-scale, 1)); }
+  .composer-extras { display: grid; gap: var(--space-1); margin-block-end: var(--space-1); }
+  .composer-extras .composer-quote .ui-icon-button { width: 32px; height: 32px; min-height: 32px; }
 }
 @media (hover: none) {
   .topic-row .topic-actions-button { top: 17px; display: inline-flex; }

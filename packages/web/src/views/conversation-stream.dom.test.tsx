@@ -833,15 +833,14 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   const memoryLink = () => host.querySelector<HTMLAnchorElement>('.settings-modal-nav a[href="/settings/memory"]')!;
   const badges = () => [
     host.querySelector('.side a[href="/settings"] .rail-badge'),
-    host.querySelector('.tabbar a[href="/more"] .tab-badge'),
     memoryLink().querySelector(".settings-nav-count.is-hot"),
   ].map((badge) => badge?.textContent ?? null);
-  expect(badges()).toEqual(["2", "2", "2"]);
+  expect(badges()).toEqual(["2", "2"]);
   expect(memoryLink().getAttribute("aria-current")).toBe("page");
   await act(async () => host.querySelector<HTMLAnchorElement>('.side a[href="/settings"]')!.click());
   expect(window.location.pathname).toBe("/settings");
   expect(host.querySelector('.settings-modal-nav a[aria-current="page"]')?.getAttribute("href")).toBe("/settings/machines");
-  expect(badges()).toEqual(["2", "2", "2"]);
+  expect(badges()).toEqual(["2", "2"]);
   await act(async () => memoryLink().click());
   expect(window.location.pathname).toBe("/settings/memory");
   const decide = async (id: number, label: string) => {
@@ -851,13 +850,13 @@ it("redirects the old Memory URL and keeps the Settings and Memory badges in syn
   };
   await decide(1, text("memory.confirm"));
   expect(fetcher).toHaveBeenCalledWith("/api/memories/suggestions/1/confirm", expect.anything());
-  expect(badges()).toEqual(["1", "1", "1"]);
+  expect(badges()).toEqual(["1", "1"]);
   await decide(2, text("memory.decline"));
   expect(fetcher).toHaveBeenCalledWith("/api/memories/suggestions/2/decline", expect.anything());
-  expect(badges()).toEqual([null, null, null]);
+  expect(badges()).toEqual([null, null]);
 });
 
-it("uses the five phone destinations and keeps optional pages reachable", async () => {
+it("uses the phone drawer and keeps optional pages reachable", async () => {
   const matchMedia = window.matchMedia.bind(window);
   vi.spyOn(window, "matchMedia").mockImplementation((query) => {
     const media = matchMedia(query);
@@ -866,24 +865,29 @@ it("uses the five phone destinations and keeps optional pages reachable", async 
   });
   localStorage.setItem("desktop.workspace", "desktop-layout");
   await open("/settings");
-  expect(location.pathname).toBe("/more");
+  expect(location.pathname).toBe("/settings");
   expect(host.querySelector(".workspace-pane")).toBeNull();
-  const tabs = [...host.querySelectorAll<HTMLAnchorElement>(".tabbar a")];
-  expect(tabs.map((link) => link.getAttribute("href"))).toEqual(["/code", "/tickets", "/todos", "/flows", "/more"]);
+  const drawerLinks = [...host.querySelectorAll<HTMLAnchorElement>(".phone-drawer a.phone-drawer-link")];
+  expect(drawerLinks.map((link) => link.getAttribute("href"))).toEqual(["/code", "/tickets", "/todos", "/flows", "/more", "/remote", "/settings"]);
+  expect(drawerLinks.at(-1)?.getAttribute("aria-current")).toBe("page");
+  const openDrawer = () => host.querySelector<HTMLButtonElement>(".phone-menu-button")!.click();
+  await act(async () => { openDrawer(); drawerLinks[4]!.click(); });
+  expect(location.pathname).toBe("/more");
   const entries = [...host.querySelectorAll<HTMLAnchorElement>(".more-nav a")];
   expect(entries.map((link) => link.getAttribute("href")).sort()).toEqual([
     "/flows", "/remote", ...settingsSections.map((section) => `/settings/${section}`),
   ].sort());
   await act(async () => TestSocket.current.deliver({ type: "peers", peers: [{ name: "studio-laptop", online: true }] }));
   expect(host.querySelector('.more-nav a[href="/remote/studio-laptop/"]')).not.toBeNull();
+  expect(host.querySelector('.phone-drawer-nav a[href="/remote/studio-laptop/"]')).not.toBeNull();
   await act(async () => TestSocket.current.deliver({ type: "settings", settings: settingsSnapshot({
     features: { enabled: [], workerPrograms: [], brainProviders: [], extraMcp: [] },
   }) }));
   await act(async () => entries.find((link) => link.getAttribute("href") === "/settings/models")!.click());
   expect(location.pathname).toBe("/settings/models");
   expect(host.querySelector(".settings-page")?.textContent).toContain(text("settings.sectionUnavailable"));
-  expect(tabs.at(-1)?.getAttribute("aria-current")).toBe("page");
-  await act(async () => tabs[0]!.click());
+  expect(drawerLinks.at(-1)?.getAttribute("aria-current")).toBe("page");
+  await act(async () => { openDrawer(); drawerLinks[0]!.click(); });
   await act(async () => host.querySelector<HTMLAnchorElement>('.repository-row[data-project="transfer"] a')!.click());
   expect(location.pathname).toBe("/transfer");
   expect(host.querySelector(".main")?.textContent).toContain(text("transfer.unavailable"));

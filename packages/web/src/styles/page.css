@@ -1,6 +1,5 @@
-a.nav-btn, a.tab, a.rail-item, a.ui-button { text-decoration: none; }
-a.nav-btn:hover, a.tab:hover, a.rail-item:hover, a.ui-button:hover { text-decoration: none; }
-a.tab { color: var(--muted); }
+a.nav-btn, a.rail-item, a.ui-button { text-decoration: none; }
+a.nav-btn:hover, a.rail-item:hover, a.ui-button:hover { text-decoration: none; }
 
 .conv-bar { flex-direction: column; align-items: stretch; gap: var(--space-2); }
 .conv-title { margin: 0; min-width: 0; font-family: var(--font-display); font-size: var(--title-section); font-weight: 700; letter-spacing: var(--tracking-display); }
@@ -20,12 +19,11 @@ a.tab { color: var(--muted); }
 }
 @media (max-width: 767px) {
   .conv-bar { gap: var(--space-1); }
-  .conv-pick { min-height: 36px; }
-  .conv-current .ui-icon-button { width: 36px; height: 36px; }
-  .conv-toolbar { flex-wrap: wrap; }
+  .conv-pick { min-height: 32px; }
+  .conv-toolbar { flex-wrap: nowrap; }
+  .conv-toolbar .ui-icon-button { width: 32px; height: 32px; min-height: 32px; flex: none; }
   .conv-toolbar .brain-chip .mono { display: none; }
   .conv-title { font-size: var(--text-lg); }
-  .composer-foot select.ui-native-select.composer-destination { min-height: 36px; font-size: var(--text-base); }
   .stream .msg-text h1 { font-size: calc(var(--text-base) * var(--chat-font-scale, 1)); }
   .stream .msg-text h2 { font-size: calc(var(--text-md) * var(--chat-font-scale, 1)); }
   .stream .msg-text h3, .stream .msg-text h4 { font-size: calc(var(--text-sm) * var(--chat-font-scale, 1)); }
@@ -67,9 +65,6 @@ a.tab { color: var(--muted); }
 .composer-quote span { min-width: 0; flex: 1; font-size: var(--text-sm); }
 select.ui-native-select.composer-destination { flex: 0 1 16rem; width: 0; min-width: 0; min-height: 32px; padding-block: 0; font-size: var(--text-sm); text-overflow: ellipsis; }
 .composer-foot :is(.ui-icon-button, .ui-button, select.ui-native-select.composer-destination) { height: var(--ctl-h); min-height: var(--ctl-h); }
-@media (max-width: 767px) {
-  .composer-foot :is(.ui-icon-button, .ui-button, select.ui-native-select.composer-destination) { height: 36px; min-height: 36px; }
-}
 
 .msg-text > :first-child { margin-top: 0; }
 .msg-text h1, .msg-text h2, .msg-text h3, .msg-text h4 { margin: var(--space-4) 0 var(--space-2); font-family: var(--font-display); font-weight: 700; line-height: 1.4; }

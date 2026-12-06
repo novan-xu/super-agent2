@@ -11,6 +11,7 @@ import { HeaderSlot } from "./header-slot.js";
 import type { Answer } from "../hub/api.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { Icon } from "../parts/icons.js";
+import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
 import type { UploadApi } from "../live/upload.js";
@@ -58,7 +59,7 @@ export function RecentFiles({ items, open }: { readonly items: readonly Item[]; 
   </li>)}</ul>;
 }
 
-export function TransferView() {
+export function TransferView({ phone = false, headerAction }: { readonly phone?: boolean; readonly headerAction?: ReactNode }) {
   const deviceTransfer = useFeature("deviceTransfer");
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
@@ -119,7 +120,11 @@ export function TransferView() {
   };
   const filesButton = <button className="ui-button ui-button-variant-ghost ui-button-size-sm conv-pick transfer-files-button" type="button" aria-haspopup="dialog" onClick={() => picker.current?.showModal()}>{t("transfer.recentFiles")}<Icon name="down" size={16} /></button>;
   return <div className="conv conv--transfer"><div className="conv-main">{headerSlot === null ? <div className="conv-bar">
-    <div className="conv-toolbar">{filesButton}</div>
+    <div className="conv-toolbar">
+      {phone ? <><PhoneMenuButton /><h2 className="conv-title ui-text-truncate">{t("conversation.transfer")}</h2></> : null}
+      {filesButton}
+      {phone ? headerAction : null}
+    </div>
   </div> : createPortal(filesButton, headerSlot)}
     <div className="stream" ref={scroller} onScroll={event => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }}>
       <div className="stream-inner" role="log" aria-label={t("conversation.transfer")}>

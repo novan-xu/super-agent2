@@ -41,6 +41,7 @@ const shapes = {
   stop: <rect x="7" y="7" width="10" height="10" rx="1.5" />,
   chev: <path d="M9.5 6l6 6-6 6" />,
   more: <path d="M5 12h.01M12 12h.01M19 12h.01" />,
+  menu: <path d="M4 6h16M4 12h16M4 18h16" />,
   down: <path d="M6 9.5l6 6 6-6" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   question: <><path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01" /></>,

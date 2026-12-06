@@ -1,9 +1,10 @@
 import { text } from "@super-agent2/catalog";
 import type { Conversation, TopicScope } from "@super-agent2/protocol";
-import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityOf, isWaiting, type RepositorySummary } from "../live/repository-summary.js";
 import type { Project } from "../live/workspace-links.js";
 import { Icon } from "../parts/icons.js";
+import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
 import { followLink } from "../parts/Shell.js";
 import { cx } from "../ui/cx.js";
 import { Menu, MenuRadio, MenuSeparator, MenuSub } from "../ui/Menu.js";
@@ -198,10 +199,11 @@ export interface RepositoryBrowserProps {
   readonly saveOrder: (names: readonly string[]) => void;
   readonly creations: readonly ProjectCreation[];
   readonly collapse?: (() => void) | undefined;
+  readonly headerAction?: ReactNode;
   readonly now: number;
 }
 
-export function RepositoryBrowser({ id, shown, projects, summary, selected, hrefOf, select, pin, unpin, saveOrder, creations, collapse, now }: RepositoryBrowserProps) {
+export function RepositoryBrowser({ id, shown, projects, summary, selected, hrefOf, select, pin, unpin, saveOrder, creations, collapse, headerAction, now }: RepositoryBrowserProps) {
   const [search, setSearch] = useState("");
   const [reading, setReading] = useState<"all" | "unread">("all");
   const [show, setShow] = useState<Show>("any");
@@ -251,10 +253,12 @@ export function RepositoryBrowser({ id, shown, projects, summary, selected, href
   }, [shown]);
   return <aside className="topic-browser repository-browser sidebar" id={id} aria-label={text("projects.list")}>
     <div className="sidebar-topbar topic-browser-topbar">
+      {shown ? <PhoneMenuButton /> : null}
       <h2 className="sidebar-server-name repository-browser-title"><Icon name="repo" /><span className="sidebar-server-name-label"><span>{text("conversation.repository")}</span></span></h2>
       {collapse === undefined ? null : <div className="sidebar-topbar-actions">
         <button className="sidebar-icon-button topic-icon" type="button" aria-label={text("projects.hide")} title={text("projects.hide")} onClick={collapse}><Icon name="panel" /></button>
       </div>}
+      {headerAction}
     </div>
     <div className="sidebar-search-wrap topic-search">
       <label className="search-field sidebar-search-trigger">

@@ -1409,7 +1409,10 @@ Drag a pinned repository row or use Alt with the up or down arrow key to reorder
 The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
-It is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
+On desktop and tablet the composer is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
+On phones the attach, editor and send or stop controls share a row, with quotes and pending attachments above the pill.
+The phone editor expands as text wraps and returns to one row after sending.
+The phone conversation header shows the current stream destination in a pill beside the menu button, with the same routing choices and saved draft destination as the desktop picker.
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
 Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.
 A conversation or transfer stream fades over 24 px at an edge only while more of it lies beyond that edge.
@@ -1421,11 +1424,11 @@ The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion,
 待办 and 流程 lay out by the width of their pane rather than the window.
 待办 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
 Faint inset dividers separate its rows and hide beside a hovered, focused or drop-target row.
-Its add box is the conversation composer's single-row pill with a round `+` button, fixed at the bottom of the list column above the phone tab bar while the list scrolls above it, and hidden on a single to-do, an unavailable list and while loading.
+Its add box is the conversation composer's single-row pill with a round `+` button, fixed at the bottom of the list column while the list scrolls above it, and hidden on a single to-do, an unavailable list and while loading.
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
 Only the shared pane tab row sits above the flow canvas.
 The project dropdown floats at the top left and the save, review, run, details and more actions float at the top right, with zoom and node tools at the bottom.
-The phone tab bar opens 对话, 工单, 待办, 流程 and 其他 in that order.
+The phone header opens a modal navigation drawer on the left with 对话, 工单, 待办, 流程, 其他, 远程控制 and 设置.
 The 其他 page groups flows, remote access, settings and system status in OpenBot's inset link groups.
 设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
 Each simple preference is a row with its label and a short description on the left and its control on the right, in OpenBot's cards with inset dividers.
@@ -1433,7 +1436,7 @@ Machines, repositories, inbox sources, GitHub accounts, brain links, push device
 Edits that are saved together, such as an engine's difficulty table, a machine's storage folders, the load thresholds, a repository alias and the summary time, collect in OpenBot's save bar at the bottom of the page with 还原 and 保存, and switches and selects that save at once stay immediate.
 Invalid values show an inline error under their row, and saved changes and failures show a toast.
 Usage tables and the topic list use the same cards, and wide tables scroll inside their card on phones.
-On phones, 其他 is the settings list, and each section and sub-page opens with a back button in the page header.
+On phones, 设置 opens the settings section list, and each section and sub-page opens with a back button in the page header.
 Flows open as a canvas on desktop and as a read-only canvas and sequence on phones, with schedules available from the trigger filter.
 List and settings pages share the same grouped surfaces and focus treatments in both themes.
 
@@ -1501,9 +1504,12 @@ A changed arrangement cannot be started from its older card.
   代码 filters by repository, including repositories the hub knows from tickets and topics.
   The conversation repository list, its header tabs and the board dropdown share the same selection in both directions.
   Selecting a ticket opens its topic in the conversation and selects the corresponding repository on the board.
-- On phones the bottom navigation shows 对话, 工单, 待办, 流程 and 其他 in that order.
+- On phones the navigation drawer opens from the menu button at the top left.
+  The drawer shows pending counts, and a dot on the closed menu button signals pending items.
+  Choosing a destination, tapping the scrim, pressing Escape or swiping left closes the drawer.
+  Keyboard focus stays within the open drawer and returns to the header when it closes.
   其他 links to every settings section, 远程控制 and 流程, and shows connection status, a machine count and provider allowances.
-  A settings section, the remote page and the flow page have a back link to 其他.
+  Settings sections return to the index they were opened from, and the remote page and the flow page have a back link to 其他.
   Back from a ticket restores the source page and its repository filter when opened from 工单.
 - Images and videos open in a popup over the current page, and closing it with Esc, the backdrop, the close button or Back returns to the same place without a tab.
   The popup pages through the images and videos of the same file set with the arrow keys or its arrows, plays a video inline with its controls, offers download and browser-tab actions, and fills the screen on phones.

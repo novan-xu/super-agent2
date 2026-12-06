@@ -10,6 +10,7 @@ import type { Ticket } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { type Conversation, type ConversationEntry, type ReviewedStreamDestination, type StreamEntry as StreamRecord, type StreamPreview, type StreamPreviewRequest, type TopicScope, topicInScope } from "@super-agent2/protocol";
 import { type ReactNode, type KeyboardEvent, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { SocketStatus } from "../hub/socket.js";
 import { type ConversationState, isWorking } from "../live/conversation.js";
 import { combinedStreamItems, streamItems } from "../live/stream.js";
@@ -20,9 +21,11 @@ import type { TopicStreamState } from "../live/topic-stream.js";
 import { AttachButton, PendingList, useAttachments } from "../parts/Attachments.js";
 import { buttonClass, Spinner } from "../ui/Button.js";
 import { Icon } from "../parts/icons.js";
+import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
 import { PaneTabShape } from "../parts/PaneTabs.js";
 import { sendsOnEnter } from "../parts/keys.js";
 import { followLink } from "../parts/Shell.js";
+import { Menu, MenuMark, MenuRadio } from "../ui/Menu.js";
 import { centerIn } from "../parts/scroll.js";
 import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
 import { useComposerRows } from "./composer-rows.js";
@@ -47,6 +50,8 @@ function repositoryName(topic: TopicHeading | undefined, label: (repository: str
 }
 
 interface ComposerProps {
+  readonly phone?: boolean;
+  readonly destinationSlot?: HTMLElement | null;
   readonly working: boolean;
   readonly canStop: boolean;
   readonly send: ComposerSend;
@@ -70,7 +75,7 @@ interface QuotePreview {
   readonly text: string;
 }
 
-export function TopicComposer({ working, canStop, send, stop, draftKey, quote, clearQuote, routing }: ComposerProps) {
+export function TopicComposer({ working, canStop, send, stop, draftKey, quote, clearQuote, routing, phone = false, destinationSlot }: ComposerProps) {
   const [saved] = useState(() => loadComposerDraft(draftKey));
   const [draft, setDraft] = useState(saved.text);
   const [choice, setChoice] = useState(saved.destination);
@@ -117,7 +122,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
       element.style.height = "auto";
       element.style.height = `${element.scrollHeight}px`;
     }
-  }, [draft]);
+  }, [draft, phone]);
 
   useEffect(() => {
     if (quote !== undefined) {
@@ -178,11 +183,50 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
     void submit();
   };
 
-  const compact = attaching.items.length === 0 && quote === undefined && !routeDraft;
+  const compact = phone || attaching.items.length === 0 && quote === undefined && !routeDraft;
+  const chooseDestination = (topic: Conversation | null) => {
+    if (destination === undefined) return;
+    setChoice({ topic: topic?.id ?? null, title: topic?.title ?? null, proposal: destination.proposal });
+  };
+  const unavailable = destination?.topic != null && !targets.some(({ id }) => id === destination.topic);
+  const extras = <>
+    {quote === undefined ? null : (
+      <div className="composer-quote">
+        <Icon name="reply" size={16} />
+        <span className="ui-text-truncate">{quote.text}</span>
+        <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.removeQuote")} onClick={() => clearQuote(quote.id)}>
+          <Icon name="x" size={16} />
+        </button>
+      </div>
+    )}
+    <PendingList attaching={attaching} draftKey={draftKey} />
+  </>;
   return (
     <div className="composer-wrap">
       {groups.length > 0 && <AnnotationTray draftKey={draftKey} groups={groups} disabled={sending} />}
       {annotationError && <span role="alert" className="ann-send-error">{text("annotation.failed")}</span>}
+      {phone && (quote !== undefined || attaching.items.length > 0) ? <div className="composer-extras">{extras}</div> : null}
+      {phone && routeDraft && destinationSlot != null ? createPortal(
+        <Menu label={text("conversation.destination")} className="phone-destination-menu"
+          trigger={(props) => {
+            const target = targets.find(({ id }) => id === destination?.topic);
+            const label = destination === undefined ? text("conversation.destination")
+              : destination.topic === null ? text("conversation.newTopic")
+              : titleOf(target ?? (destination.title === null ? undefined : { title: destination.title }));
+            return <button {...props} className={buttonClass("outline", "sm", "phone-destination")} type="button"
+              disabled={destination === undefined || sending} title={label}
+              aria-label={destination === undefined ? label : `${text("conversation.destination")} · ${label}`}>
+              <span className="ui-text-truncate">{label}</span><Icon name="down" size={16} />
+            </button>;
+          }}>
+          <MenuRadio checked={destination?.topic === null} closeOnSelect onSelect={() => chooseDestination(null)}>{text("conversation.newTopic")}</MenuRadio>
+          {targets.map((topic) => <MenuRadio key={topic.id} checked={destination?.topic === topic.id}
+            closeOnSelect onSelect={() => chooseDestination(topic)}>{titleOf(topic)}</MenuRadio>)}
+          {unavailable ? <div role="menuitemradio" aria-checked="true" aria-disabled="true" data-disabled="">
+            <MenuMark on />
+            <span>{titleOf(destination.title === null ? undefined : { title: destination.title })}</span>
+          </div> : null}
+        </Menu>, destinationSlot) : null}
       <form
         ref={rows.form}
         className="composer"
@@ -195,16 +239,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
         onDragOver={attaching.over}
         onDrop={attaching.drop}
       >
-        {quote === undefined ? null : (
-          <div className="composer-quote">
-            <Icon name="reply" size={16} />
-            <span className="ui-text-truncate">{quote.text}</span>
-            <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" type="button" aria-label={text("conversation.removeQuote")} onClick={() => clearQuote(quote.id)}>
-              <Icon name="x" size={16} />
-            </button>
-          </div>
-        )}
-        <PendingList attaching={attaching} draftKey={draftKey} />
+        {phone ? null : extras}
         <label className="composer-input-label" ref={rows.label}>
         <textarea
           ref={field}
@@ -223,21 +258,20 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
         </label>
         <div className="composer-foot composer-toolbar">
           <AttachButton add={attaching.add} className="composer-button" />
-          {routeDraft ? (
+          {routeDraft && !phone ? (
             <select className="ui-native-select composer-destination" data-size="md" aria-label={text("conversation.destination")}
               value={destination === undefined ? "" : destination.topic ?? newTopicOption}
               disabled={destination === undefined || sending} hidden={destination === undefined}
               onChange={(event) => {
-                if (destination === undefined) return;
                 const value = event.target.value;
                 const target = targets.find(({ id }) => id === value);
-                if (value === newTopicOption) setChoice({ topic: null, title: null, proposal: destination.proposal });
-                else if (target !== undefined) setChoice({ topic: target.id, title: target.title, proposal: destination.proposal });
+                if (value === newTopicOption) chooseDestination(null);
+                else if (target !== undefined) chooseDestination(target);
               }}>
               {destination === undefined ? <option value="" /> : null}
               <option value={newTopicOption}>{text("conversation.newTopic")}</option>
               {targets.map((topic) => <option key={topic.id} value={topic.id}>{titleOf(topic)}</option>)}
-              {destination?.topic != null && !targets.some(({ id }) => id === destination.topic) ? (
+              {unavailable ? (
                 <option value={destination.topic} disabled>{titleOf(destination.title === null ? undefined : { title: destination.title })}</option>
               ) : null}
             </select>
@@ -277,6 +311,8 @@ interface ConversationBrowser {
 }
 
 export interface ConversationViewProps {
+  readonly phone?: boolean;
+  readonly phoneHeaderAction?: ReactNode;
   readonly mediaOpen?: boolean;
   readonly transferContent?: ReactNode;
   readonly waiting?: WaitingState;
@@ -319,6 +355,7 @@ export function ConversationView(props: ConversationViewProps) {
   const [edit, setEdit] = useState<TopicEdit | null>(null);
   const [creating, setCreating] = useState(false);
   const [headerSlot, setHeaderSlot] = useState<HTMLElement | null>(null);
+  const [destinationSlot, setDestinationSlot] = useState<HTMLElement | null>(null);
   const draftKey = conversation === null ? `scope:${topicScopeKey(scope)}` : `topic:${conversation}`;
   const selected = list.find((topic) => topic.id === conversation && topic.mergedInto === undefined) ?? state?.conversation;
   const waiting = props.waiting ?? initialWaiting;
@@ -391,7 +428,7 @@ export function ConversationView(props: ConversationViewProps) {
   const topicButton = conversation === null
     ? <button type="button" className={buttonClass("ghost", "sm", "topic-picker-button")} aria-haspopup="dialog" title={text("conversation.picker")} onClick={openPicker}>
       <Icon name="chat" />
-      <span>{text("conversation.picker")}</span>
+      <span className={browser?.phone === true ? "sr-only" : undefined}>{text("conversation.picker")}</span>
       {waitingTopics === 0 ? null : <span className="topic-picker-waiting num" role="img" aria-label={text("conversation.waitingTopics", { count: waitingTopics })}>{waitingTopics}</span>}
     </button>
     : <span className="topic-current">
@@ -413,7 +450,8 @@ export function ConversationView(props: ConversationViewProps) {
       {browser === undefined ? null : <RepositoryBrowser id={browserId} shown={browser.phone ? browser.listOnly : panel !== "closed"}
         projects={browser.projects} summary={summary} selected={selectedRow} hrefOf={browser.projectHref} unpin={(id) => void browser.pin(id, false)} saveOrder={browser.order} select={choose}
         pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}
-        creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")} now={now} />}
+        creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")}
+        headerAction={browser.phone && browser.listOnly ? props.phoneHeaderAction : null} now={now} />}
       {browser?.phone === false && panel !== "closed" ? <TopicPaneDivider controls={browserId} /> : null}
       <div className="conv-main" data-transfer={props.transferContent !== undefined || undefined} hidden={browser?.listOnly}>
         {browser?.phone === false ? <header className="conv-bar conversation-header pane-tab-row tab-shape-row">
@@ -433,8 +471,10 @@ export function ConversationView(props: ConversationViewProps) {
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
           <PaneTabShape />
-        </header> : props.transferContent !== undefined ? null : <div className="conv-bar">
+        </header> : props.transferContent !== undefined ? null : <header className="conv-bar">
           <div className="conv-toolbar">
+            {browser?.phone === true ? <PhoneMenuButton /> : null}
+            {browser?.phone === true && conversation === null ? <span className="phone-destination-slot" ref={setDestinationSlot} /> : null}
             {conversation !== null ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-list-back" aria-label={text("conversation.backToStream")} title={text("conversation.backToStream")}
               href={props.streamHref} onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>
               : browser?.phone === true ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon topic-list-back" aria-label={text("projects.list")} title={text("projects.list")} href={browser.listHref}
@@ -445,14 +485,15 @@ export function ConversationView(props: ConversationViewProps) {
             <span className="spacer" />
             {conversation === null ? topicButton : null}
             {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
+            {browser?.phone === true ? props.phoneHeaderAction : null}
           </div>
-        </div>}
+        </header>}
         {props.transferContent === undefined ? <>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} />
         <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
-          quote={quotes[draftKey]} clearQuote={clearQuote}
+          quote={quotes[draftKey]} clearQuote={clearQuote} phone={browser?.phone ?? props.phone ?? false} destinationSlot={destinationSlot}
           routing={conversation === null && props.previewStream !== undefined ? {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />

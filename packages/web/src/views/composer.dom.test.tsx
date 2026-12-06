@@ -318,4 +318,31 @@ describe("composer layout", () => {
     expect(host.querySelector(".composer-stop")).toBeNull();
     expect(sendButton().disabled).toBe(false);
   });
+
+  it("keeps the phone composer compact and saves the header's destination with the draft", async () => {
+    const destinationSlot = document.createElement("header");
+    const preview = vi.fn<Preview>().mockResolvedValue(proposal(first));
+    const send = vi.fn<Props["send"]>().mockResolvedValue(true);
+    const props = { phone: true, destinationSlot };
+    await render(preview, send, props);
+    host.prepend(destinationSlot);
+    await requestPreview();
+    expect(form().getAttribute("data-compact")).toBe("true");
+    expect(form().querySelector("select")).toBeNull();
+    const trigger = () => destinationSlot.querySelector<HTMLButtonElement>(".phone-destination")!;
+    expect(trigger().textContent).toBe(first.title);
+    await act(async () => trigger().click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent === second.title)!;
+    await act(async () => option.click());
+    expect(trigger().textContent).toBe(second.title);
+    await type("First line\nSecond line\nThird line");
+    await act(async () => root.render(null));
+    await render(preview, send, props);
+    expect(field().value).toBe("First line\nSecond line\nThird line");
+    expect(trigger().textContent).toBe(second.title);
+    await submit();
+    expect(send).toHaveBeenCalledExactlyOnceWith("First line\nSecond line\nThird line", [], undefined, { topic: second.id, proposal: proposal(first).proposal }, anyId);
+    expect(field().value).toBe("");
+    expect(form().getAttribute("data-compact")).toBe("true");
+  });
 });
