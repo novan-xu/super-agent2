@@ -170,6 +170,7 @@ export interface StartInput {
   readonly platform: Platform | null;
   readonly requiredMachine?: string | null;
   readonly machinePinned?: boolean | undefined;
+  readonly waitForSlot?: boolean;
   readonly enginePin?: ProgramId | undefined;
   readonly stated: boolean;
   readonly owner: OwnerChoice;
@@ -223,7 +224,7 @@ export function resolveStart(input: StartInput, table: EngineTable, machines: re
     missing.add("machine");
   } else if (chosen === undefined) {
     missing.add("machine");
-  } else if (input.machinePinned === true && chosen.free === 0 && !chosen.loaded) {
+  } else if ((input.machinePinned === true || input.waitForSlot === true) && chosen.free === 0 && !chosen.loaded) {
     missing.add("slot");
   } else if (engine !== null && engineOn(chosen, engine) === undefined) {
     missing.add("engine");

@@ -170,7 +170,7 @@ export type FlowDefinition = z.infer<typeof FlowDefinition>;
 
 export const flowRules = [
   "schema", "duplicate-node", "duplicate-port", "unknown-node", "unknown-port", "port-kind", "port-schema",
-  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module", "workstream", "source",
+  "input-fed-twice", "missing-input", "gate-passthrough", "cycle", "no-trigger", "brain-flow", "module", "workstream", "source", "worker-machines",
 ] as const;
 export const FlowRule = z.enum(flowRules);
 export type FlowRule = z.infer<typeof FlowRule>;
@@ -196,6 +196,16 @@ export function flowOutputs(node: FlowNode): readonly FlowOutputPort[] {
 }
 
 const edgeName = (edge: FlowEdge) => `${edge.from.node}.${edge.from.port} → ${edge.to.node}.${edge.to.port}`;
+
+export function flowWorkerMachines(graph: FlowGraph): string[] {
+  const machines = new Set<string>();
+  for (const node of graph.nodes) {
+    if ((node.kind === "script" || node.kind === "module" || (node.kind === "agent" && node.executor !== "brain")) && node.machine !== undefined) {
+      machines.add(node.machine);
+    }
+  }
+  return [...machines];
+}
 
 export function flowOrder(graph: FlowGraph): { readonly order: string[]; readonly cyclic: string[] } {
   const ids = [...new Set(graph.nodes.map((node) => node.id))];
@@ -296,6 +306,10 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
   if (cyclic.length > 0) problems.push({ rule: "cycle", node: cyclic[0], message: `The graph has a cycle through ${cyclic.join(", ")}.` });
   if (options.runnable === true && !graph.nodes.some((node) => node.kind === "trigger")) {
     problems.push({ rule: "no-trigger", message: "A runnable flow needs at least one trigger." });
+  }
+  const machines = flowWorkerMachines(graph);
+  if (machines.length > 1) {
+    problems.push({ rule: "worker-machines", message: `Worker steps in one flow must use the same machine. Found ${machines.join(", ")}.` });
   }
   const brain = graph.nodes.find((node) => node.kind === "agent" && node.executor === "brain");
   if (brain !== undefined) {

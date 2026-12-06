@@ -1139,7 +1139,7 @@ An edge connects one output port to one input port, an output may feed many inpu
 Checks and approvals pass artifacts through: each of their outputs repeats an input of the same name and kind, so later nodes wait for the gate.
 The graph has no conditional branches; an agent step decides and a check stops the run.
 
-Validation refuses a graph with the failing rule named, from this closed list: `schema`, `duplicate-node`, `duplicate-port`, `unknown-node`, `unknown-port`, `port-kind`, `port-schema`, `input-fed-twice`, `missing-input`, `gate-passthrough`, `cycle`, `no-trigger`, `brain-flow` and `module`.
+Validation refuses a graph with the failing rule named, from this closed list: `schema`, `duplicate-node`, `duplicate-port`, `unknown-node`, `unknown-port`, `port-kind`, `port-schema`, `input-fed-twice`, `missing-input`, `gate-passthrough`, `cycle`, `no-trigger`, `brain-flow`, `module`, `workstream`, `source` and `worker-machines`.
 A required input needs an edge or a default, and `no-trigger` applies only when a revision is confirmed.
 The run order is a topological order that keeps the listed order between independent nodes.
 
@@ -1219,6 +1219,10 @@ It records a pending revision with the brain as its origin and links to the targ
 
 The owner runs the confirmed revision of a flow with 运行 on the canvas, giving the text of any input that asks the owner at run time.
 A run is a light task in the flow's project, recorded in `flow_runs` with the flow, the revision and the inputs, and it starts without a separate 开始.
+If a worker agent, script or module step names a machine, the run ticket requires that machine for every worker step and retry.
+Worker steps in a flow can name at most one machine, and the hub refuses to save or run a revision with conflicting names.
+The ticket on 工单 shows the required machine and why it waits if the named runner is offline or has no free slot.
+Resuming a stopped run uses the machine from the resumed revision.
 Manual and triggered starts and resumes all use the flow's topic, following merges to their destination and reopening archived topics.
 If that topic cannot accept the run, the hub uses the project's flow conversation and creates a new one if needed.
 The hub records the start as activity in the same transaction as the ticket and uses the ticket's topic for the run's messages.

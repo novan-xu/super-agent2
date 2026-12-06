@@ -5318,6 +5318,12 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** The per-flow choice grants consent for that destination and a single press also retrieves flows created on the other installation.
 - **Other options:** Broadcast NAS flows to every paired machine or require a separate push from each installation.
 
+## 2026-12-05 — Required machines for flow runs (#616)
+
+- **Chosen:** Apply the named machine to the whole worker run and refuse a revision that names conflicting worker machines, including an earlier confirmed revision.
+- **Why:** A run uses one runner session and its local artifacts, and an explicit machine must hold for every start, resume and retry.
+- **Other options:** Schedule each step separately and transfer its artifacts between machines.
+
 - **Chosen:** Stage divergent definitions for review, pause triggers on an accepted peer revision, and preserve the peer copy after unlinking or deletion.
 - **Why:** Each installation controls which definition runs locally, and removing one copy preserves the other installation's work.
 - **Other options:** Prefer the latest timestamp, activate imported triggers immediately or propagate deletion.

@@ -3,11 +3,13 @@ import {
   type FlowDefinition,
   type ModuleBundle,
   flowApprovalText,
+  flowWorkerMachines,
   type FlowRun,
   type FlowRunApproval,
   FlowRunInputs,
   type FlowRunPlan,
   type FlowNodeState,
+  type MachineStatus,
   ticketReference,
   type Ticket,
   WorkEvent,
@@ -32,6 +34,7 @@ interface FlowRunOptions {
   readonly clock: Clock;
   readonly flows: Flows;
   readonly tickets: TicketService;
+  readonly machines: () => readonly MachineStatus[];
   readonly message: FlowMessage;
   readonly history?: ((flow: string) => string) | undefined;
   readonly modules?: ((definition: FlowDefinition) => ModuleBundle[]) | undefined;
@@ -65,7 +68,7 @@ export interface FlowRunOutcome {
 
 const DeliveredText = z.object({ text: z.string().nullable() });
 
-export function createFlowRuns({ database, clock, flows, tickets, message, history, modules }: FlowRunOptions): FlowRuns {
+export function createFlowRuns({ database, clock, flows, tickets, machines, message, history, modules }: FlowRunOptions): FlowRuns {
   const { connection } = database;
   const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
@@ -157,9 +160,14 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
       if (revision === null) throw new FlowRefused("Confirm a revision of the flow before running it.", "conflict");
       const selected = flows.revision(flow, revision);
       if (selected === undefined) throw new FlowRefused("The revision to run is missing.", "not_found");
-      if (selected.origin === "peer" && selected.problems.length) throw new FlowRefused(selected.problems.map((item) => item.message).join(" "), "invalid", selected.problems);
+      const problems = selected.origin === "peer" ? selected.problems : selected.problems.filter((item) => item.rule === "worker-machines");
+      if (problems.length > 0) throw new FlowRefused(problems.map((item) => item.message).join(" "), "invalid", problems);
       const definition = selected.definition;
       if (isBrainFlow(definition.graph)) throw new FlowRefused("A flow whose step the brain runs starts only from its trigger.", "conflict");
+      const [requiredMachine] = flowWorkerMachines(definition.graph);
+      const machine = requiredMachine === undefined ? undefined : machines().find((entry) => entry.name === requiredMachine);
+      const system = machine?.report?.platform ?? machine?.system;
+      const platform = system === "darwin" || system === "macos" ? "macos" : system === "win32" || system === "windows" ? "windows" : "any";
       const parsed = FlowRunInputs.safeParse(previous === undefined ? given ?? {} : JSON.parse(previous.inputs));
       if (!parsed.success) throw new FlowRefused("The run's inputs are not valid.", "invalid");
       const missing = definition.graph.nodes.filter((node) => node.kind === "input" && node.source.type === "owner" && (parsed.data[node.id] ?? "").trim() === "");
@@ -177,10 +185,10 @@ export function createFlowRuns({ database, clock, flows, tickets, message, histo
           ...(detail.project !== null && isLocalProjectId(detail.project) && definition.workstream !== undefined ? { workstream: definition.workstream } : {}), issues: [],
           title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
           summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
-          kind: "operation", conversation: topic,
+          kind: "operation", conversation: topic, requiredMachine,
           task: { task: `Run revision ${revision} of the flow ${JSON.stringify(definition.title)} as the runner directs, one step at a time.`, materials: [] },
         });
-        writes.state(id, { kind: "operation", difficulty: "standard", difficultyReason: { en: "A flow run the owner started.", zh: "主人启动的流程运行。" }, platform: "any" });
+        writes.state(id, { kind: "operation", difficulty: "standard", difficultyReason: { en: "A flow run the owner started.", zh: "主人启动的流程运行。" }, platform });
         insert.run(id, flow, revision, JSON.stringify(inputs), resumeOf ?? null, clock.now());
         writes.move(id, "waiting");
         const stored = writes.get(id);
