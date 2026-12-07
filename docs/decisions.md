@@ -5405,7 +5405,8 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 ## 2026-12-07 — Inset phone composer shape and resized WebViews (#620)
 
 - Keep the 55 px estimate for general phone widths and use 62 px for the iPhone Air display class.
-  With the 15 px inset, these yield 40 px and 47 px bottom corners respectively. [ScreenCorners measurements](https://github.com/kylebshr/ScreenCorners)
+  The estimates use [ScreenCorners measurements](https://github.com/kylebshr/ScreenCorners).
+  With the 15 px inset, these yield 40 px and 47 px bottom corners respectively.
   Use a 12 px top radius and enough height for CSS to draw the full bottom arc even for a single line.
   The other option was to keep a half-height pill radius.
 
