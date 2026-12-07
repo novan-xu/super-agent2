@@ -1253,7 +1253,10 @@ In a local project the worker then gets one last turn to update the workstream's
 When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `expected.json` in the run folder, so the run check from the local project rules verifies them.
 
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
-The 流程 page lists the flow's runs with their approval card and colours the canvas nodes by the selected run's states as they change.
+The hub admits one active run per flow across all revisions and start paths, including the resumption of a stopped run.
+A start or resume request made while the flow has a non-terminal ticket receives a conflict naming the active run.
+The flow canvas shows the active run's node states and links to its pending approval even while the owner browses history.
+Once the flow has no active run, the canvas follows the history selection.
 A stopped run can be resumed as a new run of the same revision and inputs, which reuses the finished steps whose outputs are still present, copying the earlier artifacts when they are on the same machine.
 
 ### Module library

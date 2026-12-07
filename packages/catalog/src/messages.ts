@@ -404,6 +404,8 @@ export const messages = {
   "flows.run.comment": "退回意见（可选）",
   "flows.run.decided.approved": "已批准",
   "flows.run.decided.rejected": "已退回：{comment}",
+  "flows.run.active": "当前运行：{reference}",
+  "flows.run.awaitingApproval": "待审批：{reference}",
   "flows.run.showing": "画布显示 {reference} 的节点状态",
   "flows.origin.distillation": "整理",
   "flows.node.relay": "中继",

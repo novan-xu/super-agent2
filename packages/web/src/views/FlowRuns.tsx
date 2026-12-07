@@ -1,10 +1,12 @@
 import { text } from "@super-agent2/catalog";
-import { type FlowApprovalDecision, type FlowRun, type TicketState, ticketStates } from "@super-agent2/protocol";
+import { type FlowApprovalDecision, type FlowNode, type FlowRun, type TicketState, ticketStates } from "@super-agent2/protocol";
 import { useState } from "react";
 
 export interface FlowRunsProps {
   readonly runs: readonly FlowRun[];
+  readonly active: FlowRun | undefined;
   readonly selected: number | null;
+  readonly selectedNodes: readonly FlowNode[] | undefined;
   readonly select: (ticket: number) => void;
   readonly decide: (run: FlowRun, decision: FlowApprovalDecision) => void;
   readonly resume: (run: FlowRun) => void;
@@ -43,11 +45,10 @@ function Approval({ run, decide, busy }: { readonly run: FlowRun; readonly decid
   </section>;
 }
 
-export function FlowRuns({ runs, selected, select, decide, resume, busy }: FlowRunsProps) {
-  const current = runs.find((run) => run.ticket === selected);
+export function FlowRuns({ runs, active, selected, selectedNodes, select, decide, resume, busy }: FlowRunsProps) {
   return <section className="flows-runs" aria-label={text("flows.run.runs")}>
     <h3>{text("flows.run.runs")}</h3>
-    {current !== undefined && waitingApproval(current) ? <Approval key={current.approval!.id} run={current} decide={decide} busy={busy} /> : null}
+    {active !== undefined && waitingApproval(active) ? <Approval key={active.approval!.id} run={active} decide={decide} busy={busy} /> : null}
     {runs.length === 0 ? <p className="muted">{text("flows.run.none")}</p> : <ol>
       {runs.map((run) => <li key={run.ticket}>
         <button type="button" className="flows-run" data-state={run.state} aria-current={run.ticket === selected ? "true" : undefined} onClick={() => select(run.ticket)}>
@@ -59,7 +60,10 @@ export function FlowRuns({ runs, selected, select, decide, resume, busy }: FlowR
           {run.approval?.decision === "approved" ? <span className="muted">{text("flows.run.decided.approved")}</span> : null}
           {run.approval?.decision === "rejected" ? <span className="muted">{text("flows.run.decided.rejected", { comment: run.approval.comment ?? "" })}</span> : null}
         </button>
-        {run.resumable ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-resume" disabled={busy} onClick={() => resume(run)}>{text("flows.run.resume")}</button> : null}
+        {active && run.ticket === selected && run.ticket !== active.ticket && Object.keys(run.nodes).length > 0 ? <ul>
+          {Object.entries(run.nodes).map(([id, state]) => <li key={id}>{selectedNodes?.find((node) => node.id === id)?.title ?? id} · {text(`flows.run.node.${state}`)}</li>)}
+        </ul> : null}
+        {run.resumable ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-resume" disabled={busy || active !== undefined} onClick={() => resume(run)}>{text("flows.run.resume")}</button> : null}
       </li>)}
     </ol>}
   </section>;
