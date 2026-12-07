@@ -5386,3 +5386,18 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - Offer an off-by-default keyboard diagnostics switch on phone Appearance pages and a URL flag.
   The switch works inside an installed web app without an address bar, and the overlay shows layout measurements without sending them anywhere.
   The other option was a URL flag alone.
+
+## 2026-12-06 — Repeated phone keyboard openings and resting composer shape (#620)
+
+- Read the positioning origin in the document and fit the shell to the visible viewport using that measurement.
+  A stale `visualViewport.pageTop` can shift the shell out of view even when the viewport height is correct.
+  Apply the measured top and height directly on viewport events to limit the delay during panning.
+  The other option was to keep the shell at full height and offset only the composer.
+
+- Sample each frame during keyboard transitions and continue sampling at short intervals while the editor is active or the keyboard is visible.
+  Third-party keyboards can change height after the first frame without dispatching a viewport event.
+  The other option was to rely solely on viewport events.
+
+- Use a 55 px estimate for the display corner radius and a 30 px composer inset, giving taller drafts a 25 px radius.
+  Web content cannot read the physical display corner radius.
+  The other option was to reuse the same radius for the single-line pill and taller drafts.
