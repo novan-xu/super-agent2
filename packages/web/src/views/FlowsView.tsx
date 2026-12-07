@@ -13,6 +13,7 @@ import {
   flowInputs,
   flowOrder,
   flowOutputs,
+  openTicketStates,
   type FlowRevisionSummary,
   type FlowRun,
   type FlowApprovalDecision,
@@ -92,6 +93,10 @@ function diffLine(before: FlowDefinition | undefined, after: FlowDefinition | un
   return text("flows.diff", { added: diff.added.length, removed: diff.removed.length, changed: diff.changed.length, edgesAdded: diff.addedEdges.length, edgesRemoved: diff.removedEdges.length });
 }
 
+function activeRunOf(runs: readonly FlowRun[]) {
+  return runs.find((run) => openTicketStates.some((state) => state === run.state));
+}
+
 function stateChip(state: FlowRevisionSummary["state"]): string {
   return state === "pending" ? "z-badge z-badge-variant-warning-light" : state === "confirmed" ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-secondary";
 }
@@ -161,6 +166,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const [syncNotice, setSyncNotice] = useState("");
   const listId = useId();
   const sideId = useId();
+  const activity = useRef<HTMLDivElement>(null);
   const [activityOpen, setActivityOpen] = useState(false);
   const newImporter = useRef<HTMLInputElement>(null);
   const installation = remoteName() ?? "";
@@ -260,11 +266,18 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   useEffect(() => () => topicChanged?.(null), [topicChanged]);
   const [phonePane, setPhonePane] = useState<"flows" | "conversation">("flows");
 
+  const runsRequest = useRef(0);
   const loadRuns = useCallback(async (id: string, choose?: number) => {
+    if (activeFlow.current !== id) return;
+    const request = ++runsRequest.current;
     const answer = await api.runs(id);
     if (!answer.ok || activeFlow.current !== id) return;
+    const active = activeRunOf(answer.value.runs);
+    if (request !== runsRequest.current) return active;
     setRuns(answer.value.runs);
-    setSelectedRun((current) => choose ?? (current !== null && answer.value.runs.some((item) => item.ticket === current) ? current : answer.value.runs[0]?.ticket ?? null));
+    if (active !== undefined) setRunForm(null);
+    setSelectedRun((current) => active?.ticket ?? choose ?? (current !== null && answer.value.runs.some((item) => item.ticket === current) ? current : answer.value.runs[0]?.ticket ?? null));
+    return active;
   }, [api]);
 
   const loadProposals = useCallback(async (id: string) => {
@@ -384,26 +397,32 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const runnable = detail === null || detail.confirmedRevision === null ? undefined : definitions.get(detail.confirmedRevision);
   const unknownProject = detail?.sync?.unknownProject === true;
   const ownerInputs = runnable?.graph.nodes.flatMap((node) => node.kind === "input" && node.source.type === "owner" ? [{ id: node.id, title: node.title, ask: node.source.ask }] : []) ?? [];
-  const startRun = (inputs: Record<string, string>) => detail === null ? undefined : run(async () => {
-    const answer = await api.startRun(detail.id, inputs);
-    if (answer.ok) {
-      setRunForm(null);
-      await loadRuns(detail.id, answer.value.run?.ticket);
+  const activeRun = activeRunOf(runs);
+  const launchRun = async (id: string, request: () => ReturnType<FlowApi["startRun"]>) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const answer = await request();
+      if (activeFlow.current !== id) return;
+      if (answer.ok) {
+        setRunForm(null);
+        await loadRuns(id, answer.value.run?.ticket);
+      } else if (answer.error !== "conflict" || !await loadRuns(id)) {
+        if (activeFlow.current === id) setMessage(answer.reason ?? failure(answer));
+      }
+    } finally {
+      setBusy(false);
     }
-    return answer;
-  });
+  };
+  const startRun = (inputs: Record<string, string>) => detail === null || activeRun !== undefined ? undefined : launchRun(detail.id, () => api.startRun(detail.id, inputs));
   const decideRun = (target: FlowRun, decision: FlowApprovalDecision) => detail === null || target.approval === null ? undefined : run(async () => {
     const answer = await api.decide(target.ticket, target.approval!.id, decision);
     if (answer.ok) await loadRuns(detail.id);
     return answer;
   });
-  const resumeRun = (target: FlowRun) => detail === null ? undefined : run(async () => {
-    const answer = await api.resume(target.ticket);
-    if (answer.ok) await loadRuns(detail.id, answer.value.run?.ticket);
-    return answer;
-  });
+  const resumeRun = (target: FlowRun) => launchRun(target.flow, () => api.resume(target.ticket));
   const currentRun = runs.find((item) => item.ticket === selectedRun);
-  const shownRun = editor.dirty ? undefined : currentRun;
+  const shownRun = activeRun ?? (editor.dirty ? undefined : currentRun);
   const reviewedGraph = shownRun === undefined ? undefined : definitions.get(shownRun.revision)?.graph;
   const runDiff = useMemo(() => flowDiff(reviewedGraph, editor.draft.graph), [reviewedGraph, editor.draft.graph]);
   const newRunNodes = new Set([...runDiff.added, ...runDiff.changed]);
@@ -412,7 +431,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     nodes: Object.fromEntries(Object.entries(shownRun.nodes).filter(([id]) => !newRunNodes.has(id))),
   };
   const unrunEdges = new Set(runDiff.addedEdges.map(flowEdgeKey));
-  const attention = waitingApproval(currentRun) || proposals.some((item) => item.state === "pending");
+  const attention = waitingApproval(activeRun) || proposals.some((item) => item.state === "pending");
   const decideProposal = (card: FlowProposalCard, accept: boolean) => detail === null ? undefined : run(async () => {
     const answer = await api.decideProposal(card.ticket, card.index, accept);
     if (answer.ok) await loadProposals(detail.id);
@@ -539,8 +558,8 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             <div className="flows-actions">
               {readOnly ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-save" disabled={busy || !editor.dirty} onClick={() => void save()}>{text(busy ? "flows.saving" : "flows.save")}</button>}
               {reviewable ? reviewButtons("flows-confirm", "flows-discard") : null}
-              {detail.scheduled ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-run-start" disabled={busy || runnable === undefined || unknownProject}
-                title={runnable === undefined ? text("flows.run.needsConfirm") : undefined}
+              {detail.scheduled ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-run-start" disabled={busy || activeRun !== undefined || runnable === undefined || unknownProject}
+                title={activeRun ? text("flows.run.active", { reference: activeRun.reference }) : runnable === undefined ? text("flows.run.needsConfirm") : undefined}
                 onClick={() => { if (ownerInputs.length === 0) void startRun({}); else setRunForm(Object.fromEntries(ownerInputs.map((input) => [input.id, ""]))); }}>{text("flows.run.start")}</button>}
             </div>
             {readOnly ? null : <details className="flows-more" onKeyDown={closeMenuOnEscape}>
@@ -573,7 +592,13 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             : pending !== undefined && !editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.pendingNotice", { revision: pending.revision, origin: pending.conflict ? text("flows.sync.conflict", { peer: pending.peer ?? "" }) : pending.peer ?? text(`flows.origin.${pending.origin}`) })}</span>
             : detail.confirmedRevision === null ? <span className="z-badge z-badge-variant-secondary">{text("flows.notRunnable")}</span>
               : unknownProject ? null : <span className="z-badge z-badge-variant-primary-light">{text("flows.runnable", { revision: detail.confirmedRevision })}</span>}
-          {shownRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span>}
+          {activeRun ? <button type="button" className="flows-active-run z-badge z-badge-variant-primary-light" onClick={() => {
+            setSelectedRun(activeRun.ticket);
+            dispatch({ type: "select", selected: null });
+            if (window.matchMedia?.("(max-width: 767px)").matches) activity.current?.scrollIntoView?.({ block: "start" });
+            else setActivityOpen(true);
+            if (activity.current) activity.current.scrollTop = 0;
+          }}>{text(waitingApproval(activeRun) ? "flows.run.awaitingApproval" : "flows.run.active", { reference: activeRun.reference })}</button> : shownRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span>}
           {editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.unsaved")}</span> : null}
           {completion === "pending" ? null : <span className={problems.length === 0 ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-destructive-light"}>{problems.length === 0 ? text("flows.valid") : text("flows.problems", { count: problems.length })}</span>}
           {message === null ? null : <span className="z-badge z-badge-variant-destructive-light flows-message">{message}</span>}
@@ -585,11 +610,11 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
           const id = detail.id;
           layoutWrites.current = layoutWrites.current.then(async () => { const answer = await api.layout(id, node, position); if (!answer.ok) setMessage(failure(answer)); });
         }} graph={editor.draft.graph} selected={editor.selected} problems={problems} diff={diff} run={canvasRun} unrunEdges={unrunEdges} dispatch={dispatch} tools={tools} modules={moduleTools} flowId={detail.id} />
-        <div className="flows-activity" data-open={activityOpen}>
+        <div ref={activity} className="flows-activity" data-open={activityOpen}>
           <div className="flows-activity-heading"><strong>{text("flows.activity")}</strong>
             <button type="button" className="sidebar-icon-button" aria-label={text("flows.form.close")} onClick={() => setActivityOpen(false)}><Icon name="x" /></button>
           </div>
-          <FlowRuns runs={runs} selected={selectedRun} select={setSelectedRun} busy={busy}
+          <FlowRuns runs={runs} active={activeRun} selected={selectedRun} selectedNodes={currentRun && definitions.get(currentRun.revision)?.graph.nodes} select={setSelectedRun} busy={busy}
             decide={(target, decision) => void decideRun(target, decision)} resume={(target) => void resumeRun(target)} />
           {distilling ? <FlowProposals proposals={proposals} busy={busy} decide={(card, accept) => void decideProposal(card, accept)} /> : null}
           {schedule === undefined ? null : <div className="flows-schedule-review">

@@ -407,6 +407,21 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   expect(host.querySelectorAll(".flow-edge title")[1]?.textContent).toContain("Dear gardener");
   expect(host.querySelector(".flow-node[data-node='review']")?.classList.contains("run-waiting")).toBe(true);
   expect(host.querySelector(".flow-node[data-node='review'] .flow-node-run")?.textContent).toBe(text("flows.run.node.waiting"));
+  fake.runs.push({ ...fake.runs[0]!, ticket: 2, reference: "AC-2", state: "stopped", nodes: { review: "failed" }, approval: null, resumable: true });
+  await act(async () => root.render(<FlowsView key="reopened" projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  expect(host.querySelector(".flows-run[aria-current=true]")?.textContent).toContain("AA-1");
+  expect(host.querySelector<HTMLButtonElement>(".flows-run-start")?.disabled).toBe(true);
+  expect(host.querySelector<HTMLButtonElement>(".flows-resume")?.disabled).toBe(true);
+  await click(host.querySelector(".flows-run[data-state=stopped]")!);
+  expect(host.querySelector(".flows-run[aria-current=true]")?.textContent).toContain("AC-2");
+  expect(host.querySelector(".flows-run[aria-current=true] + ul")?.textContent).toContain(`Review · ${text("flows.run.node.failed")}`);
+  expect(host.querySelector(".flow-node[data-node=review]")?.classList.contains("run-waiting")).toBe(true);
+  expect(host.querySelector(".flows-active-run")?.textContent).toContain("AA-1");
+  await click(host.querySelector(".flows-active-run")!);
+  expect(host.querySelector(".flows-activity")?.getAttribute("data-open")).toBe("true");
+  expect(host.querySelector(".flows-run[aria-current=true]")?.textContent).toContain("AA-1");
+  await click(host.querySelector(".flows-run[data-state=stopped]")!);
   const approval = host.querySelector(".flows-approval")!;
   expect(approval.textContent).toContain("Dear gardener");
   expect(approval.textContent).toContain("/share/Report.xlsx · 123 字节");
@@ -419,14 +434,62 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   await click(approval.querySelector(".flows-reject")!);
   expect(fake.calls.at(-1)).toBe("decide 1 00000000-0000-4000-8000-0000000000aa false Warmer, please.");
   expect(host.querySelector(".flows-approval")).toBeNull();
-  expect(host.querySelector(".flows-run")?.textContent).toContain(text("flows.run.decided.rejected", { comment: "Warmer, please." }));
+  expect(host.querySelector(".flows-active-run")?.textContent).toBe(text("flows.run.active", { reference: "AA-1" }));
+  expect(host.querySelector(".flows-run[aria-current=true]")?.textContent).toContain(text("flows.run.decided.rejected", { comment: "Warmer, please." }));
 
+  fake.runs.pop();
   fake.runs[0] = { ...fake.runs[0]!, state: "stopped", resumable: true };
   await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api}
     update={{ type: "flows.changed", flow: id, project: "local:rhino" }} />));
   await settle();
   await click(host.querySelector(".flows-resume")!);
   expect(fake.calls.at(-1)).toBe("resume 1");
+});
+
+it("opens the active run after another tab wins a start or resume", async () => {
+  const fake = fakeApi();
+  await fake.api.create("local:rhino", { title: "Letter", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } });
+  await fake.api.confirm(id, 1);
+  await fake.api.startRun(id, {});
+  const first = fake.runs[0]!;
+  fake.runs[0] = { ...first, state: "stopped", resumable: true };
+  const conflict = async () => {
+    fake.runs.push({ ...first, ticket: 2, reference: "AB-2", state: "waiting" });
+    return { ok: false, error: "conflict", reason: "Run AB-2 is already active for this flow." } as const;
+  };
+  const api = { ...fake.api, startRun: conflict, resume: conflict };
+  for (const selector of [".flows-run-start", ".flows-resume"]) {
+    fake.runs.splice(1);
+    await act(async () => root.render(<FlowsView key={selector} projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={api} />));
+    await settle();
+    await click(host.querySelector(selector)!);
+    expect(host.querySelector(".flows-active-run")?.textContent).toContain("AB-2");
+    expect(host.querySelector(".flows-run[aria-current=true]")?.textContent).toContain("AB-2");
+    expect(host.querySelector(".flows-message")).toBeNull();
+  }
+});
+
+it("keeps the new active run when an earlier history refresh arrives late", async () => {
+  const fake = fakeApi();
+  await fake.api.create("local:rhino", { title: "Letter", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } });
+  await fake.api.confirm(id, 1);
+  await fake.api.startRun(id, {});
+  const stopped = { ...fake.runs[0]!, state: "stopped", resumable: true };
+  fake.runs[0] = stopped;
+  const pending = Promise.withResolvers<Awaited<ReturnType<FlowApi["runs"]>>>();
+  const runs = vi.fn(fake.api.runs);
+  const api = { ...fake.api, runs };
+  const refresh = () => act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={api}
+    update={{ type: "flows.changed", flow: id, project: "local:rhino" }} />));
+  await refresh();
+  expect(host.querySelector(".flows-run[aria-current=true]")?.textContent).toContain(stopped.reference);
+  runs.mockReturnValueOnce(pending.promise);
+  await refresh();
+  await fake.api.startRun(id, {});
+  await refresh();
+  await act(async () => pending.resolve({ ok: true, value: { runs: [stopped] } }));
+  expect(host.querySelector(".flows-run[aria-current=true]")?.textContent).toContain("AA-2");
+  expect(host.querySelector<HTMLButtonElement>(".flows-run-start")?.disabled).toBe(true);
 });
 
 it("lists every flow on the all tab with its triggers, filters by trigger and pauses and deletes a scheduled flow", async () => {

@@ -120,6 +120,51 @@ async function startRun(flow: string, inputs: Record<string, string> = { brief: 
 }
 
 describe("flow runs", () => {
+  it("admits one concurrent start and names the active run when another start or resume is refused", async () => {
+    const flow = confirmedFlow();
+    const previous = await startRun(flow);
+    expect((await call("POST", `/api/tickets/${previous.ticket}/stop`, {})).status).toBe(202);
+    const changed = hub.flows.propose(flow, { title: "Another letter", graph }, "editor");
+    hub.flows.confirm(flow, changed.revision);
+
+    const observed: string[] = [];
+    const unsubscribe = hub.flows.subscribe((id) => observed.push(id));
+    const start = () => call("POST", `/api/flows/${flow}/runs`, { inputs: { brief: "Write once." } });
+    const responses = await Promise.all([start(), start()]);
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    const active = hub.flowRuns.list(flow)[0]!;
+    expect(active).toMatchObject({ state: "waiting", revision: 2 });
+    expect(await responses.find((response) => response.status === 409)!.json()).toMatchObject({ reason: expect.stringContaining(active.reference) });
+    const resume = await call("POST", `/api/flows/runs/${previous.ticket}/resume`, {});
+    expect(resume.status).toBe(409);
+    expect(await resume.json()).toMatchObject({ reason: expect.stringContaining(active.reference) });
+    expect(hub.flowRuns.list(flow)).toHaveLength(2);
+    expect(observed).toContain(flow);
+
+    const other = await startRun(confirmedFlow());
+    expect(other.state).toBe("waiting");
+    observed.length = 0;
+    expect((await call("POST", `/api/tickets/${active.ticket}/stop`, {})).status).toBe(202);
+    expect(observed).toContain(flow);
+    unsubscribe();
+    expect((await startRun(flow)).revision).toBe(2);
+  });
+
+  it("finds a stuck run outside the recent history window", async () => {
+    const flow = confirmedFlow();
+    const inputs = { brief: "Keep the letter." };
+    const oldest = hub.flowRuns.start(flow, inputs);
+    hub.tickets.change((writes) => writes.move(oldest.id, "stopped"));
+    for (let index = 0; index < 50; index++) {
+      const newer = hub.flowRuns.start(flow, inputs);
+      hub.tickets.change((writes) => writes.move(newer.id, "stopped"));
+    }
+    hub.database.connection.prepare("UPDATE tickets SET state = 'stuck', ended_at = NULL WHERE id = ?").run(oldest.id);
+    expect(hub.flowRuns.active(flow)).toBe(true);
+    expect(hub.flowRuns.list(flow).at(-1)).toMatchObject({ ticket: oldest.id, state: "stuck" });
+    expect(() => hub.flowRuns.start(flow, inputs)).toThrow(hub.flowRuns.run(oldest.id)!.reference);
+  });
+
   it("assigns the named machine even when another runner has more free slots", async () => {
     const air = connectRunner("macbook-air");
     const mini = connectRunner("mac-mini", 1);
@@ -271,6 +316,7 @@ describe("flow runs", () => {
     const flow = confirmedFlow();
     const topic = hub.flows.topicOf(flow);
     const run = await startRun(flow);
+    expect((await call("POST", `/api/tickets/${run.ticket}/stop`, {})).status).toBe(202);
     hub.database.connection.prepare("UPDATE tickets SET code = 'zz' WHERE id = ?").run(run.ticket);
     expect(hub.conversations.archive(topic).ok).toBe(true);
     const response = await call("POST", `/api/flows/${flow}/runs`, { inputs: { brief: "Try again." } });
