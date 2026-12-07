@@ -35,7 +35,7 @@ import { Ajv, type ErrorObject } from "ajv";
 import { Ajv2019 } from "ajv/dist/2019.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { withoutCredentials } from "./identity.js";
-import type { LocalRunManifest, ManifestEntry, ProtectedEntry } from "./local-project-run.js";
+import type { LocalRunManifest, ManifestEntry } from "./local-project-run.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -371,7 +371,6 @@ export interface RunCheckInput {
   readonly manifest: LocalRunManifest;
   readonly changes: RunChanges;
   readonly writeBacks?: readonly SourceWriteBack[];
-  readonly protectedNow: readonly ProtectedEntry[];
   readonly options: CheckOptions;
   readonly log?: LogTexts;
 }
@@ -428,21 +427,6 @@ export function checkRunPaths(project: LocalProjectFileType, run: string, change
     }
   }
   return result("writable-paths", problems);
-}
-
-export function checkProtected(before: readonly ProtectedEntry[], now: readonly ProtectedEntry[]): LocalCheckResult {
-  const current = new Map(now.map((entry) => [entry.path, entry]));
-  const problems = before.flatMap((entry) => {
-    const later = current.get(entry.path);
-    if (later === undefined) return [];
-    if (entry.state !== later.state) {
-      return [`${entry.path}: protected, and it ${later.state === "missing" ? "was deleted" : entry.state === "missing" ? "appeared" : "changed its kind"} during the run`];
-    }
-    if (entry.state !== "file") return [];
-    const differs = entry.hash !== null && later.hash !== null ? entry.hash !== later.hash : entry.size !== later.size || entry.modified !== later.modified;
-    return differs ? [`${entry.path}: protected, and its content changed during the run`] : [];
-  });
-  return result("protected", problems);
 }
 
 async function hashOf(path: string): Promise<string> {
@@ -592,16 +576,12 @@ export async function runCheck(input: RunCheckInput): Promise<LocalCheckResult[]
   const built: LocalCheckResult[] = project === undefined
     ? [result("writable-paths", [`${localProjectFile}: missing or not valid, so the run's paths cannot be checked`])]
     : [checkRunPaths(project, run, other, workstream)];
-  const unchanged = manifest.protected.filter((entry) => !writes.has(resolve(root, entry.path)));
-  const problems = checkProtected(unchanged, input.protectedNow).problems;
-  const backups: string[] = [];
-  for (const { target, before, after, backup } of writes.values()) {
-    if (!await matchesHash(target, after)) problems.push(`${target}: protected, and its content differs from the approved write-back`);
-    if (!await matchesHash(join(root, backup), before)) backups.push(`${backup}: the backup of ${target} is missing or differs from its original hash`);
-  }
-  built.push(result("protected", problems));
   if (project !== undefined) {
     const binaries = await checkBackups(root, run, project, manifest, other.untracked);
+    const backups: string[] = [];
+    for (const { target, before, backup } of writes.values()) {
+      if (!await matchesHash(join(root, backup), before)) backups.push(`${backup}: the backup of ${target} is missing or differs from its original hash`);
+    }
     built.push(result(binaries.name, [...binaries.problems, ...backups]));
   }
   built.push(checkRunRecord(root, run, workstream), checkStatusUpdated(changes, workstream), checkLogUpdated(changes, workstream, input.log), checkExpectedOutputs(root, run, workstream));

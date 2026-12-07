@@ -449,7 +449,7 @@ export function localProjectLines(place: TaskPlace): string[] {
     "The run check holds you to .superagent2/project.json and .superagent2/check.json:",
     "- Change only the writable paths, and never the read-only ones.",
     "- Under the append-only paths, such as inputs, you may add new files and folders, but never change or delete a file that was there before.",
-    "- The protected files keep their content.",
+    "- Leave protected originals untouched during offline work.",
     `- Before you change or delete a binary file outside Git that existed before the run, copy it unchanged to .superagent2/backup/${project.run}/ under the same relative path.`,
     `- Update ${docs}/status.md${workstream === null ? "." : `, and append to ${docs}/log.md without changing its earlier entries.`}`,
     `- If ${project.folder}/expected.json lists expected outputs, each exists in the run folder and validates against its schema.`,

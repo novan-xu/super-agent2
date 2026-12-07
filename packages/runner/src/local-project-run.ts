@@ -8,6 +8,8 @@ import {
   clipChecks,
   clipRunChanges,
   failuresOf,
+  type LocalProtectedChange,
+  LocalProtectedSnapshot,
   localProjectFile,
   LocalProjectId,
   type LocalProjectTarget,
@@ -84,14 +86,10 @@ export const ManifestEntry = z.object({
 });
 export type ManifestEntry = z.infer<typeof ManifestEntry>;
 
-export const ProtectedEntry = z.object({
+const ProtectedEntry = LocalProtectedSnapshot.extend({
   path: z.string().min(1),
-  state: z.enum(["file", "missing", "other"]),
-  size: z.number().int().nonnegative().nullable(),
-  modified: z.number().int().nullable(),
-  hash: z.string().nullable(),
 });
-export type ProtectedEntry = z.infer<typeof ProtectedEntry>;
+type ProtectedEntry = z.infer<typeof ProtectedEntry>;
 
 export const DirtyEntry = z.object({ path: z.string().min(1), hash: z.string().nullable() });
 export type DirtyEntry = z.infer<typeof DirtyEntry>;
@@ -265,9 +263,9 @@ export async function manifestOf(root: string, paths: readonly string[], known: 
   return entries;
 }
 
-export async function protectedEntries(root: string, paths: readonly string[], known: ReadonlyMap<string, ProtectedEntry> = new Map(), hashLimit = manifestHashLimit): Promise<ProtectedEntry[]> {
+async function protectedEntries(root: string, paths: readonly string[], known: ReadonlyMap<string, ProtectedEntry>, hashLimit = manifestHashLimit): Promise<ProtectedEntry[]> {
   const entries: ProtectedEntry[] = [];
-  for (const path of paths) {
+  for (const path of new Set(paths)) {
     const full = isAbsolute(path) ? path : join(root, ...path.split("/"));
     let stat;
     try {
@@ -285,10 +283,22 @@ export async function protectedEntries(root: string, paths: readonly string[], k
     const previous = known.get(path);
     const hash = previous !== undefined && previous.state === "file" && previous.size === size && previous.modified === modified
       ? previous.hash
-      : size <= hashLimit ? await hashFile(full) : null;
+      : size <= hashLimit ? await hashFile(full).catch(() => null) : null;
     entries.push({ path, state: "file", size, modified, hash });
   }
   return entries;
+}
+
+async function protectedChanges(root: string, manifest: LocalRunManifest): Promise<LocalProtectedChange[]> {
+  const earlier = new Map(manifest.protected.map((entry) => [entry.path, entry]));
+  const current = await protectedEntries(root, [...earlier.keys()], earlier, manifest.hashLimit);
+  return current.flatMap(({ path, ...after }) => {
+    const { path: _, ...before } = earlier.get(path)!;
+    const differs = before.state !== after.state || (before.state === "file" && (
+      before.hash !== null && after.hash !== null ? before.hash !== after.hash : before.size !== after.size || before.modified !== after.modified
+    ));
+    return differs ? [{ path, before, after }] : [];
+  });
 }
 
 export function sourceFiles(root: string, sources: readonly LocalSource[]): string[] {
@@ -604,7 +614,7 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
     const cache = previousManifest(root, run);
     const files = await manifestOf(root, await untrackedFiles(git, root, scope), new Map((cache?.files ?? []).map((entry) => [entry.path, entry])));
     const chosen = given.sources === undefined || given.sources === "all" ? declaration.sources : declaration.sources.filter((source) => (given.sources as readonly string[]).includes(source.name));
-    const guarded = await protectedEntries(root, [...protectedPaths(root), ...sourceFiles(root, chosen)], new Map((cache?.protected ?? []).map((entry) => [entry.path, entry])));
+    const guarded = await protectedEntries(root, [...protectedPaths(root), ...sourceFiles(root, declaration.sources)], new Map((cache?.protected ?? []).map((entry) => [entry.path, entry])));
     const idle = workstream === null ? [] : otherFolders(root, workstream).filter((path) => !scope.others.includes(path));
     const others = idle.length === 0 ? [] : split(await git.must(["ls-files", "-z", "--others", "--", ...idle.map(literal)], root));
     const manifest: LocalRunManifest = { schema: localRunSchemaVersion, run, base: prepared.base, workstream, hashLimit: manifestHashLimit, files, protected: guarded, dirty: prepared.dirty, others };
@@ -686,6 +696,7 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
     await stage(git, root, specs, state.largeFileBytes);
     const manifest = readManifest(root, run);
     const { tracked, untracked } = await runChanges(git, root, manifest, state.ticket);
+    const observed = await protectedChanges(root, manifest);
     const title = given.title.replace(/\s+/g, " ").trim().slice(0, 150);
     const record: LocalRunRecord = {
       schema: localRunSchemaVersion,
@@ -701,6 +712,7 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
       commits: { owner: state.ownerChanges, base },
       tracked,
       untracked,
+      ...(observed.length === 0 ? {} : { protectedChanges: observed }),
       ...(given.writeBacks?.length ? { writeBacks: [...given.writeBacks] } : {}),
       ...(state.sources.length === 0 ? {} : { sources: state.sources }),
     };
@@ -709,9 +721,8 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
     const recordFile = join(folder, localRunRecordFile);
     const earlier = earlierFailures(recordFile);
     writeFileSync(recordFile, `${JSON.stringify(earlier.length === 0 ? record : { ...record, failures: earlier }, null, 2)}\n`);
-    const protectedNow = await protectedEntries(root, manifest.protected.map((entry) => entry.path), new Map(manifest.protected.map((entry) => [entry.path, entry])), manifest.hashLimit);
     const log = await logTexts(git, root, base, state.workstream);
-    const checks = checksOf(await runCheck({ root, run, manifest, changes: { tracked, untracked }, protectedNow, options: given.checks, writeBacks: given.writeBacks ?? [], log }));
+    const checks = checksOf(await runCheck({ root, run, manifest, changes: { tracked, untracked }, options: given.checks, writeBacks: given.writeBacks ?? [], log }));
     const failures = mergeFailures(earlier, failuresOf(checks));
     writeFileSync(recordFile, `${JSON.stringify({ ...record, checks, ...(failures.length === 0 ? {} : { failures }) }, null, 2)}\n`);
     if (!checks.passed) return { ok: false, checks };

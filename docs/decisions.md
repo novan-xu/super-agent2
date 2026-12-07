@@ -5411,3 +5411,18 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - Keep the existing trigger delivery rules while enforcing one active run at the point of creation.
   Timed triggers skip with a notice, service requests coalesce into one follow-up, and folder and completion events run in order so distinct inputs reach their flow.
   Skipping every event received during a run would discard input files and follow-up requests.
+
+## 2026-12-07 — Record protected saves in local project runs (#632)
+
+- **Chosen:** Record observed differences in protected paths and registered source files in `run.json` as audit data.
+  This supersedes the earlier decision to fail the run check when a registered source changed in place.
+- **Why:** The owner saves open models as part of normal work, and file snapshots cannot attribute a change to a person or tool.
+- **Other options:** Keep failing on any observed difference, or discard the observations entirely.
+
+- **Chosen:** Snapshot every registered original for the audit while keeping flow copies limited to their selected sources.
+- **Why:** The owner can save another registered model during a flow, and the audit can record that save without copying the model.
+- **Other options:** Limit the audit to the same sources the flow copies, which scans fewer files on network shares.
+
+- **Chosen:** Verify approved replacement bytes at write time and use a completed write-back receipt on retry.
+- **Why:** The approval applies to the runner's replacement, and an owner save after that replacement is normal project activity.
+- **Other options:** Require the approved content again at hand-back and on every retry of a completed batch.

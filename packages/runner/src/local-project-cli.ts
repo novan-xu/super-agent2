@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { checksOf, type LocalCheckResult, type SourceWriteBack, LocalRunName, LocalRunRecord, localRunRecordFile, runFolderPath } from "@super-agent2/protocol";
 import { type CommandRunner, projectCheck, runCheck } from "./local-project-check.js";
-import { logTexts, manifestPathOf, protectedEntries, readManifest, runChanges } from "./local-project-run.js";
+import { logTexts, manifestPathOf, readManifest, runChanges } from "./local-project-run.js";
 import { type Environment, projectGitProgram, withProjectGit } from "./project-git.js";
 
 export const projectUsage: readonly string[] = [
@@ -77,10 +77,9 @@ export async function projectCli(args: readonly string[], options: ProjectCliOpt
     const results = await withProjectGit({ platform: options.platform, environment: options.environment }, program, async (git) => {
       const manifest = readManifest(root, run);
       const changes = await runChanges(git, root, manifest);
-      const protectedNow = await protectedEntries(root, manifest.protected.map((entry) => entry.path), new Map(manifest.protected.map((entry) => [entry.path, entry])), manifest.hashLimit);
       const log = await logTexts(git, root, manifest.base, manifest.workstream);
       const record = await git.run(["show", `HEAD:${runFolderPath(manifest.workstream, run)}/${localRunRecordFile}`], root);
-      return runCheck({ root, run, manifest, changes, protectedNow, options: checks, log, writeBacks: record.code === 0 ? recordedWrites(record.stdout) : [] });
+      return runCheck({ root, run, manifest, changes, options: checks, log, writeBacks: record.code === 0 ? recordedWrites(record.stdout) : [] });
     });
     checkLines(results).forEach(options.say);
     return checksOf(results).passed ? 0 : 1;

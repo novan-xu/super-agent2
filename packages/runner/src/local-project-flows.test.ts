@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { checkReport, FlowRunPlan, LocalProjectFile, localProjectFile, neverDeleted, projectEditsOf } from "@super-agent2/protocol";
+import { checkReport, FlowRunPlan, LocalProjectFile, localProjectFile, LocalRunRecord, neverDeleted, projectEditsOf } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { archiveRuns, deletionCandidates, deletionProposal, runFlowBuiltin } from "./distillation.js";
 import { advanceFlow, type FlowPlace, initialFlowState } from "./flow-engine.js";
@@ -111,7 +111,7 @@ describe("flows bound to a workstream", () => {
     expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toContain(`${eps}/deliverables/wireframe-check.txt`);
   });
 
-  it("copies only the sources a flow references", async () => {
+  it("copies only the sources a flow references and records saves to other registered originals", async () => {
     const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
     mkdirSync(join(root, "Models"));
     writeFileSync(join(root, "Models", "a.3dm"), "a");
@@ -120,6 +120,15 @@ describe("flows bound to a workstream", () => {
     const state = await opened(2, { sources: ["models"] });
     expect(state.sources.map((source) => source.name)).toEqual(["models"]);
     expect(existsSync(join(path, "inputs", "_sources", "wireframe"))).toBe(false);
+    const original = join(root, "MET - Wireframe.3dm");
+    writeFileSync(original, "wireframe saved during the flow");
+    workIn("The models were checked.");
+    const done = await finished(state);
+    expect(done.ok ? "" : checkReport(done.checks)).toBe("");
+    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    expect(record.protectedChanges).toMatchObject([
+      { path: original, before: { size: 12 }, after: { size: 31 } },
+    ]);
   });
 });
 

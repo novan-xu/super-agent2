@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { localProjectFile, localProjectFileFor } from "@super-agent2/protocol";
@@ -50,8 +50,12 @@ it("backs up changed originals, retains untouched files and can replay a complet
   }
   expect(statSync(join(share, "same.3dm")).mtimeMs).toBe(unchanged.mtimeMs);
   expect(read(share, "notes.txt")).toBe("original");
+  write(share, "a.3dm", "saved again by the owner");
+  write(share, "same.3dm", "also saved by the owner");
   const restored = files.map((file) => WriteBackFile.parse(JSON.parse(JSON.stringify(file))));
   expect(await applyWriteBack(context, restored)).toEqual(records);
+  expect(read(share, "a.3dm")).toBe("saved again by the owner");
+  expect(read(share, "same.3dm")).toBe("also saved by the owner");
 });
 
 it("refuses a later conflicting file before replacing the first, even with matching metadata", async () => {
@@ -77,6 +81,18 @@ it("refuses a changed artifact, an excluded name and a forged copy manifest", as
   record.files.push({ ...record.files[0], path: "notes.txt" });
   write(copy, "source.json", JSON.stringify(record));
   await expect(plan()).rejects.toThrow("conflicting copy manifest");
+});
+
+it("fails when the bytes installed at write time differ from the approved replacement", async () => {
+  const files = await plan();
+  const active = () => {
+    const stage = readdirSync(share).find((name) => name.startsWith(".sa2-write-"))!;
+    write(share, `${stage}/replacement`, "altered");
+    return true;
+  };
+  await expect(applyWriteBack({ ...context, active }, files)).rejects.toThrow("Write-back verification failed");
+  expect(read(share, "floor/b.3dm")).toBe("original");
+  expect(read(context.root, files[0]!.backup)).toBe("original");
 });
 
 it("rolls back an earlier replacement when the run stops before the next replacement", async () => {
