@@ -5402,6 +5402,18 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   Web content cannot read the physical display corner radius.
   The other option was to reuse the same radius for the single-line pill and taller drafts.
 
+## 2026-12-07 — Inset phone composer shape and resized WebViews (#620)
+
+- Keep the 55 px estimate for general phone widths and use 62 px for the iPhone Air display class.
+  The estimates use [ScreenCorners measurements](https://github.com/kylebshr/ScreenCorners).
+  With the 15 px inset, these yield 40 px and 47 px bottom corners respectively.
+  Use a 12 px top radius and enough height for CSS to draw the full bottom arc even for a single line.
+  The other option was to keep a half-height pill radius.
+
+- Use the layout viewport as the keyboard boundary when both layout height readings shrink from their resting size.
+  This covers hosts that already resize their WebView and still report stale or additional visual viewport offsets.
+  The other option was to use the visual viewport for all browser hosts.
+
 ## 2026-12-07 — One active run per flow (#629)
 
 - Keep the canvas and approval controls on the active run while the owner selects a historical run.

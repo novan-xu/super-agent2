@@ -94,10 +94,20 @@
     scrollbar-gutter: auto;
   }
   .conv-main > .composer-wrap > .composer {
-    border-radius: calc(var(--phone-display-corner) - var(--phone-composer-inset));
+    --phone-composer-bottom-radius: calc(var(--phone-display-corner) - var(--phone-composer-inset));
+    border-radius: var(--phone-composer-bottom-radius);
   }
   .conv-main > .composer-wrap > .composer[data-compact]:not([data-multiline]) {
     border-radius: var(--radius-pill);
+  }
+  #app:not([data-keyboard-open]) .conv-main > .composer-wrap > .composer {
+    --phone-composer-top-radius: 12px;
+    padding-inline: 14px;
+    border-radius: var(--phone-composer-top-radius) var(--phone-composer-top-radius)
+      var(--phone-composer-bottom-radius) var(--phone-composer-bottom-radius);
+  }
+  #app:not([data-keyboard-open]) .conv-main > .composer-wrap > .composer[data-compact] {
+    min-height: calc(var(--phone-composer-top-radius) + var(--phone-composer-bottom-radius));
   }
   .composer { padding: var(--space-2); }
 }

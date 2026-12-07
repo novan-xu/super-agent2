@@ -52,11 +52,15 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
   const inset = phone ? await simulateSafeArea(page) : undefined;
   await field.blur();
   await page.evaluate(nextFrame);
+  if (phone) {
+    await page.waitForFunction(({ width, height }) => {
+      const composer = [...document.querySelectorAll(".conv-main .composer")].find((element) => element.getClientRects().length > 0);
+      const box = composer?.getBoundingClientRect();
+      return box && [box.left, width - box.right, height - box.bottom].every((inset) => Math.abs(inset - 15) <= 1);
+    }, viewport, { timeout: 800 });
+  }
   const before = await bounds(composer);
   const menuBefore = phone ? await bounds(menu) : undefined;
-  if (phone && [before.x, viewport.width - before.x - before.width, viewport.height - before.y - before.height].some((inset) => Math.abs(inset - 30) > 1)) {
-    throw new Error(`The closed phone composer does not have equal 30px insets (${JSON.stringify(before)})`);
-  }
   const checkGeometry = async (top: number | null, bottom: number) => {
     try {
       await page.waitForFunction(({ top, bottom, menuTop }) => {
@@ -73,6 +77,7 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
       const state = await field.evaluate((element) => ({
         focused: element === document.activeElement,
         innerHeight: window.innerHeight,
+        layoutHeight: document.documentElement.clientHeight,
         viewport: { height: visualViewport!.height, top: visualViewport!.offsetTop, scale: visualViewport!.scale },
         viewportStyle: document.getElementById("app")!.getAttribute("style"),
         origin: document.querySelector(".keyboard-viewport-origin")?.getBoundingClientRect().top,
@@ -120,6 +125,15 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
     await page.setViewportSize({ width: viewport.width, height: keyboardHeight });
     await page.evaluate(nextFrame);
     await checkDocked(0);
+    await field.focus();
+    await setVisualViewport(page, keyboardHeight - 320, keyboardHeight - 44, 1, "resize", keyboardHeight - 44);
+    await checkDocked(0);
+    const stream = await bounds(page.locator(".conv-main > .stream:visible").first());
+    if (stream.y < 0 || stream.height <= 0) throw new Error("The conversation is outside the resized WebView");
+    await setVisualViewport(page, viewport.height, keyboardHeight - 44);
+    await checkDocked(0);
+    await field.blur();
+    await resetVisualViewport(page);
     await page.setViewportSize(viewport);
     await page.evaluate(nextFrame);
     await checkClosed();

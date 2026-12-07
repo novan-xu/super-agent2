@@ -1257,28 +1257,31 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   const destination = page.locator(".conv-bar .phone-destination:not(:disabled)");
   await destination.waitFor();
   if (await composer.locator("select").count() || await page.locator(".tabbar").count()) throw new Error("Old phone conversation controls are present");
-  const pill = async () => {
+  const singleRow = async () => {
     const [form, input, attach, send] = await Promise.all([
       composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-send").boundingBox(),
     ]);
-    if (!form || !input || !attach || !send || form.height > 48 || attach.height < 32 || send.height < 32
+    if (!form || !input || !attach || !send || form.height !== 52 || attach.height < 32 || send.height < 32
       || Math.abs(attach.y + attach.height / 2 - input.y - input.height / 2) > 1
       || Math.abs(send.y - attach.y) > 1 || attach.x >= input.x || input.x >= send.x) {
-      throw new Error(`The phone composer is not a single-row pill (${JSON.stringify({ form, input, attach, send })})`);
+      throw new Error(`The closed phone composer is not a single row (${JSON.stringify({ form, input, attach, send })})`);
     }
-    const radius = await composer.evaluate((element) => parseFloat(getComputedStyle(element).borderBottomLeftRadius));
-    if (radius < form.height / 2) throw new Error(`The single-row phone composer is not fully rounded (${radius}px)`);
+    const radii = await composer.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius];
+    });
+    if (radii.join(" ") !== "12px 12px 40px 40px") throw new Error(`The single-row composer does not match the inset phone corners (${radii.join(" ")})`);
   };
-  await pill();
+  await singleRow();
   await destination.click();
   await page.getByRole("menuitemradio", { name: "新话题" }).click();
   if (await destination.textContent() !== "新话题") throw new Error("Picking a new topic did not change the phone destination");
   await field.fill("First line");
-  await pill();
+  await singleRow();
   const message = "First line\nSecond line\nThird line";
   await field.fill(message);
-  await page.waitForFunction(() => (document.querySelector(".conv-main form.composer")?.getBoundingClientRect().height ?? 0) > 48);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector(".conv-main form.composer")!).borderBottomLeftRadius === "25px", undefined, { timeout: 3000 });
+  await page.waitForFunction(() => (document.querySelector(".conv-main form.composer")?.getBoundingClientRect().height ?? 0) > 52);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".conv-main form.composer")!).borderBottomLeftRadius === "40px", undefined, { timeout: 3000 });
   await page.reload({ waitUntil: "domcontentloaded" });
   await destination.waitFor();
   if (await destination.textContent() !== "新话题" || await field.inputValue() !== message) throw new Error("The phone draft or its destination did not survive reload");
@@ -1294,7 +1297,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   });
   await composer.locator(".composer-send").click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".conv-main form.composer textarea")?.value === "");
-  await pill();
+  await singleRow();
 }
 
 async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise<void> {
