@@ -18,7 +18,7 @@ import {
   StreamEntry,
   type StreamMessage,
 } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Brain, type BrainOptions, createBrain } from "./brain.js";
 import { createHubLink, type HubLink, type Schedule } from "./link.js";
 import { claudeAdapter, codexAdapter, type OpenOptions } from "@super-agent2/programs";
@@ -89,7 +89,7 @@ function hubUrl(): string {
 
 function startBrain(
   order: readonly Provider[] = ["gpt", "claude", "deepseek"],
-  settings: Pick<BrainOptions, "idleMilliseconds" | "schedule" | "maximumOpen"> = {},
+  settings: Partial<Pick<BrainOptions, "adapters" | "idleMilliseconds" | "schedule" | "maximumOpen">> = {},
 ): Brain {
   link = createHubLink({ hubUrl: hubUrl(), token, schedule: manualSchedule, reconnectDelay: 0 });
   brain = createBrain({
@@ -309,11 +309,7 @@ describe("brain usage accounting", () => {
       : fakeClaudeSource.replace('subtype: "success", is_error: false, user_message_uuids: uuids, ...extra', 'subtype: "success", is_error: false, user_message_uuids: uuids, usage: { input_tokens: 40, cache_read_input_tokens: 60, output_tokens: 12 }, ...extra');
     const settings = { program: writeFake(dataDir, `${provider}.mjs`, source), model: "test-model", effort: "high", environment: { ...process.env, FAKE_LOG: join(dataDir, "program.log") }, clock };
     const adapter = provider === "gpt" ? codexAdapter(settings) : claudeAdapter(settings);
-    link = createHubLink({ hubUrl: hubUrl(), token, schedule: manualSchedule });
-    brain = createBrain({ adapters: new Map([[provider, adapter]]), order: [provider], transport: link, clock, tools: { url: `${hubUrl()}${brainToolsPath}`, token }, workspace: dataDir });
-    const current = brain;
-    link.bind({ receive: (message) => current.receive(message), running: () => current.running() });
-    link.connect();
+    startBrain([provider], { adapters: new Map([[provider, adapter]]) });
     const topic = await newConversation();
     await say(topic.id, "Record usage");
     await turnEnded(topic.id, 1);
@@ -1045,6 +1041,57 @@ describe("the brain's session", () => {
 });
 
 describe("topic corrections across the brain link", () => {
+  it.each(["queued cancellation", "interrupt deadline", "owner stop"] as const)("releases the moved input and its follow-up on %s", async (ending) => {
+    const hub = await startHub();
+    const source = await newConversation();
+    const destination = await newConversation();
+    const settings = {
+      program: writeFake(dataDir, "claude.mjs", fakeClaudeSource), model: "test-model", effort: "high", clock,
+      environment: { ...process.env, FAKE_LOG: join(dataDir, "claude.log") },
+    };
+    const queued = claudeAdapter({
+      ...settings, environment: { ...settings.environment, FAKE_QUEUE_INPUTS: "1", FAKE_IGNORE_INTERRUPT: ending === "queued cancellation" ? undefined : "1" },
+    });
+    const open = vi.spyOn(queued, "open");
+    const answering = claudeAdapter(settings);
+    const deadline = Promise.withResolvers<{ expire: () => void; delay: number }>();
+    const cancelDeadline = vi.fn();
+    const schedule = vi.fn<Schedule>(() => () => undefined).mockImplementationOnce((expire, delay) => {
+      deadline.resolve({ expire, delay });
+      return cancelDeadline;
+    });
+    const current = startBrain(["claude"], {
+      adapters: new Map([["claude", {
+        ...answering,
+        open: (options, listener) => (options.tools?.conversation === source.id ? queued : answering).open(options, listener),
+      }]]),
+      schedule,
+    });
+
+    const original = await sayInStream({ topic: source.id, text: "A misplaced request" });
+    await until(() => lastTurn(source.id)?.state === "running");
+    await current.settled();
+    const pid = open.mock.results[0]?.value.processId?.();
+    expect(pid).toEqual(expect.any(Number));
+    expect(hub.conversations.move(original.entry.id, destination.id).ok).toBe(true);
+    const followUp = hub.conversations.send(destination.id, "A follow-up to the moved request")!;
+    expect(detail(destination.id).entries).toMatchObject([{ id: original.entry.id, taken: false }, { id: followUp.id, taken: false }]);
+
+    const { expire, delay } = await deadline.promise;
+    expect(delay).toBe(20_000);
+    if (ending === "interrupt deadline") expire();
+    if (ending === "owner stop") {
+      const response = await owner(`/api/conversations/${source.id}/interrupt`, { method: "POST", body: "{}" });
+      expect(response.status).toBe(202);
+    }
+    expect((await turnEnded(source.id, 1))[0]?.state).toBe("interrupted");
+    await until(() => detail(destination.id).entries.some((entry) => entry.id === followUp.id && entry.kind === "owner" && entry.taken));
+    expect(detail(destination.id).entries.filter((entry) => entry.kind === "owner")).toMatchObject([{ id: original.entry.id, taken: true }, { id: followUp.id, taken: true }]);
+    await current.settled();
+    expect(cancelDeadline).toHaveBeenCalledOnce();
+    expect(() => process.kill(pid!, 0)).toThrow();
+  });
+
   it("moves the original input during an answer and starts the destination after the source stops", async () => {
     const hub = await startHub();
     programs.gpt.steering = false;
