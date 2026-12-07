@@ -12,17 +12,17 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 }
 
-async function setVisualViewport(page: Page, height: number, offsetTop: number, scale = 1, event = "resize") {
-  await page.evaluate(({ height, offsetTop, scale, event }) => {
+async function setVisualViewport(page: Page, height: number, offsetTop: number, scale = 1, event: string | null = "resize", pageTop?: number) {
+  await page.evaluate(({ height, offsetTop, scale, event, pageTop }) => {
     const viewport = window.visualViewport!;
     Object.defineProperties(viewport, {
       height: { configurable: true, value: height },
       offsetTop: { configurable: true, value: offsetTop },
-      pageTop: { configurable: true, get: () => offsetTop + scrollY },
+      pageTop: { configurable: true, get: () => pageTop ?? offsetTop + scrollY },
       scale: { configurable: true, value: scale },
     });
-    viewport.dispatchEvent(new Event(event));
-  }, { height, offsetTop, scale, event });
+    if (event !== null) viewport.dispatchEvent(new Event(event));
+  }, { height, offsetTop, scale, event, pageTop });
   await page.evaluate(nextFrame);
 }
 
@@ -39,22 +39,29 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
   const field = page.locator(fieldSelector).first();
   const composer = field.locator("xpath=ancestor::form");
   const app = page.locator("#app");
+  const menu = page.locator(".phone-menu-button:visible").first();
   const viewport = page.viewportSize()!;
   const keyboardHeight = viewport.height - 320;
   const inset = phone ? await simulateSafeArea(page) : undefined;
   await field.blur();
   await page.evaluate(nextFrame);
   const before = (await composer.boundingBox())!;
+  const menuBefore = phone ? (await menu.boundingBox())! : undefined;
+  if (phone && [before.x, viewport.width - before.x - before.width, viewport.height - before.y - before.height].some((inset) => Math.abs(inset - 30) > 1)) {
+    throw new Error(`The closed phone composer does not have equal 30px insets (${JSON.stringify(before)})`);
+  }
   const checkClosed = async () => {
     const box = (await composer.boundingBox())!;
-    if (Math.abs(box.y + box.height - before.y - before.height) > 1) {
+    if (Math.abs(box.y + box.height - before.y - before.height) > 1 || await app.getAttribute("data-keyboard-open") !== null) {
       throw new Error("The composer moved without a phone keyboard");
     }
   };
   const checkDocked = async (offsetTop: number, height = keyboardHeight) => {
     const shell = (await app.boundingBox())!;
     const box = (await composer.boundingBox())!;
-    if (Math.abs(shell.y - offsetTop) > 1 || Math.abs(box.y + box.height - height - offsetTop) > 1) {
+    const menuBox = (await menu.boundingBox())!;
+    if (Math.abs(shell.y - offsetTop) > 1 || Math.abs(box.y + box.height - height - offsetTop) > 1
+      || Math.abs(menuBox.y - offsetTop - menuBefore!.y) > 1 || menuBox.y + menuBox.height > box.y) {
       const state = await field.evaluate((element) => ({
         focused: element === document.activeElement,
         innerHeight,
@@ -62,7 +69,7 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
         viewportStyle: document.getElementById("app")!.getAttribute("style"),
         shellPadding: getComputedStyle(document.querySelector(".app")!).paddingBottom,
       }));
-      throw new Error(`The composer does not meet the keyboard edge at ${height + offsetTop}px (${JSON.stringify({ shell, box, state })})`);
+      throw new Error(`The phone header or composer missed the visible region at ${offsetTop}–${height + offsetTop}px (${JSON.stringify({ shell, box, menuBox, state })})`);
     }
   };
   try {
@@ -111,9 +118,39 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
     await field.focus();
     await setVisualViewport(page, viewport.height - 24, 24);
     await checkClosed();
+    await setVisualViewport(page, viewport.height, 0);
+    await field.blur();
+    await field.focus();
+    await setVisualViewport(page, keyboardHeight + 60, 0);
+    await checkDocked(0, keyboardHeight + 60);
+    await setVisualViewport(page, keyboardHeight, 0, 0.9999, null);
+    await checkDocked(0);
+    await setVisualViewport(page, keyboardHeight, 0, 1, "scroll", 60);
+    await checkDocked(0);
+    await page.evaluate((height) => {
+      document.body.style.transform = "translateY(-60px)";
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: height + 60 });
+    }, viewport.height);
+    await setVisualViewport(page, keyboardHeight, 0, 1, "scroll", 0);
+    await checkDocked(0);
+    await page.evaluate(() => { document.body.style.transform = ""; });
+    await setVisualViewport(page, viewport.height, 0, 1, null);
+    await checkClosed();
+    await field.blur();
+    await field.focus();
+    await setVisualViewport(page, keyboardHeight - 48, 28, 0.9999, null, 88);
+    await checkDocked(28, keyboardHeight - 48);
+    await page.waitForTimeout(1200);
+    await setVisualViewport(page, keyboardHeight - 64, 28, 0.9999, null, 88);
+    await page.waitForFunction((height) => document.getElementById("app")!.clientHeight === height, keyboardHeight - 64, { timeout: 1000 });
+    await checkDocked(28, keyboardHeight - 64);
+    await setVisualViewport(page, viewport.height, 0, 1, "resize");
+    await checkClosed();
   } finally {
     await page.evaluate(() => {
       Reflect.deleteProperty(navigator, "standalone");
+      Reflect.deleteProperty(window, "innerHeight");
+      document.body.style.transform = "";
       document.getElementById("keyboard-scroll-space")?.remove();
     });
     await resetVisualViewport(page);
@@ -131,8 +168,10 @@ export async function showSimulatedKeyboard(page: Page): Promise<void> {
   const visibleHeight = fullHeight - keyboardHeight;
   await field.fill("Keyboard layout check");
   await simulateSafeArea(page);
-  await page.evaluate((offset) => { document.body.style.transform = `translateY(-${offset}px)`; }, keyboardHeight);
-  await setVisualViewport(page, visibleHeight, keyboardHeight, 0.9999);
+  await setVisualViewport(page, visibleHeight + 60, 0, 0.9999);
+  await setVisualViewport(page, fullHeight, 0);
+  await page.evaluate(() => { document.body.style.transform = "translateY(-60px)"; });
+  await setVisualViewport(page, visibleHeight, 0, 0.9999, "resize", 0);
   await page.evaluate((top) => {
     const keyboard = document.createElement("div");
     keyboard.textContent = "Simulated keyboard area";

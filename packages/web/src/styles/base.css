@@ -159,6 +159,8 @@ dialog:not([open]) {
   }
 }
 
+.keyboard-viewport-origin { display: none; }
+
 @media (max-width: 767px) {
   html,
   body {
@@ -166,9 +168,16 @@ dialog:not([open]) {
   }
 
   #app {
-    position: var(--composer-viewport-position, fixed);
-    inset: var(--composer-viewport-top, 0px) 0 0;
-    height: var(--composer-viewport-height, auto);
+    position: fixed;
+    inset: 0;
+    height: auto;
+  }
+
+  #app[data-keyboard-open] {
+    --composer-bottom-padding: 0px;
+    position: absolute;
+    inset: var(--composer-viewport-top) 0 auto;
+    height: var(--composer-viewport-height);
   }
 
   .keyboard-diagnostics {
@@ -185,7 +194,8 @@ dialog:not([open]) {
     pointer-events: none;
   }
 
-  .keyboard-diagnostics-inset {
+  .keyboard-viewport-origin {
+    display: block;
     position: absolute;
     inset: 0 auto auto 0;
     width: 0;

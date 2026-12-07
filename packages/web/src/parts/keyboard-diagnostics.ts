@@ -31,6 +31,8 @@ interface KeyboardSample {
   readonly height: number;
   readonly offsetTop: number;
   readonly pageTop: number;
+  readonly originTop: number;
+  readonly anchorTop: number;
   readonly scale: number;
   readonly scrollY: number;
   readonly standalone: boolean;
@@ -43,40 +45,38 @@ function labelOf(element: Element): string {
   return element.id ? `#${element.id}` : element.classList[0] ? `.${element.classList[0]}` : element.localName;
 }
 
-export function keyboardDiagnostics(container: HTMLElement) {
+export function keyboardDiagnostics(container: HTMLElement, origin: HTMLElement) {
   enabled ??= keyboardDiagnosticsEnabled();
   const panel = document.createElement("pre");
   panel.className = "keyboard-diagnostics";
   panel.setAttribute("aria-label", text("appearance.keyboardDiagnostics"));
-  const safeArea = document.createElement("span");
-  safeArea.className = "keyboard-diagnostics-inset";
-  safeArea.setAttribute("aria-hidden", "true");
   return (phone: boolean, sample: KeyboardSample) => {
     if (!phone || enabled !== true) {
       panel.remove();
-      safeArea.remove();
       return;
     }
-    if (!panel.isConnected) container.after(panel, safeArea);
+    if (!panel.isConnected) container.after(panel);
     const round = (value: number) => value.toFixed(1);
     const composer = [...container.querySelectorAll(".conv-main .composer")].find((element) => element.getClientRects().length !== 0);
     const bounds = composer?.getBoundingClientRect();
-    const viewportBottom = sample.height + sample.offsetTop;
+    const viewportBottom = sample.height + Math.max(0, sample.offsetTop);
+    const shell = container.getBoundingClientRect();
     const ancestors = [];
     for (let element = composer ?? null; element !== null; element = element.parentElement) {
       ancestors.push(`${labelOf(element)} ${getComputedStyle(element).paddingBottom}`);
     }
     const above = bounds === undefined ? [] : [bounds.left + 4, (bounds.left + bounds.right) / 2, bounds.right - 4].flatMap((x) =>
       document.elementsFromPoint(x, bounds.top - 2).slice(0, 2).map(labelOf));
-    panel.style.setProperty("--keyboard-diagnostics-top", `${Math.max(0, sample.pageTop)}px`);
+    panel.style.setProperty("--keyboard-diagnostics-top", `${sample.anchorTop}px`);
     panel.textContent = [
       `Keyboard ${sample.open ? "ON" : "OFF"} · ${sample.standalone ? "standalone" : "browser"} · editing ${Number(sample.editing)}`,
       `innerHeight ${round(sample.innerHeight)} · layout ${round(sample.layoutHeight)} · full ${round(sample.fullHeight)}`,
       `visualViewport.height ${round(sample.height)} · scale ${sample.scale.toFixed(4)}`,
       `offsetTop ${round(sample.offsetTop)} · pageTop ${round(sample.pageTop)} · scrollY ${round(sample.scrollY)}`,
-      `safe bottom ${getComputedStyle(safeArea).paddingBottom} · loss ${round(sample.fullHeight - sample.height)} · threshold ${sample.threshold}`,
+      `origin top ${round(sample.originTop)} · anchor ${round(sample.anchorTop)} · app top ${round(shell.top)}`,
+      `safe bottom ${getComputedStyle(origin).paddingBottom} · loss ${round(sample.fullHeight - sample.height)} · threshold ${sample.threshold}`,
       `composer bottom ${bounds === undefined ? "—" : round(bounds.bottom)} · visible bottom ${round(viewportBottom)}`,
-      `gap ${bounds === undefined ? "—" : round(viewportBottom - bounds.bottom)} · app bottom ${round(container.getBoundingClientRect().bottom)}`,
+      `gap ${bounds === undefined ? "—" : round(viewportBottom - bounds.bottom)} · app bottom ${round(shell.bottom)}`,
       `Above composer ${[...new Set(above)].join(" ") || "—"}`,
       "Bottom padding",
       ancestors.join(" · "),

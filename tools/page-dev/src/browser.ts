@@ -1266,6 +1266,8 @@ async function checkPhoneComposer(page: Page): Promise<void> {
       || Math.abs(send.y - attach.y) > 1 || attach.x >= input.x || input.x >= send.x) {
       throw new Error(`The phone composer is not a single-row pill (${JSON.stringify({ form, input, attach, send })})`);
     }
+    const radius = await composer.evaluate((element) => parseFloat(getComputedStyle(element).borderBottomLeftRadius));
+    if (radius < form.height / 2) throw new Error(`The single-row phone composer is not fully rounded (${radius}px)`);
   };
   await pill();
   await destination.click();
@@ -1276,6 +1278,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   const message = "First line\nSecond line\nThird line";
   await field.fill(message);
   await page.waitForFunction(() => (document.querySelector(".conv-main form.composer")?.getBoundingClientRect().height ?? 0) > 48);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".conv-main form.composer")!).borderBottomLeftRadius === "25px", undefined, { timeout: 3000 });
   await page.reload({ waitUntil: "domcontentloaded" });
   await destination.waitFor();
   if (await destination.textContent() !== "新话题" || await field.inputValue() !== message) throw new Error("The phone draft or its destination did not survive reload");
@@ -2151,6 +2154,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     const linkedWorkbench = mode.kind === "screenshot" && !phone && name === "workbench-canvas";
     const route = linkedWorkbench ? { view: "home" } as const : typeof view.route === "function" ? view.route(fixture) : view.route;
     const checkDiagnostics = mode.kind === "check" && name === "appearance" && phone;
+    if (checkDiagnostics) await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { configurable: true, value: true }));
     const response = await page.goto(url + pagePath(route) + (checkDiagnostics ? "?debug=keyboard" : ""), { waitUntil: "domcontentloaded" });
     if (response?.ok() !== true) throw new Error(`Could not load ${pagePath(route)} (HTTP ${response?.status() ?? "unknown"})`);
     if (linkedWorkbench) await showLinkedWorkbench(page);
@@ -2169,14 +2173,20 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       const toggle = page.getByRole("switch", { name: "键盘诊断" });
       const control = page.locator(".appearance-settings .ui-switch-control");
       const panel = page.locator(".keyboard-diagnostics");
-      await panel.waitFor();
-      if (!await toggle.isChecked() || !(await panel.textContent())?.includes("visualViewport.height")) throw new Error("The keyboard query flag did not enable diagnostics");
+      await panel.waitFor({ timeout: 4000 });
+      if (!await toggle.isChecked() || !(await panel.textContent())?.includes("standalone")) throw new Error("The keyboard query flag did not enable diagnostics in the installed app");
       await control.tap();
       await panel.waitFor({ state: "detached" });
       await control.tap();
       await page.reload({ waitUntil: "domcontentloaded" });
       await panel.waitFor();
       if (!await toggle.isChecked()) throw new Error("The phone's keyboard diagnostics setting did not survive reload");
+      await navigateFromDrawer(page, "/code");
+      await openAggregateOnPhone(page, width);
+      await page.locator(".conv-main .composer textarea:visible").first().focus();
+      await page.waitForFunction(() => /composer bottom \d/.test(document.querySelector(".keyboard-diagnostics")?.textContent ?? ""), undefined, { timeout: 4000 });
+      await page.goto(url + pagePath(route), { waitUntil: "domcontentloaded" });
+      await control.waitFor();
       await control.tap();
       await panel.waitFor({ state: "detached" });
     }
