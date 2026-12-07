@@ -184,6 +184,72 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
   }
 }
 
+async function checkComposerShape(page: Page, state: string): Promise<void> {
+  await page.evaluate(async () => {
+    const composer = document.querySelector(".conv-main form.composer")!;
+    await Promise.all(composer.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+  });
+  const problem = await page.evaluate(() => {
+    const composer = document.querySelector(".conv-main form.composer")!;
+    const style = getComputedStyle(composer);
+    const radii = [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius];
+    if (new Set(radii).size !== 1) return `unequal corners ${radii.join(" ")}`;
+    const border = parseFloat(style.borderTopWidth);
+    const outer = composer.getBoundingClientRect();
+    const box = { left: outer.left + border, top: outer.top + border, right: outer.right - border, bottom: outer.bottom - border };
+    const radius = Math.min(parseFloat(radii[0]!), outer.width / 2, outer.height / 2) - border;
+    const buttons = [...composer.querySelectorAll(".composer-button, .composer-action")].filter((element) => element.getClientRects().length > 0);
+    if (buttons.length < 2) return "missing composer buttons";
+    for (const button of buttons) {
+      const rect = button.getBoundingClientRect();
+      const r = Math.max(rect.width, rect.height) / 2;
+      const x = rect.left + rect.width / 2;
+      const y = rect.top + rect.height / 2;
+      const cornerX = Math.min(Math.max(x, box.left + radius), box.right - radius);
+      const cornerY = Math.min(Math.max(y, box.top + radius), box.bottom - radius);
+      const reach = Math.hypot(x - cornerX, y - cornerY) + r;
+      const inside = x - r >= box.left - 0.5 && x + r <= box.right + 0.5 && y - r >= box.top - 0.5 && y + r <= box.bottom + 0.5
+        && (x === cornerX || y === cornerY ? true : reach <= radius + 0.5);
+      if (!inside) return `${button.className} crosses the border ${JSON.stringify({ button: rect, composer: outer, radius: radii[0] })}`;
+      const gaps = [y - r - box.top, box.bottom - y - r, button.classList.contains("composer-button") ? x - r - box.left : box.right - x - r];
+      const last = y + r > box.bottom - radius;
+      if (last && Math.abs(gaps[1]! - gaps[2]!) > 1) return `${button.className} has uneven padding ${gaps.map((gap) => gap.toFixed(1)).join(" ")}`;
+    }
+    return null;
+  });
+  if (problem !== null) throw new Error(`The phone composer shape failed with ${state}: ${problem}`);
+}
+
+export async function checkComposerButtonsInside(page: Page): Promise<void> {
+  const field = page.locator(fieldSelector).first();
+  const original = page.viewportSize()!;
+  const draft = await field.inputValue();
+  try {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 420, height: 912 }]) {
+      await page.setViewportSize(viewport);
+      for (const [lines, text] of [[1, "One line"], [3, "First line\nSecond line\nThird line"]] as const) {
+        await field.fill(text);
+        await field.blur();
+        await page.waitForFunction((multiline) => document.querySelector(".conv-main form.composer")!.hasAttribute("data-multiline") === multiline, lines > 1);
+        const label = `${lines} line${lines > 1 ? "s" : ""} at ${viewport.width}x${viewport.height}`;
+        await checkComposerShape(page, `${label}, keyboard closed`);
+        await field.focus();
+        await setVisualViewport(page, viewport.height - 320, 0, 0.9999);
+        await page.waitForFunction(() => document.getElementById("app")!.hasAttribute("data-keyboard-open"));
+        await checkComposerShape(page, `${label}, keyboard open`);
+        await field.blur();
+        await resetVisualViewport(page);
+        await page.waitForFunction(() => !document.getElementById("app")!.hasAttribute("data-keyboard-open"));
+      }
+    }
+  } finally {
+    await resetVisualViewport(page);
+    await page.setViewportSize(original);
+    await field.fill(draft);
+    await field.blur();
+  }
+}
+
 export async function showSimulatedKeyboard(page: Page): Promise<void> {
   const field = page.locator(fieldSelector).first();
   const fullHeight = page.viewportSize()!.height;

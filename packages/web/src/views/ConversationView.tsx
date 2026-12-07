@@ -30,6 +30,7 @@ import { centerIn } from "../parts/scroll.js";
 import { clockOf, dayLabel, StreamEntry } from "./Entries.js";
 import { continueList } from "./composer-list.js";
 import { useComposerRows } from "./composer-rows.js";
+import { appearanceEvent } from "../live/appearance-model.js";
 
 import { HeaderSlot } from "./header-slot.js";
 import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
@@ -125,10 +126,28 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
         element.setSelectionRange(editedCaret.current, editedCaret.current);
         editedCaret.current = undefined;
       }
-      element.style.height = "auto";
-      element.style.height = `${element.scrollHeight}px`;
+      fitField(element);
     }
   }, [draft, phone]);
+
+  useLayoutEffect(() => {
+    let frame = 0;
+    const refit = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const element = field.current;
+        if (element === null) return;
+        void Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined))).then(() => fitField(element));
+      });
+    };
+    window.addEventListener(appearanceEvent, refit);
+    window.addEventListener("storage", refit);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener(appearanceEvent, refit);
+      window.removeEventListener("storage", refit);
+    };
+  }, []);
 
   useEffect(() => {
     if (quote !== undefined) {
@@ -318,6 +337,11 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
       </form>
     </div>
   );
+}
+
+function fitField(element: HTMLTextAreaElement): void {
+  element.style.height = "auto";
+  element.style.height = `${element.scrollHeight}px`;
 }
 
 interface ConversationBrowser {

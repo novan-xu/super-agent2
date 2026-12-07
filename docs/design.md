@@ -1419,7 +1419,8 @@ While a phone keyboard is open for a conversation composer, the app fits the vis
 It rechecks the visible region through keyboard height changes and measures the shell's positioning origin so the header stays in view when the page pans.
 If the host already shrank the layout viewport, the app uses that viewport as the keyboard boundary.
 When the keyboard is closed, the composer has matching 15 px side and bottom insets, with the home indicator below it.
-Single-line and multiline drafts use bottom corners based on the estimated display corner radius minus the inset.
+The phone composer keeps four equal corners of half its single-line height, 22 px at the default text size, so a single-line draft is a full pill and taller drafts keep the same corner shape.
+The attach, send and stop buttons sit concentric with the corners they are nearest, with equal padding to the border.
 The phone conversation header shows the current stream destination in a pill beside the menu button, with the same routing choices and saved draft destination as the desktop picker.
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
 Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.

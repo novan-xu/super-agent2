@@ -10,7 +10,7 @@ import { chromium, errors, type Browser, type Locator, type Page, type WebSocket
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
-import { checkComposerKeyboard, showSimulatedKeyboard } from "./keyboard-fixture.js";
+import { checkComposerButtonsInside, checkComposerKeyboard, showSimulatedKeyboard } from "./keyboard-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
 type Width = keyof typeof viewports;
@@ -1258,10 +1258,13 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   await destination.waitFor();
   if (await composer.locator("select").count() || await page.locator(".tabbar").count()) throw new Error("Old phone conversation controls are present");
   const singleRow = async () => {
+    await composer.evaluate(async (element) => {
+      await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+    });
     const [form, input, attach, send] = await Promise.all([
       composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-send").boundingBox(),
     ]);
-    if (!form || !input || !attach || !send || form.height !== 52 || attach.height < 32 || send.height < 32
+    if (!form || !input || !attach || !send || form.height !== 44 || attach.height < 32 || send.height < 32
       || Math.abs(attach.y + attach.height / 2 - input.y - input.height / 2) > 1
       || Math.abs(send.y - attach.y) > 1 || attach.x >= input.x || input.x >= send.x) {
       throw new Error(`The closed phone composer is not a single row (${JSON.stringify({ form, input, attach, send })})`);
@@ -1270,7 +1273,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
       const style = getComputedStyle(element);
       return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius];
     });
-    if (radii.join(" ") !== "12px 12px 40px 40px") throw new Error(`The single-row composer does not match the inset phone corners (${radii.join(" ")})`);
+    if (radii.join(" ") !== "22px 22px 22px 22px") throw new Error(`The single-row composer is not a symmetric pill (${radii.join(" ")})`);
   };
   await singleRow();
   await destination.click();
@@ -1280,8 +1283,8 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   await singleRow();
   const message = "First line\nSecond line\nThird line";
   await field.fill(message);
-  await page.waitForFunction(() => (document.querySelector(".conv-main form.composer")?.getBoundingClientRect().height ?? 0) > 52);
-  await page.waitForFunction(() => getComputedStyle(document.querySelector(".conv-main form.composer")!).borderBottomLeftRadius === "40px", undefined, { timeout: 3000 });
+  await page.waitForFunction(() => (document.querySelector(".conv-main form.composer")?.getBoundingClientRect().height ?? 0) > 44);
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".conv-main form.composer")!).borderRadius === "22px", undefined, { timeout: 3000 });
   await page.reload({ waitUntil: "domcontentloaded" });
   await destination.waitFor();
   if (await destination.textContent() !== "新话题" || await field.inputValue() !== message) throw new Error("The phone draft or its destination did not survive reload");
@@ -2229,6 +2232,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       });
       await page.setViewportSize(viewports.phone);
       await checkPhoneComposer(page);
+      await checkComposerButtonsInside(page);
     }
     if (mode.kind === "check" && (name === "code" || name === "transfer" && phone)) await checkComposerKeyboard(page, phone);
     if (mode.kind === "check" && name === "workbench-canvas") {
