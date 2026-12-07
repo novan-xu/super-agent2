@@ -1380,6 +1380,7 @@ export const messages = {
   "appearance.chatFont.large": "大",
   "appearance.chatFont.extraLarge": "特大",
   "appearance.chatFont.sample": "这是一段对话文字。",
+  "appearance.keyboardDiagnostics": "键盘诊断",
   "appearance.theme": "主题",
   "appearance.theme.system": "跟随系统",
   "appearance.theme.light": "浅色",

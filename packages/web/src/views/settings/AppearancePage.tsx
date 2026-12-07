@@ -1,15 +1,17 @@
 import { text } from "@super-agent2/catalog";
-import { useId } from "react";
+import { useId, useState } from "react";
 import { accentChoices, chatFontChoices, type Appearance, themeChoices } from "../../live/appearance.js";
 import { accentColor, accentColors } from "../../live/appearance-model.js";
+import { keyboardDiagnosticsEnabled, setKeyboardDiagnostics } from "../../parts/keyboard-diagnostics.js";
 import { cx } from "../../ui/cx.js";
-import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle, SettingsRow, SettingsSection } from "../../ui/Settings.js";
+import { Item, ItemContent, ItemDescription, ItemGroup, ItemTitle, SettingsRow, SettingsSection, SwitchField } from "../../ui/Settings.js";
 
 const hexColor = /^#[0-9a-f]{6}$/i;
 
-export function AppearancePage({ appearance, choose }: { readonly appearance: Appearance; readonly choose: (change: Partial<Appearance>) => void }) {
+export function AppearancePage({ appearance, choose, phone = false }: { readonly appearance: Appearance; readonly choose: (change: Partial<Appearance>) => void; readonly phone?: boolean }) {
   const id = useId();
   const custom = appearance.accent.startsWith("#");
+  const [diagnostics, setDiagnostics] = useState(keyboardDiagnosticsEnabled);
   return <SettingsSection className="appearance-settings">
     <ItemGroup>
       <SettingsRow title={text("appearance.theme")} labelFor={`${id}-theme`}>
@@ -50,6 +52,8 @@ export function AppearancePage({ appearance, choose }: { readonly appearance: Ap
           {chatFontChoices.map((choice) => <option key={choice} value={choice}>{text(`appearance.chatFont.${choice}`)}</option>)}
         </select>
       </Item>
+      {phone ? <SwitchField label={text("appearance.keyboardDiagnostics")} checked={diagnostics}
+        onChange={(value) => { setDiagnostics(value); setKeyboardDiagnostics(value); }} /> : null}
     </ItemGroup>
   </SettingsSection>;
 }

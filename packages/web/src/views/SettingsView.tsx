@@ -121,7 +121,7 @@ export function SettingsView({ section, detail, settings, tickets, appearance, a
     if (active === "history") return history;
     if (active === "memory") return memory;
     if (active === "usage") return <UsagePage page={page} detail={detail} allowance={allowance} />;
-    if (active === "appearance") return <AppearancePage appearance={appearance} choose={actions.setAppearance} />;
+    if (active === "appearance") return <AppearancePage appearance={appearance} choose={actions.setAppearance} phone={phone} />;
     if (settings === null) return <Caption role="status">{text("settings.loading")}</Caption>;
     switch (active) {
       case "machines":
