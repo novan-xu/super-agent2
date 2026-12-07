@@ -248,7 +248,7 @@ New material that two open runs add under the project's `inputs` is committed by
 `run.json`, with `schema` 2, holds the project, the workstream, the run, the ticket and its reference, the title, the start and end, the outcome, the owner-changes commit and the commit the run started from, and both change lists.
 It also lists in `failures` every check that failed in any attempt of the run, with the check's name, its first problem line and a failure key made of the two, normalised for numbers, run names, hashes, slashes, case and spacing, so that a consolidation can tell when the same failure happened in two runs.
 The run commit is the commit that adds `run.json`, because a file cannot name the commit that contains it.
-The result in the topic lists the workstream, the run folder, the commit range and the changed files.
+The result in the topic lists the workstream, the run folder and the checks result.
 A ticket that runs again after handing back keeps its run folder and starts from the last commit.
 
 Every Git command of a run uses an empty profile, the author `Super Agent <superagent2@local.invalid>`, no hooks and no signing, as the scaffold does.

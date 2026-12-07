@@ -218,27 +218,11 @@ export function clipRunChanges(tracked: LocalRunChanges, untracked: LocalRunChan
   return { tracked: clippedTracked, untracked: clipAll(untracked), omitted };
 }
 
-const shortCommit = (commit: string) => commit.slice(0, 12);
-
-function changeLines(heading: string, changes: LocalRunChanges): string[] {
-  const entries = [
-    ...changes.added.map((path) => `+ ${path}`),
-    ...changes.changed.map((path) => `~ ${path}`),
-    ...changes.deleted.map((path) => `- ${path}`),
-  ];
-  return entries.length === 0 ? [`${heading}: none`] : [`${heading}:`, ...entries];
-}
-
 export function localRunText(summary: LocalRunSummary): string {
   const folder = summary.folder ?? `runs/${summary.run}`;
   return [
     ...(summary.workstream === undefined || summary.workstream === null ? [] : [`Workstream: ${summary.workstream}`]),
     `Run folder: ${folder}`,
-    ...(summary.owner === null ? [] : [`Owner changes committed first: ${shortCommit(summary.owner)}`]),
-    `Commits: ${shortCommit(summary.base)}..${shortCommit(summary.commit)}`,
-    ...changeLines("Files in Git", summary.tracked),
-    ...changeLines("Files outside Git", summary.untracked),
-    ...(summary.omitted === 0 ? [] : [`${summary.omitted} more changes are listed in ${folder}/run.json.`]),
     ...(summary.checks === undefined ? [] : [`Checks: ${summary.checks.passed ? `all ${summary.checks.results.length} passed` : "failed"}`]),
   ].join("\n");
 }

@@ -184,18 +184,18 @@ describe("local folder projects", () => {
     expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a workstream at a time") });
     const commit = (digit: string) => digit.repeat(40);
     const run = {
-      project: project.id, run: "20261129-0905_export-the-drawings", owner: null, base: commit("a"), commit: commit("b"), omitted: 0,
+      project: project.id, run: "20261129-0905_export-the-drawings", owner: commit("c"), base: commit("a"), commit: commit("b"), omitted: 53,
       tracked: { added: ["runs/20261129-0905_export-the-drawings/output/result.md"], changed: ["docs/status.md"], deleted: [] },
       untracked: { added: ["runs/20261129-0905_export-the-drawings/output/plan.pdf"], changed: [], deleted: [] },
+      checks: { passed: true, results: [{ name: "run-record", ok: true, problems: [] }] },
     };
     pc.link.receive({ type: "work.event", ticket: first!.id, attempt: 1, seq: 1, at: clock.now(), event: { kind: "delivered", outcome: "done", text: "Exported.", files: [], report: { en: "Exported", zh: "已导出" }, run } });
     await settled();
     expect(hub.tickets.get(first!.id)?.state).toBe("delivered");
     const delivery = hub.conversations.stream(Number.MAX_SAFE_INTEGER, 50, { kind: "repository", repository: project.id }).entries
       .filter((item) => item.topic.id === topic).map((item) => item.entry).find((entry) => entry.kind === "delivery");
-    expect(delivery).toMatchObject({ text: expect.stringContaining("Run folder: runs/20261129-0905_export-the-drawings") });
-    expect(delivery).toMatchObject({ text: expect.stringContaining(`Commits: ${commit("a").slice(0, 12)}..${commit("b").slice(0, 12)}`) });
-    expect(delivery).toMatchObject({ text: expect.stringContaining("+ runs/20261129-0905_export-the-drawings/output/plan.pdf") });
+    expect(delivery).toMatchObject({ text: "Exported.\n\nRun folder: runs/20261129-0905_export-the-drawings\nChecks: all 1 passed" });
+    expect(hub.work?.events(first!.id)).toContainEqual(expect.objectContaining({ event: expect.objectContaining({ kind: "delivered", run }) }));
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id, second!.id]);
   });
 

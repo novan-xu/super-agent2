@@ -929,7 +929,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
               `It deployed ${ticket.repository}${commit === null ? "" : ` at ${commit}`}. The hub marks the merged tickets of ${ticket.repository} that ${commit === null ? "it" : short(commit)} contains as deployed, so what was arranged after this deployment begins by itself.`,
             ]
           : event.run !== undefined
-            ? [`It ran in the local project ${event.run.project}; the run folder, the commit range and the changed files are part of the delivered text.`]
+            ? [`It ran in the local project ${event.run.project}. The run folder is in the delivered text, and the run's commits and changed files are recorded in the ticket details.`]
             : ticket.repository === null
             ? []
             : [`It worked on ${ticket.repository}${commit === null ? "" : ` at ${commit}`}.`]),

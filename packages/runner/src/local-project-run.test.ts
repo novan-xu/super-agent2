@@ -143,8 +143,7 @@ describe("local project runs", () => {
     expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`W/runs/${state.run}/run.json`);
     expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`.superagent2/manifests/${state.run}.json`);
     expect(readRunLock(path, "work")).toBeUndefined();
-    expect(localRunText(summary)).toContain(`Commits: ${state.base.slice(0, 12)}..${summary.commit.slice(0, 12)}`);
-    expect(localRunText(summary)).toContain("Checks: all 13 passed");
+    expect(localRunText(summary)).toBe(`Workstream: work\nRun folder: W/runs/${state.run}\nChecks: all 13 passed`);
   });
 
   it("makes no commit and keeps the lock when the run check fails", async () => {
