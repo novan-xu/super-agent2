@@ -5414,6 +5414,14 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   This covers hosts that already resize their WebView and still report stale or additional visual viewport offsets.
   The other option was to use the visual viewport for all browser hosts.
 
+## 2026-12-07 — Symmetric phone composer (#620)
+
+- Give the phone composer four equal corners of half its single-line height and 5 px padding around its 32 px buttons, so a single-line draft is a 44 px pill with 22 px corners and each end button is concentric with its corner.
+  The radius follows the chat text size, so larger text still yields a full pill.
+  The concentric look with the screen now comes only from the equal 15 px insets.
+  This replaces the 12 px top and display-based bottom corners, which looked lopsided and let the buttons cross the border in multiline drafts.
+  The other option was to keep larger bottom corners and pad the buttons inward, which still left the shape asymmetric.
+
 ## 2026-12-07 — One active run per flow (#629)
 
 - Keep the canvas and approval controls on the active run while the owner selects a historical run.
