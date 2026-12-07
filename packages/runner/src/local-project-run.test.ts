@@ -137,14 +137,13 @@ describe("local project runs", () => {
     const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8")));
     expect(record).toMatchObject({ workstream: "work", ticket: 7, reference: "AE-2026-11-29", title: "Export the layers", outcome: "done", commits: { owner: state.ownerChanges, base: state.base }, untracked: summary.untracked, checks: { passed: true } });
     expect(record.checks?.results.map((result) => result.name)).toEqual([
-      "writable-paths", "protected", "binary-backups", "run-record", "status-updated", "log-updated", "expected-outputs",
+      "writable-paths", "binary-backups", "run-record", "status-updated", "log-updated", "expected-outputs",
       "structure", "sentences", "tool-comments", "config-schemas", "decisions", "project-command",
     ]);
     expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`W/runs/${state.run}/run.json`);
     expect(git("show", "--name-only", "--format=", "HEAD")).toContain(`.superagent2/manifests/${state.run}.json`);
     expect(readRunLock(path, "work")).toBeUndefined();
-    expect(localRunText(summary)).toContain(`Commits: ${state.base.slice(0, 12)}..${summary.commit.slice(0, 12)}`);
-    expect(localRunText(summary)).toContain("Checks: all 13 passed");
+    expect(localRunText(summary)).toBe(`Workstream: work\nRun folder: W/runs/${state.run}\nChecks: all 12 passed`);
   });
 
   it("makes no commit and keeps the lock when the run check fails", async () => {

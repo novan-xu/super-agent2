@@ -5418,3 +5418,18 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   The brain owns this deadline so a silent Claude Code, Codex or dsh process cannot hold a topic transfer open.
   A matching Claude Code acknowledgement that cancels every outstanding input ends the turn immediately and preserves the saved session's input position.
   The other options were a Claude-specific deadline or a startup timeout that could also terminate a slow turn the owner still wanted.
+
+## 2026-12-07 — Record protected saves in local project runs (#632)
+
+- **Chosen:** Record observed differences in protected paths and registered source files in `run.json` as audit data.
+  This supersedes the earlier decision to fail the run check when a registered source changed in place.
+- **Why:** The owner saves open models as part of normal work, and file snapshots cannot attribute a change to a person or tool.
+- **Other options:** Keep failing on any observed difference, or discard the observations entirely.
+
+- **Chosen:** Snapshot every registered original for the audit while keeping flow copies limited to their selected sources.
+- **Why:** The owner can save another registered model during a flow, and the audit can record that save without copying the model.
+- **Other options:** Limit the audit to the same sources the flow copies, which scans fewer files on network shares.
+
+- **Chosen:** Verify approved replacement bytes at write time and use a completed write-back receipt on retry.
+- **Why:** The approval applies to the runner's replacement, and an owner save after that replacement is normal project activity.
+- **Other options:** Require the approved content again at hand-back and on every retry of a completed batch.

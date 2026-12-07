@@ -86,7 +86,7 @@ describe("a flow run on the runner", () => {
 });
 
 describe("a flow run in a local project", () => {
-  it("runs agent, script, check, approval and output steps in the project and commits the run after the run check", async () => {
+  it("commits a checked flow with an approved write-back followed by an owner save", async () => {
     const path = join(realpathSync(scratch), "Projects", "rhino");
     mkdirSync(join(path, ".."), { recursive: true });
     const original = join(path, "..", "Report.txt");
@@ -138,6 +138,8 @@ describe("a flow run in a local project", () => {
     await works.idle();
     expect(handle.prompts.at(-1)).toContain("Update W/docs/status.md");
     expect(handle.prompts.at(-1)).toContain("append an entry for this run at the end of W/docs/log.md");
+    expect(readFileSync(original, "utf8")).toBe("packed: The report.");
+    writeFileSync(original, "The owner saved more changes.");
     writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe report flow ran.\n");
     writeFileSync(join(path, "W", "docs", "log.md"), `${readFileSync(join(path, "W", "docs", "log.md"), "utf8")}\n## 2026-11-29 09:05 — report\n\nThe report flow ran.\n`);
     await finishTurn(works, handle);
@@ -147,7 +149,11 @@ describe("a flow run in a local project", () => {
     const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8")));
     expect(record.writeBacks).toEqual([{ source: "report", target: original, size: 19, before: expect.stringMatching(/^[a-f0-9]{64}$/), after: expect.stringMatching(/^[a-f0-9]{64}$/), backup: expect.any(String) }]);
     expect(readFileSync(join(path, record.writeBacks![0]!.backup), "utf8")).toBe("Earlier report.");
-    expect(readFileSync(original, "utf8")).toBe("packed: The report.");
+    expect(readFileSync(original, "utf8")).toBe("The owner saved more changes.");
+    expect(record.protectedChanges).toMatchObject([
+      { path: original, before: { size: 15, hash: record.writeBacks![0]!.before }, after: { size: 29, hash: expect.any(String) } },
+    ]);
+    expect(record.protectedChanges?.[0]?.after.hash).not.toBe(record.writeBacks![0]!.after);
     expect(JSON.parse(readFileSync(join(runFolder, "expected.json"), "utf8"))).toEqual({ outputs: [{ path: "flow/draft/report.txt" }, { path: "flow/pack/file" }] });
   });
 });

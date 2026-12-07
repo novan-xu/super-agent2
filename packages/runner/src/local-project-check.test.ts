@@ -1,13 +1,14 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type LocalCheckResult, localProjectFile, LocalProjectFile } from "@super-agent2/protocol";
+import { checkReport, type LocalCheckResult, localProjectFile, LocalProjectFile, LocalRunRecord } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git } from "./git.js";
 import { decisionProblems, matchesPattern, projectCheck, runCheck } from "./local-project-check.js";
 import { projectCli } from "./local-project-cli.js";
-import { type LocalRunState, logTexts, openLocalRun, protectedEntries, readManifest, runChanges } from "./local-project-run.js";
+import { finishLocalRun, type LocalRunState, logTexts, openLocalRun, readManifest, runChanges } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
 
@@ -53,9 +54,8 @@ async function checkRun(state: LocalRunState): Promise<LocalCheckResult[]> {
   return projectGit(async (git) => {
     const manifest = readManifest(path, state.run);
     const changes = await runChanges(git, path, manifest);
-    const protectedNow = await protectedEntries(path, manifest.protected.map((entry) => entry.path), new Map(), manifest.hashLimit);
     const log = await logTexts(git, path, manifest.base, manifest.workstream);
-    return runCheck({ root: path, run: state.run, manifest, changes, protectedNow, options, log });
+    return runCheck({ root: path, run: state.run, manifest, changes, options, log });
   });
 }
 
@@ -199,17 +199,37 @@ describe("the run check", () => {
     ]);
   });
 
-  it("fails a run that changes a protected file inside or outside the folder", async () => {
+  it("commits a passing run and records changes to protected files inside and outside the project", async () => {
     const outside = join(root, "shared-standard.txt");
+    const missing = join(root, "new-standard.txt");
+    const removed = join(root, "old-standard.txt");
+    const changedKind = join(root, "previous-file.txt");
+    const inside = `${eps}/tools/reference.json`;
     writeFileSync(outside, "standard v1");
-    write(`${eps}/tools/reference.json`, "{}\n");
-    declare((file) => ({ ...file, protected: [outside, `${eps}/tools/reference.json`] }));
+    writeFileSync(removed, "to be removed");
+    writeFileSync(changedKind, "to become a folder");
+    write(inside, "{}\n");
+    declare((file) => ({ ...file, protected: [outside, inside, missing, removed, changedKind] }));
     const state = await passingRun();
-    writeFileSync(outside, "standard v2");
-    write(`${eps}/tools/reference.json`, "{\"changed\": true}\n");
-    expect(failures(await checkRun(state))["protected"]).toEqual([
-      `${outside}: protected, and its content changed during the run`,
-      `${eps}/tools/reference.json: protected, and its content changed during the run`,
+    writeFileSync(outside, "new standard v2");
+    write(inside, "{\"changed\": true}\n");
+    writeFileSync(missing, "added");
+    rmSync(removed);
+    rmSync(changedKind);
+    mkdirSync(changedKind);
+    const finished = await projectGit((git) => finishLocalRun(git, { state, reference: null, title: "Check the run", outcome: "done", now: new Date(), checks: options }));
+    expect(finished.ok ? "" : checkReport(finished.checks)).toBe("");
+    const committed = execFileSync("git", ["show", `HEAD:${runFolder(state)}/run.json`], { cwd: path, encoding: "utf8" });
+    const snapshot = (value: string) => ({
+      state: "file", size: Buffer.byteLength(value), modified: expect.any(Number), hash: createHash("sha256").update(value).digest("hex"),
+    });
+    const absent = { state: "missing", size: null, modified: null, hash: null };
+    expect(LocalRunRecord.parse(JSON.parse(committed)).protectedChanges).toEqual([
+      { path: outside, before: snapshot("standard v1"), after: snapshot("new standard v2") },
+      { path: inside, before: snapshot("{}\n"), after: snapshot("{\"changed\": true}\n") },
+      { path: missing, before: absent, after: snapshot("added") },
+      { path: removed, before: snapshot("to be removed"), after: absent },
+      { path: changedKind, before: snapshot("to become a folder"), after: { ...absent, state: "other" } },
     ]);
   });
 
