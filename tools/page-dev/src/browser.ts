@@ -2184,7 +2184,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await navigateFromDrawer(page, "/code");
       await openAggregateOnPhone(page, width);
       await page.locator(".conv-main .composer textarea:visible").first().focus();
-      await page.waitForFunction(() => /composer bottom \d/.test(document.querySelector(".keyboard-diagnostics")?.textContent ?? ""), undefined, { timeout: 4000 });
+      await page.waitForFunction(() => {
+        const panel = document.querySelector(".keyboard-diagnostics");
+        const menu = document.querySelector(".phone-menu-button");
+        return panel && menu && /composer bottom \d/.test(panel.textContent)
+          && panel.getBoundingClientRect().top >= menu.getBoundingClientRect().bottom;
+      }, undefined, { timeout: 4000 });
       await page.goto(url + pagePath(route), { waitUntil: "domcontentloaded" });
       await control.waitFor();
       await control.tap();

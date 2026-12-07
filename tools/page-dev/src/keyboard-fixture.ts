@@ -57,16 +57,19 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
   if (phone && [before.x, viewport.width - before.x - before.width, viewport.height - before.y - before.height].some((inset) => Math.abs(inset - 30) > 1)) {
     throw new Error(`The closed phone composer does not have equal 30px insets (${JSON.stringify(before)})`);
   }
-  const checkClosed = async () => {
-    const box = await bounds(composer);
-    if (Math.abs(box.y + box.height - before.y - before.height) > 1 || await app.getAttribute("data-keyboard-open") !== null) {
-      throw new Error("The composer moved without a phone keyboard");
-    }
-  };
-  const checkDocked = async (offsetTop: number, height = keyboardHeight) => {
-    const [shell, box, menuBox] = await Promise.all([bounds(app), bounds(composer), bounds(menu)]);
-    if (Math.abs(shell.y - offsetTop) > 1 || Math.abs(box.y + box.height - height - offsetTop) > 1
-      || Math.abs(menuBox.y - offsetTop - menuBefore!.y) > 1 || menuBox.y + menuBox.height > box.y) {
+  const checkGeometry = async (top: number | null, bottom: number) => {
+    try {
+      await page.waitForFunction(({ top, bottom, menuTop }) => {
+        const shell = document.getElementById("app")!;
+        const composer = [...document.querySelectorAll(".conv-main .composer")].find((element) => element.getClientRects().length > 0);
+        const box = composer?.getBoundingClientRect();
+        if (!box || Math.abs(box.bottom - bottom) > 1) return false;
+        if (top === null) return !shell.hasAttribute("data-keyboard-open");
+        const header = [...document.querySelectorAll(".phone-menu-button")].find((element) => element.getClientRects().length > 0)?.getBoundingClientRect();
+        return shell.hasAttribute("data-keyboard-open") && Math.abs(shell.getBoundingClientRect().top - top) <= 1
+          && header !== undefined && Math.abs(header.top - top - menuTop) <= 1 && header.bottom <= box.top;
+      }, { top, bottom, menuTop: menuBefore?.y ?? 0 }, { timeout: 800 });
+    } catch (error) {
       const state = await field.evaluate((element) => ({
         focused: element === document.activeElement,
         innerHeight: window.innerHeight,
@@ -75,9 +78,11 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
         origin: document.querySelector(".keyboard-viewport-origin")?.getBoundingClientRect().top,
         shellPadding: getComputedStyle(document.querySelector(".app")!).paddingBottom,
       }));
-      throw new Error(`The phone header or composer missed the visible region at ${offsetTop}–${height + offsetTop}px (${JSON.stringify({ shell, box, menuBox, state })})`);
+      throw new Error(`The header or composer missed the expected region (${JSON.stringify({ top, bottom, shell: await bounds(app), box: await bounds(composer), state })})`, { cause: error });
     }
   };
+  const checkClosed = () => checkGeometry(null, before.y + before.height);
+  const checkDocked = (offsetTop: number, height = keyboardHeight) => checkGeometry(offsetTop, height + offsetTop);
   try {
     await setVisualViewport(page, keyboardHeight, 0, 0.9999);
     if (phone) await checkDocked(0);
