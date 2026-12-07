@@ -67,7 +67,7 @@ export function keyboardDiagnostics(container: HTMLElement, origin: HTMLElement)
     }
     const above = bounds === undefined ? [] : [bounds.left + 4, (bounds.left + bounds.right) / 2, bounds.right - 4].flatMap((x) =>
       document.elementsFromPoint(x, bounds.top - 2).slice(0, 2).map(labelOf));
-    panel.style.setProperty("--keyboard-diagnostics-top", `${sample.anchorTop}px`);
+    panel.style.top = `${sample.anchorTop}px`;
     panel.textContent = [
       `Keyboard ${sample.open ? "ON" : "OFF"} · ${sample.standalone ? "standalone" : "browser"} · editing ${Number(sample.editing)}`,
       `innerHeight ${round(sample.innerHeight)} · layout ${round(sample.layoutHeight)} · full ${round(sample.fullHeight)}`,

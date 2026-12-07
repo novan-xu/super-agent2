@@ -5391,6 +5391,7 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 
 - Read the positioning origin in the document and fit the shell to the visible viewport using that measurement.
   A stale `visualViewport.pageTop` can shift the shell out of view even when the viewport height is correct.
+  Apply the measured top and height directly on viewport events to limit the delay during panning.
   The other option was to keep the shell at full height and offset only the composer.
 
 - Sample each frame during keyboard transitions and continue sampling at short intervals while the editor is active or the keyboard is visible.

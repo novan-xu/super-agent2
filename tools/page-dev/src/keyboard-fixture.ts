@@ -187,4 +187,5 @@ export async function showSimulatedKeyboard(page: Page): Promise<void> {
     keyboard.style.cssText = `position: fixed; inset: ${top}px 0 0; z-index: 99999; display: grid; place-items: center; border-top: 1px solid #a3a3a3; background: #e6e7eb; color: #4c4d54; font: 14px system-ui;`;
     document.documentElement.append(keyboard);
   }, visibleHeight);
+  await page.waitForTimeout(1150);
 }

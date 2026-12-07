@@ -176,14 +176,14 @@ dialog:not([open]) {
   #app[data-keyboard-open] {
     --composer-bottom-padding: 0px;
     position: absolute;
-    inset: var(--composer-viewport-top) 0 auto;
-    height: var(--composer-viewport-height);
+    bottom: auto;
   }
 
   .keyboard-diagnostics {
     position: absolute;
-    inset: calc(var(--keyboard-diagnostics-top, 0px) + env(safe-area-inset-top) + 48px) 4px auto;
+    inset-inline: 4px;
     z-index: 1000;
+    margin: calc(env(safe-area-inset-top) + 48px) 0 0;
     padding: 8px;
     border-radius: 6px;
     background: #19191de8;

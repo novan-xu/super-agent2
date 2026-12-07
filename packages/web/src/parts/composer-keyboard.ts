@@ -39,11 +39,11 @@ export function fitComposerToKeyboard(container: HTMLElement): void {
     const open = phone.matches && unzoomed && height > 0 && baseline - height >= threshold;
     if (canMeasureRest && !open) fullHeight = Math.max(fullHeight, height);
     if (open) {
-      container.style.setProperty("--composer-viewport-top", `${anchorTop}px`);
-      container.style.setProperty("--composer-viewport-height", `${height}px`);
+      container.style.top = `${anchorTop}px`;
+      container.style.height = `${height}px`;
     } else if (keyboardOpen) {
-      container.style.removeProperty("--composer-viewport-top");
-      container.style.removeProperty("--composer-viewport-height");
+      container.style.removeProperty("top");
+      container.style.removeProperty("height");
     }
     if (open !== keyboardOpen) container.toggleAttribute("data-keyboard-open", open);
     keyboardOpen = open;
@@ -56,13 +56,21 @@ export function fitComposerToKeyboard(container: HTMLElement): void {
   const schedule = () => {
     if (frame === 0) frame = window.requestAnimationFrame(fit);
   };
-  const settle = () => {
+  const beginSettling = () => {
     window.clearTimeout(timer);
     if (phone.matches) settlingUntil = performance.now() + 1100;
+  };
+  const settle = () => {
+    beginSettling();
     schedule();
   };
-  viewport.addEventListener("resize", settle);
-  viewport.addEventListener("scroll", settle);
+  const viewportChanged = () => {
+    beginSettling();
+    window.cancelAnimationFrame(frame);
+    fit();
+  };
+  viewport.addEventListener("resize", viewportChanged);
+  viewport.addEventListener("scroll", viewportChanged);
   window.addEventListener("resize", settle);
   window.addEventListener("scroll", settle);
   window.addEventListener("pageshow", settle);
