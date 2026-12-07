@@ -152,6 +152,7 @@ describe("the module library", () => {
     expect(later.modules[0]?.versions.map((version) => version.version)).toEqual(["1.1.0", "1.0.0"]);
     expect(hub.flows.get(flow.id)).toMatchObject({ latestRevision: 1, confirmedRevision: 1 });
     expect(hub.flows.confirmed(flow.id)?.definition.graph.nodes[1]).toMatchObject({ module: { version: "1.0.0", commit: first } });
+    expect((await call("POST", `/api/tickets/${run.id}/stop`, {})).status).toBe(202);
     const again = hub.flowRuns.start(flow.id, {});
     expect(hub.flowRuns.plan(again.id)?.modules.map((item) => item.version)).toEqual(["1.0.0"]);
   });
