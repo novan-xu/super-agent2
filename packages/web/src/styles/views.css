@@ -102,7 +102,7 @@
   }
   #app:not([data-keyboard-open]) .conv-main > .composer-wrap > .composer {
     --phone-composer-top-radius: 12px;
-    padding-inline: 9px;
+    padding-inline: 14px;
     border-radius: var(--phone-composer-top-radius) var(--phone-composer-top-radius)
       var(--phone-composer-bottom-radius) var(--phone-composer-bottom-radius);
   }
