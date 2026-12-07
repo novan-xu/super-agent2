@@ -1413,6 +1413,7 @@ On desktop and tablet the composer is OpenBot's single-row pill until it holds a
 On phones the attach, editor and send or stop controls share a row, with quotes and pending attachments above the pill.
 The phone editor expands as text wraps and returns to one row after sending.
 While a phone keyboard is open for a conversation composer, the app fits the visual viewport and the composer meets its bottom edge.
+It tracks viewport shrinkage independently of composer focus and anchors to the visual viewport's document position if the page pans.
 The normal composer spacing and bottom safe-area inset return when the keyboard closes.
 The phone conversation header shows the current stream destination in a pill beside the menu button, with the same routing choices and saved draft destination as the desktop picker.
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.

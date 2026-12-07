@@ -5372,3 +5372,17 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - Continue only the current list item when the browser inserts a line break and use the browser's undo history when available.
   This works with Shift+Enter and with the phone keyboard while preserving the send shortcut.
   The other options were to handle keyboard shortcuts alone or also renumber following items.
+
+## 2026-12-06 — Keyboard geometry in installed web apps (#620)
+
+- Track the resting phone viewport independently of composer focus and use a lower threshold for standalone mode, where browser toolbars do not consume viewport height.
+  This covers fractional scale readings and browsers that shrink the layout and visual viewports together.
+  The other option was to tie keyboard detection to the conversation textarea's focus.
+
+- Anchor the keyboard-open shell to the visual viewport's document position.
+  This accounts for page panning and avoids depending on WebKit's fixed positioning while the keyboard is open.
+  The other option was to repeatedly force the browser's scroll position to zero.
+
+- Offer an off-by-default keyboard diagnostics switch on phone Appearance pages and a URL flag.
+  The switch works inside an installed web app without an address bar, and the overlay shows layout measurements without sending them anywhere.
+  The other option was a URL flag alone.

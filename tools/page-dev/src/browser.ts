@@ -2150,7 +2150,8 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     });
     const linkedWorkbench = mode.kind === "screenshot" && !phone && name === "workbench-canvas";
     const route = linkedWorkbench ? { view: "home" } as const : typeof view.route === "function" ? view.route(fixture) : view.route;
-    const response = await page.goto(url + pagePath(route), { waitUntil: "domcontentloaded" });
+    const checkDiagnostics = mode.kind === "check" && name === "appearance" && phone;
+    const response = await page.goto(url + pagePath(route) + (checkDiagnostics ? "?debug=keyboard" : ""), { waitUntil: "domcontentloaded" });
     if (response?.ok() !== true) throw new Error(`Could not load ${pagePath(route)} (HTTP ${response?.status() ?? "unknown"})`);
     if (linkedWorkbench) await showLinkedWorkbench(page);
     await view.prepare?.(page, width, fixture);
@@ -2164,6 +2165,21 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     const assets = Promise.all([loadImages(page.locator(".att-image img")), page.evaluate(async () => { await document.fonts.ready; })]);
     if (view.after) await previewStep("The source images or fonts did not load", assets);
     else await assets;
+    if (checkDiagnostics) {
+      const toggle = page.getByRole("switch", { name: "键盘诊断" });
+      const control = page.locator(".appearance-settings .ui-switch-control");
+      const panel = page.locator(".keyboard-diagnostics");
+      await panel.waitFor();
+      if (!await toggle.isChecked() || !(await panel.textContent())?.includes("visualViewport.height")) throw new Error("The keyboard query flag did not enable diagnostics");
+      await control.tap();
+      await panel.waitFor({ state: "detached" });
+      await control.tap();
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await panel.waitFor();
+      if (!await toggle.isChecked()) throw new Error("The phone's keyboard diagnostics setting did not survive reload");
+      await control.tap();
+      await panel.waitFor({ state: "detached" });
+    }
     if (mode.kind === "check" && name === "code") await checkTopicLabelAlignment(page);
     if (mode.kind === "check" && (name === "code" || name === "daily" || name === "pane-layout")) {
       await checkConversationStream(page, page.locator(".stream"), width, name !== "pane-layout");
@@ -2827,6 +2843,7 @@ async function checkRowInsets(browser: Browser, url: string): Promise<void> {
     try {
       await page.goto(url + pagePath({ view: "code", conversation: null }));
       const rows = page.locator(".repository-browser .repository-row-link");
+      await rows.first().waitFor({ state: "attached" });
       if (!phone && !await rows.first().isVisible()) await page.locator(".topic-panel-toggle").click();
       await rows.nth(3).waitFor();
       await measure("repository list");

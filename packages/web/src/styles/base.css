@@ -166,8 +166,31 @@ dialog:not([open]) {
   }
 
   #app {
-    position: fixed;
+    position: var(--composer-viewport-position, fixed);
     inset: var(--composer-viewport-top, 0px) 0 0;
     height: var(--composer-viewport-height, auto);
+  }
+
+  .keyboard-diagnostics {
+    position: absolute;
+    inset: calc(var(--keyboard-diagnostics-top, 0px) + env(safe-area-inset-top) + 4px) 4px auto;
+    z-index: 1000;
+    padding: 8px;
+    border-radius: 6px;
+    background: #19191de8;
+    color: #fff;
+    font: 10px/1.35 var(--font-mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+
+  .keyboard-diagnostics-inset {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+    visibility: hidden;
+    pointer-events: none;
   }
 }

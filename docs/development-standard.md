@@ -58,6 +58,7 @@ Use `--page-dir <built page dir>` with `pnpm layout` or `pnpm screenshot` to use
 Use `--desktop-width <pixels>` to capture an additional desktop comparison at a specified width.
 Use `--remote-fixture` with `pnpm screenshot` to show the remote-control entry in other views.
 Use `--phone-keyboard` with a conversation screenshot to show the phone composer against a simulated keyboard edge.
+On a phone, turn on Keyboard diagnostics in Settings → Appearance, or open the page with `?debug=keyboard`, to capture viewport geometry, safe-area padding and the composer edge in a screenshot.
 Use `--minimal-integrations` with `pnpm screenshot` to capture the sample views with optional integrations off and one signed-in worker provider.
 
 ## Verification and merge
