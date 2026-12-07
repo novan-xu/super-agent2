@@ -2843,6 +2843,7 @@ async function checkRowInsets(browser: Browser, url: string): Promise<void> {
     try {
       await page.goto(url + pagePath({ view: "code", conversation: null }));
       const rows = page.locator(".repository-browser .repository-row-link");
+      await rows.first().waitFor({ state: "attached" });
       if (!phone && !await rows.first().isVisible()) await page.locator(".topic-panel-toggle").click();
       await rows.nth(3).waitFor();
       await measure("repository list");
