@@ -33,6 +33,9 @@ interface KeyboardSample {
   readonly pageTop: number;
   readonly originTop: number;
   readonly anchorTop: number;
+  readonly visibleTop: number;
+  readonly visibleHeight: number;
+  readonly layoutResized: boolean;
   readonly scale: number;
   readonly scrollY: number;
   readonly standalone: boolean;
@@ -59,7 +62,7 @@ export function keyboardDiagnostics(container: HTMLElement, origin: HTMLElement)
     const round = (value: number) => value.toFixed(1);
     const composer = [...container.querySelectorAll(".conv-main .composer")].find((element) => element.getClientRects().length !== 0);
     const bounds = composer?.getBoundingClientRect();
-    const viewportBottom = sample.height + Math.max(0, sample.offsetTop);
+    const viewportBottom = sample.visibleHeight + sample.visibleTop;
     const shell = container.getBoundingClientRect();
     const ancestors = [];
     for (let element = composer ?? null; element !== null; element = element.parentElement) {
@@ -73,8 +76,9 @@ export function keyboardDiagnostics(container: HTMLElement, origin: HTMLElement)
       `innerHeight ${round(sample.innerHeight)} · layout ${round(sample.layoutHeight)} · full ${round(sample.fullHeight)}`,
       `visualViewport.height ${round(sample.height)} · scale ${sample.scale.toFixed(4)}`,
       `offsetTop ${round(sample.offsetTop)} · pageTop ${round(sample.pageTop)} · scrollY ${round(sample.scrollY)}`,
+      `fit ${sample.layoutResized ? "layout" : "visual"} · top ${round(sample.visibleTop)} · height ${round(sample.visibleHeight)}`,
       `origin top ${round(sample.originTop)} · anchor ${round(sample.anchorTop)} · app top ${round(shell.top)}`,
-      `safe bottom ${getComputedStyle(origin).paddingBottom} · loss ${round(sample.fullHeight - sample.height)} · threshold ${sample.threshold}`,
+      `safe bottom ${getComputedStyle(origin).paddingBottom} · loss ${round(sample.fullHeight - sample.visibleHeight)} · threshold ${sample.threshold}`,
       `composer bottom ${bounds === undefined ? "—" : round(bounds.bottom)} · visible bottom ${round(viewportBottom)}`,
       `gap ${bounds === undefined ? "—" : round(viewportBottom - bounds.bottom)} · app bottom ${round(shell.bottom)}`,
       `Above composer ${[...new Set(above)].join(" ") || "—"}`,
