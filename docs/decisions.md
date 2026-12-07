@@ -5402,6 +5402,16 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   Web content cannot read the physical display corner radius.
   The other option was to reuse the same radius for the single-line pill and taller drafts.
 
+## 2026-12-07 — One active run per flow (#629)
+
+- Keep the canvas and approval controls on the active run while the owner selects a historical run.
+  This keeps the waiting approval reachable and gives the active run's reference a direct link to its controls.
+  The other option was to let the canvas switch to history and show a link back to the active run.
+
+- Keep the existing trigger delivery rules while enforcing one active run at the point of creation.
+  Timed triggers skip with a notice, service requests coalesce into one follow-up, and folder and completion events run in order so distinct inputs reach their flow.
+  Skipping every event received during a run would discard input files and follow-up requests.
+
 ## 2026-12-07 — Ending a withdrawn brain turn (#631)
 
 - Give an interrupted program up to 20 seconds to finish, and close it immediately if the owner presses Stop again during that period.

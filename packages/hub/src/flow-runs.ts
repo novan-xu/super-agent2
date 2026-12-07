@@ -4,6 +4,8 @@ import {
   type ModuleBundle,
   flowApprovalText,
   flowWorkerMachines,
+  openTicketStates,
+  isOpenTicket,
   type FlowRun,
   type FlowRunApproval,
   FlowRunInputs,
@@ -72,7 +74,12 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
   const { connection } = database;
   const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
-  const selectRuns = connection.prepare("SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT 50");
+  const activeRows = `FROM flow_runs r JOIN tickets t ON t.id = r.ticket
+    WHERE r.flow = ? AND t.state IN (${openTicketStates.map(() => "?").join(", ")})`;
+  const selectActive = connection.prepare(`SELECT t.code, t.code_date AS codeDate ${activeRows} ORDER BY r.created_at DESC, r.ticket DESC LIMIT 1`);
+  const selectRuns = connection.prepare(`SELECT * FROM (SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT 50)
+    UNION SELECT r.* ${activeRows} ORDER BY created_at DESC, ticket DESC`);
+  const activeTicket = (flow: string) => selectActive.get(flow, ...openTicketStates);
   const resumedBy = connection.prepare("SELECT ticket FROM flow_runs WHERE resume_of = ? LIMIT 1");
   const selectEvents = connection.prepare("SELECT attempt, event FROM ticket_work_events WHERE ticket_id = ? ORDER BY attempt, seq");
   const selectDelivered = connection.prepare("SELECT event FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'delivered' ORDER BY attempt DESC, seq DESC LIMIT 1");
@@ -80,6 +87,15 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
   const insertDecision = connection.prepare("INSERT INTO flow_approvals (id, ticket, approved, comment, decided_at) VALUES (?, ?, ?, ?, ?)");
 
   const rowOf = (ticket: number): RunRow | undefined => RunRow.optional().parse(selectRun.get(ticket));
+  const knownStates = new Map<number, Ticket["state"]>();
+  tickets.subscribe((ticket) => {
+    if (ticket.light !== "transfer" || knownStates.get(ticket.id) === ticket.state) return;
+    const row = rowOf(ticket.id);
+    if (row === undefined) return;
+    if (isOpenTicket(ticket.state)) knownStates.set(ticket.id, ticket.state);
+    else knownStates.delete(ticket.id);
+    flows.announce(row.flow);
+  });
   const eventsOf = (ticket: number) => selectEvents.all(ticket).flatMap((raw) => {
     const row = EventRow.parse(raw);
     const parsed = WorkEvent.safeParse(JSON.parse(row.event));
@@ -146,7 +162,12 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
   const pendingApproval = (run: FlowRun) => run.approval !== null && run.approval.decision === null && run.nodes[run.approval.node] === "waiting" && run.state === "working";
 
   return {
-    start: (flow, given, resumeOf) => {
+    start: (flow, given, resumeOf) => tickets.change((writes) => {
+      const active = activeTicket(flow);
+      if (active !== undefined) {
+        const reference = ticketReference(z.object({ code: z.string(), codeDate: z.string() }).parse(active));
+        throw new FlowRefused(`Run ${reference} is already active for this flow.`, "conflict");
+      }
       const detail = flows.get(flow);
       if (detail === undefined) throw new FlowRefused("This flow does not exist.", "not_found");
       if (detail.sync?.unknownProject) throw new FlowRefused(`Project ${detail.project} is not registered on this installation.`, "conflict");
@@ -178,24 +199,22 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       for (const node of definition.graph.nodes) {
         if (previous === undefined && node.kind === "input" && node.source.type === "flow-history") inputs[node.id] = history?.(flow) ?? "{}";
       }
-      return tickets.change((writes) => {
-        const topic = flows.topicOf(flow, (candidate) => writes.activateLightTopic(candidate, detail.project ?? undefined));
-        const id = writes.open({
-          form: "task", light: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }),
-          ...(detail.project !== null && isLocalProjectId(detail.project) && definition.workstream !== undefined ? { workstream: definition.workstream } : {}), issues: [],
-          title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
-          summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
-          kind: "operation", conversation: topic, requiredMachine,
-          task: { task: `Run revision ${revision} of the flow ${JSON.stringify(definition.title)} as the runner directs, one step at a time.`, materials: [] },
-        });
-        writes.state(id, { kind: "operation", difficulty: "standard", difficultyReason: { en: "A flow run the owner started.", zh: "主人启动的流程运行。" }, platform });
-        insert.run(id, flow, revision, JSON.stringify(inputs), resumeOf ?? null, clock.now());
-        writes.move(id, "waiting");
-        const stored = writes.get(id);
-        if (stored === undefined) throw new FlowRefused("The run could not be read after starting.", "conflict");
-        return stored;
+      const topic = flows.topicOf(flow, (candidate) => writes.activateLightTopic(candidate, detail.project ?? undefined));
+      const id = writes.open({
+        form: "task", light: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }),
+        ...(detail.project !== null && isLocalProjectId(detail.project) && definition.workstream !== undefined ? { workstream: definition.workstream } : {}), issues: [],
+        title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
+        summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
+        kind: "operation", conversation: topic, requiredMachine,
+        task: { task: `Run revision ${revision} of the flow ${JSON.stringify(definition.title)} as the runner directs, one step at a time.`, materials: [] },
       });
-    },
+      writes.state(id, { kind: "operation", difficulty: "standard", difficultyReason: { en: "A flow run the owner started.", zh: "主人启动的流程运行。" }, platform });
+      insert.run(id, flow, revision, JSON.stringify(inputs), resumeOf ?? null, clock.now());
+      writes.move(id, "waiting");
+      const stored = writes.get(id);
+      if (stored === undefined) throw new FlowRefused("The run could not be read after starting.", "conflict");
+      return stored;
+    }),
     plan: (ticket) => {
       const row = rowOf(ticket);
       const detail = row === undefined ? undefined : flows.get(row.flow);
@@ -227,7 +246,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const outputs = Object.fromEntries(definition.graph.nodes.flatMap((node) => node.kind === "output" && node.destination.type === "project-path" ? [[node.id, node.destination.path]] : []));
       return { reference: ticketReference(found), state: found.state, text, outputs };
     },
-    list: (flow) => selectRuns.all(flow).flatMap((raw) => {
+    list: (flow) => selectRuns.all(flow, flow, ...openTicketStates).flatMap((raw) => {
       const run = runOf(RunRow.parse(raw));
       return run === undefined ? [] : [run];
     }),
@@ -235,10 +254,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const row = rowOf(ticket);
       return row === undefined ? undefined : runOf(row);
     },
-    active: (flow) => selectRuns.all(flow).some((raw) => {
-      const state = tickets.get(RunRow.parse(raw).ticket)?.state;
-      return state === "pending" || state === "waiting" || state === "working" || state === "verifying";
-    }),
+    active: (flow) => activeTicket(flow) !== undefined,
     decide: (ticket, approval, decision) => {
       const row = rowOf(ticket);
       const run = row === undefined ? undefined : runOf(row);
@@ -247,6 +263,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const sent = message(ticket, flowApprovalText(approval, decision));
       if (!sent.ok) throw new FlowRefused(sent.reason, "conflict");
       insertDecision.run(approval, ticket, decision.approved ? 1 : 0, decision.comment ?? null, clock.now());
+      flows.announce(run.flow);
       return runOf(row!)!;
     },
   };
