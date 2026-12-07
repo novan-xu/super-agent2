@@ -178,13 +178,29 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line);
   record(message);
   if (message.type === "control_request") {
-    send({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: { still_queued: [] } } });
-    send({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_tools", errors: ["interrupted"] });
+    if (process.env.FAKE_IGNORE_INTERRUPT) return;
+    const reply = (id, cancelled) => send({ type: "control_response", response: { subtype: "success", request_id: id, response: { still_queued: [], cancelled } } });
+    if (mode === "queued") {
+      reply(message.request_id, pending);
+    } else {
+      reply("stale-interrupt", pending);
+      reply(message.request_id, pending.slice(1));
+      send({ type: "result", subtype: "error_during_execution", is_error: true, terminal_reason: "aborted_tools", errors: ["interrupted"] });
+    }
     pending = [];
     mode = "";
     return;
   }
   const text = message.message.content;
+  if (process.env.FAKE_QUEUE_INPUTS || text === "queued" || mode === "queued") {
+    mode = "queued";
+    pending.push(message.uuid);
+    return;
+  }
+  if (mode === "wait" && text === "queue while running") {
+    pending.push(message.uuid);
+    return;
+  }
   if (mode === "wait") {
     mode = "";
     delta("msg-steer", "也做了：" + text);

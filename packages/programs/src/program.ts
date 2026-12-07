@@ -10,7 +10,7 @@ export type ProgramEvent =
   | { readonly type: "tool.started"; readonly call: string; readonly name: string; readonly input: string }
   | { readonly type: "tool.output"; readonly call: string; readonly delta: string }
   | { readonly type: "tool.finished"; readonly call: string; readonly output: string | null; readonly ok: boolean }
-  | { readonly type: "turn.finished"; readonly outcome: "completed" | "interrupted" }
+  | { readonly type: "turn.finished"; readonly outcome: "completed" | "interrupted"; readonly applied?: boolean }
   | { readonly type: "unavailable"; readonly reason: string; readonly until: number | null; readonly category?: "limit" | "problem" | "overload" }
   | { readonly type: "failed"; readonly reason: string; readonly lostSession: boolean };
 

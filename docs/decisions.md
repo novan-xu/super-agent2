@@ -5401,3 +5401,10 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - Use a 55 px estimate for the display corner radius and a 30 px composer inset, giving taller drafts a 25 px radius.
   Web content cannot read the physical display corner radius.
   The other option was to reuse the same radius for the single-line pill and taller drafts.
+
+## 2026-12-07 — Ending a withdrawn brain turn (#631)
+
+- Give an interrupted program up to 20 seconds to finish, and close it immediately if the owner presses Stop again during that period.
+  The brain owns this deadline so a silent Claude Code, Codex or dsh process cannot hold a topic transfer open.
+  A matching Claude Code acknowledgement that cancels every outstanding input ends the turn immediately and preserves the saved session's input position.
+  The other options were a Claude-specific deadline or a startup timeout that could also terminate a slow turn the owner still wanted.

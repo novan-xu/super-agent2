@@ -85,6 +85,7 @@ interface TurnRun {
   current: Attempt | undefined;
   started: boolean;
   interrupting: boolean;
+  cancelInterruptDeadline?: () => void;
 }
 
 interface State {
@@ -242,6 +243,7 @@ export function createBrain(options: BrainOptions): Brain {
     if (state.turn !== turn) {
       return;
     }
+    turn.cancelInterruptDeadline?.();
     turn.current = undefined;
     if (state.live !== undefined) {
       state.live.attempt = undefined;
@@ -410,7 +412,7 @@ export function createBrain(options: BrainOptions): Brain {
           track(finishOrRemind(state, live, attempt));
           return;
         }
-        finishTurn(state, turn, turn.interrupting ? "interrupted" : event.outcome, null, true);
+        finishTurn(state, turn, turn.interrupting ? "interrupted" : event.outcome, null, event.applied ?? true);
         return;
       case "unavailable":
         providers.markUnavailable(attempt.provider, event.reason, event.until);
@@ -634,19 +636,29 @@ export function createBrain(options: BrainOptions): Brain {
     await steerQueued(state);
   };
 
-  const interrupt = (state: State) => {
+  const interrupt = (state: State, cause: "owner" | "withdraw") => {
     const turn = state.turn;
-    if (turn === undefined || turn.interrupting) {
+    if (turn === undefined) return;
+    const forceStop = (reason: string | null = null) => {
+      if (state.turn !== turn) return;
+      dropLive(state);
+      finishTurn(state, turn, "interrupted", reason);
+    };
+    if (turn.interrupting) {
+      if (cause === "owner") forceStop();
       return;
     }
     turn.interrupting = true;
     const live = state.live;
-    if (live?.attempt !== undefined && live.attempt.turn === turn) {
-      try {
-        live.handle.interrupt();
-      } catch (error) {
-        finishTurn(state, turn, "interrupted", messageOf(error));
-      }
+    if (live?.attempt?.turn !== turn) {
+      finishTurn(state, turn, "interrupted", null);
+      return;
+    }
+    turn.cancelInterruptDeadline = schedule(forceStop, 20_000);
+    try {
+      live.handle.interrupt();
+    } catch (error) {
+      forceStop(messageOf(error));
     }
   };
 
@@ -660,7 +672,7 @@ export function createBrain(options: BrainOptions): Brain {
     if (turn !== undefined && (turn.inputs.some((item) => item.id === input) || state.steeringInput === input)) {
       turn.withdrawing.add(input);
       transport.send({ type: "input.withdrawing", conversation: state.id, turn: turn.id, input });
-      interrupt(state);
+      interrupt(state, "withdraw");
     } else {
       transport.send({ type: "input.withdrawn", conversation: state.id, input });
       pump();
@@ -830,7 +842,7 @@ export function createBrain(options: BrainOptions): Brain {
       if (message.type === "interrupt") {
         const state = states.get(message.conversation);
         if (state !== undefined) {
-          interrupt(state);
+          interrupt(state, "owner");
         }
       }
     },
@@ -847,6 +859,7 @@ export function createBrain(options: BrainOptions): Brain {
       maintenance?.done();
       maintenance = undefined;
       for (const state of states.values()) {
+        state.turn?.cancelInterruptDeadline?.();
         dropLive(state);
       }
       while (work.size > 0) {
