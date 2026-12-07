@@ -5401,3 +5401,18 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - Use a 55 px estimate for the display corner radius and a 30 px composer inset, giving taller drafts a 25 px radius.
   Web content cannot read the physical display corner radius.
   The other option was to reuse the same radius for the single-line pill and taller drafts.
+
+## 2026-12-07 — Record protected saves in local project runs (#632)
+
+- **Chosen:** Record observed differences in protected paths and registered source files in `run.json` as audit data.
+  This supersedes the earlier decision to fail the run check when a registered source changed in place.
+- **Why:** The owner saves open models as part of normal work, and file snapshots cannot attribute a change to a person or tool.
+- **Other options:** Keep failing on any observed difference, or discard the observations entirely.
+
+- **Chosen:** Snapshot every registered original for the audit while keeping flow copies limited to their selected sources.
+- **Why:** The owner can save another registered model during a flow, and the audit can record that save without copying the model.
+- **Other options:** Limit the audit to the same sources the flow copies, which scans fewer files on network shares.
+
+- **Chosen:** Verify approved replacement bytes at write time and use a completed write-back receipt on retry.
+- **Why:** The approval applies to the runner's replacement, and an owner save after that replacement is normal project activity.
+- **Other options:** Require the approved content again at hand-back and on every retry of a completed batch.

@@ -59,7 +59,7 @@ The project-level `inputs` and `shared` folders, and each workstream's `inputs`,
 | `writable` | Path patterns that a run may change |
 | `readOnly` | Path patterns that a run never changes |
 | `appendOnly` | Path patterns where a run may add files but never changes or deletes one that existed before |
-| `protected` | Paths, absolute or relative, inside or outside the folder, whose content must not change |
+| `protected` | Paths, absolute or relative, inside or outside the folder, that the runner snapshots for the run record |
 | `binaryPatterns` | File patterns kept out of Git and marked binary |
 | `largeFileBytes` | The size above which a file is kept out of Git, 5 MiB by default |
 
@@ -70,7 +70,8 @@ The template makes each workstream's `docs/status.md`, `docs/log.md`, `tools`, `
 Folders of other workstreams are never changed by a run, whatever the patterns say.
 An append-only pattern takes precedence over a read-only one.
 The default binary patterns are `*.3dm`, `*.3dmbak`, `*.dwg`, `*.dxf`, `*.pdf`, `*.xlsx`, `*.docx`, `*.png`, `*.jpg` and `*.zip`.
-The writable, read-only and protected rules are enforced by the run checks, and this structure only declares them.
+The run checks enforce the writable, read-only and append-only rules for project files.
+Workers leave protected originals alone during offline work, and the owner can save them during a run.
 
 A source path is relative to the project root and may leave the project folder with `..`, such as `../MET - Wireframe.3dm` or `../../../04-Shop-DWGs`, but is never absolute.
 Sources and protected paths are the only paths that may leave the project folder.
@@ -213,7 +214,8 @@ Each copy holds `source.json` with the original path, the copy time, a hash over
 The hash in the copy's name is the first eight characters of that hash, so the same content on the same day always lands in the same folder.
 A task copies every registered source.
 A source that cannot be reached is noted for the worker and does not refuse the run.
-The worker is told the copy of each source and works on the copies, and the run check fails a run that changed a source in place without an approved write-back, because the runner adds every file of the registered sources to the run's protected files.
+The worker is told the copy of each source and works on the copies.
+The runner includes files from every registered source in its protected snapshots, including sources a flow leaves uncopied.
 `run.json` records in `sources` the name, path, kind, hash, size and modification time of a file source, the number of files, and the copy the run used, so a deliverable can be traced to the exact model version.
 Copies are added under the append-only `inputs`, kept out of Git by the binary rules like other inputs, and committed with the run that made them.
 
@@ -233,11 +235,12 @@ It keeps verified originals under `.superagent2/backup/<run>/source-backups/<app
 A conflict identifies the affected path and stops the batch.
 A replacement error rolls back earlier replacements if they still contain the approved bytes and reports any backup that needs manual recovery.
 The `writeBacks` list in `run.json` records the source, target, replacement size, before and after SHA-256 hashes and project-relative backup path.
-The protected check reads each replaced file again and requires its approved after-hash.
+Immediately after replacing each original, the runner verifies that its content matches the approved after-hash.
+The final run check verifies the write-back backup, and a later owner save is recorded as a difference between the observed snapshots.
 
 ### After the worker hands back
 
-The runner also stages changed registered originals inside the project that Git tracks or admits.
+The runner also stages approved write-back targets inside the project that Git tracks or admits.
 The runner stages the changes in the workstream's folder, in `inputs` and in the run's manifest and backups, leaving newly added files above `largeFileBytes` out of Git.
 It lists the added, changed and deleted files in Git in the workstream's folder against the commit the run started from, and elsewhere against the latest commit, skipping the folders of workstreams other tickets hold and the files that were already changed when the run started and still have the same content.
 It compares a new scan of the files outside Git with the manifest, reusing a recorded hash when the size and modification time are unchanged, and lists the added, changed and deleted ones, together with new or missing files outside Git in the folders of idle workstreams.
@@ -246,6 +249,9 @@ Only when the run check passes does it record the results in `run.json`, commit 
 The commit names its files explicitly, so another workstream's uncommitted work never enters it.
 New material that two open runs add under the project's `inputs` is committed by the run that finishes first, so runs that add inputs should add them in new dated folders.
 `run.json`, with `schema` 2, holds the project, the workstream, the run, the ticket and its reference, the title, the start and end, the outcome, the owner-changes commit and the commit the run started from, and both change lists.
+Its optional `protectedChanges` list records each observed difference in a watched file's state or content with the path and the before and after snapshots.
+Each snapshot records the state and, for a file, the SHA-256 hash when available plus the size and modification time.
+For files above the hash limit or whose contents could not be read, the runner compares size and modification time.
 It also lists in `failures` every check that failed in any attempt of the run, with the check's name, its first problem line and a failure key made of the two, normalised for numbers, run names, hashes, slashes, case and spacing, so that a consolidation can tell when the same failure happened in two runs.
 The run commit is the commit that adds `run.json`, because a file cannot name the commit that contains it.
 The result in the topic lists the workstream, the run folder and the checks result.
@@ -331,6 +337,8 @@ The runner also runs it before every new run, and a project that fails its own c
 
 The run check is the local equivalent of CI on a pull request, and the runner performs it after every hand-back of a local project run.
 It reads the changes from Git against the commit the run started from and from the manifest of the files outside Git.
+Differences in protected and registered source snapshots are audit records and do not fail the run check.
+Project files remain subject to their writable, read-only, append-only, workstream and backup rules.
 `node packages/runner/dist/main.js project run-check <path> <run>` runs it by hand for a run in progress or the latest run.
 
 A failing run check goes back to the worker like failed CI.
@@ -351,19 +359,19 @@ JSON Schemas are validated with Ajv, using draft 2020-12 or 2019-09 when the sch
 This list is closed; anything else a project needs goes in its check command or its verification scripts.
 
 1. `writable-paths`: no changed path is in another workstream's folder, and every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and a `writable` pattern, with `{workstream}` standing for the run's workstream folder.
-2. `protected`: each original replaced by an approved write-back must match its recorded after-hash, and every other protected path must have the same content hash, or without a hash the same size and modification time, as before the run.
-3. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`, or, when it was deleted from a run folder, at the same place in that run's archived folder.
-4. `run-record`: the run's `run.json` exists and is a complete record of this run and its workstream.
-5. `status-updated`: the workstream's `docs/status.md` changed in the run.
-6. `log-updated`: the workstream's `docs/log.md` changed in the run, and its content before the run is still its beginning, so entries are only appended.
-7. `expected-outputs`: every output the run declares exists and validates against its schema.
-8. `verify:<name>`: every verification script in `.superagent2/check.json` exits with zero; it receives `SUPERAGENT2_RUN`, `SUPERAGENT2_RUN_FOLDER`, `SUPERAGENT2_WORKSTREAM` and `SUPERAGENT2_WORKSTREAM_ROOT`.
-9. `structure`: the standard paths of the project and of every declared workstream exist, `.superagent2/project.json` and `.superagent2/check.json` are valid, and every registered source is a file or folder of its declared kind; a source that cannot be found on the machine, such as one on an unreachable share, is a warning in the check's note rather than a failure.
-10. `sentences`: Markdown documents in `AGENTS.md`, `docs` and `shared`, and in each workstream's `docs`, `tools` and `config`, are one sentence per line.
-11. `tool-comments`: files in each workstream's `tools` have no comments.
-12. `config-schemas`: every JSON file in `shared` and in each workstream's `config` validates against the `<name>.schema.json` beside it.
-13. `decisions`: every record in the project's and each workstream's `docs/decisions.md` is headed `## <yyyy-mm-dd> — <title>` and holds one or more choices as `- **Chosen:**`, `- **Why:**` and `- **Other options:**` bullets in that order.
-14. `project-command`: the command in `.superagent2/check.json` exits with zero, unless its platform differs from the machine's.
+2. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`, or, when it was deleted from a run folder, at the same place in that run's archived folder.
+   Each approved write-back backup also matches the original's recorded before-hash.
+3. `run-record`: the run's `run.json` exists and is a complete record of this run and its workstream.
+4. `status-updated`: the workstream's `docs/status.md` changed in the run.
+5. `log-updated`: the workstream's `docs/log.md` changed in the run, and its content before the run is still its beginning, so entries are only appended.
+6. `expected-outputs`: every output the run declares exists and validates against its schema.
+7. `verify:<name>`: every verification script in `.superagent2/check.json` exits with zero; it receives `SUPERAGENT2_RUN`, `SUPERAGENT2_RUN_FOLDER`, `SUPERAGENT2_WORKSTREAM` and `SUPERAGENT2_WORKSTREAM_ROOT`.
+8. `structure`: the standard paths of the project and of every declared workstream exist, `.superagent2/project.json` and `.superagent2/check.json` are valid, and every registered source is a file or folder of its declared kind; a source that cannot be found on the machine, such as one on an unreachable share, is a warning in the check's note rather than a failure.
+9. `sentences`: Markdown documents in `AGENTS.md`, `docs` and `shared`, and in each workstream's `docs`, `tools` and `config`, are one sentence per line.
+10. `tool-comments`: files in each workstream's `tools` have no comments.
+11. `config-schemas`: every JSON file in `shared` and in each workstream's `config` validates against the `<name>.schema.json` beside it.
+12. `decisions`: every record in the project's and each workstream's `docs/decisions.md` is headed `## <yyyy-mm-dd> — <title>` and holds one or more choices as `- **Chosen:**`, `- **Why:**` and `- **Other options:**` bullets in that order.
+13. `project-command`: the command in `.superagent2/check.json` exits with zero, unless its platform differs from the machine's.
 
-The project check is checks 9 to 14, and the run check is all of them.
+The project check is checks 8 to 13, and the run check is all of them.
 Every problem names its file relative to the project root, so a problem in a workstream starts with that workstream's folder, followed by the line where it has one.

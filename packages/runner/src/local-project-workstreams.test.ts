@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -120,20 +121,35 @@ describe("runs in workstreams", () => {
     expect((await open(4, "stn")).ok).toBe(true);
   });
 
-  it("fails a workstream run that writes into another workstream, shared or a registered source", async () => {
+  it("fails a workstream run that writes into another workstream or shared", async () => {
     const state = await opened(1, "eps");
     workIn(eps, "Done.");
     write(`${stn}/docs/notes.md`, "Not mine.\n");
     write("shared/grid.csv", "A,1\n");
-    writeFileSync(join(root, "MET - Wireframe.3dm"), "wireframe changed in place");
     const result = await finished(state);
     const report = result.ok ? "" : checkReport(result.checks);
     expect(report).toContain(`${stn}/docs/notes.md: added, but it belongs to the workstream stn`);
     expect(report).toContain("shared/grid.csv: added, but it is read-only (shared/**); the project level changes only in a project-level task");
-    expect(report).toContain("MET - Wireframe.3dm: protected, and its content changed during the run");
   });
 
-  it("commits an approved in-project original and checks it, its backup and the other protected sources on retry", async () => {
+  it("commits a run when registered sources are saved and records the versions it observed", async () => {
+    const state = await opened(1, "eps");
+    workIn(eps, "Done.");
+    const model = join(root, "MET - Wireframe.3dm");
+    const drawing = join(root, "Shop DWGs", "A-101.dwg");
+    writeFileSync(model, "wireframe saved by the owner");
+    writeFileSync(drawing, "sheet 101 saved by the owner");
+    const result = await finished(state);
+    expect(result.ok ? "" : checkReport(result.checks)).toBe("");
+    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+    expect(record.protectedChanges).toMatchObject([
+      { path: model, before: { hash: hash("wireframe v1") }, after: { hash: hash("wireframe saved by the owner") } },
+      { path: drawing, before: { hash: hash("sheet 101") }, after: { hash: hash("sheet 101 saved by the owner") } },
+    ]);
+  });
+
+  it("checks the write-back backup on retry and commits even after the owner saves the original again", async () => {
     const target = "inputs/registered/model.txt";
     write(target, "original");
     const declaration = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
@@ -146,22 +162,20 @@ describe("runs in workstreams", () => {
     const writes = await applyWriteBack(context, await planWriteBack(context, "local-model", join(path, replacement), "file", "review"));
     workIn(eps, "Model updated.");
     const finish = () => projectGit((git) => finishLocalRun(git, { state, writeBacks: writes, reference: null, title: "Update model", outcome: "done", now: new Date(), checks: options }));
-    write(target, "tampered");
-    const first = await finish();
-    expect(first.ok ? "" : checkReport(first.checks)).toContain("differs from the approved write-back");
-    write(target, "approved");
+    expect(readFileSync(join(path, target), "utf8")).toBe("approved");
+    write(target, "saved after write-back");
     write(writes[0]!.backup, "corrupted backup");
-    const second = await finish();
-    expect(second.ok ? "" : checkReport(second.checks)).toContain("differs from its original hash");
+    const first = await finish();
+    expect(first.ok ? "" : checkReport(first.checks)).toContain("differs from its original hash");
     write(writes[0]!.backup, "original");
-    const other = join(root, "MET - Wireframe.3dm");
-    writeFileSync(other, "modified outside approval");
-    const third = await finish();
-    expect(third.ok ? "" : checkReport(third.checks)).toContain(`${other}: protected`);
-    writeFileSync(other, "wireframe v1");
     const result = await finish();
     expect(result.ok ? "" : checkReport(result.checks)).toBe("");
-    expect(git("show", `HEAD:${target}`)).toBe("approved");
+    expect(git("show", `HEAD:${target}`)).toBe("saved after write-back");
+    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    expect(record.writeBacks).toEqual(writes);
+    expect(record.protectedChanges).toMatchObject([
+      { path: join(path, target), before: { hash: writes[0]!.before }, after: { hash: createHash("sha256").update("saved after write-back").digest("hex") } },
+    ]);
   });
 
   it("copies a source only when it changed and records the copy it used in run.json", async () => {

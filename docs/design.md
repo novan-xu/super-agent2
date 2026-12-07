@@ -1246,7 +1246,7 @@ In a local project, project paths of inputs and outputs are relative to the flow
 A local `source-write-back` output names a registered source and accepts one file or folder directly from an approval node.
 The owner sees the changed targets and byte sizes before approving the exact replacement contents for this run.
 The runner verifies the original hashes and backups for the batch before replacement, verifies the resulting originals and records the target paths, backups and hashes in `run.json`.
-The protected check uses the approved after-hash for each replaced original.
+The runner verifies each installed replacement against its approved after-hash immediately after the write.
 An input of the kind `project-source` names a registered source and resolves to the copy the runner made for the run, and a flow run copies only the sources its inputs, folder triggers and write-back outputs name.
 A repository project has no project folder in a run, so its project paths resolve in the run's scratch folder and project outputs arrive as files.
 In a local project the worker then gets one last turn to update the workstream's `docs/status.md` and append to its `docs/log.md`.

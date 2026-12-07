@@ -154,15 +154,17 @@ export async function applyWriteBack(context: WriteBackContext, files: readonly 
     targets.add(file.canonical);
   }
   const changed = files.filter((file) => file.before !== file.after);
-  for (const file of files.filter((item) => item.before === item.after)) {
-    plainFile(file.target, file.canonical);
-    await verify(file.target, file.before, "Source conflict since the copy");
+  const key = digest(JSON.stringify(changed.map((file) => WriteBackFile.parse(file))));
+  const receipt = join(context.receipts, key);
+  const progress = changed.length > 0 && existsSync(receipt) ? z.union([z.literal("done"), z.number().int().nonnegative()]).parse(JSON.parse(readFileSync(receipt, "utf8"))) : 0;
+  if (progress !== "done") {
+    for (const file of files.filter((item) => item.before === item.after)) {
+      plainFile(file.target, file.canonical);
+      await verify(file.target, file.before, "Source conflict since the copy");
+    }
   }
   if (!changed.length) return [];
-  const key = digest(JSON.stringify(changed.map((file) => WriteBackFile.parse(file))));
   mkdirSync(context.receipts, { recursive: true });
-  const receipt = join(context.receipts, key);
-  const progress = existsSync(receipt) ? z.union([z.literal("done"), z.number().int().nonnegative()]).parse(JSON.parse(readFileSync(receipt, "utf8"))) : 0;
   const save = (value: number | "done") => {
     writeFileSync(`${receipt}.tmp`, JSON.stringify(value));
     renameSync(`${receipt}.tmp`, receipt);
@@ -172,16 +174,15 @@ export async function applyWriteBack(context: WriteBackContext, files: readonly 
   const records = changed.map((file) => SourceWriteBack.parse(file));
   try {
     for (const [index, file] of changed.entries()) {
-      plainFile(file.target, file.canonical);
       const backup = backupLocation(context.root, file.backup);
       const folder = join(dirname(file.canonical), `.sa2-write-${digest(basename(file.canonical).toLowerCase()).slice(0, 20)}`);
       const marker = join(folder, key);
       if (progress === "done") {
-        await verify(file.target, file.after, "Completed write-back changed");
         await verify(backup, file.before, "Completed backup changed");
         if (existsSync(marker)) staged.push({ file, folder, backup });
         continue;
       }
+      plainFile(file.target, file.canonical);
       const entry = { file, folder, backup };
       reserve(entry, key);
       staged.push(entry);
