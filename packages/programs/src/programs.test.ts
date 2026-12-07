@@ -489,11 +489,25 @@ describe("Claude Code through stream-json", () => {
     expect(log.events.at(-2)).toEqual({ type: "text", block: "msg-next:0", delta: "接着：再来" });
   });
 
-  it("interrupts a turn and stays usable", async () => {
+  it("finishes without a result when the interrupt cancels every queued input", async () => {
+    const log = new EventLog();
+    const handle = track(claude().open(options(null), log.listener));
+    handle.start("queued");
+    expect(await handle.steer("another queued input")).toBe("steered");
+    handle.interrupt();
+    await log.ended();
+    expect(log.events).toEqual([{ type: "turn.finished", outcome: "interrupted", applied: false }]);
+    handle.start("again");
+    await log.ended(2);
+    expect(log.events.at(-1)).toEqual({ type: "turn.finished", outcome: "completed" });
+  });
+
+  it("waits for the running prompt's result when only a steered input was cancelled", async () => {
     const log = new EventLog();
     const handle = track(claude().open(options(null), log.listener));
     handle.start("wait");
     await log.until((events) => events.some((event) => event.type === "text"));
+    expect(await handle.steer("queue while running")).toBe("steered");
     handle.interrupt();
     await log.ended();
     expect(log.events.at(-1)).toEqual({ type: "turn.finished", outcome: "interrupted" });

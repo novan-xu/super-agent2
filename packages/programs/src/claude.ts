@@ -155,6 +155,12 @@ const Block = z.looseObject({
   is_error: z.boolean().optional(),
 });
 
+const CancelResponse = z.object({
+  subtype: z.literal("success"),
+  request_id: z.string(),
+  response: z.object({ cancelled: z.array(z.string()) }),
+});
+
 const Output = z.looseObject({
   type: z.string(),
   subtype: z.string().optional(),
@@ -258,7 +264,7 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
   const fresh = options.session === null;
   let announced = false;
   let running = false;
-  let interruptRequested = false;
+  let interruptId: string | undefined;
   let closed = false;
   let lastError: string | undefined;
   let limitUntil: number | null = null;
@@ -269,6 +275,7 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
 
   const finish = (event: ProgramEvent) => {
     running = false;
+    interruptId = undefined;
     outstanding.clear();
     listener(event);
   };
@@ -296,6 +303,16 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
       return;
     }
     if (!running) {
+      return;
+    }
+    if (output.type === "control_response" && interruptId !== undefined) {
+      const reply = CancelResponse.safeParse(output["response"]);
+      if (reply.success && reply.data.request_id === interruptId) {
+        const cancelled = new Set(reply.data.response.cancelled);
+        if (outstanding.size > 0 && [...outstanding].every((id) => cancelled.has(id))) {
+          finish({ type: "turn.finished", outcome: "interrupted", applied: false });
+        }
+      }
       return;
     }
     if (output.type === "stream_event") {
@@ -345,7 +362,7 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
       if (output.usage !== undefined || output.total_cost_usd !== undefined) {
         listener({ type: "usage", input: output.usage?.input_tokens ?? null, cacheRead: output.usage?.cache_read_input_tokens ?? null, cacheWrite: output.usage?.cache_creation_input_tokens ?? null, output: output.usage?.output_tokens ?? null, reasoning: null, costUsd: output.total_cost_usd ?? null });
       }
-      if (interruptRequested) {
+      if (interruptId !== undefined) {
         finish({ type: "turn.finished", outcome: "interrupted" });
         return;
       }
@@ -383,7 +400,11 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
       running = false;
       return;
     }
-    finish({ type: "failed", reason: exitReason("claude", exit, child.stderr()), lostSession: /No conversation found/.test(child.stderr()) });
+    if (interruptId !== undefined) {
+      finish({ type: "turn.finished", outcome: "interrupted", applied: false });
+    } else {
+      finish({ type: "failed", reason: exitReason("claude", exit, child.stderr()), lostSession: /No conversation found/.test(child.stderr()) });
+    }
   });
 
   const send = (text: string, images: readonly PromptImage[]): string => {
@@ -399,23 +420,22 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
         throw new Error(exitReason("claude", { code: null, signal: null }, child.stderr()));
       }
       running = true;
-      interruptRequested = false;
       lastError = undefined;
       send(prompt, images);
     },
     steer: (text, images = []): Promise<SteerResult> => {
-      if (!running || interruptRequested || !child.alive()) {
+      if (!running || interruptId !== undefined || !child.alive()) {
         return Promise.resolve("queued");
       }
       send(text, images);
       return Promise.resolve("steered");
     },
     interrupt: () => {
-      if (!running) {
+      if (!running || interruptId !== undefined) {
         return;
       }
-      interruptRequested = true;
-      child.write({ type: "control_request", request_id: randomUUID(), request: { subtype: "interrupt", cancel_queued: true } });
+      interruptId = randomUUID();
+      child.write({ type: "control_request", request_id: interruptId, request: { subtype: "interrupt", cancel_queued: true } });
     },
     close: async () => {
       closed = true;
