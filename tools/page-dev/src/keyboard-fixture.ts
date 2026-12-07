@@ -1,4 +1,4 @@
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 
 const fieldSelector = ".conv-main > .composer-wrap textarea.composer-editor-surface:visible";
 
@@ -10,6 +10,13 @@ async function simulateSafeArea(page: Page) {
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+}
+
+function bounds(locator: Locator) {
+  return locator.evaluate((element) => {
+    const { x, y, width, height } = element.getBoundingClientRect();
+    return { x, y, width, height };
+  });
 }
 
 async function setVisualViewport(page: Page, height: number, offsetTop: number, scale = 1, event: string | null = "resize", pageTop?: number) {
@@ -45,28 +52,27 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
   const inset = phone ? await simulateSafeArea(page) : undefined;
   await field.blur();
   await page.evaluate(nextFrame);
-  const before = (await composer.boundingBox())!;
-  const menuBefore = phone ? (await menu.boundingBox())! : undefined;
+  const before = await bounds(composer);
+  const menuBefore = phone ? await bounds(menu) : undefined;
   if (phone && [before.x, viewport.width - before.x - before.width, viewport.height - before.y - before.height].some((inset) => Math.abs(inset - 30) > 1)) {
     throw new Error(`The closed phone composer does not have equal 30px insets (${JSON.stringify(before)})`);
   }
   const checkClosed = async () => {
-    const box = (await composer.boundingBox())!;
+    const box = await bounds(composer);
     if (Math.abs(box.y + box.height - before.y - before.height) > 1 || await app.getAttribute("data-keyboard-open") !== null) {
       throw new Error("The composer moved without a phone keyboard");
     }
   };
   const checkDocked = async (offsetTop: number, height = keyboardHeight) => {
-    const shell = (await app.boundingBox())!;
-    const box = (await composer.boundingBox())!;
-    const menuBox = (await menu.boundingBox())!;
+    const [shell, box, menuBox] = await Promise.all([bounds(app), bounds(composer), bounds(menu)]);
     if (Math.abs(shell.y - offsetTop) > 1 || Math.abs(box.y + box.height - height - offsetTop) > 1
       || Math.abs(menuBox.y - offsetTop - menuBefore!.y) > 1 || menuBox.y + menuBox.height > box.y) {
       const state = await field.evaluate((element) => ({
         focused: element === document.activeElement,
-        innerHeight,
+        innerHeight: window.innerHeight,
         viewport: { height: visualViewport!.height, top: visualViewport!.offsetTop, scale: visualViewport!.scale },
         viewportStyle: document.getElementById("app")!.getAttribute("style"),
+        origin: document.querySelector(".keyboard-viewport-origin")?.getBoundingClientRect().top,
         shellPadding: getComputedStyle(document.querySelector(".app")!).paddingBottom,
       }));
       throw new Error(`The phone header or composer missed the visible region at ${offsetTop}–${height + offsetTop}px (${JSON.stringify({ shell, box, menuBox, state })})`);
@@ -127,13 +133,12 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
     await checkDocked(0);
     await setVisualViewport(page, keyboardHeight, 0, 1, "scroll", 60);
     await checkDocked(0);
-    await page.evaluate((height) => {
-      document.body.style.transform = "translateY(-60px)";
-      Object.defineProperty(window, "innerHeight", { configurable: true, value: height + 60 });
-    }, viewport.height);
+    await page.setViewportSize({ width: viewport.width, height: viewport.height + 60 });
+    await page.evaluate(() => { document.body.style.transform = "translateY(-60px)"; });
     await setVisualViewport(page, keyboardHeight, 0, 1, "scroll", 0);
     await checkDocked(0);
     await page.evaluate(() => { document.body.style.transform = ""; });
+    await page.setViewportSize(viewport);
     await setVisualViewport(page, viewport.height, 0, 1, null);
     await checkClosed();
     await field.blur();
@@ -149,7 +154,6 @@ export async function checkComposerKeyboard(page: Page, phone: boolean): Promise
   } finally {
     await page.evaluate(() => {
       Reflect.deleteProperty(navigator, "standalone");
-      Reflect.deleteProperty(window, "innerHeight");
       document.body.style.transform = "";
       document.getElementById("keyboard-scroll-space")?.remove();
     });
