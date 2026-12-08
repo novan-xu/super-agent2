@@ -583,7 +583,7 @@ describe("work for a task ticket", () => {
     });
     expect(delivered[0]?.prompt).toContain("Hello, world.");
     expect(delivered[0]?.prompt).toContain("Nothing was verified");
-    expect(files.list(ticket.id)).toEqual([{ name: "notes.pdf", size: 4 }]);
+    expect(files.list(ticket.id)).toEqual([{ name: "notes.pdf", size: 4, mediaType: "application/pdf", attempt: 1 }]);
     expect(files.get(ticket.id, "notes.pdf")).toMatchObject({ mediaType: "application/pdf", size: 4 });
     expect(await read(files.get(ticket.id, "notes.pdf"))).toEqual(Buffer.from([1, 2, 3, 4]));
     const stored = work.events(ticket.id).at(-1)?.event;
@@ -636,7 +636,7 @@ describe("work for a task ticket", () => {
     expect(runners.of("work.file").at(-1)).toEqual({ type: "work.file", ticket: ticket.id, attempt: 1, name: "a.bin", offset: filePartBytes, length: 3 });
     part("pc", ticket.id, 1, "a.bin", filePartBytes, data.subarray(filePartBytes));
     expect(current(ticket.id).state).toBe("delivered");
-    expect(files.list(ticket.id)).toEqual([{ name: "a.bin", size: data.length }]);
+    expect(files.list(ticket.id)).toEqual([{ name: "a.bin", size: data.length, mediaType: "application/octet-stream", attempt: 1 }]);
   });
 
   it("records the attempt as lost when the runner can no longer send a file", () => {

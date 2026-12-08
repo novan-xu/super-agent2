@@ -1031,6 +1031,22 @@ A message may be attachments alone.
 - A download is always a download: served as an attachment, with `nosniff` and a sandbox, and an image is shown as an image only for the types every browser and program read as images.
 - Nothing is pruned.
 
+### Worker deliverables
+
+`list_ticket_files` gives the brain the kept files for a code ticket, task ticket or light task by bare or dated ticket code.
+It returns a page of names, sizes, media types and delivery attempts, plus the total and the next file index.
+The attempt is absent from legacy storage and reported as `null`.
+The brain's history and quotes for a delivery with files include the ticket reference.
+
+`read_ticket_file` selects one delivered file by exact name.
+PNG, JPEG, WebP and GIF files appear as image content in the tool result and as a copy in the shared attachment area.
+Images above 2,000 pixels on the long side or 2 MiB are rendered as a bounded WebP preview using the first frame, with original and returned dimensions in the result.
+Text is returned in UTF-8 pages with byte offsets and supports copying the complete file with `as_attachment`.
+PDF and Office files are copied as attachments for the brain's file reader.
+Other binaries return metadata.
+The brain can pass the returned attachment ID to a worker through the existing material or message mechanisms.
+The tools leave the kept deliveries unchanged and treat their names and contents as untrusted data.
+
 ## Device transfer
 
 The transfer tab is a private store independent of topics.

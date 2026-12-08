@@ -75,6 +75,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Use a visible task ticket for deployments, operations that need a checkout and explicit requests to open a ticket.
 - Read `tasks.md` before opening a light or visible task, including Agent_wring work.
 - Read `deployment.md` when filing work that needs deployment or when the owner asks to deploy.
+- When a worker delivers files, use `list_ticket_files` and `read_ticket_file` to inspect the key files against the owner's request before reporting or filing follow-up issues, especially for design and UI work.
+  Say what you checked in the report and keep light-task references internal.
 
 ## Personal apps
 

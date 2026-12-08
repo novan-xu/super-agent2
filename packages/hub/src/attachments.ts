@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, rmSync, statSync, truncateSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { closeSync, constants, createReadStream, createWriteStream, existsSync, mkdirSync, openSync, rmSync, statSync, truncateSync } from "node:fs";
+import { copyFile, open, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { type Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -18,6 +18,7 @@ export type ChosenAttachments = { readonly ok: true; readonly attachments: Attac
 export interface AttachmentStore {
   readonly root: string;
   create(given: AttachmentCreate): AttachmentUpload;
+  copy(given: AttachmentCreate, source: string | Buffer): Promise<Attachment>;
   get(id: string): Attachment | undefined;
   received(id: string): number;
   complete(id: string): boolean;
@@ -79,23 +80,46 @@ export function createAttachmentStore(database: HubDatabase, clock: Clock, root:
     closeSync(openSync(file, "a"));
   };
 
+  const allocate = (given: AttachmentCreate): Attachment => {
+    const id = randomBytes(16).toString("hex");
+    const mediaType = given.mediaType.trim().toLowerCase() || unknownMediaType;
+    mkdirSync(root, { recursive: true });
+    mkdirSync(join(root, id));
+    return { id, name: given.name, size: given.size, mediaType };
+  };
+
+  const record = ({ id, name, size, mediaType }: Attachment) => insert.run(id, name, size, mediaType, clock.now());
+  const discard = ({ id }: Attachment) => rmSync(join(root, id), { recursive: true, force: true });
+
   return {
     root,
     create: (given) => {
-      const id = randomBytes(16).toString("hex");
-      const mediaType = given.mediaType.trim() === "" ? unknownMediaType : given.mediaType.trim().toLowerCase();
-      const attachment: Attachment = { id, name: given.name, size: given.size, mediaType };
-      const directory = join(root, id);
-      mkdirSync(root, { recursive: true });
-      mkdirSync(directory);
+      const attachment = allocate(given);
       try {
         closeSync(openSync(path(attachment), "wx"));
-        insert.run(id, given.name, given.size, mediaType, clock.now());
+        record(attachment);
       } catch (error) {
-        rmSync(directory, { recursive: true, force: true });
+        discard(attachment);
         throw error;
       }
       return { attachment, received: 0 };
+    },
+    copy: async (given, source) => {
+      const attachment = allocate(given);
+      const destination = path(attachment);
+      try {
+        if (typeof source === "string") {
+          await copyFile(source, destination, constants.COPYFILE_FICLONE);
+        } else {
+          await writeFile(destination, source);
+        }
+        if (statSync(destination).size !== attachment.size) throw new Error("The file size changed while copying.");
+        record(attachment);
+        return attachment;
+      } catch (error) {
+        discard(attachment);
+        throw error;
+      }
     },
     get,
     received,

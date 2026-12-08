@@ -856,6 +856,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         ...(mailTriage === undefined ? {} : { mailTriage }),
         tickets: {
           tickets,
+          files,
           tasks: taskTickets,
           light: lightTasks,
           schedules,

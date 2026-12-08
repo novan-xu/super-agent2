@@ -4,13 +4,17 @@ import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 
 const extensions = new Set("doc docx docm dot dotx dotm rtf odt ott xls xlsx xlsm xlsb xlt xltx xltm ods ots ppt pptx pptm pps ppsx ppsm pot potx potm odp otp".split(" "));
+export function isOfficeFile(name: string): boolean {
+  return name.includes(".") && extensions.has(name.slice(name.lastIndexOf(".") + 1).toLowerCase());
+}
+
 const limit = 64 * 1024 * 1024;
 export class Previews {
   private readonly pending = new Map<string, Promise<string>>();
   constructor(private readonly root: string, private readonly url: string | undefined, private readonly fetcher: typeof fetch = fetch) {}
   async pdf(file: { name: string; size: number; open(): Readable }): Promise<string> {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-    if (!file.name.includes(".") || !extensions.has(ext)) throw new Error("This file has no Office preview.");
+    if (!isOfficeFile(file.name)) throw new Error("This file has no Office preview.");
     if (file.size > limit) throw new Error("This file exceeds the 64 MiB preview limit.");
     const parts: Buffer[] = []; let length = 0;
     for await (const chunk of file.open()) { const part = Buffer.from(chunk as Uint8Array); length += part.length; if (length > limit) throw new Error("This file exceeds the 64 MiB preview limit."); parts.push(part); }

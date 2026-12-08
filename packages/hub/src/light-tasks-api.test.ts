@@ -1,16 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startingEngineTable, filePartBytes, protocolVersion, PushPayload, ticketReference, type BrainInput, type HubToRunner, type MachineReport, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import sharp from "sharp";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
 import { createPushDevice, receivePush } from "./push-device.js";
 import { generateVapidKeys } from "./push.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
-import { requestBrainTool } from "./testing/brain-tools.js";
+import { requestBrainTool, requestBrainToolContent } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
 
 const writing = {
@@ -381,6 +382,120 @@ describe("light tasks", () => {
     expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
     expect(await response.text()).toBe(html);
     expect((await get(`/api/tickets/${ticket.id}/files/missing.html/render`)).status).toBe(404);
+  });
+
+  it("lets the brain inspect a light task image and pass its preview to a worker", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    const reference = ticketReference(ticket);
+    const name = "design.png";
+    const data = await sharp({ create: { width: 2400, height: 600, channels: 4, background: "#6410ad50" } }).png().toBuffer();
+    const file = { name, size: data.length, mediaType: "image/png" };
+    const smallPng = await sharp({ create: { width: 24, height: 6, channels: 3, background: "#6410ad" } }).png().toBuffer();
+    const small = { name: "thumbnail.png", size: smallPng.length, mediaType: "image/png" };
+    run.show(ticket.id, 1, { kind: "delivered", text: "Design ready.", files: [file, small], report });
+    const early = turn(link, topic);
+    const list = { ticket: reference };
+    const read = { ...list, name };
+    expect(JSON.parse((await early.call("list_ticket_files", list)).text)).toEqual({ files: [], total: 0, nextOffset: null });
+    expect((await early.call("read_ticket_file", read)).isError).toBe(true);
+    early.finish();
+    run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name, offset: 0, data: data.toString("base64"), problem: null });
+    run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name: small.name, offset: 0, data: smallPng.toString("base64"), problem: null });
+
+    const delivery = entries(topic).at(-1)!;
+    const followUp = hub.conversations.send(topic, "检查这个设计。", [], delivery.id)!;
+    const review = turn(link, topic, [followUp.id]);
+    expect(hub.conversations.readQuote(topic, delivery.id, 0)?.text).toContain(`light task ${reference}`);
+    expect(JSON.parse((await review.call("list_ticket_files", list)).text)).toEqual({ files: [{ ...file, attempt: 1 }, { ...small, attempt: 1 }], total: 2, nextOffset: null });
+    const thumbnail = await requestBrainToolContent(hub, "read_ticket_file", { ...list, name: small.name }, review.scope);
+    expect(thumbnail).toMatchObject({ isError: false, content: [expect.anything(), { type: "image", mimeType: "image/png", data: smallPng.toString("base64") }] });
+    const result = await requestBrainToolContent(hub, "read_ticket_file", read, review.scope);
+    expect(result.isError).toBe(false);
+    const [description, image] = result.content;
+    if (description?.type !== "text" || image?.type !== "image") throw new Error("Expected text metadata and an image content block");
+    const preview = Buffer.from(image.data, "base64");
+    expect(image.mimeType).toBe("image/webp");
+    expect(preview.length).toBeLessThanOrEqual(2 * 1024 * 1024);
+    expect(await sharp(preview).metadata()).toMatchObject({ format: "webp", width: 2000, height: 500, hasAlpha: true });
+    const details = JSON.parse(description.text);
+    expect(details).toMatchObject({
+      file: { ...file, attempt: 1 },
+      originalDimensions: { width: 2400, height: 600 },
+      returnedDimensions: { width: 2000, height: 500 },
+      attachment: { name: "design.webp", size: preview.length, mediaType: "image/webp" },
+    });
+    expect(readFileSync(details.path)).toEqual(preview);
+    expect(Buffer.from(await (await get(`/api/tickets/${ticket.id}/files/${name}`)).arrayBuffer())).toEqual(data);
+
+    const resultForWorker = await review.call("start_light_task", {
+      ...writing, material: [{ name: "design.webp", source: "Light task design preview", attachment: details.attachment.id }],
+    });
+    expect(resultForWorker.isError, resultForWorker.text).toBe(false);
+    expect(run.sent.filter(({ type }) => type === "work.task").at(-1)).toMatchObject({
+      task: { materials: [{ name: "design.webp", attachment: details.attachment }] },
+    });
+    review.finish();
+  });
+
+  it("pages delivered Markdown and JSON as UTF-8 and handles documents and unknown formats", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    const markdown = `${"x".repeat(8191)}🖼️\n`;
+    const json = JSON.stringify({ design: markdown });
+    const pdf = Buffer.from("%PDF-1.7\n");
+    const content = [
+      { name: "notes.md", mediaType: "text/markdown", data: Buffer.from(markdown) },
+      { name: "design.json", mediaType: "application/json", data: Buffer.from(json) },
+      { name: "README.log", mediaType: "application/octet-stream", data: Buffer.from("Job done.\n") },
+      { name: "manual.pdf", mediaType: "application/pdf", data: pdf },
+      { name: "design.pen", mediaType: "application/octet-stream", data: Buffer.from([0xff, 0xe0]) },
+      ...Array.from({ length: 46 }, (_, index) => ({ name: `part-${index}.txt`, mediaType: "text/plain", data: Buffer.alloc(0) })),
+    ];
+    run.show(ticket.id, 1, { kind: "delivered", text: null, files: content.map(({ name, mediaType, data }) => ({ name, mediaType, size: data.length })), report });
+    for (const { name, data } of content.filter(({ data }) => data.length > 0)) {
+      run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name, offset: 0, data: data.toString("base64"), problem: null });
+    }
+    const review = turn(link, topic);
+    const list = { ticket: ticket.code };
+    const first = JSON.parse((await review.call("list_ticket_files", list)).text);
+    const second = JSON.parse((await review.call("list_ticket_files", { ...list, offset: first.nextOffset })).text);
+    expect(first).toMatchObject({ total: 51, nextOffset: 50 });
+    expect(first.files).toHaveLength(50);
+    expect(second).toMatchObject({ total: 51, nextOffset: null });
+    expect([...first.files, ...second.files].map(({ name }) => name)).toEqual(content.map(({ name }) => name).sort());
+
+    const read = async (name: string, offset?: number) => {
+      const result = await review.call("read_ticket_file", { ...list, name, offset });
+      expect(result.isError, result.text).toBe(false);
+      return JSON.parse(result.text);
+    };
+    for (const [name, expected, nextOffset] of [["notes.md", markdown, 8191], ["design.json", json, 8192]] as const) {
+      const page = await read(name);
+      expect(page).toMatchObject({ kind: "text", offset: 0, nextOffset });
+      const next = await read(name, page.nextOffset);
+      expect(next).toMatchObject({ kind: "text", offset: nextOffset, nextOffset: null });
+      expect(page.text + next.text).toBe(expected);
+    }
+    expect(await read("part-0.txt")).toMatchObject({ kind: "text", text: "", nextOffset: null });
+    expect(await read("README.log")).toMatchObject({ kind: "text", text: "Job done.\n", nextOffset: null });
+    const document = await read("manual.pdf");
+    expect(document).toMatchObject({ kind: "attachment", attachment: { name: "manual.pdf", mediaType: "application/pdf" } });
+    expect(readFileSync(document.path)).toEqual(pdf);
+    const copy = JSON.parse((await review.call("read_ticket_file", { ...list, name: "notes.md", as_attachment: true })).text);
+    expect(readFileSync(copy.path, "utf8")).toBe(markdown);
+    hub.database.connection.prepare("INSERT INTO ticket_files (ticket_id, name, size, media_type, data) VALUES (?, ?, ?, ?, ?)")
+      .run(ticket.id, "legacy.txt", 4, "text/plain", Buffer.from("Kept"));
+    expect(await read("legacy.txt")).toMatchObject({ kind: "text", file: { attempt: null }, text: "Kept", nextOffset: null });
+    expect(await read("design.pen")).toEqual({ kind: "metadata", file: { name: "design.pen", size: 2, mediaType: "application/octet-stream", attempt: 1 } });
+    expect(await review.call("read_ticket_file", { ...list, name: "missing.md" })).toMatchObject({ isError: true, text: expect.stringContaining("No delivered file") });
+    expect((await review.call("read_ticket_file", { ...list, name: "../notes.md" })).isError).toBe(true);
+    expect(await review.call("list_ticket_files", { ticket: "ZZ-2000-01-01" })).toEqual({ isError: true, text: "There is no ticket ZZ-2000-01-01." });
+    review.finish();
   });
 
   it("stores a file larger than 100 MiB and over 30 files together in transfer and the reply", async () => {

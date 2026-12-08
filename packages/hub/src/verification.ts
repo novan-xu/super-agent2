@@ -622,7 +622,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
     const screenshots = [...tickets.lineage(id), ticket].flatMap((piece) => piece.pullRequests.flatMap((pull) =>
       pull.state === "merged" && pull.screenshots !== undefined ? [{ ticket: piece.id, pullRequest: pull.number, images: pull.screenshots.images }] : []));
     if (screenshots.length === 0) tell(id, notice, lines.join("\n"));
-    else tell(id, notice, lines.join("\n"), false, screenshots);
+    else {
+      const references = new Set(screenshots.map(({ ticket }) => tickets.reference(ticket)));
+      lines.push(`Review the worker's screenshots with list_ticket_files and read_ticket_file for ${[...references].join(", ")} before reporting.`);
+      tell(id, notice, lines.join("\n"), false, screenshots);
+    }
   };
 
   const isSettling = (ticket: Ticket): boolean =>
