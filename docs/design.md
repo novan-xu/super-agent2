@@ -1691,6 +1691,13 @@ The work is tracked as GitHub issues under five milestones.
    历史, 记忆 and 设置.
 
 The runner checks worker programs at startup and every six hours.
+It probes each program on its own, so one hanging or broken program cannot take the others off the machine's list.
+A sign-in check that does not finish or gives no readable answer is a doubt, not a signed-out answer.
+While a probe has doubts, the runner keeps the earlier usable entry for up to 30 minutes and probes again after 1, 2, 4 and 8 minutes and then every 15 minutes; it also probes again on that schedule while no program is usable.
+Each probe, with per-program results, timings and problems, is written to `probe.log` in the runner's folder, rotated at 2 MB.
+The machine report carries the time of the last probe, its problems and the next retry, which the machine page and the brain's allowance report show next to the programs, with a reason when there are none.
+The runner sends its report again as soon as the hub welcomes it, so a probe that finished between the greeting and the welcome is not lost.
+When a start finds the chosen machine missing the engine or model, the hub asks that machine for a recheck, at most once every 15 minutes per machine.
 The brain can call `recheck_machines` for one machine or all registered machines to request a fresh probe and allowance reading without restarting the runner.
 Runners get Antigravity's Gemini Models weekly and five-hour quota from the CLI's read-only `/usage` command.
 The allowance panel shows the newest current reading after Claude and before DeepSeek.
