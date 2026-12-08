@@ -72,6 +72,7 @@ export interface StartDefaultsOptions {
   readonly lowBalance?: number;
   readonly providerOrder?: () => readonly Provider[] | undefined;
   readonly localProject?: (id: string) => LocalProject | undefined;
+  readonly recheck?: (machine: string | undefined) => void;
 }
 
 const tableKey = "engine_table";
@@ -190,7 +191,7 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
 
   const contextOf = (): EngineContext => ({ out: new Set(out().keys()), order: order(false), antigravityOut: new Set(antigravityOut().keys()) });
 
-  return {
+  const defaults: StartDefaults = {
     table,
     setTable: (next) => {
       const parsed = EngineTable.parse(next);
@@ -289,5 +290,14 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
       };
     },
     changed: () => { balanceHold(); changed(); },
+  };
+  const resolve = defaults.resolve;
+  return {
+    ...defaults,
+    resolve: (ticket, owner) => {
+      const choice = resolve(ticket, owner);
+      if (options.recheck !== undefined && choice.missing.some((part) => part === "engine" || part === "model")) options.recheck(choice.machine ?? undefined);
+      return choice;
+    },
   };
 }

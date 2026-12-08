@@ -180,6 +180,23 @@ describe("a runner's link", () => {
     }
   });
 
+  it("rechecks a machine's programs at most once per interval when asked by a start", async () => {
+    const running = await start();
+    running.machines.add({ name: "pc", accessClientId: clientId });
+    const runner = new FakeRunner().connect(running, "pc");
+    const asked = () => runner.sent.filter((message) => message.type === "programs.refresh").length;
+    running.runners.recheckPrograms("pc");
+    running.runners.recheckPrograms();
+    running.runners.recheckPrograms("absent");
+    expect(asked()).toBe(1);
+    clock.advance(15 * 60 * 1000 - 1);
+    running.runners.recheckPrograms("pc");
+    expect(asked()).toBe(1);
+    clock.advance(1);
+    running.runners.recheckPrograms();
+    expect(asked()).toBe(2);
+  });
+
   it("is no target for a command: a command named after a machine fails, and nothing reaches the runner", async () => {
     const running = await start(true);
     running.machines.add({ name: "pc", accessClientId: clientId });

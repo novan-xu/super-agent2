@@ -259,6 +259,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     ...(config.deepseekLowBalance === undefined ? {} : { lowBalance: config.deepseekLowBalance }),
     providerOrder: () => settings?.workerOrder(),
     localProject: projectOrAdoption,
+    recheck: (machine) => runners.recheckPrograms(machine),
     ...(options.adjustSubscriptions === undefined ? {} : { adjust: options.adjustSubscriptions }),
   });
   runners.subscribe(() => defaults.changed());

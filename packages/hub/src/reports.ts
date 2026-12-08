@@ -1,4 +1,4 @@
-import { programIsConfigured, ticketProject, ticketReference } from "@super-agent2/protocol";
+import { noProgramsReason, programIsConfigured, type ProgramsProbe, ticketProject, ticketReference } from "@super-agent2/protocol";
 import { type CommandRecord, deploymentFile, type LoopFailureKind, type MachineStatus, mergedIssueNumbers, openIssueNumbers, openPullRequest, type ProviderUnavailable, requiredMachineFor, type StartChoice, type Subscription, type Subscriptions, type Ticket, type TicketDecision, type TicketMove, type TicketWait } from "@super-agent2/protocol";
 import { durationWords, overrunFactor } from "./pipeline-times.js";
 import type { WaitedFor } from "./verification.js";
@@ -343,6 +343,13 @@ const programWords: Readonly<Record<ProviderUnavailable["program"], string>> = {
   antigravity: "Antigravity",
 };
 
+export function programsProbeNote(probe: ProgramsProbe | undefined): string {
+  if (probe === undefined) return "";
+  const problems = probe.problems.length === 0 ? "" : `, problems: ${probe.problems.join("; ")}`;
+  const retry = probe.retryAt === null ? "" : `, checking again at ${new Date(probe.retryAt).toISOString()}`;
+  return ` (programs checked at ${new Date(probe.at).toISOString()}${problems}${retry})`;
+}
+
 export function allowanceReport(subscriptions: Subscriptions, machines: readonly MachineStatus[], unavailable: readonly ProviderUnavailable[] = [], balance?: import("@super-agent2/protocol").Balance): string {
   const lines = [
     subscriptionLine("GPT subscription (codex)", subscriptions.codex),
@@ -378,7 +385,7 @@ export function allowanceReport(subscriptions: Subscriptions, machines: readonly
       : load === undefined ? "normal (load reporting unavailable)" : "normal";
     const sampled = load === undefined ? "" : `, sampled at ${new Date(load.sampledAt).toISOString()}`;
     const programs = report.programs.filter(programIsConfigured).map((program) => program.id);
-    lines.push(`Machine ${name} (${report.platform}), ${report.slots.free} free slot(s), CPU ${percent(load?.cpuPercent)} (own ${percent(load?.ownCpuPercent)}), GPU ${percent(load?.gpuPercent)}, ${state}${sampled}: ${programs.join(", ") || "no programs"}`);
+    lines.push(`Machine ${name} (${report.platform}), ${report.slots.free} free slot(s), CPU ${percent(load?.cpuPercent)} (own ${percent(load?.ownCpuPercent)}), GPU ${percent(load?.gpuPercent)}, ${state}${sampled}: ${programs.join(", ") || `no programs (${noProgramsReason(report.programs)})`}${programsProbeNote(report.programsProbe)}`);
   }
   return lines.join("\n");
 }
