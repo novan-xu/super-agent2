@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { applyLoadLimits } from "@super-agent2/programs";
-import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, defaultMachineLoadSettings, type MachineLoad, programIsConfigured, type ProgramReport, runnerTokenHeader } from "@super-agent2/protocol";
+import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
 import { createFolderWatches } from "./folder-watch.js";
 import { readAllowances } from "./allowance.js";
 import { createChecks } from "./checks.js";
@@ -11,7 +11,8 @@ import { createLedger } from "./ledger.js";
 import { type Connect, createRunnerLink, type LinkEvent, type RunnerLink } from "./link.js";
 import { machineReport } from "./machine.js";
 import { createLoadSampler, loadChanged, loadSampleInterval } from "./machine-load.js";
-import { type Prober, probePrograms, programDefinitions, systemProber } from "./programs.js";
+import { inspectPrograms, type Prober, programDefinitions, systemProber } from "./programs.js";
+import { createProbeLog, describeProbe, retryBaseMilliseconds, retryDelay, settlePrograms } from "./program-registry.js";
 import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps } from "./program-update.js";
 import { createUpdater, systemSteps, type Updater, type UpdateSteps } from "./update.js";
 import { MachineStorage } from "./storage.js";
@@ -30,6 +31,7 @@ export interface RunnerServiceOptions {
   readonly connect?: Connect;
   readonly retryDelay?: (attempt: number) => number;
   readonly reprobeMilliseconds?: number;
+  readonly retryProbeMilliseconds?: number;
   readonly allowanceMilliseconds?: number;
   readonly sampleLoad?: () => Promise<MachineLoad>;
   readonly now?: () => number;
@@ -114,6 +116,8 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     log(`Stopped ${leftovers.length} process tree(s) left running by an earlier runner: ${leftovers.join(", ")}`);
   }
   let programs: ProgramReport[] = [];
+  let programsProbe: ProgramsProbe | undefined;
+  let closed = false;
   let allowances: AllowanceReading[] = [];
   let bound: RunnerLink | undefined;
   let updater: Updater | undefined;
@@ -153,6 +157,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let requestPrograms: (id: string) => void = () => undefined;
   const report = () => ({
     ...machineReport(config.slots, programs, platform, allowances, updatingPrograms ? config.slots : busy()),
+    ...(programsProbe === undefined ? {} : { programsProbe }),
     repositoryChecks: true as const,
     updatingPrograms,
     storage: storageReport,
@@ -202,6 +207,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         updater?.confirmed();
         options.confirmed?.();
         updater?.announced(event.version);
+        bound?.update();
       }
     },
   });
@@ -234,17 +240,39 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const checkSignIn = options.checkSignIn
     ? (id: ProgramReport["id"], path: string, version: string | null) => programSignedIn(id, path, version, options.environment, prober)
     : undefined;
-  const probe = async () => {
-    const previous = programs;
-    programs = (await probePrograms(definitions, prober, checkSignIn)).map((program) => {
-      const prior = previous.find((entry) => entry.id === program.id && entry.installed && program.installed && entry.path === program.path);
-      return prior?.update === undefined ? program : { ...program, update: prior.update };
-    });
-    log(
-      `Programs: ${programs.filter(programIsConfigured)
-        .map((program) => `${program.id} ${program.version ?? "?"} (${program.models.length} models from ${program.source})`)
-        .join(", ") || "none signed in"}`,
-    );
+  const probeLog = createProbeLog(files.probeLog);
+  const doubtedSince = new Map<ProgramId, number>();
+  const retryBase = options.retryProbeMilliseconds ?? retryBaseMilliseconds;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let retries = 0;
+  let backgroundProbe: (reason: string) => void = () => undefined;
+  const scheduleRetry = (needed: boolean): number | null => {
+    clearTimeout(retryTimer);
+    retryTimer = undefined;
+    if (!needed || closed) {
+      retries = 0;
+      return null;
+    }
+    const delay = retryDelay(retries++, retryBase);
+    retryTimer = setTimeout(() => backgroundProbe("retry"), delay);
+    retryTimer.unref();
+    return now() + delay;
+  };
+  const probe = async (reason: string) => {
+    probeLog.write(`Probe (${reason}) started`);
+    const probes = await inspectPrograms(definitions, prober, checkSignIn, now);
+    for (const entry of probes) probeLog.write(`  ${describeProbe(entry)}`);
+    const settled = settlePrograms(programs, probes, doubtedSince, now());
+    programs = settled.programs;
+    const retryAt = scheduleRetry(settled.retry);
+    programsProbe = { at: now(), problems: settled.problems.slice(0, 20).map((problem) => problem.slice(0, 1000)), retryAt };
+    const listed = programs.filter(programIsConfigured)
+      .map((program) => `${program.id} ${program.version ?? "?"} (${program.models.length} models from ${program.source})`)
+      .join(", ") || `none signed in (${noProgramsReason(programs)})`;
+    const problems = settled.problems.length === 0 ? "" : `; problems: ${settled.problems.join("; ")}`;
+    const retrying = retryAt === null ? "" : `; checking again at ${new Date(retryAt).toISOString()}`;
+    probeLog.write(`Probe (${reason}) settled: ${listed}${problems}${retrying}`);
+    log(`Programs: ${listed}${problems}${retrying}`);
     link.update();
   };
   let flushPrograms: () => void = () => undefined;
@@ -254,7 +282,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       busy: () => busy() + (probing ? 1 : 0),
       report: () => programs,
       publish: (reports) => { programs = reports; link.update(); },
-      reprobe: probe,
+      reprobe: () => probe("after a program update"),
       lock: (active) => {
         updatingPrograms = active;
         link.update();
@@ -267,7 +295,6 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   link.start();
   const sampleLoad = options.sampleLoad ?? createLoadSampler({ platform });
   let readingLoad = false;
-  let closed = false;
   const refreshLoad = () => {
     if (readingLoad) return;
     readingLoad = true;
@@ -284,17 +311,36 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   refreshStorage();
   const storageTimer = setInterval(() => { refreshStorage(); void localProjects.refresh(); }, 30000);
   storageTimer.unref();
-  const probed = probe().then(() => programUpdater?.check()).catch((error: unknown) => log(`Could not list the programs: ${error instanceof Error ? error.message : String(error)}`));
-  const timer = setInterval(() => {
-    if (!updatingPrograms && !probing) {
-      probing = true;
-      void probe().then(() => programUpdater?.check()).catch(() => undefined).finally(() => {
-        probing = false;
-        flushPrograms();
-        programUpdater?.changed();
-      });
+  const failed = (error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    probeLog.write(`Could not list the programs: ${message}`);
+    log(`Could not list the programs: ${message}`);
+  };
+  const probed = probe("runner start").then(() => programUpdater?.check()).catch((error: unknown) => {
+    failed(error);
+    scheduleRetry(true);
+  });
+  backgroundProbe = (reason) => {
+    if (closed) return;
+    if (updatingPrograms || probing) {
+      if (reason === "retry") {
+        clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => backgroundProbe(reason), retryBase);
+        retryTimer.unref();
+      }
+      return;
     }
-  }, options.reprobeMilliseconds ?? 6 * 60 * 60 * 1000);
+    probing = true;
+    void probe(reason).then(() => programUpdater?.check()).catch((error: unknown) => {
+      failed(error);
+      scheduleRetry(true);
+    }).finally(() => {
+      probing = false;
+      flushPrograms();
+      programUpdater?.changed();
+    });
+  };
+  const timer = setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? 6 * 60 * 60 * 1000);
   timer.unref();
   let reading: Promise<void> | undefined;
   let readsAllowance = platform !== "win32";
@@ -327,7 +373,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       try {
         await probed;
         if (updatingPrograms) { pendingPrograms.unshift(...ids); return; }
-        await probe();
+        await probe("asked by the hub");
         if (reading !== undefined) await reading;
         await readAllowance();
         await localProjects.refresh();
@@ -376,6 +422,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       applyLoadLimits(undefined);
       clearInterval(loadTimer);
       clearInterval(timer);
+      clearTimeout(retryTimer);
       clearInterval(allowanceTimer);
       clearInterval(storageTimer);
       folderWatches.close();

@@ -5490,3 +5490,14 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   The settings are global for the hub and not per machine.
 - **Why:** The page and the brain's `machine_load` action already edit one global load object, and defaults satisfy the requirement without configuration.
 - **Other options:** A separate settings action, or limits for each machine.
+
+## 2026-12-08 — Doubtful program probes keep the earlier list (#643)
+
+- **Chosen:** Treat a sign-in check that times out, cannot start or gives no readable answer as a doubt, keep the earlier usable entry for up to 30 minutes while retrying with backoff, and accept the new result after that.
+- **Why:** The local edition's log showed `Programs: none signed in` right after network failures; Claude Code's sign-in check had not given a readable answer, the runner read that as signed out, and nothing probed again for six hours.
+  Holding the earlier entry for a bounded time rides out such failures, while a program that really broke still leaves the list within half an hour.
+- **Other options:** Count an unanswered check as signed in, which would advertise a signed-out program indefinitely, or keep the earlier entry until a clear answer arrives, which would hide a broken installation indefinitely.
+
+- **Chosen:** Let a start that finds its machine missing the engine or model ask that machine for a recheck, at most every 15 minutes per machine, and keep the card's missing-provider text until the fresh report arrives.
+- **Why:** The card updates by itself when the report changes, and the limit keeps a card waiting for a program that is really absent from probing the machine continuously.
+- **Other options:** Probe before showing the card, which would make every card wait up to 30 seconds, or leave rechecks to the brain.

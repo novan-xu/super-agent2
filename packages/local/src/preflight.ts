@@ -29,7 +29,7 @@ export async function preflight(environment: Environment, report: (line: string)
       : brainPath === undefined ? find(program) : findExecutable(program, brainPath, process.platform);
     if (found === undefined) return undefined;
     programs[variables[provider]] = found;
-    return await programSignedIn(ids[provider], found, null, environment, prober) ? provider : undefined;
+    return (await programSignedIn(ids[provider], found, null, environment, prober)).signedIn === true ? provider : undefined;
   }));
   const available = checked.filter((provider) => provider !== undefined);
   return { environment: { ...environment, ...programs }, available };

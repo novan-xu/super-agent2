@@ -368,6 +368,28 @@ describe("what the hub remembers about an unavailable provider", () => {
     expect(defaults.unavailable()).toEqual([]);
   });
 
+  it("asks for a recheck of the machine when a start finds its program missing", () => {
+    const asked: (string | undefined)[] = [];
+    const rechecking = createStartDefaults({ database, clock, statuses: () => [...statuses.values()], recheck: (name) => asked.push(name) });
+    machine("pc", "win32", { dsh: ["deepseek-flash", "max"] });
+    const opened = tickets.open({
+      repository,
+      issues: [{ repository, number: 6, url: `https://github.com/${repository}/issues/6`, title: { en: "Six", zh: "六" }, summary: { en: "s", zh: "摘要" } }],
+      title: { en: "Six", zh: "六" },
+      summary: { en: "s", zh: "摘要" },
+      kind: "feature",
+      difficulty: "complex",
+      platform: "any",
+      conversation: "c-1",
+    });
+    tickets.change((writes) => writes.state(opened.id, { kind: "feature", difficulty: "complex", difficultyReason: { en: "r", zh: "理由" }, platform: "any" }));
+    const ticket = current(opened.id);
+    expect(rechecking.resolve(ticket, { machine: "pc", engine: "dsh", model: "deepseek-flash", effort: "max" }).missing).toEqual([]);
+    expect(asked).toEqual([]);
+    expect(rechecking.resolve(ticket, { machine: "pc", engine: "claude", model: "claude-opus-5-5", effort: "high" }).missing).toContain("engine");
+    expect(asked).toEqual(["pc"]);
+  });
+
   it("makes new tickets default to another provider instead of failing over one by one, and never from an unknown reading", () => {
     const unknown: AllowanceReading = { program: "claude", readAt: clock.now(), state: "unknown", remainingPercent: null, resetsAt: null, windows: [], problem: "no machine could ask" };
     machine("pc", "win32", complex, [unknown]);

@@ -60,6 +60,20 @@ export function programIsConfigured(program: ProgramReport): boolean {
   return program.installed && program.signedIn !== false;
 }
 
+export function noProgramsReason(programs: readonly ProgramReport[]): string {
+  if (programs.length === 0) return "not checked yet";
+  return programs.filter((program) => !programIsConfigured(program)).map((program) => !program.installed
+    ? `${program.id} ${program.problem === null ? "not installed" : `failed: ${program.problem}`}`
+    : `${program.id} not signed in${program.problem === null ? "" : ` (${program.problem})`}`).join("; ");
+}
+
+export const ProgramsProbe = z.object({
+  at: z.number().int().nonnegative(),
+  problems: z.array(z.string().max(1000)).max(20),
+  retryAt: z.number().int().nonnegative().nullable(),
+});
+export type ProgramsProbe = z.infer<typeof ProgramsProbe>;
+
 export const MachinePlatform = z.enum(["win32", "darwin", "linux"]);
 export type MachinePlatform = z.infer<typeof MachinePlatform>;
 
@@ -105,6 +119,7 @@ export const MachineReport = z.object({
   user: z.string(),
   slots: z.object({ total: z.number().int().nonnegative(), free: z.number().int().nonnegative() }),
   programs: z.array(ProgramReport),
+  programsProbe: ProgramsProbe.optional(),
   updatingPrograms: z.boolean().optional(),
   repositoryChecks: z.literal(true).optional(),
   allowances: z.array(AllowanceReading).default([]),
