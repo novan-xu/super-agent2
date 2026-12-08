@@ -20,7 +20,7 @@ import {
   type FlowRevisionSummary,
   type FlowSummary,
   type FlowTriggerInfo,
-  type LocalProjectDeclared, isLocalProjectId, flowSources, projectLevel,
+  type LocalProjectDeclared, isLocalProjectId, flowSources, knownWorkstreams, projectLevel, workstreamList,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -73,11 +73,14 @@ export function bindingProblems(definition: FlowDefinition, project: string | nu
     for (const name of sources) problems.push({ rule: "source", message: `Only a local project has registered sources, so the source ${name} cannot be used.` });
     return problems;
   }
-  if (declared === undefined) return problems;
   const workstream = definition.workstream;
-  if (workstream !== undefined && workstream !== projectLevel && !declared.workstreams.some((item) => item.id === workstream)) {
-    const ids = declared.workstreams.map((item) => item.id).join(", ");
-    problems.push({ rule: "workstream", message: `The local project ${project} has no workstream ${workstream}; its workstreams are ${ids === "" ? "none" : ids}, or project for project-level work.` });
+  if (workstream === projectLevel) {
+    const listed = declared === undefined ? "not known while no machine reports the folder" : workstreamList(declared);
+    problems.push({ rule: "workstream", message: `Every run of a local project works in one workstream, and there is no project-level work; name the workstream of this flow instead of project. The workstreams of ${project} are ${listed}.` });
+  }
+  if (declared === undefined) return problems;
+  if (workstream !== undefined && workstream !== projectLevel && !knownWorkstreams(declared).some((item) => item.id === workstream)) {
+    problems.push({ rule: "workstream", message: `The local project ${project} has no workstream ${workstream}; its workstreams are ${workstreamList(declared)}.` });
   }
   for (const node of definition.graph.nodes) {
     const name = node.kind === "input" && node.source.type === "project-source" ? node.source.name

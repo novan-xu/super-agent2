@@ -108,7 +108,7 @@ describe("flows bound to workstreams", () => {
       throw new Error("The flow was accepted.");
     };
     const manual = { type: "manual" } as const;
-    expect(refusal(() => hub.flows.create("local:met", flow(manual, "embeds"))).problems).toEqual([expect.objectContaining({ rule: "workstream", message: expect.stringContaining("has no workstream embeds; its workstreams are eps, stn") })]);
+    expect(refusal(() => hub.flows.create("local:met", flow(manual, "embeds"))).problems).toEqual([expect.objectContaining({ rule: "workstream", message: expect.stringContaining("has no workstream embeds; its workstreams are eps (") })]);
     const port = { name: "item", kind: "file" } as const;
     const writeBack = (name: string) => {
       const definition = flow(manual, undefined, [
@@ -126,6 +126,6 @@ describe("flows bound to workstreams", () => {
     expect(refusal(() => hub.flows.create("local:met", flow(manual, "eps", sourceInput))).problems).toEqual([expect.objectContaining({ rule: "source", node: "model" })]);
     expect(refusal(() => hub.flows.create("local:met", flow({ type: "folder", path: ".", source: "wireframe", pattern: "*", items: "files" }, "eps"))).problems).toEqual([expect.objectContaining({ rule: "source", message: expect.stringContaining("is a file, not a folder") })]);
     expect(refusal(() => hub.flows.create(null, flow(manual, "eps"))).problems).toEqual([expect.objectContaining({ rule: "workstream" })]);
-    expect(hub.flows.create("local:met", flow(manual, "project")).workstream).toBe("project");
+    expect(refusal(() => hub.flows.create("local:met", flow(manual, "project"))).problems).toEqual([expect.objectContaining({ rule: "workstream", message: expect.stringContaining("there is no project-level work; name the workstream of this flow instead of project. The workstreams of local:met are eps (") })]);
   });
 });

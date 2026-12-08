@@ -199,7 +199,7 @@ describe("local folder projects", () => {
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id, second!.id]);
   });
 
-  it("runs workstreams side by side, queues within one workstream and around project-level work", async () => {
+  it("runs workstreams side by side, queues within one workstream and refuses project-level work", async () => {
     const project = await create();
     const pc = connect("pc", "win32");
     const declared = { workstreams: [{ id: "eps", name: "EPS", path: "01_EPS" }, { id: "stn", name: "Stone", path: "02_STN" }], sources: [] };
@@ -214,18 +214,22 @@ describe("local folder projects", () => {
     expect(unnamed).toMatchObject({ isError: true, text: expect.stringContaining("has the workstreams eps (01_EPS), stn (02_STN)") });
     const unknown = await refusals.call("start_light_task", { ...writing, project: project.id, workstream: "embeds" });
     expect(unknown).toMatchObject({ isError: true, text: expect.stringContaining("has no workstream embeds") });
+    const level = await refusals.call("start_light_task", { ...writing, project: project.id, workstream: "project" });
+    expect(level).toMatchObject({ isError: true, text: expect.stringContaining("there is no project-level task") });
+    expect(level.text).toContain("the workstreams of local:rhino-flows are eps (01_EPS), stn (02_STN)");
+    const ticket = await refusals.call("open_task_ticket", { title: { en: "Docs", zh: "文档" }, summary: { en: "Docs", zh: "文档" }, task: "Edit the docs.", kind: "operation", project: project.id, workstream: "project" });
+    expect(ticket).toMatchObject({ isError: true, text: expect.stringContaining("there is no project-level task") });
     refusals.finish();
-    for (const [words, workstream] of [["画立面", "eps"], ["查石材", "stn"], ["再画一次", "eps"], ["改项目文档", "project"], ["石材再查", "stn"]] as const) {
+    for (const [words, workstream] of [["画立面", "eps"], ["查石材", "stn"], ["再画一次", "eps"], ["石材再查", "stn"]] as const) {
       const start = turn(brain, topic, words);
       const started = await start.call("start_light_task", { ...writing, project: project.id, workstream });
       expect(started.isError, started.text).toBe(false);
       start.finish();
     }
-    const [eps, stn, again, level, later] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
-    expect([eps, stn, again, level, later].map((ticket) => ticket?.workstream)).toEqual(["eps", "stn", "eps", "project", "stn"]);
+    const [eps, stn, again, later] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
+    expect([eps, stn, again, later].map((ticket) => ticket?.workstream)).toEqual(["eps", "stn", "eps", "stn"]);
     expect(tasksTo(pc.sent).map((message) => [message.task.ticket, message.task.localProject?.workstream])).toEqual([[eps!.id, "eps"], [stn!.id, "stn"]]);
     expect(hub.tickets.get(again!.id)?.work?.reason).toContain(`is running in the workstream eps of the local project ${project.id}`);
-    expect(hub.tickets.get(level!.id)?.work?.reason).toContain("This project-level ticket starts when no workstream of the project runs.");
     expect(hub.tickets.get(later!.id)?.work?.reason).toContain("is running in the workstream stn");
     const deliver = async (ticket: number) => {
       pc.link.receive({ type: "work.event", ticket, attempt: 1, seq: 1, at: clock.now(), event: { kind: "delivered", outcome: "done", text: "Done.", files: [], report: { en: "Done", zh: "完成" } } });
@@ -233,12 +237,37 @@ describe("local folder projects", () => {
     };
     await deliver(eps!.id);
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([eps!.id, stn!.id, again!.id]);
-    await deliver(again!.id);
     await deliver(stn!.id);
-    expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([eps!.id, stn!.id, again!.id, level!.id]);
-    expect(hub.tickets.get(later!.id)?.work?.reason).toContain("works at the project level of the local project");
-    await deliver(level!.id);
-    expect(tasksTo(pc.sent).map((message) => message.task.ticket).at(-1)).toBe(later!.id);
+    expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([eps!.id, stn!.id, again!.id, later!.id]);
+  });
+
+  it("runs work in a folder that is not declared yet beside the declared workstreams", async () => {
+    const project = await create();
+    const pc = connect("pc", "win32");
+    const declared = {
+      workstreams: [{ id: "eps", name: "EPS", path: "01_EPS" }],
+      implicit: [{ id: "door-location", name: "04_door location", path: "04_door location" }],
+      sources: [],
+    };
+    await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true, declared }]);
+    const detail = await request(`/${project.id}`, "GET");
+    expect(await detail.json()).toMatchObject({ declared: { implicit: [{ id: "door-location", path: "04_door location" }] } });
+    const brain = connectBrain();
+    const topic = hub.conversations.create().id;
+    const assign = turn(brain, topic, "这个话题属于 MET 项目");
+    await assign.call("set_topic_repository", { repository: project.id });
+    assign.finish();
+    const refusals = turn(brain, topic, "放门");
+    const unnamed = await refusals.call("start_light_task", { ...writing, project: project.id });
+    expect(unnamed).toMatchObject({ isError: true, text: expect.stringContaining("eps (01_EPS), door-location (04_door location, a folder not declared yet)") });
+    refusals.finish();
+    for (const [words, workstream] of [["画立面", "eps"], ["放门", "door-location"]] as const) {
+      const start = turn(brain, topic, words);
+      const started = await start.call("start_light_task", { ...writing, project: project.id, workstream });
+      expect(started.isError, started.text).toBe(false);
+      start.finish();
+    }
+    expect(tasksTo(pc.sent).map((message) => message.task.localProject?.workstream)).toEqual(["eps", "door-location"]);
   });
 
   it("treats a failed run check as a failure of the worker and keeps the project held", async () => {

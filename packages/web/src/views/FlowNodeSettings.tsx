@@ -321,6 +321,6 @@ export function FlowSettings({ draft, local, dispatch }: {
     {local ? <label className="flows-field">{text("flows.field.workstream")}<input key={draft.workstream} name="flow-workstream" className="ui-input" defaultValue={draft.workstream ?? ""} onBlur={(event) => {
       const workstream = event.target.value.trim() || undefined;
       if (workstream !== draft.workstream) dispatch({ type: "workstream", workstream });
-    }} /><small>{text("flows.field.workstreamHint", { project: "project" })}</small></label> : null}
+    }} /><small>{text("flows.field.workstreamHint")}</small></label> : null}
   </div>;
 }

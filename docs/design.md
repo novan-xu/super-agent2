@@ -1113,9 +1113,11 @@ The standard folder structure of a local project, its declaration files and the 
 A folder that already holds work is adopted instead of scaffolded: the runner takes an inventory with hashes, a worker drafts a migration plan the owner approves on the ticket page, and the runner carries it out, verifies every file against the inventory and commits, or restores the folder, as described in [its adoption section](local-projects.md#adoption).
 A local project is one job with one folder per workstream, project-level inputs and shared definitions, and external sources registered by relative path.
 The runner reports the workstreams and sources it reads from each reachable project's declaration, and the hub shows them from that report rather than storing them, so the folder stays the source of truth.
+Every other ordinary first-level folder of the project is an implicit workstream that the runner reports beside the declared ones and that its first run declares, so the owner starts new work by creating a folder, as described in [implicit workstreams](local-projects.md#implicit-workstreams).
 `POST /api/local-projects/<id>/workstreams` adds a workstream and `PUT /api/local-projects/<id>/sources` replaces the registered sources, each through a machine that reaches the folder and with one commit.
-A task of a local project works in one workstream of the project folder, or at the project level, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
-Workstreams of one project run in parallel, one task per workstream, and a project-level task runs alone; the hub queues work accordingly and the runner holds one lock per workstream.
+A task of a local project works in exactly one workstream of the project folder, with Git snapshots before and after and a change list in the result, as described in [its runs section](local-projects.md#runs).
+There are no project-level runs: the project level is shared material that every workstream reads and only the owner or the hub's own operations change.
+Workstreams of one project always run in parallel, one task per workstream; the hub queues work only within a workstream and the runner holds one lock per workstream, with no project-wide lock.
 A run works on copies of the registered external sources that the runner makes only when a source changed, and `run.json` names the copy it used.
 A project check runs before each run and a run check after each hand-back, and a failed run check goes back to the worker through the failure loop without a final commit, as described in [its checks section](local-projects.md#checks).
 
@@ -1242,8 +1244,8 @@ Resuming a stopped run uses the machine from the resumed revision.
 Manual and triggered starts and resumes all use the flow's topic, following merges to their destination and reopening archived topics.
 If that topic cannot accept the run, the hub uses the project's flow conversation and creates a new one if needed.
 The hub records the start as activity in the same transaction as the ticket and uses the ticket's topic for the run's messages.
-A flow of a local project belongs to one workstream, or to the project level, named by `workstream` in its definition, so a revision changes it like any other part, `read_flow` shows it and `propose_flow_revision` sets it.
-Its runs are runs of that workstream, with the workstream on the ticket, and the hub refuses a revision that names a workstream or source the runners do not report from the project's declaration.
+A flow of a local project belongs to one workstream, declared or implicit, named by `workstream` in its definition, so a revision changes it like any other part, `read_flow` shows it and `propose_flow_revision` sets it.
+Its runs are runs of that workstream, with the workstream on the ticket, and the hub refuses a revision that names a workstream or source the runners do not report from the project's folder, or that names `project`, which no longer runs work.
 The flow settings on the canvas edit the workstream, and the 流程 list groups a project's flows by workstream.
 The work assignment carries the run plan: the revision's definition, the inputs, the nodes already finished and the folder of earlier artifacts.
 

@@ -64,9 +64,23 @@ export type LocalProjectTarget = z.infer<typeof LocalProjectTarget>;
 
 export const LocalProjectDeclared = z.object({
   workstreams: z.array(LocalWorkstream).max(50),
+  implicit: z.array(LocalWorkstream).max(50).optional(),
   sources: z.array(z.object({ name: z.string(), kind: z.enum(["file", "folder"]), path: z.string().optional() })).max(100),
 });
 export type LocalProjectDeclared = z.infer<typeof LocalProjectDeclared>;
+
+export interface KnownWorkstream extends LocalWorkstream {
+  readonly implicit?: true;
+}
+
+export function knownWorkstreams(declared: Pick<LocalProjectDeclared, "workstreams" | "implicit">): KnownWorkstream[] {
+  return [...declared.workstreams, ...(declared.implicit ?? []).map((workstream) => ({ ...workstream, implicit: true as const }))];
+}
+
+export function workstreamList(declared: Pick<LocalProjectDeclared, "workstreams" | "implicit">): string {
+  const all = knownWorkstreams(declared);
+  return all.length === 0 ? "none" : all.map((item) => `${item.id} (${item.path}${item.implicit === true ? ", a folder not declared yet" : ""})`).join(", ");
+}
 
 export const LocalProjectReach = LocalProjectTarget.extend({
   reachable: z.boolean(),

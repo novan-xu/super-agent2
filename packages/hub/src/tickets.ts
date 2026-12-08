@@ -54,7 +54,7 @@ import {
   ProgramId,
   WorkStatus,
   TaskMaterial,
-  isLocalProjectId, TicketWorkstream,
+  isLocalProjectId, projectLevel, TicketWorkstream,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
@@ -953,7 +953,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       throw new TicketError("Use project as owner/name or local:<slug> for a task ticket without a checkout.");
     }
     if (request.workstream !== undefined && (request.project === undefined || !isLocalProjectId(request.project) || !TicketWorkstream.safeParse(request.workstream).success)) {
-      throw new TicketError("A workstream needs a local project and a workstream id or project.");
+      throw new TicketError("A workstream needs a local project and a workstream id; there is no project-level task.");
     }
     if (request.task !== undefined && form !== "task") {
       throw new TicketError("Only a task ticket has a task");
@@ -1223,7 +1223,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           form: old.form,
           repository: old.repository,
           project: old.project,
-          workstream: old.workstream,
+          workstream: old.workstream === projectLevel ? undefined : old.workstream,
           issues: old.issues.filter((issue) => !merged.has(issue.number)),
           title: old.title,
           summary: old.summary,

@@ -12,6 +12,7 @@ import {
   type LocalProjectTarget,
   type ProjectChangeResult,
   reachesLocalProject,
+  knownWorkstreams,
   projectLevel,
   localProjectAllows,
   type MachineStatus,
@@ -187,7 +188,7 @@ export function projectWatchPath(declared: LocalProjectDeclared | undefined, wor
     return found?.path === undefined || found.kind !== "folder" ? undefined : join(found.path);
   }
   if (path.startsWith("/") || workstream === undefined || workstream === projectLevel) return join("");
-  const folder = declared?.workstreams.find((item) => item.id === workstream)?.path;
+  const folder = declared === undefined ? undefined : knownWorkstreams(declared).find((item) => item.id === workstream)?.path;
   return folder === undefined ? undefined : join(folder);
 }
 

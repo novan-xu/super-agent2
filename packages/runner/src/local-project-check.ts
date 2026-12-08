@@ -36,6 +36,7 @@ import { Ajv2019 } from "ajv/dist/2019.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { withoutCredentials } from "./identity.js";
 import type { LocalRunManifest, ManifestEntry } from "./local-project-run.js";
+import { implicitIn } from "./local-project-scaffold.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -385,10 +386,7 @@ export function runnerOwned(path: string, run: string, workstream: RunWorkstream
     || path.startsWith(`${localRunBackupFolder}/${run}/`);
 }
 
-export const projectLevelWritable: readonly string[] = ["AGENTS.md", "docs/**", "shared/**", ".superagent2/**", ".gitattributes", ".gitignore"];
-
 export function runPatterns(project: LocalProjectFileType, workstream: RunWorkstream | null): { readonly writable: string[]; readonly readOnly: string[]; readonly appendOnly: string[] } {
-  if (workstream === null) return { writable: [...projectLevelWritable], readOnly: [], appendOnly: expandPatterns(project.appendOnly, null) };
   const path = workstream?.path ?? null;
   return { writable: expandPatterns(project.writable, path), readOnly: expandPatterns(project.readOnly, path), appendOnly: expandPatterns(project.appendOnly, path) };
 }
@@ -397,10 +395,10 @@ export function insideFolder(path: string, folder: string): boolean {
   return path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
 }
 
-export function checkRunPaths(project: LocalProjectFileType, run: string, changes: RunChanges, workstream: RunWorkstream | null): LocalCheckResult {
+export function checkRunPaths(project: LocalProjectFileType, run: string, changes: RunChanges, workstream: RunWorkstream | null, implicit: readonly LocalWorkstream[] = []): LocalCheckResult {
   const problems: string[] = [];
   const patterns = runPatterns(project, workstream);
-  const others = project.workstreams.filter((other) => other.id !== workstream?.id);
+  const others = [...project.workstreams, ...implicit].filter((other) => other.id !== workstream?.id);
   const kinds = [["added", "added"], ["changed", "changed"], ["deleted", "deleted"]] as const;
   for (const list of [changes.tracked, changes.untracked]) {
     for (const [key, word] of kinds) {
@@ -417,12 +415,15 @@ export function checkRunPaths(project: LocalProjectFileType, run: string, change
           continue;
         }
         const readOnly = patterns.readOnly.find((pattern) => matchesPattern(path, pattern));
+        const own = workstream !== null && insideFolder(path, workstream.path);
         if (readOnly !== undefined) {
-          const projectPart = workstream !== null && !insideFolder(path, workstream.path);
-          problems.push(`${path}: ${word}, but it is read-only (${readOnly})${projectPart ? "; the project level changes only in a project-level task, so restore it and ask for one in the report" : ""}`);
+          problems.push(`${path}: ${word}, but it is read-only (${readOnly})${own ? "" : "; the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report"}`);
           continue;
         }
-        if (!patterns.writable.some((pattern) => matchesPattern(path, pattern))) problems.push(`${path}: ${word} outside the writable paths`);
+        if (own && key === "added") continue;
+        if (!patterns.writable.some((pattern) => matchesPattern(path, pattern))) {
+          problems.push(`${path}: ${word} outside the writable paths${own ? "; a run may add new files in its workstream, but it changes or deletes a file that was there before only under the writable paths" : ""}`);
+        }
       }
     }
   }
@@ -501,12 +502,13 @@ export function checkRunRecord(root: string, run: string, workstream: RunWorkstr
 const updatedIn = (changes: RunChanges, path: string) => changes.tracked.added.includes(path) || changes.tracked.changed.includes(path);
 
 export function checkStatusUpdated(changes: RunChanges, workstream: RunWorkstream | null): LocalCheckResult {
-  const status = workstream === null ? "docs/status.md" : `${workstream.path}/docs/status.md`;
+  if (workstream === null) return result("status-updated", [], "A run without a workstream has no status to update.");
+  const status = `${workstream.path}/docs/status.md`;
   return result("status-updated", updatedIn(changes, status) ? [] : [`${status}: not updated in the run`]);
 }
 
 export function checkLogUpdated(changes: RunChanges, workstream: RunWorkstream | null, log: LogTexts | undefined): LocalCheckResult {
-  if (workstream === null) return result("log-updated", [], "A project-level run has no workstream log.");
+  if (workstream === null) return result("log-updated", [], "A run without a workstream has no log.");
   const path = `${workstream.path}/docs/log.md`;
   if (!updatedIn(changes, path)) return result("log-updated", [`${path}: no entry was appended in the run`]);
   const normal = (text: string) => text.replace(/\r\n/g, "\n").trimEnd();
@@ -575,7 +577,7 @@ export async function runCheck(input: RunCheckInput): Promise<LocalCheckResult[]
   const other = writes.size ? { tracked: otherChanges(changes.tracked), untracked: otherChanges(changes.untracked) } : changes;
   const built: LocalCheckResult[] = project === undefined
     ? [result("writable-paths", [`${localProjectFile}: missing or not valid, so the run's paths cannot be checked`])]
-    : [checkRunPaths(project, run, other, workstream)];
+    : [checkRunPaths(project, run, other, workstream, implicitIn(root, project))];
   if (project !== undefined) {
     const binaries = await checkBackups(root, run, project, manifest, other.untracked);
     const backups: string[] = [];

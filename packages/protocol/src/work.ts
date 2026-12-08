@@ -9,7 +9,7 @@ import { GeneratedText } from "./generated.js";
 import { LocalRunSummary } from "./local-project-runs.js";
 import { AdoptedEvent, AdoptionPlanEvent, AdoptionTarget } from "./local-project-adoption.js";
 import { LocalProjectTarget } from "./local-projects.js";
-import { TicketWorkstream } from "./local-workstreams.js";
+import { StoredWorkstream } from "./local-workstreams.js";
 import { TicketReference } from "./ticket-reference.js";
 import { HandbackScreenshot, screenshotLimit, ScreenshotSet, ScreenshotView } from "./ui-screenshots.js";
 
@@ -201,7 +201,7 @@ export const TaskAssignment = z.object({
   task: z.string().min(1),
   materials: z.array(TaskMaterial),
   checkout: TaskCheckout.nullable().default(null),
-  localProject: LocalProjectTarget.extend({ workstream: TicketWorkstream.optional() }).optional(),
+  localProject: LocalProjectTarget.extend({ workstream: StoredWorkstream.optional() }).optional(),
   adoption: AdoptionTarget.optional(),
   flow: FlowRunPlan.optional(),
   edits: z.array(ProjectEdit).max(2100).optional(),

@@ -8,8 +8,8 @@ The schemas live in `packages/protocol/src/local-project-files.ts` and `packages
 
 ```text
 AGENTS.md                                project background and advice; names the check command
-docs/status.md                           where the whole job stands
-docs/decisions.md                        project-level decision records
+docs/status.md                           where the whole job stands, kept by the owner
+docs/decisions.md                        project-level decision records, kept by the owner
 inputs/<date>_<label>/                   received material for the whole job; append-only; read by every workstream
 inputs/_sources/<name>/<date>_<hash8>/   copies of registered external sources, written by the runner
 shared/                                  definitions every workstream reads, such as grids, levels, layer mappings and seed files
@@ -32,11 +32,13 @@ shared/                                  definitions every workstream reads, suc
 
 A workstream is one kind of work in the job, such as elevation and plan drawings, stone surface checks or an embed take-off, and the workstreams of a project run at the same time.
 A workstream folder is a first-level folder of the project and may have any name, such as `02_STN surfaces`, while its identifier is a short slug used everywhere else.
+Every ordinary first-level folder is a workstream, whether or not `.superagent2/project.json` declares it yet, as described under [Implicit workstreams](#implicit-workstreams).
 The project-level `inputs` and `shared` folders, and each workstream's `inputs`, `config`, `tools`, `runs`, `deliverables` and `archive`, start with an empty `.gitkeep` so that Git keeps them.
 
 ## Principles
 
 - Material and definitions that several workstreams read belong to the project level, and everything one workstream does stays in its folder.
+- All work happens in workstreams: the project level is shared material that every workstream reads and only the owner, or the hub's own operations, changes.
 - Files the owner edits (`AGENTS.md`, `shared`, `config`, decision records) are kept apart from generated files (`runs`).
 - Inputs never change after they arrive, and every run is self-contained in its run folder.
 - External material that the team works on elsewhere, such as the wireframe model or the project drawings, is registered as a source and read in place; a run works on a copy.
@@ -65,9 +67,10 @@ The project-level `inputs` and `shared` folders, and each workstream's `inputs`,
 
 Path patterns are relative to the project root, use forward slashes, never start with `/` or a drive letter, and never contain `..`.
 A pattern may contain the placeholder `{workstream}`, which stands for the folder of the workstream a run works in, so one declaration covers every workstream and a new workstream needs no new patterns.
-For a run without a workstream, patterns with the placeholder do not apply.
 The template makes each workstream's `docs/status.md`, `docs/log.md`, `tools`, `runs`, `deliverables` and `archive` writable, the project root's `AGENTS.md`, `docs`, `shared` and `.superagent2` and each workstream's `docs/decisions.md`, `docs/method.md` and `config` read-only, and `inputs/**` and `{workstream}/inputs/**` append-only.
-Folders of other workstreams are never changed by a run, whatever the patterns say.
+Folders of other workstreams, declared or implicit, are never changed by a run, whatever the patterns say.
+A run may also add a new file anywhere in its own workstream folder, including the folder's root, unless a read-only pattern covers it, while changing or deleting a file that was there before the run still needs a writable pattern.
+This rule is enforced in code rather than declared, so existing projects get it without editing their declaration.
 An append-only pattern takes precedence over a read-only one.
 The default binary patterns are `*.3dm`, `*.3dmbak`, `*.dwg`, `*.dxf`, `*.pdf`, `*.xlsx`, `*.docx`, `*.png`, `*.jpg` and `*.zip`.
 The run checks enforce the writable, read-only and append-only rules for project files.
@@ -108,12 +111,27 @@ A failure after writing removes what the scaffold wrote, and the project is regi
 
 `POST /api/local-projects/<id>/workstreams` with `{ name, id?, path? }` adds a workstream to a scaffolded project, and the brain's `hub_settings` action `add_local_workstream` does the same.
 A machine that reaches the folder writes the workstream from the template, adds it to `.superagent2/project.json`, and commits only those paths as `Add the workstream <name>`, leaving any other uncommitted work of the owner as it is.
-It refuses an identifier or a folder the project already declares, and a folder that already exists and is not empty; adopting existing folders is a separate operation.
+It refuses an identifier or a folder the project already declares, and a folder that already exists and is not empty, which is already an implicit workstream that its first run declares.
 `PUT /api/local-projects/<id>/sources` with `{ sources }`, or the action `set_local_sources`, replaces the registered sources in the same way and commits `.superagent2/project.json` alone.
 The owner may also edit the declaration by hand, and the next run commits that edit as the owner's changes.
 
-The runner reads the declaration of every reachable project with a time limit and reports its workstreams and source names with the project's reach.
-`GET /api/local-projects/<id>` adds that report as `declared` when an online machine has one, so the folder stays the source of truth and the hub stores no copy.
+The runner reads the declaration of every reachable project with a time limit and reports its workstreams, its implicit workstreams and its source names with the project's reach.
+`GET /api/local-projects/<id>` adds that report as `declared` when an online machine has one, with the implicit workstreams in `implicit`, so the folder stays the source of truth and the hub stores no copy.
+
+### Implicit workstreams
+
+A first-level folder of the project that the declaration does not name is an implicit workstream, so the owner starts new work by creating a folder and putting material in it, with no registration step.
+Reserved names are never workstreams: `AGENTS.md`, `docs`, `inputs`, `shared`, `.superagent2`, `.git`, `.gitattributes`, `.gitignore`, `node_modules` and anything starting with a dot, compared without case, and loose files at the project root stay at the project level.
+A folder whose name is not a valid workstream folder, such as one that ends with a space or a dot, is left out as well.
+Its identifier is a slug of the folder name, made the same way as the scaffold's, such as `door-location` for `04_door location`, with a numeric suffix when the slug is already taken by a declared workstream or by an implicit one whose folder name sorts earlier; the folder itself is never renamed.
+The runner reports at most 50 implicit workstreams per project.
+The brain's tools and flows accept an implicit workstream wherever they accept a declared one, and their refusals list both.
+Runners read the project folders every 30 seconds, so a folder created moments ago may be refused until the next reading, which the refusal says.
+
+The first run in an implicit workstream declares it.
+Under the run's lock and before the owner-changes commit, the runner adds the folder to `.superagent2/project.json` with the folder name as its name, writes the standard workstream files that are missing, such as `docs/status.md`, `docs/log.md` and `docs/method.md`, and a `.gitkeep` only in a standard folder that does not exist yet.
+It never moves, renames or overwrites a file, and it refuses the run without changing anything when a file sits where the structure needs a folder, such as a file named `docs`.
+The declaration and the new files are committed with the owner's changes before the run, and from then on the folder is an ordinary declared workstream, so the project check keeps passing.
 
 ## Adoption
 
@@ -171,24 +189,28 @@ A later attempt of the same ticket that finds a move log restores the folder fir
 ## Runs
 
 A light task or task ticket whose project is a local project runs on a machine that reaches the folder, with the project folder as the worker's working folder.
-Each run works in one workstream of the project, or at the project level.
-The brain names it in `workstream` on `start_light_task`, `open_task_ticket` and `run_scheduled_light_task`, as a workstream identifier or `project` for a project-level task, and the ticket keeps it.
-The hub checks the name against the workstreams the runners report from the folder, takes the only workstream when the project has exactly one and the brain names none, and refuses with the list of workstreams otherwise.
+Each run works in exactly one workstream of the project, declared or implicit, and there are no project-level runs.
+The brain names it in `workstream` on `start_light_task`, `open_task_ticket` and `run_scheduled_light_task`, and the ticket keeps it.
+The hub checks the name against the declared and implicit workstreams the runners report from the folder, takes the only workstream when the project has exactly one and the brain names none, and refuses with the list of workstreams otherwise.
+It refuses `project`, which named the project level before, with the same list.
 When no machine reports the declaration, the runner applies the same rule when the run starts.
-A project-level task changes only the project root, `AGENTS.md`, `docs`, `shared` and `.superagent2`, and may add material under `inputs`; its run folder is `.superagent2/runs/<run>/` and it updates the project's `docs/status.md`.
 The hub sends the project's identifier, its registered path and the workstream with the task, and refuses to start it when the project is not registered or not active.
+
+Tickets and flows stored before the project level was removed may still name `project`.
+The hub sends such a ticket without a workstream, so the runner takes the project's only workstream when it has exactly one and otherwise fails the attempt with the list of workstreams, which goes to the brain like any failure.
+A flow that names `project` fails validation, listing the workstreams, until its workstream is changed.
 
 ### Workstreams in parallel
 
-Different workstreams of one project run at the same time, and one workstream runs one task at a time.
-On the hub, a task waits in the queue while another started ticket of the same project works in the same workstream or at the project level, with a queue reason that names that ticket and where it works.
-A project-level task waits until no workstream of the project runs, and a workstream task that arrives after a waiting project-level task waits behind it, so the project-level task is not starved.
-A ticket of a local project without a known workstream waits for every other ticket of the project, as before workstreams existed.
+Different workstreams of one project always run at the same time, and one workstream runs one task at a time.
+On the hub, a task waits in the queue while another started ticket of the same project works in the same workstream, with a queue reason that names that ticket and where it works.
+A ticket of a local project whose workstream the hub does not know, because no machine reported the folder when it was opened, may land in any workstream, so it waits for every other started ticket of the project, and the others wait for it.
 The wait ends when the holder is delivered or stopped.
 
-On the runner, a lock file per workstream, `.superagent2/locks/<workstream>.lock`, and the project-level lock `.superagent2/run.lock` name the ticket that holds them, its run, its start and its machine.
-A lock is created exclusively, and a workstream run is refused while another ticket holds its workstream's lock or the project-level lock, and a project-level run while another ticket holds any lock.
-After creating its lock, the runner checks the other locks again, so two runners that start at the same moment cannot both pass.
+On the runner, a lock file per workstream, `.superagent2/locks/<workstream>.lock`, names the ticket that holds it, its run, its start and its machine.
+A lock is created exclusively, and a run is refused while another ticket holds its workstream's lock.
+After creating its lock, the runner checks the lock again, so two runners that start at the same moment cannot both pass.
+There is no project-wide lock; a `.superagent2/run.lock` left by an older version is only released, never waited for.
 The lock stays across the attempts of its ticket, so a retried or resumed ticket continues the same run.
 The runner releases it after recording the run, or when the hub removes the ticket's work.
 
@@ -197,11 +219,10 @@ The Git operations of runs that share a repository, the owner-changes commit, th
 ### Before the worker starts
 
 The runner refuses a folder that is not a Git repository with a commit, and changes nothing in it; the owner scaffolds the project or runs `git init` and commits first.
-It also refuses a folder whose `.superagent2/project.json` is missing, invalid, names another project or has no workstream for the run.
-It then takes the lock, chooses the run folder `<workstream>/runs/<yyyyMMdd-HHmm>_<slug>/` from the machine's local time and the ticket title, unique across the project, and commits the uncommitted changes in the workstream's folder and in `inputs` as `Owner changes before <run>`.
+It also refuses a folder whose `.superagent2/project.json` is missing, invalid, names another project or has no workstream, declared or implicit, for the run.
+It then takes the lock, declares an implicit workstream as described above, chooses the run folder `<workstream>/runs/<yyyyMMdd-HHmm>_<slug>/` from the machine's local time and the ticket title, unique across the project, and commits the uncommitted changes in the workstream's folder and in `inputs` as `Owner changes before <run>`.
 Uncommitted changes elsewhere, in another workstream or at the project level, are left as they are, and the runner records the content hash of each such tracked file so that the run check can tell them from the run's own changes.
-A project-level run commits every uncommitted change, because no workstream runs beside it.
-It records a manifest of every file that Git does not track, outside the folders of workstreams that other tickets hold, with its size, modification time and SHA-256 hash, and the run's workstream, in `.superagent2/manifests/<run>.json`.
+It records a manifest of every file that Git does not track, outside the folders of workstreams that other tickets hold, with its size, modification time and SHA-256 hash, the run's workstream, the folders of the workstreams other tickets hold and the first-level folders of the project, in `.superagent2/manifests/<run>.json`.
 Files above 64 MiB are recorded without a hash.
 The material of the task goes in the run folder's `input` and the files the worker hands back in its `output`.
 
@@ -244,6 +265,7 @@ The runner also stages approved write-back targets inside the project that Git t
 The runner stages the changes in the workstream's folder, in `inputs` and in the run's manifest and backups, leaving newly added files above `largeFileBytes` out of Git.
 It lists the added, changed and deleted files in Git in the workstream's folder against the commit the run started from, and elsewhere against the latest commit, skipping the folders of workstreams other tickets hold and the files that were already changed when the run started and still have the same content.
 It compares a new scan of the files outside Git with the manifest, reusing a recorded hash when the size and modification time are unchanged, and lists the added, changed and deleted ones, together with new or missing files outside Git in the folders of idle workstreams.
+Changes in the folder of another workstream that worked beside the run are not the run's own and are left out of both lists: one whose lock another ticket held when the run started or holds now, one that another run or the owner committed to since the run started, and a first-level folder the owner created while the run worked.
 It writes `run.json` in the run folder and runs the run check described below.
 Only when the run check passes does it record the results in `run.json`, commit the staged files of its scope as `Run <run>: <title>` and release the lock.
 The commit names its files explicitly, so another workstream's uncommitted work never enters it.
@@ -263,8 +285,9 @@ The hub's removal of a finished ticket releases the lock and leaves the project 
 ### Boundary rules told to the worker
 
 The worker is told the project folder, its workstream, the run folder and the copies of the registered sources, and to read `AGENTS.md`, the project's `docs/status.md` and the workstream's `docs/status.md`, `docs/method.md` and `docs/log.md` first.
-At the end it updates the workstream's `docs/status.md` and appends one entry for the run at the end of its `docs/log.md`.
-The project level, `shared`, the other workstreams and the registered sources are for reading only, and a run check that finds a change at the project level tells the worker to restore it and ask for a project-level task in its report.
+It may save new result files anywhere in its workstream folder, including the folder's root.
+At the end it updates the workstream's `docs/status.md` and appends one entry for the run at the end of its `docs/log.md`, and it leaves the project's `docs/status.md` to the owner.
+The project level, `shared`, the other workstreams and the registered sources are for reading only, and a run check that finds a change at the project level tells the worker to restore it and describe the needed change in its report, so that the owner can make it.
 Offline changes happen only inside the project folder.
 Files outside may be read, and copied into the folder and changed there, but are never changed offline in place.
 A document the owner has open, such as a Rhino model reached through live MCP tools, may be changed live even when its file is outside the folder.
@@ -298,8 +321,7 @@ The proposal lists up to 2,000 files with their sizes and reasons, grouped by fo
 ### Write boundary
 
 The runner enforces the offline part of these rules in code before the worker writes, where the engine allows it, and the run check catches what slips through.
-The allowed write roots of a workstream run are the workstream's folder, the project's `inputs`, the run's backup folder `.superagent2/backup/<run>/`, the runner's task folder of the ticket, the ticket's artifacts folder and the machine's temporary folder.
-A project-level run has the whole project folder instead of the first three.
+The allowed write roots of a run are the workstream's folder, the project's `inputs`, the run's backup folder `.superagent2/backup/<run>/`, the runner's task folder of the ticket, the ticket's artifacts folder and the machine's temporary folder.
 The worker, every process it starts and the MCP servers it starts receive them in `SUPERAGENT2_WRITE_ROOTS`, separated by the platform's path separator, with the project folder in `SUPERAGENT2_PROJECT_ROOT` and the workstream's folder in `SUPERAGENT2_WORKSTREAM_ROOT`.
 Codex passes only chosen variables to the stdio MCP servers of the user's configuration, so the runner adds these variables to the environment of each of them.
 HTTP MCP servers are not started by the runner and do not receive them.
@@ -358,11 +380,11 @@ JSON Schemas are validated with Ajv, using draft 2020-12 or 2019-09 when the sch
 
 This list is closed; anything else a project needs goes in its check command or its verification scripts.
 
-1. `writable-paths`: no changed path is in another workstream's folder, and every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and a `writable` pattern, with `{workstream}` standing for the run's workstream folder.
+1. `writable-paths`: no changed path is in another workstream's folder, declared or implicit, and every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and either was added in the run's workstream folder or matches a `writable` pattern, with `{workstream}` standing for the run's workstream folder.
 2. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`, or, when it was deleted from a run folder, at the same place in that run's archived folder.
    Each approved write-back backup also matches the original's recorded before-hash.
 3. `run-record`: the run's `run.json` exists and is a complete record of this run and its workstream.
-4. `status-updated`: the workstream's `docs/status.md` changed in the run.
+4. `status-updated`: the workstream's `docs/status.md` changed in the run; the project's `docs/status.md` is not required.
 5. `log-updated`: the workstream's `docs/log.md` changed in the run, and its content before the run is still its beginning, so entries are only appended.
 6. `expected-outputs`: every output the run declares exists and validates against its schema.
 7. `verify:<name>`: every verification script in `.superagent2/check.json` exits with zero; it receives `SUPERAGENT2_RUN`, `SUPERAGENT2_RUN_FOLDER`, `SUPERAGENT2_WORKSTREAM` and `SUPERAGENT2_WORKSTREAM_ROOT`.

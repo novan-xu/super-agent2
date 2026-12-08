@@ -10,7 +10,11 @@ import {
   localProjectFileFor,
   localProjectTemplate,
   expandPatterns,
+  implicitWorkstreams,
+  knownWorkstreams,
   resolveWorkstreams,
+  StoredWorkstream,
+  TicketWorkstream,
   workstreamSlug,
   readLocalProjectFile,
   LocalProjectCreate,
@@ -165,5 +169,25 @@ describe("local project files", () => {
     ] });
     expect(resolveWorkstreams([{ name: "A" }, { name: "a" }])).toMatchObject({ ok: false });
     expect(resolveWorkstreams([{ id: "x", name: "A" }, { id: "x", name: "B" }])).toMatchObject({ ok: false });
+  });
+
+  it("treats first-level folders as workstreams without registration, leaving out reserved names", () => {
+    const declared = [{ id: "door-location", name: "Doors", path: "01_Doors" }];
+    const folders = ["04_door location", "01_Doors", "docs", "Inputs", ".git", ".vscode", "node_modules", "05 door location", "嵌件", "project", "trailing.", "02_stn"];
+    expect(implicitWorkstreams(declared, folders)).toEqual([
+      { id: "stn", name: "02_stn", path: "02_stn" },
+      { id: "door-location-2", name: "04_door location", path: "04_door location" },
+      { id: "door-location-3", name: "05 door location", path: "05 door location" },
+      { id: "project-work", name: "project", path: "project" },
+      { id: "workstream", name: "嵌件", path: "嵌件" },
+    ]);
+    expect(implicitWorkstreams([], Array.from({ length: 60 }, (_, index) => `folder ${String(index).padStart(2, "0")}`))).toHaveLength(50);
+    expect(knownWorkstreams({ workstreams: declared, implicit: [{ id: "stn", name: "02_stn", path: "02_stn" }] })).toEqual([
+      { id: "door-location", name: "Doors", path: "01_Doors" },
+      { id: "stn", name: "02_stn", path: "02_stn", implicit: true },
+    ]);
+    expect(TicketWorkstream.safeParse("project").success).toBe(false);
+    expect(StoredWorkstream.safeParse("project").success).toBe(true);
+    expect(Ticket.shape.workstream.safeParse("project").success).toBe(true);
   });
 });

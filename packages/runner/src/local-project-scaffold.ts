@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
   type LocalProjectChangeRequest,
@@ -8,11 +8,14 @@ import {
   localProjectFolders,
   localProjectTemplate,
   type LocalProjectTarget,
+  type LocalWorkstream,
+  implicitWorkstreams,
   type ProjectChangeResult,
   readLocalProjectFile,
   type ScaffoldResult,
   type ScaffoldTarget,
   type TemplateFile,
+  workstreamKeptFolders,
   workstreamTemplate,
 } from "@super-agent2/protocol";
 import { type ProjectGitOptions, projectGitProgram, withProjectGit } from "./project-git.js";
@@ -92,8 +95,68 @@ export async function scaffoldLocalProject(target: ScaffoldTarget, options: Scaf
   }
 }
 
-export function declaredOf(file: Pick<LocalProjectFile, "workstreams" | "sources">): LocalProjectDeclared {
-  return { workstreams: file.workstreams.map(({ id, name, path }) => ({ id, name, path })), sources: file.sources.map(({ name, kind, path }) => ({ name, kind, path })) };
+export function firstLevelFolders(root: string): string[] {
+  try {
+    return readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+}
+
+export function implicitIn(root: string, file: Pick<LocalProjectFile, "workstreams">): LocalWorkstream[] {
+  return implicitWorkstreams(file.workstreams, firstLevelFolders(root));
+}
+
+export function declaredOf(file: Pick<LocalProjectFile, "workstreams" | "sources">, folders: readonly string[] = []): LocalProjectDeclared {
+  const implicit = implicitWorkstreams(file.workstreams, folders);
+  return {
+    workstreams: file.workstreams.map(({ id, name, path }) => ({ id, name, path })),
+    ...(implicit.length === 0 ? {} : { implicit }),
+    sources: file.sources.map(({ name, kind, path }) => ({ name, kind, path })),
+  };
+}
+
+export function missingTemplate(root: string, workstream: Pick<LocalWorkstream, "name" | "path">): TemplateFile[] {
+  const kept = new Set(workstreamKeptFolders.map((folder) => `${workstream.path}/${folder}/.gitkeep`));
+  return workstreamTemplate(workstream).filter((file) => {
+    const parts = file.path.split("/");
+    if (kept.has(file.path)) return !existsSync(join(root, ...parts.slice(0, -1)));
+    return !existsSync(join(root, ...parts));
+  });
+}
+
+export function materialiseWorkstream(root: string, workstream: LocalWorkstream): { readonly ok: true; readonly paths: string[] } | { readonly ok: false; readonly reason: string } {
+  const declarationPath = join(root, ...localProjectFile.split("/"));
+  const before = readFileSync(declarationPath, "utf8");
+  const declared = readLocalProjectFile(before);
+  if (declared === undefined) return { ok: false, reason: `${localProjectFile} in ${root} is not a valid structure 2 declaration; correct it first.` };
+  if (declared.workstreams.some((item) => item.id === workstream.id || item.path.toLowerCase() === workstream.path.toLowerCase())) return { ok: true, paths: [] };
+  const files = missingTemplate(root, workstream);
+  for (const file of files) {
+    const parts = file.path.split("/");
+    for (let end = 2; end < parts.length; end += 1) {
+      const place = join(root, ...parts.slice(0, end));
+      if (existsSync(place) && !lstatSync(place).isDirectory()) {
+        return { ok: false, reason: `The folder ${workstream.path} cannot become a workstream because ${parts.slice(0, end).join("/")} is a file where the structure needs a folder; rename it, and nothing was changed.` };
+      }
+    }
+  }
+  const written: string[] = [];
+  try {
+    for (const file of files) {
+      const destination = join(root, ...file.path.split("/"));
+      mkdirSync(dirname(destination), { recursive: true });
+      writeFileSync(destination, file.content, { flag: "wx" });
+      written.push(file.path);
+    }
+    writeFileSync(declarationPath, `${JSON.stringify({ ...declared, workstreams: [...declared.workstreams, workstream] }, null, 2)}
+`, "utf8");
+  } catch (error) {
+    for (const path of written) rmSync(join(root, ...path.split("/")), { force: true });
+    writeFileSync(declarationPath, before, "utf8");
+    return { ok: false, reason: `The folder ${workstream.path} could not become a workstream: ${reasonOf(error)}` };
+  }
+  return { ok: true, paths: [localProjectFile, ...written] };
 }
 
 function emptyFolder(path: string): boolean {
@@ -128,7 +191,7 @@ export async function changeLocalProject(target: LocalProjectTarget, change: Loc
     if (declared.workstreams.some((item) => item.path.toLowerCase() === workstream.path.toLowerCase())) return { state: "refused", reason: `The folder ${workstream.path} is already declared as a workstream.` };
     const place = join(root, workstream.path);
     try {
-      if (existsSync(place) && !emptyFolder(place)) return { state: "refused", reason: `${place} already exists and is not an empty folder; adopting existing folders is a separate operation, and nothing was changed.` };
+      if (existsSync(place) && !emptyFolder(place)) return { state: "refused", reason: `${place} already exists and is not an empty folder; a first-level folder already counts as a workstream without registration, so name it in the task and its first run declares it; nothing was changed.` };
     } catch (error) {
       return { state: "refused", reason: `${place} cannot be read: ${reasonOf(error)}` };
     }
@@ -152,7 +215,7 @@ export async function changeLocalProject(target: LocalProjectTarget, change: Loc
       else if (staged.code !== 0) throw new Error(`git diff --cached failed: ${`${staged.stderr}${staged.stdout}`.trim()}`);
       return (await git.must(["rev-parse", "HEAD"], root)).trim();
     });
-    return { state: "changed", commit, declared: declaredOf(next) };
+    return { state: "changed", commit, declared: declaredOf(next, firstLevelFolders(root)) };
   } catch (error) {
     writeFileSync(declarationPath, before, "utf8");
     if (folder !== undefined) {
