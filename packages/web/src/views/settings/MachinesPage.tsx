@@ -165,6 +165,15 @@ function MachineDetail({ machine, tickets, actions, page, now }: { readonly mach
   const percentage = (value: number | null) => value === null ? text("machine.loadUnknown") : `${value}%`;
   const programs = (machine.report?.programs ?? []).filter(programIsConfigured);
   const notes = programs.filter((program) => program.update?.note != null);
+  const probe = machine.report?.programsProbe;
+  const signedOut = (machine.report?.programs ?? []).filter((program) => program.installed && !programIsConfigured(program));
+  const programNotes = [
+    ...(probe === undefined ? [] : [text("machine.programsChecked", { time: momentOf(probe.at, now) })]),
+    ...(signedOut.length === 0 ? [] : [text("machine.programsSignedOut", { names: signedOut.map((program) => text(`engine.${program.id}`)).join("、") })]),
+    ...(probe?.problems ?? []),
+    ...(probe?.retryAt == null ? [] : [text("machine.programsRetry", { time: momentOf(probe.retryAt, now) })]),
+    ...notes.map((program) => `${text(`engine.${program.id}`)}: ${program.update?.note}`),
+  ];
   const running = ticketsRunningOn(tickets, machine.name);
   const revoke = async () => {
     setStep("sending");
@@ -201,11 +210,13 @@ function MachineDetail({ machine, tickets, actions, page, now }: { readonly mach
             </span>
           </SettingsRow>
         )}
-        {programs.length === 0 ? null : (
-          <SettingsRow title={text("machine.programs")} description={notes.length === 0 ? undefined : notes.map((program) => `${text(`engine.${program.id}`)}: ${program.update?.note}`).join(" · ")}>
-            <span className="settings-badges">
-              {programs.map((program) => <span key={program.id} className="z-badge z-badge-variant-secondary">{text(`engine.${program.id}`)}</span>)}
-            </span>
+        {machine.report == null ? null : (
+          <SettingsRow title={text("machine.programs")} description={programNotes.length === 0 ? undefined : programNotes.join(" · ")}>
+            {programs.length === 0 ? <span className="settings-row-value">{text(machine.report.programs.length === 0 ? "machine.programsUnchecked" : "machine.noPrograms")}</span> : (
+              <span className="settings-badges">
+                {programs.map((program) => <span key={program.id} className="z-badge z-badge-variant-secondary">{text(`engine.${program.id}`)}</span>)}
+              </span>
+            )}
           </SettingsRow>
         )}
       </ItemGroup>

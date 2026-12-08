@@ -55,6 +55,7 @@ export interface Runners {
   sendWork(machine: string, message: WorkMessageToRunner): boolean;
   refreshAllowance(): number;
   refreshPrograms(machine?: string): Promise<{ name: string; report?: MachineReport; status: "refreshed" | "not reached" | "timed out" }[]>;
+  recheckPrograms(machine?: string): void;
   report(machine: string): MachineReport | undefined;
   setStorage(machine: string, storage: StorageSettings): boolean;
   setLocalProjects(source: (machine: string) => LocalProjectTarget[]): void;
@@ -80,7 +81,10 @@ export interface RunnersOptions {
   readonly now?: () => number;
   readonly allowanceFallbackMilliseconds?: number;
   readonly scaffoldMilliseconds?: number;
+  readonly recheckMilliseconds?: number;
 }
+
+export const programRecheckInterval = 15 * 60 * 1000;
 
 export const allowanceFallbackDelay = 2 * 60 * 1000;
 
@@ -208,6 +212,26 @@ export function createRunners(options: RunnersOptions): Runners {
         };
       });
 
+  const rechecked = new Map<string, number>();
+  const refreshPrograms = async (name?: string) => {
+    const names = name === undefined ? statuses().map((status) => status.name) : [name];
+    return Promise.all(names.map(async (machine) => {
+      const link = links.get(machine);
+      if (link?.report === undefined) return { name: machine, status: "not reached" as const };
+      const id = randomUUID();
+      return new Promise<{ name: string; report?: MachineReport; status: "refreshed" | "timed out" }>((resolve) => {
+        const finish = (report?: MachineReport) => {
+          clearTimeout(timer);
+          refreshes.delete(id);
+          resolve(report === undefined ? { name: machine, status: "timed out" } : { name: machine, status: "refreshed", report });
+        };
+        const timer = setTimeout(() => finish(), 30000);
+        refreshes.set(id, { name: machine, finish });
+        link.connection.send({ type: "programs.refresh", id });
+      });
+    }));
+  };
+
   return {
     bindChecks: (receive) => {
       checks = receive;
@@ -237,23 +261,15 @@ export function createRunners(options: RunnersOptions): Runners {
       }
       return count;
     },
-    refreshPrograms: async (name) => {
-      const names = name === undefined ? statuses().map((status) => status.name) : [name];
-      return Promise.all(names.map(async (machine) => {
-        const link = links.get(machine);
-        if (link?.report === undefined) return { name: machine, status: "not reached" as const };
-        const id = randomUUID();
-        return new Promise<{ name: string; report?: MachineReport; status: "refreshed" | "timed out" }>((resolve) => {
-          const finish = (report?: MachineReport) => {
-            clearTimeout(timer);
-            refreshes.delete(id);
-            resolve(report === undefined ? { name: machine, status: "timed out" } : { name: machine, status: "refreshed", report });
-          };
-          const timer = setTimeout(() => finish(), 30000);
-          refreshes.set(id, { name: machine, finish });
-          link.connection.send({ type: "programs.refresh", id });
-        });
-      }));
+    refreshPrograms,
+    recheckPrograms: (name) => {
+      for (const machine of name === undefined ? [...links.keys()] : [name]) {
+        if (links.get(machine)?.report === undefined) continue;
+        const last = rechecked.get(machine);
+        if (last !== undefined && now() - last < (options.recheckMilliseconds ?? programRecheckInterval)) continue;
+        rechecked.set(machine, now());
+        void refreshPrograms(machine);
+      }
     },
     report: (name) => links.get(name)?.report,
     setLoadSettings: (settings) => {
