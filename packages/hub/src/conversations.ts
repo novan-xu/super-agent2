@@ -120,6 +120,7 @@ export interface ConversationService {
   move(message: string, destination: TopicMove["destination"], source?: string): TopicEdit<string>;
   handover(source: string, turn: string, destination: HandoverDestination, message?: string, ownerRequested?: boolean): TopicEdit<string>;
   recordCommand(command: string, conversation: string): void;
+  commandProject(command: string): string | null;
   tell(ticket: number | null, notice: string, prompt: string, hidden?: boolean, screenshots?: readonly ScreenshotReport[]): string;
   writeHealthNotice(notice: string): { topics: string[]; entries: string[] };
   publishHealthNotice(result: { topics: string[]; entries: string[] }): void;
@@ -1917,6 +1918,11 @@ export function createConversationService(options: ConversationServiceOptions): 
         markHeld.run(command);
         showHold(record, topic);
       }
+    },
+    commandProject: (command) => {
+      const row = selectBrainCommand.get(command);
+      if (row === undefined) return null;
+      return get(BrainCommandRow.parse(row).conversation_id)?.repository ?? null;
     },
     linked: () => link !== undefined,
     brainStatus: () => brainStatus,

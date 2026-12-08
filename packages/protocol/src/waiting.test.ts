@@ -29,7 +29,7 @@ const hold = {
   answeredBy: null,
 };
 
-const card = { kind: "hold", key: cardKey("hold", "c1"), at: 1, command, hold };
+const card = { kind: "hold", key: cardKey("hold", "c1"), at: 1, command, hold, project: null };
 
 describe("what waits", () => {
   it("names a card by its kind and its subject", () => {
@@ -38,6 +38,13 @@ describe("what waits", () => {
 
   it("carries a held command with everything the owner needs to answer it", () => {
     expect(WaitingCard.parse(card)).toEqual(card);
+  });
+
+  it("names the project of the conversation that requested the command", () => {
+    expect(WaitingCard.parse({ ...card, project: "local:met" })).toMatchObject({ project: "local:met" });
+    expect(WaitingCard.parse({ ...card, project: "novan-xu/super-agent2" })).toMatchObject({ project: "novan-xu/super-agent2" });
+    expect(WaitingCard.safeParse({ ...card, project: "not a project" }).success).toBe(false);
+    expect(WaitingCard.safeParse({ command, hold, kind: "hold", key: "hold:c1", at: 1 }).success).toBe(false);
   });
 
   it("refuses a kind of card it does not know yet", () => {
