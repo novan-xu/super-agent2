@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "@super-agent2/catalog";
 import {
+  defaultMachineLoadSettings,
   type HubToRunner,
   type MachineReport,
   protocolVersion,
@@ -135,6 +136,20 @@ describe("a runner's link", () => {
     expect(renewed.sent[1]).toEqual({ type: "storage.set", settings: {} });
   });
 
+  it("sends the load limits right after the welcome and again only when they change", async () => {
+    const running = await start();
+    running.machines.add({ name: "pc", accessClientId: clientId });
+    const runner = new FakeRunner().connect(running, "pc");
+    const limits = () => runner.sent.filter((message) => message.type === "limits.set");
+    expect(limits()).toEqual([{ type: "limits.set", lowPriority: true, testWorkerPercent: 25, heavyJobs: 1 }]);
+    expect(runner.sent[1]).toEqual(limits()[0]);
+    running.runners.setLoadSettings({ ...defaultMachineLoadSettings, cpuHigh: 80 });
+    expect(limits()).toHaveLength(1);
+    running.runners.setLoadSettings({ ...defaultMachineLoadSettings, lowPriority: false, testWorkerPercent: 50, heavyJobs: 2 });
+    expect(limits().at(-1)).toEqual({ type: "limits.set", lowPriority: false, testWorkerPercent: 50, heavyJobs: 2 });
+    expect(running.runners.heavyJobs()).toBe(2);
+  });
+
   it("welcomes the machine and reports it online", async () => {
     const running = await start();
     running.machines.add({ name: "pc", accessClientId: clientId });
@@ -207,7 +222,7 @@ describe("a runner's link", () => {
     await waitForState(running.commands, held.id, "held");
     running.commands.stop(held.id);
     await running.commands.finished(held.id);
-    expect(runner.sent.map((message) => message.type)).toEqual(["welcome", "allowance.mode"]);
+    expect(runner.sent.map((message) => message.type)).toEqual(["welcome", "limits.set", "allowance.mode"]);
   });
 
   it("closes a revoked runner's connection, also when another process revokes it", async () => {

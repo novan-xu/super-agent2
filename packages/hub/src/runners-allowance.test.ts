@@ -61,7 +61,7 @@ describe("allowance readings on Windows runners", () => {
     const hub = startRunners();
     const pc = connect("pc", windows);
     const laptop = connect("laptop", windows);
-    expect(pc.sent.slice(0, 2)).toEqual([expect.objectContaining({ type: "welcome" }), { type: "allowance.mode", read: true }]);
+    expect(pc.sent.slice(0, 3)).toEqual([expect.objectContaining({ type: "welcome" }), expect.objectContaining({ type: "limits.set" }), { type: "allowance.mode", read: true }]);
     expect(laptop.modes()).toEqual([true]);
     expect(hub.refreshAllowance()).toBe(2);
     expect(refreshed(pc.sent)).toBe(1);

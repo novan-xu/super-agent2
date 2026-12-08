@@ -5466,6 +5466,31 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** An occasional failure that appears only in verification costs one round trip, which is cheaper than a full run on every change.
 - **Other options:** Require the full check for changes to shared types.
 
+## 2026-12-08 — Keep worker and check load from freezing the owner's machine (#648)
+
+- **Chosen:** Run everything the runner starts for work at below-normal priority, set at spawn so children inherit it, and leave the hub, brain and runner at normal priority.
+  On Windows this is the below-normal priority class and on macOS and Linux it is nice 10.
+- **Why:** The owner's laptop runs workers, checks and builds at the same priority as Revit and Rhino, and running slower is acceptable.
+- **Other options:** Idle priority, which can starve work while the owner is busy, or lowering the whole runner, which would also slow its link to the hub.
+
+- **Chosen:** Do not change input and output priority, and do not use `taskpolicy` on macOS.
+- **Why:** Node cannot set input and output priority cheaply, and the observed problem was the processor.
+- **Other options:** Wrapping every command in a platform tool that lowers input and output priority.
+
+- **Chosen:** Cap tests with `SUPERAGENT2_MAX_TEST_WORKERS`, 25% of the logical cores and at least 2 by default, and have this repository's vitest configuration honour it.
+  The name follows the `SUPERAGENT2_` prefix of the repository's other variables, not the `SUPERAGENT_` spelling the issue suggested.
+- **Why:** Vitest started one worker for each core but one in each of several checkouts at once, which saturated the processor.
+- **Other options:** A fixed worker count, or a cap in each repository's own configuration only.
+
+- **Chosen:** One heavy job at a time on a machine, shared by repository checks and local builds, and the hub does not assign a check to a machine that already holds one.
+- **Why:** A check and a build each use all available cores, so running them together is the same problem as two checks, and a build waiting for a check only delays a deployment.
+- **Other options:** One queue for checks and another for builds, which allows one of each to run together.
+
+- **Chosen:** Add `lowPriority`, `testWorkerPercent` and `heavyJobs` to the existing machine load settings, with defaults for settings saved earlier, and send them to runners in a `limits.set` message.
+  The settings are global for the hub and not per machine.
+- **Why:** The page and the brain's `machine_load` action already edit one global load object, and defaults satisfy the requirement without configuration.
+- **Other options:** A separate settings action, or limits for each machine.
+
 ## 2026-12-08 — Doubtful program probes keep the earlier list (#643)
 
 - **Chosen:** Treat a sign-in check that times out, cannot start or gives no readable answer as a doubt, keep the earlier usable entry for up to 30 minutes while retrying with backoff, and accept the new result after that.

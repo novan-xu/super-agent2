@@ -1,8 +1,10 @@
 import { join } from "node:path";
-import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
+import { applyLoadLimits } from "@super-agent2/programs";
+import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
 import { createFolderWatches } from "./folder-watch.js";
 import { readAllowances } from "./allowance.js";
 import { createChecks } from "./checks.js";
+import { createHeavyJobs } from "./heavy-jobs.js";
 import { programSignedIn } from "./sign-in.js";
 import { loadConfig, readSettingsFile, type RunnerFiles } from "./config.js";
 import { createLedger } from "./ledger.js";
@@ -106,6 +108,8 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     send: (message) => bound?.send(message),
     connected: () => bound?.connected() === true,
   });
+  const heavy = createHeavyJobs(defaultMachineLoadSettings.heavyJobs);
+  applyLoadLimits(defaultMachineLoadSettings);
   const ledger = createLedger({ path: files.running });
   const leftovers = await ledger.cleanup();
   if (leftovers.length > 0) {
@@ -135,6 +139,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       updater?.changed();
       programUpdater?.changed();
     },
+    heavy,
     ...(options.now === undefined ? {} : { now: options.now }),
     ...options.work,
   });
@@ -142,6 +147,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const checks = createChecks({
     home: files.home, environment: options.environment, storage: () => storage.selection(), ledger, log,
     ...(options.probeTimeout === undefined ? {} : { probeTimeout: options.probeTimeout }),
+    heavy,
     available: () => !updatingPrograms && busy() < config.slots,
     send: (reply) => bound?.send(reply),
     changed: () => { bound?.update(); updater?.changed(); programUpdater?.changed(); },
@@ -164,6 +170,11 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const link = createRunnerLink({
     config,
     setStorage: (settings) => { storage.apply(settings); refreshStorage(); },
+    setLimits: (limits) => {
+      applyLoadLimits(limits);
+      heavy.setLimit(limits.heavyJobs);
+      log(`Load limits: ${limits.lowPriority ? "below-normal priority" : "normal priority"}, ${limits.testWorkerPercent}% of the cores for tests, ${limits.heavyJobs} heavy job(s) at a time`);
+    },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
     setFlowWatches: (watches) => folderWatches.set(watches),
     scaffold: (request) => {
@@ -408,6 +419,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     allowanceRead,
     close: async () => {
       closed = true;
+      applyLoadLimits(undefined);
       clearInterval(loadTimer);
       clearInterval(timer);
       clearTimeout(retryTimer);

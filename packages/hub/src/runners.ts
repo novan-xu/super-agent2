@@ -7,6 +7,7 @@ import {
   type Identity,
   type MachineReport,
   type MachineLoadSettings,
+  type RunnerLimits,
   type MachineStatus,
   protocolVersion,
   runnerCloseCodes,
@@ -64,6 +65,7 @@ export interface Runners {
   scaffold(machine: string, project: ScaffoldTarget): Promise<ScaffoldResult | undefined>;
   changeProject(machine: string, project: LocalProjectTarget, change: LocalProjectChangeRequest): Promise<ProjectChangeResult | undefined>;
   setLoadSettings(settings: MachineLoadSettings): void;
+  heavyJobs(): number;
   admit(identity: Identity, token: string | undefined): Machine | undefined;
   admitLocal(token: string | undefined): Machine | undefined;
   attach(machine: Machine, connection: RunnerConnection): RunnerLink;
@@ -95,6 +97,8 @@ interface Link {
   readonly load: ReturnType<typeof monitorMachineLoad>;
   allowanceMode: boolean | undefined;
 }
+
+const limitsOf = (settings: MachineLoadSettings): RunnerLimits => ({ type: "limits.set", lowPriority: settings.lowPriority, testWorkerPercent: settings.testWorkerPercent, heavyJobs: settings.heavyJobs });
 
 const readsAllowance = (report: MachineReport | null | undefined): boolean => report !== undefined && report !== null && report.platform !== "win32";
 
@@ -274,10 +278,15 @@ export function createRunners(options: RunnersOptions): Runners {
     report: (name) => links.get(name)?.report,
     setLoadSettings: (settings) => {
       if (JSON.stringify(settings) === JSON.stringify(loadSettings)) return;
+      const previous = loadSettings;
       loadSettings = settings;
       for (const link of links.values()) link.load.reset();
+      if (JSON.stringify(limitsOf(settings)) !== JSON.stringify(limitsOf(previous))) {
+        for (const link of links.values()) if (link.report !== undefined) link.connection.send(limitsOf(settings));
+      }
       announce();
     },
+    heavyJobs: () => loadSettings.heavyJobs,
     scaffold: (machine, project) => {
       const link = links.get(machine);
       if (link?.report?.localProjectScaffold !== true) return Promise.resolve(undefined);
@@ -372,6 +381,7 @@ export function createRunners(options: RunnersOptions): Runners {
               if (message.machine.storage !== undefined) {
                 connection.send({ type: "storage.set", settings: machines.active(machine.name)?.storage ?? {} });
               }
+              link.connection.send(limitsOf(loadSettings));
               sendProjects(link);
             }
             updateAllowanceMode();

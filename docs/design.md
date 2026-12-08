@@ -1346,6 +1346,31 @@ A later session checks the shared folder again.
 Ticket cleanup removes its worktree and keeps its artifacts.
 Task hand-back files continue to use the task's delivery folder.
 
+## Machine load limits
+
+Workers, repository checks and local builds run on the owner's own computer, so they must not make it noticeably slower to use.
+The load thresholds in Settings → Machines only stop new work from starting.
+The resource limits in the same page act on work that is already running, and they default to values that need no configuration.
+
+- The runner lowers the priority of every process it starts for work: worker sessions, repository checks, project run checks, and the Git, install and build commands of a local build.
+  It uses `os.setPriority` right after spawning, which maps to the below-normal priority class on Windows and to nice 10 on macOS and Linux, and the children of those processes inherit it.
+  The hub, the brain and the runner itself keep normal priority, so the interface stays responsive.
+  The runner lowers its work to below normal and not to idle, because an idle process can starve completely while the owner uses Revit or Rhino.
+  Input and output priority is not changed, because Node cannot set it.
+- The runner sets `SUPERAGENT2_MAX_TEST_WORKERS` for every process it starts for work.
+  Its value is the configured share of the logical cores, 25% by default, and never below 2.
+  This repository's `vitest.config.ts` reads it as `maxWorkers`, and the worker guidance tells workers in other repositories to honour it in their own test runners.
+  Without the variable, the test runner uses its own default.
+- A runner runs at most one heavy job at a time by default, and a repository check and a local build both count as one.
+  Later ones wait in the order they arrived, and a cancelled one leaves the queue.
+  The hub does not assign a check to a machine that already holds an unfinished check when the limit is one, so another machine with the repository gets it first.
+  Worker sessions keep using the machine's slots.
+
+The hub saves the three settings with the load thresholds as `lowPriority`, `testWorkerPercent` and `heavyJobs`, and the brain edits them with `hub_settings` and its `machine_load` action.
+It sends them to a runner in a `limits.set` message right after the welcome and again when they change, and a runner applies its defaults until the first message arrives.
+The page shows them in a 资源占用 section above the load thresholds.
+A runner that predates the message ignores it and keeps its old behaviour.
+
 ## Decisions
 
 A choice that would have been the owner's, made without the owner so that work does not stop, is recorded in [decisions.md](decisions.md): what was chosen, why, and what the other options were.

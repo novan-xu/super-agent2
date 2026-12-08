@@ -66,6 +66,11 @@ Write document prose one sentence per line; `pnpm check` enforces this for Markd
   When the repository has neither, so a pull request merges without any check, run the repository's full check command before handing in.
   A contributor repository keeps its own rules about what to run.
   The repository's own conventions and instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, its scripts and its CI configuration) are usually the best guide to how things are done there.
+- The machine is the owner's own computer, so keep your load light.
+  Your session runs at below-normal priority, and your tools inherit it.
+  `SUPERAGENT2_MAX_TEST_WORKERS` holds the largest number of parallel test workers to use.
+  Point a test runner at it when the repository's configuration allows, for example as vitest `maxWorkers`, `pytest -n`, or `--test-concurrency` for Node's test runner.
+  Do not start several heavy builds or test runs at the same time.
 - Use the artifacts folder in the brief for build outputs, test reports and other large generated files.
   Point tools that support changing their output directory at `SUPERAGENT2_ARTIFACTS_DIR`.
 - Commit as you go, with clear messages in English.

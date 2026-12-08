@@ -20,6 +20,7 @@ describe("machine load hysteresis", () => {
     expect(defaultMachineLoadSettings).toEqual({
       cpuHigh: 70, gpuHigh: 85, highMinutes: 2,
       cpuLow: 50, gpuLow: 60, lowMinutes: 5,
+      lowPriority: true, testWorkerPercent: 25, heavyJobs: 1,
     });
     const { sample } = monitor();
     for (let second = 0; second <= 180; second += 15) {

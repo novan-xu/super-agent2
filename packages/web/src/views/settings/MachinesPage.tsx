@@ -17,7 +17,7 @@ import { type FormEvent, useEffect, useId, useState } from "react";
 import { nameProblem, slotsOf, ticketsRunningOn } from "../../live/settings.js";
 import { Icon } from "../../parts/icons.js";
 import { IconButton } from "../../ui/Button.js";
-import { ItemGroup, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
+import { ItemGroup, SettingsLinkRow, SettingsRow, SettingsSection, SwitchField } from "../../ui/Settings.js";
 import { SlidingTabs } from "../../ui/SlidingTabs.js";
 import { momentOf } from "../TicketParts.js";
 import { Caption, Dot, FieldError, type PageContext, PendingChanges, type SettingsActions, useDetailTitle } from "./common.js";
@@ -40,8 +40,13 @@ const loadRows = [
   ["machine.loadResume", "machine.loadResumeHelp", ["cpuLow", "gpuLow", "lowMinutes"]],
 ] as const;
 
+const limitRows = [
+  ["machine.testWorkers", "machine.testWorkersHelp", "testWorkerPercent", 1, 100],
+  ["machine.heavyJobs", "machine.heavyJobsHelp", "heavyJobs", 1, 8],
+] as const;
+
 function MachineLoadFields({ limits, actions }: { readonly limits: MachineLoadSettings; readonly actions: SettingsActions }) {
-  const [draft, setDraft] = useState<Partial<Record<keyof MachineLoadSettings, string>>>({});
+  const [draft, setDraft] = useState<Partial<Record<Exclude<keyof MachineLoadSettings, "lowPriority">, string>>>({});
   const [saving, setSaving] = useState(false);
   const edits = Object.entries(draft);
   const edited = edits.some(([key, value]) => value !== String(limits[key as keyof MachineLoadSettings]));
@@ -59,7 +64,37 @@ function MachineLoadFields({ limits, actions }: { readonly limits: MachineLoadSe
     }
   };
   const invalid = edited && !parsed.success;
-  return <SettingsSection title={text("machine.loadThresholds")} className="machine-load">
+  const togglePriority = async (lowPriority: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (await actions.setMachineLoad({ ...limits, lowPriority })) actions.notify(text("settings.saved"), "success");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return <>
+  <SettingsSection title={text("machine.limits")} className="machine-limits">
+    <form onSubmit={(event: FormEvent) => { event.preventDefault(); void save(); }}>
+      <ItemGroup>
+        <SwitchField label={text("machine.lowPriority")} description={text("machine.lowPriorityHelp")} checked={limits.lowPriority} disabled={saving}
+          onChange={(checked) => void togglePriority(checked)} />
+        {limitRows.map(([label, help, key, min, max]) => (
+          <SettingsRow key={key} title={text(label)} description={text(help)}>
+            <div className="machine-load-inputs">
+              <label className="machine-load-input">
+                <input className="ui-input" data-size="sm" type="number" inputMode="numeric" min={min} max={max}
+                  aria-label={text(label)} aria-invalid={invalid || undefined}
+                  value={draft[key] ?? String(limits[key])} disabled={saving} required
+                  onChange={(event) => setDraft({ ...draft, [key]: event.target.value })} />
+              </label>
+            </div>
+          </SettingsRow>
+        ))}
+      </ItemGroup>
+    </form>
+  </SettingsSection>
+  <SettingsSection title={text("machine.loadThresholds")} className="machine-load">
     <form onSubmit={(event: FormEvent) => { event.preventDefault(); void save(); }}>
       <ItemGroup>
         {loadRows.map(([label, help, keys]) => (
@@ -82,7 +117,8 @@ function MachineLoadFields({ limits, actions }: { readonly limits: MachineLoadSe
     </form>
     {invalid ? <FieldError>{text("machine.loadInvalid")}</FieldError> : null}
     <PendingChanges dirty={edited} busy={saving} disabled={!parsed.success} reset={() => setDraft({})} save={() => void save()} />
-  </SettingsSection>;
+  </SettingsSection>
+  </>;
 }
 
 function MachineList({ settings, page, now }: { readonly settings: SettingsSnapshot; readonly page: PageContext; readonly now: number }) {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { defaultMachineLoadSettings, MachineLoadSettings, RunnerLimits } from "./runner.js";
 import { type MachineChoice, startingEngineTable } from "./defaults.js";
 import { HubFeatures } from "./features.js";
 import { fullOrder, ProviderOrderChange, pushServiceOf, tableCells, unofferedChanges, withCell } from "./settings.js";
@@ -61,5 +62,26 @@ describe("pushServiceOf", () => {
     expect(pushServiceOf("https://wns2-db5p.notify.windows.com/w/?token=x")).toBe("microsoft");
     expect(pushServiceOf("https://evil.example/push.apple.com")).toBe("other");
     expect(pushServiceOf("not a url")).toBe("other");
+  });
+});
+
+describe("machine load settings", () => {
+  const thresholds = { cpuHigh: 70, gpuHigh: 85, highMinutes: 2, cpuLow: 50, gpuLow: 60, lowMinutes: 5 };
+
+  it("fills the resource limits of settings saved before they existed with the defaults", () => {
+    expect(MachineLoadSettings.parse(thresholds)).toEqual(defaultMachineLoadSettings);
+    expect(defaultMachineLoadSettings).toMatchObject({ lowPriority: true, testWorkerPercent: 25, heavyJobs: 1 });
+  });
+
+  it("keeps the test worker share and the heavy job count in range", () => {
+    expect(MachineLoadSettings.safeParse({ ...thresholds, testWorkerPercent: 0 }).success).toBe(false);
+    expect(MachineLoadSettings.safeParse({ ...thresholds, testWorkerPercent: 101 }).success).toBe(false);
+    expect(MachineLoadSettings.safeParse({ ...thresholds, heavyJobs: 0 }).success).toBe(false);
+    expect(MachineLoadSettings.safeParse({ ...thresholds, heavyJobs: 9 }).success).toBe(false);
+    expect(MachineLoadSettings.safeParse({ ...thresholds, testWorkerPercent: 100, heavyJobs: 8, lowPriority: false }).success).toBe(true);
+  });
+
+  it("describes the limits a runner receives", () => {
+    expect(RunnerLimits.parse({ type: "limits.set", lowPriority: true, testWorkerPercent: 25, heavyJobs: 1 })).toEqual({ type: "limits.set", lowPriority: true, testWorkerPercent: 25, heavyJobs: 1 });
   });
 });

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { shellInvocation, windowsPowerShell } from "@super-agent2/programs";
+import { limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
 import {
   expandPatterns,
   type LocalCheckFile as LocalCheckFileType,
@@ -65,11 +65,12 @@ export const defaultCommandRunner: CommandRunner = (command, cwd, env) =>
     };
     let child;
     try {
-      child = spawn(file, args, { cwd, env: { ...env }, shell, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(file, args, { cwd, env: limitedEnvironment({ ...env }), shell, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       resolve({ code: null, output: error instanceof Error ? error.message : String(error) });
       return;
     }
+    lowerPriority(child.pid);
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
     child.once("error", (error) => resolve({ code: null, output: `${output}${error.message}` }));
