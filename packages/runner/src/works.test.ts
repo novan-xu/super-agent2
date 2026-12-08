@@ -43,6 +43,16 @@ describe("a worker on the runner", () => {
     expect(readFileSync(join(paths.folder, "work.json"), "utf8")).not.toContain(token);
   });
 
+  it.each([
+    { hubVerifies: true as const, expected: "1" },
+    { hubVerifies: true as const, contributor: { pullRequest: null }, expected: undefined },
+    { expected: undefined },
+  ])("sets the check mode from the code assignment ($expected)", async ({ expected, ...assignment }) => {
+    const works = start();
+    works.receive({ type: "work.start", task: task(55, assignment) });
+    expect((await programs.prompted(1)).settings.environment.SUPERAGENT2_HUB_VERIFIES).toBe(expected);
+  });
+
   it("passes assigned MCP servers to the worker program", async () => {
     const works = start();
     const extraMcp = [{ name: "Agent_wring", url: "http://mini/mcp", token: "example-secret" }];

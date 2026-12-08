@@ -483,6 +483,20 @@ describe("a code pull request", () => {
 });
 
 describe("a repository without a Woodpecker workflow", () => {
+  it("offers quick mode only for an active default-branch workflow or a declared check", async () => {
+    forge.tree(repository, "HEAD", twoWorkflows);
+    expect(await verification.verifiesHead(repository)).toBe(false);
+    woodpeckerRepository();
+    expect(await verification.verifiesHead(repository)).toBe(true);
+    forge.tree(repository, "HEAD", []);
+    expect(await verification.verifiesHead(repository)).toBe(false);
+    withWoodpecker = false;
+    forge.file(repository, "topic", checkFile, '{"command":"pnpm check"}');
+    expect(await verification.verifiesHead(repository)).toBe(false);
+    forge.file(repository, "HEAD", checkFile, '{"command":"pnpm check"}');
+    expect(await verification.verifiesHead(repository)).toBe(true);
+  });
+
   it("merges when Woodpecker does not run the repository", async () => {
     const ticket = verifying([41], 17, "n1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
     await settle();
@@ -545,6 +559,15 @@ describe("repository checks", () => {
   function complete(link: RunnerLink, id: string, exitCode: number): void {
     link.receive({ type: "check.reply", id, result: { state: "finished", exitCode, artifact: "artifacts/check.log", output: "Last line of the check" } });
   }
+
+  it("fails a head that removes the base declaration", async () => {
+    withWoodpecker = false;
+    const ticket = verifying([145], 40, head, [checkFile], []);
+    forge.file(repository, "main", checkFile, declaration);
+    await settle();
+    expect(current(ticket.id).verification).toMatchObject({ rule: "check", state: "failed" });
+    expect(forge.merges).toEqual([]);
+  });
 
   it("waits for the runner, ignores the result from another machine and merges after green on the exact head", async () => {
     withWoodpecker = false;

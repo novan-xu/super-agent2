@@ -171,6 +171,7 @@ export const WorkTask = z.object({
   }).optional(),
   environment: z.record(z.string(), z.string()),
   extraMcp: z.array(ExtraMcpServer).optional(),
+  hubVerifies: z.literal(true).optional(),
   contributor: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
 });
 export type WorkTask = z.infer<typeof WorkTask>;

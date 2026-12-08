@@ -775,16 +775,18 @@ The level is computed from its changed files, not judged by an LLM.
 
 | Change | Rule |
 | --- | --- |
-| Text and documentation files only | None. Merge. |
+| Text and documentation files only, without a promised head check | Merge directly. |
 | Anything else, with Woodpecker configured | Apply the Woodpecker workflow rule on the pull request's head. |
-| Anything else, with Woodpecker unset | Run the repository's declared check on the pull request's head. Merge when the check is green or when the head declares no check. |
+| Anything else, with Woodpecker unset | Run the repository's declared check on the pull request's head. Merge after success, or directly when both branches lack a declaration and the hub promised no check. |
 
 The worker's own test run is part of the work, not a verification stage.
 The brain can skip the CI rules when the owner wants that.
 A repository in contributor mode uses its own GitHub checks instead and is never merged by the hub (see [Contributor repositories](#contributor-repositories)).
 
 Without Woodpecker, the hub reads `.superagent2/check.json` from the exact pull request head and expects a JSON object with a single `command` field containing one line of at most 4096 characters.
-An absent declaration produces a direct merge with the rule recorded on the ticket.
+Removing the base declaration fails the repository check.
+When the hub promised verification at dispatch, even a documentation-only head needs a passing workflow or declared check.
+If Woodpecker has no workflow on that head, the hub requires the head declaration to pass.
 The runner executes declared checks for the ticket's own branch in the repository, using a clean detached checkout and the same operating-system shell as a local brain.
 It uses a temporary profile and an allowlist of runtime variables for the command.
 Fetching a missing commit can use the runner's own Git sign-in, and the hub sends no GitHub credential with a check request.
@@ -796,7 +798,7 @@ A nonzero command exit or invalid declaration enters the guided failure loop as 
 The runner writes the full output to the ticket's artifacts, and the brain receives its last lines on failure.
 The ticket page shows the rule that applied.
 Setting only one of the two Woodpecker settings leaves code verification waiting for a complete configuration.
-This repository declares `corepack pnpm verify:checkout`, which installs its locked dependencies and browser and then runs `pnpm check`.
+This repository declares `corepack pnpm verify:checkout`, which installs its locked dependencies and browser and then runs `pnpm check --full`.
 
 The hub reads the optional `.superagent2/ui.json` at the pull request's head and matches its `paths` globs against changed files, including the old name of a renamed file.
 A match requires screenshot files for the same head with an after image at both the phone and desktop widths and a paired before image wherever the view already existed.
@@ -1338,6 +1340,10 @@ Preparation is serialized per repository.
 The runner fetches into Git refs and works in the ticket's own worktree.
 The owner's branch, index, files, and repository config stay intact.
 Git identity and credentials are scoped to the worker session.
+For a code worker that supports check modes, the hub looks for a check declaration or an active Woodpecker workflow on the repository's default branch and records the promised branch with the attempt.
+Later attempts on the same branch must still satisfy that commitment.
+The runner sets `SUPERAGENT2_HUB_VERIFIES=1` only for a non-contributor code session with that commitment.
+The worker's checks and Git hooks inherit it, while verification commands, contributor work, tasks, deployments and local projects run without it.
 
 The worker's brief and `SUPERAGENT2_ARTIFACTS_DIR` identify the directory for build outputs, test reports, and other large generated files.
 It is `<artifacts folder>/<repository name>/tickets/t<ticket>`, with `_tasks` for tasks without a repository.

@@ -20,7 +20,7 @@ it("checks the committed head in its own detached checkout, saves the full outpu
   const replies: CheckReply[] = [];
   const received = Promise.withResolvers<CheckReply>();
   const checks = createChecks({
-    home, environment: { ...process.env, GH_TOKEN: "secret", HUB_PRIVATE: "secret", NODE_OPTIONS: "--invalid-environment-option" },
+    home, environment: { ...process.env, GH_TOKEN: "secret", HUB_PRIVATE: "secret", SUPERAGENT2_HUB_VERIFIES: "1", NODE_OPTIONS: "--invalid-environment-option" },
     storage: () => ({ projectsDir: projects }), available: () => true, changed: () => undefined,
     send: (reply) => {
       replies.push(reply);
@@ -35,6 +35,7 @@ it("checks the committed head in its own detached checkout, saves the full outpu
       'import { readFileSync } from "node:fs";',
       'if (readFileSync("tracked.txt", "utf8").trim() !== "committed") throw new Error("The source checkout was reused");',
       'if (process.env.GH_TOKEN || process.env.HUB_PRIVATE || process.env.NODE_OPTIONS) throw new Error("A secret was inherited");',
+      'if (process.env.SUPERAGENT2_HUB_VERIFIES !== undefined) throw new Error("Verification inherited quick mode");',
       'process.stdout.write("Start of check\\n" + "x".repeat(28000) + "\\n");',
       'process.stderr.write("End of check\\n");',
       'process.exitCode = 7;',

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type DeliverInput, type HubToRunner, type MachineReport, protocolVersion, ServerMessage, type Ticket, TicketDetail, TicketResponse, uiConfigFile, type WorkEvent, WorkEventList } from "@super-agent2/protocol";
+import { checkFile, type DeliverInput, type HubToRunner, type MachineReport, protocolVersion, ServerMessage, type Ticket, TicketDetail, TicketResponse, uiConfigFile, type WorkEvent, WorkEventList } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachBrain, callBrainTool, requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
 import WebSocket from "ws";
@@ -51,9 +51,10 @@ interface Started {
   readonly ticket: Ticket;
   readonly runner: RunnerLink;
   readonly sent: HubToRunner[];
+  readonly nextStart: () => Promise<void>;
 }
 
-async function start(extra: Partial<HubOptions> = {}): Promise<Started> {
+async function start(extra: Partial<HubOptions> = {}, hubAwareChecks = false): Promise<Started> {
   const running = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, credentials: testCredentials, ...extra });
   hub = running;
   running.machines.add({ name: "pc", accessClientId: "pc.access" });
@@ -62,8 +63,15 @@ async function start(extra: Partial<HubOptions> = {}): Promise<Started> {
     throw new Error("machine missing");
   }
   const sent: HubToRunner[] = [];
-  const runner = running.runners.attach(machine, { send: (message) => void sent.push(message), close: () => undefined });
-  runner.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [] });
+  let started = Promise.withResolvers<void>();
+  const runner = running.runners.attach(machine, { send: (message) => {
+    sent.push(message);
+    if (message.type === "work.start") {
+      started.resolve();
+      started = Promise.withResolvers<void>();
+    }
+  }, close: () => undefined });
+  runner.receive({ type: "hello", protocol: protocolVersion, machine: { ...report, ...(hubAwareChecks ? { hubAwareChecks: true, repositoryChecks: true } : {}) }, works: [] });
   const summary = { en: "Print hello", zh: "打印问候" };
   const opened = running.tickets.open({
     repository: sandbox,
@@ -80,8 +88,10 @@ async function start(extra: Partial<HubOptions> = {}): Promise<Started> {
   if (ticket === undefined || running.work === undefined) {
     throw new Error("setup failed");
   }
+  const first = started.promise;
   running.work.begin(ticket);
-  return { running, ticket, runner, sent };
+  await first;
+  return { running, ticket, runner, sent, nextStart: () => started.promise };
 }
 
 function base(running: Hub): string {
@@ -104,6 +114,64 @@ function event(runner: RunnerLink, ticket: number, seq: number, body: WorkEvent,
 }
 
 describe("a ticket's worker for the page and the brain", () => {
+  it("assigns quick mode for a declared check and refuses to merge if the promised gate disappears", async () => {
+    const forge = fakeForge();
+    forge.file(sandbox, "HEAD", checkFile, '{"command":"pnpm check"}');
+    const { running, ticket, runner, sent, nextStart } = await start({
+      forgeFetch: forge.fetch, gitHubBase: fakeGitHubBase,
+      credentials: () => ({ ok: true, credentials: { GH_TOKEN: "github" } }),
+    }, true);
+    const first = sent.find((message) => message.type === "work.start");
+    if (!first) throw new Error("Missing code assignment");
+    expect(first.task.hubVerifies).toBe(true);
+    forge.repository(sandbox).issues.set(3, "open");
+    forge.pull(sandbox, 77, "a".repeat(40), [checkFile], first.task.branch, [3]);
+    event(runner, ticket.id, 1, { kind: "finished", pullRequest: 77, closes: [3], url: `https://github.com/${sandbox}/pull/77`, report: { en: "Done", zh: "完成" } });
+    await running.verification.idle();
+    expect(running.tickets.get(ticket.id)?.verification).toMatchObject({ rule: "check", state: "failed" });
+    expect(forge.merges).toEqual([]);
+
+    forge.tree(sandbox, "HEAD", []);
+    const resumed = nextStart();
+    expect(running.work?.again(ticket.id, "Restore the missing check.").ok).toBe(true);
+    await resumed;
+    const second = sent.findLast((message) => message.type === "work.start");
+    expect(second?.task.attempt).toBe(2);
+    expect(second?.task.hubVerifies).toBeUndefined();
+    forge.pull(sandbox, 77, "b".repeat(40), ["README.md"], first.task.branch, [3]);
+    event(runner, ticket.id, 1, { kind: "finished", pullRequest: 77, closes: [3], url: `https://github.com/${sandbox}/pull/77`, report: { en: "Retried", zh: "重试" } }, 2);
+    await running.verification.idle();
+    expect(running.tickets.get(ticket.id)?.verification).toMatchObject({ rule: "check", state: "failed" });
+    expect(forge.merges).toEqual([]);
+  });
+
+  it("checks the exact documentation head when a promised Woodpecker workflow disappears", async () => {
+    const forge = fakeForge();
+    forge.tree(sandbox, "HEAD", [".woodpecker/check.yml"]);
+    forge.woodpecker.set(sandbox, { id: 6, active: true, configFile: "", pipelines: [] });
+    const { running, ticket, runner, sent } = await start({
+      forgeFetch: forge.fetch, gitHubBase: fakeGitHubBase,
+      credentials: () => ({ ok: true, credentials: { GH_TOKEN: "github", WOODPECKER_TOKEN: "woodpecker", WOODPECKER_SERVER: fakeWoodpeckerServer } }),
+    }, true);
+    const first = sent.find((message) => message.type === "work.start");
+    if (!first) throw new Error("Missing code assignment");
+    expect(first.task.hubVerifies).toBe(true);
+    const head = "b".repeat(40);
+    forge.woodpecker.delete(sandbox);
+    forge.repository(sandbox).issues.set(3, "open");
+    forge.pull(sandbox, 77, head, ["README.md"], first.task.branch, [3]);
+    forge.file(sandbox, head, checkFile, '{"command":"pnpm check --full"}');
+    event(runner, ticket.id, 1, { kind: "finished", pullRequest: 77, closes: [3], url: `https://github.com/${sandbox}/pull/77`, report: { en: "Done", zh: "完成" } });
+    await running.verification.idle();
+    const check = sent.find((message) => message.type === "check.run");
+    expect(check).toMatchObject({ head, command: "pnpm check --full" });
+    if (!check) throw new Error("Missing check request");
+    expect(forge.merges).toEqual([]);
+    runner.receive({ type: "check.reply", id: check.id, result: { state: "finished", exitCode: 0, output: "Passed", artifact: "check.log" } });
+    await running.verification.idle();
+    expect(forge.merges).toEqual([{ repository: sandbox, number: 77, sha: head, method: "squash" }]);
+  });
+
   it("returns a UI hand-in, then merges after the same pull request supplies images and green CI", async () => {
     const forge = fakeForge();
     const { running, ticket, runner, sent } = await start({

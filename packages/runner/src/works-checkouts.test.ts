@@ -31,6 +31,7 @@ describe("a worker on the runner", () => {
       const artifacts = join(nas, "super-agent-sandbox", "tickets", `t${ticket}`);
       const handle = programs.handles.find((item) => item.options.workspace === worktree);
       expect(handle?.settings.environment[artifactsVariable]).toBe(artifacts);
+      expect(handle?.settings.environment.GIT_CONFIG_PARAMETERS).not.toContain("core.hooksPath");
       expect(handle?.settings.environment.GH_TOKEN).toBe(token);
       expect(handle?.prompts[0]).toContain(`Artifacts folder: ${artifacts}`);
       expect((await repo.must(["branch", "--show-current"], worktree)).trim()).toBe(task(ticket).branch);

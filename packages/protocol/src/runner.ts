@@ -121,6 +121,7 @@ export const MachineReport = z.object({
   programs: z.array(ProgramReport),
   programsProbe: ProgramsProbe.optional(),
   updatingPrograms: z.boolean().optional(),
+  hubAwareChecks: z.literal(true).optional(),
   repositoryChecks: z.literal(true).optional(),
   allowances: z.array(AllowanceReading).default([]),
   load: MachineLoad.optional(),

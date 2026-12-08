@@ -5546,3 +5546,12 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Project-level documents are maintained by the owner or by the hub's own operations; a worker that finds a needed change describes it in its report.
 - **Why:** The issue recommends no new mechanism now.
 - **Other options:** Let a workstream run propose project-level edits for the owner's approval.
+
+## 2026-12-08 — Reserve the full check for the verified head (#651)
+
+- **Chosen:** The hub records its full-check commitment when assigning a code ticket and the runner exposes it to that worker through `SUPERAGENT2_HUB_VERIFIES=1`.
+  The repository check then runs type checking, affected tests and static checks, adding the workspace build and layout for UI changes.
+  A declared verification command explicitly requests the full suite.
+- **Why:** A worker and its pre-push hook can act on the same commitment, and the hub can still enforce it after a restart or the removal of a declaration.
+  Other contributors keep the repository's normal checks.
+- **Other options:** Prose guidance left hook execution unchanged, and treating account-level Woodpecker credentials as coverage could skip full testing for a repository with no active workflow.

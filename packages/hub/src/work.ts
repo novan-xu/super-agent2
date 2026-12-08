@@ -71,6 +71,7 @@ export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "su
 export interface WorkServiceOptions {
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
   readonly accountOf?: (repository: string) => GitHubAccount;
+  readonly verifiesHead?: (repository: string) => Promise<boolean>;
   readonly contributor?: (repository: string) => boolean;
   readonly waves?: ContributorWaves;
   readonly database: HubDatabase;
@@ -190,6 +191,8 @@ export interface WorkService extends TicketWork {
 }
 
 const Attempt = z.object({
+  check_mode_known: z.number(),
+  verified_branch: z.string().nullable(),
   ticket_id: z.number().int(),
   attempt: z.number().int(),
   machine: z.string(),
@@ -299,6 +302,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   );
   const selectTicketMessages = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'message' ORDER BY id");
   const updateState = connection.prepare("UPDATE ticket_attempts SET state = ? WHERE ticket_id = ? AND attempt = ?");
+  const probingChecks = new Set<string>();
+  const setVerification = connection.prepare("UPDATE ticket_attempts SET check_mode_known = 1, verified_branch = ? WHERE ticket_id = ? AND attempt = ?");
   const updateStarted = connection.prepare("UPDATE ticket_attempts SET state = 'preparing', started_at = COALESCE(started_at, ?), unreachable_since = NULL, reason = NULL WHERE ticket_id = ? AND attempt = ?");
   const updateQueueReason = connection.prepare("UPDATE ticket_attempts SET reason = ? WHERE ticket_id = ? AND attempt = ?");
   const selectProjectHolders = connection.prepare(
@@ -512,6 +517,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }),
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
+      ...(contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
       ...(contributor === undefined ? {} : { contributor }),
     };
   };
@@ -710,6 +716,20 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }
       if ((ticket.light !== undefined && ticket.requiredMachine !== null && report.slots.free === 0)
         || activeOn(attempt.machine) >= report.slots.total) {
+        continue;
+      }
+      if (report.hubAwareChecks && attempt.check_mode_known === 0 && options.verifiesHead
+        && ticket.form === "code" && ticket.repository !== null && ticket.branch !== null && !options.contributor?.(ticket.repository)) {
+        const key = `${ticket.id}:${attempt.attempt}`;
+        if (!probingChecks.has(key)) {
+          probingChecks.add(key);
+          void options.verifiesHead(ticket.repository).catch(() => false).then((verified) => {
+            probingChecks.delete(key);
+            if (closed) return;
+            setVerification.run(verified ? ticket.branch : null, ticket.id, attempt.attempt);
+            dispatch();
+          });
+        }
         continue;
       }
       const message = startOf(ticket, attempt);

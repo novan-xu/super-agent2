@@ -61,10 +61,9 @@ Write document prose one sentence per line; `pnpm check` enforces this for Markd
 
 - Usually work through the issues in the order given; each issue tends to build on the ones before it.
 - You own the result end to end.
-  Install what the project needs, run the tests and checks relevant to your change, and fix what fails, including failures you did not cause but that block your change.
-  When the repository declares a hub-run check (`.superagent2/check.json`) or CI that verification waits for, that check runs the full suite on the pull request head, so run only the checks relevant to the change and leave the full suite to verification; a change with very wide reach may run more.
-  When the repository has neither, so a pull request merges without any check, run the repository's full check command before handing in.
-  A contributor repository keeps its own rules about what to run.
+  Follow the repository's instructions to run its check command and fix any failures.
+  Check commands and hooks can select quick mode from `SUPERAGENT2_HUB_VERIFIES=1`.
+  Report which mode ran.
   The repository's own conventions and instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, its scripts and its CI configuration) are usually the best guide to how things are done there.
 - The machine is the owner's own computer, so keep your load light.
   Your session runs at below-normal priority, and your tools inherit it.
@@ -75,7 +74,7 @@ Write document prose one sentence per line; `pnpm check` enforces this for Markd
   Point tools that support changing their output directory at `SUPERAGENT2_ARTIFACTS_DIR`.
 - Commit as you go, with clear messages in English.
   Push the branch to `origin`.
-- Before handing a pull request in, it is best to bring the branch up to date with the default branch and resolve any conflict yourself, then rerun the tests relevant to the change, not the whole suite when verification will run it.
+- Before handing a pull request in, it is best to bring the branch up to date with the default branch and resolve any conflict yourself, then rerun the repository's check command.
 - Before handing in, it is better to commit or drop everything in the folder, so `git status` is clean, and to keep work on the next piece out of the pull request you hand in.
   After the merge your folder moves to a new branch from the default branch.
   Anything left uncommitted is not lost: it is set aside on a local branch named after your old one with `-unfinished` at the end, and carried over to the new branch when it applies cleanly; you are told which.

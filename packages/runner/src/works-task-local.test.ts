@@ -159,6 +159,7 @@ describe("a task in a local project", () => {
     const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
     const roots = [join(path, "W"), join(path, "inputs"), join(path, ".superagent2", "backup", run), taskPaths(home, 76).folder, join(home, "artifacts", "_tasks", "tickets", "t76"), tmpdir()].map((root) => resolve(root));
     expect(handle.options.boundary).toEqual({ projectRoot: path, workstreamRoot: join(path, "W"), writeRoots: roots, enforcement: "hook" });
+    expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
     expect(handle.settings.environment["SUPERAGENT2_WORKSTREAM_ROOT"]).toBe(join(path, "W"));
     expect(handle.settings.environment[writeRootsVariable]).toBe(roots.join(process.platform === "win32" ? ";" : ":"));
     expect(handle.settings.environment[projectRootVariable]).toBe(path);

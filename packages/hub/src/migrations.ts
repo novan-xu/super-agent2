@@ -1938,6 +1938,13 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  {
+    version: 105,
+    sql: `
+      ALTER TABLE ticket_attempts ADD COLUMN check_mode_known INTEGER NOT NULL DEFAULT 0 CHECK (check_mode_known IN (0, 1));
+      ALTER TABLE ticket_attempts ADD COLUMN verified_branch TEXT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

@@ -33,4 +33,4 @@ steps:
       - pnpm --version
       - pnpm install --frozen-lockfile
       - pnpm browser:install
-      - pnpm check
+      - pnpm check --full

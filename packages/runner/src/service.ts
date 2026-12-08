@@ -158,6 +158,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const report = () => ({
     ...machineReport(config.slots, programs, platform, allowances, updatingPrograms ? config.slots : busy()),
     ...(programsProbe === undefined ? {} : { programsProbe }),
+    hubAwareChecks: true as const,
     repositoryChecks: true as const,
     updatingPrograms,
     storage: storageReport,

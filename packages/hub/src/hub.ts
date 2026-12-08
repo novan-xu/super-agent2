@@ -561,6 +561,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         tickets,
         runners,
         credentials,
+        verifiesHead: (repository) => verification?.verifiesHead(repository) ?? Promise.resolve(false),
         extraMcp: extraMcp.workers,
         files,
         attachments,
