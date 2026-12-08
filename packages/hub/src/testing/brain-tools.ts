@@ -17,7 +17,9 @@ export function startToolTurn(brain: BrainLink, conversation: string): RunningTu
   return { conversation, turn };
 }
 
-export async function requestBrainTool(hub: Hub, name: string, args: Record<string, unknown>, scope?: RunningTurn) {
+type BrainToolContent = { type: "text"; text: string } | { type: "image"; mimeType: string; data: string };
+
+export async function requestBrainToolContent(hub: Hub, name: string, args: Record<string, unknown>, scope?: RunningTurn) {
   const token = readFileSync(join(hub.database.dataDir, "brain.token"), "utf8").trim();
   const response = await fetch(`http://127.0.0.1:${hub.address.port}${brainToolsPath}`, {
     method: "POST",
@@ -28,8 +30,13 @@ export async function requestBrainTool(hub: Hub, name: string, args: Record<stri
     },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
-  const reply = (await response.json()) as { result?: { isError: boolean; content: { text: string }[] }; error?: { message: string } };
-  return reply.result === undefined ? { isError: true, text: reply.error?.message ?? "" } : { isError: reply.result.isError, text: reply.result.content.map((part) => part.text).join("") };
+  const reply = (await response.json()) as { result?: { isError: boolean; content: BrainToolContent[] }; error?: { message: string } };
+  return reply.result ?? { isError: true, content: [{ type: "text", text: reply.error?.message ?? "" } satisfies BrainToolContent] };
+}
+
+export async function requestBrainTool(hub: Hub, name: string, args: Record<string, unknown>, scope?: RunningTurn) {
+  const { isError, content } = await requestBrainToolContent(hub, name, args, scope);
+  return { isError, text: content.flatMap((part) => part.type === "text" ? [part.text] : []).join("") };
 }
 
 const testBrains = new WeakMap<Hub, { link: BrainLink; topic: string }>();

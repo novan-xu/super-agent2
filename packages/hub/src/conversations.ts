@@ -431,8 +431,9 @@ function titleOf(message: string, attachments: readonly Attachment[] = []): stri
 function deliveryHistory(entry: DeliveryEntry, reference: string | undefined): string {
   const files = entry.files.length === 0 ? "" : ` Files: ${entry.files.map((file) => file.name).join(", ")}.`;
   const report = entry.report === null ? "" : ` The worker's report: ${entry.report.en}`;
-  const task = entry.light === true ? "light task" : `task ticket${reference === undefined ? "" : ` ${reference}`}`;
-  return `[hub] The result of ${task} (${entry.title.en}) was delivered to the owner here.${report}${files}${entry.text === null ? "" : `\n${entry.text}`}`;
+  const task = entry.light === true ? "light task" : "task ticket";
+  const code = reference === undefined || (entry.light === true && entry.files.length === 0) ? "" : ` ${reference}`;
+  return `[hub] The result of ${task}${code} (${entry.title.en}) was delivered to the owner here.${report}${files}${entry.text === null ? "" : `\n${entry.text}`}`;
 }
 
 function historyItem(raw: unknown, reference: (id: number) => string | undefined): HistoryItem {
@@ -783,7 +784,7 @@ export function createConversationService(options: ConversationServiceOptions): 
         item = { kind: "notice", text: entry.text };
         break;
       case "delivery":
-        item = { kind: "notice", text: entry.text ?? entry.report?.zh ?? entry.title.zh };
+        item = { kind: "notice", text: entry.files.length === 0 ? entry.text ?? entry.report?.zh ?? entry.title.zh : deliveryHistory(entry, references.get(entry.ticket)) };
         break;
     }
     return { conversation: entry.conversation, item };

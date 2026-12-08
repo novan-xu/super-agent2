@@ -58,6 +58,7 @@ import type { CommandService } from "./commands.js";
 import { failureWords, type FailureLoop, type LoopOutcome } from "./failure-loop.js";
 import type { ConversationService } from "./conversations.js";
 import type { AttachmentStore } from "./attachments.js";
+import type { TicketFiles } from "./files.js";
 import type { FilingOutcome, IssueFiler } from "./filing.js";
 import type { createFollowUps } from "./follow-ups.js";
 import type { MemoryService } from "./memories.js";
@@ -78,6 +79,7 @@ import type { WorkService } from "./work.js";
 import type { Runners } from "./runners.js";
 import { CallParams, errorBody, handleMcp, type JsonRpcId, resultBody, streamableMcpVersions, type ToolReply } from "./mcp.js";
 import { transferToolDefinitions, type TransferTools } from "./transfer-tools.js";
+import { ListTicketFiles, listTicketFiles, ReadTicketFile, readTicketFile, ticketFileDefinitions, type TicketFileImage } from "./ticket-file-tools.js";
 import type { OwnerActions } from "./owner-actions.js";
 import { handoffIssueLimit, handoffNoteLimit } from "./peer-exchange.js";
 import type { PeerHandoffs } from "./peer-handoffs.js";
@@ -127,6 +129,7 @@ const classifyTopicDefinition = {
 const classificationLookups = new Set([
   "classify_topic", "read_topic_board", "read_topic_history", "search_topic_history", "read_seed_material",
   "read_quote", "read_command", "recall", "list_tickets", "read_ticket", "todo_lookup", "list_open_questions",
+  "list_ticket_files", "read_ticket_file",
   "read_allowance", "list_schedules", "read_flow", "read_hub_state", "transfer_lookup",
 ]);
 
@@ -317,7 +320,7 @@ const materialSchema = {
       name: { type: "string", description: "A plain file name for the piece, letters, digits, dots, hyphens and underscores, for example notice.txt" },
       source: { type: "string", description: "Where it comes from, in English" },
       text: { type: "string", description: "The text itself, verbatim, when you have it" },
-      attachment: { type: "string", description: "The attachment id of a file the owner attached in this conversation, to pass on the file itself" },
+      attachment: { type: "string", description: "An attachment ID from the owner or a file-reading tool, to pass on the file itself" },
     },
     required: ["name", "source"],
     additionalProperties: false,
@@ -360,6 +363,7 @@ export interface ToolServerOptions {
 
 export interface TicketTools {
   readonly tickets: TicketService;
+  readonly files?: TicketFiles;
   readonly filer: IssueFiler;
   readonly followUp?: ReturnType<typeof createFollowUps>;
   readonly tasks?: TaskTickets;
@@ -652,7 +656,7 @@ function ticketOutcomeText(outcome: TicketOutcome, done: string): ToolResult {
   return { text: `${done}\n${ticketLine(outcome.ticket)}\n${began}` };
 }
 
-function ticketDefinitions(agentWring: boolean) {
+function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
   return [
     {
       name: "file_issue",
@@ -760,7 +764,7 @@ function ticketDefinitions(agentWring: boolean) {
     {
       name: "read_ticket",
       title: "Read a ticket",
-      description: "Read ticket details, including progress, verification wait and reviewed decisions.",
+      description: "Read ticket details, including progress, verification wait and reviewed decisions. Use list_ticket_files to find delivered files and screenshots.",
       inputSchema: {
         type: "object",
         properties: { ticket: ticketCodeSchema("The ticket code") },
@@ -768,6 +772,7 @@ function ticketDefinitions(agentWring: boolean) {
         additionalProperties: false,
       },
     },
+    ...(fileTools ? ticketFileDefinitions : []),
     {
       name: "message_worker",
       title: "Send a message to a ticket's worker",
@@ -780,7 +785,7 @@ function ticketDefinitions(agentWring: boolean) {
           attachments: {
             type: "array",
             items: { type: "string", description: "An attachment id" },
-            description: "Owner attachment IDs",
+            description: "Attachment IDs from the owner or a file-reading tool",
           },
         },
         required: ["ticket", "text"],
@@ -939,6 +944,7 @@ function filingText(outcome: FilingOutcome): ToolResult {
 interface ToolResult {
   readonly text: string;
   readonly isError?: boolean;
+  readonly image?: TicketFileImage;
 }
 
 function settled(command: CommandRecord): boolean {
@@ -1090,7 +1096,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         description: "Move the latest owner message or the given message ID in this turn, with attachments and quote. Set ownerRequested for an explicit move. The turn stops and the destination answers.",
         inputSchema: z.toJSONSchema(HandoverArguments, { io: "input" }),
       },
-      ...(options.tickets === undefined ? [] : ticketDefinitions(agentWring)),
+      ...(options.tickets === undefined ? [] : ticketDefinitions(agentWring, options.tickets.files !== undefined && options.attachments !== undefined)),
       ...(options.tickets?.schedules === undefined ? [] : scheduleDefinitions(agentWring)),
       ...(options.tickets?.flows === undefined ? [] : flowDefinitions()),
       ...(options.tickets?.chains === undefined ? [] : chainDefinitions()),
@@ -1521,6 +1527,25 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
               ]),
         ];
         return { text: output === "" ? report.join("\n") : [...report, "The latest worker's output ends with:", output].join("\n") };
+      }
+      case "list_ticket_files": {
+        if (tools.files === undefined) return undefined;
+        const parsed = ListTicketFiles.safeParse(raw);
+        if (!parsed.success) return invalid(parsed.error);
+        return { text: listTicketFiles(tools.files, resolve(parsed.data.ticket), parsed.data.offset) };
+      }
+      case "read_ticket_file": {
+        if (tools.files === undefined || options.attachments === undefined) return undefined;
+        const parsed = ReadTicketFile.safeParse(raw);
+        if (!parsed.success) return invalid(parsed.error);
+        const ticket = resolve(parsed.data.ticket);
+        try {
+          const file = tools.files.get(ticket, parsed.data.name);
+          if (file === undefined) return { text: "No delivered file with that name is available on this ticket.", isError: true };
+          return await readTicketFile(file, options.attachments, parsed.data);
+        } catch {
+          return { text: "The delivered file could not be read. Check that it is complete and matches its media type.", isError: true };
+        }
       }
       case "message_worker": {
         if (tools.work === undefined) {
@@ -1999,7 +2024,10 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     }
     return {
       status: 200,
-      body: resultBody(id, { content: [{ type: "text", text: clip(result.text, 60_000) }], isError: result.isError ?? false }),
+      body: resultBody(id, {
+        content: [{ type: "text", text: clip(result.text, 60_000) }, ...(result.image === undefined ? [] : [result.image])],
+        isError: result.isError ?? false,
+      }),
     };
   };
 

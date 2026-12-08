@@ -159,6 +159,9 @@ describe("a ticket's worker for the page and the brain", () => {
     const file = await owner(running, `/api/tickets/${ticket.id}/files/${stored?.[0]?.name}`);
     expect(file.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await file.arrayBuffer())).toEqual(data);
+    const listed = await callBrainTool(running, "list_ticket_files", { ticket: ticket.code });
+    expect(listed.isError).toBe(false);
+    expect(JSON.parse(listed.text)).toMatchObject({ total: 4, files: stored?.map(({ name, size, mediaType }) => ({ name, size, mediaType, attempt: 2 })) });
   });
 
   it("sends the runner its task, and serves the worker's output over HTTP and the page's socket", async () => {

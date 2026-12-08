@@ -12,24 +12,34 @@ export interface StoredFile {
   open(range?: { start: number; end: number }): Readable;
 }
 
+interface TicketFileDetails extends Omit<StoredFile, "open"> {
+  readonly attempt: number | null;
+}
+
+export interface StoredTicketFile extends StoredFile, TicketFileDetails {
+  readonly source: string | Buffer;
+}
+
 export interface TicketFiles {
   staged(ticket: number, attempt: number, part: number): number;
   stagedPath(ticket: number, attempt: number, part: number): string;
   append(ticket: number, attempt: number, part: number, offset: number, data: Buffer): number;
   keep(ticket: number, attempt: number, files: readonly DeliveredFile[]): void;
   drop(ticket: number, attempt: number): void;
-  list(ticket: number): { readonly name: string; readonly size: number }[];
-  get(ticket: number, name: string): StoredFile | undefined;
+  list(ticket: number, offset?: number, limit?: number): TicketFileDetails[];
+  count(ticket: number): number;
+  get(ticket: number, name: string): StoredTicketFile | undefined;
 }
 
-const ListRow = z.object({ name: z.string(), size: z.number().int() });
-
-const FileRow = z.object({
+const ListRow = z.object({
   name: z.string(),
   size: z.number().int(),
   media_type: z.string(),
-  data: z.instanceof(Uint8Array).nullable(),
   attempt: z.number().int().nullable(),
+});
+
+const FileRow = ListRow.extend({
+  data: z.instanceof(Uint8Array).nullable(),
   part: z.number().int().nullable(),
 });
 
@@ -42,7 +52,8 @@ export function createTicketFiles(database: HubDatabase, folder: string = ticket
   const replace = connection.prepare(
     "INSERT INTO ticket_files (ticket_id, name, size, media_type, data, attempt, part) VALUES (?, ?, ?, ?, NULL, ?, ?) ON CONFLICT (ticket_id, name) DO UPDATE SET size = excluded.size, media_type = excluded.media_type, data = NULL, attempt = excluded.attempt, part = excluded.part",
   );
-  const selectList = connection.prepare("SELECT name, size FROM ticket_files WHERE ticket_id = ? ORDER BY name");
+  const selectList = connection.prepare("SELECT name, size, media_type, attempt FROM ticket_files WHERE ticket_id = ? ORDER BY name LIMIT ? OFFSET ?");
+  const countFiles = connection.prepare("SELECT count(*) AS total FROM ticket_files WHERE ticket_id = ?");
   const selectFile = connection.prepare("SELECT name, size, media_type, data, attempt, part FROM ticket_files WHERE ticket_id = ? AND name = ?");
   const attemptFolder = (ticket: number, attempt: number) => join(folder, `t${ticket}`, `a${attempt}`);
   const partPath = (ticket: number, attempt: number, part: number) => join(attemptFolder(ticket, attempt), String(part));
@@ -84,25 +95,29 @@ export function createTicketFiles(database: HubDatabase, folder: string = ticket
     drop: (ticket, attempt) => {
       rmSync(attemptFolder(ticket, attempt), { recursive: true, force: true });
     },
-    list: (ticket) => selectList.all(ticket).map((row) => ListRow.parse(row)),
-    get: (ticket, name) => {
-      const row = selectFile.get(ticket, name);
+    list: (ticket, offset = 0, limit = -1) => selectList.all(ticket, limit, offset).map((row) => {
+      const { name, size, media_type: mediaType, attempt } = ListRow.parse(row);
+      return { name, size, mediaType, attempt };
+    }),
+    count: (ticket) => Number(countFiles.get(ticket)?.["total"]),
+    get: (ticket, givenName) => {
+      const row = selectFile.get(ticket, givenName);
       if (row === undefined) {
         return undefined;
       }
-      const value = FileRow.parse(row);
-      const inline = value.data;
-      if (inline !== null) {
-        return { name: value.name, size: inline.length, mediaType: value.media_type, open: (range) => Readable.from([Buffer.from(inline).subarray(range?.start ?? 0, range === undefined ? undefined : range.end + 1)]) };
+      const { name, media_type: mediaType, data, attempt, part } = FileRow.parse(row);
+      if (data !== null) {
+        const source = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+        return { name, size: source.length, mediaType, attempt, source, open: (range) => Readable.from([source.subarray(range?.start ?? 0, range === undefined ? undefined : range.end + 1)]) };
       }
-      if (value.attempt === null || value.part === null) {
+      if (attempt === null || part === null) {
         return undefined;
       }
-      const path = partPath(ticket, value.attempt, value.part);
+      const path = partPath(ticket, attempt, part);
       if (!existsSync(path)) {
         return undefined;
       }
-      return { name: value.name, size: statSync(path).size, mediaType: value.media_type, open: (range) => createReadStream(path, range) };
+      return { name, size: statSync(path).size, mediaType, attempt, source: path, open: (range) => createReadStream(path, range) };
     },
   };
 }
