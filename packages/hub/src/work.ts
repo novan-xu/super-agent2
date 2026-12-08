@@ -120,20 +120,21 @@ type FileHandback = DeliveredEvent | FinishedEvent;
 
 const HolderRow = z.object({ id: z.number().int(), workstream: z.string().nullable(), state: z.string(), started: z.number().int() });
 
+export function runWorkstream(workstream: string | null | undefined): string | null {
+  return workstream === undefined || workstream === null || workstream === projectLevel ? null : workstream;
+}
+
 export function workstreamsConflict(mine: string | null, theirs: string | null): boolean {
-  return mine === null || theirs === null || mine === projectLevel || theirs === projectLevel || mine === theirs;
+  const own = runWorkstream(mine);
+  const other = runWorkstream(theirs);
+  return own === null || other === null || own === other;
 }
 
 function holdReason(ticket: Ticket, holder: Ticket): string {
   const project = ticket.project ?? "";
-  const where = (workstream: string | undefined) => workstream === undefined ? "" : workstream === projectLevel ? " at the project level" : ` in the workstream ${workstream}`;
-  if (holder.workstream === projectLevel) {
-    return `Ticket ${ticketReference(holder)} works at the project level of the local project ${project}. This ticket starts when it finishes, because no workstream runs while the project level changes.`;
-  }
-  if (ticket.workstream === projectLevel) {
-    return `Ticket ${ticketReference(holder)} is running${where(holder.workstream)} of the local project ${project}. This project-level ticket starts when no workstream of the project runs.`;
-  }
-  return `Ticket ${ticketReference(holder)} is running${where(holder.workstream)} of the local project ${project}. This ticket starts when it finishes, because only one task runs in a workstream at a time.`;
+  const held = runWorkstream(holder.workstream);
+  const unknown = runWorkstream(ticket.workstream) === null ? " and this ticket's workstream is not known yet" : held === null ? " and that ticket's workstream is not known yet" : "";
+  return `Ticket ${ticketReference(holder)} is running${held === null ? "" : ` in the workstream ${held}`} of the local project ${project}. This ticket starts when it finishes, because only one task runs in a workstream at a time${unknown}.`;
 }
 
 function localProjectOf(ticket: Ticket): string | undefined {
@@ -530,7 +531,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (project === undefined || !project.active) {
         return `The local project ${projectId} of ticket ${ticketReference(ticket)} is not registered or not active`;
       }
-      localProject = { id: project.id, path: project.path, ...(ticket.workstream === undefined ? {} : { workstream: ticket.workstream }) };
+      const workstream = runWorkstream(ticket.workstream);
+      localProject = { id: project.id, path: project.path, ...(workstream === null ? {} : { workstream }) };
     }
     const flow = options.flowPlan?.(ticket.id);
     const edits = localProject === undefined ? undefined : options.projectEdits?.(ticket.id);
@@ -585,10 +587,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     if (project === undefined) return undefined;
     const rows = z.array(HolderRow).parse(selectProjectHolders.all(project, ticket.id, ...finishedTicketStates));
     const mine = ticket.workstream ?? null;
-    const holder = rows.find((row) => {
-      if (row.started === 1) return workstreamsConflict(mine, row.workstream);
-      return mine !== projectLevel && row.workstream === projectLevel && row.id < ticket.id && row.state === "working";
-    });
+    const holder = rows.find((row) => row.started === 1 && workstreamsConflict(mine, row.workstream));
     return holder === undefined ? undefined : tickets.get(holder.id);
   };
 

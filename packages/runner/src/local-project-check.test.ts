@@ -80,7 +80,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "runner-local-check-"));
   path = join(root, "met");
   const workstreams = [{ id: "eps", name: "EPS drawings", path: eps }, { id: "stn", name: "Stone surfaces", path: stn }];
-  expect((await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).state).toBe("created");
+  expect(await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).toMatchObject({ state: "created" });
 });
 
 afterEach(() => {
@@ -179,12 +179,55 @@ describe("the run check", () => {
     write(`${eps}/config/extra.json`, "{}\n");
     write(`${stn}/runs/note.md`, "Other workstream.\n");
     expect(failures(await checkRun(state))["writable-paths"]).toEqual([
-      "AGENTS.md: changed, but it is read-only (AGENTS.md); the project level changes only in a project-level task, so restore it and ask for one in the report",
+      "AGENTS.md: changed, but it is read-only (AGENTS.md); the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report",
       "01_EPS drawings/config/extra.json: added, but it is read-only (01_EPS drawings/config/**)",
       "02_STN surfaces/runs/note.md: added, but it belongs to the workstream stn, and a run changes only its own workstream",
       "notes.txt: added outside the writable paths",
-      "shared/levels.csv: added, but it is read-only (shared/**); the project level changes only in a project-level task, so restore it and ask for one in the report",
+      "shared/levels.csv: added, but it is read-only (shared/**); the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report",
     ]);
+  });
+
+  it("refuses every change to the project level and to project docs, and passes new material under inputs", async () => {
+    const state = await passingRun();
+    write("docs/status.md", "# Status\n\nChanged by a run.\n");
+    write(".superagent2/check.json", "{\"command\": \"node .superagent2/check.mjs\"}\n");
+    write("inputs/2026-12-08_drawings/A-101.pdf", "drawing");
+    write("inputs/2026-12-08_drawings/notes.md", "Notes.\n");
+    expect(failures(await checkRun(state))["writable-paths"]).toEqual([
+      ".superagent2/check.json: changed, but it is read-only (.superagent2/**); the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report",
+      "docs/status.md: changed, but it is read-only (docs/**); the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report",
+    ]);
+  });
+
+  it("passes new result files anywhere in the workstream folder and refuses changes to the owner's files there", async () => {
+    write(`${eps}/vendor.rvt`, "vendor model");
+    write(`${eps}/markup.md`, "Owner markup.\n");
+    const state = await passingRun();
+    write(`${eps}/MET - Doors from vendor.rvt`, "placed doors");
+    write(`${eps}/door schedule/doors.csv`, "id\n");
+    expect(failures(await checkRun(state))).toEqual({});
+    write(`${eps}/vendor.rvt`, "changed by the run");
+    write(`${eps}/markup.md`, "Changed by the run.\n");
+    expect(failures(await checkRun(state))["writable-paths"]).toEqual([
+      `${eps}/markup.md: changed outside the writable paths; a run may add new files in its workstream, but it changes or deletes a file that was there before only under the writable paths`,
+      `${eps}/vendor.rvt: changed outside the writable paths; a run may add new files in its workstream, but it changes or deletes a file that was there before only under the writable paths`,
+    ]);
+  });
+
+  it("names a folder that is not declared yet as a workstream the run may not change", async () => {
+    write("04_door location/owner.md", "Owner material.\n");
+    const state = await passingRun();
+    write("04_door location/result.md", "Not mine.\n");
+    expect(failures(await checkRun(state))["writable-paths"]).toEqual([
+      "04_door location/result.md: added, but it belongs to the workstream door-location, and a run changes only its own workstream",
+    ]);
+  });
+
+  it("ignores a first-level folder the owner creates while the run works", async () => {
+    const state = await passingRun();
+    write("05_new work/brief.md", "Owner material.\n");
+    write("05_new work/model.pdf", "drawing");
+    expect(failures(await checkRun(state))).toEqual({});
   });
 
   it("fails a run that changes or deletes an input that was there before", async () => {

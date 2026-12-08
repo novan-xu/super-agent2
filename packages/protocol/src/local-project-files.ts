@@ -215,7 +215,7 @@ export function workstreamTemplate(workstream: Pick<LocalWorkstream, "name" | "p
         "",
         "The rules below are declared in `.superagent2/project.json` and enforced by Super Agent, and this list is closed.",
         "",
-        "- A run changes only the writable paths of its workstream.",
+        "- A run changes only the writable paths of its workstream, and may add new files anywhere in its workstream folder outside the read-only paths.",
         "- A run never changes the read-only paths, the project level, other workstreams or the registered sources.",
         "- A run may add files under the append-only paths, such as `inputs`, but never changes or deletes a file that was there before.",
         "- Leave protected originals untouched during offline work.",

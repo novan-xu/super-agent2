@@ -11,7 +11,7 @@ import { TestClock } from "./testing/access.js";
 import { testCredentials } from "./testing/commands.js";
 import { FakeRunners } from "./testing/runners.js";
 import { createTicketService, type TicketService } from "./tickets.js";
-import { createWorkService, type WorkService } from "./work.js";
+import { createWorkService, runWorkstream, type WorkService, workstreamsConflict } from "./work.js";
 import { createContributorWaves } from "./contributor.js";
 
 const repository = "novan-xu/super-agent-sandbox";
@@ -980,5 +980,16 @@ describe("work events the hub drops or fails on", () => {
     }
     expect(work.events(ticket.id)).toEqual([]);
     expect(lines).toEqual([`Work events dropped, 3 still queued when the work service closed (ticket ${ticket.id} attempt 1 seq 1-3); runners resend them through work.sync`]);
+  });
+});
+
+describe("workstream queueing", () => {
+  it("holds only tasks of the same workstream and treats the former project level as an unknown workstream", () => {
+    expect(workstreamsConflict("eps", "stn")).toBe(false);
+    expect(workstreamsConflict("eps", "eps")).toBe(true);
+    expect(workstreamsConflict("eps", null)).toBe(true);
+    expect(runWorkstream("project")).toBeNull();
+    expect(runWorkstream("eps")).toBe("eps");
+    expect(workstreamsConflict("project", "eps")).toBe(true);
   });
 });

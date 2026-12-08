@@ -43,7 +43,14 @@ function snapshot(folder: string): string[] {
 }
 
 function git(...args: string[]): string {
-  return execFileSync("git", ["-c", "safe.directory=*", "-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8" }).trim();
+  try {
+    return execFileSync("git", ["-c", "safe.directory=*", "-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (error) {
+    const failed = error as { message: string; status?: number | null; signal?: string | null; stderr?: string };
+    throw new Error(`${failed.message}
+exit ${failed.status ?? "none"}, signal ${failed.signal ?? "none"}
+stderr: ${failed.stderr ?? ""}`);
+  }
 }
 
 const plan = AdoptionPlan.parse({

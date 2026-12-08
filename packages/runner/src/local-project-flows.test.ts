@@ -56,7 +56,7 @@ beforeEach(async () => {
   path = join(root, "met");
   writeFileSync(join(root, "MET - Wireframe.3dm"), "wireframe v1");
   const workstreams = [{ id: "eps", name: "EPS drawings", path: eps }, { id: "stn", name: "Stone surfaces", path: "02_STN surfaces" }];
-  expect((await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).state).toBe("created");
+  expect(await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).toMatchObject({ state: "created" });
   const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
   write(localProjectFile, `${JSON.stringify({ ...file, sources: [{ name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" }] }, null, 2)}\n`);
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register the wireframe");

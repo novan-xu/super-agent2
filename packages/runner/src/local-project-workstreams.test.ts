@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git } from "./git.js";
 import { finishLocalRun, type LocalRunState, openLocalRun, readRunLock, releaseLocalRun } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
+import { systemDeclaredReader } from "./local-projects.js";
 import { latestCopy } from "./local-project-sources.js";
 import { applyWriteBack, planWriteBack } from "./source-write-back.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
@@ -62,7 +63,7 @@ beforeEach(async () => {
   writeFileSync(join(root, "Shop DWGs", "A-101.dwg"), "sheet 101");
   writeFileSync(join(root, "Shop DWGs", "notes.txt"), "not a drawing");
   const workstreams = [{ id: "eps", name: "EPS drawings", path: eps }, { id: "stn", name: "Stone surfaces", path: stn }];
-  expect((await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).state).toBe("created");
+  expect(await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).toMatchObject({ state: "created" });
   const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
   write(localProjectFile, `${JSON.stringify({ ...file, sources: [
     { name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" },
@@ -100,25 +101,87 @@ describe("runs in workstreams", () => {
     expect(git("status", "--porcelain")).toBe("");
   });
 
-  it("refuses a second task in the same workstream, holds workstreams off during project-level work, and the reverse", async () => {
+  it("refuses a second task in the same workstream while other workstreams run beside it, and has no project-level run", async () => {
     await opened(1, "eps");
     const same = await open(2, "eps");
     expect(same.ok ? "" : same.reason).toContain("Another run holds the workstream eps");
     const project = await open(3, "project");
-    expect(project.ok ? "" : project.reason).toContain("A project-level task waits until no workstream runs");
-    releaseLocalRun(path, 1);
-    const level = await opened(3, "project");
-    expect(level.workstream).toBeNull();
-    expect(readRunLock(path)).toMatchObject({ ticket: 3, workstream: null });
-    const blocked = await open(4, "stn");
-    expect(blocked.ok ? "" : blocked.reason).toContain("at the project level");
-    write("shared/levels.json", "{}\n");
-    write("shared/levels.schema.json", "{}\n");
-    write("docs/status.md", "# Status\n\nThe levels are shared.\n");
-    const done = await finished(level);
-    expect(done.ok ? "" : checkReport(done.checks)).toBe("");
-    expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toEqual(expect.arrayContaining(["shared/levels.json", `.superagent2/runs/${level.run}/run.json`]));
+    expect(project.ok ? "" : project.reason).toContain("The project level no longer runs tasks, and every run works in one workstream.");
+    expect(readRunLock(path)).toBeUndefined();
     expect((await open(4, "stn")).ok).toBe(true);
+    releaseLocalRun(path, 1);
+    expect((await open(2, "eps")).ok).toBe(true);
+  });
+
+  it("commits a run whose neighbour finished first and left files outside Git in its own folder", async () => {
+    const first = await opened(1, "eps");
+    const second = await opened(2, "stn");
+    workIn(stn, "The surfaces are checked.");
+    write(`${stn}/runs/${second.run}/output/surfaces.pdf`, "surfaces");
+    expect((await finished(second)).ok).toBe(true);
+    const third = await opened(3, "stn");
+    workIn(stn, "The surfaces are checked again.");
+    write(`${stn}/runs/${third.run}/output/again.pdf`, "surfaces again");
+    expect((await finished(third)).ok).toBe(true);
+    workIn(eps, "The elevations are drawn.");
+    const one = await finished(first);
+    expect(one.ok ? "" : checkReport(one.checks)).toBe("");
+  });
+
+  it("reports first-level folders as workstreams without registration, leaving out reserved names", async () => {
+    write("04_test folder/owner.md", "Owner material.\n");
+    mkdirSync(join(path, ".vscode"));
+    mkdirSync(join(path, "node_modules"));
+    mkdirSync(join(path, "02 STN surfaces"));
+    const declared = await systemDeclaredReader()(path);
+    expect(declared?.workstreams.map((item) => item.id)).toEqual(["eps", "stn"]);
+    expect(declared?.implicit).toEqual([
+      { id: "stn-surfaces", name: "02 STN surfaces", path: "02 STN surfaces" },
+      { id: "test-folder", name: "04_test folder", path: "04_test folder" },
+    ]);
+  });
+
+  it("declares a folder on its first run, keeps the owner's files and lets the run save results in the folder's root", async () => {
+    const folder = "04_test folder";
+    write(`${folder}/owner.md`, "Owner material.\n");
+    write(`${folder}/docs/notes.md`, "The owner's notes.\n");
+    write(`${folder}/runs/old.txt`, "An earlier result.\n");
+    write(`${folder}/model.pdf`, "vendor model");
+    const state = await opened(1, "test-folder");
+    expect(state.workstream).toEqual({ id: "test-folder", path: folder });
+    const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
+    expect(file.workstreams.at(-1)).toEqual({ id: "test-folder", name: folder, path: folder });
+    expect(readFileSync(join(path, folder, "owner.md"), "utf8")).toBe("Owner material.\n");
+    expect(readFileSync(join(path, folder, "docs", "notes.md"), "utf8")).toBe("The owner's notes.\n");
+    expect(existsSync(join(path, folder, "runs", ".gitkeep"))).toBe(false);
+    expect(existsSync(join(path, folder, "deliverables", ".gitkeep"))).toBe(true);
+    expect(existsSync(join(path, folder, "docs", "method.md"))).toBe(true);
+    expect(git("status", "--porcelain", "--", localProjectFile, `${folder}/docs`)).toBe("");
+    expect(git("log", "-1", "--format=%s")).toBe(`Owner changes before ${state.run}`);
+    workIn(folder, "The doors are placed.");
+    write(`${folder}/MET - Doors from vendor.pdf`, "placed doors");
+    write(`${folder}/owner.md`, "Changed by the run.\n");
+    const refused = await finished(state);
+    expect(refused.ok ? "" : checkReport(refused.checks)).toContain(`${folder}/owner.md: changed outside the writable paths`);
+    write(`${folder}/owner.md`, "Owner material.\n");
+    const done = await finished(state);
+    expect(done.ok ? "" : checkReport(done.checks)).toBe("");
+    expect(readFileSync(join(path, folder, "MET - Doors from vendor.pdf"), "utf8")).toBe("placed doors");
+    expect(execFileSync(process.execPath, [".superagent2/check.mjs"], { cwd: path, encoding: "utf8" })).toContain("The project structure is complete.");
+    const other = await opened(2, "eps");
+    workIn(eps, "Done.");
+    write(`${folder}/stray.md`, "Not mine.\n");
+    const blocked = await finished(other);
+    expect(blocked.ok ? "" : checkReport(blocked.checks)).toContain(`${folder}/stray.md: added, but it belongs to the workstream test-folder`);
+  });
+
+  it("refuses a folder whose structure path is taken by a file and changes nothing", async () => {
+    write("04_test folder/docs", "a file named docs");
+    const before = readFileSync(join(path, localProjectFile), "utf8");
+    const result = await open(1, "test-folder");
+    expect(result.ok ? "" : result.reason).toContain("04_test folder/docs is a file where the structure needs a folder");
+    expect(readFileSync(join(path, localProjectFile), "utf8")).toBe(before);
+    expect(readRunLock(path, "test-folder")).toBeUndefined();
   });
 
   it("fails a workstream run that writes into another workstream or shared", async () => {
@@ -129,7 +192,7 @@ describe("runs in workstreams", () => {
     const result = await finished(state);
     const report = result.ok ? "" : checkReport(result.checks);
     expect(report).toContain(`${stn}/docs/notes.md: added, but it belongs to the workstream stn`);
-    expect(report).toContain("shared/grid.csv: added, but it is read-only (shared/**); the project level changes only in a project-level task");
+    expect(report).toContain("shared/grid.csv: added, but it is read-only (shared/**); the project level is shared material that only the owner changes");
   });
 
   it("commits a run when registered sources are saved and records the versions it observed", async () => {

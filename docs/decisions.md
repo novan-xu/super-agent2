@@ -5476,3 +5476,48 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Let a start that finds its machine missing the engine or model ask that machine for a recheck, at most every 15 minutes per machine, and keep the card's missing-provider text until the fresh report arrives.
 - **Why:** The card updates by itself when the report changes, and the limit keeps a card waiting for a program that is really absent from probing the machine continuously.
 - **Other options:** Probe before showing the card, which would make every card wait up to 30 seconds, or leave rechecks to the brain.
+
+## 2026-12-08 — First-level folders are workstreams without registration (#640)
+
+- **Chosen:** Treat every ordinary first-level folder of a local project that the declaration does not name as an implicit workstream, reported by the runner in a separate `implicit` list beside the declared workstreams.
+- **Why:** The owner starts small pieces of work by creating a folder, and registering each one first was a step the owner found unreasonable; a separate optional list keeps the report readable by a hub that does not know the field.
+- **Other options:** An `implicit: true` flag on each workstream entry, or keeping registration through `add_local_workstream` as the only way.
+
+- **Chosen:** Declare an implicit workstream on its first run, under the run's lock, by adding it to `.superagent2/project.json` and writing only the missing standard files, committed with the owner's changes before the run.
+- **Why:** After that the folder is an ordinary declared workstream, the project check keeps passing, and nothing the owner put in the folder is moved or overwritten.
+- **Other options:** Keep implicit workstreams undeclared for good, which would need every check and tool to know about them.
+
+- **Chosen:** Let a run add new files anywhere in its own workstream folder outside the read-only paths, enforced in code, while changing or deleting a file that existed before the run still needs a writable pattern.
+- **Why:** Results such as a placed Revit model belong next to the owner's material in the folder's root, existing projects get the rule without editing their declarations, and the owner's files stay protected.
+- **Other options:** Add a `{workstream}/**` pattern to the template and migrate every existing declaration, which would also let runs change the owner's files.
+
+- **Chosen:** Leave out of a run's check the changes in other workstream folders that worked beside it and in first-level folders the owner created during the run.
+- **Why:** With parallel runs and folders created at any time, a neighbour's files outside Git or the owner's new folder would otherwise fail an unrelated run.
+- **Other options:** Keep checking every folder, which fails runs for work that is not theirs.
+
+- **Chosen:** Do not add a way for the brain to name a folder that does not exist yet; `add_local_workstream` still creates an empty one.
+- **Why:** The owner's case is a folder the owner creates with material in it, and a second way to create folders would add a new input form to every tool and flow.
+- **Other options:** Accept `new:<folder>` as a workstream and create the folder on the first run.
+
+## 2026-12-08 — No project-level runs in local projects (#641)
+
+- **Chosen:** Every run of a local project works in exactly one workstream; the `project` target is refused by the brain's tools, by new tickets and by flow validation, with the list of workstreams.
+  This reverses the project-level tasks of #558.
+- **Why:** The owner wants all work to happen in workstreams, with the project level only as shared material that every workstream reads.
+- **Other options:** Keep project-level tasks for changing the project's own documents.
+
+- **Chosen:** Remove the project-wide lock and the hub's project-level queueing, keeping one task per workstream.
+- **Why:** Several pieces of work usually run at once, and nothing should wait for all workstreams to stop.
+- **Other options:** Keep the project-wide lock for the rare project-level change.
+
+- **Chosen:** Keep stored tickets and flows that name `project` readable; such a ticket starts without a workstream, so the runner takes the only workstream or fails with the list, and such a flow fails validation until it is edited.
+- **Why:** Pending work is not lost, and the brain receives a clear failure instead of a silent change of scope.
+- **Other options:** Migrate stored tickets and flows to a guessed workstream.
+
+- **Chosen:** Keep the rule that a ticket whose workstream the hub does not know waits for every other started ticket of its project.
+- **Why:** Such a ticket may land in any workstream, and only the runner learns which, so waiting is the only way to keep one task per workstream on the hub.
+- **Other options:** Start it at once and let the runner's lock refuse it when its workstream is busy, which fails the attempt instead of queueing it.
+
+- **Chosen:** Project-level documents are maintained by the owner or by the hub's own operations; a worker that finds a needed change describes it in its report.
+- **Why:** The issue recommends no new mechanism now.
+- **Other options:** Let a workstream run propose project-level edits for the owner's approval.

@@ -18,7 +18,7 @@ async function project(): Promise<string> {
   const path = join(realpathSync(scratch), "Projects", "rhino");
   mkdirSync(join(path, ".."), { recursive: true });
   const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform, environment: process.env });
-  expect(result.state).toBe("created");
+  expect(result).toMatchObject({ state: "created" });
   return path;
 }
 

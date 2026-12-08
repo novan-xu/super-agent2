@@ -91,7 +91,7 @@ describe("a flow run in a local project", () => {
     mkdirSync(join(path, ".."), { recursive: true });
     const original = join(path, "..", "Report.txt");
     writeFileSync(original, "Earlier report.");
-    expect((await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform, environment: process.env })).state).toBe("created");
+    expect(await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform, environment: process.env })).toMatchObject({ state: "created" });
     expect(await changeLocalProject({ id: "local:rhino", path }, { kind: "set-sources", sources: [{ name: "report", kind: "file", path: "../Report.txt" }] }, { platform: process.platform, environment: process.env })).toMatchObject({ state: "changed" });
     const local: FlowGraph = {
       nodes: [

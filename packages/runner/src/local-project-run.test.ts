@@ -51,7 +51,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "runner-local-run-"));
   path = join(root, "rhino");
   const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, options);
-  expect(result.state).toBe("created");
+  expect(result).toMatchObject({ state: "created" });
 });
 
 afterEach(() => {
@@ -201,12 +201,16 @@ describe("local project runs", () => {
     const file = JSON.parse(readFileSync(declaration, "utf8"));
     writeFileSync(declaration, JSON.stringify({ ...file, workstreams: [...file.workstreams, { id: "other", name: "Other", path: "Other" }] }));
     const unnamed = await open(8);
-    expect(unnamed.ok ? "" : unnamed.reason).toContain("has the workstreams work, other; name the workstream");
-    const unknown = await projectGit((given) => openLocalRun(given, { target: { id: "local:rhino", path }, ticket: 8, title: "t", machine: null, now: at, workstream: "nope" }));
+    expect(unnamed.ok ? "" : unnamed.reason).toContain("has the workstreams work (W), other (Other); name the workstream");
+    const named = (workstream: string) => projectGit((given) => openLocalRun(given, { target: { id: "local:rhino", path }, ticket: 8, title: "t", machine: null, now: at, workstream }));
+    const unknown = await named("nope");
     expect(unknown.ok ? "" : unknown.reason).toContain("has no workstream nope");
+    const legacy = await named("project");
+    expect(legacy.ok ? "" : legacy.reason).toContain("The project level no longer runs tasks, and every run works in one workstream. The local project local:rhino has the workstreams work (W), other (Other)");
     writeFileSync(declaration, JSON.stringify({ ...file, workstreams: [] }));
+    rmSync(join(path, "W"), { recursive: true, force: true });
     const none = await open(8);
-    expect(none.ok ? "" : none.reason).toContain("declares no workstream yet");
+    expect(none.ok ? "" : none.reason).toContain("has no workstream yet");
     expect(readRunLock(path, "work")).toBeUndefined();
   });
 

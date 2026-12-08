@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { LocalSourceName, TicketWorkstream } from "./local-workstreams.js";
+import { LocalSourceName, StoredWorkstream } from "./local-workstreams.js";
 import { ProjectName, RepositoryName } from "./repositories.js";
 import { WorkSourceName } from "./work-sources.js";
 
@@ -143,7 +143,7 @@ export type FlowEdge = z.infer<typeof FlowEdge>;
 export const FlowGraph = z.strictObject({ nodes: z.array(FlowNode).max(200), edges: z.array(FlowEdge).max(1000) });
 export type FlowGraph = z.infer<typeof FlowGraph>;
 
-export const FlowDefinition = z.strictObject({ title: Title, description: z.string().trim().max(4000).optional(), workstream: TicketWorkstream.optional(), graph: FlowGraph });
+export const FlowDefinition = z.strictObject({ title: Title, description: z.string().trim().max(4000).optional(), workstream: StoredWorkstream.optional(), graph: FlowGraph });
 
 export const FlowSketch = FlowDefinition.extend({ graph: FlowGraph.extend({ nodes: z.array(nodeSchema(true)).max(200) }) });
 
@@ -393,7 +393,7 @@ export const FlowSummary = z.object({
   id: FlowId,
   project: ProjectName.nullable(),
   sync: z.object({ enabled: z.boolean(), peer: z.string(), lastSynced: z.number().int().nullable(), unknownProject: z.boolean() }).optional(),
-  workstream: TicketWorkstream.nullable().optional(),
+  workstream: StoredWorkstream.nullable().optional(),
   title: z.string(),
   description: z.string(),
   latestRevision: z.number().int().positive(),
@@ -430,7 +430,7 @@ export type FlowsUpdate = z.infer<typeof FlowsUpdate>;
 export const FlowPatch = z.strictObject({
   title: Title.optional(),
   description: z.string().trim().max(4000).optional(),
-  workstream: TicketWorkstream.optional(),
+  workstream: StoredWorkstream.optional(),
   addNodes: z.array(FlowNode).max(50).optional(),
   replaceNodes: z.array(FlowNode).max(50).optional(),
   removeNodes: z.array(FlowNodeId).max(50).optional(),

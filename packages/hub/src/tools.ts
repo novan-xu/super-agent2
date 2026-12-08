@@ -45,7 +45,7 @@ import {
   isAppWriteTool,
   isPrivateAppTool,
   isTodoTool,
-  TicketWorkstream, type LocalProjectDeclared, projectLevel,
+  type LocalProjectDeclared, knownWorkstreams, projectLevel, workstreamDescription, WorkstreamId, workstreamList,
 } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { AppGateway } from "./app-gateway.js";
@@ -216,7 +216,7 @@ const TaskArguments = z.object({
   material: z.array(MaterialArgument).optional(),
   repository: RepositoryName.optional(),
   project: ProjectName.optional(),
-  workstream: TicketWorkstream.optional(),
+  workstream: z.string().trim().min(1).max(200).optional(),
   commit: z.union([z.literal(mergedCommit), CommitRef]).optional(),
   deploy: z.boolean().optional(),
   after: z.array(TicketReference).optional(),
@@ -708,7 +708,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
           material: materialSchema,
           repository: { type: "string", description: "The repository as owner/name, when the task needs a checkout of it" },
           project: { type: "string", description: "The related repository as owner/name, or a local project as local:<slug>, when the task needs no checkout" },
-          workstream: { type: "string", description: "For a local project, the workstream id the work runs in, or \"project\" for a project-level task that changes only the project root (AGENTS.md, docs, shared, .superagent2) and waits until no workstream runs; may be left out when the project has exactly one workstream" },
+          workstream: { type: "string", description: workstreamDescription },
           commit: { type: "string", description: `SHA, branch, or "${mergedCommit}" for the preceding chain's final merge commit. If omitted, use the default branch at start, or "${mergedCommit}" for a deployment after its code chain.` },
           deploy: { type: "boolean", description: `Deploy the repository by its ${deploymentFile}, or build the local installation when this is its own repository` },
           after: { type: "array", items: ticketCodeSchema("Ticket to wait for until merged or done. A dependency already started does not authorize this task.") },
@@ -1219,18 +1219,23 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     if (project === undefined || !isLocalProjectId(project)) {
       return given === undefined ? { ok: true } : refuse("A workstream applies only to a local project.");
     }
-    if (given === projectLevel) return { ok: true, workstream: given };
     const declared = options.localDeclared?.(project);
-    const ids = declared?.workstreams.map((item) => `${item.id} (${item.path})`).join(", ") ?? "";
+    const all = declared === undefined ? undefined : knownWorkstreams(declared);
+    const listed = declared === undefined ? "not known while no machine reports the folder" : workstreamList(declared);
+    const create = "a first-level folder of the project counts as a workstream without registration, so the owner can create one for new work, or add one with hub_settings add_local_workstream";
+    if (given === projectLevel) {
+      return refuse(`Every run of a local project works in one workstream, and there is no project-level task; the project level is shared material that only the owner changes. Pass the workstream the work belongs to; the workstreams of ${project} are ${listed}, and ${create}.`);
+    }
     if (given !== undefined) {
-      if (declared !== undefined && !declared.workstreams.some((item) => item.id === given)) return refuse(`The local project ${project} has no workstream ${given}; its workstreams are ${ids === "" ? "none" : ids}.`);
+      if (!WorkstreamId.safeParse(given).success) return refuse(`${JSON.stringify(given)} is not a workstream id; the workstreams of ${project} are ${listed}.`);
+      if (all !== undefined && !all.some((item) => item.id === given)) return refuse(`The local project ${project} has no workstream ${given}; its workstreams are ${listed}, and ${create}. A folder created moments ago is listed within about 30 seconds, when the machines read the project again.`);
       return { ok: true, workstream: given };
     }
-    if (declared === undefined) return { ok: true };
-    if (declared.workstreams.length === 1) return { ok: true, workstream: declared.workstreams[0]!.id };
-    return refuse(declared.workstreams.length === 0
-      ? `The local project ${project} has no workstream yet; add one with hub_settings add_local_workstream, or pass workstream "project" for project-level work.`
-      : `The local project ${project} has the workstreams ${ids}; pass workstream with one of their ids, or "project" for project-level work.`);
+    if (all === undefined) return { ok: true };
+    if (all.length === 1) return { ok: true, workstream: all[0]!.id };
+    return refuse(all.length === 0
+      ? `The local project ${project} has no workstream yet; ${create}.`
+      : `The local project ${project} has the workstreams ${listed}; pass workstream with one of their ids.`);
   };
 
   const refusedLocalProject = (raw: unknown, tool: string): ToolResult | undefined => {

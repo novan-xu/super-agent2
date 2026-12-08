@@ -34,13 +34,15 @@ import {
   type ProjectEdit,
   projectLevel,
   readLocalProjectFile,
+  reservedFolder,
+  workstreamList,
   runFolderPath,
   RunWorkstream,
   runsFolderOf,
-  workstreamOf,
 } from "@super-agent2/protocol";
 import { applyProjectEdits } from "./distillation.js";
 import { type CheckOptions, readProjectDeclaration, runCheck } from "./local-project-check.js";
+import { firstLevelFolders, implicitIn, materialiseWorkstream } from "./local-project-scaffold.js";
 import { copySource } from "./local-project-sources.js";
 import { withRepository } from "./project-git.js";
 import { z } from "zod";
@@ -104,6 +106,8 @@ export const LocalRunManifest = z.object({
   protected: z.array(ProtectedEntry).default([]),
   dirty: z.array(DirtyEntry).default([]),
   others: z.array(z.string()).default([]),
+  held: z.array(z.string()).default([]),
+  folders: z.array(z.string()).nullable().default(null),
 });
 export type LocalRunManifest = z.infer<typeof LocalRunManifest>;
 
@@ -218,8 +222,8 @@ function describeHolder(held: HeldLock): string {
   return `run ${held.lock.run} is ${where} since ${held.lock.startedAt}${held.lock.machine === null ? "" : ` on ${held.lock.machine}`}`;
 }
 
-export function conflictingLocks(root: string, workstream: string | null, ticket: number): HeldLock[] {
-  return heldLocks(root).filter((held) => (held.lock === "invalid" || held.lock.ticket !== ticket) && (workstream === null || held.workstream === null || held.workstream === workstream));
+export function conflictingLocks(root: string, workstream: string, ticket: number): HeldLock[] {
+  return heldLocks(root).filter((held) => (held.lock === "invalid" || held.lock.ticket !== ticket) && held.workstream === workstream);
 }
 
 async function hashFile(path: string): Promise<string> {
@@ -420,9 +424,10 @@ async function contentHash(root: string, path: string): Promise<string | null> {
 
 export interface RunDeclaration {
   readonly largeFileBytes: number;
-  readonly workstream: RunWorkstream | null;
+  readonly workstream: RunWorkstream;
   readonly workstreams: readonly LocalWorkstream[];
   readonly sources: readonly LocalSource[];
+  readonly materialise?: LocalWorkstream;
 }
 
 export function runDeclaration(root: string, id: string, workstream: string | undefined): RunDeclaration | string {
@@ -431,21 +436,24 @@ export function runDeclaration(root: string, id: string, workstream: string | un
   const declared = readLocalProjectFile(readFileSync(file, "utf8"));
   if (declared === undefined) return `${localProjectFile} in ${root} is not a valid structure 2 declaration, so the run cannot start; correct it first.`;
   if (declared.id !== id) return `${root} belongs to the local project ${declared.id}, not ${id}; correct the registered path first.`;
+  const implicit = implicitIn(root, declared);
   const base = { largeFileBytes: declared.largeFileBytes, workstreams: declared.workstreams, sources: declared.sources };
-  const ids = declared.workstreams.map((item) => item.id).join(", ");
-  if (workstream === projectLevel) return { ...base, workstream: null };
-  if (workstream === undefined) {
-    if (declared.workstreams.length === 1) {
-      const only = declared.workstreams[0]!;
-      return { ...base, workstream: { id: only.id, path: only.path } };
-    }
-    return declared.workstreams.length === 0
-      ? `The local project ${id} declares no workstream yet, so a run has nowhere to work; add a workstream first, or run at the project level.`
-      : `The local project ${id} has the workstreams ${ids}; name the workstream the run works in.`;
+  const list = workstreamList({ workstreams: declared.workstreams, implicit });
+  const chosen = (found: LocalWorkstream): RunDeclaration => ({
+    ...base, workstream: { id: found.id, path: found.path }, ...(implicit.includes(found) ? { materialise: found } : {}),
+  });
+  const all = [...declared.workstreams, ...implicit];
+  const named = workstream === projectLevel ? undefined : workstream;
+  if (named === undefined) {
+    if (all.length === 1) return chosen(all[0]!);
+    const legacy = workstream === projectLevel ? "The project level no longer runs tasks, and every run works in one workstream. " : "";
+    return all.length === 0
+      ? `${legacy}The local project ${id} has no workstream yet, so a run has nowhere to work; create a first-level folder for the work and name it.`
+      : `${legacy}The local project ${id} has the workstreams ${list}; name the workstream the run works in.`;
   }
-  const found = workstreamOf(declared, workstream);
-  if (found === undefined) return `The local project ${id} has no workstream ${workstream}; its workstreams are ${ids === "" ? "none" : ids}.`;
-  return { ...base, workstream: { id: found.id, path: found.path } };
+  const found = all.find((item) => item.id === named);
+  if (found === undefined) return `The local project ${id} has no workstream ${named}; its workstreams are ${list}.`;
+  return chosen(found);
 }
 
 function scopeOf(root: string, workstream: RunWorkstream | null, ticket: number): RunScope {
@@ -510,7 +518,31 @@ export async function runChanges(git: Git, root: string, manifest: LocalRunManif
     untracked.added.sort();
     untracked.deleted.sort();
   }
-  return { tracked, untracked, after };
+  if (workstream === null) return { tracked, untracked, after };
+  const busy = await busyFolders(git, root, manifest, workstream);
+  const free = (changes: LocalRunChanges): LocalRunChanges => busy.length === 0 ? changes : {
+    added: changes.added.filter((path) => !insideAny(path, busy)),
+    changed: changes.changed.filter((path) => !insideAny(path, busy)),
+    deleted: changes.deleted.filter((path) => !insideAny(path, busy)),
+  };
+  return { tracked: free(tracked), untracked: free(untracked), after };
+}
+
+async function busyFolders(git: Git, root: string, manifest: LocalRunManifest, workstream: RunWorkstream): Promise<string[]> {
+  const busy = new Set<string>(manifest.held);
+  if (manifest.folders !== null) {
+    const before = new Set(manifest.folders.map((folder) => folder.toLowerCase()));
+    for (const folder of firstLevelFolders(root)) if (!before.has(folder.toLowerCase()) && !reservedFolder(folder)) busy.add(folder);
+  }
+  const current = await head(git, root);
+  if (current !== manifest.base) {
+    const others = new Map(otherFolders(root, workstream).map((folder) => [folder.toLowerCase(), folder]));
+    for (const path of split(await git.must(["diff", "--name-only", "--no-renames", "-z", manifest.base, current], root))) {
+      const folder = others.get(path.split("/")[0]!.toLowerCase());
+      if (folder !== undefined) busy.add(folder);
+    }
+  }
+  return [...busy].filter((folder) => folder.toLowerCase() !== workstream.path.toLowerCase());
 }
 
 export function protectedPaths(root: string): string[] {
@@ -529,8 +561,7 @@ export interface OpenRun {
   readonly sources?: "all" | readonly string[];
 }
 
-function ownerScope(root: string, workstream: RunWorkstream | null, applied: readonly string[]): string[] {
-  if (workstream === null) return ["."];
+function ownerScope(root: string, workstream: RunWorkstream, applied: readonly string[]): string[] {
   return [workstream.path, "inputs", ...applied].filter((path) => existsSync(join(root, ...path.split("/")))).map(literal);
 }
 
@@ -564,14 +595,13 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
   if (typeof declaration === "string") return refuse(declaration);
   const limit = declaration.largeFileBytes;
   let workstream = declaration.workstream;
-  const lockName = workstream?.id ?? null;
+  const lockName = workstream.id;
   if ((await git.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root)).code !== 0) {
     return refuse(`The Git repository in ${root} has no commit yet. Make a first commit there before a run; nothing was changed.`);
   }
   const held = readRunLock(root, lockName);
-  const busy = (found: readonly HeldLock[]) => workstream === null
-    ? `Another run holds the local project ${given.target.id}: ${found.map(describeHolder).join("; ")}. A project-level task waits until no workstream runs; remove a lock file only if its run is no longer active.`
-    : `Another run holds the workstream ${workstream.id} of ${given.target.id}: ${found.map(describeHolder).join("; ")}. Only one task runs in a workstream at a time, and none while the project level changes; remove a lock file only if its run is no longer active.`;
+  const busy = (found: readonly HeldLock[]) =>
+    `Another run holds the workstream ${workstream.id} of ${given.target.id}: ${found.map(describeHolder).join("; ")}. Only one task runs in a workstream at a time; remove a lock file only if its run is no longer active.`;
   const conflicts = conflictingLocks(root, lockName, given.ticket);
   if (conflicts.length > 0) return refuse(busy(conflicts));
   const stateOf = (lock: LocalRunLock & { readonly base: string }): LocalRunState => ({
@@ -600,14 +630,16 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
   try {
     const edits = given.edits ?? [];
     const prepared = await withRepository(root, async () => {
-      const applied = applyProjectEdits(root, edits, "owner", workstream?.path ?? null);
-      const specs = ownerScope(root, workstream, applied);
+      const declared = declaration.materialise === undefined ? { ok: true as const, paths: [] } : materialiseWorkstream(root, declaration.materialise);
+      if (!declared.ok) throw new Error(declared.reason);
+      const applied = applyProjectEdits(root, edits, "owner", workstream.path);
+      const specs = ownerScope(root, workstream, [...applied, ...declared.paths.filter((path) => !insideAny(path, [workstream.path]))]);
       await stage(git, root, specs, limit);
       const removals = await stageRemovals(git, root, applied);
       let ownerChanges: string | null = earlier?.ownerChanges ?? null;
       if (await commitStaged(git, root, [...specs, ...removals], `Owner changes before ${run}`)) ownerChanges = await head(git, root);
       const base = await head(git, root);
-      const dirty = workstream === null ? [] : await dirtyOutside(git, root, base, workstream, scopeOf(root, workstream, given.ticket).others);
+      const dirty = await dirtyOutside(git, root, base, workstream, scopeOf(root, workstream, given.ticket).others);
       return { ownerChanges, base, dirty };
     });
     const scope = scopeOf(root, workstream, given.ticket);
@@ -615,9 +647,12 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
     const files = await manifestOf(root, await untrackedFiles(git, root, scope), new Map((cache?.files ?? []).map((entry) => [entry.path, entry])));
     const chosen = given.sources === undefined || given.sources === "all" ? declaration.sources : declaration.sources.filter((source) => (given.sources as readonly string[]).includes(source.name));
     const guarded = await protectedEntries(root, [...protectedPaths(root), ...sourceFiles(root, declaration.sources)], new Map((cache?.protected ?? []).map((entry) => [entry.path, entry])));
-    const idle = workstream === null ? [] : otherFolders(root, workstream).filter((path) => !scope.others.includes(path));
+    const idle = otherFolders(root, workstream).filter((path) => !scope.others.includes(path));
     const others = idle.length === 0 ? [] : split(await git.must(["ls-files", "-z", "--others", "--", ...idle.map(literal)], root));
-    const manifest: LocalRunManifest = { schema: localRunSchemaVersion, run, base: prepared.base, workstream, hashLimit: manifestHashLimit, files, protected: guarded, dirty: prepared.dirty, others };
+    const manifest: LocalRunManifest = {
+      schema: localRunSchemaVersion, run, base: prepared.base, workstream, hashLimit: manifestHashLimit, files, protected: guarded, dirty: prepared.dirty, others,
+      held: [...scope.others], folders: firstLevelFolders(root).sort(),
+    };
     mkdirSync(join(root, ...localRunManifestFolder.split("/")), { recursive: true });
     writeFileSync(manifestPathOf(root, run), `${JSON.stringify(manifest, null, 2)}\n`);
     const sources: LocalSourceUse[] = [];
@@ -629,7 +664,7 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
     }
     const ready = { ...lock, base: prepared.base, ownerChanges: prepared.ownerChanges, sources, notes };
     writeRunLock(root, ready);
-    applyProjectEdits(root, edits, "run", workstream?.path ?? null);
+    applyProjectEdits(root, edits, "run", workstream.path);
     return { ok: true, state: stateOf(ready), resumed: false };
   } catch (error) {
     if (earlier === undefined) rmSync(lockPathOf(root, lockName), { force: true });
