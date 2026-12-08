@@ -32,7 +32,8 @@ These rules apply to everyone working in the repository.
 
 In a repository with a full pre-push check, a successful full check on a clean working tree records the tree hash of the checked HEAD inside the Git directory of that clone.
 Quick runs, failures and runs with uncommitted changes write no record.
-The check command activates the repository's hook when the clone has no active hook path and respects any existing custom `core.hooksPath`.
+The check command activates the repository's hook for the clone when `core.hooksPath` is unset.
+It preserves an existing hook path that points elsewhere.
 On push, skip the full check only when every commit being pushed has the recorded tree hash.
 Otherwise run the full check.
 Run fast content and secret guards on every push.

@@ -28,6 +28,7 @@ it("requires an explicit hub signal and lets the full flag override it", () => {
     expect(checkPlan(root, signal, args).steps).toEqual(full);
   }
   expect(checkPlan(root, "1", [])).toEqual({
+    quick: true,
     base: git("rev-parse", "main"),
     steps: ["typecheck", "affected-tests", "build-static-tools", "comments", "markup", "sentences"],
   });
@@ -41,4 +42,20 @@ it("includes layout for untracked UI files and for a committed rename out of the
   git("add", "-A");
   git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--no-gpg-sign", "-qm", "Move");
   expect(checkPlan(root, "1", []).steps).toEqual(["typecheck", "affected-tests", "build", "comments", "markup", "sentences", "layout"]);
+});
+
+it("includes staged UI edits even when the worktree contains the original bytes", () => {
+  writeFileSync(join(root, "ui/old"), "staged");
+  git("add", "ui/old");
+  writeFileSync(join(root, "ui/old"), "");
+  expect(checkPlan(root, "1", []).steps).toContain("layout");
+});
+
+it("checks all tracked paths in quick mode when the default branch is unavailable", () => {
+  git("branch", "-D", "main");
+  expect(checkPlan(root, "1", [])).toEqual({
+    quick: true,
+    base: undefined,
+    steps: ["typecheck", "test", "build", "comments", "markup", "sentences", "layout"],
+  });
 });
