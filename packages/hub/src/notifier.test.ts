@@ -118,6 +118,7 @@ function hold(command: string): HoldCard {
       answeredAt: null,
       answeredBy: null,
     },
+    project: null,
   };
 }
 

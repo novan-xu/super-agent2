@@ -497,6 +497,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const report: MachineReport = {
     hostname: "mac-mini", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 4, free: 4 }, allowances: [],
     programs: [{ id: "claude", installed: true, path: null, version: null, source: "configuration", problem: null, models: [{ id: claude.model, efforts: [claude.effort] }] }],
+    programsProbe: { at: now - 5 * 60_000, problems: [], retryAt: null },
   };
   link.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [] });
   for (let seconds = 120; seconds >= 0; seconds -= 15) {

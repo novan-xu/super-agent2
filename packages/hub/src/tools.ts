@@ -64,7 +64,7 @@ import type { createFollowUps } from "./follow-ups.js";
 import type { MemoryService } from "./memories.js";
 import { memoryCall, memoryDefinitions } from "./memory-tools.js";
 import { topicCall, topicDefinitions } from "./topic-tools.js";
-import { allowanceReport, chainProgress, choiceText, clip, commandReport, commandSummary, decisionLine, pinText, decisionReport, repairReport, repairLines, ticketLine, ticketReport, waitedLine } from "./reports.js";
+import { allowanceReport, chainProgress, choiceText, clip, commandReport, commandSummary, decisionLine, pinText, decisionReport, programsProbeNote, repairReport, repairLines, ticketLine, ticketReport, waitedLine } from "./reports.js";
 import { TicketError, type TicketService } from "./tickets.js";
 import { type TicketTurn, TicketWriteRefused } from "./ticket-versions.js";
 import { LightTaskRequest, type LightTasks } from "./light-tasks.js";
@@ -1670,7 +1670,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (results.length === 0) return { text: "No machines are registered." };
         return { text: results.map((result) => result.report === undefined
           ? `${result.name}: ${result.status}.`
-          : `${result.name}: refreshed\n${result.report.programs.map((program) => `- ${program.id}: ${program.installed ? `version ${program.version ?? "unknown"}, ${program.models.length} models${program.problem === null ? "" : `, problem: ${program.problem}`}${program.update?.note == null ? "" : `, update note: ${program.update.note}`}` : "not installed"}`).join("\n")}`).join("\n") };
+          : `${result.name}: refreshed${programsProbeNote(result.report.programsProbe)}\n${result.report.programs.map((program) => `- ${program.id}: ${program.installed ? `version ${program.version ?? "unknown"}${program.signedIn === false ? ", not signed in" : ""}, ${program.models.length} models${program.problem === null ? "" : `, problem: ${program.problem}`}${program.update?.note == null ? "" : `, update note: ${program.update.note}`}` : "not installed"}`).join("\n")}`).join("\n") };
       }
       case "choose_defaults": {
         if (tools.defaults === undefined || tools.chains === undefined) {

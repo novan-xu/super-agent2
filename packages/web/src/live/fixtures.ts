@@ -103,7 +103,7 @@ export function ticket(id: number, overrides: Partial<Ticket> = {}): Ticket {
   };
 }
 
-export function holdCard(id: string, overrides: { readonly at?: number; readonly command?: string; readonly cwd?: string | null; readonly fingerprint?: string } = {}): WaitingCard {
+export function holdCard(id: string, overrides: { readonly project?: string | null; readonly at?: number; readonly command?: string; readonly cwd?: string | null; readonly fingerprint?: string } = {}): WaitingCard {
   const at = overrides.at ?? 1_000;
   return {
     kind: "hold",
@@ -134,6 +134,7 @@ export function holdCard(id: string, overrides: { readonly at?: number; readonly
       answeredAt: null,
       answeredBy: null,
     },
+    project: overrides.project ?? null,
   };
 }
 

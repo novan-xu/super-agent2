@@ -18,9 +18,12 @@ export function activityOf(topic: Conversation): number {
   return topic.preview?.at ?? topic.updatedAt;
 }
 
-function ticketIn(project: Project, ticket: Ticket): boolean {
-  const owner = ticketProject(ticket);
+function projectIs(project: Project, owner: string | null): boolean {
   return project === undefined || (project?.toLowerCase() ?? null) === (owner?.toLowerCase() ?? null);
+}
+
+function ticketIn(project: Project, ticket: Ticket): boolean {
+  return projectIs(project, ticketProject(ticket));
 }
 
 export function awaitingTopics(waiting: WaitingState): ReadonlySet<string> {
@@ -44,7 +47,7 @@ export function summarize(project: Project, topics: readonly Conversation[], tic
     working: own.some((topic) => topic.state === "working") || work.some((ticket) => ticket.state !== "pending"),
     waiting: own.some((topic) => isWaiting(topic, awaiting))
       || work.some((ticket) => waiting.cards.some((card) => card.kind !== "hold" && card.ticket.id === ticket.id))
-      || (project == null && waiting.cards.some((card) => card.kind === "hold")),
+      || waiting.cards.some((card) => card.kind === "hold" && projectIs(project, card.project)),
     tickets: work.length,
     latest,
   };

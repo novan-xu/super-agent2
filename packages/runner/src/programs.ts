@@ -27,7 +27,22 @@ export interface ProgramDefinition {
   readonly configured?: readonly ProgramModel[];
 }
 
-export type CheckSignIn = (id: ProgramId, path: string, version: string | null) => Promise<boolean>;
+export type SignIn = { readonly signedIn: boolean } | { readonly signedIn: null; readonly reason: string };
+
+export type CheckSignIn = (id: ProgramId, path: string, version: string | null) => Promise<SignIn>;
+
+export interface ProgramProbe {
+  readonly report: ProgramReport;
+  readonly doubt: string | null;
+  readonly milliseconds: number;
+}
+
+export class CaptureError extends Error {
+  constructor(message: string, readonly kind: "timeout" | "exit" | "spawn", readonly output: string) {
+    super(message);
+    this.name = "CaptureError";
+  }
+}
 
 const effortLevels = ["off", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
 
@@ -186,10 +201,10 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export async function probeProgram(definition: ProgramDefinition, prober: Prober, checkSignIn?: CheckSignIn): Promise<ProgramReport> {
+async function inspect(definition: ProgramDefinition, prober: Prober, checkSignIn?: CheckSignIn): Promise<{ report: ProgramReport; doubt: string | null }> {
   const path = prober.find(definition.executable);
   if (path === undefined) {
-    return { id: definition.id, installed: false, path: null, version: null, models: [], source: "none", problem: null };
+    return { report: { id: definition.id, installed: false, path: null, version: null, models: [], source: "none", problem: null }, doubt: null };
   }
   let version: string | null = null;
   const problems: string[] = [];
@@ -198,33 +213,50 @@ export async function probeProgram(definition: ProgramDefinition, prober: Prober
   } catch (error) {
     problems.push(`version: ${messageOf(error)}`);
   }
-  if (checkSignIn !== undefined && !await checkSignIn(definition.id, path, version)) {
-    return { id: definition.id, installed: true, signedIn: false, path, version, models: [], source: "none", problem: null };
+  const signIn = checkSignIn === undefined ? undefined : await checkSignIn(definition.id, path, version);
+  if (signIn !== undefined && signIn.signedIn !== true) {
+    const doubt = signIn.signedIn === null ? `sign-in check: ${signIn.reason}` : null;
+    if (doubt !== null) problems.push(doubt);
+    return { report: { id: definition.id, installed: true, signedIn: false, path, version, models: [], source: "none", problem: problems.length > 0 ? problems.join("; ") : null }, doubt };
   }
-  const account = checkSignIn === undefined ? {} : { signedIn: true };
+  const account = signIn === undefined ? {} : { signedIn: true };
   if (definition.models === undefined) {
     return {
-      id: definition.id,
-      installed: true,
-      ...account,
-      path,
-      version,
-      models: [...(definition.configured ?? [])],
-      source: "configuration",
-      problem: problems.length > 0 ? problems.join("; ") : null,
+      report: { id: definition.id, installed: true, ...account, path, version, models: [...(definition.configured ?? [])], source: "configuration", problem: problems.length > 0 ? problems.join("; ") : null },
+      doubt: null,
     };
   }
   try {
     const models = await definition.models(prober, path);
-    return { id: definition.id, installed: true, ...account, path, version, models, source: "program", problem: problems.length > 0 ? problems.join("; ") : null };
+    return { report: { id: definition.id, installed: true, ...account, path, version, models, source: "program", problem: problems.length > 0 ? problems.join("; ") : null }, doubt: null };
   } catch (error) {
-    problems.push(`models: ${messageOf(error)}`);
-    return { id: definition.id, installed: true, ...account, path, version, models: [], source: "none", problem: problems.join("; ") };
+    const doubt = `models: ${messageOf(error)}`;
+    problems.push(doubt);
+    return { report: { id: definition.id, installed: true, ...account, path, version, models: [], source: "none", problem: problems.join("; ") }, doubt };
   }
 }
 
-export function probePrograms(definitions: readonly ProgramDefinition[], prober: Prober, checkSignIn?: CheckSignIn): Promise<ProgramReport[]> {
-  return Promise.all(definitions.map((definition) => probeProgram(definition, prober, checkSignIn)));
+export async function inspectProgram(definition: ProgramDefinition, prober: Prober, checkSignIn?: CheckSignIn, now: () => number = Date.now): Promise<ProgramProbe> {
+  const started = now();
+  try {
+    const { report, doubt } = await inspect(definition, prober, checkSignIn);
+    return { report, doubt, milliseconds: now() - started };
+  } catch (error) {
+    const doubt = `probe: ${messageOf(error)}`;
+    return { report: { id: definition.id, installed: false, path: null, version: null, models: [], source: "none", problem: doubt }, doubt, milliseconds: now() - started };
+  }
+}
+
+export function inspectPrograms(definitions: readonly ProgramDefinition[], prober: Prober, checkSignIn?: CheckSignIn, now: () => number = Date.now): Promise<ProgramProbe[]> {
+  return Promise.all(definitions.map((definition) => inspectProgram(definition, prober, checkSignIn, now)));
+}
+
+export async function probeProgram(definition: ProgramDefinition, prober: Prober, checkSignIn?: CheckSignIn): Promise<ProgramReport> {
+  return (await inspectProgram(definition, prober, checkSignIn)).report;
+}
+
+export async function probePrograms(definitions: readonly ProgramDefinition[], prober: Prober, checkSignIn?: CheckSignIn): Promise<ProgramReport[]> {
+  return (await inspectPrograms(definitions, prober, checkSignIn)).map((probe) => probe.report);
 }
 
 function isFile(path: string): boolean {
@@ -318,7 +350,8 @@ export function systemProber(options: SystemProberOptions): Prober {
             reject(error);
           }
         };
-        const timer = setTimeout(() => finish(new Error(`${path} ${args.join(" ")} did not finish`)), Math.min(limit, captureOptions.limitMilliseconds ?? limit));
+        const allowed = Math.min(limit, captureOptions.limitMilliseconds ?? limit);
+        const timer = setTimeout(() => finish(new CaptureError(`${path} ${args.join(" ")} did not finish within ${Math.round(allowed / 1000)} s`, "timeout", Buffer.concat(chunks).toString("utf8"))), allowed);
         child.stdout?.on("data", (data: Buffer) => {
           chunks.push(data);
           if (captureOptions.until !== undefined) {
@@ -340,13 +373,14 @@ export function systemProber(options: SystemProberOptions): Prober {
         } else {
           child.stdin?.write(captureOptions.input);
         }
-        child.once("error", (error) => finish(error));
+        child.once("error", (error) => finish(new CaptureError(error.message, "spawn", "")));
         child.once("close", (code) => {
           const diagnostic = captureOptions.failureOutput === true ? failureDiagnostic(Buffer.concat(errors).toString("utf8") || Buffer.concat(chunks).toString("utf8")) : "";
+          const output = Buffer.concat(chunks).toString("utf8");
           if (code === 0 || captureOptions.until === undefined) {
-            finish(code === 0 ? undefined : new Error(`${path} ${args.join(" ")} exited with ${String(code)}${diagnostic}`));
+            finish(code === 0 ? undefined : new CaptureError(`${path} ${args.join(" ")} exited with ${String(code)}${diagnostic}`, "exit", output));
           } else {
-            finish(new Error(`${path} ${args.join(" ")} exited with ${String(code)} before answering${diagnostic}`));
+            finish(new CaptureError(`${path} ${args.join(" ")} exited with ${String(code)} before answering${diagnostic}`, "exit", output));
           }
         });
       }),

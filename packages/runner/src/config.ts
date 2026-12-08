@@ -17,6 +17,7 @@ export interface RunnerFiles {
   readonly supervisor: string;
   readonly running: string;
   readonly probe: string;
+  readonly probeLog: string;
 }
 
 export function runnerFiles(home: string): RunnerFiles {
@@ -27,6 +28,7 @@ export function runnerFiles(home: string): RunnerFiles {
     supervisor: join(home, "supervisor.pid"),
     running: join(home, "running.json"),
     probe: join(home, "probe"),
+    probeLog: join(home, "probe.log"),
   };
 }
 
