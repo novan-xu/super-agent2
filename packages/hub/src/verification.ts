@@ -89,6 +89,7 @@ export interface WaitedFor {
 export type SkipOutcome = { readonly ok: true; readonly ticket: Ticket } | { readonly ok: false; readonly reason: string };
 
 export interface VerificationService {
+  verifiesHead(repository: string): Promise<boolean>;
   check(ticket: number): Promise<void>;
   poll(): Promise<void>;
   skip(ticket: number, reason: string, turn?: TicketTurn): Promise<SkipOutcome>;
@@ -264,6 +265,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
   let closed = false;
   const checks = createVerificationChecks(options.database, clock, options.runners, (id) => { void check(id); });
 
+  const promisedCheck = connection.prepare("SELECT hub_verifies FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
   const selectRow = connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = ?");
   const deleteRow = connection.prepare("DELETE FROM ticket_verifications WHERE ticket_id = ?");
   const insertRow = connection.prepare("INSERT OR IGNORE INTO ticket_verifications (ticket_id, state) VALUES (?, 'checking')");
@@ -898,13 +900,13 @@ export function createVerification(options: VerificationOptions): VerificationSe
     wait(ticket.id, "screenshots", outcome?.ok === true ? `${prefix} ${problem}` : `${problem} The hand-in could not be returned: ${outcome?.reason ?? "the hub has no worker service"}.`);
   };
 
-  const repositoryCheck = async (ticket: Ticket, repository: string, pull: PullRequestState, entry: number, gitHub: GitHubApi): Promise<VerificationRule | undefined> => {
+  const repositoryCheck = async (ticket: Ticket, repository: string, pull: PullRequestState, entry: number, gitHub: GitHubApi, promised: boolean): Promise<VerificationRule | undefined> => {
     const id = ticket.id;
     const source = pull.headRepository ?? repository;
     const contents = await gitHub.contents(source, checkFile, pull.head);
     const body = contents?.kind === "file" ? await gitHub.fileText(source, checkFile, pull.head) : undefined;
+    const baseCheck = contents === null && !promised ? await gitHub.contents(repository, checkFile, pull.baseHead ?? pull.base) : null;
     if (closed || tickets.get(id)?.state !== "verifying") return undefined;
-    if (contents === null) return "no-check";
 
     const failed = (reason: string, logs: StepLog[] = []) => {
       const evidence = [`Pull request #${pull.number} in ${repository}, head ${pull.head}.`, reason,
@@ -914,6 +916,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
       reportOnce(ticket, `check-failed:${entry}:${pull.head}`, { ticket: id, failure: { kind: "check", detail: reason }, evidence }, notice, `[hub] ${described(ticket)} failed its repository check.\n${evidence}`);
     };
 
+    if (contents === null) {
+      if (!promised && baseCheck === null) return "no-check";
+      failed(`The head must provide ${checkFile} or a passing Woodpecker workflow to satisfy repository verification.`);
+      return undefined;
+    }
     const command = typeof body === "string" ? readCheck(body) : undefined;
     if (command === undefined) {
       failed(`${checkFile} must contain only a nonempty single-line command of at most 4096 characters.`);
@@ -1158,17 +1165,18 @@ export function createVerification(options: VerificationOptions): VerificationSe
         return;
       }
     }
+    const promised = promisedCheck.get(id)?.hub_verifies === 1;
     let rule: VerificationRule;
     if (skipping) {
       rule = "skipped";
     } else {
-      if (level === "documentation") {
+      if (level === "documentation" && !promised) {
         rule = "documentation";
       } else {
         const woodpecker = woodpeckerFor(repository);
         if (woodpecker === undefined) {
           if (row.state === "failed" && row.rule === "check") return;
-          const result = await repositoryCheck(ticket, repository, pull, entry, gitHub);
+          const result = await repositoryCheck(ticket, repository, pull, entry, gitHub, promised);
           if (result !== undefined) await merge(ticket, gitHub, pull, result);
           return;
         }
@@ -1227,6 +1235,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
         if (outcome.kind === "green") {
           rule = "workflows";
           save(id, { rule, pipeline: JSON.stringify(outcome.pipeline), workflows: JSON.stringify(outcome.workflows), reason: null, ...unwatched });
+        } else if (promised) {
+          if (row.state === "failed" && row.rule === "check") return;
+          const result = await repositoryCheck(ticket, repository, pull, entry, gitHub, true);
+          if (result === undefined) return;
+          rule = result;
         } else {
           rule = "none";
           save(id, { rule, reason: outcome.reason });
@@ -1301,6 +1314,15 @@ export function createVerification(options: VerificationOptions): VerificationSe
   return {
     check,
     poll,
+    verifiesHead: async (repository) => {
+      if (options.contributor?.(repository)) return false;
+      const gitHub = gitHubFor(repository);
+      const woodpecker = woodpeckerFor(repository);
+      if (typeof gitHub === "string" || woodpecker === "incomplete") return false;
+      if ((await gitHub.contents(repository, checkFile, "HEAD"))?.kind === "file") return true;
+      const known = await woodpecker?.repository(repository);
+      return !!known?.active && (await configured(gitHub, repository, "HEAD", known.configFile)).length > 0;
+    },
     skip: async (id, reason, turn) => {
       const ticket = tickets.get(id);
       if (ticket === undefined) {

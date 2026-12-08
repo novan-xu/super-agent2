@@ -420,8 +420,8 @@ export function createWorks(options: WorksOptions): Works {
 
   const tokenOf = (task: Credentialed): string => task.environment["GH_TOKEN"] ?? task.environment["GITHUB_TOKEN"] ?? "";
 
-  const environmentOf = (task: Credentialed, shared = false): Record<string, string> =>
-    mergeEnvironment(clean, { ...task.environment, ...workerEnvironment(options.environment, tokenOf(task), shims, identities.get(task.account), process.platform, shared) });
+  const environmentOf = (task: Credentialed, shared = false, allowHooks = false): Record<string, string> =>
+    mergeEnvironment(clean, { ...task.environment, ...workerEnvironment(options.environment, tokenOf(task), shims, identities.get(task.account), process.platform, shared, allowHooks) });
 
   const credentialedOf = (assignment: TaskAssignment): Credentialed | undefined =>
     assignment.checkout === null ? undefined : { environment: assignment.environment, account: assignment.checkout.account };
@@ -1098,7 +1098,11 @@ export function createWorks(options: WorksOptions): Works {
 
   const openProgram = (work: Work, task: WorkTask | TaskAssignment, session: string | null): void => {
     const credentialed = "repository" in task ? task : credentialedOf(task);
-    const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared);
+    const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
+    for (const name of Object.keys(environment)) {
+      if (name.toUpperCase() === "SUPERAGENT2_HUB_VERIFIES") delete environment[name];
+    }
+    if ("repository" in task && task.hubVerifies && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
     const boundary = work.record.kind === "task" ? work.boundary : undefined;

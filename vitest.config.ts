@@ -15,6 +15,7 @@ export default defineConfig({
     testTimeout: 0,
     hookTimeout: 0,
     projects: [
+      { extends: true, test: { name: "check", root: "tools/check" } },
       { extends: true, test: { name: "catalog", root: "packages/catalog" } },
       { extends: true, test: { name: "protocol", root: "packages/protocol" } },
       { extends: true, test: { name: "routing", root: "packages/routing" } },

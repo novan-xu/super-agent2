@@ -70,6 +70,7 @@ describe("a task worker with a repository", () => {
     const here = start({ machine: "pc" });
     here.receive({ type: "work.task", task: writingTask(43, { deploys: true, checkout: { repository, account: "novan-xu", commit: null, ref: "main" }, environment: { GH_TOKEN: token, GITHUB_TOKEN: token } }) });
     const handle = await programs.prompted(1);
+    expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
     expect(handle.prompts[0]).toContain(`at commit ${commit}`);
     expect(handle.prompts[0]).toContain(`Deployment recipe: ${join(taskPaths(home, 43, repository).worktree, ".superagent2", "deployment.json")}`);
     expect(handle.prompts[0]).toContain(`Deploy: node deploy.mjs ${commit}\nHealth: node health.mjs ${commit}\nRollback: node rollback.mjs ${commit}`);

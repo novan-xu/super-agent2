@@ -13,9 +13,9 @@
     "local": "node packages/local/start.mjs",
     "comments": "node tools/zero-comment/dist/cli.js",
     "markup": "node tools/markup-text/dist/cli.js",
-    "check": "pnpm typecheck && pnpm test && pnpm build && pnpm test:local && pnpm comments && pnpm markup && pnpm sentences && pnpm layout",
+    "check": "node tools/check/check.mjs",
     "test:local": "node --test packages/local/test/smoke.mjs",
-    "verify:checkout": "pnpm install --frozen-lockfile && pnpm browser:install && pnpm check",
+    "verify:checkout": "pnpm install --frozen-lockfile && pnpm browser:install && pnpm check --full",
     "browser:install": "node tools/page-dev/src/chromium.ts",
     "layout": "node tools/page-dev/dist/browser.js check",
     "screenshot": "node tools/page-dev/dist/browser.js screenshot",
@@ -24,6 +24,7 @@
   "devDependencies": {
     "@types/node": "^24.19.2",
     "@vitejs/plugin-react": "6.3.0",
+    "picomatch": "4.0.7",
     "typescript": "7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.0"

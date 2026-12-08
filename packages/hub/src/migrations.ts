@@ -1938,6 +1938,7 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  { version: 105, sql: "ALTER TABLE ticket_attempts ADD COLUMN hub_verifies INTEGER CHECK (hub_verifies IN (0, 1));" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

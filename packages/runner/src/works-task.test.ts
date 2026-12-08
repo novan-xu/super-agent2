@@ -46,6 +46,7 @@ describe("a task worker on the runner", () => {
     const folder = repair ? 95 : ticket;
     works.receive({ type: "work.task", task: writingTask(ticket, { folder, light: true }) });
     const handle = await programs.prompted(1);
+    expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
     const workspace = join(projectsDir, "_agent", "_tasks", `t${folder}`);
     const handback = join(workspace, `.superagent2-t${ticket}`, "handback.json");
     expect(handle.options.workspace).toBe(workspace);

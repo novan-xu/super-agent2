@@ -144,6 +144,7 @@ export let ghCalls: string[][];
 export let opened: Works[];
 
 export const inheritedCredentials: Record<string, string> = {
+  SUPERAGENT2_HUB_VERIFIES: "1",
   GH_TOKEN: "inherited-gh-token",
   GITHUB_TOKEN: "inherited-github-token",
   GH_ENTERPRISE_TOKEN: "inherited-gh-enterprise-token",
