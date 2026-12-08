@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SettingsSnapshot, tickTickSyncPath } from "@super-agent2/protocol";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 import { openDatabase, type HubDatabase } from "./database.js";
 import { assertion, keySet, signingKey, staticKeySource, testConfig } from "./testing/access.js";
 import { startTestHub } from "./testing/http.js";
@@ -100,7 +100,7 @@ async function openPage(advance = 15_000) {
 }
 
 beforeEach(() => {
-  dataDir = mkdtempSync(join(process.env.SUPERAGENT2_ARTIFACTS_DIR || tmpdir(), "hub-ticktick-"));
+  dataDir = mkdtempSync(join(tmpdir(), "hub-ticktick-"));
   at = Date.UTC(2026, 10, 27, 14);
   account = "account-a";
   outage = false;
@@ -296,6 +296,18 @@ it("syncs hand-off completion and reopening as ordinary to-do changes", async ()
     config: testConfig(join(dataDir, "handoff")), clock, keySource: staticKeySource(keySet(key)), tickTickGateway: gateway,
     tickTickTicker: (poll) => { tick = poll; return () => undefined; },
   });
+  const expectReady = async () => {
+    if (managed.settings.snapshot().tickTickSync?.state === "syncing") {
+      await new Promise<void>((resolve) => {
+        const unsubscribe = managed.settings.subscribe((settings) => {
+          if (settings.tickTickSync?.state === "syncing") return;
+          unsubscribe();
+          resolve();
+        });
+      });
+    }
+    expect(managed.settings.snapshot().tickTickSync?.state).toBe("ready");
+  };
   try {
     putRemote("task", { title: "Check the forecast" });
     const origin = `http://127.0.0.1:${managed.address.port}`;
@@ -305,19 +317,19 @@ it("syncs hand-off completion and reopening as ordinary to-do changes", async ()
       headers: { origin, "content-type": "application/json", "cf-access-jwt-assertion": jwt },
     });
     expect(response.status).toBe(200);
-    await vi.waitFor(() => expect(managed.settings.snapshot().tickTickSync?.state).toBe("ready"));
+    await expectReady();
     const local = managed.todos.snapshot().todos[0]!;
     at += 1_000;
     const topic = managed.todos.handoff(local.id);
     tick();
-    await vi.waitFor(() => expect(managed.settings.snapshot().tickTickSync?.state).toBe("ready"));
+    await expectReady();
     expect(tasks.get("task")?.done).toBe(true);
     expect(managed.todos.get(local.id)).toMatchObject({ topic, doneAt: at });
 
     at += 1_000;
     managed.todos.edit(local.id, { done: false });
     tick();
-    await vi.waitFor(() => expect(managed.settings.snapshot().tickTickSync?.state).toBe("ready"));
+    await expectReady();
     expect(tasks.get("task")?.done).toBe(false);
     expect(managed.todos.get(local.id)).toMatchObject({ topic, doneAt: null });
     expect(writes).toEqual(["update", "update"]);
