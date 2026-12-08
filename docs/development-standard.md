@@ -21,7 +21,8 @@
 - Every repository has one command that runs every check, for example `pnpm check`, `make check` or `just check`.
 - It runs the type or static checks, the tests, the build, the zero-comment check, the sentence-per-line check, and any other static check the project needs.
 - The same command runs locally and in CI.
-- Run it before opening a pull request.
+- Where the hub's verification or CI runs it on the pull request head, a worker runs only the checks relevant to the change before opening a pull request.
+  Where nothing else runs it, run it before opening a pull request.
 - It exits with a non-zero code when anything fails, and names the file and line where it can.
 
 ## UI changes
@@ -41,7 +42,7 @@ Run `pnpm install --frozen-lockfile` and `pnpm browser:install` to set up the br
 The same install command runs on the macOS and Windows Woodpecker workers.
 The lockfile verifies the Playwright packages, and the browser installer verifies the pinned Chrome Headless Shell archive with SHA-256 before extraction.
 When updating Playwright, update the browser download version and checksums in `tools/page-dev/src/chromium.ts` to match the release.
-Run `pnpm check` for all checks or run `pnpm layout` after `pnpm build` to rerun the browser checks alone.
+Run `pnpm check` for all checks (the hub's verification does this once on the head) or run `pnpm layout` after `pnpm build` to rerun the browser checks alone.
 The check opens the built page in the page development harness with sample data and checks key element bounds at 390 × 844 and 1440 × 900.
 It also checks phone overflow at 320 and 390 px in light and dark.
 Long code blocks, tables, repository tabs and the flow canvas may scroll inside their own bounded containers.

@@ -5454,6 +5454,18 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** The approval applies to the runner's replacement, and an owner save after that replacement is normal project activity.
 - **Other options:** Require the approved content again at hand-back and on every retry of a completed batch.
 
+## 2026-12-08 — Workers run targeted checks (#645)
+
+- **Chosen:** A worker runs the checks relevant to its change, namely typecheck, the tests near the touched code and the static checks the change can break, and leaves the full `pnpm check` to the hub's verification of the pull request head.
+  `AGENTS.md` and `WORKER.md` say so, and `WORKER.md` still has a worker run the full check when the repository has no hub-run check or CI.
+- **Why:** The full check ran twice for every pull request, once in the worker and once in verification, and the owner finds that tickets spend too much time on testing.
+  Verification is the merge gate and hands failures back automatically.
+- **Other options:** Keep the full check in the worker as well, or drop it from verification, which would weaken the gate.
+
+- **Chosen:** Leave to the worker's judgement whether a change with very wide reach runs more than the targeted checks.
+- **Why:** An occasional failure that appears only in verification costs one round trip, which is cheaper than a full run on every change.
+- **Other options:** Require the full check for changes to shared types.
+
 ## 2026-12-08 — First-level folders are workstreams without registration (#640)
 
 - **Chosen:** Treat every ordinary first-level folder of a local project that the declaration does not name as an implicit workstream, reported by the runner in a separate `implicit` list beside the declared workstreams.
