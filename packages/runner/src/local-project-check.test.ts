@@ -80,7 +80,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "runner-local-check-"));
   path = join(root, "met");
   const workstreams = [{ id: "eps", name: "EPS drawings", path: eps }, { id: "stn", name: "Stone surfaces", path: stn }];
-  expect((await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).state).toBe("created");
+  expect(await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).toMatchObject({ state: "created" });
 });
 
 afterEach(() => {

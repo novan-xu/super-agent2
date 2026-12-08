@@ -63,7 +63,7 @@ beforeEach(async () => {
   writeFileSync(join(root, "Shop DWGs", "A-101.dwg"), "sheet 101");
   writeFileSync(join(root, "Shop DWGs", "notes.txt"), "not a drawing");
   const workstreams = [{ id: "eps", name: "EPS drawings", path: eps }, { id: "stn", name: "Stone surfaces", path: stn }];
-  expect((await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).state).toBe("created");
+  expect(await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).toMatchObject({ state: "created" });
   const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
   write(localProjectFile, `${JSON.stringify({ ...file, sources: [
     { name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" },

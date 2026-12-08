@@ -68,7 +68,7 @@ beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), "runner-distil-"));
   path = join(root, "rhino");
   const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, options);
-  expect(result.state).toBe("created");
+  expect(result).toMatchObject({ state: "created" });
 });
 
 afterEach(() => {
