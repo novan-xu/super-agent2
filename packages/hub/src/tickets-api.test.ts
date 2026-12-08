@@ -165,6 +165,8 @@ describe("the brain's ticket tools", () => {
       "answer_light_task",
       "list_tickets",
       "read_ticket",
+      "list_ticket_files",
+      "read_ticket_file",
       "message_worker",
       "record_decision",
       "stop_ticket",
