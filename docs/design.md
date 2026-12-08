@@ -1340,7 +1340,8 @@ Preparation is serialized per repository.
 The runner fetches into Git refs and works in the ticket's own worktree.
 The owner's branch, index, files, and repository config stay intact.
 Git identity and credentials are scoped to the worker session.
-For a code worker that supports check modes, the hub looks for a check declaration or an active Woodpecker workflow on the repository's default branch and records its verification commitment with the attempt.
+For a code worker that supports check modes, the hub looks for a check declaration or an active Woodpecker workflow on the repository's default branch and records the promised branch with the attempt.
+Later attempts on the same branch must still satisfy that commitment.
 The runner sets `SUPERAGENT2_HUB_VERIFIES=1` only for a non-contributor code session with that commitment.
 The worker's checks and Git hooks inherit it, while verification commands, contributor work, tasks, deployments and local projects run without it.
 

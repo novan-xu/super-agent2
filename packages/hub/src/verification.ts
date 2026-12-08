@@ -265,7 +265,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
   let closed = false;
   const checks = createVerificationChecks(options.database, clock, options.runners, (id) => { void check(id); });
 
-  const promisedCheck = connection.prepare("SELECT hub_verifies FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
+  const promisedCheck = connection.prepare("SELECT 1 FROM ticket_attempts WHERE ticket_id = ? AND verified_branch = ? LIMIT 1");
   const selectRow = connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = ?");
   const deleteRow = connection.prepare("DELETE FROM ticket_verifications WHERE ticket_id = ?");
   const insertRow = connection.prepare("INSERT OR IGNORE INTO ticket_verifications (ticket_id, state) VALUES (?, 'checking')");
@@ -1165,7 +1165,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
         return;
       }
     }
-    const promised = promisedCheck.get(id)?.hub_verifies === 1;
+    const promised = promisedCheck.get(id, ticket.branch) !== undefined;
     let rule: VerificationRule;
     if (skipping) {
       rule = "skipped";

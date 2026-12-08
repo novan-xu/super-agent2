@@ -51,6 +51,7 @@ interface Started {
   readonly ticket: Ticket;
   readonly runner: RunnerLink;
   readonly sent: HubToRunner[];
+  readonly nextStart: () => Promise<void>;
 }
 
 async function start(extra: Partial<HubOptions> = {}, hubAwareChecks = false): Promise<Started> {
@@ -62,10 +63,13 @@ async function start(extra: Partial<HubOptions> = {}, hubAwareChecks = false): P
     throw new Error("machine missing");
   }
   const sent: HubToRunner[] = [];
-  const started = Promise.withResolvers<void>();
+  let started = Promise.withResolvers<void>();
   const runner = running.runners.attach(machine, { send: (message) => {
     sent.push(message);
-    if (message.type === "work.start") started.resolve();
+    if (message.type === "work.start") {
+      started.resolve();
+      started = Promise.withResolvers<void>();
+    }
   }, close: () => undefined });
   runner.receive({ type: "hello", protocol: protocolVersion, machine: { ...report, ...(hubAwareChecks ? { hubAwareChecks: true, repositoryChecks: true } : {}) }, works: [] });
   const summary = { en: "Print hello", zh: "打印问候" };
@@ -84,9 +88,10 @@ async function start(extra: Partial<HubOptions> = {}, hubAwareChecks = false): P
   if (ticket === undefined || running.work === undefined) {
     throw new Error("setup failed");
   }
+  const first = started.promise;
   running.work.begin(ticket);
-  await started.promise;
-  return { running, ticket, runner, sent };
+  await first;
+  return { running, ticket, runner, sent, nextStart: () => started.promise };
 }
 
 function base(running: Hub): string {
@@ -112,7 +117,7 @@ describe("a ticket's worker for the page and the brain", () => {
   it("assigns quick mode for a declared check and refuses to merge if the promised gate disappears", async () => {
     const forge = fakeForge();
     forge.file(sandbox, "HEAD", checkFile, '{"command":"pnpm check"}');
-    const { running, ticket, runner, sent } = await start({
+    const { running, ticket, runner, sent, nextStart } = await start({
       forgeFetch: forge.fetch, gitHubBase: fakeGitHubBase,
       credentials: () => ({ ok: true, credentials: { GH_TOKEN: "github" } }),
     }, true);
@@ -122,6 +127,19 @@ describe("a ticket's worker for the page and the brain", () => {
     forge.repository(sandbox).issues.set(3, "open");
     forge.pull(sandbox, 77, "a".repeat(40), [checkFile], first.task.branch, [3]);
     event(runner, ticket.id, 1, { kind: "finished", pullRequest: 77, closes: [3], url: `https://github.com/${sandbox}/pull/77`, report: { en: "Done", zh: "完成" } });
+    await running.verification.idle();
+    expect(running.tickets.get(ticket.id)?.verification).toMatchObject({ rule: "check", state: "failed" });
+    expect(forge.merges).toEqual([]);
+
+    forge.tree(sandbox, "HEAD", []);
+    const resumed = nextStart();
+    expect(running.work?.again(ticket.id, "Restore the missing check.").ok).toBe(true);
+    await resumed;
+    const second = sent.findLast((message) => message.type === "work.start");
+    expect(second?.task.attempt).toBe(2);
+    expect(second?.task.hubVerifies).toBeUndefined();
+    forge.pull(sandbox, 77, "b".repeat(40), ["README.md"], first.task.branch, [3]);
+    event(runner, ticket.id, 1, { kind: "finished", pullRequest: 77, closes: [3], url: `https://github.com/${sandbox}/pull/77`, report: { en: "Retried", zh: "重试" } }, 2);
     await running.verification.idle();
     expect(running.tickets.get(ticket.id)?.verification).toMatchObject({ rule: "check", state: "failed" });
     expect(forge.merges).toEqual([]);
