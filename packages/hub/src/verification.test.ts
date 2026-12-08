@@ -567,6 +567,25 @@ describe("repository checks", () => {
     expect(current(ticket.id).verification).toMatchObject({ rule: "check", state: "merged" });
   });
 
+  it("keeps to one check per machine: a machine with a check of another repository gets no second one while another machine is free", async () => {
+    withWoodpecker = false;
+    const elsewhere = openTicket([150]);
+    const ticket = verifying([151], 46, head, ["src/app.ts"]);
+    forge.file(repository, head, checkFile, declaration);
+    database.connection.prepare("INSERT INTO repository_checks (id, ticket_id, entry, repository, head, machine, assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .run("00000000-0000-4000-8000-000000000001", elsewhere.id, 1, "owner/elsewhere", head, "pc", clock.now());
+    const busy = online("pc", 2);
+    const idle = online("backup", 2);
+    await poll();
+    expect(wire.some(({ machine, message }) => machine === "pc" && message.type === "check.run" && message.ticket === ticket.id)).toBe(false);
+    const job = sent("backup");
+    expect(job.ticket).toBe(ticket.id);
+    complete(idle, job.id, 0);
+    await settle();
+    expect(current(ticket.id).state).toBe("merged");
+    busy.closed();
+  });
+
   it("waits through reconnects and hub restart with the same assignment", async () => {
     withWoodpecker = false;
     const ticket = verifying([145], 41, head, ["src/app.ts"]);

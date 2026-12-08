@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { shellInvocation, windowsPowerShell } from "@super-agent2/programs";
+import { limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
 import type { CancelCheck, CheckReply, CheckResult, RunCheck } from "@super-agent2/protocol";
 import { createGit, runProcess } from "./git.js";
+import type { HeavyJobs } from "./heavy-jobs.js";
 import type { Ledger } from "./ledger.js";
 import { findExecutable } from "./programs.js";
 import { killTree } from "./shell.js";
@@ -25,6 +26,7 @@ export interface ChecksOptions {
   readonly log?: (line: string) => void;
   readonly ledger?: Ledger;
   readonly remote?: RemoteUrl;
+  readonly heavy?: HeavyJobs;
 }
 
 const runtimeNames = /^(PATH|PATHEXT|COMSPEC|SYSTEMROOT|WINDIR|SYSTEMDRIVE|LANG|LC_[A-Z_]+|NUMBER_OF_PROCESSORS|PROCESSOR_ARCHITECTURE|PROGRAMFILES|PROGRAMFILES\(X86\)|PROGRAMW6432)$/i;
@@ -51,8 +53,9 @@ async function runCommand(command: string, cwd: string, env: Record<string, stri
   const output = openSync(artifact, "w", 0o600);
   try {
     if (signal.aborted) return null;
-    const child = spawn(file, args, { cwd, env, shell, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", output, output] });
+    const child = spawn(file, args, { cwd, env: limitedEnvironment(env), shell, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", output, output] });
     const pid = child.pid;
+    lowerPriority(pid);
     const abort = () => { if (pid !== undefined) void killTree(pid); };
     signal.addEventListener("abort", abort, { once: true });
     const done = new Promise<number | null>((resolve, reject) => {
@@ -159,7 +162,8 @@ export function createChecks(options: ChecksOptions) {
       const done = (async () => {
         let result: TerminalCheck;
         try {
-          result = await execute(request, options, controller.signal);
+          const signal = controller.signal;
+          result = options.heavy === undefined ? await execute(request, options, signal) : await options.heavy.run(signal, () => execute(request, options, signal));
         } catch (error) {
           const reason = String(error instanceof Error ? error.message : error);
           result = { state: "unavailable", reason: reason.slice(0, 1000) };

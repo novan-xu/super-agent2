@@ -2,12 +2,16 @@ import react from "@vitejs/plugin-react";
 import { defaultClientConditions, defaultServerConditions } from "vite";
 import { configDefaults, defineConfig } from "vitest/config";
 
+const limit = Number(process.env["SUPERAGENT2_MAX_TEST_WORKERS"]);
+const workers = Number.isInteger(limit) && limit > 0 ? { maxWorkers: limit, minWorkers: 1 } : {};
+
 const conditions = { client: ["source", ...defaultClientConditions], server: ["source", ...defaultServerConditions] };
 
 export default defineConfig({
   resolve: { conditions: conditions.client },
   ssr: { resolve: { conditions: conditions.server } },
   test: {
+    ...workers,
     testTimeout: 0,
     hookTimeout: 0,
     projects: [

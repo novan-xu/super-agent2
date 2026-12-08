@@ -72,6 +72,7 @@ import {
   taskResumeText,
 } from "./brief.js";
 import { createGit, type Git, type ProcessRunner, runProcess } from "./git.js";
+import type { HeavyJobs } from "./heavy-jobs.js";
 import { type Identity, readIdentity, shimFolder, withoutCredentials, workerEnvironment, writeGhShims } from "./identity.js";
 import { type BranchPullReader, checkHandback, type ClosedIssueReader, type PullRequestReader, readBranchPullWith, readClosedIssuesWith, readPullRequestWith } from "./handback.js";
 import type { Ledger } from "./ledger.js";
@@ -125,6 +126,7 @@ export interface WorksOptions {
   readonly now?: () => number;
   readonly adapters?: AdapterFactory;
   readonly localBuild?: (task: TaskAssignment, signal: AbortSignal, log: (output: string) => void) => Promise<string>;
+  readonly heavy?: HeavyJobs;
   readonly findProgram?: (executable: string) => string | undefined;
   readonly run?: ProcessRunner;
   readonly remote?: RemoteUrl;
@@ -1333,7 +1335,9 @@ export function createWorks(options: WorksOptions): Works {
       if (options.localBuild === undefined) throw new Error("This runner does not manage a local installation");
       const logPath = join(work.paths.artifacts?.path ?? work.paths.folder, `local-build-${task.attempt}.log`);
       writeFileSync(logPath, "", { mode: 0o600 });
-      const commit = await options.localBuild(task, controller.signal, (output) => appendFileSync(logPath, output));
+      const build = options.localBuild;
+      const start = () => build(task, controller.signal, (output) => appendFileSync(logPath, output));
+      const commit = await (options.heavy === undefined ? start() : options.heavy.run(controller.signal, start));
       work.record = { ...work.record, commit };
       report = {
         kind: "delivered", commit, text: null, files: [],

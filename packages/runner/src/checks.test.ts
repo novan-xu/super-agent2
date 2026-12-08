@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { applyLoadLimits, testWorkerLimit } from "@super-agent2/programs";
 import type { CheckReply, RunCheck } from "@super-agent2/protocol";
 import { expect, it } from "vitest";
 import { createChecks } from "./checks.js";
+import { createHeavyJobs } from "./heavy-jobs.js";
 
 it("checks the committed head in its own detached checkout, saves the full output and strips secrets", async () => {
   const root = mkdtempSync(join(tmpdir(), "runner-check-test-"));
@@ -64,3 +66,50 @@ it("checks the committed head in its own detached checkout, saves the full outpu
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("runs two checks of one machine one after the other and hands the check the test worker cap", async () => {
+  const root = mkdtempSync(join(tmpdir(), "runner-check-queue-"));
+  const projects = join(root, "projects");
+  const home = join(root, "runner");
+  const log = join(root, "log.txt");
+  const replies = new Map<string, CheckReply>();
+  const done = Promise.withResolvers<void>();
+  const heavy = createHeavyJobs(1);
+  applyLoadLimits({ lowPriority: true, testWorkerPercent: 25 });
+  const checks = createChecks({
+    home, environment: { ...process.env }, heavy,
+    storage: () => ({ projectsDir: projects }), available: () => true, changed: () => undefined,
+    send: (reply) => {
+      if (reply.result.state === "busy") return;
+      replies.set(reply.id, reply);
+      if (replies.size === 2) done.resolve();
+    },
+  });
+  try {
+    const requests = ["first", "second"].map((name): RunCheck => {
+      const source = join(projects, name);
+      mkdirSync(source, { recursive: true });
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: source, encoding: "utf8", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] }).trim();
+      git("init", "--quiet", "--template=");
+      git("remote", "add", "origin", `https://github.com/owner/${name}.git`);
+      writeFileSync(join(source, "check.mjs"), [
+        'import { appendFileSync } from "node:fs";',
+        `appendFileSync(${JSON.stringify(log)}, "${name} start " + process.env.SUPERAGENT2_MAX_TEST_WORKERS + "\\n");`,
+        'await new Promise((resolve) => setTimeout(resolve, 600));',
+        `appendFileSync(${JSON.stringify(log)}, "${name} end\\n");`,
+      ].join("\n"));
+      git("add", ".");
+      git("-c", "user.name=Test Runner", "-c", "user.email=runner@example.invalid", "commit", "--quiet", "--no-gpg-sign", "-m", "Commit the fixture");
+      return { type: "check.run", id: randomUUID(), ticket: 1, repository: `owner/${name}`, head: git("rev-parse", "HEAD"), command: "node check.mjs", pullRequest: 10 };
+    });
+    for (const request of requests) checks.receive(request);
+    await done.promise;
+    for (const request of requests) expect(replies.get(request.id)?.result, JSON.stringify(replies.get(request.id))).toMatchObject({ state: "finished", exitCode: 0 });
+    const cap = String(testWorkerLimit(25));
+    expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([`first start ${cap}`, "first end", `second start ${cap}`, "second end"]);
+  } finally {
+    applyLoadLimits(undefined);
+    await checks.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 300_000);

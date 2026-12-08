@@ -20,6 +20,7 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
   const active = db.prepare("SELECT * FROM repository_checks WHERE repository = ? AND result IS NULL");
   const store = db.prepare("INSERT INTO repository_checks (id, ticket_id, entry, repository, head, machine, assigned_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const finish = db.prepare("UPDATE repository_checks SET result = ? WHERE id = ?");
+  const onMachine = db.prepare("SELECT COUNT(*) AS count FROM repository_checks WHERE machine = ? AND result IS NULL");
   const discard = db.prepare("DELETE FROM repository_checks WHERE id = ?");
   const current = db.prepare(`
     SELECT 1 FROM tickets t JOIN ticket_verifications v ON t.id = v.ticket_id
@@ -78,7 +79,8 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
       const tried = declined.get(request.ticket);
       const rejected = tried?.entry === entry && tried.head === request.head ? tried.machines : undefined;
       const available = runners?.statuses().filter(({ name, online, report }) => online && report?.repositoryChecks === true
-        && report.slots.free > 0 && report.load?.high !== true && !rejected?.has(name)) ?? [];
+        && report.slots.free > 0 && report.load?.high !== true && !rejected?.has(name)
+        && Number((onMachine.get(name) as { count: number }).count) < (runners?.heavyJobs() ?? 1)) ?? [];
       const selected = available.find(({ name }) => name === preferred) ?? available[0];
       if (selected === undefined) {
         declined.delete(request.ticket);

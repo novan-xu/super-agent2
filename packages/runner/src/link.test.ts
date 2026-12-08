@@ -132,6 +132,19 @@ describe("the runner's link", () => {
     await link.close();
   });
 
+  it("hands the load limits to the runner", async () => {
+    const hub = fakeHub();
+    const given: unknown[] = [];
+    const link = createRunnerLink({ config, report: () => report, connect: hub.connect, setLimits: (limits) => { given.push(limits); } });
+    link.start();
+    const socket = await hub.until(() => hub.sockets[0]);
+    socket.events.open();
+    socket.events.message(JSON.stringify({ type: "welcome", protocol: protocolVersion, name: "pc" }));
+    socket.events.message(JSON.stringify({ type: "limits.set", lowPriority: true, testWorkerPercent: 25, heavyJobs: 1 }));
+    expect(given).toEqual([{ type: "limits.set", lowPriority: true, testWorkerPercent: 25, heavyJobs: 1 }]);
+    await link.close();
+  });
+
   it("hands a scaffold request to the runner", async () => {
     const hub = fakeHub();
     const given: unknown[] = [];

@@ -85,12 +85,16 @@ export const MachineLoadSettings = z.strictObject({
   cpuLow: ThresholdPercent,
   gpuLow: ThresholdPercent,
   lowMinutes: LoadMinutes,
+  lowPriority: z.boolean().default(true),
+  testWorkerPercent: z.number().int().min(1).max(100).default(25),
+  heavyJobs: z.number().int().min(1).max(8).default(1),
 }).refine((limits) => limits.cpuLow < limits.cpuHigh && limits.gpuLow < limits.gpuHigh);
 export type MachineLoadSettings = z.infer<typeof MachineLoadSettings>;
 
 export const defaultMachineLoadSettings: Readonly<MachineLoadSettings> = {
   cpuHigh: 70, gpuHigh: 85, highMinutes: 2,
   cpuLow: 50, gpuLow: 60, lowMinutes: 5,
+  lowPriority: true, testWorkerPercent: 25, heavyJobs: 1,
 };
 
 export const MachineReport = z.object({
@@ -156,6 +160,14 @@ export type AllowanceMode = z.infer<typeof AllowanceMode>;
 
 export const RefreshPrograms = z.object({ type: z.literal("programs.refresh"), id: z.string().uuid() });
 
+export const RunnerLimits = z.object({
+  type: z.literal("limits.set"),
+  lowPriority: z.boolean(),
+  testWorkerPercent: z.number().int().min(1).max(100),
+  heavyJobs: z.number().int().min(1).max(8),
+});
+export type RunnerLimits = z.infer<typeof RunnerLimits>;
+
 export const RunCheck = z.object({
   type: z.literal("check.run"), id: z.string().uuid(), ticket: z.number().int().positive(), repository: RepositoryName,
   pullRequest: z.number().int().positive(), head: Revision, command: checkCommand,
@@ -164,7 +176,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { limitedEnvironment, lowerPriority } from "@super-agent2/programs";
 import { killTree } from "./shell.js";
 
 export interface RunResult {
@@ -18,7 +19,8 @@ export const runProcess: ProcessRunner = (command, args, options) =>
     let child;
     try {
       if (options.signal?.aborted) { resolve({ code: null, stdout: "", stderr: "Cancelled" }); return; }
-      child = spawn(command, [...args], { cwd: options.cwd, env: { ...options.env }, stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: options.signal !== undefined && process.platform !== "win32" });
+      child = spawn(command, [...args], { cwd: options.cwd, env: limitedEnvironment({ ...options.env }), stdio: ["ignore", "pipe", "pipe"], windowsHide: true, detached: options.signal !== undefined && process.platform !== "win32" });
+      lowerPriority(child.pid);
     } catch (error) {
       resolve({ code: null, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
       return;

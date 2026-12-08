@@ -2,6 +2,7 @@ import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import { limitedEnvironment, lowerPriority } from "./load-limits.js";
 import { killProcessTree } from "./tree.js";
 
 export interface Invocation {
@@ -71,7 +72,7 @@ export function spawnLines(invocation: Invocation, options: SpawnOptions): LineP
   try {
     child = spawn(invocation.command, [...invocation.args], {
       cwd: options.cwd,
-      env: options.env,
+      env: limitedEnvironment(options.env),
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
       detached: options.tree === true && process.platform !== "win32",
@@ -90,6 +91,7 @@ export function spawnLines(invocation: Invocation, options: SpawnOptions): LineP
       exited,
     };
   }
+  lowerPriority(child.pid);
   child.on("error", (error) => {
     tail = `${tail}${error.message}\n`.slice(-stderrLimit);
     if (alive) {
