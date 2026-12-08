@@ -801,7 +801,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       defaults.changed();
       current.changed();
     });
-    waiting = createWaiting({ commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards() });
+    waiting = createWaiting({
+      commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards(),
+      project: (command) => conversations.commandProject(command),
+      projects: (changed) => conversations.subscribe((event) => {
+        if (event.type === "conversation" || (event.type === "entry" && event.entry.kind === "hold")) changed();
+      }),
+    });
     const refreshed = waiting;
     runners.subscribe(() => refreshed.refresh());
     defaults.subscribe(() => refreshed.refresh());

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { startCard, ticket, workStatus } from "../live/fixtures.js";
+import { holdCard, startCard, ticket, workStatus } from "../live/fixtures.js";
 import { initialWaiting } from "../live/waiting.js";
 import { CanvasWorkbench, type CanvasWorkbenchProps } from "./CanvasWorkbench.js";
 
@@ -89,5 +89,20 @@ describe("workbench canvas", () => {
     const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[predecessor, second]} repository="org/one" waiting={{ ...initialWaiting, known: true }} />);
     expect(html).toContain('class="wb-card wb-card--reference" aria-label="工作 1 AA"');
     expect(html).toContain('<span class="mono wb-ticket-code">AA</span>');
+  });
+
+  it("shows a held command in the tab of the project that requested it, and on every project", () => {
+    const waiting = { ...initialWaiting, known: true, cards: [holdCard("met", { project: "local:met" }), holdCard("home")] };
+    const show = (repository: string | null | undefined) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} repository={repository} waiting={waiting} />);
+    const all = show(undefined);
+    expect(all).toContain("card-hold:met");
+    expect(all).toContain("card-hold:home");
+    const project = show("local:met");
+    expect(project).toContain("card-hold:met");
+    expect(project).not.toContain("card-hold:home");
+    expect(show("org/one")).not.toContain("card-hold:met");
+    const daily = show(null);
+    expect(daily).toContain("card-hold:home");
+    expect(daily).not.toContain("card-hold:met");
   });
 });
