@@ -20,6 +20,7 @@ export const HoldCard = z.object({
   at: z.number().int(),
   command: CommandRecord,
   hold: Hold,
+  project: ProjectName.nullable(),
 });
 
 export type HoldCard = z.infer<typeof HoldCard>;

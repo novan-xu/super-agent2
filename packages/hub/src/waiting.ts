@@ -16,6 +16,8 @@ export interface WaitingOptions {
   readonly commands: CommandService;
   readonly lock: ConfirmationLock | undefined;
   readonly tickets?: TicketService;
+  readonly project?: (command: string) => string | null;
+  readonly projects?: (changed: () => void) => () => void;
   readonly starts?: () => StartCard[];
   readonly stuck?: () => StuckCard[];
 }
@@ -29,7 +31,7 @@ export function holdCards(options: WaitingOptions): HoldCard[] {
   for (const hold of options.lock?.waiting() ?? []) {
     const command = options.commands.get(hold.command);
     if (command !== undefined && command.state === "held") {
-      cards.push({ kind: "hold", key: cardKey("hold", command.id), at: hold.heldAt, command, hold });
+      cards.push({ kind: "hold", key: cardKey("hold", command.id), at: hold.heldAt, command, hold, project: options.project?.(command.id) ?? null });
     }
   }
   return cards;
@@ -87,9 +89,14 @@ export function createWaiting(options: WaitingOptions): Waiting {
 
   const unsubscribeTickets = options.starts === undefined && options.stuck === undefined ? () => undefined : (options.tickets?.subscribe(() => schedule()) ?? (() => undefined));
 
+  const unsubscribeProjects = options.projects?.(() => {
+    if (!scheduled && current.some((card) => card.kind === "hold")) schedule();
+  }) ?? (() => undefined);
+
   const unsubscribe = () => {
     unsubscribeCommands();
     unsubscribeTickets();
+    unsubscribeProjects();
   };
 
   return {

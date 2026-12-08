@@ -96,7 +96,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   }, [highlighted, repository]);
   const startable = waiting.cards.filter((card): card is StartData => card.kind === "start" && belongs(repository, ticketProject(card.ticket)) && canStartCard(card));
   const ownerCards = waiting.cards.filter((card) => card.kind === "hold"
-    ? repository == null
+    ? belongs(repository, card.project)
     : card.kind === "stuck" && belongs(repository, ticketProject(card.ticket)));
   const questionCards = (props.topics ?? [])
     .filter((topic) => belongs(repository, topic.repository) && (repository !== null || topic.needsRepository !== true))

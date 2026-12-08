@@ -2,7 +2,7 @@
 import type { Conversation } from "@super-agent2/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { startCard, ticket, workStatus } from "../live/fixtures.js";
+import { holdCard, startCard, ticket, workStatus } from "../live/fixtures.js";
 import { summarize } from "../live/repository-summary.js";
 import { initialWaiting } from "../live/waiting.js";
 import type { Project } from "../live/workspace-links.js";
@@ -65,4 +65,17 @@ it("shows a selected repository that is not pinned as a closable tab", () => {
   ]} summary={() => undefined} selected="ORG/VISITING" select={() => undefined} pin={async () => true} />);
   expect(html).toMatch(/data-repository="org\/visiting"[^>]*aria-selected="true"/);
   expect(html.match(/pane-tab-close/g)).toHaveLength(1);
+});
+
+it("lights the tab of the project whose conversation requested a held command", () => {
+  const waiting = { ...initialWaiting, cards: [holdCard("met", { project: "local:met" })] };
+  const waitingIn = (project: Project) => summarize(project, [], [], waiting, new Set(), () => 0).waiting;
+  expect(waitingIn("local:met")).toBe(true);
+  expect(waitingIn("LOCAL:MET")).toBe(true);
+  expect(waitingIn(undefined)).toBe(true);
+  expect(waitingIn("org/one")).toBe(false);
+  expect(waitingIn(null)).toBe(false);
+  const daily = { ...initialWaiting, cards: [holdCard("home")] };
+  expect(summarize(null, [], [], daily, new Set(), () => 0).waiting).toBe(true);
+  expect(summarize("local:met", [], [], daily, new Set(), () => 0).waiting).toBe(false);
 });

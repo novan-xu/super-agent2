@@ -152,3 +152,34 @@ describe("a held command's card in the issuing topic", () => {
     expect(holdCards(running, topic)[0]?.state).toBe("waiting");
   });
 });
+
+describe("the project a waiting hold card carries", () => {
+  const projectOf = (running: Hub, id: string) => {
+    const card = running.waiting.cards().find((entry) => entry.key === `hold:${id}`);
+    return card?.kind === "hold" ? card.project : undefined;
+  };
+
+  it("names the project of the conversation that requested the command", async () => {
+    const running = await start();
+    const topic = running.conversations.create("Cleanup", false, { kind: "repository", repository: "local:met" }).id;
+    const { id } = await holdFrom(running, topic);
+    expect(projectOf(running, id)).toBe("local:met");
+  });
+
+  it("has no project for a daily conversation", async () => {
+    const running = await start();
+    const topic = running.conversations.create("Cleanup").id;
+    const { id } = await holdFrom(running, topic);
+    expect(projectOf(running, id)).toBeNull();
+  });
+
+  it("follows a later reassignment of the conversation", async () => {
+    const running = await start();
+    const topic = running.conversations.create("Cleanup").id;
+    const { id } = await holdFrom(running, topic);
+    expect(projectOf(running, id)).toBeNull();
+    running.database.connection.prepare("UPDATE conversations SET repository = ? WHERE id = ?").run("local:met", topic);
+    running.conversations.announce(topic);
+    expect(projectOf(running, id)).toBe("local:met");
+  });
+});
