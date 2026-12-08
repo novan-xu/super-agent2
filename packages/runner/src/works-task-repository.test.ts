@@ -25,7 +25,7 @@ describe("a task worker with a repository", () => {
     const works = start({ machine: "pc" });
     works.receive({
       type: "work.task",
-      task: writingTask(40, { engine: "codex", model: "gpt-6-luna", effort: "low", checkout: { repository, account: "novan-xu", commit, ref: null }, environment: { GH_TOKEN: token, GITHUB_TOKEN: token } }),
+      task: writingTask(40, { engine: "codex", model: "gpt-6-luna", effort: "low", checkout: { repository, account: "novan-xu", commit, ref: null }, environment: { GH_TOKEN: token, GITHUB_TOKEN: token, SUPERAGENT2_HUB_VERIFIES: "1" } }),
     });
     const handle = await programs.prompted(1);
     const paths = taskPaths(home, 40, repository);
