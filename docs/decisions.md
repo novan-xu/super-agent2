@@ -5555,6 +5555,15 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   A declared verification command explicitly requests the full suite.
 - **Why:** A worker and its pre-push hook can act on the same commitment, and the hub can still enforce it after a restart or the removal of a declaration.
   Other contributors keep the repository's normal checks.
+
+## 2026-12-09 — Cross-project handovers of direct messages (#656)
+
+- The additional handover permission applies to the latest owner input in the turn when both topics have a project and their projects differ.
+  This keeps an earlier message delivered in the same turn, a daily topic and an unassigned topic under the existing handover rules.
+  A broader permission could also allow moving earlier messages or classifying unassigned topics through a handover.
+- A direct placement first recorded during a handover stores an empty router configuration and rule.
+  This preserves the owner's original placement and later corrections in the routing history without attributing a decision to the composer router.
+  A separate history for direct messages would require joining two sources to review corrections.
 - **Other options:** Prose guidance left hook execution unchanged, and treating account-level Woodpecker credentials as coverage could skip full testing for a repository with no active workflow.
 
 ## 2026-12-09 — Large Agent_wring articles and HTML previews (#653)

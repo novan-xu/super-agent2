@@ -177,7 +177,7 @@ async function seedTransfer(url: string, icon: Buffer): Promise<void> {
   await sent.body?.cancel();
 }
 
-function seedFlows(hub: Hub, project: string): void {
+function seedFlows(hub: Hub, project: string, destination: string): void {
   const confirmed: FlowGraph = {
     nodes: [
       { id: "start", kind: "trigger", title: "每周一早上", trigger: { type: "cron", cron: "0 8 * * 1" } },
@@ -209,6 +209,8 @@ function seedFlows(hub: Hub, project: string): void {
   const conversation = hub.flows.conversation(project);
   hub.conversations.send(conversation, ownerMessage, []);
   hub.conversations.writeConfirmation(conversation, randomUUID(), markdown);
+  const target = hub.conversations.get(destination)!;
+  hub.conversations.writeMoveNotice(conversation, { id: target.id, repository: repositories[0], title: target.title });
   const proposed: FlowDefinition = {
     ...first,
     graph: {
@@ -594,7 +596,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   for (const project of [repositories[0], repositories[1], repositories[2], repositories[5]]) hub.flowProjects.setPinned(project, true);
   if (greenhouse.ok) {
     hub.flowProjects.setPinned(greenhouse.project.id, true);
-    seedFlows(hub, greenhouse.project.id);
+    seedFlows(hub, greenhouse.project.id, hub.tickets.topic(inspection)!);
   }
 
   const adoption = seedAdoption(hub, daily, now);

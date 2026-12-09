@@ -64,7 +64,7 @@ import type { TicketService } from "./tickets.js";
 import { createTopicRouter, type Routing, type RoutingOptions } from "./topic-routing.js";
 import { createTopicContext, type TopicContext } from "./topic-context.js";
 
-import { createTopicCorrections, defaultTopicArchiveMilliseconds, type HandoverDestination, type TopicEdit } from "./topic-corrections.js";
+import { createTopicCorrections, defaultTopicArchiveMilliseconds, type HandoverDestination, type MoveNoticeTarget, type TopicEdit } from "./topic-corrections.js";
 
 export type ConversationEvent = ConversationUpdate | TurnUpdate | (EntryUpdate & StreamEntry) | EntryDelta | BrainUpdate | TopicHistoryUpdate;
 
@@ -131,6 +131,7 @@ export interface ConversationService {
   tidyTopics(prompt: string): void;
   systemNotice(notice: string): void;
   writePromptNotice(id: string, topic: string, notice: string, prompt?: string, source?: string): void;
+  writeMoveNotice(source: string, target: MoveNoticeTarget): string;
   publishPromptNotice(id: string): void;
   writeMailReview(id: string, topic: string, prompt: string): void;
   deliverMailReview(id: string): void;
@@ -390,6 +391,7 @@ function toEntry(row: EntryRow): ConversationEntry {
     case "notice":
       return ConversationEntry.parse({ ...base, kind: "notice", text: body.text, turn: row.turn_id,
         ...(typeof body.source === "string" ? { source: body.source } : {}),
+        ...(body.destinationRepository === undefined ? {} : { destinationRepository: body.destinationRepository }),
         ...(body.ticket === undefined ? {} : { ticket: body.ticket }), ...(body.destination === undefined ? {} : { destination: body.destination }),
         ...(body.start === true ? { start: true } : {}), ...(body.worker === true ? { worker: true } : {}),
         ...(body.screenshots === undefined ? {} : { screenshots: body.screenshots }) });
@@ -633,13 +635,14 @@ export function createConversationService(options: ConversationServiceOptions): 
     ) END AS latest_owner
     FROM ${entrySource} JOIN conversations AS c ON c.id = e.conversation_id`;
   const selectStreamEntry = connection.prepare(`${streamSelect} WHERE e.id = ? AND e.hidden = 0`);
-  const selectStreamPage = connection.prepare(`${streamSelect} WHERE e.hidden = 0 AND e.stream_seq < ? ORDER BY e.stream_seq DESC LIMIT ?`);
+  const aggregateVisible = "(e.kind <> 'notice' OR json_extract(e.body, '$.destinationRepository') IS NULL)";
+  const selectStreamPage = connection.prepare(`${streamSelect} WHERE e.hidden = 0 AND ${aggregateVisible} AND e.stream_seq < ? ORDER BY e.stream_seq DESC LIMIT ?`);
   const scopeFilter = `AND CASE ?
-    WHEN 'code' THEN c.repository IS NOT NULL OR c.needs_repository = 1
-    WHEN 'daily' THEN c.repository IS NULL AND c.needs_repository = 0
+    WHEN 'code' THEN (c.repository IS NOT NULL OR c.needs_repository = 1) AND ${aggregateVisible}
+    WHEN 'daily' THEN c.repository IS NULL AND c.needs_repository = 0 AND ${aggregateVisible}
     ELSE c.repository = ? COLLATE NOCASE END`;
   const selectStreamScoped = connection.prepare(`${streamSelect} WHERE e.hidden = 0 AND e.stream_seq < ? ${scopeFilter} ORDER BY e.stream_seq DESC LIMIT ?`);
-  const selectStreamAfter = connection.prepare(`${streamSelect} WHERE e.hidden = 0 AND e.stream_seq > ? ORDER BY e.stream_seq`);
+  const selectStreamAfter = connection.prepare(`${streamSelect} WHERE e.hidden = 0 AND ${aggregateVisible} AND e.stream_seq > ? ORDER BY e.stream_seq`);
   const selectScopedAfter = connection.prepare(`${streamSelect} WHERE e.hidden = 0 AND e.stream_seq > ? ${scopeFilter} ORDER BY e.stream_seq`);
   const updateBody = connection.prepare("UPDATE conversation_entries SET body = ? WHERE id = ?");
   const markTaken = connection.prepare(
@@ -971,6 +974,12 @@ export function createConversationService(options: ConversationServiceOptions): 
       : { target: capped, repositoryCap: true as const };
   };
 
+  const writeMoveNotice = (source: string, target: MoveNoticeTarget) => writeEntry({
+    conversation: source, kind: "notice", turn: null,
+    body: { text: text("notice.crossProjectMove", { repository: target.repository, topic: target.title || text("conversation.untitled") }),
+      destination: target.id, destinationRepository: target.repository },
+  });
+
   const corrections = createTopicCorrections({
     database: options.database,
     clock,
@@ -980,6 +989,8 @@ export function createConversationService(options: ConversationServiceOptions): 
     topic: rawGet,
     isRouted: (entry) => EntryRow.parse(selectEntry.get(entry)).routing_rule != null,
     createMoveDestination,
+    writeMoveNotice,
+    announceEntry: emitEntry,
     announce,
     historyChanged: (topics) => emit({ type: "topic.history", topics }),
     ticketsChanged: tickets.announce,
@@ -1697,6 +1708,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     writePromptNotice: (id, conversation, notice, prompt, source) => {
       writeEntry({ id, conversation, kind: "notice", turn: null, body: { text: notice, source }, ...(prompt === undefined ? {} : { prompt }) });
     },
+    writeMoveNotice,
     writeMailReview: (id, conversation, prompt) => {
       writeEntry({ id, conversation, kind: "notice", turn: null, body: { text: "", mailReview: true }, prompt, hidden: true });
     },

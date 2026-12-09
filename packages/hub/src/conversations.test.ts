@@ -1202,6 +1202,63 @@ describe("topic context", () => {
       .toEqual([{ owner_placed: null }, { owner_placed: 1 }]);
   });
 
+  it("hands a ticket question from a local project to the ticket topic and leaves a repository-only notice", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const scope = { kind: "repository", repository: "local:met" } as const;
+    const source = service.create("Flows", false, scope).id;
+    const ticket = openTicket(running, undefined, "owner/store");
+    const destination = ticket.conversation!;
+    service.archive(destination);
+    const { link, messages } = connect(running);
+    const project = await pageSocket(running);
+    const all = await pageSocket(running);
+    for (const [watch, subscriptionScope] of [[project, scope], [all, { kind: "code" }]] as const) {
+      watch.socket.send(JSON.stringify({ type: "watch.stream", scope: subscriptionScope }));
+      await until(() => watch.received.some(({ type }) => type === "stream.page"), watch.socket);
+    }
+    const aside = service.send(source, "Use the same wording as the other project in our flow.")!;
+    const request = service.send(source, `Is ticket ${ticketReference(ticket)} still verifying?`)!;
+    const turn = { conversation: source, turn: "ask-about-ticket" };
+    link.receive({ type: "turn.started", ...turn, inputs: [aside.id, request.id], provider: "gpt", model: "model" });
+    expect(service.handover(source, turn.turn, destination, aside.id)).toEqual({ ok: false, error: "conflict" });
+    expect(service.handover(source, turn.turn, service.create("Other flow", false, scope).id)).toEqual({ ok: false, error: "conflict" });
+    expect(service.handover(source, turn.turn, service.create("Daily").id)).toEqual({ ok: false, error: "conflict" });
+    expect((await requestBrainTool(running, "read_ticket", { ticket: ticketReference(ticket) }, turn)).text).toContain(destination);
+    expect((await requestBrainTool(running, "handover", { destination }, turn)).isError).toBe(false);
+    expect(service.get(destination)?.topicState).toBe("active");
+    const notice = service.entries(source).find((entry) => entry.kind === "notice")!;
+    expect(notice).toMatchObject({ destination, destinationRepository: ticket.repository, text: expect.stringContaining("owner/store") });
+    expect(service.entries(source).filter(({ kind }) => kind === "owner")).toEqual([expect.objectContaining({ id: aside.id })]);
+    link.receive({ type: "turn.finished", ...turn, outcome: "interrupted", reason: null });
+    link.receive({ type: "input.withdrawn", conversation: source, input: request.id });
+    const delivered = messages.at(-1);
+    expect(delivered).toMatchObject({ type: "input", conversation: destination, input: { entry: request.id, text: request.text } });
+    if (delivered?.type !== "input") throw new Error("Expected delivery to the ticket topic");
+    const reply = { conversation: destination, turn: "answer-ticket-question" };
+    link.receive({ type: "turn.started", ...reply, inputs: [delivered.input.id], provider: "gpt", model: "model" });
+    expect(service.handover(destination, reply.turn, source)).toEqual({ ok: false, error: "conflict" });
+    link.receive({ type: "text", ...reply, block: "answer", delta: "Verification is in progress." });
+    link.receive({ type: "turn.finished", ...reply, outcome: "completed", reason: null });
+    await until(() => all.received.some((event) => event.type === "stream.entry" && event.entry.kind === "text" && event.topic.id === destination), all.socket);
+    await until(() => project.received.some((event) => event.type === "stream.entry" && event.entry.id === notice.id), project.socket);
+    expect(all.received.some((event) => event.type === "stream.entry" && event.entry.id === notice.id)).toBe(false);
+    for (const page of [service.stream(undefined, 1, scope), service.streamAfter(0, scope)]) {
+      expect(page.entries.map(({ entry }) => entry.id)).toContain(notice.id);
+    }
+    for (const aggregate of [undefined, { kind: "code" }] as const) {
+      for (const page of [service.stream(undefined, undefined, aggregate), service.streamAfter(0, aggregate)]) {
+        expect(page.entries.map(({ entry }) => entry.id)).not.toContain(notice.id);
+        expect(page.entries.find(({ entry }) => entry.id === request.id)?.topic.id).toBe(destination);
+      }
+    }
+    expect(service.move(request.id, source, destination)).toEqual({ ok: true, value: source });
+    expect(running.database.connection.prepare("SELECT * FROM routing_decisions WHERE entry = ?").get(request.id)).toMatchObject({
+      placed_in: source, owner_placed: 1, rule: null, configuration: null,
+      brain_moved_to: destination, brain_moved_at: clock.now(), moved_to: source, brain_overridden: 1,
+    });
+  });
+
   it("sends the routing rule and a clipped candidate summary on first delivery and reconnect", async () => {
     const running = await start();
     const service = running.conversations;

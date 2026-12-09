@@ -963,6 +963,7 @@ export const messages = {
   "notice.lightTaskLog": "查看运行日志",
   "notice.taskPending": "任务：{title}",
   "notice.taskStarted": "工单 {ticket} 已开始",
+  "notice.crossProjectMove": "这条消息属于 {repository}，已移到「{topic}」。",
   "notice.taskProgress": "工单 {ticket}：",
   "notice.taskOpen": "查看工单",
   "notice.taskStart": "开始或查看",
