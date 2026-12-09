@@ -1093,7 +1093,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       {
         name: "handover",
         title: "Hand over an owner message",
-        description: "Move the latest owner message or the given message ID in this turn, with attachments and quote. Set ownerRequested for an explicit move. The turn stops and the destination answers.",
+        description: "Move an owner message from this turn with its attachments and quote. Use an existing topic ID when the latest message clearly belongs to another repository or local project. Set ownerRequested only for an explicit move request. The turn stops and the destination answers.",
         inputSchema: z.toJSONSchema(HandoverArguments, { io: "input" }),
       },
       ...(options.tickets === undefined ? [] : ticketDefinitions(agentWring, options.tickets.files !== undefined && options.attachments !== undefined)),

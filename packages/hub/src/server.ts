@@ -1368,7 +1368,9 @@ export function createHubServer(options: HubServerOptions): HubServer {
           if (watched.has(event.topic.id)) {
             send({ type: "entry", entry: event.entry });
           }
-          if (watchingStream !== undefined && (watchingStream.scope === undefined || topicInScope(event.topic, watchingStream.scope))) {
+          const moveNotice = event.entry.kind === "notice" && event.entry.destinationRepository !== undefined;
+          if (watchingStream !== undefined && (!moveNotice || watchingStream.scope?.kind === "repository")
+            && (watchingStream.scope === undefined || topicInScope(event.topic, watchingStream.scope))) {
             send({ ...event, type: "stream.entry", ...streamTag() });
           }
         } else if (event.type !== "delta" || watched.has(event.conversation)) {

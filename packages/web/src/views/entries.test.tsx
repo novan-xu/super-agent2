@@ -35,6 +35,13 @@ it("labels an inbox message with its source and treats its text as plain text", 
 });
 
 describe("a delivery in the conversation", () => {
+  it("links a cross-project move notice to the destination topic in its repository", () => {
+    const entry = { id: "move", conversation: id, seq: 1, at, kind: "notice" as const, turn: null,
+      text: "Moved to Store", destination: "store-topic", destinationRepository: "owner/store" };
+    const html = renderToString(<StreamEntry item={{ kind: "entry", key: entry.id, entry, lead: false, live: false }} thisYear={2026} />);
+    expect(html).toContain('href="/code/store-topic?repository=owner%2Fstore"');
+  });
+
   it("links a daily task to its start card and a source notice to its daily topic", () => {
     const notice = { id: "n1", conversation: id, seq: 1, at, kind: "notice" as const, turn: null, text: "等待开始：翻译", ticket: 4, start: true as const };
     const card = renderToString(<StreamEntry item={{ kind: "entry", key: "n1", entry: notice, lead: false, live: false }} thisYear={2026} />);

@@ -290,7 +290,12 @@ A worker does the same, decided by the hub.
   A new topic also gets its possible match's ID, title and up to 320 characters of the match's summary when there is a candidate.
 - The brain can hand a routed message over to an existing topic or open one with a title in the owner's language.
   It does so only when the destination is clear and answers in the current topic when unsure.
-  Owner-placed messages require an explicit owner request.
+  The brain can also hand over the latest owner-placed message when it clearly belongs to an existing topic in a different repository or local project.
+  A question about a specific ticket goes to that ticket's topic.
+  An ambiguous reference or a passing mention stays in the source topic.
+  Other owner-placed messages require an explicit owner request to move.
+  A handover of a direct message records its original topic as an owner placement with no router configuration or rule.
+  A cross-project brain handover leaves a linked notice in the source topic and its repository stream, visible only there.
   The hub allows each message one brain handover and omits the routing note after it.
 - The hub keeps an input in `pending_topic_inputs` while it routes it.
   If the hub restarts before routing completes, the input is routed at startup with the bigram configuration and the decision records that it was recovered.

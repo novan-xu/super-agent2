@@ -1945,6 +1945,45 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE ticket_attempts ADD COLUMN verified_branch TEXT;
     `,
   },
+  {
+    version: 106,
+    sql: `
+      ALTER TABLE routing_decisions RENAME TO previous_routing_decisions;
+      CREATE TABLE routing_decisions (
+        entry TEXT PRIMARY KEY,
+        decided_at INTEGER NOT NULL,
+        scope TEXT NOT NULL CHECK (scope IN ('daily', 'code', 'repository')),
+        candidates INTEGER NOT NULL,
+        configuration TEXT CHECK (configuration IN ('model', 'bigram')),
+        fallback_reason TEXT,
+        rule TEXT CHECK (rule IN ('a', 'e', 'b', 'c', 'd')),
+        topic TEXT,
+        placed_in TEXT NOT NULL,
+        best_topic TEXT,
+        best_score REAL,
+        runner_up_score REAL,
+        shadow_configuration TEXT CHECK (shadow_configuration IN ('model', 'bigram')),
+        shadow_rule TEXT CHECK (shadow_rule IN ('a', 'e', 'b', 'c', 'd')),
+        shadow_topic TEXT,
+        shadow_best_topic TEXT,
+        shadow_best_score REAL,
+        shadow_runner_up_score REAL,
+        moved_to TEXT,
+        moved_at INTEGER,
+        owner_changed INTEGER NOT NULL DEFAULT 0 CHECK (owner_changed IN (0, 1)),
+        owner_placed INTEGER CHECK (owner_placed IN (0, 1)),
+        brain_moved_to TEXT,
+        brain_moved_at INTEGER,
+        brain_overridden INTEGER NOT NULL DEFAULT 0 CHECK (brain_overridden IN (0, 1)),
+        repository_cap INTEGER NOT NULL DEFAULT 0 CHECK (repository_cap IN (0, 1)),
+        brain_repository_cap INTEGER NOT NULL DEFAULT 0 CHECK (brain_repository_cap IN (0, 1)),
+        CHECK ((rule IS NOT NULL AND configuration IS NOT NULL) OR (owner_placed IS 1 AND rule IS NULL AND configuration IS NULL))
+      ) STRICT;
+      INSERT INTO routing_decisions SELECT * FROM previous_routing_decisions;
+      DROP TABLE previous_routing_decisions;
+      CREATE INDEX routing_decisions_by_time ON routing_decisions (decided_at);
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

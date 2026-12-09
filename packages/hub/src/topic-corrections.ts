@@ -8,6 +8,7 @@ export const defaultTopicArchiveMilliseconds = 2 * 60 * 60 * 1_000;
 
 export type TopicEdit<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: "not_found" | "conflict" };
 export type HandoverDestination = string | { readonly title: string };
+export type MoveNoticeTarget = { id: string; title: string; repository: string };
 
 const missing = { ok: false, error: "not_found" } as const;
 const conflict = { ok: false, error: "conflict" } as const;
@@ -33,6 +34,8 @@ interface TopicCorrectionsOptions {
   readonly topic: (id: string) => Conversation | undefined;
   readonly isRouted: (entry: string) => boolean;
   readonly createMoveDestination: (entry: string, at: number, title?: string) => { target: string; repositoryCap?: true };
+  readonly writeMoveNotice: (source: string, target: MoveNoticeTarget) => string;
+  readonly announceEntry: (id: string) => void;
   readonly announce: (id: string) => void;
   readonly historyChanged: (topics: string[]) => void;
   readonly ticketsChanged: (ids: number[]) => void;
@@ -104,7 +107,13 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       body = json_remove(body, '$.possibleMatch') WHERE id = ?
   `);
   const correctRouting = connection.prepare("UPDATE routing_decisions SET moved_to = ?, moved_at = ?, brain_overridden = (brain_moved_at IS NOT NULL) WHERE entry = ?");
-  const correctBrainRouting = connection.prepare("UPDATE routing_decisions SET brain_moved_to = ?, brain_moved_at = ?, brain_repository_cap = ? WHERE entry = ?");
+  const correctBrainRouting = connection.prepare(`
+    INSERT INTO routing_decisions (entry, decided_at, scope, candidates, placed_in, owner_placed, brain_moved_to, brain_moved_at, brain_repository_cap)
+    SELECT e.id, e.created_at, CASE WHEN c.repository IS NOT NULL THEN 'repository' WHEN c.needs_repository THEN 'code' ELSE 'daily' END,
+      0, c.id, 1, ?, ?, ? FROM conversation_entries e JOIN conversations c ON c.id = e.conversation_id WHERE e.id = ?
+    ON CONFLICT(entry) DO UPDATE SET brain_moved_to = excluded.brain_moved_to, brain_moved_at = excluded.brain_moved_at,
+      brain_repository_cap = excluded.brain_repository_cap
+  `);
   const activate = connection.prepare("UPDATE conversations SET topic_state = 'active', activity_at = max(activity_at, ?), updated_at = ? WHERE id = ?");
   const saveMerge = connection.prepare("INSERT INTO topic_merges (id, source, destination, operation) VALUES (?, ?, ?, ?)");
   const selectMerge = connection.prepare("SELECT * FROM topic_merges WHERE id = ? ORDER BY rowid");
@@ -319,7 +328,9 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
 
   const move = (
     id: string, destinationId: TopicMove["destination"],
-    { expectedSource, title, byBrain = false }: { expectedSource?: string | undefined; title?: string; byBrain?: boolean } = {},
+    { expectedSource, title, byBrain = false, crossProject }: {
+      expectedSource?: string | undefined; title?: string; byBrain?: boolean; crossProject?: MoveNoticeTarget | undefined;
+    } = {},
   ): TopicEdit<string> => {
     const row = selectOwner.get(id);
     const destination = destinationId === null ? null : resolve(destinationId);
@@ -338,9 +349,10 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
     const moved = transaction(() => {
       const { target, repositoryCap } = destination === null ? options.createMoveDestination(id, now, title) : { target: destination };
       saveTransfer.run(id, source, owner.delivery_id ?? id, Number(owner.turn_id !== null));
-      moveEntry.run(target, target, randomUUID(), Number(byBrain), id);
       if (byBrain) correctBrainRouting.run(target, now, Number(repositoryCap === true), id);
       else correctRouting.run(target, now, id);
+      moveEntry.run(target, target, randomUUID(), Number(byBrain), id);
+      const notice = crossProject && options.writeMoveNotice(source, crossProject);
       if (owner.turn_id !== null) {
         revoke.run(owner.turn_id, source);
         if (clearSummary.run(owner.turn_id).changes > 0) {
@@ -349,13 +361,14 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       }
       activate.run(now, now, target);
       incrementRevision.run();
-      return { target, transfer: Transfer.parse(transferOf.get(id)), archived: archiveMovedSource(source) };
+      return { target, transfer: Transfer.parse(transferOf.get(id)), archived: archiveMovedSource(source), notice };
     });
     if (moved.archived) {
       options.announce(source);
     }
     options.announce(moved.target);
     options.historyChanged([source, moved.target]);
+    if (moved.notice !== undefined) options.announceEntry(moved.notice);
     withdraw(moved.transfer);
     options.deliverTopic(source);
     return success(moved.target);
@@ -420,18 +433,25 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       }
     },
     handover: (source: string, turn: string, destination: HandoverDestination, message?: string, ownerRequested = false): TopicEdit<string> => {
-      if (typeof destination === "string" && resolve(destination) === source) {
+      const targetId = typeof destination === "string" ? resolve(destination) : undefined;
+      if (targetId === source) {
         return conflict;
       }
-      const input = selectInput.get(turn, source, message ?? null, message ?? null);
+      const latest = selectInput.get(turn, source, null, null);
+      const input = message === undefined || message === latest?.id ? latest : selectInput.get(turn, source, message, message);
       if (input === undefined) {
         return conflict;
       }
       const { id, handed_over } = HandoverInput.parse(input);
-      if (handed_over === 1 || (!ownerRequested && !options.isRouted(id))) {
+      const target = targetId === undefined ? undefined : options.topic(targetId);
+      const from = options.topic(source)?.repository;
+      const crossProject = from != null && target?.repository != null && from.toLowerCase() !== target.repository.toLowerCase()
+        ? { id: target.id, title: target.title, repository: target.repository } : undefined;
+      const latestCrossProject = crossProject !== undefined && id === latest?.id;
+      if (handed_over === 1 || (!ownerRequested && !latestCrossProject && !options.isRouted(id))) {
         return conflict;
       }
-      const moved = typeof destination === "string" ? move(id, destination, { byBrain: true })
+      const moved = typeof destination === "string" ? move(id, destination, { byBrain: true, crossProject })
         : move(id, null, { byBrain: true, title: destination.title });
       return moved.ok ? success(id) : moved;
     },
