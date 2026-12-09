@@ -175,6 +175,14 @@ describe("reported model input capacity", () => {
 });
 
 describe("Codex through its app server", () => {
+  it("reports both paths of a file move from the completed patch", async () => {
+    const adapter = codexAdapter(settings(writeFake(directory, "codex.mjs", fakeCodexSource), "gpt-6-astra", "high"));
+    const log = new EventLog();
+    track(adapter.open(options(null), log.listener)).start("move file");
+    await log.ended();
+    expect(log.events).toContainEqual({ type: "tool.finished", call: "patch", ok: true, output: null, writtenPaths: ["a.txt", "b.txt"] });
+  });
+
   it("starts a full-access thread with the hub's tools and streams the turn", async () => {
     const adapter = codexAdapter(settings(writeFake(directory, "codex.mjs", fakeCodexSource), "gpt-6-astra", "high"));
     const log = new EventLog();

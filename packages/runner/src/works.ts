@@ -17,6 +17,7 @@ import {
   type WorkerAdapter,
   writeRootsVariable,
   type WriteBoundary,
+  toolTargets,
 } from "@super-agent2/programs";
 import {
   adoptionCounts,
@@ -88,7 +89,7 @@ import { expandModules } from "./modules.js";
 import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
 import { compareWithInventory, commitAdoption, finishAdoption, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
 import { type AdoptionPlace, antigravityTaskPaths, checkTaskHandback, clearOutput, inputFolder, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
-import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun } from "./local-project-run.js";
+import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun, rememberWorkerWrites } from "./local-project-run.js";
 import { type CheckOptions, type CommandRunner, defaultCommandRunner, projectCheck } from "./local-project-check.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
 
@@ -240,6 +241,21 @@ export function attachmentFile(folder: string, attachment: Attachment): string {
 interface Asked {
   readonly resolve: (part: AttachmentPart) => void;
   readonly reject: (error: Error) => void;
+}
+
+function fileToolTargets(name: string, input: string): string[] {
+  try {
+    const args = JSON.parse(input);
+    if (args === null || typeof args !== "object" || Array.isArray(args)) return [];
+    if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(name)) return toolTargets(name, args) ?? [];
+    if (["write", "edit", "write_file", "edit_file"].includes(name)) {
+      const path = args.path ?? args.file_path ?? args.Path;
+      if (typeof path === "string") return [path];
+    }
+  } catch {
+    return [];
+  }
+  return [];
 }
 
 interface Work {
@@ -1134,6 +1150,8 @@ export function createWorks(options: WorksOptions): Works {
     }
   };
 
+  const pendingWrites = new WeakMap<ProgramHandle, Map<string, string[]>>();
+
   const onProgram = (work: Work, handle: ProgramHandle, event: ProgramEvent) => {
     if (work.handle !== handle || work.record.ended || work.stopping) {
       return;
@@ -1157,14 +1175,26 @@ export function createWorks(options: WorksOptions): Works {
         if (!work.ran) {
           reportRan(work, undefined, undefined);
         }
+        if (work.record.local) {
+          const paths = fileToolTargets(event.name, event.input);
+          if (paths.length) {
+            const pending = pendingWrites.get(handle) ?? new Map<string, string[]>();
+            pending.set(event.call, paths);
+            pendingWrites.set(handle, pending);
+          }
+        }
         emit(work, { kind: "tool.started", call: event.call, name: event.name, input: event.input });
         return;
       case "tool.output":
         emit(work, { kind: "tool.output", call: event.call, delta: event.delta });
         return;
-      case "tool.finished":
+      case "tool.finished": {
+        const pending = pendingWrites.get(handle);
+        if (event.ok && work.record.local) rememberWorkerWrites(work.record.local, event.writtenPaths ?? pending?.get(event.call) ?? []);
+        pending?.delete(event.call);
         emit(work, { kind: "tool.finished", call: event.call, output: event.output, ok: event.ok });
         return;
+      }
       case "turn.finished": {
         work.turn = false;
         if (!work.ran) {

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git } from "./git.js";
 import { decisionProblems, matchesPattern, projectCheck, runCheck } from "./local-project-check.js";
 import { projectCli } from "./local-project-cli.js";
-import { finishLocalRun, type LocalRunState, logTexts, openLocalRun, readManifest, runChanges } from "./local-project-run.js";
+import { finishLocalRun, type LocalRunState, logTexts, openLocalRun, readManifest, rememberWorkerWrites, runChanges } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { projectGitProgram, withProjectGit } from "./project-git.js";
 
@@ -178,6 +178,7 @@ describe("the run check", () => {
     write("notes.txt", "stray\n");
     write(`${eps}/config/extra.json`, "{}\n");
     write(`${stn}/runs/note.md`, "Other workstream.\n");
+    rememberWorkerWrites(state, [`${stn}/runs/note.md`]);
     expect(failures(await checkRun(state))["writable-paths"]).toEqual([
       "AGENTS.md: changed, but it is read-only (AGENTS.md); the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report",
       "01_EPS drawings/config/extra.json: added, but it is read-only (01_EPS drawings/config/**)",
@@ -218,6 +219,7 @@ describe("the run check", () => {
     write("04_door location/owner.md", "Owner material.\n");
     const state = await passingRun();
     write("04_door location/result.md", "Not mine.\n");
+    rememberWorkerWrites(state, ["04_door location/result.md"]);
     expect(failures(await checkRun(state))["writable-paths"]).toEqual([
       "04_door location/result.md: added, but it belongs to the workstream door-location, and a run changes only its own workstream",
     ]);

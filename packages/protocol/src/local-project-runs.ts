@@ -215,6 +215,7 @@ export const LocalRunRecord = z.object({
   failures: z.array(LocalRunFailure).max(localRunFailureLimit).optional(),
   sources: z.array(LocalSourceUse).max(100).optional(),
   writeBacks: z.array(SourceWriteBack).optional(),
+  excludedPaths: z.array(z.string().min(1)).optional(),
   protectedChanges: z.array(LocalProtectedChange).optional(),
 });
 export type LocalRunRecord = z.infer<typeof LocalRunRecord>;

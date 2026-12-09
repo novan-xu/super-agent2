@@ -7,7 +7,7 @@ import { checkReport, localCheckScript, localCheckScriptPath, LocalProjectFile, 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git } from "./git.js";
 import { projectCheck } from "./local-project-check.js";
-import { finishLocalRun, type LocalRunState, openLocalRun, readRunLock, releaseLocalRun } from "./local-project-run.js";
+import { finishLocalRun, type LocalRunState, openLocalRun, readRunLock, releaseLocalRun, rememberWorkerWrites } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { systemDeclaredReader } from "./local-projects.js";
 import { latestCopy } from "./local-project-sources.js";
@@ -102,6 +102,43 @@ describe("runs in workstreams", () => {
     expect(secondFiles.every((file) => file.startsWith(stn) || file.startsWith(".superagent2/") || file.startsWith("inputs/_sources/"))).toBe(true);
     expect(secondFiles).toContain(`${stn}/tools/check-surfaces.mjs`);
     expect(git("status", "--porcelain")).toBe("");
+  });
+
+  it("commits its own work while an outside tool and the owner change an unlocked neighbour", async () => {
+    const previous = readFileSync(new URL("../test/fixtures/local-check-before-workstream-scope.mjs", import.meta.url), "utf8");
+    write(localCheckScriptPath, previous);
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Use the previous standard check");
+    const existing = `${stn}/inputs/existing.dwg`;
+    write(existing, "original");
+    const state = await opened(1, "eps");
+    expect(readFileSync(join(path, localCheckScriptPath), "utf8")).toBe(localCheckScript);
+    workIn(eps, "The elevations are drawn.");
+    const method = `${stn}/docs/method.md`;
+    const drawing = `${stn}/inputs/raw/plan.dwg`;
+    const output = `${stn}/runs/20261203-0915_outside/output.txt`;
+    const config = `${stn}/config/draft.json`;
+    write(method, "First sentence. Second sentence.\n");
+    git("add", "--", method);
+    write(existing, "modified drawing");
+    write(drawing, "new drawing");
+    write(output, "in progress");
+    write(config, "{");
+    const before = git("status", "--porcelain", "--ignored", "-uall", "--", stn);
+    const unfinished = join(eps, "runs", "20261203-0916_unfinished");
+    mkdirSync(join(path, unfinished));
+    const refused = await finished(state);
+    expect(refused.ok ? "" : checkReport(refused.checks)).toContain(`${unfinished}: no run.json`);
+    rmSync(join(path, unfinished), { recursive: true });
+    const result = await finished(state);
+    if (!result.ok) throw new Error(checkReport(result.checks));
+    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    expect(record.excludedPaths).toEqual([method, existing, drawing, output, config].sort());
+    expect(JSON.stringify(result.summary)).not.toContain(stn);
+    expect(git("show", "--name-only", "--format=", "HEAD")).not.toContain(stn);
+    expect(git("status", "--porcelain", "--ignored", "-uall", "--", stn)).toBe(before);
+    expect(readFileSync(join(path, output), "utf8")).toBe("in progress");
+    const full = await projectCheck(path, options);
+    expect(full.find((check) => check.name === "project-command")?.problems.join("\n")).toContain("no run.json");
   });
 
   it("reports unrecorded runs without their own lock and validates existing records", async () => {
@@ -220,6 +257,7 @@ describe("runs in workstreams", () => {
     const other = await opened(2, "eps");
     workIn(eps, "Done.");
     write(`${folder}/stray.md`, "Not mine.\n");
+    rememberWorkerWrites(other, [`${folder}/stray.md`]);
     const blocked = await finished(other);
     expect(blocked.ok ? "" : checkReport(blocked.checks)).toContain(`${folder}/stray.md: added, but it belongs to the workstream test-folder`);
   });
@@ -237,6 +275,7 @@ describe("runs in workstreams", () => {
     const state = await opened(1, "eps");
     workIn(eps, "Done.");
     write(`${stn}/docs/notes.md`, "Not mine.\n");
+    rememberWorkerWrites(state, [`${stn}/docs/notes.md`]);
     write("shared/grid.csv", "A,1\n");
     const result = await finished(state);
     const report = result.ok ? "" : checkReport(result.checks);
@@ -261,11 +300,14 @@ describe("runs in workstreams", () => {
     ]);
   });
 
-  it("checks the write-back backup on retry and commits even after the owner saves the original again", async () => {
-    const target = "inputs/registered/model.txt";
+  it.each([
+    { target: "inputs/registered/model.txt", inScope: true },
+    { target: `${stn}/inputs/registered/model.txt`, inScope: false },
+  ])("checks the backup on retry and preserves the commit scope after an owner save to $target", async ({ target, inScope }) => {
     write(target, "original");
     const declaration = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
     write(localProjectFile, JSON.stringify({ ...declaration, sources: [...declaration.sources, { name: "local-model", kind: "file", path: target }] }));
+    git("add", "--", target);
     git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register the model");
     const state = await opened(1, "eps");
     const context = { ...state, receipts: join(root, "runner") };
@@ -282,9 +324,11 @@ describe("runs in workstreams", () => {
     write(writes[0]!.backup, "original");
     const result = await finish();
     expect(result.ok ? "" : checkReport(result.checks)).toBe("");
-    expect(git("show", `HEAD:${target}`)).toBe("saved after write-back");
+    expect(git("show", `HEAD:${target}`)).toBe(inScope ? "saved after write-back" : "original");
+    expect(readFileSync(join(path, target), "utf8")).toBe("saved after write-back");
     const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
     expect(record.writeBacks).toEqual(writes);
+    expect(record.excludedPaths ?? []).toEqual(inScope ? [] : [target]);
     expect(record.protectedChanges).toMatchObject([
       { path: join(path, target), before: { hash: writes[0]!.before }, after: { hash: createHash("sha256").update("saved after write-back").digest("hex") } },
     ]);
