@@ -27,7 +27,7 @@ const titleLength = 80;
 const bodyLength = 160;
 
 function clip(value: string, length: number): string {
-  const characters = [...value];
+  const characters = [...value.slice(0, length * 2 + 1)];
   return characters.length <= length ? value : `${characters.slice(0, length - 1).join("")}${ellipsis}`;
 }
 

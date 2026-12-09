@@ -31,6 +31,8 @@ export type WorkFailure = z.infer<typeof WorkFailure>;
 
 export const filePartBytes = 8 * 1024 * 1024;
 
+const TextFiles = z.object({ en: z.string().min(1), zh: z.string().min(1) });
+
 export const DeliveryFileName = z
   .string()
   .regex(/^[^/\\:*?"<>|\u0000-\u001f]{1,120}$/u)
@@ -89,6 +91,8 @@ export const WorkEvent = z.discriminatedUnion("kind", [
     outcome: TaskOutcome.optional(),
     commit: z.string().optional(),
     text: z.string().nullable(),
+    textZh: z.string().min(1).optional(),
+    textFiles: TextFiles.optional(),
     files: z.array(DeliveredFile),
     report: GeneratedText,
     products: ArticleProducts.optional(),
@@ -385,7 +389,7 @@ export const TaskHandback = z.preprocess(
   z.object({
     outcome: TaskOutcome.default("done"),
     report: GeneratedText,
-    text: z.string().min(1).nullable().optional(),
+    text: z.union([z.string().min(1), TextFiles]).nullable().optional(),
     files: z.array(z.string().min(1)).default([]),
     products: ArticleProducts.optional(),
     decisions: z.array(Decision).default([]),

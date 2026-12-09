@@ -2027,7 +2027,7 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
       }
       const required = aggregate ? [
         ".day", ".msg--me .topic-label", ".sent-quote", ".att-image img", ".msg-text li code", ".msg-text li a",
-        ".sysline--note", ".delivery .msg-files", ".msg--brain .msg-who a.message-quote", ".conversation-chains .start-actions",
+        ".sysline--note", ".delivery .msg-files", ".chat-message:has(.msg-who a.message-quote) .chat-message-row .msg-text", ".conversation-chains .start-actions",
         ".conversation-hold", ".question-card", ".brain-status", ".sysline-reason",
       ] : [];
       for (const selector of [...required, ".chat-message.msg--me:has(.msg-text) .chat-meta .message-quote:not([aria-haspopup])", ".chat-meta button[aria-haspopup]"]) {

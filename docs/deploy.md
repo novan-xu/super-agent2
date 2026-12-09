@@ -555,7 +555,9 @@ The brain and hub containers must reach the endpoint directly through the NAS ne
 For article delivery, configure a worker-enabled server named `Agent_wring` (case-insensitive) with an MCP URL ending in `/mcp`.
 The hub replaces that suffix with `/products/<product_id>/article.html` and uses the same bearer token.
 The Agent_wring service must support HTML input in `save_article` and expose the authenticated article endpoint from novan-xu/Agent_wring#28.
-The existing 5 MiB HTML preview limit applies to each delivered page, including embedded images.
+The hub can deliver each saved HTML page up to 100 MiB, including embedded images.
+Pages up to 64 MiB open in the HTML viewer, and larger delivered pages are available for download.
+The browser source view remains available for pages up to 5 MiB.
 
 ## Historical mail filter dry run
 

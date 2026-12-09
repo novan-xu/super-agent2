@@ -628,23 +628,25 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         lightDelivery: (ticket, attempt, event) => {
           if (ticket.conversation === null) throw new Error("A light task must have a conversation.");
           const article = isAgentWringWriting(ticket);
-          const delivered = ticket.light === "agent_wring" && !article ? [] : event.files;
+          const flow = flowRuns.flowOf(ticket.id);
+          const delivered = event.files;
+          const ownerText = !article && (flow === undefined || event.textZh !== undefined) ? deliveredText(event, "zh") : null;
           if (delivered.length > 0) {
-            storeLightTransfer(ticket.id, attempt, ticket.title.zh, article ? "" : event.text ?? event.report.zh, delivered,
+            storeLightTransfer(ticket.id, attempt, ticket.title.zh, article ? "" : ownerText ?? (flow === undefined ? null : event.text) ?? event.report.zh, delivered,
               (part) => files.stagedPath(ticket.id, attempt, part), clock.now());
           }
           const entry = told.writeDelivery(ticket.conversation, {
             ticket: ticket.id, title: ticket.title, report: article ? undefined : event.report,
-            text: article ? null : ticket.light === "agent_wring" && event.text !== null ? `${event.report.zh}\n\n${event.text}` : deliveredText(event),
+            text: article ? null : deliveredText(event),
+            ...(ownerText === null ? {} : { textZh: ownerText }),
             files: delivered.map(({ name, size }) => ({ name, size })), light: true, prompt: "",
           });
           return () => {
             told.announceEntry(entry);
             if (delivered.length > 0) server?.transferChanged();
-            const flow = flowRuns.flowOf(ticket.id);
             const topic = ticket.conversation === null ? undefined : told.get(ticket.conversation);
             if (flow !== undefined) push?.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, text("push.run.delivered"), flow, ticket.id));
-            else if (topic !== undefined) push?.notify(ticket.scheduleRun === undefined ? "lightTasks" : "schedules", lightPayload(ticket, event.report.zh || text("push.light.delivered"), topicAddress(topic, entry)));
+            else if (topic !== undefined) push?.notify(ticket.scheduleRun === undefined ? "lightTasks" : "schedules", lightPayload(ticket, ownerText ?? event.report.zh, topicAddress(topic, entry)));
           };
         },
         report: (report) => loop?.failed(report),

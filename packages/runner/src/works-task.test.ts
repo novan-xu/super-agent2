@@ -105,6 +105,18 @@ describe("a task worker on the runner", () => {
     expect(existsSync(workPaths(home, repository, 20).worktree)).toBe(false);
   });
 
+  it("asks the light-task worker for two text files and sends both language copies", async () => {
+    const works = start();
+    works.receive({ type: "work.task", task: writingTask(20, { light: true }) });
+    const handle = await programs.prompted(1);
+    expect(handle.prompts[0]).toContain('{"en":"result.en.md","zh":"result.zh.md"}');
+    writeOutput(20, { "result.en.md": "The notice is ready.\n", "result.zh.md": "通知已准备好。\n" }, {
+      text: { en: "result.en.md", zh: "result.zh.md" }, summary,
+    });
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    expect(await ended(20)).toMatchObject({ kind: "delivered", text: "The notice is ready.\n", textZh: "通知已准备好。\n", files: [] });
+  });
+
   it("delivers only files when there is no text, and tells the worker what is wrong with a hand-back", async () => {
     const works = start();
     works.receive({ type: "work.task", task: writingTask(21) });

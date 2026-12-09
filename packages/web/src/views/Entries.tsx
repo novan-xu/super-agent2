@@ -113,19 +113,21 @@ export interface DeliveryBodyProps {
 export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, at, text: body, report = null, files, topic, action }: DeliveryBodyProps) {
   const preview = useFilePreview();
   const viewFiles = files.map(file => ({ ...file, mime: "", url: ticketFilePath(ticket, file.name) }));
+  const message = body ?? report;
+  const content = message === null ? null : (
+    <div className={light === true || body === null ? "msg-text" : "msg-text delivery-text"}><Markdown text={message} preserveBreaks /></div>
+  );
   return (
-    <div className={light === true ? "msg msg--brain" : "msg delivery"}>
+    <div className={light === true ? "msg msg--brain chat-message" : "msg delivery"}>
       <div className="msg-who">
         {light === true ? null : <Icon name="doc" />}
         <strong>{title}</strong>
         <span className="num">{clockOf(at)}</span>
         {topic}
         {light === true ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button message-quote" href={ticketAddress(ticket)} aria-label={text("notice.lightTaskLog")} title={text("notice.lightTaskLog")}><Icon name="doc" size={16} /></a> : null}
-        {action}
+        {light === true && content !== null ? null : action}
       </div>
-      {body === null && report === null ? null : (
-        <div className={body === null ? "msg-text" : "msg-text delivery-text"}><Markdown text={body ?? report ?? ""} preserveBreaks /></div>
-      )}
+      {light === true && content !== null ? <div className="chat-message-row"><div className="chat-actions">{action}</div>{content}</div> : content}
       {files.length === 0 ? null : (
         <div className="msg-files">
           {files.map((file, index) => (
@@ -142,7 +144,7 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
 });
 
 function Delivery({ entry, topic, action }: { readonly entry: DeliveryEntry; readonly topic?: ReactNode; readonly action?: ReactNode }) {
-  return <DeliveryBody ticket={entry.ticket} light={entry.light} title={entry.title.zh} at={entry.at} text={entry.text} report={entry.report?.zh ?? null} files={entry.files} topic={topic} action={action} />;
+  return <DeliveryBody ticket={entry.ticket} light={entry.light} title={entry.title.zh} at={entry.at} text={entry.textZh ?? entry.text} report={entry.report?.zh ?? null} files={entry.files} topic={topic} action={action} />;
 }
 
 function Notice({ entry, topic, action }: { readonly entry: NoticeEntry; readonly topic?: ReactNode; readonly action?: ReactNode }) {

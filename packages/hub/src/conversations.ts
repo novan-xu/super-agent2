@@ -191,6 +191,7 @@ export interface Delivery {
   readonly ticket: number;
   readonly title: GeneratedText;
   readonly text: string | null;
+  readonly textZh?: string | undefined;
   readonly report?: GeneratedText | undefined;
   readonly files: readonly DeliveryFile[];
   readonly prompt: string;
@@ -401,6 +402,7 @@ function toEntry(row: EntryRow): ConversationEntry {
         title: body.title,
         light: body.light,
         text: body.text ?? null,
+        ...(body.textZh === undefined ? {} : { textZh: body.textZh }),
         report: body.report ?? null,
         files: body.files,
       });
@@ -531,7 +533,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     )
     SELECT coalesce((
       SELECT substr(coalesce(
-        nullif(trim(json_extract(body, '$.text')), ''), json_extract(body, '$.attachments[0].name'),
+        nullif(trim(json_extract(body, '$.textZh')), ''), nullif(trim(json_extract(body, '$.text')), ''), json_extract(body, '$.attachments[0].name'),
         json_extract(body, '$.report.zh'), json_extract(body, '$.title.zh'), json_extract(body, '$.questions[0].prompt'),
         ''
       ), 1, 240)
@@ -1452,7 +1454,7 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const deliveryEntry = (conversation: string, delivery: Delivery): NewEntry => ({
     conversation, kind: "delivery", turn: null,
-    body: { ticket: delivery.ticket, title: delivery.title, text: delivery.text, report: delivery.report ?? null, files: delivery.files, light: delivery.light },
+    body: { ticket: delivery.ticket, title: delivery.title, text: delivery.text, textZh: delivery.textZh, report: delivery.report ?? null, files: delivery.files, light: delivery.light },
     ...(delivery.light === true ? {} : { prompt: delivery.prompt }),
   });
 
