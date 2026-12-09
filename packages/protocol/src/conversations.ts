@@ -126,6 +126,7 @@ export const DeliveryEntry = z.object({
   ticket: z.number().int().positive(),
   title: GeneratedText,
   text: z.string().nullable(),
+  textZh: z.string().min(1).optional(),
   report: GeneratedText.nullable().default(null),
   files: z.array(DeliveryFile),
 });

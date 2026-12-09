@@ -1,4 +1,5 @@
 import { act } from "react";
+import { HTML_PREVIEW_BYTES, TEXT_BYTES } from "@super-agent2/catalog";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { FileViewer } from "./FileViewer.js";
@@ -21,6 +22,30 @@ it("renders a sandboxed HTML document and switches to its original source", asyn
     expect(host.querySelector("pre")?.textContent).toBe(source);
     await act(async () => host.querySelector<HTMLButtonElement>(".fv-toggle")!.click());
     expect(host.querySelector("iframe")?.getAttribute("sandbox")).toBe("");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  { name: "article.html", mime: "text/html", size: HTML_PREVIEW_BYTES, preview: "iframe" },
+  { name: "article.html", mime: "text/html", size: HTML_PREVIEW_BYTES + 1, preview: ".fv-fallback a[download]" },
+  { name: "notes.txt", mime: "text/plain", size: TEXT_BYTES, preview: "pre" },
+  { name: "notes.txt", mime: "text/plain", size: TEXT_BYTES + 1, preview: ".fv-fallback a[download]" },
+])("shows $preview for $name of $size bytes", async ({ name, mime, size, preview }) => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const fetchFile = vi.fn(async () => new Response("Saved text"));
+  vi.stubGlobal("fetch", fetchFile);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<FileViewer files={[{ name, mime, size, url: "/file" }]} index={0} onSelect={() => undefined} />));
+    expect(host.querySelector(preview)).not.toBeNull();
+    expect(fetchFile).toHaveBeenCalledTimes(preview === "pre" ? 1 : 0);
+    expect(host.querySelector(".fv-toggle")).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

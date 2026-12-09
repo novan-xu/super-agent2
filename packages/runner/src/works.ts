@@ -667,6 +667,8 @@ export function createWorks(options: WorksOptions): Works {
           outcome: outcome.outcome,
           ...(work.record.commit === null ? {} : { commit: work.record.commit }),
           text: outcome.text,
+          ...(outcome.textZh === undefined ? {} : { textZh: outcome.textZh }),
+          ...(outcome.textFiles === undefined ? {} : { textFiles: outcome.textFiles }),
           files: [...outcome.files],
           report: outcome.report,
           ...(outcome.products === undefined ? {} : { products: [...outcome.products] }),

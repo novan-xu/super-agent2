@@ -35,6 +35,7 @@ export function kindOf(file: { name: string; mime: string }): FileKind {
 }
 
 export const TEXT_BYTES = 5 * 1024 * 1024
+export const HTML_PREVIEW_BYTES = 64 * 1024 * 1024
 
 export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes)

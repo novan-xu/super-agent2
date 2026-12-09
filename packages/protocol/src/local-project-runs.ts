@@ -233,8 +233,13 @@ export function clipRunChanges(tracked: LocalRunChanges, untracked: LocalRunChan
   return { tracked: clippedTracked, untracked: clipAll(untracked), omitted };
 }
 
-export function localRunText(summary: LocalRunSummary): string {
+export function localRunText(summary: LocalRunSummary, language: "en" | "zh" = "en"): string {
   const folder = summary.folder ?? `runs/${summary.run}`;
+  if (language === "zh") return [
+    ...(summary.workstream === undefined || summary.workstream === null ? [] : [`工作线：${summary.workstream}`]),
+    `运行目录：${folder}`,
+    ...(summary.checks === undefined ? [] : [`检查：${summary.checks.passed ? `${summary.checks.results.length} 项全部通过` : "未通过"}`]),
+  ].join("\n");
   return [
     ...(summary.workstream === undefined || summary.workstream === null ? [] : [`Workstream: ${summary.workstream}`]),
     `Run folder: ${folder}`,

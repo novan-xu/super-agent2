@@ -142,9 +142,16 @@ function localProjectOf(ticket: Ticket): string | undefined {
   return ticket.repository === null && ticket.project !== undefined && isLocalProjectId(ticket.project) ? ticket.project : undefined;
 }
 
-export function deliveredText(event: DeliveredEvent): string | null {
-  if (event.run === undefined) return event.text;
-  return [event.text, localRunText(event.run)].filter((part): part is string => part !== null).join("\n\n");
+export function deliveredText(event: DeliveredEvent, language: "en" | "zh" = "en"): string | null {
+  const body = language === "en" ? event.text : event.textZh ?? (event.text === null && event.run === undefined ? null : event.report.zh);
+  if (event.run === undefined) return body;
+  return [body, localRunText(event.run, language)].filter((part): part is string => part !== null).join("\n\n");
+}
+
+function runnerDelivery(ticket: Ticket, event: DeliveredEvent): DeliveredEvent {
+  if (ticket.light !== "agent_wring") return event;
+  const { textFiles } = event;
+  return { ...event, files: textFiles === undefined ? [] : event.files.filter(file => file.name === textFiles.en || file.name === textFiles.zh) };
 }
 
 function handbackFiles(event: FileHandback): readonly DeliveredFile[] {
@@ -1196,6 +1203,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     let handedOver = false;
     let delivered: Ticket | undefined;
     let fetchFiles: "runner" | "article" | undefined;
+    let runnerHandback: DeliveredEvent | undefined;
     let publish: (() => void) | undefined;
     let id = 0;
     ((): void => {
@@ -1294,16 +1302,19 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
             writes.touched(attempt.ticket_id);
             return;
           }
-          if (accepted && ticket.light !== "agent_wring" && event.files.length > 0) {
-            fetchFiles = "runner";
-            writes.touched(attempt.ticket_id);
-            return;
+          if (accepted) {
+            runnerHandback = runnerDelivery(ticket, event);
+            if (runnerHandback.files.length > 0) {
+              fetchFiles = "runner";
+              writes.touched(attempt.ticket_id);
+              return;
+            }
           }
           if (live) {
             end(attempt.ticket_id, attempt.attempt, "finished", null, null);
           }
           if (accepted) {
-            if (ticket.light !== undefined) publish = options.lightDelivery?.(ticket, attempt.attempt, event);
+            if (ticket.light !== undefined) publish = options.lightDelivery?.(ticket, attempt.attempt, runnerHandback ?? event);
             writes.setReport(ticket.id, event.report);
             delivered = writes.move(ticket.id, "delivered");
           }
@@ -1371,7 +1382,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }
       if (event.kind === "delivered" && event.outcome !== "failed") {
         if (fetchFiles === "article") fetchArticles(attempt.ticket_id, attempt.attempt, event);
-        if (fetchFiles === "runner") fetchFrom(attempt.ticket_id, attempt.attempt, machine, event);
+        if (fetchFiles === "runner" && runnerHandback !== undefined) fetchFrom(attempt.ticket_id, attempt.attempt, machine, runnerHandback);
       }
       if (event.kind === "finished" && fetchFiles === "runner") fetchFrom(attempt.ticket_id, attempt.attempt, machine, event);
       if (told !== undefined) {
@@ -1557,11 +1568,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     }
     for (const value of selectActiveOn.all(machine)) {
       const row = Attempt.parse(value);
-      if (tickets.get(row.ticket_id)?.light === "agent_wring") continue;
+      const ticket = tickets.get(row.ticket_id);
+      if (ticket === undefined || isAgentWringWriting(ticket)) continue;
       const last = selectRecent.all(row.ticket_id, row.attempt, 1).map(storedOf)[0]?.event;
-      if ((last?.kind === "finished" || (last?.kind === "delivered" && last.outcome !== "failed")) &&
-        handbackFiles(last).length > 0 && latestOf(row.ticket_id)?.attempt === row.attempt) {
-        fetchFrom(row.ticket_id, row.attempt, machine, last);
+      const handback = last?.kind === "delivered" && last.outcome !== "failed" ? runnerDelivery(ticket, last) : last?.kind === "finished" ? last : undefined;
+      if (handback !== undefined && handbackFiles(handback).length > 0 && latestOf(row.ticket_id)?.attempt === row.attempt) {
+        fetchFrom(row.ticket_id, row.attempt, machine, handback);
       }
     }
     for (const value of selectActive.all()) {

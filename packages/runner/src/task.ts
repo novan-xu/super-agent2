@@ -207,7 +207,7 @@ export function mediaTypeOf(name: string): string {
 }
 
 export type TaskCheckOutcome =
-  | { readonly ok: true; readonly outcome: TaskOutcome; readonly text: string | null; readonly files: readonly DeliveredFile[]; readonly report: GeneratedText; readonly decisions: readonly Decision[]; readonly products?: readonly string[] }
+  | { readonly ok: true; readonly outcome: TaskOutcome; readonly text: string | null; readonly textZh?: string; readonly textFiles?: { readonly en: string; readonly zh: string }; readonly files: readonly DeliveredFile[]; readonly report: GeneratedText; readonly decisions: readonly Decision[]; readonly products?: readonly string[] }
   | { readonly ok: false; readonly problem: string };
 
 export interface TaskCheck {
@@ -218,7 +218,7 @@ export interface TaskCheck {
 
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-export function travelsInline(text: string, limit: number = largestMessageBytes): boolean {
+export function travelsInline(text: string | { readonly en: string; readonly zh: string }, limit: number = largestMessageBytes): boolean {
   return Buffer.byteLength(JSON.stringify(text), "utf8") <= limit;
 }
 
@@ -244,7 +244,7 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
   if (!parsed.success) {
     const fields = check.agentWringArticle === true
       ? 'and may name "products" (the unique 16-character lowercase hexadecimal product IDs returned by save_article, required when done)'
-      : 'and may name "text" (a file in the output folder whose text the owner reads), "files" (a list of file names in the output folder)';
+      : 'and may name "text" (a file name, or {"en":"...","zh":"..."} with two file names for a bilingual light-task result), "files" (a list of file names in the output folder)';
     return {
       ok: false,
       problem: `The hand-back file ${handback} does not have the expected shape: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "(file)"}: ${issue.message}`).join("; ")}. It needs "outcome" ("done" or "failed"), "report" with "en" in English and "zh" in Simplified Chinese, ${fields} and "decisions" (each with "chosen", "why" and "otherOptions", every one of them with "en" and "zh").`,
@@ -258,7 +258,9 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
     return { ok: true, outcome: given.outcome, text: null, files: [], report: given.report, decisions: given.decisions,
       ...(given.outcome === "done" && given.products !== undefined ? { products: given.products } : {}) };
   }
-  const names = [...(given.text === undefined || given.text === null ? [] : [given.text]), ...given.files];
+  const source = given.text ?? null;
+  const textNames = source === null ? [] : typeof source === "string" ? [source] : [source.en, source.zh];
+  const names = [...textNames, ...given.files];
   if (new Set(names).size !== names.length) {
     return { ok: false, problem: `The hand-back file ${handback} names a file twice. Each file is named once: the text file in "text", every other file in "files".` };
   }
@@ -280,14 +282,10 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
     }
     sizes.set(name, size);
   }
-  let delivered: string | null = null;
-  const listed = [...given.files];
-  if (given.text !== undefined && given.text !== null) {
-    const name = given.text;
-    const inline = check.inlineBytes ?? largestMessageBytes;
-    if ((sizes.get(name) ?? 0) > inline) {
-      listed.unshift(name);
-    } else {
+  const inline = check.inlineBytes ?? largestMessageBytes;
+  const decodedText: string[] = [];
+  if (textNames.reduce((size, name) => size + (sizes.get(name) ?? 0), 0) <= inline) {
+    for (const name of textNames) {
       let decoded: string;
       try {
         decoded = decoder.decode(readFileSync(join(output, name))).replace(/^\uFEFF/, "");
@@ -297,15 +295,19 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
       if (decoded.trim() === "") {
         return { ok: false, problem: `"${name}" is empty. Write your result into it.` };
       }
-      if (travelsInline(decoded, inline)) {
-        delivered = decoded;
-      } else {
-        listed.unshift(name);
-      }
+      decodedText.push(decoded);
     }
   }
+  const [en, zh] = decodedText;
+  const result = en === undefined ? null : zh === undefined ? en : { en, zh };
+  const fits = result !== null && travelsInline(result, inline);
+  const listed = fits ? given.files : names;
   const files: DeliveredFile[] = listed.map((name) => ({ name, size: sizes.get(name) ?? 0, mediaType: mediaTypeOf(name) }));
-  return { ok: true, outcome: given.outcome, text: delivered, files, report: given.report, decisions: given.decisions };
+  return {
+    ok: true, outcome: given.outcome, text: fits ? en ?? null : null, files, report: given.report, decisions: given.decisions,
+    ...(fits && zh !== undefined ? { textZh: zh } : {}),
+    ...(!fits && source !== null && typeof source !== "string" ? { textFiles: source } : {}),
+  };
 }
 
 export function materialLine(material: TaskMaterial): string {
@@ -489,6 +491,9 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
       : [`Checkout of ${repository}: ${place.checkout}, at commit ${place.commit ?? "unknown"} (detached; you start there)`]),
     ...deploymentInstructions(task, place),
     ...(task.flow === undefined ? [`Hand back by writing the JSON file at: ${place.handback}`] : []),
+    ...(task.light === true && task.flow === undefined && task.agentWringArticle !== true ? [
+      'If you have a text result, write the English and Simplified Chinese copies in separate UTF-8 files and set "text" to an object naming both files: {"en":"result.en.md","zh":"result.zh.md"}.',
+    ] : []),
     ...(task.light === true && place.question !== undefined && place.adoption === undefined ? [
       `If only the owner can resolve a blocker, ask one short question in Simplified Chinese by writing {"question":"..."} to ${place.question}, then end your turn without a hand-back. The runner sends it to the conversation and resumes you when the owner replies.`,
     ] : []),

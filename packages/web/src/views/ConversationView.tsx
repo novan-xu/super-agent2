@@ -572,7 +572,8 @@ function BrainChip({ online, linked, model }: { readonly online: boolean; readon
 type VisibleEntry = Exclude<ConversationEntry, { kind: "tool" }>;
 
 function previewOf(entry: VisibleEntry): string {
-  const fallback = entry.kind === "owner" ? entry.attachments[0]?.name : entry.kind === "delivery" ? entry.title.zh : undefined;
+  if (entry.kind === "delivery") return ((entry.textZh ?? entry.text)?.trim() || entry.title.zh).slice(0, 240);
+  const fallback = entry.kind === "owner" ? entry.attachments[0]?.name : undefined;
   return ((entry.kind === "question" ? entry.questions.map((question) => question.prompt).join("；") : entry.kind === "chains" || entry.kind === "hold" ? "" : entry.text?.trim()) || fallback || text("conversation.quote")).slice(0, 240);
 }
 

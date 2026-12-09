@@ -1393,6 +1393,11 @@ Proper nouns and technical terms may stay as they are.
 - Text an LLM generates for the owner to see is kept twice: the English original, which goes to GitHub and to other LLMs, and a Chinese copy written at the same time by whoever generated it.
   That covers a ticket's title and summary, a worker's report, the brain's guidance, the reason a ticket stopped, and notices.
   The page shows the Chinese copy.
+- Light-task workers write both copies of a text result in the same turn and hand them back as separate UTF-8 files.
+  The conversation, transfer note and push use the Simplified Chinese copy, and the brain reads the English original.
+  If the two copies exceed one message, the conversation shows the Chinese report and delivers both text files as downloads.
+  Existing entries with a single text result can still display it.
+  Flow step outputs posted to the topic follow the step prompt's language.
 - Memory is the owner's own text, kept once in Chinese and given to the brain as it is.
 - Flow titles and descriptions, node titles and descriptions, and agent prompts default to Simplified Chinese for the owner and workers, including the prompt of a scheduled step the brain runs.
   Node IDs, port names, script commands, paths and cron fields retain their technical form, and saved flows keep their text until revised.

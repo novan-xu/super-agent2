@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { articleName, uniqueArticleName } from "./agent-wring.js";
+import { describe, expect, it, vi } from "vitest";
+import { articleName, fetchArticle, uniqueArticleName } from "./agent-wring.js";
+import { transferFileBytes } from "./transfer.js";
 
 const product = "cc992985d3ce4559";
 const fallback = `${product}.html`;
@@ -27,4 +28,31 @@ describe("Agent_wring article names", () => {
     expect(uniqueArticleName(long, used)).toBe(long);
     expect(Array.from(uniqueArticleName(long, used))).toHaveLength(120);
   });
+});
+
+it("stops writing when a streamed article crosses the transfer file limit", async () => {
+  const block = new Uint8Array(1024 * 1024);
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+    let remaining = transferFileBytes;
+    const body = new ReadableStream<Uint8Array>({ pull(controller) {
+      if (remaining > 0) {
+        controller.enqueue(block);
+        remaining -= block.length;
+      } else {
+        controller.enqueue(Uint8Array.of(1));
+        controller.close();
+      }
+    } });
+    return new Response(body, { headers: { "content-type": "text/html" } });
+  });
+  let written = 0;
+  try {
+    await expect(fetchArticle({ name: "Agent_wring", url: "https://example.com/mcp", token: "token" }, product, new AbortController().signal, (offset, bytes) => {
+      if (offset === 0) written = 0;
+      written += bytes.length;
+    })).rejects.toThrow("100 MiB delivery limit");
+    expect(written).toBe(transferFileBytes);
+  } finally {
+    fetch.mockRestore();
+  }
 });

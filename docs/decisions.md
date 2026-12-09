@@ -3774,6 +3774,7 @@ Each order is saved only when the owner changes it.
 - **Other options:** Accept an export file from the worker or publish the worker's summary in the topic.
 
 - **Chosen:** Apply the existing HTML preview size limit to the fetched pages and deliver the set only after all pages are ready.
+  #653 superseded the size limit and kept delivery of the set together.
 - **Why:** Each successful delivery can be opened in the existing viewer, and any fetch failure can be retried without publishing a partial result.
 - **Other options:** Deliver oversized pages as downloads only, raise the preview limit, or publish the pages that fetched successfully.
 
@@ -5555,3 +5556,20 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Why:** A worker and its pre-push hook can act on the same commitment, and the hub can still enforce it after a restart or the removal of a declaration.
   Other contributors keep the repository's normal checks.
 - **Other options:** Prose guidance left hook execution unchanged, and treating account-level Woodpecker credentials as coverage could skip full testing for a repository with no active workflow.
+
+## 2026-12-09 — Large Agent_wring articles and HTML previews (#653)
+
+- **Chosen:** Deliver each saved article up to the 100 MiB transfer file limit and render HTML in the sandboxed viewer up to 64 MiB.
+  Larger delivered pages appear as downloads.
+  The browser loads the rendered page directly and offers a source view up to the existing 5 MiB text limit.
+- **Why:** Illustrated articles embed their images, and the viewer can render them without loading and laying out a second copy of the base64 source as text.
+- **Other options:** Apply one limit to both delivery and preview, or offer the source view for every renderable page.
+
+## 2026-12-09 — Bilingual light-task results in the conversation (#654)
+
+- **Chosen:** Have the worker hand back an English and a Simplified Chinese copy of its light-task text result.
+  Use the Chinese copy for the conversation, transfer note and push, and keep the English copy for the brain.
+  When the copies exceed one message, deliver both as files and show the Chinese report.
+  Existing entries still display their stored text, and a worker on older software can still hand back a single result with a Chinese report.
+- **Why:** The owner reads the full result in the same bubble as a brain message, and the brain can reuse the worker's original English.
+- **Other options:** Show only the Chinese report for every task and make the reader open the full result separately.

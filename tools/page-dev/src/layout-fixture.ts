@@ -400,7 +400,12 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
     files: [{ name: `inspection_${recordId}.pdf`, size: 82130 }],
   };
   hub.conversations.writeDelivery(topic, delivery);
-  hub.conversations.writeDelivery(topic, { ...delivery, light: true, files: [{ name: "摘要.txt", size: 246 }] });
+  hub.conversations.writeDelivery(topic, {
+    ...delivery, light: true,
+    text: "Inspection records for the greenhouse are complete. The north zone has been watered, and the next round will check water pressure and runoff in each zone.",
+    textZh: "温室巡检记录已整理完毕，北区已完成浇水。下一轮巡检将逐区检查灌溉水压和排水情况，并把需要跟进的项目记入本周摘要。",
+    files: [{ name: "摘要.txt", size: 246 }],
+  });
   const running = randomUUID();
   insertTurn.run(running, topic, "running", now, null, null);
   hub.conversations.askOwner(topic, running, [{

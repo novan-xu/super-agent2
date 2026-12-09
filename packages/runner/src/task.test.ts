@@ -52,6 +52,14 @@ describe("the text of a task result", () => {
       decisions: [],
     });
   });
+
+  it("delivers both original files when the language copies only fit separately", () => {
+    const text = { en: "result.en.md", zh: "result.zh.md" };
+    const paths = handBack({ [text.en]: "Line.\n".repeat(5), [text.zh]: "文本。\n".repeat(3) }, { text, report: summary });
+    expect(checkTaskHandback({ paths, inlineBytes: 64 })).toMatchObject({
+      ok: true, text: null, textFiles: text, files: [{ name: text.en }, { name: text.zh }],
+    });
+  });
 });
 
 describe("a task's hand-back", () => {

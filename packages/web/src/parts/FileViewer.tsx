@@ -1,6 +1,6 @@
 import { useImageEditor, usePageAnnotation } from "./annotations/AnnotationHost.js";
 import { PagePicker } from "./annotations/PagePicker.js";
-import { text } from "@super-agent2/catalog";
+import { HTML_PREVIEW_BYTES, text } from "@super-agent2/catalog";
 import { useEffect, useRef, useState } from "react";
 import type { ViewFile } from "../live/file-preview.js";
 import type { PickSurface } from "../live/page-picking.js";
@@ -39,7 +39,7 @@ function HtmlPreview({ file }: { file: ViewFile }) {
   </>;
 }
 
-function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; source: boolean }) {
+function Content({ file, kind }: { file: ViewFile; kind: FileKind }) {
   const [data, setData] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [reason, setReason] = useState("");
@@ -52,7 +52,7 @@ function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; sourc
   }, [file.url, kind]);
   const [actual, setActual] = useState(false);
   useEffect(() => {
-    if (!["vector", "markdown", "text", "table", "html"].includes(kind)) return;
+    if (!["vector", "markdown", "text", "table"].includes(kind)) return;
     if (!canDrawBytes(file.size)) { setFailed(true); return; }
     const abort = new AbortController();
     let objectUrl: string | undefined;
@@ -73,7 +73,6 @@ function Content({ file, kind, source }: { file: ViewFile; kind: FileKind; sourc
   if (kind === "office" && !officeReady) return null;
   if (kind === "pdf" || kind === "office") return <PdfView url={kind === "office" ? `${file.url}/preview` : file.url} fail={fail} />;
   if (data === null) return null;
-  if (kind === "html" && !source) return <HtmlPreview file={file} />;
   if (kind === "markdown") return <article className="fv-document"><Markdown text={data} /></article>;
   if (kind === "table") { const table = parseTable(data, delimiterOf(data, file.name)); return <div className="fv-table"><table><tbody>{table.rows.map((row, i) => <tr key={i}>{row.map((cell, j) => i === 0 ? <th key={j}>{cell}</th> : <td key={j}>{cell}</td>)}</tr>)}</tbody></table>{table.total > table.rows.length ? <p>{table.rows.length} / {table.total}</p> : null}</div>; }
   return <pre className="fv-text">{data}</pre>;
@@ -101,7 +100,8 @@ function PreviewContent({ file, files, index, onSelect, close, dismiss, external
   }, [file.mime, file.url]);
   const officePreviews = useFeature("officePreviews");
   const detectedKind = kindOf({ name: file.name, mime });
-  const kind = detectedKind === "office" && !officePreviews ? "other" : detectedKind;
+  const kind = (detectedKind === "office" && !officePreviews) || (detectedKind === "html" && file.size > HTML_PREVIEW_BYTES) ? "other" : detectedKind;
+  const canShowSource = kind === "html" && canDrawBytes(file.size);
   return <>
     <header className="fv-header">
       {close === undefined ? null : <PhoneMenuButton />}
@@ -114,13 +114,15 @@ function PreviewContent({ file, files, index, onSelect, close, dismiss, external
           <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-next" type="button" disabled={index === files.length - 1} onClick={() => onSelect(index + 1)} aria-label={text("viewer.next")} title={text("viewer.next")}><Icon name="chev" size={16} /></button>
         </div>}
         {editImage && (kind === "image" || kind === "vector") && <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm fv-annotate" onClick={() => editImage({ ...file, mime })}>{text("annotation.action")}</button>}
-        {kind === "html" ? <button className="ui-button ui-button-variant-outline ui-button-size-sm fv-toggle" type="button" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}
+        {canShowSource ? <button className="ui-button ui-button-variant-outline ui-button-size-sm fv-toggle" type="button" onClick={() => setSource(!source)}>{text(source ? "viewer.rendered" : "viewer.source")}</button> : null}
         <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-download" href={file.url} download={file.name} aria-label={text("viewer.download")} title={text("viewer.download")}><Icon name="download" /></a>
         {external === undefined ? null : <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-external" href={external} target="_blank" rel="noopener noreferrer" aria-label={text("viewer.openTab")} title={text("viewer.openTab")}><Icon name="ext" size={20} /></a>}
         {dismiss === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-dismiss" type="button" onClick={dismiss} aria-label={text("viewer.close")} title={text("viewer.close")}><Icon name="x" size={16} /></button>}
       </div>
     </header>
-    <div className="fv-body">{!mime && kind === "other" ? null : <Content file={file} kind={kind} source={source} />}</div>
+    <div className="fv-body">
+      {kind === "html" && !(source && canShowSource) ? <HtmlPreview file={file} /> : !mime && kind === "other" ? null : <Content file={file} kind={kind === "html" ? "text" : kind} />}
+    </div>
   </>;
 }
 

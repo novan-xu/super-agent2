@@ -1,4 +1,4 @@
-import { canDrawBytes, decodeText, kindOf } from "@super-agent2/catalog";
+import { HTML_PREVIEW_BYTES, decodeText, kindOf } from "@super-agent2/catalog";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Readable } from "node:stream";
 
@@ -12,13 +12,13 @@ export function previewPolicy(target: string, destination: string | string[] | u
 }
 
 export async function renderHtml(request: IncomingMessage, response: ServerResponse, file: { name: string; size: number; mediaType: string; open(): Readable }): Promise<boolean> {
-  if (kindOf({ name: file.name, mime: file.mediaType }) !== "html" || !canDrawBytes(file.size)) return false;
+  if (kindOf({ name: file.name, mime: file.mediaType }) !== "html" || file.size > HTML_PREVIEW_BYTES) return false;
   const parts: Buffer[] = [];
   let size = 0;
   for await (const chunk of file.open()) {
-    const part = Buffer.from(chunk as Uint8Array);
+    const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
     size += part.length;
-    if (!canDrawBytes(size)) return false;
+    if (size > HTML_PREVIEW_BYTES) return false;
     parts.push(part);
   }
   const body = Buffer.from(decodeText(Buffer.concat(parts)), "utf8");

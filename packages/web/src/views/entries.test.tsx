@@ -66,13 +66,21 @@ describe("a delivery in the conversation", () => {
     expect(html).toContain('href="/api/tickets/4/files/notes.txt"');
   });
 
-  it("shows a light result and its optional log as a conversation reply", () => {
-    const html = renderToString(<StreamEntry item={{ kind: "entry", key: "light", entry: { ...delivery, light: true }, lead: false, live: false }} thisYear={2026} />);
-    expect(html).toContain('class="msg msg--brain"');
+  it("shows a light result in Chinese in a brain bubble with its log, quote action and files", () => {
+    const html = renderToString(<StreamEntry item={{ kind: "entry", key: "light", entry: { ...delivery, light: true, textZh: "这是一则翻译后的通知。" }, lead: false, live: false }} thisYear={2026} quote={() => undefined} />);
+    expect(html).toContain('class="msg msg--brain chat-message"');
+    expect(html).toMatch(/class="chat-message-row"><div class="chat-actions">.*?<\/div><div class="msg-text"><p>这是一则翻译后的通知。<\/p>/s);
+    expect(html).not.toContain("Second paragraph.");
+    expect(html).toContain('aria-label="引用回复"');
     expect(html).toContain('href="/tickets/4" aria-label="查看运行日志"');
     expect(html).toContain('download="译文 1.pdf"');
     expect(html).not.toContain("workbench");
     expect(html).not.toContain("工单");
+  });
+
+  it("keeps showing an older light result with only the English body", () => {
+    const html = renderToString(<StreamEntry item={{ kind: "entry", key: "legacy-light", entry: { ...delivery, light: true }, lead: false, live: false }} thisYear={2026} />);
+    expect(html).toContain("Second paragraph.");
   });
 
   it("shows only the files when there is no text", () => {

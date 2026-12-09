@@ -3,6 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, type RequestListener, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { startingEngineTable, filePartBytes, protocolVersion, PushPayload, ticketReference, type BrainInput, type HubToRunner, type MachineReport, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import sharp from "sharp";
@@ -375,12 +377,13 @@ describe("light tasks", () => {
     const ticket = await agreed(link, topic);
     const html = "<style>body { background: rgb(1, 2, 3) }</style>中文";
     const bytes = Buffer.from(html);
-    run.show(ticket.id, 1, { kind: "delivered", text: "Ready.", files: [{ name: "page.html", size: bytes.length, mediaType: "text/html" }], report });
+    run.show(ticket.id, 1, { kind: "delivered", text: "The page is ready.", textZh: "页面已准备好。", files: [{ name: "page.html", size: bytes.length, mediaType: "text/html" }], report });
     run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name: "page.html", offset: 0, data: bytes.toString("base64"), problem: null });
     const response = await get(`/api/tickets/${ticket.id}/files/page.html/render`);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'self'");
     expect(await response.text()).toBe(html);
+    expect(await (await get(transferPath)).json()).toMatchObject({ items: [{ text: "页面已准备好。", files: [{ name: "page.html" }] }] });
     expect((await get(`/api/tickets/${ticket.id}/files/missing.html/render`)).status).toBe(404);
   });
 
@@ -506,7 +509,7 @@ describe("light tasks", () => {
     const bytes = 100 * 1024 * 1024 + 1;
     const file = { name: "large.bin", size: bytes, mediaType: "application/octet-stream" };
     const files = [file, ...Array.from({ length: 30 }, (_, index) => ({ ...file, name: `empty-${index}.bin`, size: 0 }))];
-    run.show(ticket.id, 1, { kind: "delivered", text: "Files are ready.", files, report });
+    run.show(ticket.id, 1, { kind: "delivered", text: "Files are ready.", textZh: "文件已准备好。", files, report });
     const fullPart = Buffer.alloc(filePartBytes, 42).toString("base64");
     for (let offset = 0; offset < bytes; offset += filePartBytes) {
       expect(run.sent.at(-1)).toMatchObject({ type: "work.file", name: file.name, offset });
@@ -518,7 +521,7 @@ describe("light tasks", () => {
     const delivery = entries(topic).at(-1);
     expect(delivery).toMatchObject({ kind: "delivery", light: true, text: "Files are ready.", files: [{ name: file.name, size: bytes }, ...files.slice(1).map(({ name, size }) => ({ name, size }))] });
     const transfer = await (await get(transferPath)).json() as { items: { title: string; files: { id: string }[] }[] };
-    expect(transfer.items).toMatchObject([{ title: writing.title.zh, text: "Files are ready.", files }]);
+    expect(transfer.items).toMatchObject([{ title: writing.title.zh, text: "文件已准备好。", files }]);
     const id = transfer.items[0]?.files[0]?.id;
     for (const url of [`${transferPath}/files/${id}`, `/api/tickets/${ticket.id}/files/${file.name}`]) {
       const response = await get(url, { range: `bytes=${bytes - 1}-${bytes - 1}` });
@@ -562,10 +565,10 @@ describe("light tasks", () => {
     const ticket = await agreed(link, topic);
     run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
     run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "收件人是谁？" });
-    run.show(ticket.id, 1, { kind: "delivered", text: "Thank you.", files: [], report });
+    run.show(ticket.id, 1, { kind: "delivered", text: "Thank you.", textZh: "感谢你的帮助。", files: [], report });
     const [question, delivery] = entries(topic).filter((entry) => entry.kind === "notice" || entry.kind === "delivery");
     expect(await received()).toEqual([
-      { title: "写一封邮件", body: "已完成", url: `/conversations/${topic}?scope=daily&entry=${delivery?.id}`, tag: `light:${ticket.id}` },
+      { title: "写一封邮件", body: "感谢你的帮助。", url: `/conversations/${topic}?scope=daily&entry=${delivery?.id}`, tag: `light:${ticket.id}` },
       { title: "有问题等你回答", body: "收件人是谁？", url: `/conversations/${topic}?scope=daily&entry=${question?.id}`, tag: `question:${question?.id}` },
     ]);
     const stopped = hub.conversations.create().id;
@@ -587,13 +590,34 @@ describe("light tasks", () => {
     }));
     const libraryReport = { en: "Saved Example Video in Agent_wring", zh: "已在 Agent_wring 保存 Example Video。" };
     run.show(ticket.id, 1, {
-      kind: "delivered", text: "Video is available.", report: libraryReport,
+      kind: "delivered", text: "Video is available.", textZh: "视频可在资料库中查看。", report: libraryReport,
       files: [{ name: "library-export.md", size: 5, mediaType: "text/markdown" }],
     });
     expect(run.sent.some((message) => message.type === "work.file")).toBe(false);
-    expect(entries(topic).at(-1)).toMatchObject({ kind: "delivery", text: `${libraryReport.zh}\n\nVideo is available.`, report: libraryReport, files: [] });
+    const delivery = entries(topic).at(-1)!;
+    expect(delivery).toMatchObject({ kind: "delivery", text: "Video is available.", textZh: "视频可在资料库中查看。", report: libraryReport, files: [] });
+    expect(hub.conversations.get(topic)?.preview?.text).toBe("视频可在资料库中查看。");
+    hub.conversations.send(topic, "继续整理", [], delivery.id);
+    expect(hub.conversations.readQuote(topic, delivery.id, 0)?.text).toBe("Video is available.");
     expect(await (await get(transferPath)).json()).toMatchObject({ items: [] });
     expect(articleRequests).toEqual([]);
+  });
+
+  it("delivers oversized Agent_wring operation text as the two result files", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic, operation);
+    const textFiles = { en: "result.en.md", zh: "result.zh.md" };
+    const results = [{ name: textFiles.en, body: "Result" }, { name: textFiles.zh, body: "结果" }];
+    const files = results.map(({ name, body }) => ({ name, size: Buffer.byteLength(body), mediaType: "text/markdown" }));
+    run.show(ticket.id, 1, { kind: "delivered", text: null, textFiles, files: [{ name: "draft.md", size: 5, mediaType: "text/markdown" }, ...files], report });
+    for (const { name, body } of results) {
+      expect(run.sent.filter(message => message.type === "work.file").at(-1)).toMatchObject({ name });
+      run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name, offset: 0, data: Buffer.from(body).toString("base64"), problem: null });
+    }
+    expect(entries(topic).at(-1)).toMatchObject({ kind: "delivery", text: null, files: files.map(({ name, size }) => ({ name, size })), report });
+    expect(await (await get(transferPath)).json()).toMatchObject({ items: [{ text: report.zh, files }] });
   });
 
   it("writes Agent_wring articles on the ordered Antigravity models and hands off to a code engine when the provider is out", async () => {
@@ -666,6 +690,54 @@ describe("light tasks", () => {
       const preview = await get(`${path}/render`);
       expect(preview.status).toBe(200);
       expect(await preview.text()).toBe(savedHtml);
+    }
+  });
+
+  it.each([20, 65])("delivers a %i MiB saved article to the topic and transfer list", async (megabytes) => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic, article);
+    const name = `${product}.html`;
+    const page = Buffer.from(savedHtml);
+    const padding = Buffer.alloc(1024 * 1024, 0x20);
+    const size = megabytes * padding.length;
+    replyArticle = (_request, response) => {
+      const chunks = function* () {
+        yield page;
+        for (let index = 1; index < megabytes; index += 1) yield padding;
+        yield padding.subarray(page.length);
+      };
+      response.writeHead(200, { "content-type": "text/html" });
+      void pipeline(Readable.from(chunks()), response).catch(error => response.destroy(error));
+    };
+    const published = new Promise<void>((resolve, reject) => {
+      const unsubscribe = hub.tickets.subscribe(updated => {
+        if (updated.id !== ticket.id || (updated.state !== "delivered" && updated.work?.state !== "failed")) return;
+        unsubscribe();
+        if (updated.state === "delivered") resolve();
+        else reject(new Error(updated.work?.reason ?? "Article delivery failed"));
+      });
+    });
+    run.show(ticket.id, 1, { kind: "delivered", products: [product], text: null, report, files: [] });
+    await published;
+    expect(entries(topic).at(-1)).toMatchObject({ kind: "delivery", files: [{ name, size }] });
+    const transfer = await (await get(transferPath)).json() as { items: { files: { id: string }[] }[] };
+    expect(transfer.items).toMatchObject([{ files: [{ name, size }] }]);
+    const id = transfer.items[0]?.files[0]?.id;
+    for (const path of [`/api/tickets/${ticket.id}/files/${name}`, `${transferPath}/files/${id}`]) {
+      const download = await get(path, { Range: `bytes=0-${page.length - 1}` });
+      expect(download.headers.get("content-range")).toBe(`bytes 0-${page.length - 1}/${size}`);
+      expect(await download.text()).toBe(savedHtml);
+      const preview = await get(`${path}/render`);
+      if (megabytes === 20) {
+        expect(preview.status).toBe(200);
+        expect(preview.headers.get("content-length")).toBe(String(size));
+        await preview.body?.cancel();
+      } else {
+        expect(preview.status).toBe(404);
+        await preview.body?.cancel();
+      }
     }
   });
 

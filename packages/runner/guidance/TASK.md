@@ -87,7 +87,7 @@ The runner checks that this machine is listed and fills in `{commit}` in any com
 
 The owner reads what you say as you work, live.
 Write your commentary, and anything else you say that is not part of the result, in Simplified Chinese; keep names and technical terms as they are.
-A text result is in whatever language the task asks for.
+Keep any requested artifact in the language the task specifies.
 
 ## Handing back
 
@@ -98,8 +98,12 @@ For Agent_wring article delivery, follow the instructions in your assignment for
   A failed outcome goes back to the brain, which may guide you to try again.
 - `report` says what happened in one to a few sentences, in English (`en`) and in Simplified Chinese (`zh`): what you did, what came out of it, and anything the owner should know.
   The owner usually reads the Chinese in the conversation.
-- `text` (optional) names one UTF-8 file in the output folder whose text the owner should read as it is, for example the translated letter in `result.md`.
-  It holds the result only: no preface, no remarks about what you did.
+- `text` (optional) names a UTF-8 result file in the output folder for an ordinary task ticket.
+  For a light task, write the result in English and Simplified Chinese and name both UTF-8 files in `text`, for example `{"en":"result.en.md","zh":"result.zh.md"}`.
+  The conversation shows the Chinese copy and the brain uses the English copy.
+  Preserve raw material such as command output, logs, code, paths and IDs as written in both copies.
+  Put artifacts such as a draft in the language requested under `files` if they must be delivered verbatim.
+  Each text file holds the result itself.
 - `files` (optional) lists other files in the output folder for the owner (a document, a spreadsheet, an image, a log), directly in the output folder, with no subfolder.
   There is no limit on their number or size.
 - `decisions` (optional) lists the decisions you made on the owner's behalf, each with `chosen`, `why` and `otherOptions`, every one of them in English (`en`) and in Simplified Chinese (`zh`).

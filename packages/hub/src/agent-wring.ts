@@ -1,6 +1,6 @@
-import { TEXT_BYTES, canDrawBytes } from "@super-agent2/catalog";
 import { DeliveryFileName, type DeliveredFile, type ExtraMcpServer, type Ticket } from "@super-agent2/protocol";
 import { setTimeout } from "node:timers/promises";
+import { transferFileBytes } from "./transfer.js";
 
 export function isAgentWringWriting(ticket: Pick<Ticket, "light" | "kind">): boolean {
   return ticket.light === "agent_wring" && ticket.kind === "writing";
@@ -59,7 +59,7 @@ async function download(url: URL, token: string, signal: AbortSignal, write: Wri
   let size = 0;
   for await (const chunk of response.body) {
     signal.throwIfAborted();
-    if (!canDrawBytes(size + chunk.length)) throw new Error(`the HTML exceeds the ${TEXT_BYTES / (1024 * 1024)} MiB preview limit`);
+    if (size + chunk.length > transferFileBytes) throw new Error(`the HTML exceeds the ${transferFileBytes / (1024 * 1024)} MiB delivery limit`);
     write(size, Buffer.from(chunk));
     size += chunk.length;
   }
