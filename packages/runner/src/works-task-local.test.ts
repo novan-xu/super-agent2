@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { projectRootVariable, writeRootsVariable } from "@super-agent2/programs";
@@ -94,11 +94,17 @@ describe("a task in a local project", () => {
   it("sends a run that fails its run check back without a commit and commits it once the next attempt passes", async () => {
     const path = await project();
     const works = start();
-    works.receive({ type: "work.task", task: localTask(74, path) });
+    const task = { ...localTask(74, path), localProject: { id: "local:rhino", path, workstream: "work" } } as const;
+    works.receive({ type: "work.task", task });
     let handle = await programs.prompted(1);
     expect(handle.prompts[0]).toContain("never change or delete a file that was there before");
     expect(handle.prompts[0]).toContain("copy it unchanged to .superagent2/backup/");
     const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
+    const sibling = join(path, "Another stream", "notes.txt");
+    mkdirSync(join(sibling, ".."));
+    handle.emit({ type: "tool.started", call: "edit", name: "Write", input: JSON.stringify({ file_path: sibling }) });
+    writeFileSync(sibling, "Written by the worker.");
+    handle.emit({ type: "tool.finished", call: "edit", ok: true, output: null });
     writeFileSync(join(path, "AGENTS.md"), "# Rewritten\n");
     writeFileSync(taskPaths(home, 74).handback, JSON.stringify({ report: summary }));
     handle.emit({ type: "turn.finished", outcome: "completed" });
@@ -107,13 +113,15 @@ describe("a task in a local project", () => {
     const reason = failed.kind === "failed" ? failed.reason : "";
     expect(reason).toContain("AGENTS.md: changed, but it is read-only (AGENTS.md)");
     expect(reason).toContain("docs/status.md: not updated in the run");
+    expect(reason).toContain("Another stream/notes.txt: added, but it belongs to the workstream another-stream");
     expect(git(path, "log", "-1", "--format=%s")).toBe("Create the standard local project structure");
     expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(true);
-    works.receive({ type: "work.task", task: { ...localTask(74, path), attempt: 2, note: "Restore AGENTS.md and update the status." } });
+    works.receive({ type: "work.task", task: { ...task, attempt: 2, note: "Restore AGENTS.md and update the status." } });
     const first = handle;
     await programs.changed.until(() => programs.last() !== first && programs.last().prompts.length === 1);
     handle = programs.last();
     expect(handle.prompts[0]).toContain(`Run folder: ${join(path, "W", "runs", run)}`);
+    rmSync(sibling);
     writeFileSync(join(path, "AGENTS.md"), `${git(path, "show", "HEAD:AGENTS.md")}\n`);
     writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
     appendLog(path);

@@ -183,12 +183,12 @@ export function sourcePlace(root: string, path: string): string {
   return resolve(root, ...path.split("/"));
 }
 
-export function checkStructure(root: string): LocalCheckResult {
+export function checkStructure(root: string, scope?: RunWorkstream | null): LocalCheckResult {
   const declaration = readProjectDeclaration(root);
   const exists = (path: string) => existsSync(join(root, ...path.split("/")));
   const problems = projectRequiredPaths.filter((path) => !exists(path)).map((path) => `${path}: missing`);
   const warnings: string[] = [];
-  for (const workstream of declaration.project?.workstreams ?? []) {
+  for (const workstream of scope ? [scope] : declaration.project?.workstreams ?? []) {
     if (!exists(workstream.path)) {
       problems.push(`${workstream.path}: missing, but ${localProjectFile} declares it as the folder of the workstream ${workstream.id}`);
       continue;
@@ -209,20 +209,20 @@ export function checkStructure(root: string): LocalCheckResult {
   return result("structure", [...problems, ...declaration.problems], warnings.length === 0 ? undefined : `Warning: ${warnings.join("; ")}.`);
 }
 
-export function documentFiles(root: string): string[] {
+export function documentFiles(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): string[] {
   const top = existsSync(join(root, "AGENTS.md")) ? ["AGENTS.md"] : [];
-  const folders = ["docs", "shared", ...declaredWorkstreams(root).flatMap((workstream) => ["docs", "tools", "config"].map((folder) => at(workstream, folder)))];
+  const folders = ["docs", "shared", ...workstreams.flatMap((workstream) => ["docs", "tools", "config"].map((folder) => at(workstream, folder)))];
   return [...top, ...folders.flatMap((folder) => projectFiles(root, folder))].filter((path) => path.toLowerCase().endsWith(".md"));
 }
 
-export function checkSentences(root: string): LocalCheckResult {
-  const problems = documentFiles(root).flatMap((path) =>
+export function checkSentences(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): LocalCheckResult {
+  const problems = documentFiles(root, workstreams).flatMap((path) =>
     findSentenceLines(readFileSync(join(root, ...path.split("/")), "utf8")).map((finding) => `${path}:${finding.line}: ${finding.message}`));
   return result("sentences", problems);
 }
 
-export function checkToolComments(root: string): LocalCheckResult {
-  const problems = declaredWorkstreams(root).flatMap((workstream) => projectFiles(root, at(workstream, "tools"))).flatMap((path) => {
+export function checkToolComments(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): LocalCheckResult {
+  const problems = workstreams.flatMap((workstream) => projectFiles(root, at(workstream, "tools"))).flatMap((path) => {
     let text: string;
     try {
       text = readFileSync(join(root, ...path.split("/")), "utf8");
@@ -256,9 +256,9 @@ export function validateAgainst(path: string, value: unknown, schemaPath: string
   return validate(value) ? [] : (validate.errors ?? []).map((error) => errorLine(path, error));
 }
 
-export function checkConfigSchemas(root: string): LocalCheckResult {
+export function checkConfigSchemas(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): LocalCheckResult {
   const problems: string[] = [];
-  const folders = ["shared", ...declaredWorkstreams(root).map((workstream) => at(workstream, "config"))];
+  const folders = ["shared", ...workstreams.map((workstream) => at(workstream, "config"))];
   for (const path of folders.flatMap((folder) => projectFiles(root, folder)).filter((file) => file.endsWith(".json") && !file.endsWith(".schema.json"))) {
     const schemaPath = path.replace(/\.json$/, ".schema.json");
     if (!existsSync(join(root, ...schemaPath.split("/")))) {
@@ -321,8 +321,8 @@ export function decisionProblems(text: string, path = "docs/decisions.md"): stri
   return problems;
 }
 
-export function checkDecisions(root: string): LocalCheckResult {
-  const paths = ["docs/decisions.md", ...declaredWorkstreams(root).map((workstream) => at(workstream, "docs/decisions.md"))];
+export function checkDecisions(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): LocalCheckResult {
+  const paths = ["docs/decisions.md", ...workstreams.map((workstream) => at(workstream, "docs/decisions.md"))];
   return result("decisions", paths.flatMap((path) => {
     const file = join(root, ...path.split("/"));
     return existsSync(file) ? decisionProblems(readFileSync(file, "utf8"), path) : [];
@@ -333,6 +333,7 @@ const platformNames: Readonly<Record<string, NodeJS.Platform>> = { windows: "win
 
 function commandEnvironment(options: CheckOptions, extra: Readonly<Record<string, string>>): Record<string, string> {
   const base = Object.fromEntries(Object.entries(withoutCredentials(options.environment)).filter((entry): entry is [string, string] => entry[1] !== undefined));
+  for (const key of ["SUPERAGENT2_RUN", "SUPERAGENT2_RUN_FOLDER", "SUPERAGENT2_WORKSTREAM", "SUPERAGENT2_WORKSTREAM_ROOT"]) delete base[key];
   return { ...base, ...extra };
 }
 
@@ -345,20 +346,21 @@ async function commandResult(name: string, command: string, platform: string | u
   return result(name, [`${command} exited with ${outcome.code ?? "no exit code"}`, ...tail]);
 }
 
-export async function checkProjectCommand(root: string, options: CheckOptions): Promise<LocalCheckResult> {
+export async function checkProjectCommand(root: string, options: CheckOptions, extra: Readonly<Record<string, string>> = {}): Promise<LocalCheckResult> {
   const { check } = readProjectDeclaration(root);
   if (check === undefined) return result("project-command", [`${localCheckFile}: no valid check command is declared`]);
-  return commandResult("project-command", check.command, check.platform, root, options, {});
+  return commandResult("project-command", check.command, check.platform, root, options, extra);
 }
 
-export async function projectCheck(root: string, options: CheckOptions): Promise<LocalCheckResult[]> {
+export async function projectCheck(root: string, options: CheckOptions, scope?: { workstream: RunWorkstream | null; run: string }): Promise<LocalCheckResult[]> {
+  const workstreams = scope?.workstream ? [scope.workstream] : declaredWorkstreams(root);
   return [
-    checkStructure(root),
-    checkSentences(root),
-    checkToolComments(root),
-    checkConfigSchemas(root),
-    checkDecisions(root),
-    await checkProjectCommand(root, options),
+    checkStructure(root, scope?.workstream),
+    checkSentences(root, workstreams),
+    checkToolComments(root, workstreams),
+    checkConfigSchemas(root, workstreams),
+    checkDecisions(root, workstreams),
+    await checkProjectCommand(root, options, scope ? runEnvironment(root, scope.run, scope.workstream) : {}),
   ];
 }
 
@@ -554,14 +556,18 @@ export function checkExpectedOutputs(root: string, run: string, workstream: RunW
   return result("expected-outputs", problems);
 }
 
+function runEnvironment(root: string, run: string, workstream: RunWorkstream | null): Record<string, string> {
+  return {
+    SUPERAGENT2_RUN: run,
+    SUPERAGENT2_RUN_FOLDER: join(root, ...runFolderPath(workstream, run).split("/")),
+    ...(workstream === null ? {} : { SUPERAGENT2_WORKSTREAM: workstream.id, SUPERAGENT2_WORKSTREAM_ROOT: join(root, workstream.path) }),
+  };
+}
+
 export async function checkVerifyScripts(root: string, run: string, workstream: RunWorkstream | null, scripts: readonly LocalVerifyScript[], options: CheckOptions): Promise<LocalCheckResult[]> {
   const results: LocalCheckResult[] = [];
   for (const script of scripts) {
-    results.push(await commandResult(`verify:${script.name}`, script.command, script.platform, root, options, {
-      SUPERAGENT2_RUN: run,
-      SUPERAGENT2_RUN_FOLDER: join(root, ...runFolderPath(workstream, run).split("/")),
-      ...(workstream === null ? {} : { SUPERAGENT2_WORKSTREAM: workstream.id, SUPERAGENT2_WORKSTREAM_ROOT: join(root, workstream.path) }),
-    }));
+    results.push(await commandResult(`verify:${script.name}`, script.command, script.platform, root, options, runEnvironment(root, run, workstream)));
   }
   return results;
 }
@@ -589,5 +595,5 @@ export async function runCheck(input: RunCheckInput): Promise<LocalCheckResult[]
   }
   built.push(checkRunRecord(root, run, workstream), checkStatusUpdated(changes, workstream), checkLogUpdated(changes, workstream, input.log), checkExpectedOutputs(root, run, workstream));
   built.push(...await checkVerifyScripts(root, run, workstream, declaration.check?.verify ?? [], options));
-  return [...built, ...await projectCheck(root, options)];
+  return [...built, ...await projectCheck(root, options, { workstream, run })];
 }

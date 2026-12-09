@@ -91,10 +91,11 @@ A verification script is deterministic, may read a live model through MCP tools 
 The template declares `node .superagent2/check.mjs`, which checks that the standard paths of the project and of every declared workstream exist, that every JSON file in `.superagent2`, `shared` and each workstream's `config` parses, and that every JSON file in `shared` and `config` has a `<name>.schema.json` beside it.
 It checks that every run folder in a workstream's `runs` has a `run.json` that parses.
 A run folder can lack `run.json` while that exact run holds its workstream's lock, so another workstream can start or finish while the run is still in progress.
-The run check still requires a complete record for the run being checked.
+Before a run starts, the project check covers all declared workstreams.
+After hand-back, the standard command checks shared project files and the current workstream, including its run records and its own manifest and backups.
 The script lives in `.superagent2` rather than in a workstream's `tools`, so that it belongs to the project level and no workstream run can change it.
 When a runner opens or finishes a run in an existing project such as MET, it refreshes the previous standard script if it matches the shipped template and has no pending Git changes, and commits that update on its own.
-Projects with custom check scripts keep their scripts and can adopt the same matching-lock rule.
+Custom commands receive the same run and workstream environment variables as verification scripts during the run check and can use them to select their inputs.
 
 ## Git
 
@@ -226,9 +227,10 @@ The Git operations of runs that share a repository, the owner-changes commit, th
 The runner refuses a folder that is not a Git repository with a commit, and changes nothing in it; the owner scaffolds the project or runs `git init` and commits first.
 It also refuses a folder whose `.superagent2/project.json` is missing, invalid, names another project or has no workstream, declared or implicit, for the run.
 It then takes the lock, declares an implicit workstream as described above, chooses the run folder `<workstream>/runs/<yyyyMMdd-HHmm>_<slug>/` from the machine's local time and the ticket title, unique across the project, and commits the uncommitted changes in the workstream's folder and in `inputs` as `Owner changes before <run>`.
-Uncommitted changes elsewhere, in another workstream or at the project level, are left as they are, and the runner records the content hash of each such tracked file so that the run check can tell them from the run's own changes.
-It records a manifest of every file that Git does not track, outside the folders of workstreams that other tickets hold, with its size, modification time and SHA-256 hash, the run's workstream, the folders of the workstreams other tickets hold and the first-level folders of the project, in `.superagent2/manifests/<run>.json`.
-Files above 64 MiB are recorded without a hash.
+The runner records pre-existing edits to tracked files outside the workstream so it can recognise them at hand-back.
+The baseline in `.superagent2/manifests/<run>.json` records the size and modification time of files outside Git.
+For files in scope up to 64 MiB it also records a SHA-256 hash.
+For neighbouring workstreams the manifest records file sizes and modification times without hashing their contents.
 The material of the task goes in the run folder's `input` and the files the worker hands back in its `output`.
 
 ### External source copies
@@ -266,11 +268,15 @@ The final run check verifies the write-back backup, and a later owner save is re
 
 ### After the worker hands back
 
-The runner also stages approved write-back targets inside the project that Git tracks or admits.
+The runner also stages approved write-back targets at the project level or in its own workstream that Git tracks or admits.
 The runner stages the changes in the workstream's folder, in `inputs` and in the run's manifest and backups, leaving newly added files above `largeFileBytes` out of Git.
-It lists the added, changed and deleted files in Git in the workstream's folder against the commit the run started from, and elsewhere against the latest commit, skipping the folders of workstreams other tickets hold and the files that were already changed when the run started and still have the same content.
-It compares a new scan of the files outside Git with the manifest, reusing a recorded hash when the size and modification time are unchanged, and lists the added, changed and deleted ones, together with new or missing files outside Git in the folders of idle workstreams.
-Changes in the folder of another workstream that worked beside the run are not the run's own and are left out of both lists: one whose lock another ticket held when the run started or holds now, one that another run or the owner committed to since the run started, and a first-level folder the owner created while the run worked.
+It compares workstream files against the starting commit and manifest, and checks tracked project-level files against the latest commit to account for other completed runs.
+Changes observed in another declared or implicit workstream appear in the optional `excludedPaths` history in `run.json`.
+The neighbouring files stay in place with their existing Git staging, and the result delivered to the owner contains only the run's attributed changes.
+If a successful file tool reports a write in another workstream and that path differs from the baseline, the writable-paths check fails.
+The lock retains those write targets across retries, so the worker can restore the file and hand back again.
+The sandbox and write guards enforce their configured boundaries during execution.
+A tool or subprocess that supplies no file-level write evidence leaves the author of a neighbouring change unknown.
 It writes `run.json` in the run folder and runs the run check described below.
 Only when the run check passes does it record the results in `run.json`, commit the staged files of its scope as `Run <run>: <title>` and release the lock.
 The commit names its files explicitly, so another workstream's uncommitted work never enters it.
@@ -325,7 +331,7 @@ The proposal lists up to 2,000 files with their sizes and reasons, grouped by fo
 
 ### Write boundary
 
-The runner enforces the offline part of these rules in code before the worker writes, where the engine allows it, and the run check catches what slips through.
+The runner enforces the offline part of these rules before the worker writes where the engine allows it, and checks attributed file changes again at hand-back.
 The allowed write roots of a run are the workstream's folder, the project's `inputs`, the run's backup folder `.superagent2/backup/<run>/`, the runner's task folder of the ticket, the ticket's artifacts folder and the machine's temporary folder.
 The worker, every process it starts and the MCP servers it starts receive them in `SUPERAGENT2_WRITE_ROOTS`, separated by the platform's path separator, with the project folder in `SUPERAGENT2_PROJECT_ROOT` and the workstream's folder in `SUPERAGENT2_WORKSTREAM_ROOT`.
 Codex passes only chosen variables to the stdio MCP servers of the user's configuration, so the runner adds these variables to the environment of each of them.
@@ -385,7 +391,7 @@ JSON Schemas are validated with Ajv, using draft 2020-12 or 2019-09 when the sch
 
 This list is closed; anything else a project needs goes in its check command or its verification scripts.
 
-1. `writable-paths`: no changed path is in another workstream's folder, declared or implicit, and every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and either was added in the run's workstream folder or matches a `writable` pattern, with `{workstream}` standing for the run's workstream folder.
+1. `writable-paths`: no change attributed to the worker is in another workstream's folder, declared or implicit, and every changed path matches an `appendOnly` pattern and was added, or matches no `readOnly` pattern and either was added in the run's workstream folder or matches a `writable` pattern, with `{workstream}` standing for the run's workstream folder.
 2. `binary-backups`: every changed or deleted file outside Git that existed before the run and matches a binary pattern or exceeds `largeFileBytes` has a byte-identical copy under `.superagent2/backup/<run>/`, or, when it was deleted from a run folder, at the same place in that run's archived folder.
    Each approved write-back backup also matches the original's recorded before-hash.
 3. `run-record`: the run's `run.json` exists and is a complete record of this run and its workstream.
@@ -400,5 +406,6 @@ This list is closed; anything else a project needs goes in its check command or 
 12. `decisions`: every record in the project's and each workstream's `docs/decisions.md` is headed `## <yyyy-mm-dd> — <title>` and holds one or more choices as `- **Chosen:**`, `- **Why:**` and `- **Other options:**` bullets in that order.
 13. `project-command`: the command in `.superagent2/check.json` exits with zero, unless its platform differs from the machine's.
 
-The project check is checks 8 to 13, and the run check is all of them.
+The project check runs checks 8 to 13 across the project.
+The run check runs all checks with workstream-specific inputs limited to its own workstream.
 Every problem names its file relative to the project root, so a problem in a workstream starts with that workstream's folder, followed by the line where it has one.

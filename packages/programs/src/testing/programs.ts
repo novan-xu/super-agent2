@@ -49,6 +49,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return finish("failed", { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" });
     }
     if (text === "wait") return;
+    if (text === "move file") {
+      notify("item/started", { turnId, item: { type: "fileChange", id: "patch", changes: [], status: "inProgress" } });
+      notify("item/completed", { turnId, item: { type: "fileChange", id: "patch", changes: [{ path: "a.txt", kind: { type: "update", move_path: "b.txt" } }], status: "completed" } });
+      return finish("completed");
+    }
     if (text === "report capacity") {
       notify("thread/tokenUsage/updated", { threadId, turnId, tokenUsage: { modelContextWindow: 272000 } });
       return finish("completed");

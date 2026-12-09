@@ -5582,3 +5582,13 @@ Keeping both entry points lets the owner copy a flow or update one without creat
   Existing entries still display their stored text, and a worker on older software can still hand back a single result with a Chinese report.
 - **Why:** The owner reads the full result in the same bubble as a brain message, and the brain can reuse the worker's original English.
 - **Other options:** Show only the Chinese report for every task and make the reader open the full result separately.
+
+## 2026-12-09 — Attribute local run changes by workstream (#662)
+
+- **Chosen:** Check shared project data and the current workstream at hand-back, and keep observed changes in neighbouring workstreams in the run history.
+- **Why:** An owner or outside tool can edit a neighbouring workstream or leave its run folder incomplete without holding a Super Agent lock.
+- **Other options:** Use active locks or intervening commits to identify concurrent work.
+
+- **Chosen:** Use successful file-tool writes as evidence when a neighbouring path differs from the run baseline, alongside the existing write guards.
+- **Why:** A recorded file operation identifies the worker responsible and lets the runner check the path again on retry.
+- **Other options:** Infer authorship from file timestamps, or ignore every cross-workstream edit at hand-back.

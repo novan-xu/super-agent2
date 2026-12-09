@@ -33,6 +33,11 @@ const Item = z.looseObject({
 });
 type Item = z.infer<typeof Item>;
 
+const FileChanges = z.array(z.object({
+  path: z.string(),
+  kind: z.object({ move_path: z.string().nullish(), movePath: z.string().nullish() }).optional().catch(undefined),
+}));
+
 const ItemEvent = z.looseObject({ item: Item, turnId: z.string().optional() });
 const DeltaEvent = z.looseObject({ itemId: z.string(), delta: z.string(), turnId: z.string().optional() });
 const TurnError = z.looseObject({ message: z.string().optional(), codexErrorInfo: z.unknown().optional() }).nullable().optional();
@@ -340,7 +345,12 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
           return;
         }
         if (toolOf(item) !== undefined) {
-          listener({ type: "tool.finished", call: item.id, output: itemOutput(item), ok: itemOk(item) });
+          const changes = item.type === "fileChange" ? FileChanges.safeParse(item.changes) : undefined;
+          const writtenPaths = changes?.success ? changes.data.flatMap(({ path, kind }) => {
+            const destination = kind?.move_path ?? kind?.movePath;
+            return destination ? [path, destination] : [path];
+          }) : [];
+          listener({ type: "tool.finished", call: item.id, output: itemOutput(item), ok: itemOk(item), ...(writtenPaths.length ? { writtenPaths } : {}) });
         }
         return;
       }
