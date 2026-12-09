@@ -2,6 +2,8 @@ import { z } from "zod";
 import type { MemoryService } from "./memories.js";
 import type { TopicContext } from "./topic-context.js";
 
+export const historyLookupTools = ["search_topic_history", "read_topic_history", "read_topic_board", "read_seed_material", "read_quote", "recall"];
+
 const id = z.string().min(1);
 const chunk = {
   offset: z.number().int().nonnegative().default(0).describe("Start at this character offset"),

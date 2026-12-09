@@ -1362,6 +1362,30 @@ describe("topic context", () => {
     expect(running.conversations.topics.summary(reader)).toContain("Completed the release.");
   });
 
+  it("excludes history lookups from search before pagination while retaining other entries", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    const owner = running.conversations.send(topic, "A unique launch term")!;
+    const db = running.database.connection;
+    const insert = db.prepare(`INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, created_at, stream_seq)
+      VALUES (?, ?, (SELECT coalesce(max(seq), 0) + 1 FROM conversation_entries WHERE conversation_id = ?), 'tool', 'turn', ?, 1,
+        (SELECT coalesce(max(stream_seq), 0) + 1 FROM conversation_entries))`);
+    const addTool = (id: string, name: string, input: string, output: string) => insert.run(id, topic, topic, JSON.stringify({ name, input, output, state: "done" }));
+    addTool("command", "mcp__hub__run_command", "", "launch result");
+    addTool("ticket", "mcp__hub__read_ticket", "", "launch ticket");
+    for (const name of ["search_topic_history", "read_topic_history", "read_topic_board", "read_seed_material", "read_quote", "recall"]) {
+      addTool(name, `mcp__hub__${name}`, "launch query", "launch result");
+    }
+    addTool("bare-search", "search_topic_history", "launch query", "");
+    const search = (before = Number.MAX_SAFE_INTEGER, limit = 2) => running.conversations.topics.search("launch", topic, before, limit);
+    const first = search();
+    expect(first.messages.map(({ id }) => id)).toEqual(["ticket", "command"]);
+    expect(first.before).not.toBeNull();
+    expect(search(first.before!).messages.map(({ id }) => id)).toEqual([owner.id]);
+    expect(search(Number.MAX_SAFE_INTEGER, 10).messages.map(({ id }) => id)).toEqual(["ticket", "command", owner.id]);
+    expect(running.conversations.topics.recent(topic, Number.MAX_SAFE_INTEGER, 1).messages[0]?.id).toBe("bare-search");
+  });
+
   it("exposes board, archived history, search and complete omitted records through MCP", async () => {
     const running = await start();
     const topic = running.conversations.create().id;

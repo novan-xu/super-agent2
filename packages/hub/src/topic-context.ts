@@ -1,6 +1,7 @@
 import { type HistoryItem, openTicketStates, ticketReference, TopicBoardEntry, type TopicSeed, type TurnOutcome } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { HubDatabase } from "./database.js";
+import { historyLookupTools } from "./topic-tools.js";
 
 const BoardRow = TopicBoardEntry.extend({ revision: z.number().int() });
 const SeedTicket = z.object({ code: z.string(), codeDate: z.string(), own: z.number(), state: z.string(), repository: z.string().nullable(), title: z.string() });
@@ -66,8 +67,10 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
   const searchable = ["text", "name", "input", "output", "title.en", "title.zh", "report.en", "report.zh", "attachments"].map((field) => `coalesce(json_extract(body, '$.${field}'), '')`).join(" || char(10) || ");
   const selectMatches = connection.prepare(
     `SELECT * FROM conversation_entries WHERE stream_seq < ? AND (? IS NULL OR conversation_id = ?)
+      AND (kind <> 'tool' OR coalesce(json_extract(body, '$.name'), '') NOT IN (SELECT value FROM json_each(?)))
       AND instr(lower(${searchable}), lower(?)) > 0 ORDER BY stream_seq DESC LIMIT ?`,
   );
+  const excludedTools = JSON.stringify(historyLookupTools.flatMap((name) => [name, `mcp__hub__${name}`]));
 
   const turnSummary = (turn: string, outcome: string) => {
     const input = selectTurnInput.get(turn);
@@ -159,7 +162,7 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
     recent: (topic: string, before: number, limit: number) => references(selectRecent.all(resolve(topic), before, limit + 1), limit),
     search: (query: string, topic: string | null, before: number, limit: number) => {
       const id = topic === null ? null : resolve(topic);
-      return references(selectMatches.all(before, id, id, query, limit + 1), limit);
+      return references(selectMatches.all(before, id, id, excludedTools, query, limit + 1), limit);
     },
   };
 }
