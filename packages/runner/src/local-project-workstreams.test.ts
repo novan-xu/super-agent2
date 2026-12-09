@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkReport, LocalProjectFile, localProjectFile, LocalRunRecord } from "@super-agent2/protocol";
+import { checkReport, localCheckScript, localCheckScriptPath, LocalProjectFile, localProjectFile, LocalRunRecord } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Git } from "./git.js";
+import { projectCheck } from "./local-project-check.js";
 import { finishLocalRun, type LocalRunState, openLocalRun, readRunLock, releaseLocalRun } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { systemDeclaredReader } from "./local-projects.js";
@@ -16,6 +17,7 @@ import { projectGitProgram, withProjectGit } from "./project-git.js";
 const options = { platform: process.platform, environment: process.env };
 const eps = "01_EPS drawings";
 const stn = "02_STN surfaces";
+const previousCheckScript = readFileSync(new URL("../test/fixtures/local-check-before-active-runs.mjs", import.meta.url), "utf8");
 let root: string;
 let path: string;
 let minute = 0;
@@ -39,7 +41,7 @@ function append(relative: string, content: string): void {
 }
 
 const open = (ticket: number, workstream: string, title = `Task ${ticket}`) =>
-  projectGit((given) => openLocalRun(given, { target: { id: "local:met", path }, ticket, title, machine: "studio", now: new Date(2026, 11, 3, 9, minute++), workstream }));
+  projectGit((given) => openLocalRun(given, { target: { id: "local:met", path }, ticket, title, machine: "studio", now: new Date(2026, 11, 3, 9, minute++), workstream, precheck: () => projectCheck(path, options) }));
 
 async function opened(ticket: number, workstream: string, title?: string): Promise<LocalRunState> {
   const result = await open(ticket, workstream, title);
@@ -79,13 +81,14 @@ afterEach(() => {
 describe("runs in workstreams", () => {
   it("runs two workstreams at the same time and commits each run with only its own changes", async () => {
     const first = await opened(1, "eps");
+    write(`${eps}/runs/${first.run}/output/elevation.md`, "Elevation.\n");
     const second = await opened(2, "stn");
     expect(readRunLock(path, "eps")).toMatchObject({ ticket: 1, workstream: "eps" });
     expect(readRunLock(path, "stn")).toMatchObject({ ticket: 2, workstream: "stn" });
     workIn(eps, "The elevations are drawn.");
-    write(`${eps}/runs/${first.run}/output/elevation.md`, "Elevation.\n");
     write("inputs/2026-12-03_eps-survey/points.csv", "x,y\n");
     workIn(stn, "The surfaces are checked.");
+    write(`${stn}/runs/${second.run}/output/surfaces.md`, "Surfaces.\n");
     write(`${stn}/tools/check-surfaces.mjs`, "process.exitCode = 0;\n");
     const one = await finished(first);
     expect(one.ok ? "" : checkReport(one.checks)).toBe("");
@@ -99,6 +102,52 @@ describe("runs in workstreams", () => {
     expect(secondFiles.every((file) => file.startsWith(stn) || file.startsWith(".superagent2/") || file.startsWith("inputs/_sources/"))).toBe(true);
     expect(secondFiles).toContain(`${stn}/tools/check-surfaces.mjs`);
     expect(git("status", "--porcelain")).toBe("");
+  });
+
+  it("reports unrecorded runs without their own lock and validates existing records", async () => {
+    const first = await opened(1, "eps");
+    const active = `${eps}/runs/${first.run}`;
+    const stale = join(eps, "runs", "20261203-0800_leftover");
+    write(`${active}/output/elevation.md`, "Elevation.\n");
+    mkdirSync(join(path, stale));
+    const refused = await open(2, "stn");
+    expect(refused.ok ? "" : refused.reason).toContain(`${stale}: no run.json`);
+    expect(refused.ok ? "" : refused.reason).not.toContain(`${join(eps, "runs", first.run)}: no run.json`);
+    expect(readRunLock(path, "stn")).toBeUndefined();
+    rmSync(join(path, stale), { recursive: true });
+    write(`${active}/run.json`, "invalid JSON");
+    const malformed = await open(2, "stn");
+    expect(malformed.ok ? "" : malformed.reason).toContain(`${join(eps, "runs", first.run, "run.json")}: not valid JSON`);
+    rmSync(join(path, active, "run.json"));
+    expect(releaseLocalRun(path, 1)).toBe(true);
+    const abandoned = await open(2, "stn");
+    expect(abandoned.ok ? "" : abandoned.reason).toContain(`${join(eps, "runs", first.run)}: no run.json`);
+  });
+
+  it("refreshes the previous standard script before a new run and commits only the update", async () => {
+    const first = await opened(1, "eps");
+    write(`${eps}/runs/${first.run}/output/elevation.md`, "Elevation.\n");
+    write(localCheckScriptPath, previousCheckScript);
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Use the previous standard check");
+    write("docs/owner-notes.md", "Owner notes.\n");
+    git("add", "docs/owner-notes.md");
+    const checks = await projectCheck(path, options);
+    expect(checks.find((check) => check.name === "project-command")?.problems.join("\n")).toContain("no run.json");
+    await opened(2, "stn");
+    expect(readFileSync(join(path, localCheckScriptPath), "utf8")).toBe(localCheckScript);
+    const update = git("log", "-1", "--format=%H", "--", localCheckScriptPath);
+    expect(git("show", "--name-only", "--format=", update)).toBe(localCheckScriptPath);
+    expect(git("diff", "--cached", "--name-only")).toBe("docs/owner-notes.md");
+  });
+
+  it("preserves a customised project check", async () => {
+    const customised = `${previousCheckScript}console.log("Custom project check.");\n`;
+    write(localCheckScriptPath, customised);
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Add a custom check");
+    const head = git("rev-parse", "HEAD");
+    await opened(1, "eps");
+    expect(readFileSync(join(path, localCheckScriptPath), "utf8")).toBe(customised);
+    expect(git("rev-parse", "HEAD")).toBe(head);
   });
 
   it("refuses a second task in the same workstream while other workstreams run beside it, and has no project-level run", async () => {

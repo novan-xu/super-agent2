@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { checkCommand, checkFile } from "./check-file.js";
+import { localRunLocksFolder } from "./local-project-runs.js";
 import { LocalProjectName, LocalSources, type LocalWorkstream, LocalWorkstreams, printable, relativeWithSlashes } from "./local-workstreams.js";
 import { LocalProjectId } from "./repositories.js";
 
@@ -114,6 +115,15 @@ const checkScript = lines(
   "    return undefined;",
   "  }",
   "};",
+  "const activeRun = (workstream, run) => {",
+  "  if (typeof workstream !== \"string\" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(workstream)) return false;",
+  "  try {",
+  `    const lock = JSON.parse(readFileSync(join(${JSON.stringify(localRunLocksFolder)}, workstream + ".lock"), "utf8"));`,
+  "    return lock?.workstream === workstream && lock.run === run && Number.isSafeInteger(lock.ticket) && lock.ticket > 0;",
+  "  } catch {",
+  "    return false;",
+  "  }",
+  "};",
   "const walk = (folder) => existsSync(folder)",
   "  ? readdirSync(folder, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? walk(join(folder, entry.name)) : [join(folder, entry.name)])",
   "  : [];",
@@ -134,9 +144,16 @@ const checkScript = lines(
   "  const runs = join(workstream.path, \"runs\");",
   "  const folders = existsSync(runs) ? readdirSync(runs, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];",
   "  for (const run of folders) {",
-  "    const record = join(runs, run.name, \"run.json\");",
-  "    if (existsSync(record)) readJson(record);",
-  "    else problems.push(`${join(runs, run.name)}: no run.json`);",
+  "    const folder = join(runs, run.name);",
+  "    const record = join(folder, \"run.json\");",
+  "    if (!existsSync(record)) {",
+  "      if (activeRun(workstream.id, run.name)) continue;",
+  "      if (!existsSync(record)) {",
+  "        if (existsSync(folder)) problems.push(`${folder}: no run.json`);",
+  "        continue;",
+  "      }",
+  "    }",
+  "    readJson(record);",
   "  }",
   "}",
   "for (const problem of problems) console.error(problem);",
