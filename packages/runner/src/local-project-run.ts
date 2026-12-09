@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -10,6 +10,8 @@ import {
   failuresOf,
   type LocalProtectedChange,
   LocalProtectedSnapshot,
+  localCheckScript,
+  localCheckScriptPath,
   localProjectFile,
   LocalProjectId,
   type LocalProjectTarget,
@@ -45,6 +47,7 @@ import { type CheckOptions, readProjectDeclaration, runCheck } from "./local-pro
 import { firstLevelFolders, implicitIn, materialiseWorkstream } from "./local-project-scaffold.js";
 import { copySource } from "./local-project-sources.js";
 import { withRepository } from "./project-git.js";
+import { replaceFile } from "./replace-file.js";
 import { z } from "zod";
 import type { Git } from "./git.js";
 
@@ -121,6 +124,16 @@ const split = (output: string): string[] => output.split("\0").filter((part) => 
 
 const literal = (path: string) => `:(literal)${path}`;
 const excluded = (path: string) => `:(exclude,literal)${path}`;
+
+function publishFile(file: string, content: string): void {
+  const temporary = `${file}.${randomUUID()}.new`;
+  try {
+    writeFileSync(temporary, content, { flag: "wx" });
+    replaceFile(temporary, file, content);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
 
 export function isRunnerPath(path: string): boolean {
   return path === localRunLockFile || path.startsWith(`${localRunLocksFolder}/`) || path.startsWith(`${localRunManifestFolder}/`);
@@ -400,6 +413,28 @@ async function head(git: Git, root: string): Promise<string> {
   return (await git.must(["rev-parse", "HEAD"], root)).trim();
 }
 
+const previousLocalCheckHash = "e503227d39af1040e98ae0796742732f3107464f26c2d15926d79e5e5523f9b5";
+
+async function refreshLocalCheck(git: Git, root: string): Promise<void> {
+  const file = join(root, localCheckScriptPath);
+  if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const before = readFileSync(file, "utf8");
+  const normalised = before.replace(/^\uFEFF/, "").replaceAll("\r\n", "\n");
+  if (createHash("sha256").update(normalised).digest("hex") !== previousLocalCheckHash) return;
+  const spec = literal(localCheckScriptPath);
+  const status = await git.must(["status", "--porcelain", "--untracked-files=all", "--", spec], root);
+  if (status !== "" || readFileSync(file, "utf8") !== before) return;
+  publishFile(file, localCheckScript);
+  try {
+    await git.must(["commit", "--only", "--quiet", "--no-verify", "-m", "Refresh the standard project check", "--", spec], root);
+  } catch (error) {
+    const committed = await git.run(["show", `HEAD:${localCheckScriptPath}`], root);
+    if (committed.code === 0 && committed.stdout === localCheckScript) return;
+    if (readFileSync(file, "utf8") === localCheckScript) publishFile(file, before);
+    throw error;
+  }
+}
+
 async function trackedChanges(git: Git, root: string, base: string, specs: readonly string[]): Promise<LocalRunChanges> {
   const parts = split(await git.must(["diff", "--name-status", "--no-renames", "-z", base, "--", ...specs], root));
   const changes: LocalRunChanges = { added: [], changed: [], deleted: [] };
@@ -599,6 +634,11 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
   if ((await git.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root)).code !== 0) {
     return refuse(`The Git repository in ${root} has no commit yet. Make a first commit there before a run; nothing was changed.`);
   }
+  try {
+    await withRepository(root, () => refreshLocalCheck(git, root));
+  } catch (error) {
+    return refuse(`The standard project check of ${root} could not be refreshed: ${reasonOf(error)}`);
+  }
   const held = readRunLock(root, lockName);
   const busy = (found: readonly HeldLock[]) =>
     `Another run holds the workstream ${workstream.id} of ${given.target.id}: ${found.map(describeHolder).join("; ")}. Only one task runs in a workstream at a time; remove a lock file only if its run is no longer active.`;
@@ -615,7 +655,7 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
   if (given.precheck !== undefined) {
     const checks = checksOf(await given.precheck());
     if (!checks.passed) {
-      return refuse(`The project check of ${root} fails before the run, so no work started and nothing was changed. Fix the project first:\n${checkReport(clipChecks(checks))}`);
+      return refuse(`The project check of ${root} fails before the run, so no work started. Fix the project first:\n${checkReport(clipChecks(checks))}`);
     }
   }
   const earlier = held === undefined || held === "invalid" ? undefined : held;
@@ -654,7 +694,7 @@ export async function openLocalRun(git: Git, given: OpenRun): Promise<OpenedRun>
       held: [...scope.others], folders: firstLevelFolders(root).sort(),
     };
     mkdirSync(join(root, ...localRunManifestFolder.split("/")), { recursive: true });
-    writeFileSync(manifestPathOf(root, run), `${JSON.stringify(manifest, null, 2)}\n`);
+    publishFile(manifestPathOf(root, run), `${JSON.stringify(manifest, null, 2)}\n`);
     const sources: LocalSourceUse[] = [];
     const notes: string[] = [];
     for (const source of chosen) {
@@ -721,6 +761,7 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
   const { state } = given;
   const { root, run, base } = state;
   return withRepository(root, async () => {
+    await refreshLocalCheck(git, root);
     const specs = runScopeSpecs(state.workstream, run).filter((spec) => spec === "." || existsSync(join(root, ...spec.slice(":(literal)".length).split("/"))));
     const originals = (given.writeBacks ?? []).map((file) => relative(root, file.target))
       .filter((path) => !isAbsolute(path) && !path.startsWith(`..${sep}`) && path !== "..").map((path) => literal(path.split(sep).join("/")));
@@ -755,11 +796,11 @@ export async function finishLocalRun(git: Git, given: FinishRun): Promise<Finish
     mkdirSync(folder, { recursive: true });
     const recordFile = join(folder, localRunRecordFile);
     const earlier = earlierFailures(recordFile);
-    writeFileSync(recordFile, `${JSON.stringify(earlier.length === 0 ? record : { ...record, failures: earlier }, null, 2)}\n`);
+    publishFile(recordFile, `${JSON.stringify(earlier.length === 0 ? record : { ...record, failures: earlier }, null, 2)}\n`);
     const log = await logTexts(git, root, base, state.workstream);
     const checks = checksOf(await runCheck({ root, run, manifest, changes: { tracked, untracked }, options: given.checks, writeBacks: given.writeBacks ?? [], log }));
     const failures = mergeFailures(earlier, failuresOf(checks));
-    writeFileSync(recordFile, `${JSON.stringify({ ...record, checks, ...(failures.length === 0 ? {} : { failures }) }, null, 2)}\n`);
+    publishFile(recordFile, `${JSON.stringify({ ...record, checks, ...(failures.length === 0 ? {} : { failures }) }, null, 2)}\n`);
     if (!checks.passed) return { ok: false, checks };
     const folderPath = runFolderPath(state.workstream, run);
     await git.must(["add", "--force", "--", literal(`${folderPath}/${localRunRecordFile}`)], root);

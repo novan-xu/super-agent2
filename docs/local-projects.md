@@ -88,8 +88,13 @@ No local project existed on the owner's installations when version 2 replaced ve
 `.superagent2/check.json` holds one `command`, run from the project root, and an optional `platform` of `windows`, `macos` or `any`.
 It may also list up to 20 `verify` scripts, each with a `name`, a `command` and an optional `platform`, which the run check runs after every run.
 A verification script is deterministic, may read a live model through MCP tools without changing it, and fails the run by exiting non-zero.
-The template declares `node .superagent2/check.mjs`, which checks that the standard paths of the project and of every declared workstream exist, that every JSON file in `.superagent2`, `shared` and each workstream's `config` parses, that every JSON file in `shared` and `config` has a `<name>.schema.json` beside it, and that every run folder in a workstream's `runs` has a `run.json` that parses.
+The template declares `node .superagent2/check.mjs`, which checks that the standard paths of the project and of every declared workstream exist, that every JSON file in `.superagent2`, `shared` and each workstream's `config` parses, and that every JSON file in `shared` and `config` has a `<name>.schema.json` beside it.
+It checks that every run folder in a workstream's `runs` has a `run.json` that parses.
+A run folder can lack `run.json` while that exact run holds its workstream's lock, so another workstream can start or finish while the run is still in progress.
+The run check still requires a complete record for the run being checked.
 The script lives in `.superagent2` rather than in a workstream's `tools`, so that it belongs to the project level and no workstream run can change it.
+When a runner opens or finishes a run in an existing project such as MET, it refreshes the previous standard script if it matches the shipped template and has no pending Git changes, and commits that update on its own.
+Projects with custom check scripts keep their scripts and can adopt the same matching-lock rule.
 
 ## Git
 
@@ -353,7 +358,7 @@ Both are static and deterministic, and no model reviews another model's work.
 The project check is the local equivalent of `pnpm check`.
 Its generic part ships with the runner, so projects do not copy it, and its project part is the command in `.superagent2/check.json`.
 `node packages/runner/dist/main.js project check <path>` runs it, prints each check with the file and line of each problem, and exits non-zero when one fails.
-The runner also runs it before every new run, and a project that fails its own check refuses the run before anything changes, with the problems in the failure.
+The runner also runs it before preparing each new run and reports the problems when the check refuses the start.
 
 ### Run check
 
