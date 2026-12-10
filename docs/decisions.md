@@ -5592,3 +5592,11 @@ Keeping both entry points lets the owner copy a flow or update one without creat
 - **Chosen:** Use successful file-tool writes as evidence when a neighbouring path differs from the run baseline, alongside the existing write guards.
 - **Why:** A recorded file operation identifies the worker responsible and lets the runner check the path again on retry.
 - **Other options:** Infer authorship from file timestamps, or ignore every cross-workstream edit at hand-back.
+
+## 2026-12-09 — Reserve Android runners for phone-app tasks (#664)
+
+A distinct Android platform lets the brain request mobile app access while keeping ordinary dispatch on desktops.
+One slot per phone lets a worker use the foreground app throughout its task.
+The owner can change the slot count through the existing runner setting.
+Each phone measures its subscriptions, and its readings fill gaps when a provider has no current desktop reading.
+This preserves the existing desktop source order while the owner compares engines on the phone.

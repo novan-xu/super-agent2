@@ -87,7 +87,7 @@ function testDefaults(lenient: boolean, machines = testMachines): ChainDefaults 
         startingEngineTable,
         machines,
       ),
-    machines: () => machines,
+    eligible: () => machines,
     machinesFor: () => machines,
   };
 }

@@ -15,7 +15,7 @@ import { runnerVersion } from "./version.js";
 const usage = [
   "Usage: node packages/runner/dist/main.js <command>",
   "  setup        Save the line the hub printed for this machine (asked for on standard input)",
-  "  install      Start the runner at every login and now, and again whenever it stops (Windows and macOS)",
+  "  install      Start the runner at every login and now, and again whenever it stops (Windows, macOS and Android in Termux)",
   "  uninstall    Remove what install added and stop the runner; --purge also deletes the settings folder",
   "  run          Run the runner in this terminal",
   "  status       Say whether the runner is set up and running",

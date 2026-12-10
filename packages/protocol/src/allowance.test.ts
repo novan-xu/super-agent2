@@ -32,6 +32,13 @@ describe("the current subscription", () => {
     reading: { program: "codex", readAt, state: "exhausted", remainingPercent: 0, resetsAt, windows: [], problem: null },
   });
 
+  it("uses the phone when the desktop subscription reading expires", () => {
+    const phone = { ...exhausted(now, null), machine: "phone", android: true };
+    const desktop = exhausted(now - allowanceMaxAge, null);
+    expect(currentSubscription("codex", [phone, desktop], now).machine).toBe("pc");
+    expect(currentSubscription("codex", [phone, desktop], now + 1).machine).toBe("phone");
+  });
+
   it("takes the newest current reading from any machine", () => {
     const readings: MachineReading[] = [
       exhausted(now - 2000, now + 60_000),

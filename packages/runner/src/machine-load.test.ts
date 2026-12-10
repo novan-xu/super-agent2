@@ -34,6 +34,17 @@ describe("runner load sampling", () => {
     expect(await sample()).toEqual({ cpuPercent: 90, ownCpuPercent: 23.3, gpuPercent: 12, sampledAt: at });
   });
 
+  it("reports accessible Android CPU samples when process and GPU counters are unavailable", async () => {
+    const command = vi.fn<LoadCommand>().mockRejectedValue(new Error("No process table"));
+    const cpu = vi.fn().mockImplementationOnce(() => { throw new Error("No CPU counters"); })
+      .mockReturnValueOnce({ total: 100, idle: 20 }).mockReturnValueOnce({ total: 200, idle: 50 });
+    const sample = createLoadSampler({ platform: "android", cpu, hardware: hardwareLoad("android", command) });
+    expect(await sample()).toMatchObject({ cpuPercent: null, ownCpuPercent: null, gpuPercent: null });
+    expect((await sample()).cpuPercent).toBeNull();
+    expect(await sample()).toMatchObject({ cpuPercent: 70, ownCpuPercent: null, gpuPercent: null });
+    expect(command.mock.calls.map(([file]) => file)).toEqual(["ps", "ps", "ps"]);
+  });
+
   it("runs Windows helpers hidden and aggregates process counters by adapter and engine", async () => {
     const command = vi.fn<LoadCommand>().mockResolvedValue(JSON.stringify({
       processes: [{ pid: 12, parent: 9, bornAt: 42, milliseconds: 345 }],

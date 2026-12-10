@@ -1,6 +1,9 @@
 # Worker tasks
 
 - Classify prose for the owner's use as `writing` and machine work as `operation`.
+- Set `platform` to `android` for phone-app operations such as finding a post in Xiaohongshu and capturing its screen.
+  Use it with light tasks, visible task tickets and `choose_defaults`.
+  Use the usual desktop platform for code, checks, deployments and other work.
 - Give the worker standalone instructions in English with the exact scope, desired result, acceptance criteria and relevant owner constraints.
   For writing, include language, tone and length.
   Treat implementation details as suggestions and mark the owner's firm requirements.

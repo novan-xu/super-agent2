@@ -47,7 +47,7 @@ const noDefaults: ChainDefaults = {
     throw new Error("not used");
   },
   machinesFor: () => [],
-  machines: () => [],
+  eligible: () => [],
 };
 
 const credentials: CredentialSource = (account) => ({
@@ -539,12 +539,12 @@ describe("repository checks", () => {
   const later = "b".repeat(40);
   const declaration = JSON.stringify({ command: "node check.mjs" });
 
-  function online(machine: string, free = 1): RunnerLink {
+  function online(machine: string, free = 1, platform: "win32" | "android" = "win32"): RunnerLink {
     const store = createMachineStore(database, clock);
     const record = store.active(machine) ?? store.add({ name: machine, accessClientId: "service" }).machine;
     const link = runners.attach(record, { send: (message) => void wire.push({ machine, message }), close: () => undefined });
     link.receive({ type: "hello", protocol: protocolVersion, works: [], machine: {
-      hostname: machine, platform: "win32", release: "1", arch: "x64", user: "owner", programs: [], allowances: [],
+      hostname: machine, platform, release: "1", arch: "x64", user: "owner", programs: [], allowances: [],
       slots: { total: 1, free }, repositoryChecks: true,
     } });
     return link;
@@ -576,6 +576,9 @@ describe("repository checks", () => {
     await settle();
     expect(current(ticket.id).verification).toMatchObject({ rule: "check", state: "waiting", waiting: "check" });
     expect(forge.merges).toEqual([]);
+    online("phone", 1, "android");
+    await poll();
+    expect(wire.some(({ message }) => message.type === "check.run")).toBe(false);
     const preferred = online("pc");
     const other = online("backup");
     await poll();

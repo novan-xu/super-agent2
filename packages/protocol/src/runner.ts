@@ -27,7 +27,7 @@ export const MachineName = TargetName.max(63).refine((name) => !reservedTargetNa
 });
 export type MachineName = z.infer<typeof MachineName>;
 
-export const machineSystems = ["windows", "macos"] as const;
+export const machineSystems = ["windows", "macos", "android"] as const;
 export const MachineSystem = z.enum(machineSystems);
 export type MachineSystem = z.infer<typeof MachineSystem>;
 
@@ -74,7 +74,7 @@ export const ProgramsProbe = z.object({
 });
 export type ProgramsProbe = z.infer<typeof ProgramsProbe>;
 
-export const MachinePlatform = z.enum(["win32", "darwin", "linux"]);
+export const MachinePlatform = z.enum(["win32", "darwin", "linux", "android"]);
 export type MachinePlatform = z.infer<typeof MachinePlatform>;
 
 const LoadPercent = z.number().min(0).max(100);

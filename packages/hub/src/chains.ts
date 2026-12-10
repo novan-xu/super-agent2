@@ -82,7 +82,7 @@ export interface ChainDefaults {
   subscribe?(listener: () => void): () => void;
   resolve(ticket: Ticket, owner?: OwnerChoice): StartChoice;
   machinesFor(ticket: Ticket): MachineChoice[];
-  machines(): MachineChoice[];
+  eligible(ticket: Ticket): MachineChoice[];
 }
 
 export interface ArrangedChain {
@@ -581,7 +581,7 @@ export function createChains(options: ChainsOptions): Chains {
     }
     const owner = applyChange(ticket.ownerChoice, given.change);
     const choice = defaults.resolve(ticket, owner);
-    const machines = ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.machines();
+    const machines = ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.eligible(ticket);
     if (ownerGivesUnoffered(owner, choice, machines, requiredMachineFor(ticket, owner)) || antigravityForCode(ticket, owner)) {
       return { ok: false, error: "unsupported" };
     }
@@ -615,7 +615,7 @@ export function createChains(options: ChainsOptions): Chains {
     }
     const owner = applyChange(hasStartPins(ticket) ? ticket.ownerChoice : noOwnerChoice, given.change);
     const choice = defaults.resolve(ticket, owner);
-    const machines = ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.machines();
+    const machines = ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.eligible(ticket);
     if (ownerGivesUnoffered(owner, choice, machines, requiredMachineFor(ticket, owner)) || antigravityForCode(ticket, owner)) {
       return { ok: false, error: "unsupported" };
     }

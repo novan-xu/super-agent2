@@ -510,6 +510,15 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   for (let seconds = 120; seconds >= 0; seconds -= 15) {
     link.receive({ type: "report", machine: { ...report, load: { cpuPercent: 85, ownCpuPercent: 3, gpuPercent: 97, sampledAt: now - seconds * 1_000 } } });
   }
+  const phone = hub.machines.add({ name: "android-phone", accessClientId: "phone.access", system: "android" }).machine;
+  const phoneLink = hub.runners.attach(phone, { send: () => undefined, close: () => undefined });
+  phoneLink.receive({ type: "hello", protocol: protocolVersion, works: [], machine: {
+    ...report, hostname: phone.name, platform: "android", slots: { total: 1, free: 1 },
+    programs: (["codex", "claude", "dsh"] as const).map((id) => ({
+      id, installed: true, signedIn: true, path: null, version: null, source: "configuration", problem: null, models: [],
+    })),
+    storage: { projectsDir: { path: "/data/data/com.termux/files/home/.superagent2/repos" }, artifactsDir: { path: "/data/data/com.termux/files/home/.superagent2/artifacts" } },
+  } });
   const pin = (ticket: number, issue: number) => {
     const pinned = hub.chains.arranger.state([{
       ticket, kind: "feature", issues: [{ number: issue, difficulty: "standard" }], platform: "macos",

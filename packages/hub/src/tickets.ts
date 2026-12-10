@@ -940,8 +940,15 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     return "any";
   };
 
+  function checkTaskPlatform(platform: Platform | null | undefined, form: TicketForm, deploys = false, localBuild = false): void {
+    if (platform === "android" && (form !== "task" || deploys || localBuild)) {
+      throw new TicketError("The Android platform is reserved for phone-app tasks.");
+    }
+  }
+
   const check = (request: TicketToOpen) => {
     const form = formOf(request);
+    checkTaskPlatform(request.platform, form, request.task?.deploys, request.task?.localBuild);
     if (!fitsForm(form, request.kind)) {
       throw new TicketError(`A ${form} ticket cannot be of kind ${request.kind}`);
     }
@@ -1164,6 +1171,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       },
       describe: (id, description) => {
         const current = existing(id);
+        checkTaskPlatform(description.platform, current.form, current.deploys, current.localBuild);
         const title = GeneratedText.parse(description.title);
         const summary = GeneratedText.parse(description.summary);
         updateDescription.run(title.en, title.zh, summary.en, summary.zh, description.kind, description.difficulty, current.deploymentTargets === undefined ? description.platform : current.platform, id);
@@ -1325,6 +1333,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       touched: (id) => touch(id),
       state: (id, statement) => {
         const current = existing(id);
+        checkTaskPlatform(statement.platform, current.form, current.deploys, current.localBuild);
         const reason = GeneratedText.parse(statement.difficultyReason);
         if (!fitsForm(current.form, statement.kind)) {
           throw new TicketError(`Ticket ${ticketReference(current)} is a ${current.form} ticket and cannot be of kind ${statement.kind}`);
@@ -1356,7 +1365,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           if (machine === undefined && settings.machine !== undefined) {
             throw new TicketError(`Machine ${required} is not registered.`);
           }
-          const platform = machine?.report?.platform ?? (machine?.system === "macos" ? "darwin" : machine?.system === "windows" ? "win32" : undefined);
+          const platform = machine?.report?.platform ?? (machine?.system === "macos" ? "darwin" : machine?.system === "windows" ? "win32" : machine?.system ?? undefined);
           const wanted = ticket.deploymentTargets === undefined ? settings.platform : ticket.platform;
           if (platform !== undefined && wanted !== null && !fitsPlatform(wanted, platform)) {
             throw new TicketError(`Machine ${required} does not match platform ${wanted}.`);

@@ -4,6 +4,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { text } from "@super-agent2/catalog";
 import {
+  acceptsTicket,
   activeWorkStates,
   type Attachment,
   attachmentPartBytes,
@@ -605,6 +606,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const startOf = (ticket: Ticket, attempt: Attempt): WorkMessageToRunner | string => {
+    const report = runners.report(attempt.machine);
+    if (report !== undefined && !acceptsTicket(ticket, report.platform)) return "The runner platform does not accept this ticket.";
     if (ticket.form === "task") {
       const task = assignmentOf(ticket, attempt);
       return typeof task === "string" ? task : { type: "work.task", task };
@@ -692,6 +695,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
           report = runners.report(alternate);
         }
       }
+      if (report !== undefined && !acceptsTicket(ticket, report.platform)) continue;
       const loaded = report?.load?.high === true;
       const holder = projectHolder(ticket);
       const reason = holder !== undefined

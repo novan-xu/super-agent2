@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AccessServiceTokens, ServiceToken } from "./cloudflare.js";
 import { openDatabase } from "./database.js";
 import type { Hub } from "./hub.js";
-import { installCommand, macosScript, windowsScript } from "./machine-admin.js";
+import { installCommand, posixScript, windowsScript } from "./machine-admin.js";
 import { migrations as hubMigrations } from "./migrations.js";
 import { assertion, audience, issuer, keySet, serviceClaims, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { fakeTarget, testCredentials } from "./testing/commands.js";
@@ -143,7 +143,7 @@ function macosLine(command: string): Line {
   return { clientId: value("id"), clientSecret: value("secret"), runnerToken: value("token") };
 }
 
-async function add(running: Hub, name: string, system: "windows" | "macos" = "windows"): Promise<{ added: MachineAdded; line: Line }> {
+async function add(running: Hub, name: string, system: "windows" | "macos" | "android" = "windows"): Promise<{ added: MachineAdded; line: Line }> {
   const response = await owner(running, "/api/machines", "POST", { name, system });
   expect(response.status).toBe(201);
   const added = MachineAdded.parse(await response.json());
@@ -186,7 +186,7 @@ describe("the install line and script", () => {
   const values = { hub: "https://agent.example.com", version, setup: "superagent2-runner-setup:abc_DEF-1" };
 
   it("fetches the hub's release with the credentials the line holds, saves them through the runner's setup and installs it", () => {
-    for (const script of [macosScript(values), windowsScript(values)]) {
+    for (const script of [posixScript(values), windowsScript(values)]) {
       expect(script).toContain("https://agent.example.com/runner/release");
       expect(script).toContain(values.setup);
       expect(script).toContain("setup");
@@ -196,19 +196,19 @@ describe("the install line and script", () => {
     }
     expect(windowsScript(values)).toContain("-Headers $access");
     expect(windowsScript(values)).toContain("@($setup, $access['cf-access-client-secret'], $access['x-runner-token']) | & node $main setup");
-    expect(macosScript(values)).toContain("credentials | curl -fsS -H @- \"$release\"");
-    expect(macosScript(values)).toContain('printf "%s\\n%s\\n%s\\n" "$setup" "$client_secret" "$runner_token" | node "$main" setup');
+    expect(posixScript(values)).toContain("credentials | curl -fsS -H @- \"$release\"");
+    expect(posixScript(values)).toContain('printf "%s\\n%s\\n%s\\n" "$setup" "$client_secret" "$runner_token" | node "$main" setup');
   });
 
   it("never prints a credential", () => {
     const shown = (script: string) => script.split(/\r?\n/).filter((line) => /\b(echo|Write-Host|Write-Output)\b/.test(line));
-    for (const line of [...shown(macosScript(values)), ...shown(windowsScript(values))]) {
+    for (const line of [...shown(posixScript(values)), ...shown(windowsScript(values))]) {
       expect(line).not.toMatch(/client_secret|runner_token|client_id|\$access/);
     }
   });
 
   it("refuses a value it could not quote safely", () => {
-    expect(() => macosScript({ ...values, setup: "a'b" })).toThrow();
+    expect(() => posixScript({ ...values, setup: "a'b" })).toThrow();
     expect(() => windowsScript({ ...values, hub: "a b" })).toThrow();
   });
 });
@@ -305,6 +305,14 @@ describe("adding a machine from the page", () => {
     expect(stored.includes(Buffer.from(line.clientSecret))).toBe(false);
     expect(stored.includes(Buffer.from(line.runnerToken))).toBe(false);
     expect(running.settings.snapshot().machines).toEqual([{ name: "studio", online: false, createdAt: clock.now(), lastSeenAt: null, report: null, system: "windows" }]);
+  });
+
+  it("registers Android in settings and serves the Termux installer", async () => {
+    const running = await start({ tokens: fakeTokens() });
+    const { added, line } = await add(running, "phone", "android");
+    expect(added.command).toContain(' | sh -c "$script"');
+    expect(running.settings.snapshot().machines).toMatchObject([{ name: "phone", system: "android" }]);
+    expect(await (await fetchScript(running, line)).text()).toContain("node packages/runner/build-termux.mjs");
   });
 
   it("serves the install script only to that machine, through the runner application", async () => {

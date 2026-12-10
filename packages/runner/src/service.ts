@@ -81,7 +81,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     log(`There are no settings in ${files.settings}; run the setup first.`);
     return undefined;
   }
-  const loaded = loadConfig(settings, options.tokenOnly);
+  const loaded = loadConfig(settings, options.tokenOnly, platform);
   if (!loaded.ok) {
     log(`The settings in ${files.settings} are not usable:`);
     for (const problem of loaded.problems) {
@@ -90,7 +90,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     return undefined;
   }
   const { config } = loaded;
-  const storage = new MachineStorage(files.home, config.storage ?? {}, process.platform, log, options.probeTimeout);
+  const storage = new MachineStorage(files.home, config.storage ?? {}, platform, log, options.probeTimeout);
   let storageReport = storage.initialReport();
   let storageReading = 0;
   const refreshStorage = () => {
@@ -158,13 +158,15 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const report = () => ({
     ...machineReport(config.slots, programs, platform, allowances, updatingPrograms ? config.slots : busy()),
     ...(programsProbe === undefined ? {} : { programsProbe }),
-    hubAwareChecks: true as const,
-    repositoryChecks: true as const,
     updatingPrograms,
     storage: storageReport,
-    localProjects: localProjects.report(),
-    localProjectScaffold: true as const,
-    localProjectChanges: true as const,
+    ...(platform === "android" ? {} : {
+      hubAwareChecks: true as const,
+      repositoryChecks: true as const,
+      localProjects: localProjects.report(),
+      localProjectScaffold: true as const,
+      localProjectChanges: true as const,
+    }),
     load,
     ...(options.version === undefined ? {} : { version: options.version }),
   });
@@ -225,7 +227,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         systemSteps({
           hub: config.hub,
           headers: { [accessClientIdHeader]: config.accessClientId, [accessClientSecretHeader]: config.accessClientSecret, [runnerTokenHeader]: config.runnerToken },
-          platform: process.platform,
+          platform,
           environment: options.environment,
           nodePath: process.execPath,
         }),
@@ -235,7 +237,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       now,
     });
   }
-  const prober = options.prober ?? systemProber({ environment: options.environment, cwd: files.probe });
+  const prober = options.prober ?? systemProber({ platform, environment: options.environment, cwd: files.probe });
   const definitions = programDefinitions(config.models);
   let probing = false;
   const checkSignIn = options.checkSignIn

@@ -213,6 +213,29 @@ function tasksSent(sent: readonly HubToRunner[], ticket: number): Extract<HubToR
   return sent.flatMap((message) => (message.type === "work.task" && message.task.ticket === ticket ? [message] : []));
 }
 
+describe("phone task defaults", () => {
+  it("accepts Android for a visible app task and waits for a phone", async () => {
+    const { running, conversation } = await start();
+    const opened = await callBrainTool(running, "open_task_ticket", {
+      title: { en: "Capture a post", zh: "截取帖子" }, summary: { en: "Capture a post in the app", zh: "在应用内截取帖子" },
+      task: "Capture the requested post.", kind: "operation", platform: "android",
+    }, conversation);
+    expect(opened.isError, opened.text).toBe(false);
+    const ticket = running.tickets.list()[0]!;
+    const defaults = await callBrainTool(running, "choose_defaults", { chains: [{
+      ticket: ticket.code, kind: "operation", difficulty: "standard", platform: "android", reason: ticket.summary,
+    }] });
+    expect(defaults.isError, defaults.text).toBe(false);
+    const card = (await cards(running))[0]!;
+    expect(card.choice.missing).toEqual(["machine"]);
+    expect((await ownerPost(running, chainStartPath, { chains: [{ ticket: ticket.id, fingerprint: card.fingerprint }] })).status).toBe(202);
+    expect(current(running, ticket.id).state).toBe("waiting");
+    const phone = connect(running, machine("phone", "android"));
+    await running.chains.idle();
+    expect(tasksSent(phone.sent, ticket.id)).toHaveLength(1);
+  });
+});
+
 describe("a deployment arranged with the work it deploys", () => {
   it("starts with the chain's one 开始, begins at the chain's final merge commit once merged, and marks it deployed when done", async () => {
     const { running, runners, conversation } = await start();

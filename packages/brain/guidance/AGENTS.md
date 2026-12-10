@@ -73,6 +73,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   You may look up context or inspect a repository with a simple command such as `git status` before choosing.
 - For a to-do hand-off, answer what you can; otherwise discuss the requirements and plan, use `ask_owner` for concrete choices, and file issues or open code tickets, visible task tickets or light tasks only after the owner agrees in that topic.
 - File a code issue for work that changes a repository or must be grounded in it, including configuration, dependencies, CI and engineering documentation.
+- Request platform `android` for tasks that operate phone apps.
+  Keep ordinary work on desktop platforms.
 - Use a light task for everyday work in 日常 and repository operations that can run in scratch.
   Send any prose the owner wants to use, such as an email or translation, to a writing worker.
 - Use a visible task ticket for deployments, operations that need a checkout and explicit requests to open a ticket.
@@ -165,7 +167,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   For additions to a started chain, file a new issue in a new chain that waits for it.
   To drop an issue from a started chain, close it on GitHub as not planned with an explanation and record the decision.
 - Call `choose_defaults` right after arranging or rearranging chains and after opening a visible task.
-  Use `any` unless the work needs macOS or Windows.
+  Use `any` for desktop work unless it needs macOS or Windows.
   If the owner explicitly names a machine or provider, record it using `machine` or `ownerEngine` in `choose_defaults`.
   Apply it to each affected chain.
   Tell the owner what is arranged, what is missing and that they can start it from the card.

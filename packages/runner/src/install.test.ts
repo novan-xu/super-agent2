@@ -121,6 +121,19 @@ function context(platform: NodeJS.Platform, fake: Fake = {}) {
   return { value, commands, said, started, registered, createTask, looked, stopped };
 }
 
+it("installs the stable entry and a wake-lock boot script for Termux", async () => {
+  const { value, commands, started } = context("android");
+  const termux = { ...value, environment: { ...value.environment, HOME: folder }, nodePath: "/termux/bin/node" };
+  expect(await install(termux)).toBe(true);
+  const boot = join(folder, ".termux", "boot", "superagent2-runner");
+  expect(readFileSync(boot, "utf8")).toContain(`termux-wake-lock\nexec '/termux/bin/node' '${entryFiles(value.files.home).entry}' launch`);
+  expect(describeAutostart(termux)).toContain("Termux:Boot");
+  expect(started).toEqual(["supervisor"]);
+  expect(commands).toEqual([["termux-wake-lock"]]);
+  expect(await uninstall(termux, false)).toBe(true);
+  expect(existsSync(boot)).toBe(false);
+});
+
 describe("the Windows installer", () => {
   it("starts the runner at login through the user's Run key, registers the task that starts it again, and starts it through that task", async () => {
     const { value, commands, started, registered, said, createTask } = context("win32", { ownHome: true });

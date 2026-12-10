@@ -15,6 +15,7 @@ import {
   type StartInput,
   startingEngineTable,
   tableChoice,
+  ticketMachines,
 } from "./defaults.js";
 import { noEngineContext } from "./providers.js";
 import type { MachineStatus, ProgramId } from "./runner.js";
@@ -46,6 +47,24 @@ const subscriptionsOut = { ...noEngineContext, out: new Set<ProgramId>(["codex",
 function input(overrides: Partial<StartInput> = {}): StartInput {
   return { kind: "feature", difficulty: "complex", platform: "macos", stated: true, owner: noOwnerChoice, ...overrides };
 }
+
+describe("Android dispatch", () => {
+  const phone: MachineChoice = { ...pc, name: "phone", platform: "android" };
+  const task = { platform: "android", form: "task", deploys: false } as const;
+  it.each(["any", "windows", "macos", "android"] as const)("excludes phones from every %s code ticket", (platform) => {
+    expect(ticketMachines({ ...task, form: "code", platform }, [phone])).toEqual([]);
+  });
+  it.each(["any", "windows", "macos"] as const)("keeps %s tasks off the only free phone even with a machine pin", (platform) => {
+    expect(ticketMachines({ ...task, platform }, [phone])).toEqual([]);
+    expect(machinesFor(platform, [phone], phone.name)).toEqual([]);
+  });
+  it("keeps deployments off phones and applies engine order within the phone pool", () => {
+    expect(ticketMachines({ ...task, deploys: true, deploymentTargets: ["phone", "pc"] }, [phone, pc])).toEqual([]);
+    expect(ticketMachines(task, [pc, mini, phone])).toEqual([phone]);
+    expect(resolveStart(input({ kind: "operation", platform: "android" }), startingEngineTable, [pc, phone], subscriptionsOut))
+      .toMatchObject({ machine: "phone", engine: "dsh", missing: [] });
+  });
+});
 
 describe("the starting table", () => {
   it("holds the design's values, Antigravity's included", () => {

@@ -148,13 +148,18 @@ export function createLoadSampler(options: {
   let previous: { at: number; times: ReturnType<typeof cpuTimes>; tree: ReturnType<typeof processTree> } | undefined;
   return async () => {
     const sampledAt = now();
-    const times = cpu();
+    let times: ReturnType<typeof cpuTimes> | undefined;
+    try {
+      times = cpu();
+    } catch {
+      previous = undefined;
+    }
     const readings = await hardware();
     const tree = processTree(readings.processes, options.pid ?? process.pid);
     const before = previous;
-    previous = { at: sampledAt, times, tree };
-    const total = before === undefined ? 0 : times.total - before.times.total;
-    const cpuPercent = before === undefined || total <= 0 ? null : percent(100 * (total - (times.idle - before.times.idle)) / total);
+    previous = times === undefined ? undefined : { at: sampledAt, times, tree };
+    const total = before === undefined || times === undefined || before.times.total === 0 ? 0 : times.total - before.times.total;
+    const cpuPercent = before === undefined || times === undefined || total <= 0 ? null : percent(100 * (total - (times.idle - before.times.idle)) / total);
     const ownCpuPercent = before?.tree == null || tree === null || total <= 0 ? null
       : percent(100 * ownMilliseconds(before.tree, tree, options.platform === "darwin", before.at) / total);
     return { sampledAt, cpuPercent, ownCpuPercent, gpuPercent: readings.gpuPercent === null ? null : percent(readings.gpuPercent) };

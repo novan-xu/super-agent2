@@ -972,12 +972,21 @@ const views = {
     phone: settingsBack,
     desktop: settingsMenu,
   },
+  "add-machine": {
+    route: { view: "settings", section: "machines", detail: "+new" },
+    ready: ".add-machine",
+    prepare: async (page) => { await page.getByRole("tab", { name: "Android" }).click(); },
+    targets: { "machine name": ".add-machine input", "system selector": ".add-machine [role=tablist]" },
+    phone: settingsBack,
+    desktop: settingsMenu,
+  },
   "machine-detail": {
-    route: { view: "settings", section: "machines", detail: "mac-mini" },
+    route: { view: "settings", section: "machines", detail: "android-phone" },
     ready: ".settings-wide-input",
     prepare: async (page) => {
       const folder = page.locator(".settings-wide-input").first();
-      await folder.fill(`${await folder.inputValue()}-next`);
+      const current = await folder.inputValue() || await folder.getAttribute("placeholder");
+      await folder.fill(`${current}-next`);
       await page.locator(".settings-modal-save-dock[data-open=true]").waitFor();
     },
     targets: { "machine status": ".settings-modal-card", "storage paths": ".settings-wide-input", "revoke machine": ".ui-button-variant-destructive-ghost", "save bar": ".settings-modal-save-bar", "save actions": ".settings-modal-save-actions button" },

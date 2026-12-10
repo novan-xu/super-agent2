@@ -286,7 +286,14 @@ export function findExecutable(executable: string, environment: Readonly<Record<
           .split(";")
           .filter((extension) => extension !== "")
       : [""];
-  for (const folder of pathText.split(platform === "win32" ? ";" : delimiter)) {
+  const folders = pathText.split(platform === "win32" ? ";" : delimiter);
+  if (platform === "android") {
+    for (const prefix of [environment.PREFIX, environment.npm_config_prefix, environment.NPM_CONFIG_PREFIX]) {
+      if (prefix) folders.push(join(prefix, "bin"));
+    }
+    if (environment.HOME) folders.push(join(environment.HOME, ".npm-global", "bin"), join(environment.HOME, ".local", "bin"));
+  }
+  for (const folder of folders) {
     if (folder.trim() === "") {
       continue;
     }
@@ -320,7 +327,7 @@ export function systemProber(options: SystemProberOptions): Prober {
     capture: (path, args, captureOptions = {}) =>
       new Promise((resolve, reject) => {
         mkdirSync(options.cwd, { recursive: true });
-        const direct = platform === "win32" && /\.exe$/i.test(path);
+        const direct = platform === "android" || platform === "win32" && /\.exe$/i.test(path);
         const command = direct ? path : [quoted(path), ...args.map((arg) => platform === "win32" ? `"${arg.replaceAll('"', '""')}"` : `'${arg.replaceAll("'", "'\\''")}'`)].join(" ");
         const child = spawn(command, direct ? [...args] : [], {
           shell: !direct,

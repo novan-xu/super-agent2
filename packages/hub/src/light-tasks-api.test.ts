@@ -140,13 +140,13 @@ async function agreed(brain: BrainLink, topic: string, args: Record<string, unkn
   return ticket;
 }
 
-function connectRunner() {
-  hub.machines.add({ name: "mac", accessClientId: "mac.access" });
-  const machine = hub.machines.get("mac");
+function connectRunner(report = mac) {
+  hub.machines.add({ name: report.hostname, accessClientId: `${report.hostname}.access` });
+  const machine = hub.machines.get(report.hostname);
   if (machine === undefined) throw new Error("The test machine was not stored");
   const sent: HubToRunner[] = [];
   const runner = hub.runners.attach(machine, { send: (message) => void sent.push(message), close: () => undefined });
-  runner.receive({ type: "hello", protocol: protocolVersion, machine: mac, works: [] });
+  runner.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [] });
   const sequences = new Map<string, number>();
   const show = (ticket: number, attempt: number, event: WorkEvent) => {
     const key = `${ticket}:${attempt}`;
@@ -252,6 +252,17 @@ describe("light tasks", () => {
     expect(entries(topic, topicRepository === undefined ? project : undefined)).toEqual([]);
     expect(await (await get("/api/tickets")).json()).toEqual({ tickets: [] });
     expect(hub.waiting.cards()).toEqual([]);
+  });
+
+  it("holds phone-app work while only a desktop is online, then dispatches it to the phone", async () => {
+    const { link } = connectBrain();
+    const desktop = connectRunner();
+    const ticket = await agreed(link, hub.conversations.create().id, { ...operation, platform: "android", ownerEngine: "claude" });
+    expect(ticket).toMatchObject({ state: "waiting", machine: null, platform: "android" });
+    const phone = connectRunner({ ...mac, hostname: "phone", platform: "android" });
+    await hub.chains.idle();
+    expect(desktop.sent.some((message) => message.type === "work.task")).toBe(false);
+    expect(phone.sent.filter((message) => message.type === "work.task")).toMatchObject([{ task: { ticket: ticket.id, engine: "claude" } }]);
   });
 
   it.each([undefined, "claude"] as const)("runs an operation using the worker order or the owner's engine %s", async (ownerEngine) => {

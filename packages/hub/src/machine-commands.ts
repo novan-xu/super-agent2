@@ -17,7 +17,7 @@ export interface MachineCommandOptions {
 
 export const machineCommandUsage = [
   "Usage: node packages/hub/dist/machines-cli.js <command>",
-  "  add <name> --system <windows|macos> [--hub <url>]",
+  "  add <name> --system <windows|macos|android> [--hub <url>]",
   "      Add a work machine as 添加机器 in 设置 does: create its Access service token through Cloudflare's API",
   "      with CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_ACCESS_API_TOKEN, and its runner token, and print, once, the",
   "      install line to run on that machine. The hub's address is --hub or HUB_PUBLIC_URL; the version it installs",
@@ -37,7 +37,7 @@ export const missingCloudflare =
 export const missingRelease =
   "The hub does not know the version it runs (SUPERAGENT2_REVISION and HUB_SOURCE_REPOSITORY), so a new machine would have nothing to install; nothing was added";
 
-const systemNames: Readonly<Record<MachineSystem, string>> = { windows: "Windows PowerShell", macos: "the macOS terminal" };
+const systemNames: Readonly<Record<MachineSystem, string>> = { windows: "Windows PowerShell", macos: "the macOS terminal", android: "Termux on Android" };
 
 function when(time: number | null): string {
   return time === null ? "never" : new Date(time).toISOString();
@@ -164,7 +164,7 @@ export async function runMachineCommand(options: MachineCommandOptions): Promise
     const reused = parsed.values["access-client-id"];
     const system = parsed.values.system === undefined ? undefined : MachineSystem.safeParse(parsed.values.system);
     if ((reused === undefined) === (system === undefined) || (system !== undefined && !system.success)) {
-      err("Give --system windows or --system macos for a new machine, or --access-client-id <id> to reuse a service token");
+      err("Give --system windows, --system macos or --system android for a new machine, or --access-client-id <id> to reuse a service token");
       return 2;
     }
     const hub = hubUrl(parsed.values.hub ?? options.environment["HUB_PUBLIC_URL"]);

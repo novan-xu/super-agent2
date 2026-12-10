@@ -308,7 +308,7 @@ const pinArguments = {
 
 const startChoices = {
   difficulty: { type: "string", enum: [...difficulties], description: "How hard the work is, if already judged" },
-  platform: { type: "string", enum: [...platforms], description: "The platform the work needs, if it needs one" },
+  platform: { type: "string", enum: [...platforms], description: "Use android for phone-app operations and any for work that can run on either desktop system" },
   account: { type: "string", enum: [...gitHubAccounts], description: "The GitHub account to act as; by default the account that owns the repository" },
 };
 
