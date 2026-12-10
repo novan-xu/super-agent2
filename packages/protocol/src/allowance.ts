@@ -89,6 +89,7 @@ export type Subscription = z.infer<typeof Subscription>;
 
 export interface MachineReading {
   readonly machine: string;
+  readonly android?: boolean;
   readonly reading: AllowanceReading;
 }
 
@@ -97,7 +98,7 @@ export function currentSubscription(program: AllowanceProgram, readings: readonl
     .filter((item): item is MachineReading & { reading: z.infer<typeof SubscriptionReading> } => item.reading.program !== "dsh")
     .filter(({ reading }) => reading.program === program && reading.state !== "unknown" && reading.readAt <= now && now - reading.readAt <= maxAge)
     .filter(({ reading }) => !(reading.state === "exhausted" && reading.resetsAt !== null && reading.resetsAt <= now))
-    .sort((a, b) => b.reading.readAt - a.reading.readAt || (a.machine < b.machine ? -1 : 1))[0];
+    .sort((a, b) => Number(a.android === true) - Number(b.android === true) || b.reading.readAt - a.reading.readAt || (a.machine < b.machine ? -1 : 1))[0];
   if (current === undefined) {
     return { program, state: "unknown", remainingPercent: null, resetsAt: null, readAt: null, machine: null };
   }

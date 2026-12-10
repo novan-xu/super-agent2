@@ -26,6 +26,7 @@ export const newMachine = "+new";
 
 function systemOf(machine: MachineStatus): MachineSystem | null {
   if (machine.report === null) return machine.system ?? null;
+  if (machine.report.platform === "android") return "android";
   return machine.report.platform === "darwin" ? "macos" : machine.report.platform === "win32" ? "windows" : null;
 }
 

@@ -972,8 +972,16 @@ const views = {
     phone: settingsBack,
     desktop: settingsMenu,
   },
+  "add-machine": {
+    route: { view: "settings", section: "machines", detail: "+new" },
+    ready: ".add-machine",
+    prepare: async (page) => { await page.getByRole("tab", { name: "Android" }).click(); },
+    targets: { "machine name": ".add-machine input", "system selector": ".add-machine [role=tablist]" },
+    phone: settingsBack,
+    desktop: settingsMenu,
+  },
   "machine-detail": {
-    route: { view: "settings", section: "machines", detail: "mac-mini" },
+    route: { view: "settings", section: "machines", detail: "android-phone" },
     ready: ".settings-wide-input",
     prepare: async (page) => {
       const folder = page.locator(".settings-wide-input").first();

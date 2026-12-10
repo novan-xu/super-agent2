@@ -262,6 +262,7 @@ export interface SystemStepsOptions {
 }
 
 export function tarProgram(platform: NodeJS.Platform, environment: Readonly<Record<string, string | undefined>>): string {
+  if (platform === "android") return "tar";
   return platform === "win32" ? join(environment["SystemRoot"] ?? environment["SYSTEMROOT"] ?? "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
 }
 
@@ -293,6 +294,10 @@ export function systemSteps(options: SystemStepsOptions): UpdateSteps {
       await must("Unpacking the release", runProcess(tarProgram(options.platform, options.environment), ["-xzf", file, "-C", folder, "--strip-components=1"], { cwd: folder, environment }));
     },
     install: async (folder) => {
+      if (options.platform === "android") {
+        await must("Building the Termux runner", runProcess(options.nodePath, ["packages/runner/build-termux.mjs"], { cwd: folder, environment }));
+        return;
+      }
       const shell = options.platform === "win32";
       await must("pnpm install", runProcess("pnpm", ["install", "--frozen-lockfile"], { cwd: folder, environment, shell }));
       await must("pnpm build", runProcess("pnpm", ["--filter-prod", "@super-agent2/runner...", "run", "build"], { cwd: folder, environment, shell }));

@@ -109,7 +109,7 @@ export function parseModels(text: string): ProgramModel[] | undefined {
   return models;
 }
 
-export function loadConfig(values: Readonly<Record<string, string | undefined>>, tokenOnly = false): ConfigResult {
+export function loadConfig(values: Readonly<Record<string, string | undefined>>, tokenOnly = false, platform = process.platform): ConfigResult {
   const problems: string[] = [];
   const required = (name: string): string => {
     const value = values[name] ?? "";
@@ -140,7 +140,7 @@ export function loadConfig(values: Readonly<Record<string, string | undefined>>,
     problems.push(`${settingNames.runnerToken} is not a runner token`);
   }
   const slotsText = values[settingNames.slots] ?? "";
-  const slots = slotsText === "" ? defaultSlots : Number(slotsText);
+  const slots = slotsText === "" ? (platform === "android" ? 1 : defaultSlots) : Number(slotsText);
   if (!Number.isInteger(slots) || slots < 0) {
     problems.push(`${settingNames.slots} must be a whole number`);
   }

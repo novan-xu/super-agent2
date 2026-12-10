@@ -112,6 +112,7 @@ export function machineChoices(statuses: readonly MachineStatus[]): MachineChoic
 }
 
 export function fitsPlatform(platform: Platform, system: MachinePlatform): boolean {
+  if (platform === "android" || system === "android") return platform === system;
   if (platform === "any") {
     return true;
   }
@@ -120,14 +121,21 @@ export function fitsPlatform(platform: Platform, system: MachinePlatform): boole
 
 export function machinesFor(platform: Platform | null, machines: readonly MachineChoice[], required: string | null = null): MachineChoice[] {
   if (required !== null) {
-    return machines.filter((machine) => machine.name === required);
+    return machines.filter((machine) => machine.name === required && (platform === "android") === (machine.platform === "android"));
   }
-  return platform === null ? [...machines] : machines.filter((machine) => fitsPlatform(platform, machine.platform));
+  return machines.filter((machine) => fitsPlatform(platform ?? "any", machine.platform));
 }
 
-export function deploymentMachinesFor(ticket: Pick<Ticket, "deploymentTargets">, machines: readonly MachineChoice[]): readonly MachineChoice[] {
+type RoutingTicket = Pick<Ticket, "form" | "platform" | "deploys" | "localBuild" | "deploymentTargets">;
+
+export function acceptsTicket(ticket: RoutingTicket, system: MachinePlatform): boolean {
+  if (system !== "android") return ticket.platform !== "android";
+  return ticket.platform === "android" && ticket.form === "task" && !ticket.deploys && !ticket.localBuild && ticket.deploymentTargets === undefined;
+}
+
+export function ticketMachines(ticket: RoutingTicket, machines: readonly MachineChoice[]): MachineChoice[] {
   const targets = ticket.deploymentTargets;
-  return targets === undefined ? machines : machines.filter((machine) => targets.includes(machine.name));
+  return machines.filter((machine) => acceptsTicket(ticket, machine.platform) && (targets === undefined || targets.includes(machine.name)));
 }
 
 export function engineOn(machine: MachineChoice | undefined, engine: ProgramId): EngineOffer | undefined {
@@ -222,7 +230,7 @@ export function resolveStart(input: StartInput, table: EngineTable, machines: re
     }
   } else if (required !== null && machine !== required) {
     missing.add("machine");
-  } else if (chosen === undefined) {
+  } else if (chosen === undefined || (input.platform === "android") !== (chosen.platform === "android")) {
     missing.add("machine");
   } else if ((input.machinePinned === true || input.waitForSlot === true) && chosen.free === 0 && !chosen.loaded) {
     missing.add("slot");
@@ -265,7 +273,8 @@ export function requiredMachineFor(ticket: Pick<Ticket, "machinePinned" | "requi
   return ticket.machinePinned === true ? owner.machine ?? ticket.requiredMachine : ticket.requiredMachine;
 }
 
-export function canQueueStart(ticket: Pick<Ticket, "machinePinned" | "enginePin">, choice: StartChoice): boolean {
+export function canQueueStart(ticket: Pick<Ticket, "machinePinned" | "enginePin" | "platform">, choice: StartChoice): boolean {
+  if (ticket.platform === "android" && choice.missing.length === 1 && choice.missing[0] === "machine") return true;
   return isComplete(choice) || waitsForProvider(choice) || (hasStartPins(ticket) && !choice.missing.includes("defaults"));
 }
 

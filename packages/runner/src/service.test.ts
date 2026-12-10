@@ -14,7 +14,7 @@ afterEach(() => {
   if (home !== "") rmSync(home, { recursive: true, force: true });
 });
 
-it.each(["win32", "darwin", "linux"] as const)("schedules allowance reads on %s", async (platform) => {
+it.each(["win32", "darwin", "linux", "android"] as const)("schedules allowance reads on %s", async (platform) => {
   home = mkdtempSync(join(tmpdir(), "runner-allowance-"));
   const files = runnerFiles(home);
   writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "test", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
@@ -46,6 +46,11 @@ it.each(["win32", "darwin", "linux"] as const)("schedules allowance reads on %s"
   await vi.advanceTimersByTimeAsync(600_000);
   expect(allowanceCalls()).toBe(platform === "win32" ? 0 : 4);
   const reports = sent.filter((message): message is { machine: { allowances: unknown[] } } => typeof message === "object" && message !== null && "machine" in message);
+  if (platform === "android") {
+    expect(reports[0]?.machine).toMatchObject({ platform, slots: { total: 1, free: 1 } });
+    expect(reports[0]?.machine).not.toHaveProperty("repositoryChecks");
+    expect(reports[0]?.machine).not.toHaveProperty("localProjects");
+  }
   if (platform === "win32") expect(reports.every((message) => message.machine.allowances.length === 0)).toBe(true);
   expect(calls.some((args) => args[0] === "--version")).toBe(true);
   await service.close();

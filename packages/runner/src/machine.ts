@@ -2,7 +2,7 @@ import { arch, hostname, release, userInfo } from "node:os";
 import { type AllowanceReading, type MachinePlatform, type MachineReport, type ProgramReport } from "@super-agent2/protocol";
 
 export function platformOf(platform: NodeJS.Platform): MachinePlatform {
-  if (platform === "win32" || platform === "darwin") {
+  if (platform === "win32" || platform === "darwin" || platform === "android") {
     return platform;
   }
   return "linux";

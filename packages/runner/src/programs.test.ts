@@ -1,7 +1,9 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { shellInvocation } from "@super-agent2/programs";
+import { killTree } from "./shell.js";
 import {
   antigravityEfforts,
   antigravityModels,
@@ -154,6 +156,30 @@ describe("finding a program on the path", () => {
 
   afterEach(() => {
     rmSync(folder, { recursive: true, force: true });
+  });
+
+  it("discovers Termux and npm programs outside the inherited PATH", () => {
+    const environment = { PREFIX: join(folder, "usr"), npm_config_prefix: join(folder, "custom"), HOME: folder };
+    for (const [prefix, name] of [[environment.PREFIX, "codex"], [environment.npm_config_prefix, "dsh"], [join(folder, ".npm-global"), "claude"]] as const) {
+      mkdirSync(join(prefix, "bin"), { recursive: true });
+      const path = join(prefix, "bin", name);
+      writeFileSync(path, "");
+      expect(findExecutable(name, environment, "android")).toBe(path);
+    }
+  });
+
+  it("passes Android arguments literally and cancels the detached POSIX process group", async () => {
+    const prober = systemProber({ environment: process.env, cwd: folder, platform: "android" });
+    expect(shellInvocation("echo ok", undefined, "android")).toEqual({ file: "/system/bin/sh", args: ["-c", "echo ok"], shell: false });
+    const argument = "a '$HOME' argument";
+    expect(await prober.capture(process.execPath, ["-p", "process.argv[1]", argument])).toBe(argument + "\n");
+    const kill = vi.spyOn(process, "kill").mockReturnValue(true);
+    try {
+      await killTree(12345, "android");
+      expect(kill).toHaveBeenCalledExactlyOnceWith(-12345, "SIGKILL");
+    } finally {
+      kill.mockRestore();
+    }
   });
 
   it("follows PATHEXT on Windows and the plain name elsewhere", () => {

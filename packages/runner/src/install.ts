@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
 import { homedir, userInfo } from "node:os";
-import { join, win32 } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import { homeVariable, loadConfig, readSettingsFile, type RunnerFiles } from "./config.js";
 import { ensureEntry, entryFiles, installEntry } from "./entry.js";
 import { type Execute, executeQuietly } from "./secret-file.js";
@@ -186,6 +186,22 @@ export function launchAgentPath(context: InstallContext): string {
   return join(launchAgentsFolder(context), `${macosLabel}.plist`);
 }
 
+function termuxBootFile(context: InstallContext): string {
+  return join(context.environment.HOME || homedir(), ".termux", "boot", "superagent2-runner");
+}
+
+function termuxBootScript(context: InstallContext): string {
+  const literal = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
+  return [
+    "#!/system/bin/sh",
+    `export ${homeVariable}=${literal(context.files.home)}`,
+    ...(context.environment.PATH ? [`export PATH=${literal(context.environment.PATH)}`] : []),
+    "termux-wake-lock",
+    `exec ${literal(context.nodePath)} ${literal(entryPath(context))} launch`,
+    "",
+  ].join("\n");
+}
+
 function uidOf(context: InstallContext): number {
   return context.uid ?? userInfo().uid;
 }
@@ -280,6 +296,14 @@ export function isSupervisorLine(line: string, entry: string): boolean {
 export function identifySupervisor(context: InstallContext, pid: number): ProcessIdentity {
   if (!isAlive(pid)) {
     return "none";
+  }
+  if (context.platform === "android") {
+    try {
+      const args = readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0");
+      return args[1] === entryPath(context) && args[2] === "supervise" ? "supervisor" : "other";
+    } catch {
+      return "unknown";
+    }
   }
   if (context.platform !== "win32") {
     return "supervisor";
@@ -389,6 +413,7 @@ export function describeAutostart(context: InstallContext): string {
     const plist = launchAgentPath(context);
     return existsSync(plist) ? `at every login and whenever it stops (${plist})` : "none";
   }
+  if (context.platform === "android" && existsSync(termuxBootFile(context))) return `at boot with Termux:Boot (${termuxBootFile(context)})`;
   return "none";
 }
 
@@ -396,7 +421,7 @@ export async function install(context: InstallContext): Promise<boolean> {
   if (!settingsReady(context)) {
     return false;
   }
-  if (context.platform === "win32" || context.platform === "darwin") {
+  if (context.platform === "win32" || context.platform === "darwin" || context.platform === "android") {
     installEntry(context.files.home, context.mainPath, context.version);
   }
   if (context.platform === "win32") {
@@ -420,7 +445,16 @@ export async function install(context: InstallContext): Promise<boolean> {
     context.say(`Installed: ${plist} starts the runner at every login and keeps it running; it is running now.`);
     return true;
   }
-  context.say("The runner installs itself on Windows and macOS only.");
+  if (context.platform === "android") {
+    const boot = termuxBootFile(context);
+    mkdirSync(dirname(boot), { recursive: true });
+    writeFileSync(boot, termuxBootScript(context), { mode: 0o700 });
+    tryExecute(context, "termux-wake-lock", []);
+    await launchSupervisor(context);
+    context.say(`Started the runner and saved ${boot}. Open Termux:Boot once to enable the boot script.`);
+    return true;
+  }
+  context.say("The runner installs itself on Windows, macOS and Android in Termux.");
   return false;
 }
 
@@ -456,11 +490,17 @@ export async function uninstall(context: InstallContext, purge: boolean): Promis
   } else if (context.platform === "darwin") {
     tryExecute(context, "launchctl", ["bootout", `gui/${uidOf(context)}/${macosLabel}`]);
     rmSync(launchAgentPath(context), { force: true });
+  } else if (context.platform === "android") {
+    rmSync(termuxBootFile(context), { force: true });
+    if (await stopSupervisor(context) === "unconfirmed") {
+      context.say("Removed the boot script but could not confirm the supervisor PID. Check its process before removing the runner home.");
+      return false;
+    }
   } else {
-    context.say("The runner installs itself on Windows and macOS only.");
+    context.say("The runner installs itself on Windows, macOS and Android in Termux.");
     return false;
   }
-  const removed = context.platform === "win32" ? `the start at login and the scheduled task ${windowsTaskName}` : "the start at login";
+  const removed = context.platform === "win32" ? `the start at login and the scheduled task ${windowsTaskName}` : context.platform === "android" ? "the Termux:Boot script" : "the start at login";
   if (purge) {
     rmSync(context.files.home, { recursive: true, force: true });
     context.say(`Removed ${removed}, stopped the runner and deleted ${context.files.home}.`);

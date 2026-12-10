@@ -2,7 +2,7 @@ import {
   activeMarks,
   currentBalance,
   defaultMachine,
-  deploymentMachinesFor,
+  ticketMachines,
   type Balance,
   EngineTable,
   engineOrder,
@@ -82,7 +82,7 @@ const ValueRow = z.object({ value: z.string() });
 const MarkRow = z.object({ program: z.string(), model: z.string(), reason: z.string(), since: z.number().int(), until: z.number().int().nullable(), category: z.enum(["limit", "problem", "overload"]).nullable() });
 
 export function readingsOf(statuses: readonly MachineStatus[]): MachineReading[] {
-  return statuses.flatMap((status) => (status.report?.allowances ?? []).map((reading) => ({ machine: status.name, reading })));
+  return statuses.flatMap((status) => (status.report?.allowances ?? []).map((reading) => ({ machine: status.name, reading, ...(status.report?.platform === "android" ? { android: true } : {}) })));
 }
 
 export function createStartDefaults(options: StartDefaultsOptions): StartDefaults {
@@ -148,7 +148,7 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
 
   const machines = (): MachineChoice[] => machineChoices(options.statuses());
   const eligible = (ticket: Ticket): MachineChoice[] => {
-    const offered = [...deploymentMachinesFor(ticket, machines())];
+    const offered = ticketMachines(ticket, machines());
     const project = ticket.repository === null && ticket.project !== undefined && isLocalProjectId(ticket.project) ? ticket.project : undefined;
     if (project === undefined) return offered;
     const registered = options.localProject?.(project);

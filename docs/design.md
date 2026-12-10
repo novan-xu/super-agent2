@@ -674,7 +674,7 @@ The hub uses these inputs to resolve the defaults.
 | --- | --- | --- |
 | Kind | Code tickets: `parameter` (a value, constant or copy change with no logic change), `fix`, `feature`, `refactor`, `maintenance` (dependencies and CI). Task tickets: `writing` (prose), `operation` (anything done on a machine) | Prose goes to Antigravity; everything else to a code engine |
 | Difficulty | Mechanical: a fixed procedure with a known result. Standard: bounded implementation or diagnosis. Complex: reasoning across modules, state or concurrency changes, or an open design decision. A chain takes the highest of its issues. | The model and effort, through the table below |
-| Platform | macOS, Windows, or any | The machine |
+| Platform | macOS, Windows, any desktop, or Android for phone-app tasks | The machine |
 | Worker provider order and availability | The order in 设置 → 模型, subscription allowance, the DeepSeek balance and active worker availability marks | The first available engine in the worker order. An unknown allowance counts as available. An empty DeepSeek balance makes dsh unavailable until a later successful reading shows money. |
 
 A code or operation ticket started with every worker provider unavailable waits and resolves its engine again when a provider returns.
@@ -1795,3 +1795,13 @@ When the owner already added the new name, the new row's settings win and the ol
 The hub keeps the old name as an alias of the new one, so brain tool inputs and other late references that use the old name resolve to the new name, and the old name never returns to the repository list, the settings, the workbench tabs or the topic pickers.
 The alias is dropped when GitHub lists a repository under the old name again.
 The System topic gets one notice per move, naming both names and what moved.
+
+### Android phone workers
+
+A runner in Termux reports its system as `android` and defaults to one concurrent task.
+Only task tickets and light tasks with the Android platform enter the phone pool.
+Machine pins, retries and provider changes stay within that pool, and a task waits while its phone is unavailable.
+The same worker order, model table and owner engine pins apply on phones.
+Code, repository checks, deployments, local projects and modules use the existing desktop platforms.
+Phones report their own allowances, and the hub prefers a current desktop subscription reading for each provider.
+See the [Android runner setup](android.md) for installation and boot.

@@ -38,7 +38,7 @@ export const difficulties = ["mechanical", "standard", "complex"] as const;
 export const Difficulty = z.enum(difficulties);
 export type Difficulty = z.infer<typeof Difficulty>;
 
-export const platforms = ["macos", "windows", "any"] as const;
+export const platforms = ["macos", "windows", "any", "android"] as const;
 export const Platform = z.enum(platforms);
 export type Platform = z.infer<typeof Platform>;
 

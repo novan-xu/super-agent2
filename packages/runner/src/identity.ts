@@ -36,7 +36,7 @@ export function writeGhShims(folder: string, gh: string, platform: NodeJS.Platfo
   const file = join(folder, "gh");
   writeFileSync(
     file,
-    ["#!/bin/sh", `if [ -z "\${GH_TOKEN:-}" ]; then GH_TOKEN="\${${tokenVariable}:-}"; export GH_TOKEN; fi`, `exec '${gh.replaceAll("'", "'\\''")}' "$@"`, ""].join("\n"),
+    [platform === "android" ? "#!/system/bin/sh" : "#!/bin/sh", `if [ -z "\${GH_TOKEN:-}" ]; then GH_TOKEN="\${${tokenVariable}:-}"; export GH_TOKEN; fi`, `exec '${gh.replaceAll("'", "'\\''")}' "$@"`, ""].join("\n"),
   );
   chmodSync(file, 0o755);
 }

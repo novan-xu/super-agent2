@@ -47,7 +47,8 @@ export function installCommand(system: MachineSystem, given: LineValues): string
   if (system === "windows") {
     return `& { $access = @{ '${accessClientIdHeader}' = '${values.clientId}'; '${accessClientSecretHeader}' = '${values.clientSecret}'; '${runnerTokenHeader}' = '${values.runnerToken}' }; irm -MaximumRedirection 0 -Headers $access -Uri '${url}' | iex }`;
   }
-  return `( id='${values.clientId}'; secret='${values.clientSecret}'; token='${values.runnerToken}'; script="$(printf '${accessClientIdHeader}: %s\\n${accessClientSecretHeader}: %s\\n${runnerTokenHeader}: %s\\n' "$id" "$secret" "$token" | curl -fsSL --max-redirs 0 -H @- '${url}')" && printf '%s\\n%s\\n%s\\n' "$id" "$secret" "$token" | /bin/sh -c "$script" )`;
+  const shell = system === "android" ? "sh" : "/bin/sh";
+  return `( id='${values.clientId}'; secret='${values.clientSecret}'; token='${values.runnerToken}'; script="$(printf '${accessClientIdHeader}: %s\\n${accessClientSecretHeader}: %s\\n${runnerTokenHeader}: %s\\n' "$id" "$secret" "$token" | curl -fsSL --max-redirs 0 -H @- '${url}')" && printf '%s\\n%s\\n%s\\n' "$id" "$secret" "$token" | ${shell} -c "$script" )`;
 }
 
 export interface ScriptValues {
@@ -69,7 +70,7 @@ function checked(values: ScriptValues): ScriptValues {
 
 const runnerFilter = "@super-agent2/runner...";
 
-export function macosScript(given: ScriptValues): string {
+export function posixScript(given: ScriptValues, system: "macos" | "android" = "macos"): string {
   const values = checked(given);
   const release = new URL(runnerReleasePath, values.hub).toString();
   return [
@@ -96,7 +97,9 @@ export function macosScript(given: ScriptValues): string {
     'rm -f "$folder.tar.gz"',
     'printf "%s\\n" "$version" > "$folder/.revision"',
     'echo "Installing and building the runner in $folder"',
-    `(cd "$folder" && CI=true pnpm install --frozen-lockfile >/dev/null && CI=true pnpm --filter-prod "${runnerFilter}" run build >/dev/null)`,
+    system === "android"
+      ? '(cd "$folder" && node packages/runner/build-termux.mjs)'
+      : `(cd "$folder" && CI=true pnpm install --frozen-lockfile >/dev/null && CI=true pnpm --filter-prod "${runnerFilter}" run build >/dev/null)`,
     'main="$folder/packages/runner/dist/main.js"',
     'printf "%s\\n%s\\n%s\\n" "$setup" "$client_secret" "$runner_token" | node "$main" setup',
     'if [ "${SUPERAGENT2_RUNNER_FOREGROUND:-}" = "1" ]; then exec node "$main" run; fi',
@@ -253,7 +256,7 @@ export function createMachineAdmin(options: MachineAdminOptions): MachineAdmin {
     }
     const setup = encodeRunnerSetup({ hub: machine.hub, name: machine.name, accessClientId: machine.accessClientId });
     const values = { hub: machine.hub, version, setup };
-    return { ok: true, script: machine.system === "windows" ? windowsScript(values) : macosScript(values) };
+    return { ok: true, script: machine.system === "windows" ? windowsScript(values) : posixScript(values, machine.system) };
   };
 
   const revoke: MachineAdmin["revoke"] = async (name) => {

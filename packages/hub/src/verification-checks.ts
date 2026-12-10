@@ -78,7 +78,7 @@ export function createVerificationChecks(database: HubDatabase, clock: Clock, ru
       }
       const tried = declined.get(request.ticket);
       const rejected = tried?.entry === entry && tried.head === request.head ? tried.machines : undefined;
-      const available = runners?.statuses().filter(({ name, online, report }) => online && report?.repositoryChecks === true
+      const available = runners?.statuses().filter(({ name, online, report }) => online && report?.repositoryChecks === true && report.platform !== "android"
         && report.slots.free > 0 && report.load?.high !== true && !rejected?.has(name)
         && Number((onMachine.get(name) as { count: number }).count) < (runners?.heavyJobs() ?? 1)) ?? [];
       const selected = available.find(({ name }) => name === preferred) ?? available[0];

@@ -100,7 +100,7 @@ interface Link {
 
 const limitsOf = (settings: MachineLoadSettings): RunnerLimits => ({ type: "limits.set", lowPriority: settings.lowPriority, testWorkerPercent: settings.testWorkerPercent, heavyJobs: settings.heavyJobs });
 
-const readsAllowance = (report: MachineReport | null | undefined): boolean => report !== undefined && report !== null && report.platform !== "win32";
+const readsAllowance = (report: MachineReport | null | undefined): boolean => report !== undefined && report !== null && report.platform !== "win32" && report.platform !== "android";
 
 export function createRunners(options: RunnersOptions): Runners {
   const { machines } = options;
@@ -243,7 +243,7 @@ export function createRunners(options: RunnersOptions): Runners {
     },
     sendCheck: (name, message) => {
       const link = links.get(name);
-      if (link?.report?.repositoryChecks !== true) return false;
+      if (link?.report?.repositoryChecks !== true || link.report.platform === "android") return false;
       link.connection.send(message);
       return true;
     },
@@ -261,7 +261,7 @@ export function createRunners(options: RunnersOptions): Runners {
     refreshAllowance: () => {
       let count = 0;
       for (const link of links.values()) {
-        if (link.report !== undefined && (readsAllowance(link.report) || link.allowanceMode === true)) { link.connection.send({ type: "allowance.refresh" }); count++; }
+        if (link.report !== undefined && (link.report.platform !== "win32" || link.allowanceMode === true)) { link.connection.send({ type: "allowance.refresh" }); count++; }
       }
       return count;
     },
@@ -367,6 +367,10 @@ export function createRunners(options: RunnersOptions): Runners {
             return;
           }
           if (message.type === "hello" || message.type === "report") {
+            if (machine.system === "android" && message.machine.platform !== "android") {
+              drop(link, runnerCloseCodes.protocol, "Android registration requires an Android runner");
+              return;
+            }
             const first = link.report === undefined;
             const load = link.load.read(message.machine.load, loadSettings);
             const report = load === undefined ? message.machine : { ...message.machine, load };
