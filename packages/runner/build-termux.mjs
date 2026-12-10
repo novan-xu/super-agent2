@@ -1,8 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { globSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
-import { dirname, join, relative } from "node:path";
+import { globSync } from "node:fs";
 
 if (process.argv[2] !== "--emit") {
   const filter = ["--filter-prod", "@super-agent2/runner..."];
@@ -12,8 +10,5 @@ if (process.argv[2] !== "--emit") {
   process.exit(0);
 }
 
-for (const source of globSync("src/**/*.ts", { exclude: ["**/*.test.ts", "**/*.d.ts"] })) {
-  const output = join("dist", relative("src", source).replace(/\.ts$/, ".js"));
-  mkdirSync(dirname(output), { recursive: true });
-  writeFileSync(output, stripTypeScriptTypes(readFileSync(source, "utf8"), { mode: "transform" }));
-}
+const sources = globSync("src/**/*.ts", { exclude: ["**/*.test.ts", "**/*.d.ts", "**/testing/**"] });
+execFileSync("esbuild", [...sources, "--outbase=src", "--outdir=dist", "--format=esm", "--platform=node", "--target=node24", "--log-level=warning"], { stdio: "inherit" });

@@ -87,6 +87,7 @@ export function posixScript(given: ScriptValues, system: "macos" | "android" = "
     'major=$(node -p "process.versions.node.split(\'.\')[0]")',
     '[ "$major" -ge 24 ] || fail "Node.js 24 or later is needed; this is $(node -v)"',
     'command -v pnpm >/dev/null 2>&1 || fail "pnpm is needed"',
+    ...(system === "android" ? ['command -v esbuild >/dev/null 2>&1 || fail "Run pkg install esbuild in Termux before installing the runner"'] : []),
     'home="${SUPERAGENT2_RUNNER_HOME:-$HOME/.superagent2}"',
     'folder="$home/versions/$(printf %s "$version" | cut -c1-12)"',
     'rm -rf "$folder"',

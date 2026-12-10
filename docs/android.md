@@ -4,11 +4,12 @@
 
 1. Use the Termux app account that owns the signed-in Codex, Claude Code and dsh programs.
    Install a matching build of [Termux:Boot](https://github.com/termux/termux-boot) and open it once.
-2. Install Node.js 24 or later, git, curl, tar and procps in Termux.
+2. Install Node.js 24 or later, git, curl, tar, procps and esbuild in Termux.
+   Get the native build tool with `pkg install esbuild`.
    Install the pnpm version named in the repository's `packageManager` field and verify that `node -p process.platform` prints `android`.
    Run each worker program once under this account to confirm its sign-in.
 3. In hub Settings → Machines, add the phone with system **Android** and run the generated install line in Termux.
-   The installer fetches the hub revision, installs the runner's production dependencies and uses Node to emit JavaScript because the workspace TypeScript compiler has no Android binary.
+   The installer fetches the hub revision, installs the runner's production dependencies and uses Termux esbuild to emit JavaScript because the workspace TypeScript compiler has no Android binary.
    It saves credentials under the Termux home directory, takes a wake lock and starts the supervisor.
 4. Open the machine in Settings to check its online status, programs and single slot.
    Start a phone-app operation with platform `android` and check which machine received it.
