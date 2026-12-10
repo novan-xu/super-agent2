@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { ProgramId, ProgramModel, ProgramReport } from "@super-agent2/protocol";
 import { z } from "zod";
 import { killTree } from "./shell.js";
@@ -286,7 +286,7 @@ export function findExecutable(executable: string, environment: Readonly<Record<
           .split(";")
           .filter((extension) => extension !== "")
       : [""];
-  const folders = pathText.split(platform === "win32" ? ";" : ":");
+  const folders = pathText.split(platform === "win32" ? ";" : delimiter);
   if (platform === "android") {
     for (const prefix of [environment.PREFIX, environment.npm_config_prefix, environment.NPM_CONFIG_PREFIX]) {
       if (prefix) folders.push(join(prefix, "bin"));
