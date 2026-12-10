@@ -985,7 +985,8 @@ const views = {
     ready: ".settings-wide-input",
     prepare: async (page) => {
       const folder = page.locator(".settings-wide-input").first();
-      await folder.fill(`${await folder.inputValue()}-next`);
+      const current = await folder.inputValue() || await folder.getAttribute("placeholder");
+      await folder.fill(`${current}-next`);
       await page.locator(".settings-modal-save-dock[data-open=true]").waitFor();
     },
     targets: { "machine status": ".settings-modal-card", "storage paths": ".settings-wide-input", "revoke machine": ".ui-button-variant-destructive-ghost", "save bar": ".settings-modal-save-bar", "save actions": ".settings-modal-save-actions button" },
