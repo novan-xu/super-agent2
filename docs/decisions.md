@@ -5606,5 +5606,6 @@ This preserves the existing desktop source order while the owner compares engine
 The bridge parks a dedicated session leader before requesting a reservation, so the runner knows which process group to clean up even if the bridge crashes immediately after the grant.
 A 30-second renewable heartbeat covers both waiting and active reservations, while the bridge owns the separate ten-minute chat idle window.
 The runner fences every previous generation on restart and reaps its group before admitting new work.
+An inherited UUID identifies surviving group members after the session leader exits and protects an unrelated group with a recycled process group ID.
 Trusting a timed-out lease or resuming a generation after restart could allow a surviving agent and a newly admitted job to operate the screen together.
 Assignments that lose the race return to the hub queue with their original attempt so the user can release the phone without recovering a failed ticket.

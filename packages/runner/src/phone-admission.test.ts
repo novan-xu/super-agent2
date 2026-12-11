@@ -28,7 +28,7 @@ afterEach(async () => {
 });
 const open = async (overrides: Partial<PhoneAdmissionOptions> = {}) => startPhoneAdmission({
   home, jobs: () => [], updating: () => false, changed: () => undefined, stop: () => false, log: () => undefined, now: () => now,
-  groups: { identify: (pgid) => ({ pgid, started: "10", boot: "test" }), alive: () => !groupGone, reap },
+  groups: { identify: (pgid) => ({ pgid, started: "10", boot: "test", marker: "d37bf475-55b6-466b-b12f-5c499b7af550" }), alive: () => !groupGone, reap },
   listen: async (_path, handle) => {
     call = (request) => Reply.parse(handle(request));
     return async () => undefined;
@@ -44,7 +44,7 @@ it("fences expired generations even before the next timer tick and keeps the slo
   expect(renewed.expires).toBeGreaterThan(first.expires);
   now = renewed.expires;
   expect(call({ op: "renew", generation: first.generation })).toMatchObject({ ok: false, lease: { state: "draining" } });
-  expect(reap).toHaveBeenCalledWith({ pgid: 1234, started: "10", boot: "test" });
+  expect(reap).toHaveBeenCalledWith({ pgid: 1234, started: "10", boot: "test", marker: "d37bf475-55b6-466b-b12f-5c499b7af550" });
   expect(call(reserve).ok).toBe(false);
   expect(phone.reason()).toBeDefined();
   groupGone = true;

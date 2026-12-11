@@ -63,6 +63,8 @@ Use the generation returned by the bridge's own successful acquire or wait for a
 If an acquire or wait reply is lost, keep the holder parked and terminate its group when abandoning the request.
 An unacknowledged grant expires without renewal.
 
+Generate a fresh UUID per group and set `SUPERAGENT2_PHONE_GROUP` to it in the session leader's launch environment.
+Pass that marker to its descendants so the runner can recognize surviving members even after the leader exits.
 Before acquire or wait, start a dedicated, idle session leader as the Termux user using `setsid` and pass its PID as `pgid`.
 Keep the bridge and its heartbeat outside that group and the leader alive throughout the reservation.
 Start providers and their screen-operating children inside that session's original process group only after acquire or renew confirms the bridge's own active generation.

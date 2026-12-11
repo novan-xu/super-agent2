@@ -1,13 +1,13 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { taskPaths } from "./task.js";
+import { RunnerToHub } from "@super-agent2/protocol";
 import { afterEach, expect, it } from "vitest";
 import { z } from "zod";
 import { runnerFiles, formatSettings } from "./config.js";
 import type { LinkSocketEvents } from "./link.js";
 import { startRunnerService, type RunnerService } from "./service.js";
+import { taskPaths } from "./task.js";
 import { home, programs, sent, start, summary, writeOutput, writingTask } from "./testing/works.js";
-import { RunnerToHub } from "@super-agent2/protocol";
 
 const Reply = z.object({
   ok: z.boolean(),
@@ -28,7 +28,7 @@ it.each(["wait", "stop"])("arbitrates both assignment orderings and holds the ne
     files, platform: "android", environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: () => undefined,
     prober: { find: () => undefined, capture: async () => "" },
     phone: {
-      groups: { identify: (pgid) => ({ pgid, started: "10", boot: "test" }), alive: () => !gone, reap: () => gone },
+      groups: { identify: (pgid) => ({ pgid, started: "10", boot: "test", marker: "d37bf475-55b6-466b-b12f-5c499b7af550" }), alive: () => !gone, reap: () => gone },
       listen: async (_path, handle) => { rpc = (request) => Reply.parse(handle(request)); return async () => undefined; },
     },
     work: { adapters: programs.factory, findProgram: (name) => `/programs/${name}` },
