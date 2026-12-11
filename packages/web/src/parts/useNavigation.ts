@@ -5,6 +5,7 @@ import { activeTab, freshWorkspace, isWorkspacePage, openFileTab, readWorkspace,
 import { type CanvasTicket, followProject, openCanvasTicket, type Project, showPage, syncFromPane } from "../live/workspace-links.js";
 import { isMedia, type MediaView, mediaView, type ViewFile, previewFiles } from "../live/file-preview.js";
 import { remoteName } from "./app-path.js";
+import { storageOf } from "./browser-storage.js";
 import { type Address, type TicketOrigin, addressPath, browserAddress, namedPage, workspaceEntry } from "./route.js";
 
 const desktopQuery = "(min-width: 768px)";
@@ -13,14 +14,6 @@ function listenSize(change: () => void) {
   const query = window.matchMedia(desktopQuery);
   query.addEventListener?.("change", change);
   return () => query.removeEventListener?.("change", change);
-}
-
-export function storageOf(): Storage | undefined {
-  try {
-    return window.localStorage;
-  } catch {
-    return undefined;
-  }
 }
 
 type Update = (workspace: Workspace) => Workspace;

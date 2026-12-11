@@ -3,11 +3,11 @@ import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { build, defineConfig } from "vite";
 import { versionThemeScript } from "./theme-version.js";
 
 export default defineConfig({
-  plugins: [react(), { name: "versioned-icons", closeBundle() {
+  plugins: [react(), { name: "versioned-icons", async closeBundle() {
     const icons = ["apple-touch-icon.png", "mark.svg", "icon-192.png", "icon-512.png", "icon-maskable-512.png"];
     const urls = new Map<string, string>();
     for (const name of icons) {
@@ -27,6 +27,14 @@ export default defineConfig({
       const htmlReferenceRequired = name === "apple-touch-icon.png" || name === "mark.svg";
       if (createHash("sha256").update(bytes).digest("hex") !== match[2] || (htmlReferenceRequired && !html.includes(url))) throw new Error(`Icon URL does not match its content or HTML reference: ${url}`);
     }
+    await build({
+      configFile: false,
+      build: {
+        copyPublicDir: false,
+        emptyOutDir: false,
+        lib: { entry: "src/theme/theme.ts", name: "SuperAgentAppearance", formats: ["iife"], fileName: () => "theme.js" },
+      },
+    });
     html = versionThemeScript(html, readFileSync("dist/theme.js"));
     writeFileSync(htmlPath, html);
     const workerPath = "dist/sw.js";
@@ -38,10 +46,10 @@ export default defineConfig({
   } }],
   experimental: { renderBuiltUrl: (_filename, { hostType }) => hostType === "js" ? { relative: true } : undefined },
   build: {
-    rollupOptions: {
-      input: { index: "index.html", sw: "src/worker/sw.ts", theme: "src/theme/theme.ts" },
+    rolldownOptions: {
+      input: { index: "index.html", sw: "src/worker/sw.ts" },
       output: {
-        entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : chunk.name === "theme" ? "theme.js" : "assets/[name]-[hash].js"),
+        entryFileNames: (chunk) => (chunk.name === "sw" ? "sw.js" : "assets/[name]-[hash].js"),
       },
     },
   },

@@ -77,10 +77,6 @@ export function shownTheme(choice: ThemeChoice, prefersLight: boolean): ShownThe
 export function themeColor(theme: ShownTheme): string {
   return theme === "light" ? "#f5f5f6" : "#1a1a1a";
 }
-export function attributesOf(storedTheme: string | null, storedAccent: string | null, prefersLight: boolean) {
-  const theme = shownTheme(readTheme(storedTheme), prefersLight);
-  return { theme, accent: readAccent(storedAccent), color: themeColor(theme) };
-}
 export function concernsAppearance(key: string | null): boolean {
   return key === null || key === themeKey || key === accentKey || key === chatFontKey;
 }

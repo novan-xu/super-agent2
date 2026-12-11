@@ -21,7 +21,9 @@ import { followLink, HubStatus, PageFrame, Shell, type Toast, titleOf as viewTit
 import { TicketPopup } from "./parts/TicketPopup.js";
 import { DesktopWorkspace } from "./parts/Workspace.js";
 import { FilePreviewPage, FilePreviewProvider, MediaPopup } from "./parts/FilePreview.js";
-import { storageOf, useNavigation } from "./parts/useNavigation.js";
+import { storageOf } from "./parts/browser-storage.js";
+import { useAppearance } from "./parts/useAppearance.js";
+import { useNavigation } from "./parts/useNavigation.js";
 import { activeTab, closePreviewTab, type PageTab } from "./live/workspace.js";
 import { type Project, ticketTitle } from "./live/workspace-links.js";
 import { failureText } from "./views/HoldCard.js";
@@ -41,7 +43,6 @@ import { type SettingsActions, settingsRoute, settingsSectionEnabled, SettingsVi
 import { RemoteView } from "./views/RemoteView.js";
 import { MoreView } from "./views/MoreView.js";
 import { TodosView } from "./views/TodosView.js";
-import { type Appearance, appearanceEvent, readAppearance, writeAppearance, themeKey, accentKey, chatFontKey } from "./live/appearance.js";
 
 const toastDuration = 4000;
 
@@ -145,7 +146,7 @@ function tabTitle(tab: PageTab): string {
 type OpenAddress = ReturnType<typeof useNavigation>["open"];
 type OpenBoardTicket = ReturnType<typeof useNavigation>["openBoardTicket"];
 
-interface RoutedPageProps {
+interface RoutedPageProps extends ReturnType<typeof useAppearance> {
   readonly address: Address;
   readonly controller: PageController;
   readonly page: PageState;
@@ -182,6 +183,7 @@ function SecondaryPage({ showFailure, ...props }: SecondaryProps) {
 }
 
 export function App() {
+  const appearance = useAppearance();
   const now = useNow();
   const [toast, setToast] = useState<Toast | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -264,7 +266,7 @@ export function App() {
     : desktop && pageTitle !== "" ? `${pageTitle} · ${text("app.name")}` : text("app.name");
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { localPins, pinProject, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
+  const routed = { ...appearance, localPins, pinProject, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
@@ -319,12 +321,11 @@ export function App() {
   </AnnotationHost></FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
   const historyScroll = useRef(0);
-  const [appearance, setAppearance] = useState<Appearance>(() => readAppearance(storageOf()));
   const peer = remoteName();
 
   const linkedClick = (event: MouseEvent) => {
@@ -429,21 +430,6 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
   useEffect(() => {
     void controller.openTicket(ticketId);
   }, [controller, ticketId]);
-
-  useEffect(() => {
-    const changed = (event: StorageEvent) => {
-      if (event.key === null || event.key === themeKey || event.key === accentKey || event.key === chatFontKey) {
-        setAppearance(readAppearance(storageOf()));
-      }
-    };
-    const changedHere = () => setAppearance(readAppearance(storageOf()));
-    window.addEventListener("storage", changed);
-    window.addEventListener(appearanceEvent, changedHere);
-    return () => {
-      window.removeEventListener("storage", changed);
-      window.removeEventListener(appearanceEvent, changedHere);
-    };
-  }, []);
 
   useEffect(() => {
     if ((route.view === "more" || route.view === "settings" || route.view === "tickets" || route.view === "code" || route.view === "daily" || route.view === "home" || route.view === "flows"
@@ -611,14 +597,10 @@ function RoutedPage({ address, controller, page, openAddress, openBoardTicket, b
       setAlias: (repository, alias) => controller.setAlias(repository, alias),
       setContributor: (repository, contributor) => controller.setContributor(repository, contributor),
       setTable: (table) => controller.setTable(table),
-      setAppearance: (change) => {
-        writeAppearance(storageOf(), change);
-        setAppearance((current) => ({ ...current, ...change }));
-        window.dispatchEvent(new Event(appearanceEvent));
-      },
+      setAppearance: chooseAppearance,
       notify: (message, tone) => showToast(message, tone),
     }),
-    [controller, showToast],
+    [controller, showToast, chooseAppearance],
   );
   const known = useMemo(() => new Map(page.tickets.open.map((ticket) => [ticket.id, ticket])), [page.tickets.open]);
 

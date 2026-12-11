@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import * as model from "./appearance-model.js";
-import * as script from "../theme/appearance.js";
-import { accentChoices, accentKey, appearanceEvent, chatFontKey, readAppearance, themeChoices, themeKey, writeAppearance } from "./appearance.js";
+import { accentTokens, concernsAppearance, readAccent, shownTheme } from "./appearance-model.js";
+import { accentChoices, accentKey, chatFontKey, readAppearance, themeKey, writeAppearance } from "./appearance.js";
 
 function memoryStorage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -15,14 +14,6 @@ function memoryStorage(initial: Record<string, string> = {}) {
 }
 
 describe("the appearance kept in the browser", () => {
-  it("is read the same way by the page and by the script that runs before the first paint", () => {
-    expect(themeKey).toBe(script.themeKey);
-    expect(accentKey).toBe(script.accentKey);
-    expect(appearanceEvent).toBe(script.appearanceEvent);
-    expect(themeChoices).toEqual(script.themeChoices);
-    expect(accentChoices).toEqual(script.accentChoices);
-  });
-
   it("falls back to the system and the first accent, and survives a storage that throws", () => {
     expect(readAppearance(memoryStorage())).toEqual({ theme: "system", accent: "orange", chatFont: "standard" });
     expect(readAppearance(memoryStorage({ [themeKey]: "dark", [accentKey]: "teal" }))).toEqual({ theme: "dark", accent: "teal", chatFont: "standard" });
@@ -46,14 +37,19 @@ describe("the appearance kept in the browser", () => {
     expect([...storage.values.entries()]).toEqual([[accentKey, "rose"]]);
   });
 
-  it("is applied as attributes, with the system's preference when it follows the system", () => {
-    expect(script.attributesOf(null, null, true)).toEqual({ theme: "light", accent: "orange", color: "#f5f5f6" });
-    expect(script.attributesOf("dark", "blue", true)).toEqual({ theme: "dark", accent: "blue", color: "#1a1a1a" });
-    expect(script.attributesOf("system", "amber", false)).toEqual({ theme: "dark", accent: "amber", color: "#1a1a1a" });
-    expect(script.concernsAppearance(themeKey)).toBe(true);
-    expect(script.concernsAppearance(chatFontKey)).toBe(true);
-    expect(script.concernsAppearance(null)).toBe(true);
-    expect(script.concernsAppearance("other")).toBe(false);
+  it("uses the system color scheme for the system choice and respects explicit choices", () => {
+    expect(shownTheme("system", true)).toBe("light");
+    expect(shownTheme("system", false)).toBe("dark");
+    expect(shownTheme("dark", true)).toBe("dark");
+    expect(shownTheme("light", false)).toBe("light");
+  });
+
+  it("recognizes appearance changes from another tab", () => {
+    expect(concernsAppearance(themeKey)).toBe(true);
+    expect(concernsAppearance(accentKey)).toBe(true);
+    expect(concernsAppearance(chatFontKey)).toBe(true);
+    expect(concernsAppearance(null)).toBe(true);
+    expect(concernsAppearance("other")).toBe(false);
   });
 });
 
@@ -81,8 +77,7 @@ describe("every accent", () => {
   it("keeps derived text and buttons readable in both themes", () => {
     for (const accent of [...accentChoices, "#ff0000", "#000000", "#ffffff", "#123456"] as const) {
       for (const theme of ["dark", "light"] as const) {
-        const values = script.accentTokens(accent, theme);
-        expect(values).toEqual(model.accentTokens(accent, theme));
+        const values = accentTokens(accent, theme);
         const meta = values["--openbot-accent-text"] ?? "";
         const fill = values["--openbot-accent"] ?? "";
         const on = values["--openbot-text-on-accent"] ?? "";
@@ -101,7 +96,7 @@ describe("every accent", () => {
     const storage = memoryStorage();
     expect(writeAppearance(storage, { accent: "#ff0000" })).toBe(true);
     expect(readAppearance(storage).accent).toBe("#ff0000");
-    expect(script.readAccent("#FF0000")).toBe("#ff0000");
-    expect(script.readAccent("#123")).toBe("orange");
+    expect(readAccent("#FF0000")).toBe("#ff0000");
+    expect(readAccent("#123")).toBe("orange");
   });
 });

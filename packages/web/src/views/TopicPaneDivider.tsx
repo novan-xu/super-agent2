@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import { useLayoutEffect, useRef, useState } from "react";
-import { storageOf } from "../parts/useNavigation.js";
+import { storageOf } from "../parts/browser-storage.js";
 
 const minimumWidth = 200;
 const maxWidth = 480;
