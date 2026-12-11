@@ -6,7 +6,7 @@ import { z } from "zod";
 import { runnerFiles, formatSettings } from "./config.js";
 import type { LinkSocketEvents } from "./link.js";
 import { startRunnerService, type RunnerService } from "./service.js";
-import { home, programs, sent, start, writingTask } from "./testing/works.js";
+import { home, programs, sent, start, summary, writeOutput, writingTask } from "./testing/works.js";
 import { RunnerToHub } from "@super-agent2/protocol";
 
 const Reply = z.object({
@@ -17,7 +17,7 @@ const Reply = z.object({
 let runner: RunnerService | undefined;
 afterEach(async () => { await runner?.close(); runner = undefined; });
 
-it("arbitrates both assignment orderings, holds the next slot and journals the owner's stop for replay", async () => {
+it.each(["wait", "stop"])("arbitrates both assignment orderings and holds the next slot when the owner chooses %s", async (choice) => {
   const files = runnerFiles(home);
   mkdirSync(home, { recursive: true });
   writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "phone", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
@@ -44,11 +44,11 @@ it("arbitrates both assignment orderings, holds the next slot and journals the o
   const assign = () => hub.message(JSON.stringify({ type: "work.task", task: writingTask(42) }));
   const local = { op: "acquire", holder: "chat", pgid: 42 };
   const first = rpc(local).lease!;
-  rpc({ op: "travel", on: true });
   expect(free()).toBe(0);
   assign();
   expect(runner.works.jobs()).toEqual([]);
   expect(sent.items).toContainEqual({ type: "work.deferred", ticket: 42, attempt: 1 });
+  rpc({ op: "travel", on: true });
   gone = true;
   rpc({ op: "release", generation: first.generation });
   expect(free()).toBe(0);
@@ -67,6 +67,15 @@ it("arbitrates both assignment orderings, holds the next slot and journals the o
   const handle = await programs.prompted(1);
   expect(rpc({ op: "stopRemote", jobId: "42:2", generation: waiting.generation }).ok).toBe(false);
   expect(handle.closed).toBe(false);
+  if (choice === "wait") {
+    writeOutput(42, { "result.txt": "Hello, world." }, { text: "result.txt", report: summary });
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    await runner.works.idle();
+    expect(sent.items).toContainEqual(expect.objectContaining({ ticket: 42, event: expect.objectContaining({ kind: "delivered", outcome: "done" }) }));
+    expect(rpc({ op: "renew", generation: waiting.generation })).toMatchObject({ lease: { state: "active" }, jobs: [] });
+    expect(free()).toBe(0);
+    return;
+  }
   let finish!: () => void;
   handle.close = () => new Promise<void>((resolve) => { finish = resolve; });
   expect(rpc({ op: "stopRemote", jobId: job.id, generation: waiting.generation })).toMatchObject({ ok: true, lease: { state: "waiting" } });

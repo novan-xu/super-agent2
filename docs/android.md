@@ -60,7 +60,8 @@ An invalid request or storage error can return just `ok: false` and `error`.
 Treat a failed handshake, an unreadable response or a stale generation as loss of permission to start local work.
 A non-null lease contains `holder`, a UUID `generation`, the heartbeat deadline `expires` in Unix milliseconds and a `state` of `waiting`, `active` or `draining`.
 Use the generation returned by the bridge's own successful acquire or wait for all later operations.
-When a response is lost, leave the unacknowledged holder parked and allow its heartbeat to expire.
+If an acquire or wait reply is lost, keep the holder parked and terminate its group when abandoning the request.
+An unacknowledged grant expires without renewal.
 
 Before acquire or wait, start a dedicated, idle session leader as the Termux user using `setsid` and pass its PID as `pgid`.
 Keep the bridge and its heartbeat outside that group and the leader alive throughout the reservation.
