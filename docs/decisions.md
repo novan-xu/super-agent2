@@ -5609,3 +5609,11 @@ The runner fences every previous generation on restart and reaps its group befor
 An inherited UUID identifies surviving group members after the session leader exits and protects an unrelated group with a recycled process group ID.
 Trusting a timed-out lease or resuming a generation after restart could allow a surviving agent and a newly admitted job to operate the screen together.
 Assignments that lose the race return to the hub queue with their original attempt so the user can release the phone without recovering a failed ticket.
+
+## 2026-12-11 — Apply appearance from the running web app (#668)
+
+- **Chosen:** The app applies saved appearance on mount and responds to changes from settings, other tabs and the system color scheme.
+  The standalone classic script applies the initial appearance before paint using the same code as the app.
+- **Why:** In mobile WebKit, blocking the classic script reproduced the reported symptom of a saved accent and orange message bubbles.
+  The app can apply the saved appearance as soon as it starts if the script is unavailable.
+- **Other options:** Keep live appearance updates in the classic script and repair its delivery when the cause of the iPhone failure is known.

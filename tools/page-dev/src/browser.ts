@@ -117,6 +117,33 @@ async function loadImages(images: Locator): Promise<void> {
   })));
 }
 
+async function checkAccentWithoutBootstrap(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const page = await browser.newPage({ viewport: viewports.phone, isMobile: true, hasTouch: true, colorScheme: "dark", serviceWorkers: "block" });
+  try {
+    await page.route("**/theme.js?*", (route) => route.abort());
+    await page.goto(url + "/settings/appearance");
+    await page.getByRole("button", { name: "紫", exact: true }).tap();
+    const root = await page.evaluate(() => {
+      const element = document.documentElement;
+      return [element.dataset.accent, ...[
+        "--openbot-accent", "--openbot-accent-hover", "--openbot-accent-text",
+        "--openbot-accent-soft", "--openbot-accent-strong", "--openbot-text-on-accent",
+      ].map((name) => element.style.getPropertyValue(name))];
+    });
+    const expected = ["purple", "#a07cf0", "#ab8cf2", "#a07cf0", "rgba(160, 124, 240, 0.16)", "rgba(160, 124, 240, 0.34)", "#000000"];
+    if (root.some((value, index) => value !== expected[index])) throw new Error(`Appearance settings did not apply the selected accent and derived tokens with /theme.js blocked: ${root.join(", ")}`);
+
+    const bubble = page.locator(".chat-message.msg--me .msg-text").first();
+    const bubbleColor = () => bubble.evaluate((element) => getComputedStyle(element).backgroundColor);
+    await page.goto(url + pagePath({ view: "code", conversation: fixture.codeTopic }));
+    if (await bubbleColor() !== "rgb(160, 124, 240)") throw new Error("The owner's message did not use the selected accent");
+    await page.reload();
+    if (await bubbleColor() !== "rgb(160, 124, 240)") throw new Error("The selected accent did not survive reload with /theme.js blocked");
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkRepositoryMenu(page: Page): Promise<void> {
   await page.locator(".project-select-menu .project-select-list [role=menuitemradio]").nth(29).waitFor({ timeout: 20_000 }).catch(() => undefined);
   const problem = await page.evaluate(() => {
@@ -2221,8 +2248,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       const baseline = await sizes();
       await page.evaluate(() => {
         localStorage.setItem("superagent2.chatFontScale", "extraLarge");
-        window.dispatchEvent(new Event("superagent2-appearance"));
+        window.dispatchEvent(new StorageEvent("storage", { key: "superagent2.chatFontScale" }));
       });
+      await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--chat-font-scale") === "1.25");
       await Promise.all([message, composer].map((item) => item.evaluate(async (element) => {
         await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
       })));
@@ -2237,8 +2265,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--chat-font-scale")) !== "1.25") throw new Error("Conversation font size did not survive reload");
       await page.evaluate(() => {
         localStorage.removeItem("superagent2.chatFontScale");
-        window.dispatchEvent(new Event("superagent2-appearance"));
+        window.dispatchEvent(new StorageEvent("storage", { key: "superagent2.chatFontScale" }));
       });
+      await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--chat-font-scale") === "1");
       await page.setViewportSize(viewports.phone);
       await checkPhoneComposer(page);
       await checkComposerButtonsInside(page);
@@ -2953,6 +2982,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
     }
     if (mode.kind === "check") {
       const checks = [
+        [(current: Browser) => checkAccentWithoutBootstrap(current, url, fixture), "Accent changes and reloads with the appearance bootstrap blocked"],
         [(current: Browser) => checkLegacyScheduleProposals(current, url, fixture), "Legacy schedule proposals confirmed at both widths"],
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],

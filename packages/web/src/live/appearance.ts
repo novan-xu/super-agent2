@@ -1,6 +1,6 @@
-import { accentChoices, accentKey, appearanceEvent, chatFontChoices, chatFontKey, readAccent, readChatFont, readTheme, themeChoices, themeKey } from "./appearance-model.js";
+import { accentChoices, accentKey, chatFontChoices, chatFontKey, readAccent, readChatFont, readTheme, themeChoices, themeKey } from "./appearance-model.js";
 import type { AccentChoice, ChatFontChoice, ThemeChoice } from "./appearance-model.js";
-export { accentChoices, accentKey, appearanceEvent, chatFontChoices, chatFontKey, themeChoices, themeKey };
+export { accentChoices, accentKey, chatFontChoices, chatFontKey, themeChoices, themeKey };
 export type { AccentChoice, ChatFontChoice, ThemeChoice };
 
 export interface Appearance {
