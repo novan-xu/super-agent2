@@ -53,7 +53,7 @@ export interface RunnerLinkOptions {
   readonly retryDelay?: (attempt: number) => number;
   readonly silenceMilliseconds?: number;
   readonly onEvent?: (event: LinkEvent) => void;
-  readonly works?: () => Works | undefined;
+  readonly works?: () => Pick<Works, "held" | "receive" | "disconnected"> | undefined;
   readonly refreshAllowance?: () => void;
   readonly allowanceMode?: (read: boolean) => void;
   readonly refreshPrograms?: (id: string) => void;

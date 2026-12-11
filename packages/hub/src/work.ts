@@ -312,6 +312,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const updateState = connection.prepare("UPDATE ticket_attempts SET state = ? WHERE ticket_id = ? AND attempt = ?");
   const probingChecks = new Set<string>();
   const setVerification = connection.prepare("UPDATE ticket_attempts SET check_mode_known = 1, verified_branch = ? WHERE ticket_id = ? AND attempt = ?");
+  const deferPhoneWork = connection.prepare("UPDATE ticket_attempts SET state = 'queued', started_at = CASE WHEN last_seq = 0 THEN NULL ELSE started_at END, unreachable_since = NULL WHERE ticket_id = ? AND attempt = ? AND machine = ? AND state IN ('preparing', 'running')");
   const updateStarted = connection.prepare("UPDATE ticket_attempts SET state = 'preparing', started_at = COALESCE(started_at, ?), unreachable_since = NULL, reason = NULL WHERE ticket_id = ? AND attempt = ?");
   const updateQueueReason = connection.prepare("UPDATE ticket_attempts SET reason = ? WHERE ticket_id = ? AND attempt = ?");
   const selectProjectHolders = connection.prepare(
@@ -697,14 +698,17 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }
       if (report !== undefined && !acceptsTicket(ticket, report.platform)) continue;
       const loaded = report?.load?.high === true;
+      const phoneAdmission = report?.platform === "android" ? report.phoneAdmission : undefined;
+      const phoneReason = phoneAdmission === "travel" ? `${attempt.machine} is in travel mode.`
+        : phoneAdmission === "local" ? `${attempt.machine} is reserved for local use.` : null;
       const holder = projectHolder(ticket);
       const reason = holder !== undefined
         ? holdReason(ticket, holder)
-        : loaded ? `${attempt.machine} is under high load. Work starts when its load falls.` : null;
+        : loaded ? `${attempt.machine} is under high load. Work starts when its load falls.` : phoneReason;
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (loaded || holder !== undefined) continue;
+      if (loaded || holder !== undefined || phoneReason !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));
@@ -725,7 +729,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         }
         continue;
       }
-      if ((ticket.light !== undefined && ticket.requiredMachine !== null && report.slots.free === 0)
+      if (((report.platform === "android" || (ticket.light !== undefined && ticket.requiredMachine !== null)) && report.slots.free === 0)
         || activeOn(attempt.machine) >= report.slots.total) {
         continue;
       }
@@ -1506,9 +1510,24 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     }
   };
 
+  const defer = (machine: string, ticket: number, attempt: number) => {
+    if (deferPhoneWork.run(ticket, attempt, machine).changes > 0) {
+      tickets.change((writes) => writes.touched(ticket));
+    }
+  };
+
   const hello = (machine: string, held: readonly WorkHeld[]) => {
     clearUnreachable.run(machine);
     silence.connected(machine);
+    const resume = (ticket: Ticket, row: Attempt) => {
+      const report = runners.report(machine);
+      if (report?.platform === "android" && report.slots.free === 0) {
+        defer(machine, ticket.id, row.attempt);
+        return;
+      }
+      const message = startOf(ticket, row);
+      if (typeof message !== "string") send(machine, message);
+    };
     const seen = new Set<string>();
     const lost: { ticket: Ticket; attempt: Attempt }[] = [];
     for (const work of held) {
@@ -1533,10 +1552,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }
       send(machine, { type: "work.sync", ticket: row.ticket_id, attempt: row.attempt, after: row.last_seq });
       if (isActive(row.state) && !work.live && !work.ended) {
-        const message = startOf(ticket, row);
-        if (typeof message !== "string") {
-          send(machine, message);
-        }
+        resume(ticket, row);
       } else if (!isActive(row.state) && work.live) {
         send(machine, { type: "work.stop", ticket: work.ticket, save: false, remove: false });
       }
@@ -1556,10 +1572,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         continue;
       }
       if (row.state === "preparing" && row.last_seq === 0) {
-        const message = startOf(ticket, row);
-        if (typeof message !== "string") {
-          send(machine, message);
-        }
+        resume(ticket, row);
         continue;
       }
       lost.push({ ticket, attempt: row });
@@ -1990,6 +2003,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   let stopTicker: (() => void) | undefined;
 
   runners.bindWork({
+    deferred: (machine, message) => {
+      drain();
+      if (closed || runners.report(machine)?.platform !== "android") return;
+      defer(machine, message.ticket, message.attempt);
+      dispatch();
+    },
     hello: (machine, held) => {
       drain();
       if (!closed) {
