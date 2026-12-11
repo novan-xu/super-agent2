@@ -23,6 +23,7 @@ it.each(["win32", "darwin", "linux", "android"] as const)("schedules allowance r
   let events: LinkSocketEvents | undefined;
   vi.useFakeTimers();
   const service = await startRunnerService({
+    phone: { listen: async () => async () => undefined },
     files, platform, environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: () => undefined,
     sampleLoad: async () => ({ sampledAt: Date.now(), cpuPercent: 25, ownCpuPercent: 8, gpuPercent: platform === "linux" ? null : 10 }),
     prober: { find: (name) => name === "codex" ? "/codex" : undefined, capture: async (_path, args) => { calls.push([...args]); return args[0] === "--version" ? "codex-cli 1.0.0" : ""; } },

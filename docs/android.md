@@ -28,3 +28,54 @@ From Termux, run `node ~/.superagent2/start.mjs status` and inspect `~/.superage
 Unavailable CPU, process or GPU counters appear without a reading.
 To remove the boot script and stop the runner, run `node ~/.superagent2/start.mjs uninstall`.
 Run `termux-wake-unlock` when other Termux jobs have also finished using the wake lock.
+
+## Local admission for the on-device bridge
+
+Connect as the Termux user to the Unix socket at `$HOME/.superagent2/phone/rpc` (or `phone/rpc` under the configured runner home).
+The Android build of Node must provide the built-in `node:sqlite` module for the private admission database.
+The directory has mode 0700 and the socket has mode 0600.
+Send one UTF-8 JSON object followed by a newline per connection, up to 4096 bytes including the newline.
+Read one newline-terminated JSON reply and close the connection.
+Open the app with `{"op":"status"}` and enable Send only after a successful reply with `version: 1`.
+A status query does not reserve the phone.
+
+A status reply for a phone running a remote task looks like this:
+
+```json
+{"ok":true,"version":1,"travel":false,"jobs":[{"id":"42:1","title":"Capture the requested post"}],"updating":false,"lease":null}
+```
+
+| Request | Result |
+| --- | --- |
+| `{"op":"acquire","holder":"chat","pgid":1234}` | Reserves all slots for a new generation if local admission is available, including during travel mode. |
+| `{"op":"wait","holder":"chat","pgid":1234}` | Reserves the next opportunity even while accepted jobs or a program update finish. |
+| `{"op":"renew","generation":"<uuid>"}` | Extends the current generation's heartbeat by 30 seconds and returns its current state. |
+| `{"op":"release","generation":"<uuid>"}` | Fences this generation and begins cleanup of its entire process group. |
+| `{"op":"stopRemote","generation":"<uuid>","jobId":"42:1"}` | After reserving with wait, stops the identified remote attempt and records the owner's reason as a failed run. |
+| `{"op":"travel","on":true}` | Persists the switch immediately, including across phone reboots, and lets already accepted work finish. |
+| `{"op":"travel","on":false}` | Resumes remote admission as soon as all local reservations and cleanup finish. |
+
+A valid operation returns the status fields above and `ok`, plus an `error` string on refusal.
+An invalid request or storage error can return just `ok: false` and `error`.
+Treat a failed handshake, an unreadable response or a stale generation as loss of permission to start local work.
+A non-null lease contains `holder`, a UUID `generation`, the heartbeat deadline `expires` in Unix milliseconds and a `state` of `waiting`, `active` or `draining`.
+Use the generation returned by the bridge's own successful acquire or wait for all later operations.
+When a response is lost, leave the unacknowledged holder parked and allow its heartbeat to expire.
+
+Before acquire or wait, start a dedicated, idle session leader as the Termux user using `setsid` and pass its PID as `pgid`.
+Keep the bridge and its heartbeat outside that group and the leader alive throughout the reservation.
+Start providers and their screen-operating children inside that session's original process group only after acquire or renew confirms the bridge's own active generation.
+All such processes must stay in the group and support cleanup by the holder, including helpers invoked through root.
+An acquire returning `busy` includes the accepted jobs' IDs and titles.
+Keep the prompt pending, offer wait or stop, and send wait to hold the next opportunity for either choice.
+For stop, pass the exact job ID selected by the owner, then continue renewing until the lease becomes active.
+The stop acknowledgement means cancellation started and the worker remains listed through cleanup.
+
+Renew at least every 10 seconds while waiting, executing, awaiting approval, cleaning up children and during the chat idle window.
+The bridge times the idle window from the last completed reply, defaults it to ten minutes and releases explicitly when it ends.
+On loss of admission, stop launching work and clean up children immediately.
+The runner fences the generation on release, heartbeat loss, loss of its session leader or runner restart.
+It reaps the recorded group and holds every slot until the group is gone, or its recorded boot or process identity proves it no longer exists.
+If cleanup encounters a permission error, the runner keeps the reservation and reports the problem in its log.
+The bridge can finish privileged cleanup and poll status until the draining lease clears.
+The hub queues phone assignments during a reservation or travel mode and shows the reason on assigned tickets.

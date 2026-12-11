@@ -12,6 +12,7 @@ import {
   protocolVersion,
   runnerCloseCodes,
   type RunnerToHub,
+  type WorkDeferred,
   type RunCheck,
   type FetchAttachment,
   type LocalProjectTarget,
@@ -43,6 +44,7 @@ export type WorkMessageToRunner = Extract<HubToRunner, { readonly type: "work.st
 
 export interface WorkLink {
   hello(machine: string, works: readonly WorkHeld[]): void;
+  deferred?(machine: string, message: WorkDeferred): void;
   event(machine: string, message: RunnerWorkEvent): void;
   part(machine: string, message: FilePart): void;
   attachment?(machine: string, message: FetchAttachment): void;
@@ -393,6 +395,10 @@ export function createRunners(options: RunnersOptions): Runners {
             if (message.type === "hello") {
               tellWork((bound) => bound.hello(machine.name, message.works));
             }
+            return;
+          }
+          if (message.type === "work.deferred") {
+            tellWork((bound) => bound.deferred?.(machine.name, message));
             return;
           }
           if (message.type === "work.event") {

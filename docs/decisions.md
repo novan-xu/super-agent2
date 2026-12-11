@@ -5600,3 +5600,11 @@ One slot per phone lets a worker use the foreground app throughout its task.
 The owner can change the slot count through the existing runner setting.
 Each phone measures its subscriptions, and its readings fill gaps when a provider has no current desktop reading.
 This preserves the existing desktop source order while the owner compares engines on the phone.
+
+## 2026-12-10 — Reserve the Android phone before starting a local agent (#666)
+
+The bridge parks a dedicated session leader before requesting a reservation, so the runner knows which process group to clean up even if the bridge crashes immediately after the grant.
+A 30-second renewable heartbeat covers both waiting and active reservations, while the bridge owns the separate ten-minute chat idle window.
+The runner fences every previous generation on restart and reaps its group before admitting new work.
+Trusting a timed-out lease or resuming a generation after restart could allow a surviving agent and a newly admitted job to operate the screen together.
+Assignments that lose the race return to the hub queue with their original attempt so the user can release the phone without recovering a failed ticket.

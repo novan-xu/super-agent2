@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { applyLoadLimits } from "@super-agent2/programs";
 import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
+import type { PhoneAdmissionOptions, startPhoneAdmission } from "./phone-admission.js";
 import { createFolderWatches } from "./folder-watch.js";
 import { readAllowances } from "./allowance.js";
 import { createChecks } from "./checks.js";
@@ -43,6 +44,7 @@ export interface RunnerServiceOptions {
   readonly confirmed?: () => void;
   readonly updateSteps?: UpdateSteps;
   readonly programUpdateSteps?: ProgramUpdateSteps;
+  readonly phone?: Pick<PhoneAdmissionOptions, "groups" | "listen">;
   readonly pathProbe?: PathProbe;
   readonly probeTimeout?: number;
 }
@@ -111,10 +113,6 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const heavy = createHeavyJobs(defaultMachineLoadSettings.heavyJobs);
   applyLoadLimits(defaultMachineLoadSettings);
   const ledger = createLedger({ path: files.running });
-  const leftovers = await ledger.cleanup();
-  if (leftovers.length > 0) {
-    log(`Stopped ${leftovers.length} process tree(s) left running by an earlier runner: ${leftovers.join(", ")}`);
-  }
   let programs: ProgramReport[] = [];
   let programsProbe: ProgramsProbe | undefined;
   let closed = false;
@@ -124,6 +122,30 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let programUpdater: ReturnType<typeof createProgramUpdater> | undefined;
   let updatingPrograms = false;
   let load: MachineLoad = { cpuPercent: null, ownCpuPercent: null, gpuPercent: null, sampledAt: Date.now() };
+  let ready = false;
+  let phone: Awaited<ReturnType<typeof startPhoneAdmission>> | undefined;
+  const changed = () => {
+    bound?.update();
+    updater?.changed();
+    programUpdater?.changed();
+  };
+  if (platform === "android") {
+    const { startPhoneAdmission } = await import("./phone-admission.js");
+    phone = await startPhoneAdmission({
+      home: files.home, log, changed, now: options.now,
+      jobs: () => ready ? works.jobs() : [],
+      updating: () => !ready || updatingPrograms,
+      stop: (jobId) => ready && works.stopOnPhone(jobId),
+      ...options.phone,
+    });
+  }
+  const leftovers = await ledger.cleanup().catch(async (error: unknown) => {
+    await phone?.close();
+    throw error;
+  });
+  if (leftovers.length > 0) {
+    log(`Stopped ${leftovers.length} process tree(s) left running by an earlier runner: ${leftovers.join(", ")}`);
+  }
   const queued: WorkMessage[] = [];
   const works = createWorks({
     home: files.home,
@@ -134,29 +156,26 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     machine: config.name,
     storage: () => storage.selection(),
     ...(options.probeTimeout === undefined ? {} : { probeTimeout: options.probeTimeout }),
-    changed: () => {
-      bound?.update();
-      updater?.changed();
-      programUpdater?.changed();
-    },
+    changed,
     heavy,
     ...(options.now === undefined ? {} : { now: options.now }),
     ...options.work,
   });
-  const busy = () => works.busy() + checks.busy();
+  const busy = () => (phone ? works.jobs().length : works.busy()) + checks.busy();
   const checks = createChecks({
     home: files.home, environment: options.environment, storage: () => storage.selection(), ledger, log,
     ...(options.probeTimeout === undefined ? {} : { probeTimeout: options.probeTimeout }),
     heavy,
-    available: () => !updatingPrograms && busy() < config.slots,
+    available: () => !phone?.reason() && !updatingPrograms && busy() < config.slots,
     send: (reply) => bound?.send(reply),
-    changed: () => { bound?.update(); updater?.changed(); programUpdater?.changed(); },
+    changed,
   });
   let requestAllowance: () => void = () => undefined;
   let setAllowanceMode: (read: boolean) => void = () => undefined;
   let requestPrograms: (id: string) => void = () => undefined;
   const report = () => ({
-    ...machineReport(config.slots, programs, platform, allowances, updatingPrograms ? config.slots : busy()),
+    ...(phone?.reason() ? { phoneAdmission: phone.reason() } : {}),
+    ...machineReport(config.slots, programs, platform, allowances, (updatingPrograms || phone?.reason() || (phone && closed)) ? config.slots : busy()),
     ...(programsProbe === undefined ? {} : { programsProbe }),
     updatingPrograms,
     storage: storageReport,
@@ -170,6 +189,21 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     load,
     ...(options.version === undefined ? {} : { version: options.version }),
   });
+  const receive = (message: WorkMessage) => {
+    if (phone && (message.type === "work.start" || message.type === "work.task")) {
+      const { ticket, attempt } = message.task;
+      const known = works.held().find((item) => item.ticket === ticket && item.attempt === attempt);
+      if (known?.live || known?.ended) return;
+      if (closed || phone.reason() || updatingPrograms || busy() >= config.slots) {
+        bound?.update();
+        bound?.send({ type: "work.deferred", ticket, attempt });
+        return;
+      }
+    }
+    if (!phone && updatingPrograms) queued.push(message);
+    else works.receive(message);
+  };
+  ready = true;
   const link = createRunnerLink({
     config,
     setStorage: (settings) => { storage.apply(settings); refreshStorage(); },
@@ -200,8 +234,12 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     allowanceMode: (read) => setAllowanceMode(read),
     refreshPrograms: (id) => requestPrograms(id),
     report,
-    check: checks.receive,
-    works: () => ({ ...works, receive: (message) => { if (updatingPrograms) queued.push(message); else works.receive(message); } }),
+    check: (request) => {
+      if (phone && request.type === "check.run") {
+        bound?.send({ type: "check.reply", id: request.id, result: { state: "unavailable", reason: "Android runners do not offer repository checks" } });
+      } else checks.receive(request);
+    },
+    works: () => ({ held: works.held, disconnected: works.disconnected, receive }),
     ...(options.connect === undefined ? {} : { connect: options.connect }),
     ...(options.retryDelay === undefined ? {} : { retryDelay: options.retryDelay }),
     onEvent: (event) => {
@@ -231,7 +269,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
           environment: options.environment,
           nodePath: process.execPath,
         }),
-      busy: () => busy() + (updatingPrograms ? 1 : 0),
+      busy: () => busy() + (updatingPrograms || phone?.reserved() ? 1 : 0),
       restart: options.restart ?? (() => undefined),
       log,
       now,
@@ -282,7 +320,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   if (options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0") {
     programUpdater = createProgramUpdater({
       steps: options.programUpdateSteps ?? systemProgramUpdateSteps(prober),
-      busy: () => busy() + (probing ? 1 : 0),
+      busy: () => busy() + (probing || phone?.reserved() ? 1 : 0),
       report: () => programs,
       publish: (reports) => { programs = reports; link.update(); },
       reprobe: () => probe("after a program update"),
@@ -422,6 +460,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     allowanceRead,
     close: async () => {
       closed = true;
+      ready = false;
       applyLoadLimits(undefined);
       clearInterval(loadTimer);
       clearInterval(timer);
@@ -433,6 +472,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       await checks.close();
       await works.close();
       await link.close();
+      await phone?.close();
     },
   };
 }

@@ -121,6 +121,7 @@ export const MachineReport = z.object({
   programs: z.array(ProgramReport),
   programsProbe: ProgramsProbe.optional(),
   updatingPrograms: z.boolean().optional(),
+  phoneAdmission: z.enum(["local", "travel"]).optional(),
   hubAwareChecks: z.literal(true).optional(),
   repositoryChecks: z.literal(true).optional(),
   allowances: z.array(AllowanceReading).default([]),
@@ -158,7 +159,10 @@ export type CheckResult = z.infer<typeof CheckResult>;
 export const CheckReply = z.object({ type: z.literal("check.reply"), id: z.string().uuid(), result: CheckResult });
 export type CheckReply = z.infer<typeof CheckReply>;
 
-export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, RunnerWorkEvent, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
+export const WorkDeferred = z.object({ type: z.literal("work.deferred"), ticket: z.int().positive(), attempt: z.int().positive() });
+export type WorkDeferred = z.infer<typeof WorkDeferred>;
+
+export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, RunnerWorkEvent, WorkDeferred, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
 export type RunnerToHub = z.infer<typeof RunnerToHub>;
 
 export const RunnerWelcome = z.object({

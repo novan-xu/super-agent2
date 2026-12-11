@@ -147,6 +147,8 @@ export interface WorksOptions {
 export interface Works {
   held(): WorkHeld[];
   busy(): number;
+  jobs(): { id: string; title: string }[];
+  stopOnPhone(jobId: string): boolean;
   receive(message: WorkMessage): void;
   disconnected(): void;
   idle(): Promise<void>;
@@ -215,6 +217,7 @@ const WorkRecord = z.object({
     nudges: z.number().int().nonnegative(),
   }).nullable().default(null),
   ended: z.boolean(),
+  ownerStopSeq: z.int().positive().optional(),
 });
 type WorkRecord = z.output<typeof WorkRecord>;
 
@@ -303,12 +306,12 @@ export function createWorks(options: WorksOptions): Works {
   const readBranchPull = options.readBranchPull ?? readBranchPullWith(run, gh);
   const works = new Map<number, Work>();
   const asked = new Map<string, Asked>();
-  const tasks = new Set<Promise<void>>();
+  const tasks = new Map<Promise<void>, number>();
   let closing = false;
 
-  const track = (task: Promise<void>) => {
+  const track = (ticket: number, task: Promise<void>) => {
     const tracked = task.catch((error: unknown) => log(`Work task failed: ${messageOf(error)}`)).finally(() => tasks.delete(tracked));
-    tasks.add(tracked);
+    tasks.set(tracked, ticket);
   };
 
   const recordFile = (work: Work) => join(work.paths.folder, "work.json");
@@ -414,6 +417,7 @@ export function createWorks(options: WorksOptions): Works {
   });
 
   const emit = (work: Work, event: WorkEvent) => {
+    if (work.record.ownerStopSeq && !work.record.ended && event.kind !== "failed") return;
     work.seq += 1;
     const at = now();
     mkdirSync(work.paths.folder, { recursive: true });
@@ -547,7 +551,7 @@ export function createWorks(options: WorksOptions): Works {
   };
 
   const end = async (work: Work, event: WorkEvent) => {
-    if (work.record.ended) {
+    if (work.record.ended || work.record.ownerStopSeq) {
       return;
     }
     work.generation += 1;
@@ -564,7 +568,7 @@ export function createWorks(options: WorksOptions): Works {
 
   const startTurn = (work: Work, prompt: string, images: readonly PromptImage[] = []) => {
     const handle = work.handle;
-    if (handle === undefined || work.record.ended) {
+    if (handle === undefined || work.record.ended || work.stopping) {
       return;
     }
     work.generation += 1;
@@ -573,7 +577,7 @@ export function createWorks(options: WorksOptions): Works {
     try {
       handle.start(prompt, images);
     } catch (error) {
-      track(end(work, { kind: "failed", failure: "program", reason: messageOf(error) }));
+      track(work.record.ticket, end(work, { kind: "failed", failure: "program", reason: messageOf(error) }));
     }
   };
 
@@ -1117,6 +1121,7 @@ export function createWorks(options: WorksOptions): Works {
   };
 
   const openProgram = (work: Work, task: WorkTask | TaskAssignment, session: string | null): void => {
+    if (work.stopping) return;
     const credentialed = "repository" in task ? task : credentialedOf(task);
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
     if ("repository" in task && task.hubVerifies && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
@@ -1206,7 +1211,7 @@ export function createWorks(options: WorksOptions): Works {
           startTurn(work, next.text, next.images);
           return;
         }
-        track(check(work));
+        track(work.record.ticket, check(work));
         return;
       }
       case "failed":
@@ -1214,7 +1219,7 @@ export function createWorks(options: WorksOptions): Works {
           work.freshTried = true;
           const task = work.task;
           const assignment = work.assignment;
-          track(
+          track(work.record.ticket,
             (async () => {
               await closeHandle(work);
               work.record = { ...work.record, session: null };
@@ -1237,11 +1242,11 @@ export function createWorks(options: WorksOptions): Works {
           );
           return;
         }
-        track(end(work, { kind: "failed", failure: "program", reason: event.reason }));
+        track(work.record.ticket, end(work, { kind: "failed", failure: "program", reason: event.reason }));
         return;
       case "unavailable": {
         const unsent = work.queue.splice(0).flatMap((prompt) => (prompt.id === undefined ? [] : [prompt.id]));
-        track(end(work, { kind: "unavailable", reason: event.reason, until: event.until, unsent, ...(event.category === undefined ? {} : { category: event.category }) }));
+        track(work.record.ticket, end(work, { kind: "unavailable", reason: event.reason, until: event.until, unsent, ...(event.category === undefined ? {} : { category: event.category }) }));
         return;
       }
     }
@@ -1725,6 +1730,7 @@ ${output}` },
       have = 0;
     }
     while (have < attachment.size) {
+      if (work.stopping) throw new Error("Work stopped");
       const part = await requestPart(work.record.ticket, attempt, attachment.id, have, Math.min(attachmentPartBytes, attachment.size - have));
       const data = part.data === null ? undefined : Buffer.from(part.data, "base64");
       if (data === undefined || data.length === 0 || have + data.length > attachment.size) {
@@ -1759,7 +1765,7 @@ ${output}` },
       log(`Could not fetch the attachments of message ${id} in attempt ${incoming.attempt}: ${messageOf(error)}`);
       return;
     }
-    if (!work.live || work.record.ended || work.record.attempt !== incoming.attempt) {
+    if (!work.live || work.stopping || work.record.ended || work.record.attempt !== incoming.attempt) {
       return;
     }
     const adoption = work.assignment?.adoption;
@@ -1788,7 +1794,7 @@ ${output}` },
       work.record = { ...work.record, flow: decided.state };
       save(work);
       for (const change of decided.changes) emit(work, { kind: "flow.node", ...change, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
-      track(check(work));
+      track(work.record.ticket, check(work));
       return;
     }
     const question = work.record.question;
@@ -1844,6 +1850,9 @@ ${output}` },
     const work = works.get(ticket);
     if (work === undefined) {
       return;
+    }
+    if (work.record.ownerStopSeq && !work.record.ended) {
+      await Promise.all([...tasks].filter(([, id]) => id === ticket).map(([task]) => task));
     }
     const task = work.task;
     const open = !work.record.ended;
@@ -1913,7 +1922,50 @@ ${output}` },
     changed();
   };
 
+  const jobId = (work: Work) => `${work.record.ticket}:${work.record.attempt}`;
+  const ownerReason = "Stopped by the owner on the phone to use it locally";
+  const finishOwnerStop = async (work: Work) => {
+    const restored = await restoreAdopted(work);
+    const terminalSeq = work.record.ownerStopSeq;
+    if (terminalSeq === undefined) throw new Error("The phone stop was not recorded");
+    if (work.seq < terminalSeq) {
+      emit(work, { kind: "failed", failure: "program", reason: ownerReason + restored });
+    }
+    work.record = { ...work.record, ended: true };
+    save(work);
+    work.live = false;
+    changed();
+  };
+  const stopOnPhone = (id: string) => {
+    const work = [...works.values()].find((item) => item.live && jobId(item) === id);
+    if (!work) return false;
+    if (work.stopping) return work.record.ownerStopSeq !== undefined;
+    work.record = { ...work.record, ownerStopSeq: work.seq + 1 };
+    save(work);
+    work.stopping = true;
+    work.generation++;
+    work.buildAbort?.abort();
+    for (const [key, part] of asked) {
+      if (!key.startsWith(`${work.record.ticket}:`)) continue;
+      asked.delete(key);
+      part.reject(new Error(ownerReason));
+    }
+    const pending = [...tasks].filter(([, ticket]) => ticket === work.record.ticket).map(([task]) => task);
+    track(work.record.ticket, (async () => {
+      await closeHandle(work);
+      await Promise.all(pending);
+      await finishOwnerStop(work);
+    })());
+    return true;
+  };
+
   load();
+  for (const work of works.values()) {
+    if (!work.record.ownerStopSeq || work.record.ended) continue;
+    work.live = true;
+    work.stopping = true;
+    track(work.record.ticket, finishOwnerStop(work));
+  }
 
   return {
     held: () =>
@@ -1924,6 +1976,8 @@ ${output}` },
         live: work.live,
         ended: work.record.ended,
       })),
+    jobs: () => [...works.values()].filter((work) => work.live || (work.stopping && !work.record.ended)).map((work) => ({ id: jobId(work), title: work.record.title })),
+    stopOnPhone,
     busy: () => [...works.values()].filter((work) => work.live).length,
     receive: (incoming) => {
       if (closing) {
@@ -1931,25 +1985,25 @@ ${output}` },
       }
       switch (incoming.type) {
         case "work.start":
-          track(start({ code: incoming.task }));
+          track(incoming.task.ticket, start({ code: incoming.task }));
           return;
         case "work.task":
-          track(start({ assignment: incoming.task }));
+          track(incoming.task.ticket, start({ assignment: incoming.task }));
           return;
         case "work.sync":
           sync(incoming.ticket, incoming.attempt, incoming.after);
           return;
         case "work.message":
-          track(message(incoming));
+          track(incoming.ticket, message(incoming));
           return;
         case "work.attachment.part":
           receivePart(incoming);
           return;
         case "work.stop":
-          track(stop(incoming.ticket, incoming.save, incoming.remove));
+          track(incoming.ticket, stop(incoming.ticket, incoming.save, incoming.remove));
           return;
         case "work.file":
-          track(serveFile(incoming));
+          track(incoming.ticket, serveFile(incoming));
           return;
       }
     },
@@ -1962,7 +2016,7 @@ ${output}` },
     },
     idle: async () => {
       while (tasks.size > 0) {
-        await Promise.all([...tasks]);
+        await Promise.all(tasks.keys());
       }
     },
     close: async () => {
@@ -1973,7 +2027,7 @@ ${output}` },
         work.generation += 1;
       }
       await Promise.all([...works.values()].map((work) => closeHandle(work)));
-      await Promise.all([...tasks]);
+      await Promise.all(tasks.keys());
     },
   };
 }
