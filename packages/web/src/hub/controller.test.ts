@@ -49,6 +49,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     decideAdoption: (id, plan, decision) => answer(`adoption ${id} ${plan} ${decision.approved}`, { decision: { id: plan, approved: decision.approved } }),
     answerStuck: (id, request) => answer(`answer ${id} ${JSON.stringify(request)}`, { ticket: ticket(id, { state: request.answer === "resume" ? "working" : "stopped", updatedAt: 99_000 }) }),
     machines: () => answer("machines", { machines: [] }),
+    waiting: () => answer("waiting", { cards: [] }),
     startChains: (chains) => answer(`start ${chains.map((chain) => `${chain.ticket}:${chain.fingerprint.slice(0, 1)}`).join(" ")}`, { tickets: [] }),
     chooseChain: (id, change) => answer(`choose ${id} ${JSON.stringify(change)}`, { tickets: [] }),
     reassign: (id, change) => answer(`reassign ${id} ${JSON.stringify(change)}`, { tickets: [] }),
@@ -328,6 +329,7 @@ describe("PageController", () => {
       const page = shown(hub);
       expect(await page.startChains(["start:1"], { "start:1": "f".repeat(64) })).toBe(false);
       expect(hub.calls).toEqual([]);
+      expect(useOf(page.store.getState().waiting, "start:1").failure).toBe("conflict");
       expect(await page.startChains(["start:1"], { "start:1": "1".repeat(64) })).toBe(true);
       expect(hub.calls).toEqual(["start 1:1"]);
     });
@@ -358,11 +360,15 @@ describe("PageController", () => {
     });
 
     it("keeps the cards and says why when the hub refuses", async () => {
-      const page = shown(api({ startChains: () => Promise.resolve({ ok: false, error: "conflict" }) }));
+      const updated = startCard(1, { fingerprint: "f".repeat(64) });
+      const page = shown(api({
+        startChains: () => Promise.resolve({ ok: false, error: "conflict" }),
+        waiting: () => Promise.resolve({ ok: true, value: { cards: [updated, startCard(3)] } }),
+      }));
       expect(await page.startChains(["start:1", "start:3"])).toBe(false);
       expect(useOf(page.store.getState().waiting, "start:1")).toEqual({ step: "idle", verdict: null, failure: "conflict" });
       expect(useOf(page.store.getState().waiting, "start:3").failure).toBe("conflict");
-      expect(page.store.getState().waiting.cards).toHaveLength(4);
+      expect(page.store.getState().waiting.cards).toContainEqual(updated);
     });
 
     it("does not start a hold, or a card that is not there", async () => {

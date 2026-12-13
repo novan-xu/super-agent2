@@ -1510,7 +1510,8 @@ List and settings pages share the same grouped surfaces and focus treatments in 
 
 A brain turn that opens or arranges work waiting for the owner shows a compact start card in its own topic.
 The card retains the arrangement fingerprint from that turn and uses the live start choices and the same owner start route as 工作台.
-A changed arrangement cannot be started from its older card.
+When the arrangement or a pinned choice changes, the card marks the update and shows the current followers, waits and choices.
+Both start actions submit the displayed fingerprints and report a conflict if the arrangement changes again before the hub accepts the request.
 
 - 设置 includes 历史 and 记忆.
 - 灵感 stores personal to-dos and lists in the hub, including in the local edition.
