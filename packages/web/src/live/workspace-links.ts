@@ -1,13 +1,11 @@
-import { chineseOf, type Conversation, type PageRoute, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { chineseOf, type PageRoute, type Ticket } from "@super-agent2/protocol";
 import { conversationPage, type Address } from "../parts/route.js";
 import { activeTab, restoreAddress, type Workspace } from "./workspace.js";
-import { scopeOfTopic, workbenchScope } from "./topic-scope.js";
+import { workbenchScope } from "./topic-scope.js";
 
 export type Project = string | null | undefined;
 const none = Symbol("none");
-export type CanvasTicket = Pick<Ticket, "id" | "conversation" | "repository" | "project"> & Partial<Pick<Ticket, "code" | "title">>;
-
-export function ticketTitle(ticket: Pick<CanvasTicket, "code" | "title">): string | undefined {
+export function ticketTitle(ticket: Partial<Pick<Ticket, "code" | "title">>): string | undefined {
   return ticket.code === undefined || ticket.title === undefined ? undefined : `${ticket.code.toUpperCase()} ${chineseOf(ticket.title)}`;
 }
 
@@ -59,15 +57,8 @@ export function showPage(workspace: Workspace, requested: Address): Workspace {
   return restoreAddress(workspace, address);
 }
 
-export function openCanvasTicket(workspace: Workspace, source: number, board: string, ticket: CanvasTicket, topics: readonly Conversation[], detail: boolean): Workspace {
+export function openCanvasTicket(workspace: Workspace, source: number, board: string, ticket: number, detail: boolean): Workspace {
   if (source !== 1 || board !== "tickets" || workspace.preset !== "tickets") return workspace;
-  let next = workspace;
-  if (ticket.conversation !== null) {
-    const topic = topics.find(({ id }) => id === ticket.conversation);
-    const scope = topic === undefined ? workbenchScope(ticketProject(ticket)) : scopeOfTopic(topic);
-    next = followProject(workspace, scope.kind === "repository" ? scope.repository : scope.kind === "daily" ? null : undefined);
-    next = { ...next, conversation: { id: "conversation", address: { route: conversationPage(ticket.conversation, scope) } } };
-  }
-  next = { ...next, tickets: { ...next.tickets, selectedTicket: ticket.id } };
-  return detail ? { ...next, ticket: { address: { route: { view: "ticket", ticket: ticket.id } }, origin: "tickets" } } : next;
+  const next = { ...workspace, tickets: { ...workspace.tickets, selectedTicket: ticket } };
+  return detail ? { ...next, ticket: { address: { route: { view: "ticket", ticket } }, origin: "tickets" } } : next;
 }

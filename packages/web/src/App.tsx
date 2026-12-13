@@ -196,7 +196,7 @@ export function App() {
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   const controller = usePageController(showFailure, true);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
-  const { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation(page.list);
+  const { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation();
   const selection = workspace.repository;
   const routeOf = useCallback((view: PageView) => destinationOf(view, selection), [selection]);
   const hrefOf = useCallback((view: PageView) => pagePath(routeOf(view)), [routeOf]);
@@ -345,12 +345,8 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   const rearrangeInFlight = useRef(false);
   const focusCard = useCallback((repository: string | null | undefined, ticket?: number) => {
     openAddress({ route: { view: "tickets", repository }, hash: address.hash }, { replace: true });
-    if (ticket !== undefined) {
-      const card = page.waiting.cards.find((entry) => entry.kind !== "hold" && entry.ticket.id === ticket);
-      const known = page.tickets.open.find((entry) => entry.id === ticket) ?? (card?.kind === "stuck" ? card.ticket : undefined);
-      openBoardTicket(pane, tabId, known ?? { id: ticket, repository: null, conversation: null }, true);
-    }
-  }, [address.hash, openAddress, openBoardTicket, page.tickets.open, page.waiting.cards, pane, tabId]);
+    if (ticket !== undefined) openBoardTicket(pane, tabId, ticket, true);
+  }, [address.hash, openAddress, openBoardTicket, pane, tabId]);
   const [flowTopic, setFlowTopic] = useState<string | null>(null);
   const flowId = route.view === "flows" && "flow" in route ? route.flow : undefined;
   const flowProjectKey = `flows.project:${remoteName() ?? ""}`;
@@ -680,7 +676,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
             topicHref={conversationHref}
             openTopic={openConversation}
             selected={selectedTicket}
-            openTicket={(ticket, detail) => openBoardTicket(pane, tabId, ticket, detail)}
+            openTicket={(ticket, detail) => openBoardTicket(pane, tabId, ticket.id, detail)}
             ticketHref={ticketHref}
             openLinked={openLinked}
             focus={address.card ?? null}

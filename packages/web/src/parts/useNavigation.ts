@@ -1,8 +1,8 @@
 import { kindOf } from "@super-agent2/catalog";
-import type { Conversation, PageRoute } from "@super-agent2/protocol";
+import type { PageRoute } from "@super-agent2/protocol";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { activeTab, freshWorkspace, isWorkspacePage, openFileTab, readWorkspace, restoreAddress, writeWorkspace, type Workspace } from "../live/workspace.js";
-import { type CanvasTicket, followProject, openCanvasTicket, type Project, showPage, syncFromPane } from "../live/workspace-links.js";
+import { followProject, openCanvasTicket, type Project, showPage, syncFromPane } from "../live/workspace-links.js";
 import { isMedia, type MediaView, mediaView, type ViewFile, previewFiles } from "../live/file-preview.js";
 import { remoteName } from "./app-path.js";
 import { storageOf } from "./browser-storage.js";
@@ -93,9 +93,7 @@ function phonePage(address: Address): PhonePage {
   return { address, from: entry.from, origin: entry.origin, files: address.preview === undefined ? undefined : previewFiles(address.preview.file, entry.files) };
 }
 
-export function useNavigation(topics: readonly Conversation[]) {
-  const liveTopics = useRef(topics);
-  liveTopics.current = topics;
+export function useNavigation() {
   const desktop = useSyncExternalStore(listenSize, isDesktop, () => false);
   const [key] = useState(() => remoteName() === undefined ? "" : `:${remoteName()}`);
   const [phone, setPhone] = useState<PhonePage>(() => phonePage(browserAddress()));
@@ -216,12 +214,12 @@ export function useNavigation(topics: readonly Conversation[]) {
     if (from !== undefined && (returnToSource || from === addressPath({ route: fallback }))) history.back();
     else open({ route: fallback }, { replace: true });
   }, [open]);
-  const openBoardTicket = useCallback((pane: number | undefined, tab: string | undefined, ticket: CanvasTicket, detail: boolean) => {
+  const openBoardTicket = useCallback((pane: number | undefined, tab: string | undefined, ticket: number, detail: boolean) => {
     if (pane === undefined || tab === undefined) {
-      if (detail) open({ route: { view: "ticket", ticket: ticket.id } }, { origin: "tickets" });
+      if (detail) open({ route: { view: "ticket", ticket } }, { origin: "tickets" });
       return;
     }
-    const selected = openCanvasTicket(current.current, pane, tab, ticket, liveTopics.current, detail);
+    const selected = openCanvasTicket(current.current, pane, tab, ticket, detail);
     if (detail && selected.ticket !== undefined) writeDesktopAddress({ ...selected, ticket: undefined }, "replace");
     apply(() => selected, detail ? "push" : "replace");
   }, [apply, open]);

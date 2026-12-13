@@ -1609,7 +1609,7 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   Topics can be renamed, merged or archived from the picker or the topic view.
 - 工单 shows chains, waiting cards and light tasks with a filter for all projects, daily work or a repository.
   Visible task tickets appear with the repository they concern, including operations in scratch.
-  Selecting a ticket highlights its card and opens its associated topic in the desktop conversation pane.
+  Selecting a ticket highlights its card without changing the desktop conversation or shared project.
   Its detail opens in the ticket dialog.
   A pending ticket opens its start controls in a dialog.
   The canvas groups connected tickets by their dependencies and recomputes a snake layout and arrows on resize.
