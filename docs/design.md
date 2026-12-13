@@ -1748,7 +1748,18 @@ Each probe, with per-program results, timings and problems, is written to `probe
 The machine report carries the time of the last probe, its problems and the next retry, which the machine page and the brain's allowance report show next to the programs, with a reason when there are none.
 The runner sends its report again as soon as the hub welcomes it, so a probe that finished between the greeting and the welcome is not lost.
 When a start finds the chosen desktop machine missing the engine or model, the hub asks that machine for a recheck, at most once every 15 minutes per machine.
-The brain can call `recheck_machines` for one machine or all registered machines to request a fresh probe and allowance reading without restarting the runner.
+The brain can call `recheck_machines` for one machine or all registered machines to request a fresh probe without restarting the runner.
+The recheck also refreshes allowances if the hub has enabled reading on that machine.
+In 设置 → 机器, 读取额度 controls subscription quotas and the DeepSeek balance for each machine.
+The brain can use the `machine_allowance` action of `hub_settings` with the machine name and input `{"mode":"auto"}` or `{"mode":"off"}`.
+In 自动, macOS and Linux read every ten minutes, Windows takes over after two minutes without an eligible primary reader, and Android never reads.
+With no recent primary reader, Windows can start immediately.
+关闭 excludes the machine from scheduled reads, refreshes and the Windows fallback calculation.
+Program checks including dsh sign-in, load sampling and work eligibility are independent of this setting.
+Upgrade the hub before the runners so that desktop runners receive `allowance.mode` on connection.
+The migration sets the registered macbook-air to 关闭 on both battery and external power.
+With only mac-mini reading and dsh unconfigured there, the DeepSeek balance will be unknown, which still permits work.
+
 Runners get Antigravity's Gemini Models weekly and five-hour quota from the CLI's read-only `/usage` command.
 The allowance panel shows the newest current reading after Claude and before DeepSeek.
 The Gemini Models reading is informational and the hub uses worker-reported limits for Antigravity routing.

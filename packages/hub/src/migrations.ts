@@ -2001,6 +2001,13 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE ticket_tasks ADD COLUMN pen INTEGER NOT NULL DEFAULT 0 CHECK (pen IN (0, 1));
     `,
   },
+  {
+    version: 109,
+    sql: `
+      ALTER TABLE machines ADD COLUMN allowance_mode TEXT NOT NULL DEFAULT 'auto' CHECK (allowance_mode IN ('auto', 'off'));
+      UPDATE machines SET allowance_mode = 'off' WHERE name = 'macbook-air';
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

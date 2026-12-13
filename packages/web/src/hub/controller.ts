@@ -10,6 +10,7 @@ import {
   type GitHubAccount,
   type MachineAdded,
   type MachineChoice,
+  type MachineAllowance,
   type MachineLoadSettings,
   machineChoices,
   type MachineRevoked,
@@ -294,6 +295,10 @@ export class PageController {
     }
     await this.loadSettings();
     return true;
+  }
+
+  setMachineAllowance(name: string, change: MachineAllowance): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setMachineAllowance(name, change));
   }
 
   setMachineLoad(limits: MachineLoadSettings): Promise<boolean> {

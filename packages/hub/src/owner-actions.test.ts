@@ -158,6 +158,10 @@ it("changes ticket choices, repository and local project settings, and direct me
   const load = { ...defaultMachineLoadSettings, gpuHigh: 60, gpuLow: 25 };
   expect(await call(scope, "hub_settings", "machine_load", { input: load })).toMatchObject({ machineLoad: load });
   expect(hub.settings.snapshot().machineLoad).toEqual(load);
+  hub.machines.add({ name: "air", accessClientId: "air.access" });
+  await call(scope, "hub_settings", "machine_allowance", { machine: "air", input: { mode: "off" } });
+  expect(hub.settings.snapshot().machines).toContainEqual(expect.objectContaining({ name: "air", allowanceMode: "off" }));
+  await refuse(scope, "hub_settings", "machine_allowance", { machine: "air", input: { mode: "always" } }, "bad_request");
   await refuse(scope, "hub_settings", "openai_budget", { input: { budget: 22 } }, "bad_request");
   const project = await call(scope, "hub_settings", "create_local_project", { input: { name: "Rhino", path: join(directory, "rhino") } });
   expect(hub.localProjects.get(project.project.id)).toMatchObject({ name: "Rhino" });

@@ -33,7 +33,9 @@ it.each(["win32", "darwin", "linux", "android"] as const)("schedules allowance r
   });
   if (service === undefined || events === undefined) throw new Error("Runner did not start");
   events.open();
-  await service.allowanceRead;
+  await service.probed;
+  events.message(JSON.stringify({ type: "allowance.mode", read: platform !== "win32" }));
+  await vi.advanceTimersByTimeAsync(0);
   const reads = platform !== "win32" && platform !== "android";
   const allowanceCalls = () => calls.filter((args) => args[0] === "app-server").length;
   expect(allowanceCalls()).toBe(reads ? 1 : 0);
@@ -66,13 +68,14 @@ async function startOn(platform: NodeJS.Platform) {
   writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "test", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
   const calls: string[][] = [];
   const lines: string[] = [];
+  const sent: unknown[] = [];
   let events: LinkSocketEvents | undefined;
   vi.useFakeTimers();
   const service = await startRunnerService({
     files, platform, environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: (line) => lines.push(line),
     sampleLoad: async () => ({ sampledAt: Date.now(), cpuPercent: null, ownCpuPercent: null, gpuPercent: null }),
     prober: { find: (name) => name === "codex" ? "/codex" : undefined, capture: async (_path, args) => { calls.push([...args]); return args[0] === "--version" ? "codex-cli 1.0.0" : ""; } },
-    connect: (_url, _headers, handlers) => { events = handlers; return { send: () => undefined, close: () => handlers.close(1000, ""), terminate: () => handlers.close(1000, "") }; },
+    connect: (_url, _headers, handlers) => { events = handlers; return { send: (raw) => sent.push(JSON.parse(raw)), close: () => handlers.close(1000, ""), terminate: () => handlers.close(1000, "") }; },
   });
   if (service === undefined) throw new Error("Runner did not start");
   let welcomed: LinkSocketEvents | undefined;
@@ -86,9 +89,9 @@ async function startOn(platform: NodeJS.Platform) {
     return events;
   };
   hub();
-  await service.allowanceRead;
+  await service.probed;
   const tell = async (message: unknown) => { hub().message(JSON.stringify(message)); await vi.advanceTimersByTimeAsync(0); };
-  return { service, lines, tell, reads: () => calls.filter((args) => args[0] === "app-server").length };
+  return { service, lines, sent, tell, ping: () => hub().ping(), reads: () => calls.filter((args) => args[0] === "app-server").length };
 }
 
 it("reads allowances on Windows only while the hub says no macOS or Linux runner is online", async () => {
@@ -96,7 +99,7 @@ it("reads allowances on Windows only while the hub says no macOS or Linux runner
   expect(reads()).toBe(0);
   await tell({ type: "allowance.mode", read: true });
   expect(reads()).toBe(1);
-  expect(lines).toContain("No macOS or Linux runner is online, so this Windows runner reads the allowance");
+  expect(lines).toContain("Hub enabled allowance reading");
   await tell({ type: "allowance.refresh" });
   expect(reads()).toBe(2);
   await vi.advanceTimersByTimeAsync(600_000);
@@ -104,7 +107,7 @@ it("reads allowances on Windows only while the hub says no macOS or Linux runner
   await tell({ type: "allowance.mode", read: true });
   expect(reads()).toBe(3);
   await tell({ type: "allowance.mode", read: false });
-  expect(lines).toContain("A macOS or Linux runner is online, so this Windows runner stops reading the allowance");
+  expect(lines).toContain("Hub disabled allowance reading");
   await tell({ type: "allowance.refresh" });
   await vi.advanceTimersByTimeAsync(1_800_000);
   expect(reads()).toBe(3);
@@ -119,14 +122,33 @@ it("reads allowances on Windows only while the hub says no macOS or Linux runner
   await service.close();
 });
 
-it("keeps reading allowances on macOS whatever allowance mode the hub sends", async () => {
-  const { service, tell, reads } = await startOn("darwin");
+it("keeps macOS quiet until enabled and stops both periodic and requested reads", async () => {
+  const { service, lines, tell, reads, sent, ping } = await startOn("darwin");
+  expect(reads()).toBe(0);
+  await tell({ type: "allowance.mode", read: false });
+  await tell({ type: "programs.refresh", id: "00000000-0000-4000-8000-000000000000" });
+  for (let minute = 0; minute < 30; minute++) {
+    ping();
+    await vi.advanceTimersByTimeAsync(30_000);
+    ping();
+    await vi.advanceTimersByTimeAsync(30_000);
+  }
+  expect(sent).toContainEqual(expect.objectContaining({
+    type: "report", machine: expect.objectContaining({ load: expect.objectContaining({ sampledAt: Date.now() }) }),
+  }));
+  expect(lines.some((line) => line.startsWith("Allowance:"))).toBe(false);
+  expect(reads()).toBe(0);
+  await tell({ type: "allowance.mode", read: true });
   expect(reads()).toBe(1);
   await tell({ type: "allowance.mode", read: false });
-  await tell({ type: "allowance.refresh" });
-  expect(reads()).toBe(2);
   await vi.advanceTimersByTimeAsync(600_000);
-  expect(reads()).toBe(3);
+  expect(reads()).toBe(1);
+  await tell({ type: "allowance.mode", read: true });
+  expect(reads()).toBe(2);
+  await tell({ type: "allowance.mode", read: false });
+  await tell({ type: "allowance.refresh" });
+  await vi.advanceTimersByTimeAsync(600_000);
+  expect(reads()).toBe(2);
   await service.close();
 });
 
@@ -242,7 +264,7 @@ it("keeps an idle phone quiet across failed checks, battery restarts and restore
       },
     });
     if (!service) throw new Error("Phone failed to start");
-    await service.allowanceRead;
+    await service.probed;
     return service;
   };
   const welcome = () => {

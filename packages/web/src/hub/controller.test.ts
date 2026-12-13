@@ -65,6 +65,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     addMachine: (name, system) => answer(`addMachine ${name} ${system}`, { name, system, command: "run" }),
     revokeMachine: (name) => answer(`revokeMachine ${name}`, { name, accessToken: "removed" as const }),
     setMachineStorage: (name, storage) => answer(`setMachineStorage ${name}`, storage),
+    setMachineAllowance: (name, change) => answer(`setMachineAllowance ${name} ${change.mode}`, settingsSnapshot()),
     setMachineLoad: (machineLoad) => answer("setMachineLoad", settingsSnapshot({ machineLoad })),
     setTodoReminders: (change) => answer("setTodoReminders", settingsSnapshot({ todoReminders: { enabled: true, summaryTime: "09:00", timeZone: "UTC", ...change } })),
     setPushCategories: (change) => answer("setPushCategories", settingsSnapshot({ pushCategories: { ...defaultPushCategorySettings, ...change } })),

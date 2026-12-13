@@ -199,6 +199,8 @@ function MachineDetail({ machine, tickets, actions, page, now }: { readonly mach
   const [step, setStep] = useState<"idle" | "armed" | "sending">("idle");
   const slots = slotsOf(machine);
   const system = systemOf(machine);
+  const allowanceId = useId();
+  const [savingMode, setSavingMode] = useState(false);
   const expiry = machine.accessExpiresAt;
   const load = machine.online ? machine.report?.load : undefined;
   const percentage = (value: number | null) => value === null ? text("machine.loadUnknown") : `${value}%`;
@@ -249,6 +251,21 @@ function MachineDetail({ machine, tickets, actions, page, now }: { readonly mach
             </span>
           </SettingsRow>
         )}
+        <SettingsRow title={<span id={allowanceId}>{text("machine.allowance")}</span>}
+          description={system === "android" ? undefined : text(system === "windows" ? "machine.allowance.windows" : "machine.allowance.help")}>
+          {system === "android" ? <span className="settings-row-value">{text("machine.allowance.off")}</span> : (
+            <SlidingTabs.Root value={machine.allowanceMode ?? "auto"} onChange={(mode) => {
+              if (savingMode || (mode !== "auto" && mode !== "off")) return;
+              setSavingMode(true);
+              void actions.setMachineAllowance(machine.name, { mode }).finally(() => setSavingMode(false));
+            }}>
+              <SlidingTabs.List aria-labelledby={allowanceId}>
+                <SlidingTabs.Trigger value="auto" disabled={savingMode}>{text("machine.allowance.auto")}</SlidingTabs.Trigger>
+                <SlidingTabs.Trigger value="off" disabled={savingMode}>{text("machine.allowance.off")}</SlidingTabs.Trigger>
+              </SlidingTabs.List>
+            </SlidingTabs.Root>
+          )}
+        </SettingsRow>
         {machine.report == null ? null : (
           <SettingsRow title={text("machine.programs")} description={programNotes.length === 0 ? undefined : programNotes.join(" · ")}>
             {programs.length === 0 ? <span className="settings-row-value">{text(machine.report.programs.length === 0 ? "machine.programsUnchecked" : "machine.noPrograms")}</span> : (

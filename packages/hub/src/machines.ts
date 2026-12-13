@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { MachineName, MachineReport, MachineSystem, StorageSettings } from "@super-agent2/protocol";
+import { MachineAllowance, MachineName, MachineReport, MachineSystem, StorageSettings } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
@@ -17,6 +17,7 @@ export interface Machine {
   readonly revokedAt: number | null;
   readonly lastSeenAt: number | null;
   readonly report: MachineReport | null;
+  readonly allowanceMode: MachineAllowance["mode"];
   readonly storage: StorageSettings;
 }
 
@@ -43,6 +44,7 @@ export interface MachineStore {
   byToken(token: string): Machine | undefined;
   seen(name: string, report?: MachineReport): void;
   warned(name: string): void;
+  setAllowanceMode(name: string, mode: MachineAllowance["mode"]): boolean;
   setStorage(name: string, storage: StorageSettings): boolean;
   changed(): boolean;
 }
@@ -62,6 +64,7 @@ const MachineRow = z.object({
   revoked_at: z.number().int().nullable(),
   last_seen_at: z.number().int().nullable(),
   report: z.string().nullable(),
+  allowance_mode: MachineAllowance.shape.mode,
   storage: z.string().nullable(),
 });
 
@@ -99,6 +102,7 @@ function toMachine(row: unknown): Machine {
     revokedAt: value.revoked_at,
     lastSeenAt: value.last_seen_at,
     report: parseReport(value.report),
+    allowanceMode: value.allowance_mode,
     storage: value.storage === null ? (storageDefaults.get(value.name) ?? {}) : StorageSettings.parse(JSON.parse(value.storage)),
   };
 }
@@ -124,6 +128,7 @@ export function createMachineStore(database: HubDatabase, clock: Clock): Machine
   const markRevoked = connection.prepare("UPDATE machines SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL");
   const markSeen = connection.prepare("UPDATE machines SET last_seen_at = ? WHERE name = ?");
   const markReport = connection.prepare("UPDATE machines SET last_seen_at = ?, report = ? WHERE name = ?");
+  const setAllowanceMode = connection.prepare("UPDATE machines SET allowance_mode = ? WHERE name = ? AND revoked_at IS NULL");
   const setStorage = connection.prepare("UPDATE machines SET storage = ? WHERE name = ? AND revoked_at IS NULL");
   const dataVersion = connection.prepare("PRAGMA data_version");
   const version = () => DataVersion.parse(dataVersion.get()).data_version;
@@ -189,6 +194,7 @@ export function createMachineStore(database: HubDatabase, clock: Clock): Machine
     warned: (name) => {
       markWarned.run(clock.now(), name);
     },
+    setAllowanceMode: (name, mode) => setAllowanceMode.run(mode, name).changes !== 0,
     setStorage: (name, storage) => setStorage.run(JSON.stringify(storage), name).changes !== 0,
     changed: () => {
       const current = version();

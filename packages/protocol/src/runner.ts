@@ -195,6 +195,9 @@ export type RunnerWelcome = z.infer<typeof RunnerWelcome>;
 
 export const RefreshAllowance = z.object({ type: z.literal("allowance.refresh") });
 
+export const MachineAllowance = z.object({ mode: z.enum(["auto", "off"]) }).strict();
+export type MachineAllowance = z.infer<typeof MachineAllowance>;
+
 export const AllowanceMode = z.object({ type: z.literal("allowance.mode"), read: z.boolean() });
 export type AllowanceMode = z.infer<typeof AllowanceMode>;
 
@@ -276,6 +279,7 @@ export const MachineStatus = z.object({
   report: MachineReport.nullable(),
   system: MachineSystem.optional(),
   accessExpiresAt: z.number().int().optional(),
+  allowanceMode: MachineAllowance.shape.mode.optional(),
   storage: StorageSettings.optional(),
 });
 export type MachineStatus = z.infer<typeof MachineStatus>;
