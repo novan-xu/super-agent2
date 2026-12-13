@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { type EngineContext, noEngineContext } from "./providers.js";
-import { MachinePlatform, type MachineStatus, ProgramId, ProgramModel, programIsConfigured } from "./runner.js";
+import { MachinePlatform, type MachineStatus, onBattery, ProgramId, ProgramModel, programIsConfigured } from "./runner.js";
 import {
   ChosenBy,
   type Difficulty,
@@ -97,7 +97,7 @@ export type MachineChoice = z.infer<typeof MachineChoice>;
 export function machineChoices(statuses: readonly MachineStatus[]): MachineChoice[] {
   return statuses.flatMap((status) => {
     const report = status.report;
-    if (!status.online || report === null) {
+    if (report === null || (!status.online && !onBattery(report))) {
       return [];
     }
     return [
@@ -105,7 +105,7 @@ export function machineChoices(statuses: readonly MachineStatus[]): MachineChoic
         name: status.name,
         platform: report.platform,
         ...(report.pen ? { pen: true as const } : {}),
-        free: report.slots.free,
+        free: onBattery(report) ? 0 : report.slots.free,
         ...(report.load?.high === true ? { loaded: true as const } : {}),
         engines: report.programs.filter(programIsConfigured).map((program) => ({ engine: program.id, models: program.problem === null ? program.models : [] })),
       },

@@ -214,8 +214,7 @@ function tasksSent(sent: readonly HubToRunner[], ticket: number): Extract<HubToR
 }
 
 describe("phone task defaults", () => {
-  it("accepts Android for a visible app task and waits for a phone", async () => {
-    const { running, conversation } = await start();
+  async function phoneTask(running: Hub, conversation: string) {
     const opened = await callBrainTool(running, "open_task_ticket", {
       title: { en: "Capture a post", zh: "截取帖子" }, summary: { en: "Capture a post in the app", zh: "在应用内截取帖子" },
       task: "Capture the requested post.", kind: "operation", platform: "android",
@@ -227,6 +226,45 @@ describe("phone task defaults", () => {
     }] });
     expect(defaults.isError, defaults.text).toBe(false);
     const card = (await cards(running))[0]!;
+    return { ticket, card };
+  }
+
+  it("queues on battery, handles assignments crossing unplug and drains the last file before disconnect", async () => {
+    const available = machine("phone", "android");
+    const battery: MachineReport = { ...available, phoneAdmission: "battery", slots: { total: 1, free: 0 } };
+    const { running, conversation, runners } = await start([available]);
+    const unplug = (link: RunnerLink) => {
+      link.receive({ type: "report", machine: battery });
+      link.receive({ type: "phone.disconnect" });
+    };
+    unplug(runners.get("phone")!.link);
+    expect(running.runners.statuses()).toMatchObject([{ online: false, report: { phoneAdmission: "battery" } }]);
+    const { ticket, card } = await phoneTask(running, conversation);
+    expect(card.choice.machine).toBe("phone");
+    expect((await ownerPost(running, chainStartPath, { chains: [{ ticket: ticket.id, fingerprint: card.fingerprint }] })).status).toBe(202);
+    await running.chains.idle();
+    const queued = { state: "queued", attempt: 1, reason: "phone is offline on battery." };
+    expect(current(running, ticket.id).work).toMatchObject(queued);
+    const first = connect(running, available);
+    expect(tasksSent(first.sent, ticket.id)).toHaveLength(1);
+    unplug(first.link);
+    expect(current(running, ticket.id).work).toMatchObject(queued);
+    const second = connect(running, available);
+    expect(tasksSent(second.sent, ticket.id)).toHaveLength(1);
+    event(second.link, ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    second.link.receive({ type: "report", machine: battery });
+    event(second.link, ticket.id, 1, { kind: "delivered", text: null, files: [{ name: "post.txt", size: 3, mediaType: "text/plain" }], report: ticket.summary });
+    second.link.receive({ type: "phone.disconnect" });
+    expect(running.runners.statuses()[0]?.online).toBe(true);
+    expect(second.sent.at(-1)).toMatchObject({ type: "work.file", name: "post.txt" });
+    second.link.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name: "post.txt", offset: 0, data: "YWJj", problem: null });
+    expect(current(running, ticket.id).state).toBe("delivered");
+    expect(running.runners.statuses()).toMatchObject([{ online: false, report: { phoneAdmission: "battery" } }]);
+  });
+
+  it("accepts Android for a visible app task and waits for a phone", async () => {
+    const { running, conversation } = await start();
+    const { ticket, card } = await phoneTask(running, conversation);
     expect(card.choice.missing).toEqual(["machine"]);
     expect((await ownerPost(running, chainStartPath, { chains: [{ ticket: ticket.id, fingerprint: card.fingerprint }] })).status).toBe(202);
     expect(current(running, ticket.id).state).toBe("waiting");

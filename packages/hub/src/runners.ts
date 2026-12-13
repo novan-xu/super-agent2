@@ -9,6 +9,7 @@ import {
   type MachineLoadSettings,
   type RunnerLimits,
   type MachineStatus,
+  onBattery,
   protocolVersion,
   runnerCloseCodes,
   type RunnerToHub,
@@ -44,6 +45,7 @@ export type WorkMessageToRunner = Extract<HubToRunner, { readonly type: "work.st
 
 export interface WorkLink {
   hello(machine: string, works: readonly WorkHeld[]): void;
+  readyToDisconnect?(machine: string): boolean;
   deferred?(machine: string, message: WorkDeferred): void;
   event(machine: string, message: RunnerWorkEvent): void;
   part(machine: string, message: FilePart): void;
@@ -59,6 +61,7 @@ export interface Runners {
   refreshAllowance(): number;
   refreshPrograms(machine?: string): Promise<{ name: string; report?: MachineReport; status: "refreshed" | "not reached" | "timed out" }[]>;
   recheckPrograms(machine?: string): void;
+  onBattery(machine: string): boolean;
   report(machine: string): MachineReport | undefined;
   setStorage(machine: string, storage: StorageSettings): boolean;
   setLocalProjects(source: (machine: string) => LocalProjectTarget[]): void;
@@ -223,7 +226,7 @@ export function createRunners(options: RunnersOptions): Runners {
     const names = name === undefined ? statuses().map((status) => status.name) : [name];
     return Promise.all(names.map(async (machine) => {
       const link = links.get(machine);
-      if (link?.report === undefined) return { name: machine, status: "not reached" as const };
+      if (link?.report === undefined || onBattery(link.report)) return { name: machine, status: "not reached" as const };
       const id = randomUUID();
       return new Promise<{ name: string; report?: MachineReport; status: "refreshed" | "timed out" }>((resolve) => {
         const finish = (report?: MachineReport) => {
@@ -263,20 +266,22 @@ export function createRunners(options: RunnersOptions): Runners {
     refreshAllowance: () => {
       let count = 0;
       for (const link of links.values()) {
-        if (link.report !== undefined && (link.report.platform !== "win32" || link.allowanceMode === true)) { link.connection.send({ type: "allowance.refresh" }); count++; }
+        if (link.report !== undefined && link.report.platform !== "android" && (link.report.platform !== "win32" || link.allowanceMode === true)) { link.connection.send({ type: "allowance.refresh" }); count++; }
       }
       return count;
     },
     refreshPrograms,
     recheckPrograms: (name) => {
       for (const machine of name === undefined ? [...links.keys()] : [name]) {
-        if (links.get(machine)?.report === undefined) continue;
+        const report = links.get(machine)?.report;
+        if (report === undefined || report.platform === "android") continue;
         const last = rechecked.get(machine);
         if (last !== undefined && now() - last < (options.recheckMilliseconds ?? programRecheckInterval)) continue;
         rechecked.set(machine, now());
         void refreshPrograms(machine);
       }
     },
+    onBattery: (name) => onBattery(links.get(name)?.report ?? machines.active(name)?.report),
     report: (name) => links.get(name)?.report,
     setLoadSettings: (settings) => {
       if (JSON.stringify(settings) === JSON.stringify(loadSettings)) return;
@@ -363,6 +368,12 @@ export function createRunners(options: RunnersOptions): Runners {
       const priorLoad = machines.active(machine.name)?.report?.load;
       const link: Link = { machine, connection, report: undefined, load: monitorMachineLoad(now, priorLoad), allowanceMode: undefined };
       links.set(machine.name, link);
+      let disconnecting = false;
+      const finishDisconnect = () => {
+        if (!disconnecting || !onBattery(link.report)) return;
+        if (work?.readyToDisconnect?.(machine.name) === false) return;
+        drop(link, 1000, "on battery");
+      };
       return {
         receive: (message) => {
           if (links.get(machine.name) !== link) {
@@ -391,10 +402,16 @@ export function createRunners(options: RunnersOptions): Runners {
               sendProjects(link);
             }
             updateAllowanceMode();
-            announce();
             if (message.type === "hello") {
               tellWork((bound) => bound.hello(machine.name, message.works));
             }
+            announce();
+            return;
+          }
+          if (message.type === "phone.disconnect") {
+            if (!onBattery(link.report)) return;
+            disconnecting = true;
+            finishDisconnect();
             return;
           }
           if (message.type === "work.deferred") {
@@ -407,6 +424,7 @@ export function createRunners(options: RunnersOptions): Runners {
           }
           if (message.type === "work.file.part") {
             tellWork((bound) => bound.part(machine.name, message));
+            finishDisconnect();
             return;
           }
           if (message.type === "projects.scaffold.reply") {

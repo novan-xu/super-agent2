@@ -262,3 +262,28 @@ it("starts a fresh grace period after a hub restart when no disconnect was recor
   expect(notices(running, "daily")).toHaveLength(1);
   expect(notices(running, "daily")[0]).toContain("机器 pc 已离线");
 });
+
+it("remembers an intentional battery disconnect across hub restarts and alerts on a later unexpected loss", async () => {
+  let running = await start();
+  running.machines.add({ name: "pc", accessClientId: "phone-client", system: "android" });
+  const available: MachineReport = { ...report, platform: "android" };
+  const phone = connect(running, available);
+  phone.receive({ type: "report", machine: { ...available, phoneAdmission: "battery", slots: { total: 1, free: 0 } } });
+  phone.receive({ type: "phone.disconnect" });
+  phone.closed();
+  clock.advance(30 * 60_000);
+  tick();
+  expect(notices(running, "daily")).toEqual([]);
+  await running.close();
+  running = await start();
+  clock.advance(30 * 60_000);
+  tick();
+  expect(notices(running, "daily")).toEqual([]);
+  expect(running.runners.statuses()).toMatchObject([{ online: false, report: { phoneAdmission: "battery" } }]);
+  const restored = connect(running, available);
+  expect(running.runners.onBattery("pc")).toBe(false);
+  restored.closed();
+  clock.advance(10 * 60_000);
+  tick();
+  expect(notices(running, "daily")).toHaveLength(1);
+});

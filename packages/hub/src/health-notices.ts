@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { type MachineStatus, programIsConfigured } from "@super-agent2/protocol";
+import { type MachineStatus, onBattery, programIsConfigured } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { ConversationService } from "./conversations.js";
@@ -42,6 +42,7 @@ export function createHealthNotices(options: {
       const byName = new Map(statuses.map((machine) => [machine.name, machine]));
       const candidates = new Map<string, Candidate>();
       for (const machine of statuses) {
+        if (onBattery(machine.report)) continue;
         if (!machine.online) {
           candidates.set(`machine:${machine.name}`, { kind: "machine", description: text("notice.healthOffline", { name: machine.name }), delay: grace });
           continue;
@@ -78,6 +79,10 @@ export function createHealthNotices(options: {
         }
         for (const [key, old] of existing) {
           if (candidates.has(key)) continue;
+          if (old.kind === "machine" && onBattery(byName.get(key.slice("machine:".length))?.report)) {
+            remove.run(key);
+            continue;
+          }
           if (old.kind === "machine" && old.active === 1 && byName.get(key.slice("machine:".length))?.online === true) {
             const recoveredSince = old.recovered_since ?? now;
             if (old.recovered_since === null) pendingRecovery.run(recoveredSince, key);
@@ -86,7 +91,7 @@ export function createHealthNotices(options: {
           if (old.kind === "program") {
             const machineName = key.split(":")[1];
             const machine: MachineStatus | undefined = machineName === undefined ? undefined : byName.get(machineName);
-            if (machine !== undefined && (!machine.online || machine.report?.updatingPrograms === true)) continue;
+            if (machine !== undefined && (!machine.online || onBattery(machine.report) || machine.report?.updatingPrograms === true)) continue;
           }
           remove.run(key);
           if (old.active === 1) {

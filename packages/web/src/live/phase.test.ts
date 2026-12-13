@@ -43,6 +43,11 @@ describe("what a ticket's row and panel say", () => {
     expect(ticketProblem(waiting, none)).toEqual({ kind: "beginFailed", reason: "\u7f3a\u5c11\u5f15\u64ce" });
   });
 
+  it("explains a phone waiting for power in the queue", () => {
+    const work = workStatus({ state: "queued", machine: "phone", reason: "phone is offline on battery." });
+    expect(ticketProblem(ticket(1, { state: "working", platform: "android", work }), none)).toMatchObject({ kind: "queued", reason: expect.stringContaining("接通电源") });
+  });
+
   it("gives what the hub recorded for a problem", () => {
     expect(ticketProblem(ticket(1, { state: "working", beginFailure: "no task" }), none)).toEqual({ kind: "beginFailed", reason: "no task" });
     expect(ticketProblem(ticket(1, { state: "working", work: workStatus({ state: "failed", failure: "lost", reason: "gone" }) }), none)).toEqual({

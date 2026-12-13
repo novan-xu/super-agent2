@@ -4,7 +4,7 @@ import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react"
 import { canvasOf, type CanvasChain, type CanvasSection } from "../live/canvas.js";
 import { graphOf, type GraphRow } from "../live/canvas-graph.js";
 import { canStartCard } from "../live/choice.js";
-import { kindKey, phaseLooks, ticketPhase, whereOf } from "../live/phase.js";
+import { kindKey, phaseLooks, queueReason, ticketPhase, whereOf } from "../live/phase.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
@@ -187,7 +187,7 @@ function LightTasks({ tickets, ticketHref, selected, open }: { readonly tickets:
     const duration = minutes < 60 ? text("workbench.lightMinutes", { count: minutes }) : text("workbench.lightHours", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
     return <a className="wb-card wb-light-task" data-selected={selected === ticket.id} key={ticket.id} href={ticketHref(ticket.id)} onClick={(event) => followLink(event, () => open(ticket))}>
       <span className="wb-card-title"><span className={`dot dot--${phaseLooks[phase].tone}`} />{chineseOf(ticket.title)}</span>
-      <span className="wb-card-meta">{[ticketProject(ticket) ?? text("workbench.lightDaily"), where?.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null), text(`ticket.phase.${phase === "pending" || phase === "waiting" ? "queued" : phase}`), ticket.startBlock?.zh ?? (phase === "providerWaiting" || phase === "queued" ? ticket.work?.reason : null), duration].filter(Boolean).join(" · ")}</span>
+      <span className="wb-card-meta">{[ticketProject(ticket) ?? text("workbench.lightDaily"), where?.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null), text(`ticket.phase.${phase === "pending" || phase === "waiting" ? "queued" : phase}`), ticket.startBlock?.zh ?? (phase === "providerWaiting" ? ticket.work?.reason : queueReason(ticket.work)), duration].filter(Boolean).join(" · ")}</span>
     </a>;
   })}</div></section>;
 }
