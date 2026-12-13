@@ -5625,3 +5625,18 @@ Reserving only individual steps would allow an update while a shared worker sess
 The runner uses the stable manifests and pending packages from Pen's Electron updater and the operating system's normal quit request.
 Pen checks for unsaved changes on this path and restores desktop tabs at startup.
 Driving the update dialog would depend on window focus, language and the timing of Pen's periodic check.
+
+## 2026-12-13 — Let an idle Android runner sleep on battery (#675)
+
+The charging monitor reports external power through the private phone RPC, and SQLite stores it independently of travel mode and local reservations.
+Keeping the process resident lets the bridge reserve the phone without launching another runner or widening socket permissions.
+The initial value preserves connected operation for existing installations until the monitor sends its first update.
+The hub retains the last battery report, queues work against the phone with zero free slots and skips offline alerts for that disconnect.
+A final disconnect request lets the hub process work events and fetch outstanding files before closing the socket.
+Closing immediately after the completion event could strand the files on the phone.
+A stalled transfer times out after a minute without another file request.
+
+Powered phones answer a hub ping every 50 seconds, leaving ten seconds of margin before the existing silence deadline.
+Program probes run on powered startup, power restoration and explicit requests.
+Android skips the balance and usage queries that dsh and Antigravity use to establish sign-in and reports those programs as unavailable.
+Assuming a valid account from the installed executable could route a job to a signed-out worker.

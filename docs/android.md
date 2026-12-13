@@ -23,11 +23,53 @@ Set `RUNNER_SLOTS` in `runner.env` to override the default of one.
 
 Termux:Boot runs `~/.termux/boot/superagent2-runner` after boot.
 The script takes a wake lock and launches the stable runner entry point.
-After restarting the phone, check Settings for a new connection.
+After restarting the phone on external power, check Settings for a new connection.
 From Termux, run `node ~/.superagent2/start.mjs status` and inspect `~/.superagent2/runner.log` or `probe.log` to investigate an offline machine or a missing program.
-Unavailable CPU, process or GPU counters appear without a reading.
+The phone reports no load samples.
 To remove the boot script and stop the runner, run `node ~/.superagent2/start.mjs uninstall`.
 Run `termux-wake-unlock` when other Termux jobs have also finished using the wake lock.
+
+## External power and battery operation
+
+The charging monitor sends the current power source to the runner at startup and on every change.
+The runner defaults to external power until the first update and keeps the last acknowledged value in `phone/state.db` across process restarts and reboots.
+If the socket is unavailable during boot, the monitor must send the current state again when the runner is ready.
+The runner does not poll Android for charging state.
+
+Use the private socket described below, with the monitor's helper running as the Termux app user.
+For example, a root monitor can save this helper under the Termux home directory as `.superagent2/power.cjs` and invoke it through its Termux user shell with `node "$HOME/.superagent2/power.cjs" false` on unplug or `node "$HOME/.superagent2/power.cjs" true` on plug-in.
+Use the Termux user's home and Node binary, and leave the socket permissions unchanged.
+
+```js
+const { createConnection } = require("node:net");
+const value = process.argv[2];
+if (value !== "true" && value !== "false") throw new Error("Expected true or false");
+const external = value === "true";
+const socket = createConnection(process.env.HOME + "/.superagent2/phone/rpc");
+socket.setTimeout(5000, () => socket.destroy(new Error("Power update timed out")));
+socket.on("connect", () => socket.write(JSON.stringify({ op: "power", external }) + "\n"));
+let data = "";
+socket.setEncoding("utf8");
+socket.on("data", (part) => { data += part; });
+socket.on("end", () => {
+  const reply = JSON.parse(data);
+  if (!reply.ok || reply.external !== external) throw new Error("Power update failed");
+});
+```
+
+On battery the runner refuses new remote assignments immediately and lets accepted jobs finish.
+The hub collects their files before closing the connection and keeps new phone assignments queued with a battery message.
+Settings shows the intentional disconnect and the hub suppresses the offline alert until the phone returns.
+If the link was already down when power changed, the hub cannot learn the reason while the phone stays offline.
+Local reservations still work, including waiting for a finishing job, but `stopRemote` is refused on battery.
+Restoring external power reconnects immediately and checks programs once, preserving travel mode and any local reservation.
+
+While plugged in, an idle runner answers hub heartbeats and has no periodic sampling, storage refresh, program checks, updates or allowance reads.
+It probes programs at powered startup, on power restoration and on explicit `recheck_machines` requests.
+Codex and Claude Code have separate sign-in checks.
+The current dsh and Antigravity checks require a balance or quota query, so the phone reports their sign-in as unverified and leaves them unavailable for remote selection.
+A failed check is reported without scheduling a retry.
+The local reservation timer runs only while a lease or its cleanup is outstanding.
 
 ## Local admission for the on-device bridge
 
@@ -42,18 +84,20 @@ A status query does not reserve the phone.
 A status reply for a phone running a remote task looks like this:
 
 ```json
-{"ok":true,"version":1,"travel":false,"jobs":[{"id":"42:1","title":"Capture the requested post"}],"updating":false,"lease":null}
+{"ok":true,"version":1,"travel":false,"external":true,"jobs":[{"id":"42:1","title":"Capture the requested post"}],"updating":false,"lease":null}
 ```
 
 | Request | Result |
 | --- | --- |
+| `{"op":"power","external":false}` | Records battery power and begins going offline. |
+| `{"op":"power","external":true}` | Records external power and resumes hub access. |
 | `{"op":"acquire","holder":"chat","pgid":1234}` | Reserves all slots for a new generation if local admission is available, including during travel mode. |
 | `{"op":"wait","holder":"chat","pgid":1234}` | Reserves the next opportunity even while accepted jobs or a program update finish. |
 | `{"op":"renew","generation":"<uuid>"}` | Extends the current generation's heartbeat by 30 seconds and returns its current state. |
 | `{"op":"release","generation":"<uuid>"}` | Fences this generation and begins cleanup of its entire process group. |
 | `{"op":"stopRemote","generation":"<uuid>","jobId":"42:1"}` | After reserving with wait, stops the identified remote attempt and records the owner's reason as a failed run. |
 | `{"op":"travel","on":true}` | Persists the switch immediately, including across phone reboots, and lets already accepted work finish. |
-| `{"op":"travel","on":false}` | Resumes remote admission as soon as all local reservations and cleanup finish. |
+| `{"op":"travel","on":false}` | Resumes remote admission on external power as soon as all local reservations and cleanup finish. |
 
 A valid operation returns the status fields above and `ok`, plus an `error` string on refusal.
 An invalid request or storage error can return just `ok: false` and `error`.
