@@ -122,7 +122,7 @@ export const MachineReport = z.object({
   programs: z.array(ProgramReport),
   programsProbe: ProgramsProbe.optional(),
   updatingPrograms: z.boolean().optional(),
-  phoneAdmission: z.enum(["local", "travel"]).optional(),
+  phoneAdmission: z.enum(["local", "travel", "battery"]).optional(),
   hubAwareChecks: z.literal(true).optional(),
   repositoryChecks: z.literal(true).optional(),
   allowances: z.array(AllowanceReading).default([]),
@@ -134,6 +134,23 @@ export const MachineReport = z.object({
   version: Revision.optional(),
 });
 export type MachineReport = z.infer<typeof MachineReport>;
+
+export function loadQueueReason(machine: string): string {
+  return `${machine} is under high load. Work starts when its load falls.`;
+}
+
+export function phoneQueueReason(machine: string, admission: MachineReport["phoneAdmission"]): string | null {
+  switch (admission) {
+    case "battery": return `${machine} is offline on battery.`;
+    case "travel": return `${machine} is in travel mode.`;
+    case "local": return `${machine} is reserved for local use.`;
+    default: return null;
+  }
+}
+
+export function onBattery(report: MachineReport | null | undefined): boolean {
+  return report?.platform === "android" && report.phoneAdmission === "battery";
+}
 
 export const RunnerHello = z.object({
   type: z.literal("hello"),
@@ -163,7 +180,9 @@ export type CheckReply = z.infer<typeof CheckReply>;
 export const WorkDeferred = z.object({ type: z.literal("work.deferred"), ticket: z.int().positive(), attempt: z.int().positive() });
 export type WorkDeferred = z.infer<typeof WorkDeferred>;
 
-export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, RunnerWorkEvent, WorkDeferred, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
+const PhoneDisconnect = z.object({ type: z.literal("phone.disconnect") });
+
+export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, PhoneDisconnect, RunnerWorkEvent, WorkDeferred, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
 export type RunnerToHub = z.infer<typeof RunnerToHub>;
 
 export const RunnerWelcome = z.object({

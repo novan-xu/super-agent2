@@ -106,7 +106,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     });
   };
   const localProjects = createLocalProjectReaches({ platform, probe: options.pathProbe ?? systemPathProbe(), ...(options.pathProbe === undefined ? { declared: systemDeclaredReader() } : {}), changed: () => bound?.update(), log });
-  const folderWatches = createFolderWatches({
+  const folderWatches = platform === "android" ? undefined : createFolderWatches({
     file: join(files.home, "flow-watches.json"), platform, log,
     send: (message) => bound?.send(message),
     connected: () => bound?.connected() === true,
@@ -125,7 +125,10 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let load: MachineLoad = { cpuPercent: null, ownCpuPercent: null, gpuPercent: null, sampledAt: Date.now() };
   let ready = false;
   let phone: Awaited<ReturnType<typeof startPhoneAdmission>> | undefined;
+  const onBattery = () => phone?.reason() === "battery";
+  let powerChanged: (() => void) | undefined;
   const changed = () => {
+    powerChanged?.();
     bound?.update();
     updater?.changed();
     programUpdater?.changed();
@@ -188,7 +191,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       localProjectScaffold: true as const,
       localProjectChanges: true as const,
     }),
-    load,
+    ...(phone ? {} : { load }),
     ...(options.version === undefined ? {} : { version: options.version }),
   });
   const receive = (message: WorkMessage) => {
@@ -207,7 +210,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   };
   ready = true;
   const link = createRunnerLink({
-    config,
+    config, android: platform === "android",
     setStorage: (settings) => { storage.apply(settings); refreshStorage(); },
     setLimits: (limits) => {
       applyLoadLimits(limits);
@@ -215,7 +218,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       log(`Load limits: ${limits.lowPriority ? "below-normal priority" : "normal priority"}, ${limits.testWorkerPercent}% of the cores for tests, ${limits.heavyJobs} heavy job(s) at a time`);
     },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
-    setFlowWatches: (watches) => folderWatches.set(watches),
+    setFlowWatches: (watches) => folderWatches?.set(watches),
     scaffold: (request) => {
       log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
       void scaffoldLocalProject(request.project, { platform, environment: options.environment }).then((result) => {
@@ -249,7 +252,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       if (event.type === "connected") {
         updater?.confirmed();
         options.confirmed?.();
-        updater?.announced(event.version);
+        if (!onBattery()) updater?.announced(event.version);
         bound?.update();
       }
     },
@@ -271,7 +274,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
           environment: options.environment,
           nodePath: process.execPath,
         }),
-      busy: () => busy() + (updatingPrograms || phone?.reserved() ? 1 : 0),
+      busy: () => busy() + (updatingPrograms || phone?.reserved() || onBattery() ? 1 : 0),
       restart: options.restart ?? (() => undefined),
       log,
       now,
@@ -281,7 +284,9 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const definitions = programDefinitions(config.models);
   let probing = false;
   const checkSignIn = options.checkSignIn
-    ? (id: ProgramReport["id"], path: string, version: string | null) => programSignedIn(id, path, version, options.environment, prober)
+    ? (id: ProgramReport["id"], path: string, version: string | null) => phone && (id === "dsh" || id === "antigravity")
+      ? Promise.resolve({ signedIn: null, reason: "This program requires an allowance query to verify sign-in, which is disabled on Android" })
+      : programSignedIn(id, path, version, options.environment, prober)
     : undefined;
   const probeLog = createProbeLog(files.probeLog);
   const doubtedSince = new Map<ProgramId, number>();
@@ -292,7 +297,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const scheduleRetry = (needed: boolean): number | null => {
     clearTimeout(retryTimer);
     retryTimer = undefined;
-    if (!needed || closed) {
+    if (phone || !needed || closed) {
       retries = 0;
       return null;
     }
@@ -305,7 +310,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     probeLog.write(`Probe (${reason}) started`);
     const probes = await inspectPrograms(definitions, prober, checkSignIn, now);
     for (const entry of probes) probeLog.write(`  ${describeProbe(entry)}`);
-    const settled = settlePrograms(programs, probes, doubtedSince, now());
+    const settled = settlePrograms(phone ? [] : programs, probes, doubtedSince, now());
     programs = settled.programs;
     const retryAt = scheduleRetry(settled.retry);
     programsProbe = { at: now(), problems: settled.problems.slice(0, 20).map((problem) => problem.slice(0, 1000)), retryAt };
@@ -319,10 +324,10 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     link.update();
   };
   let flushPrograms: () => void = () => undefined;
-  if (options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0") {
+  if (!phone && options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0") {
     programUpdater = createProgramUpdater({
       steps: options.programUpdateSteps ?? systemProgramUpdateSteps(prober),
-      busy: () => busy() + (probing || phone?.reserved() ? 1 : 0),
+      busy: () => busy() + (probing ? 1 : 0),
       report: () => programs,
       publish: (reports) => { programs = reports; link.update(); },
       reprobe: () => probe("after a program update"),
@@ -335,11 +340,11 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       log,
     });
   }
-  link.start();
-  const sampleLoad = options.sampleLoad ?? createLoadSampler({ platform });
+  if (!onBattery()) link.start();
+  const sampleLoad = phone ? undefined : options.sampleLoad ?? createLoadSampler({ platform });
   let readingLoad = false;
   const refreshLoad = () => {
-    if (readingLoad) return;
+    if (!sampleLoad || readingLoad) return;
     readingLoad = true;
     void sampleLoad().then((reading) => {
       if (!closed && loadChanged(load, reading)) {
@@ -348,18 +353,22 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       }
     }).catch(() => undefined).finally(() => { readingLoad = false; });
   };
-  refreshLoad();
-  const loadTimer = setInterval(refreshLoad, loadSampleInterval);
-  loadTimer.unref();
-  refreshStorage();
-  const storageTimer = setInterval(() => { refreshStorage(); void localProjects.refresh(); }, 30000);
-  storageTimer.unref();
+  let loadTimer: NodeJS.Timeout | undefined;
+  let storageTimer: NodeJS.Timeout | undefined;
+  if (!phone) {
+    refreshLoad();
+    loadTimer = setInterval(refreshLoad, loadSampleInterval);
+    loadTimer.unref();
+    refreshStorage();
+    storageTimer = setInterval(() => { refreshStorage(); void localProjects.refresh(); }, 30000);
+    storageTimer.unref();
+  }
   const failed = (error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
     probeLog.write(`Could not list the programs: ${message}`);
     log(`Could not list the programs: ${message}`);
   };
-  const probed = probe("runner start").then(() => programUpdater?.check()).catch((error: unknown) => {
+  const probed = onBattery() ? Promise.resolve() : probe("runner start").then(() => programUpdater?.check()).catch((error: unknown) => {
     failed(error);
     scheduleRetry(true);
   });
@@ -383,10 +392,10 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       programUpdater?.changed();
     });
   };
-  const timer = setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? 6 * 60 * 60 * 1000);
-  timer.unref();
+  const timer = phone ? undefined : setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? 6 * 60 * 60 * 1000);
+  timer?.unref();
   let reading: Promise<void> | undefined;
-  let readsAllowance = platform !== "win32";
+  let readsAllowance = !phone && platform !== "win32";
   let lastAllowanceRead: number | undefined;
   const readAllowance = (): Promise<void> => {
     if (!readsAllowance) return Promise.resolve();
@@ -408,18 +417,22 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     return reading;
   };
   const pendingPrograms: string[] = [];
+  let resumeProbe = false;
   flushPrograms = () => {
-    if (updatingPrograms || probing || pendingPrograms.length === 0) return;
+    if (closed || onBattery() || updatingPrograms || probing || (!resumeProbe && pendingPrograms.length === 0)) return;
     probing = true;
     void (async () => {
       const ids = pendingPrograms.splice(0);
       try {
         await probed;
         if (updatingPrograms) { pendingPrograms.unshift(...ids); return; }
-        await probe("asked by the hub");
+        if (closed || onBattery()) return;
+        const reason = resumeProbe ? "external power restored" : "asked by the hub";
+        resumeProbe = false;
+        await probe(reason);
         if (reading !== undefined) await reading;
         await readAllowance();
-        await localProjects.refresh();
+        if (!phone) await localProjects.refresh();
         for (const id of ids) link.send({ type: "report", machine: report(), refreshId: id });
       } catch (error) {
         log(`Could not recheck the programs: ${String(error)}`);
@@ -430,7 +443,30 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       }
     })();
   };
-  requestPrograms = (id) => { pendingPrograms.push(id); flushPrograms(); };
+  requestPrograms = (id) => {
+    if (onBattery()) link.send({ type: "report", machine: report(), refreshId: id });
+    else { pendingPrograms.push(id); flushPrograms(); }
+  };
+  if (phone) {
+    let battery = onBattery();
+    powerChanged = () => {
+      if (closed) return;
+      const previous = battery;
+      battery = onBattery();
+      if (battery) {
+        pendingPrograms.length = 0;
+        resumeProbe = false;
+        if (!previous) log("On battery, finishing accepted work before disconnecting from the hub");
+        if (!busy()) link.pause();
+      } else if (previous) {
+        log("External power restored, resuming the hub link");
+        link.start();
+        resumeProbe = true;
+        flushPrograms();
+      }
+    };
+    if (battery) log("On battery, staying offline");
+  }
   requestAllowance = () => { void probed.then(readAllowance).catch(() => undefined); };
   const allowanceRead = probed.then(readAllowance).catch((error: unknown) => log(`Could not read the allowance: ${error instanceof Error ? error.message : String(error)}`));
   const allowanceInterval = options.allowanceMilliseconds ?? 10 * 60 * 1000;
@@ -469,7 +505,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       clearTimeout(retryTimer);
       clearInterval(allowanceTimer);
       clearInterval(storageTimer);
-      folderWatches.close();
+      folderWatches?.close();
       await programUpdater?.close();
       await checks.close();
       await works.close();

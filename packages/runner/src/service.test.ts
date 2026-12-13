@@ -6,11 +6,13 @@ import { afterEach, expect, it, vi } from "vitest";
 import { formatSettings, runnerFiles } from "./config.js";
 import type { LinkSocketEvents } from "./link.js";
 import { CaptureError } from "./programs.js";
+import { MachineStorage } from "./storage.js";
 import { startRunnerService } from "./service.js";
 
 let home = "";
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   if (home !== "") rmSync(home, { recursive: true, force: true });
 });
 
@@ -32,27 +34,28 @@ it.each(["win32", "darwin", "linux", "android"] as const)("schedules allowance r
   if (service === undefined || events === undefined) throw new Error("Runner did not start");
   events.open();
   await service.allowanceRead;
+  const reads = platform !== "win32" && platform !== "android";
   const allowanceCalls = () => calls.filter((args) => args[0] === "app-server").length;
-  expect(allowanceCalls()).toBe(platform === "win32" ? 0 : 1);
+  expect(allowanceCalls()).toBe(reads ? 1 : 0);
   events.message(JSON.stringify({ type: "allowance.refresh" }));
   await vi.advanceTimersByTimeAsync(0);
-  expect(allowanceCalls()).toBe(platform === "win32" ? 0 : 2);
+  expect(allowanceCalls()).toBe(reads ? 2 : 0);
   events.message(JSON.stringify({ type: "programs.refresh", id: "00000000-0000-4000-8000-000000000000" }));
   await vi.advanceTimersByTimeAsync(0);
-  expect(allowanceCalls()).toBe(platform === "win32" ? 0 : 3);
+  expect(allowanceCalls()).toBe(reads ? 3 : 0);
   expect(sent).toContainEqual(expect.objectContaining({
     type: "report", refreshId: "00000000-0000-4000-8000-000000000000",
-    machine: expect.objectContaining({ load: expect.objectContaining({ cpuPercent: 25, ownCpuPercent: 8, gpuPercent: platform === "linux" ? null : 10 }) }),
+    machine: platform === "android" ? expect.not.objectContaining({ load: expect.anything() }) : expect.objectContaining({ load: expect.objectContaining({ cpuPercent: 25, ownCpuPercent: 8, gpuPercent: platform === "linux" ? null : 10 }) }),
   }));
   await vi.advanceTimersByTimeAsync(600_000);
-  expect(allowanceCalls()).toBe(platform === "win32" ? 0 : 4);
+  expect(allowanceCalls()).toBe(reads ? 4 : 0);
   const reports = sent.filter((message): message is { machine: { allowances: unknown[] } } => typeof message === "object" && message !== null && "machine" in message);
   if (platform === "android") {
     expect(reports[0]?.machine).toMatchObject({ platform, slots: { total: 1, free: 1 } });
     expect(reports[0]?.machine).not.toHaveProperty("repositoryChecks");
     expect(reports[0]?.machine).not.toHaveProperty("localProjects");
   }
-  if (platform === "win32") expect(reports.every((message) => message.machine.allowances.length === 0)).toBe(true);
+  if (!reads) expect(reports.every((message) => message.machine.allowances.length === 0)).toBe(true);
   expect(calls.some((args) => args[0] === "--version")).toBe(true);
   await service.close();
 });
@@ -196,5 +199,110 @@ it("tells the hub the programs once welcomed, even when the probe finished betwe
   hub.message(JSON.stringify({ type: "welcome", protocol: 1, name: "test" }));
   expect(sent.at(-1)?.type).toBe("report");
   expect(usable(latest())).toEqual(["claude"]);
+  await service.close();
+});
+
+it("keeps an idle phone quiet across failed checks, battery restarts and restored power", async () => {
+  home = mkdtempSync(join(tmpdir(), "runner-power-"));
+  const files = runnerFiles(home);
+  writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "phone", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
+  vi.useFakeTimers();
+  const storage = vi.spyOn(MachineStorage.prototype, "report");
+  const sampleLoad = vi.fn(async () => ({ sampledAt: 0, cpuPercent: 1, ownCpuPercent: 0, gpuPercent: null }));
+  const check = vi.fn(async () => undefined);
+  const lines: string[] = [];
+  const calls: string[] = [];
+  const sockets: LinkSocketEvents[] = [];
+  const sent: unknown[] = [];
+  let rpc!: (request: unknown) => unknown;
+  const start = async () => {
+    const service = await startRunnerService({
+      files, platform: "android", environment: {}, log: (line) => lines.push(line), sampleLoad, checkSignIn: true,
+      phone: { listen: async (_path, handle) => { rpc = handle; return async () => undefined; } },
+      programUpdateSteps: { check },
+      prober: {
+        find: (name) => "/" + name,
+        capture: async (path, args) => {
+          calls.push([path, ...args].join(" "));
+          if (args[0] === "--version") return "1.0.0";
+          if (args[0] === "login") return "Logged in";
+          return "";
+        },
+      },
+      connect: (_url, _headers, events) => {
+        sockets.push(events);
+        return {
+          send: (raw) => {
+            const message = JSON.parse(raw);
+            sent.push(message);
+            if (message.type === "phone.disconnect") events.close(1000, "on battery");
+          },
+          close: () => events.close(1000, ""), terminate: () => events.close(1006, ""),
+        };
+      },
+    });
+    if (!service) throw new Error("Phone failed to start");
+    await service.allowanceRead;
+    return service;
+  };
+  const welcome = () => {
+    const hub = sockets.at(-1)!;
+    hub.open();
+    hub.message(JSON.stringify({ type: "welcome", name: "phone", protocol: 1 }));
+    return hub;
+  };
+  const power = (external: boolean) => expect(rpc({ op: "power", external })).toMatchObject({ ok: true, external });
+  const probes = () => lines.filter((line) => line.startsWith("Programs:")).length;
+  let service = await start();
+  const hub = welcome();
+  expect(probes()).toBe(1);
+  expect(calls.filter((call) => /^\/(agy|dsh) /.test(call)).sort()).toEqual(["/agy --version", "/dsh --version"]);
+  expect(sent.at(-1)).toMatchObject({ machine: { programsProbe: { retryAt: null, problems: expect.arrayContaining([expect.stringContaining("sign-in")]) } } });
+  const before = [...calls];
+  const reports = sent.length;
+  hub.message(JSON.stringify({ type: "allowance.refresh" }));
+  for (let i = 0; i < 40; i++) {
+    await vi.advanceTimersByTimeAsync(50_000);
+    hub.ping();
+  }
+  expect(service.link.connected()).toBe(true);
+  expect(vi.getTimerCount()).toBe(1);
+  expect(sent).toHaveLength(reports);
+  expect(calls).toEqual(before);
+  expect(check).not.toHaveBeenCalled();
+  expect(sampleLoad).not.toHaveBeenCalled();
+  expect(storage).not.toHaveBeenCalled();
+  expect(lines.some((line) => line.startsWith("Allowance:"))).toBe(false);
+  const id = "00000000-0000-4000-8000-000000000000";
+  hub.message(JSON.stringify({ type: "programs.refresh", id }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(probes()).toBe(2);
+  expect(sent.at(-1)).toMatchObject({ type: "report", refreshId: id, machine: { allowances: [] } });
+  power(false);
+  expect(sent.slice(-2)).toMatchObject([{ type: "report", machine: { phoneAdmission: "battery", slots: { free: 0 } } }, { type: "phone.disconnect" }]);
+  expect(service.link.connected()).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+  await service.close();
+  service = await start();
+  expect(rpc({ op: "status" })).toMatchObject({ external: false });
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(24 * 3600_000);
+  expect(probes()).toBe(2);
+  expect(sockets).toHaveLength(1);
+  rpc({ op: "travel", on: true });
+  power(true);
+  power(true);
+  expect(sockets).toHaveLength(2);
+  const second = welcome();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(probes()).toBe(3);
+  expect(sent.at(-1)).toMatchObject({ machine: { phoneAdmission: "travel", slots: { free: 0 } } });
+  rpc({ op: "travel", on: false });
+  expect(sent.at(-1)).toMatchObject({ machine: { slots: { free: 1 } } });
+  second.close(1006, "");
+  power(false);
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sockets).toHaveLength(2);
   await service.close();
 });

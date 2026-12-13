@@ -52,6 +52,7 @@ export interface RunnerLinkOptions {
   readonly connect?: Connect;
   readonly retryDelay?: (attempt: number) => number;
   readonly silenceMilliseconds?: number;
+  readonly android?: boolean;
   readonly onEvent?: (event: LinkEvent) => void;
   readonly works?: () => Pick<Works, "held" | "receive" | "disconnected"> | undefined;
   readonly refreshAllowance?: () => void;
@@ -67,6 +68,7 @@ export interface RunnerLinkOptions {
 
 export interface RunnerLink {
   start(): void;
+  pause(): void;
   update(): void;
   connected(): boolean;
   send(message: RunnerToHub): void;
@@ -125,10 +127,24 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
   let welcomed = false;
   let attempt = 0;
   let closing = false;
+  let paused = false;
   let connecting: LinkSocket | undefined;
   let retryTimer: NodeJS.Timeout | undefined;
   let watchdog: NodeJS.Timeout | undefined;
   let heard = Date.now();
+
+  const cancelTimers = () => {
+    clearTimeout(retryTimer);
+    clearTimeout(watchdog);
+    retryTimer = undefined;
+    watchdog = undefined;
+  };
+
+  const heardFromHub = () => {
+    if (paused) return;
+    if (options.android) watchdog?.refresh();
+    else heard = Date.now();
+  };
 
   const send = (message: RunnerToHub) => {
     socket?.send(JSON.stringify(message));
@@ -143,7 +159,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
   };
 
   const schedule = () => {
-    if (closing) {
+    if (closing || paused) {
       return;
     }
     const delay = retryDelay(attempt);
@@ -154,7 +170,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
 
   const open = () => {
     retryTimer = undefined;
-    if (closing) {
+    if (closing || paused) {
       return;
     }
     const url = linkUrl(config.hub);
@@ -164,20 +180,25 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
     let finished = false;
     const events: LinkSocketEvents = {
       open: () => {
+        if (current !== connecting) return;
         connecting = undefined;
-        if (closing) {
+        if (closing || paused) {
           current?.terminate();
           return;
         }
-        heard = Date.now();
         socket = current;
+        if (options.android) {
+          watchdog = setTimeout(() => current?.terminate(), silence);
+          watchdog.unref();
+        }
+        heardFromHub();
         send({ type: "hello", protocol: protocolVersion, machine: options.report(), works: options.works?.()?.held() ?? [] });
       },
       message: (text) => {
-        heard = Date.now();
         if (current === undefined || socket !== current) {
           return;
         }
+        heardFromHub();
         let raw: unknown;
         try {
           raw = JSON.parse(text);
@@ -199,6 +220,13 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
           return;
         }
         const message = parsed.data;
+        if (paused) {
+          if (message.type === "work.file") {
+            watchdog?.refresh();
+            options.works?.()?.receive(message);
+          }
+          return;
+        }
         if (message.type === "welcome") {
           welcomed = true;
           attempt = 0;
@@ -218,7 +246,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         options.works?.()?.receive(message);
       },
       ping: () => {
-        heard = Date.now();
+        if (socket === current) heardFromHub();
       },
       refused: (status) => emit({ type: "refused", status }),
       close: (code, reason) => {
@@ -226,12 +254,15 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
           return;
         }
         finished = true;
+        if (socket !== current && connecting !== current) return;
+        if (options.android || paused) cancelTimers();
         if (connecting === current) connecting = undefined;
         if (socket === current) {
           socket = undefined;
         }
         welcomed = false;
         options.works?.()?.disconnected();
+        if (paused) return;
         emit({ type: "closed", code, reason });
         if (code === runnerCloseCodes.revoked) {
           attempt = Math.max(attempt, 5);
@@ -251,9 +282,28 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
     if (!finished && socket !== current) connecting = current;
   };
 
+  const disconnect = () => {
+    cancelTimers();
+    welcomed = false;
+    const previous = socket;
+    const pending = connecting;
+    socket = undefined;
+    connecting = undefined;
+    pending?.terminate();
+    previous?.close();
+    if (previous) options.works?.()?.disconnected();
+  };
+
   return {
     start: () => {
-      if (watchdog === undefined) {
+      if (closing) return;
+      if (paused) {
+        disconnect();
+        paused = false;
+        attempt = 0;
+      }
+      if (socket || connecting || retryTimer) return;
+      if (!options.android && watchdog === undefined) {
         watchdog = setInterval(() => {
           if (socket !== undefined && Date.now() - heard > silence) {
             socket.terminate();
@@ -262,6 +312,20 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         watchdog.unref();
       }
       open();
+    },
+    pause: () => {
+      if (paused || closing) return;
+      paused = true;
+      cancelTimers();
+      welcomed = false;
+      if (!socket) {
+        disconnect();
+        return;
+      }
+      watchdog = setTimeout(disconnect, silence);
+      watchdog.unref();
+      send({ type: "report", machine: options.report() });
+      send({ type: "phone.disconnect" });
     },
     update: () => {
       if (welcomed) {
@@ -272,16 +336,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
     send,
     close: async () => {
       closing = true;
-      if (retryTimer !== undefined) {
-        clearTimeout(retryTimer);
-      }
-      if (watchdog !== undefined) {
-        clearInterval(watchdog);
-      }
-      connecting?.terminate();
-      connecting = undefined;
-      socket?.close();
-      socket = undefined;
+      disconnect();
     },
   };
 }
