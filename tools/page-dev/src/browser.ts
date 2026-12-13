@@ -679,7 +679,7 @@ const views = {
     prepare: async (page, width, fixture) => {
       if (width === "phone") await page.goto(new URL("/tickets", page.url()).href);
       await page.locator(`.wb-slot[data-ticket="${fixture.ticket}"] .wb-card`).click();
-      if (width === "desktop") await page.locator(".workspace-pane").nth(0).locator(".msg-text table").first().waitFor();
+      if (width === "desktop") await page.locator(".workspace-pane").nth(0).locator(".topic-picker-button").waitFor();
     },
   },
   "workbench-canvas": {
@@ -1724,23 +1724,26 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const plants = "demo/plant-log";
   const other = "demo/empty-project-for-pane-links";
   const key = (repository: string | null | undefined) => repository === undefined ? "all" : repository === null ? "daily" : `repo:${repository.toLowerCase()}`;
-  const pickCode = (repository: string | null | undefined) => code.locator(`.repository-tab[data-key="${key(repository)}"]`).click();
   const codeProject = async (repository: string | null | undefined) => {
     await code.locator(`.repository-tab[aria-selected="true"][data-key="${key(repository)}"]`).waitFor();
   };
   const wantedTicket = pagePath({ view: "ticket", ticket: fixture.ticket });
-  await codeProject(garden);
-  await code.locator(".topic-current").waitFor();
+  await codeProject(undefined);
+  await expectProject(board, undefined);
   await expectPages(page, ["code", "tickets"]);
   await page.waitForURL(`**${wantedTicket}`);
   await page.keyboard.press("Escape");
   await page.locator(".ticket-popup").waitFor({ state: "hidden" });
+  await codeProject(undefined);
+  await code.locator(".topic-picker-button").waitFor();
+  await expectProject(board, undefined);
   await pickProject(board, plants);
   await codeProject(plants);
   await code.locator(".topic-picker-button").waitFor();
   await pickProject(board, undefined);
   await codeProject(undefined);
-  await pickCode(garden);
+  await code.locator(`.repository-row[data-project="${key(garden)}"] .repository-row-link`).click();
+  await codeProject(garden);
   await expectProject(board, garden);
   await pickProject(board, null);
   await codeProject(null);

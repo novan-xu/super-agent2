@@ -5659,3 +5659,10 @@ Assuming a valid account from the installed executable could route a job to a si
   A one-time change lets the owner restore automatic reads later, and the Windows fallback still covers an absent mac-mini.
 - **Other options:** A forced-on mode could bypass the Windows fallback and open unwanted console windows.
   A manual rollout step could leave the laptop reading until someone changes its setting.
+
+## 2026-12-13 — Keep the current conversation when inspecting tickets (#681)
+
+- **Chosen:** Selecting a board card or opening its detail leaves the desktop conversation and shared project unchanged.
+  This supersedes the automatic topic switch in “Project links between panes” (#460).
+- **Why:** The owner wants to inspect a ticket and return to the same conversation.
+- **Other options:** Switch topics temporarily and restore the previous one when the dialog closes.

@@ -1,16 +1,10 @@
-import type { Conversation, PageRoute } from "@super-agent2/protocol";
+import type { PageRoute } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import { activeTab, freshWorkspace, restoreAddress, readWorkspace, writeWorkspace, type Workspace } from "./workspace.js";
+import { freshWorkspace, restoreAddress, readWorkspace, writeWorkspace, type Workspace } from "./workspace.js";
 import { followProject, openCanvasTicket, showPage, syncFromPane } from "./workspace-links.js";
 
 const repository = "owner/one";
 const second = "owner/two";
-function topic(id: string, project: string | null, updatedAt: number, topicState: Conversation["topicState"] = "active"): Conversation {
-  return { id, title: id, repository: project, updatedAt, topicState, state: "idle", provider: null, createdAt: 0 };
-}
-const topics = [topic("archived", repository, 9, "archived"), topic("first", repository, 1), topic("latest", repository, 3),
-  topic("second", second, 2), topic("personal", null, 4)];
-
 function change(workspace: Workspace, pane: number, route: PageRoute): Workspace {
   return syncFromPane(restoreAddress(workspace, { route }), pane);
 }
@@ -62,14 +56,17 @@ describe("workspace links", () => {
     expect(readWorkspace("", cache)?.repository).toBeNull();
   });
 
-  it("updates the existing conversation when a linked board opens a ticket", () => {
-    const initial = freshWorkspace();
-    const board = activeTab(initial, 1)!;
-    const ticket = { id: 7, repository, conversation: "first" };
-    const selected = openCanvasTicket(initial, 1, board.id, ticket, topics, true);
-    expect(routes(selected)).toEqual([{ view: "code", conversation: "first", repository }, { view: "tickets", repository }]);
-    expect(activeTab(selected, 1)?.selectedTicket).toBe(7);
-    expect(selected.ticket).toEqual({ origin: "tickets", address: { route: { view: "ticket", ticket: 7 } } });
+  it.each([false, true])("keeps the conversation and project when selecting a ticket (detail=%s)", (detail) => {
+    const initial = change(freshWorkspace(), 0, { view: "code", conversation: "first", repository });
+    const selected = openCanvasTicket(initial, 1, "tickets", 7, detail);
+    expect(selected.conversation).toBe(initial.conversation);
+    expect(selected.repository).toBe(repository);
+    expect(selected.tickets).toEqual({ ...initial.tickets, selectedTicket: 7 });
+    expect(selected.ticket).toEqual(detail ? { origin: "tickets", address: { route: { view: "ticket", ticket: 7 } } } : undefined);
+  });
+
+  it("keeps flow filters independent of the shared project", () => {
+    const selected = followProject(freshWorkspace(), repository);
     const flows = showPage(selected, { route: { view: "flows" } });
     expect(flows.flows.address.route).toEqual({ view: "flows" });
     const filtered = change(flows, 1, { view: "flows", repository: second });

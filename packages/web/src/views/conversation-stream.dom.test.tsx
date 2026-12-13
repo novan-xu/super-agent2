@@ -618,17 +618,46 @@ describe("switching conversation streams", () => {
   });
 });
 
-it("opens a board card's topic and selects its repository in the conversation and the board", async () => {
-  await open("/tickets");
-  const topic = topics[2]!;
-  const card = ticket(7, { state: "working", repository: topic.repository, conversation: topic.id, work: workStatus() });
+it.each(["close", "Escape", "Back"])("keeps the current topic and project through ticket open and %s", async (action) => {
+  const topic = topics[1]!;
+  await open("/code/topic-1?repository=owner%2Fone");
+  const card = ticket(7, { state: "working", repository: topic.repository, conversation: topics[2]!.id, work: workStatus() });
   await act(async () => {
     for (const socket of TestSocket.active) socket.deliver({ type: "tickets", tickets: [card], reviews: [] });
   });
+  const expectOriginal = () => {
+    expect(host.querySelector(".conversation-header .topic-current-button")?.getAttribute("title")).toBe(topic.title);
+    expect(host.querySelector('.repository-row-link[aria-current="page"]')?.getAttribute("title")).toBe(topic.repository);
+    expect(host.querySelector(".wb-project")?.getAttribute("title")).toBe(topic.repository);
+  };
+  expectOriginal();
   await act(async () => host.querySelector<HTMLAnchorElement>('.wb-slot[data-ticket="7"] .wb-card')!.click());
-  expect(host.querySelector(".ticket-popup[open]")).not.toBeNull();
+  const popup = host.querySelector<HTMLDialogElement>(".ticket-popup[open]")!;
+  expect(popup).not.toBeNull();
+  expectOriginal();
+  await act(async () => {
+    if (action === "close") popup.querySelector<HTMLButtonElement>(".ticket-popup-close")!.click();
+    else if (action === "Escape") popup.dispatchEvent(new Event("cancel", { cancelable: true }));
+    else window.history.back();
+    await new Promise((resolve) => window.setTimeout(resolve, 0));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  expect(host.querySelector(".ticket-popup[open]")).toBeNull();
+  expectOriginal();
+});
+
+it("still follows an explicit topic link on the board", async () => {
+  const topic = topics[2]!;
+  const pending: Conversation = { ...topic, pendingQuestions: [{
+    id: "question", conversation: topic.id, seq: 1, at, kind: "question", turn: "turn", answer: null,
+    questions: [{ id: "choice", prompt: "Choose", required: true, multiple: false, options: [{ id: "archive", label: "Archive" }, { id: "keep", label: "Keep" }] }],
+  }] };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/conversations?all=1"
+    ? Response.json({ conversations: [pending], repositories, brain: { linked: true } })
+    : Response.json({}, { status: 404 })));
+  await open("/tickets");
+  await act(async () => host.querySelector<HTMLAnchorElement>(".wb-question-topic")!.click());
   expect(host.querySelector(".conversation-header .topic-current-button")?.getAttribute("title")).toBe(topic.title);
-  expect(host.querySelector('.repository-row-link[aria-current="page"]')?.getAttribute("title")).toBe(topic.repository);
   expect(host.querySelector(".wb-project")?.getAttribute("title")).toBe(topic.repository);
 });
 
