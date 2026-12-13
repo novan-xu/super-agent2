@@ -1,4 +1,5 @@
 import {
+  flowUsesPen,
   type FlowApprovalDecision,
   type FlowDefinition,
   type ModuleBundle,
@@ -206,7 +207,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
         title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
         summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
         kind: "operation", conversation: topic, requiredMachine,
-        task: { task: `Run revision ${revision} of the flow ${JSON.stringify(definition.title)} as the runner directs, one step at a time.`, materials: [] },
+        task: { pen: flowUsesPen(definition, inputs, modules?.(definition) ?? []), task: `Run revision ${revision} of the flow ${JSON.stringify(definition.title)} as the runner directs, one step at a time.`, materials: [] },
       });
       writes.state(id, { kind: "operation", difficulty: "standard", difficultyReason: { en: "A flow run the owner started.", zh: "主人启动的流程运行。" }, platform });
       insert.run(id, flow, revision, JSON.stringify(inputs), resumeOf ?? null, clock.now());

@@ -6,6 +6,7 @@ import { TicketWriteRefused, type TicketTurn } from "./ticket-versions.js";
 import { TicketError, type TicketService } from "./tickets.js";
 
 export const LightTaskRequest = z.strictObject({
+  pen: z.boolean().optional(),
   title: GeneratedText,
   summary: GeneratedText,
   task: z.string().trim().min(1),
@@ -29,7 +30,7 @@ export function createLightTasks(database: HubDatabase, tickets: TicketService, 
     tickets.change((writes) => {
       const ticket = writes.open({
         form: "task", light: request.mode, repository: null, project: request.project, ...(request.workstream === undefined ? {} : { workstream: request.workstream }), issues: [], title: request.title, summary: request.summary,
-        kind: request.kind, conversation: turn.conversation, task: { task: request.task, materials: request.materials },
+        kind: request.kind, conversation: turn.conversation, task: { pen: request.pen, task: request.task, materials: request.materials },
       });
       writes.state(ticket, { kind: request.kind, difficulty: request.difficulty, difficultyReason: request.reason, platform: request.platform });
       writes.pins(ticket, request);

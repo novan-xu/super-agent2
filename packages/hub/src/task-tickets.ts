@@ -26,6 +26,7 @@ import type { TicketTurn } from "./ticket-versions.js";
 import type { AttachmentStore } from "./attachments.js";
 
 export interface TaskTicketRequest {
+  readonly pen?: boolean;
   readonly title: GeneratedText;
   readonly summary: GeneratedText;
   readonly task: string;
@@ -308,7 +309,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
           deploymentTargets: targets.length > 1 ? targets : undefined,
           conversation: request.conversation,
           waitsFor: after,
-          task: { task: request.task, materials: request.materials, commitRef, deploys: request.deploy === true, localBuild: localBuild ? true : undefined },
+          task: { pen: request.pen, task: request.task, materials: request.materials, commitRef, deploys: request.deploy === true, localBuild: localBuild ? true : undefined },
         });
         if (peer !== undefined) {
           writes.pinPendingCommit(id, peer.commit);

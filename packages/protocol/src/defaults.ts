@@ -85,6 +85,7 @@ export const EngineOffer = z.object({ engine: ProgramId, models: z.array(Program
 export type EngineOffer = z.infer<typeof EngineOffer>;
 
 export const MachineChoice = z.object({
+  pen: z.literal(true).optional(),
   name: z.string().min(1),
   platform: MachinePlatform,
   free: z.number().int().nonnegative(),
@@ -103,6 +104,7 @@ export function machineChoices(statuses: readonly MachineStatus[]): MachineChoic
       {
         name: status.name,
         platform: report.platform,
+        ...(report.pen ? { pen: true as const } : {}),
         free: report.slots.free,
         ...(report.load?.high === true ? { loaded: true as const } : {}),
         engines: report.programs.filter(programIsConfigured).map((program) => ({ engine: program.id, models: program.problem === null ? program.models : [] })),
@@ -126,7 +128,7 @@ export function machinesFor(platform: Platform | null, machines: readonly Machin
   return machines.filter((machine) => fitsPlatform(platform ?? "any", machine.platform));
 }
 
-type RoutingTicket = Pick<Ticket, "form" | "platform" | "deploys" | "localBuild" | "deploymentTargets">;
+type RoutingTicket = Pick<Ticket, "form" | "platform" | "deploys" | "localBuild" | "deploymentTargets" | "pen">;
 
 export function acceptsTicket(ticket: RoutingTicket, system: MachinePlatform): boolean {
   if (system !== "android") return ticket.platform !== "android";
@@ -135,7 +137,7 @@ export function acceptsTicket(ticket: RoutingTicket, system: MachinePlatform): b
 
 export function ticketMachines(ticket: RoutingTicket, machines: readonly MachineChoice[]): MachineChoice[] {
   const targets = ticket.deploymentTargets;
-  return machines.filter((machine) => acceptsTicket(ticket, machine.platform) && (targets === undefined || targets.includes(machine.name)));
+  return machines.filter((machine) => (!ticket.pen || machine.pen) && acceptsTicket(ticket, machine.platform) && (targets === undefined || targets.includes(machine.name)));
 }
 
 export function engineOn(machine: MachineChoice | undefined, engine: ProgramId): EngineOffer | undefined {

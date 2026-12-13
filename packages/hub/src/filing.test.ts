@@ -70,6 +70,15 @@ function filing(overrides: Partial<FileIssueRequest> = {}): FileIssueRequest {
 }
 
 describe("filing an issue", () => {
+  it("keeps Pen requirements on individual issues when filing or importing them", async () => {
+    setUp();
+    expect(await filer.file(filing({ body: "Open the mockup in pen.dev." }))).toMatchObject({ ticket: { pen: true, issues: [{ pen: true }] } });
+    expect(await filer.file(filing({ pen: true }))).toMatchObject({ ticket: { pen: true, issues: [{ pen: true }] } });
+    github.repositories.get(sandbox)?.push({ number: 3, title: "Draw", body: "Use the pencil MCP server.", state: "open", pullRequest: false });
+    const imported = await filer.open({ repository: sandbox, number: 3, titleZh: "画图", summary: filing().summary, kind: "feature" });
+    expect(imported).toMatchObject({ ticket: { pen: true, issues: [{ pen: true }] } });
+  });
+
   it("creates the issue as the repository's owner through the command channel and opens a pending ticket", async () => {
     setUp();
     const outcome = await filer.file(filing({ difficulty: "mechanical", platform: "any" }));

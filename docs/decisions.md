@@ -5617,3 +5617,11 @@ Assignments that lose the race return to the hub queue with their original attem
 - **Why:** In mobile WebKit, blocking the classic script reproduced the reported symptom of a saved accent and orange message bubbles.
   The app can apply the saved appearance as soon as it starts if the script is unavailable.
 - **Other options:** Keep live appearance updates in the classic script and repair its delivery when the cause of the iPhone failure is known.
+
+## 2026-12-12 — Check Pen on worker admission (#672)
+
+Pen checks run once per marked assignment and reserve the session through all its turns, including separate agent sessions in a flow.
+Reserving only individual steps would allow an update while a shared worker session still holds documents open.
+The runner uses the stable manifests and pending packages from Pen's Electron updater and the operating system's normal quit request.
+Pen checks for unsaved changes on this path and restores desktop tabs at startup.
+Driving the update dialog would depend on window focus, language and the timing of Pen's periodic check.

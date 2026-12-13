@@ -1994,6 +1994,13 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX todos_inbox_rate ON todos(inbox_source, created_at) WHERE inbox_source IS NOT NULL;
     `,
   },
+  {
+    version: 108,
+    sql: `
+      ALTER TABLE ticket_issues ADD COLUMN pen INTEGER NOT NULL DEFAULT 0 CHECK (pen IN (0, 1));
+      ALTER TABLE ticket_tasks ADD COLUMN pen INTEGER NOT NULL DEFAULT 0 CHECK (pen IN (0, 1));
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

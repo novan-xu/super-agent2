@@ -84,6 +84,7 @@ export const IssueNumber = z.number().int().positive();
 export const TicketId = z.number().int().positive();
 
 export const TicketIssue = z.object({
+  pen: z.literal(true).optional(),
   repository: RepositoryName,
   number: IssueNumber,
   url: z.string().min(1),
@@ -206,6 +207,7 @@ export const LightTaskMode = z.enum(["transfer", "agent_wring"]);
 export type LightTaskMode = z.infer<typeof LightTaskMode>;
 
 export const Ticket = z.object({
+  pen: z.literal(true).optional(),
   id: TicketId,
   code: TicketCode,
   codeDate: TicketCodeDate,

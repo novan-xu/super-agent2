@@ -48,6 +48,13 @@ function input(overrides: Partial<StartInput> = {}): StartInput {
   return { kind: "feature", difficulty: "complex", platform: "macos", stated: true, owner: noOwnerChoice, ...overrides };
 }
 
+it("restricts Pen work to runners that reported the app", () => {
+  const ticket = { form: "code", platform: "any", deploys: false } as const;
+  const capable = { ...mini, pen: true as const };
+  expect(ticketMachines({ ...ticket, pen: true }, [pc, capable])).toEqual([capable]);
+  expect(ticketMachines(ticket, [pc, capable])).toEqual([pc, capable]);
+});
+
 describe("Android dispatch", () => {
   const phone: MachineChoice = { ...pc, name: "phone", platform: "android" };
   const task = { platform: "android", form: "task", deploys: false } as const;

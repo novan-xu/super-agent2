@@ -521,6 +521,23 @@ const deliveredEvent = {
 } satisfies WorkEvent;
 
 describe("work for a task ticket", () => {
+  it("waits for Pen capability and sends the requirement with the task", () => {
+    runners.connect("pc", 2);
+    const title = { en: "Draw", zh: "画图" };
+    const ticket = tickets.open({ repository: null, issues: [], title, summary: title, kind: "operation", conversation: "c-1",
+      form: "task", task: { task: "Edit layout.pen.", materials: [] } });
+    tickets.change((writes) => {
+      writes.choose(ticket.id, { machine: "pc", engine: "codex", model: "gpt-6-luna", effort: "low", by: byDefault });
+      writes.move(ticket.id, "working");
+    });
+    work.begin(current(ticket.id));
+    expect(runners.of("work.task")).toHaveLength(0);
+    const report = runners.report("pc")!;
+    vi.spyOn(runners, "report").mockReturnValue({ ...report, pen: true });
+    runners.connect("pc", 2);
+    expect(runners.of("work.task")).toMatchObject([{ task: { ticket: ticket.id, pen: true } }]);
+  });
+
   it("starts the worker with the task and material, with no repository, branch or token", () => {
     runners.connect("pc", 2);
     const ticket = writing();

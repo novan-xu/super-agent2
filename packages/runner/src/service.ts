@@ -10,6 +10,7 @@ import { programSignedIn } from "./sign-in.js";
 import { loadConfig, readSettingsFile, type RunnerFiles } from "./config.js";
 import { createLedger } from "./ledger.js";
 import { type Connect, createRunnerLink, type LinkEvent, type RunnerLink } from "./link.js";
+import { penLocation } from "./pen-desktop.js";
 import { machineReport } from "./machine.js";
 import { createLoadSampler, loadChanged, loadSampleInterval } from "./machine-load.js";
 import { inspectPrograms, type Prober, programDefinitions, systemProber } from "./programs.js";
@@ -176,6 +177,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const report = () => ({
     ...(phone?.reason() ? { phoneAdmission: phone.reason() } : {}),
     ...machineReport(config.slots, programs, platform, allowances, (updatingPrograms || phone?.reason() || (phone && closed)) ? config.slots : busy()),
+    ...(penLocation(platform, options.environment) ? { pen: true as const } : {}),
     ...(programsProbe === undefined ? {} : { programsProbe }),
     updatingPrograms,
     storage: storageReport,

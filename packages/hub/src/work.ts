@@ -500,6 +500,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     const contributor = isContributor(ticket) ? { pullRequest: waveOf(ticket)?.pullRequest ?? null } : undefined;
     return {
       ticket: ticket.id,
+      ...(ticket.pen ? { pen: true as const } : {}),
       ticketReference: ticketReference(ticket),
       attempt: attempt.attempt,
       repository: ticket.repository,
@@ -572,6 +573,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     return {
       ticket: ticket.id,
       ...(ticket.light === undefined ? {} : { light: true as const }),
+      ...(ticket.pen ? { pen: true as const } : {}),
       ...(isAgentWringWriting(ticket) ? { agentWringArticle: true as const } : {}),
       ticketReference: ticketReference(ticket),
       attempt: attempt.attempt,
@@ -608,6 +610,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
 
   const startOf = (ticket: Ticket, attempt: Attempt): WorkMessageToRunner | string => {
     const report = runners.report(attempt.machine);
+    if (ticket.pen && !report?.pen) return "The runner does not report Pen installed.";
     if (report !== undefined && !acceptsTicket(ticket, report.platform)) return "The runner platform does not accept this ticket.";
     if (ticket.form === "task") {
       const task = assignmentOf(ticket, attempt);
@@ -655,7 +658,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
 
   const activeOn = (machine: string): number => CountRow.parse(countActiveOn.get(machine)).count;
 
-  const alternateForDeployment = (ticket: Ticket, attempt: Attempt): string | null => {
+  const alternateForQueuedWork = (ticket: Ticket, attempt: Attempt): string | null => {
     const defaults = options.defaults;
     if (defaults === undefined || ticket.ownerChoice.machine !== null
       || requiredMachineFor(ticket) !== null || attempt.attempt !== 1 || attempt.started_at !== null || attempt.takeover === 1) return null;
@@ -684,8 +687,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (attempt.machine === "local" && (options.pauseLocalWork?.() === true
         || (ticket.localBuild === true && activeLocalBuild.get() !== undefined))) continue;
       let report = runners.report(attempt.machine);
-      if (ticket.deploymentTargets !== undefined && (report === undefined || report.load?.high === true || activeOn(attempt.machine) >= report.slots.total)) {
-        const alternate = alternateForDeployment(ticket, attempt);
+      if ((ticket.pen && !report?.pen) || (ticket.deploymentTargets !== undefined && (report === undefined || report.load?.high === true || activeOn(attempt.machine) >= report.slots.total))) {
+        const alternate = alternateForQueuedWork(ticket, attempt);
         const by = ticket.chosenBy;
         if (alternate !== null && by !== null) {
           tickets.change((writes) => {
@@ -702,13 +705,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       const phoneReason = phoneAdmission === "travel" ? `${attempt.machine} is in travel mode.`
         : phoneAdmission === "local" ? `${attempt.machine} is reserved for local use.` : null;
       const holder = projectHolder(ticket);
-      const reason = holder !== undefined
+      const missingPen = ticket.pen && !report?.pen;
+      const reason = missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
         ? holdReason(ticket, holder)
         : loaded ? `${attempt.machine} is under high load. Work starts when its load falls.` : phoneReason;
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (loaded || holder !== undefined || phoneReason !== null) continue;
+      if (missingPen || loaded || holder !== undefined || phoneReason !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));
