@@ -1029,7 +1029,7 @@ it("keeps the conversation, its draft and scroll through every fixed destination
   });
   const rail = (view: string) => host.querySelector<HTMLAnchorElement>(`.side a[href="/${view}"]`)!;
   const tabs = () => [...host.querySelectorAll<HTMLButtonElement>(".preset-tab")];
-  expect(tabs().map((tab) => tab.textContent)).toEqual(["工单", "待办"]);
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["工单", "灵感"]);
   await act(async () => tabs()[1]!.click());
   expect(rail("todos").getAttribute("aria-current")).toBe("page");
   expect(host.querySelectorAll(".workspace-pane")).toHaveLength(2);

@@ -1458,8 +1458,8 @@ The web page uses OpenBot's class names (`ui-button`, `z-badge`, `ui-input`, `ui
 Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent and conversation font size.
 OpenBot bot characters and their animations are not used.
 The desktop shell uses a permanent icon rail on the frame, and every page below the tab rows sits in one panel, as described in [Surfaces and dividers](#surfaces-and-dividers).
-The icon rail highlights the current preset and opens 工单, 待办 or 流程.
-The second pane of the conversation presets has two permanent tabs, 工单 and 待办.
+The icon rail highlights the current preset and opens 工单, 灵感 or 流程.
+The second pane of the conversation presets has two permanent tabs, 工单 and 灵感.
 The conversation header, the second pane and the preview pane draw their tabs with one shared pane tab row, so the row, tab parts, hover and active states match.
 The selected tab's shape takes the panel's colour and joins the panel below it, so the panel edge is the only boundary between the tab row and the page.
 Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
@@ -1489,14 +1489,14 @@ The repository dropdown uses the menu primitive with its motion and keyboard nav
 In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
 The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
-待办 and 流程 lay out by the width of their pane rather than the window.
-待办 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
+灵感 and 流程 lay out by the width of their pane rather than the window.
+灵感 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
 Faint inset dividers separate its rows and hide beside a hovered, focused or drop-target row.
 Its add box is the conversation composer's single-row pill with a round `+` button, fixed at the bottom of the list column while the list scrolls above it, and hidden on a single to-do, an unavailable list and while loading.
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
 Only the shared pane tab row sits above the flow canvas.
 The project dropdown floats at the top left and the save, review, run, details and more actions float at the top right, with zoom and node tools at the bottom.
-The phone header opens a modal navigation drawer on the left with 对话, 工单, 待办, 流程, 其他, 远程控制 and 设置.
+The phone header opens a modal navigation drawer on the left with 对话, 工单, 灵感, 流程, 其他, 远程控制 and 设置.
 The 其他 page groups flows, remote access, settings and system status in OpenBot's inset link groups.
 设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
 Each simple preference is a row with its label and a short description on the left and its control on the right, in OpenBot's cards with inset dividers.
@@ -1513,7 +1513,7 @@ The card retains the arrangement fingerprint from that turn and uses the live st
 A changed arrangement cannot be started from its older card.
 
 - 设置 includes 历史 and 记忆.
-- 待办 stores personal to-dos and lists in the hub, including in the local edition.
+- 灵感 stores personal to-dos and lists in the hub, including in the local edition.
   Quick entry and editing use the owner API without a brain or worker call.
   The hub's WebSocket tells open pages when to refresh their to-dos.
   今天 shows due and overdue open to-dos, 计划 groups future items by day, and 收件箱 holds open items without a list.
@@ -1558,8 +1558,8 @@ A changed arrangement cannot be started from its older card.
   Each brain answer and each owner message has a small topic label that opens the topic view.
   The label also shows the repository when reading all of 代码.
 - The default desktop preset displays the conversation beside 工单.
-  工单 and 待办 share the second pane on the right in landscape and above the conversation in portrait.
-  流程 occupies one pane, and returning to 工单 or 待办 restores the conversation.
+  工单 and 灵感 share the second pane on the right in landscape and above the conversation in portrait.
+  流程 occupies one pane, and returning to 工单 or 灵感 restores the conversation.
   The draggable dividers remember their positions for each destination, orientation and pane count.
   设置 and 远程控制 open outside the workspace.
   The rail shows separate hub and brain lamps and provider allowance rings below the primary destinations.

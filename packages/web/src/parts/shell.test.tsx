@@ -28,15 +28,15 @@ describe("Shell", () => {
       const tag = links.find((match) => match[1] === label)?.[0] ?? "";
       return tag.includes('aria-current="page"') ? "current" : tag.includes("data-shown") ? "shown" : "plain";
     };
-    expect(["工单", "代码", "流程", "日常", "待办"].map(state)).toEqual(["current", "plain", "plain", "plain", "plain"]);
+    expect(["工单", "代码", "流程", "日常", "灵感"].map(state)).toEqual(["current", "plain", "plain", "plain", "plain"]);
   });
 
   it("offers the main destinations in the rail and phone drawer", () => {
     const desktop = render();
-    expect([...desktop.matchAll(destinations)].map((match) => match[1])).toEqual(["工单", "待办", "流程", "设置"]);
+    expect([...desktop.matchAll(destinations)].map((match) => match[1])).toEqual(["工单", "灵感", "流程", "设置"]);
     const html = render({ phone: true });
     const labels = [...html.matchAll(destinations)].map((match) => match[1]);
-    expect(labels).toEqual(["对话", "工单", "待办", "流程", "其他", "远程控制", "设置"]);
+    expect(labels).toEqual(["对话", "工单", "灵感", "流程", "其他", "远程控制", "设置"]);
     expect(html).not.toContain('class="tabbar"');
     expect(html).not.toContain('href="/schedules"');
     expect(html).toContain('href="/flows"');
@@ -49,7 +49,7 @@ describe("Shell", () => {
     const html = render({ hasPeers: true });
     const rail = html.match(/<nav class="side"[\s\S]*?<\/nav>/)?.[0] ?? "";
     const labels = [...rail.matchAll(/<a class="rail-button"[^>]*aria-label="([^\"]+)"/g)].map((match) => match[1]);
-    expect(labels).toEqual(["工单", "待办", "流程", "远程控制", "设置"]);
+    expect(labels).toEqual(["工单", "灵感", "流程", "远程控制", "设置"]);
     expect(rail.indexOf('aria-label="远程控制"')).toBeLessThan(rail.indexOf('aria-label="设置"'));
     const withoutPeers = render().match(/<div class="side-foot">([\s\S]*?)<\/div>/)?.[1] ?? "";
     expect(withoutPeers).not.toContain("远程控制");
