@@ -24,11 +24,12 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
   const rows = entry.chains.map((snapshot) => {
     const card = cards.find((item) => item.ticket.id === snapshot.ticket);
     const ticket = card?.ticket ?? tickets.find((item) => item.id === snapshot.ticket) ?? loaded[snapshot.ticket];
-    const valid = card !== undefined && card.fingerprint === snapshot.fingerprint && canStartCard(card) && useOf(waiting, card.key).step === "idle";
-    return { snapshot, card, ticket, valid };
+    const use = card === undefined ? undefined : useOf(waiting, card.key);
+    const valid = card !== undefined && canStartCard(card) && use?.step === "idle";
+    return { snapshot, card, ticket, valid, failure: use?.failure ?? null };
   });
-  const ready = rows.filter((row) => row.valid && row.card !== undefined);
-  const begin = (items: typeof ready) => start(items.map((row) => row.card!.key), Object.fromEntries(items.map((row) => [row.card!.key, row.snapshot.fingerprint])));
+  const ready = rows.flatMap(({ valid, card }) => valid && card !== undefined ? [card] : []);
+  const begin = (items: typeof ready) => start(items.map((card) => card.key), Object.fromEntries(items.map((card) => [card.key, card.fingerprint])));
   const details = (item: typeof cards[number]) => <>
     {item.before.map((before) => <p key={before.id}>{text("conversation.chains.waits", { title: chineseOf(before.title) })}</p>)}
     <MissingChoices card={item} />
@@ -39,15 +40,20 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
     {choice === undefined ? null : <><span className="conversation-chain-choice" title={choice.machine ?? "—"}>{choice.machine ?? "—"}</span><span className="conversation-chain-engine">{choice.engine ?? "—"}</span></>}
   </div>;
   return <section className="wcard conversation-chains" aria-label={text("conversation.chains.title")}>
-    {rows.map(({ snapshot, card, ticket, valid }) => <div key={snapshot.ticket} className="chain-block">
+    {rows.map(({ snapshot, card, ticket, valid, failure }) => <div key={snapshot.ticket} className="chain-block">
       <div className="conversation-chain-row">
         {ticket === undefined ? <span>{text("conversation.chains.unavailable")}</span> : identity(ticket, card?.choice)}
         {card === undefined ? <span className="conversation-chain-state">{ticket?.joinedInto != null ? text("conversation.chains.joined") : ticket?.state === "stopped" ? text("conversation.chains.stopped") : ticket === undefined ? null : text("conversation.chains.started")}</span>
-          : <ChainActions ticket={card.ticket.id} stop={stop}>{card.fingerprint !== snapshot.fingerprint ? <span className="conversation-chain-state">{text("conversation.chains.changed")}</span>
-            : <button className="ui-button ui-button-variant-default ui-button-size-sm" type="button" disabled={!valid} onClick={() => begin(rows.filter((row) => row.snapshot.ticket === snapshot.ticket && row.valid && row.card !== undefined))}>{text("chains.start")}</button>}</ChainActions>}
+          : <ChainActions ticket={card.ticket.id} stop={stop}>
+            <button className="ui-button ui-button-variant-default ui-button-size-sm" type="button" disabled={!valid} onClick={() => begin([card])}>{text("chains.start")}</button>
+          </ChainActions>}
       </div>
       {card === undefined ? null : <>
-        <div className="conversation-chain-details">{details(card)}{useOf(waiting, card.key).failure === null ? null : <p role="alert">{failureText(useOf(waiting, card.key).failure!)}</p>}</div>
+        <div className="conversation-chain-details">
+          {card.fingerprint !== snapshot.fingerprint ? <p>{text("conversation.chains.changed")}</p> : null}
+          {details(card)}
+          {failure === null ? null : <p role="alert">{failure === "conflict" ? text("conversation.chains.conflict") : failureText(failure)}</p>}
+        </div>
         {arrangedAfter([card.ticket.id], cards.map((item) => item.ticket)).filter((id) => id !== card.ticket.id).map((id) => {
           const follower = cards.find((item) => item.ticket.id === id);
           return follower === undefined ? null : <div key={id} className="conversation-chain-follower" aria-label={text("conversation.chains.with", { title: chineseOf(follower.ticket.title) })}>

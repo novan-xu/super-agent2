@@ -635,14 +635,24 @@ export class PageController {
       return false;
     }
     const cards = startedWith(waiting.cards, keys);
-    if (fingerprints !== undefined && cards.some((card) => fingerprints[card.key] !== card.fingerprint)) return false;
+    const fail = (failure: Failure) => {
+      for (const key of keys) {
+        this.store.dispatch({ type: "waiting", action: { type: "failed", key, failure } });
+      }
+      return false;
+    };
+    if (fingerprints !== undefined && cards.some((card) => fingerprints[card.key] !== card.fingerprint)) return fail("conflict");
     this.store.dispatch({ type: "waiting", action: { type: "starting", keys } });
     const answer = await this.options.api.startChains(cards.map((card) => ({ ticket: card.ticket.id, fingerprint: fingerprints?.[card.key] ?? card.fingerprint })));
     if (!answer.ok) {
-      for (const key of keys) {
-        this.store.dispatch({ type: "waiting", action: { type: "failed", key, failure: answer.error } });
+      if (answer.error === "conflict") {
+        const before = this.store.getState().waiting.cards;
+        const latest = await this.options.api.waiting();
+        if (latest.ok && this.store.getState().waiting.cards === before) {
+          this.store.dispatch({ type: "waiting", action: { type: "snapshot", cards: latest.value.cards } });
+        }
       }
-      return false;
+      return fail(answer.error);
     }
     for (const key of keys) {
       this.store.dispatch({ type: "waiting", action: { type: "answered", key } });

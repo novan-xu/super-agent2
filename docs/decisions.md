@@ -5625,3 +5625,12 @@ Reserving only individual steps would allow an update while a shared worker sess
 The runner uses the stable manifests and pending packages from Pen's Electron updater and the operating system's normal quit request.
 Pen checks for unsaved changes on this path and restores desktop tabs at startup.
 Driving the update dialog would depend on window focus, language and the timing of Pen's periodic check.
+
+## 2026-12-13 — Starting updated conversation chains (#676)
+
+- **Chosen:** Keep the turn fingerprint for the update notice and submit the live fingerprint for each displayed start.
+  This revises #360 and the earlier rule that included resolved defaults in the fingerprint.
+  The fingerprint covers the arrangement and pinned choices throughout the chain, while the hub resolves automatic choices again at start.
+- **Why:** Starting one chain can change available machines and engines for another without changing the work the owner agreed to.
+  Checking the displayed fingerprint still prevents starting an unseen rearrangement.
+- **Other options:** Require the owner to switch to the workbench after a change.

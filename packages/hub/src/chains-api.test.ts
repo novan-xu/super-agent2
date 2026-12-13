@@ -662,6 +662,20 @@ describe("start defaults", () => {
     });
   });
 
+  it("accepts the other displayed start after the default worker changes", async () => {
+    const running = await start();
+    await fileIssue(running, "Parse dates", "解析日期");
+    await fileIssue(running, "Parse times", "解析时间");
+    const first = await startBody(running, 1);
+    const second = await startBody(running, 2);
+    expect((await cardOf(running, 2)).choice.engine).toBe("codex");
+    expect((await startCall(running, { body: first })).status).toBe(202);
+    running.settings.setOrder("worker", ["deepseek", "gpt", "claude"]);
+    expect((await cardOf(running, 2)).choice.engine).toBe("dsh");
+    expect((await startCall(running, { body: second })).status).toBe(202);
+    expect(running.tickets.get(2)?.engine).toBe("dsh");
+  });
+
   it("defaults to GPT, then follows a reordered worker list and ignores a stored brain engine", async () => {
     const running = await start();
     await fileIssue(running, "Move the state", "搬动状态");

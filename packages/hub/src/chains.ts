@@ -158,13 +158,8 @@ export interface ContributorStarts {
 const everyTicket = 100_000;
 const providerBlock = JSON.stringify({ en: "Waiting for a worker provider to become available.", zh: text("chains.missing.provider"), provider: true });
 
-export interface ShownChain {
-  readonly ticket: Ticket;
-  readonly choice: StartChoice;
-}
-
-export function chainFingerprint(shown: readonly ShownChain[]): string {
-  const shape = shown.map(({ ticket, choice }) => [
+export function chainFingerprint(tickets: readonly Ticket[]): string {
+  const shape = tickets.map((ticket) => [
     ticket.id,
     ticket.state,
     ticket.form,
@@ -185,7 +180,7 @@ export function chainFingerprint(shown: readonly ShownChain[]): string {
     ticket.issues.map((issue) => [issue.repository, issue.number, issue.title.en, issue.title.zh]),
     ticket.waits.map((wait) => [wait.ticket, wait.deployment, wait.waived]),
     ticket.difficultyReason === null ? null : [ticket.difficultyReason.en, ticket.difficultyReason.zh],
-    [choice.machine, choice.engine, choice.model, choice.effort, choice.by.machine, choice.by.engine, choice.by.model, choice.by.effort, choice.missing],
+    [ticket.ownerChoice.machine, ticket.ownerChoice.engine, ticket.ownerChoice.model, ticket.ownerChoice.effort],
   ]);
   return createHash("sha256").update(JSON.stringify(shape)).digest("hex");
 }
@@ -292,7 +287,7 @@ export function createChains(options: ChainsOptions): Chains {
     return chainFingerprint(
       closure.flatMap((id) => {
         const ticket = index.get(id);
-        return ticket === undefined ? [] : [{ ticket, choice: defaults.resolve(ticket) }];
+        return ticket === undefined ? [] : [ticket];
       }),
     );
   };

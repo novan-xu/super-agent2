@@ -95,7 +95,7 @@ function testDefaults(lenient: boolean, machines = testMachines): ChainDefaults 
 const lenientDefaults = testDefaults(true);
 
 function shown(...list: readonly (Ticket | undefined)[]) {
-  return list.flatMap((ticket) => (ticket === undefined ? [] : [{ ticket, choice: lenientDefaults.resolve(ticket) }]));
+  return list.flatMap((ticket) => (ticket === undefined ? [] : [ticket]));
 }
 
 interface Told {
