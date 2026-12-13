@@ -12,7 +12,8 @@ export class TodoRefused extends Error {
   }
 }
 
-const todoColumns = "id, title, notes, list, date, time, done_at AS doneAt, position, created_at AS createdAt, updated_at AS updatedAt, topic, source_topic AS sourceTopic";
+type TodoOrigin = string | null | { source: string; key: string; hash: string };
+const todoColumns = "id, title, notes, list, date, time, done_at AS doneAt, position, created_at AS createdAt, updated_at AS updatedAt, topic, source_topic AS sourceTopic, (SELECT name FROM inbox_sources WHERE id = todos.inbox_source) AS inboxSource";
 const listColumns = "id, name, position, archived, updated_at AS updatedAt";
 const ListRow = TodoList.extend({ archived: z.union([z.literal(0), z.literal(1)]).transform(Boolean) });
 const Position = z.object({ id: z.string(), position: z.number().int() });
@@ -36,8 +37,8 @@ export function createTodos(database: HubDatabase, clock: Clock, conversations: 
   const getList = connection.prepare(`SELECT ${listColumns} FROM todo_lists WHERE id = ?`);
   const lists = connection.prepare(`SELECT ${listColumns} FROM todo_lists ORDER BY position, id`);
   const byName = connection.prepare("SELECT id FROM todo_lists WHERE name = ?");
-  const addTodo = connection.prepare(`INSERT INTO todos (id, title, notes, list, date, time, position, created_at, updated_at, source_topic)
-    VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MIN(position), 0) - 1 FROM todos), ?, ?, ?)`);
+  const addTodo = connection.prepare(`INSERT INTO todos (id, title, notes, list, date, time, position, created_at, updated_at, source_topic, inbox_source, inbox_key, inbox_hash)
+    VALUES (?, ?, ?, ?, ?, ?, (SELECT COALESCE(MIN(position), 0) - 1 FROM todos), ?, ?, ?, ?, ?, ?)`);
   const search = connection.prepare(`SELECT ${todoColumns} FROM todos WHERE deleted = 0
     AND (instr(lower(title), lower(?)) > 0 OR instr(lower(notes), lower(?)) > 0)
     ORDER BY done_at IS NOT NULL, updated_at DESC, id LIMIT ? OFFSET ?`);
@@ -105,9 +106,11 @@ export function createTodos(database: HubDatabase, clock: Clock, conversations: 
     };
   };
 
-  const insert = (id: string, input: TodoFields, sourceTopic: string | null) => {
+  const insert = (id: string, input: TodoFields, origin: TodoOrigin) => {
     const at = clock.now();
-    addTodo.run(id, input.title, input.notes, input.list, input.date, input.time, at, at, sourceTopic);
+    const inbox = typeof origin === "string" ? null : origin;
+    addTodo.run(id, input.title, input.notes, input.list, input.date, input.time, at, at,
+      typeof origin === "string" ? origin : null, inbox?.source ?? null, inbox?.key ?? null, inbox?.hash ?? null);
   };
 
   return {
@@ -136,12 +139,12 @@ export function createTodos(database: HubDatabase, clock: Clock, conversations: 
       return item(id);
     },
     brainCreation: (sourceTopic: string, receipt?: string) => BrainCreation.optional().parse(receipt === undefined ? latestCreation.get(sourceTopic) : creation.get(receipt)),
-    add({ id = randomUUID(), ...provided }: TodoCreate, sourceTopic: string | null = null): Todo {
+    add({ id = randomUUID(), ...provided }: TodoCreate, origin: TodoOrigin = null): Todo {
       const existing = get(id);
       const input = fields(provided, existing?.list ?? null);
       if (existing !== undefined && Object.entries(input).every(([key, value]) => existing[key as keyof TodoFields] === value)) return existing;
       if (hasTodo.get(id) !== undefined) throw new TodoRefused("conflict");
-      insert(id, input, sourceTopic);
+      insert(id, input, origin);
       changed();
       return item(id);
     },

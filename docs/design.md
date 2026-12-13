@@ -40,7 +40,7 @@ With Access audiences configured, the front door is Cloudflare Access on the exi
 The host's own application admits only the owner, signed in with Google.
 A second application for the path `runner` admits only service tokens the hub made for machines, through one Service Auth policy, so a machine's token never reaches the owner's pages and the owner's sign-in never reaches the runners' paths.
 A third application for the path `inbox` admits only service tokens tagged for inbox sources, and the hub checks the source identity and its separate audience on that path.
-The same application protects `/inbox/message` for text notices and `/inbox/mcp` for file sends from desktop agents.
+The same application protects `/inbox/message` for text notices and `/inbox/mcp` for file sends and direct to-do creation from devices.
 A fourth application for `/mcp` uses Cloudflare Managed OAuth and admits only the owner's email.
 The hub requires that application's own signed Access assertion and the owner identity on `/mcp`, and the endpoint is disabled when its audience is unset.
 Cloudflare handles OAuth discovery, client registration, authorization and token issuance.
@@ -1060,8 +1060,8 @@ The transfer tab is a private store independent of topics.
 Entries retain their exact text and files until deleted.
 Files are uploaded in parts to the hub's private data volume, outside the brain's mounts.
 Device and MCP uploads allow 100 MiB per file and 30 files per entry.
-Desktop agents use the stateless Streamable HTTP MCP endpoint at `/inbox/mcp`, with the inbox Access assertion and an active inbox source for every request.
-OAuth clients such as ChatGPT and Claude web use `/mcp` for the same tools and share the `OAuth MCP` source label, idempotency keys and limits.
+Devices use the stateless Streamable HTTP MCP endpoint at `/inbox/mcp`, with the inbox Access assertion and an active inbox source for every request.
+OAuth clients such as ChatGPT and Claude web use `/mcp` for the file transfer tools only and share the `OAuth MCP` source label, idempotency keys and limits.
 Each successful send creates one entry labelled with its source name and stores an optional note of up to 2,000 characters.
 `send_files` accepts up to 1 MiB of file data inline, while `begin_upload`, `upload_part` and `finish_upload` accept parts of up to 8 MiB before base64 encoding.
 The hub records each send by source and idempotency key and limits each source to 60 new sends per minute and two pending multipart uploads.
@@ -1458,8 +1458,8 @@ The web page uses OpenBot's class names (`ui-button`, `z-badge`, `ui-input`, `ui
 Super Agent keeps its own logo, Simplified Chinese labels, owner-selected accent and conversation font size.
 OpenBot bot characters and their animations are not used.
 The desktop shell uses a permanent icon rail on the frame, and every page below the tab rows sits in one panel, as described in [Surfaces and dividers](#surfaces-and-dividers).
-The icon rail highlights the current preset and opens 工单, 待办 or 流程.
-The second pane of the conversation presets has two permanent tabs, 工单 and 待办.
+The icon rail highlights the current preset and opens 工单, 灵感 or 流程.
+The second pane of the conversation presets has two permanent tabs, 工单 and 灵感.
 The conversation header, the second pane and the preview pane draw their tabs with one shared pane tab row, so the row, tab parts, hover and active states match.
 The selected tab's shape takes the panel's colour and joins the panel below it, so the panel edge is the only boundary between the tab row and the page.
 Topic rows follow OpenBot's agent row: a scope icon in a round avatar, the title with its repository badge, the time or a wait chip, a one-line preview, and OpenBot's felt badges for unread, working and waiting.
@@ -1489,14 +1489,14 @@ The repository dropdown uses the menu primitive with its motion and keyboard nav
 In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
 The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
-待办 and 流程 lay out by the width of their pane rather than the window.
-待办 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
+灵感 and 流程 lay out by the width of their pane rather than the window.
+灵感 shows the views and lists as a side column from 760 px of pane width and as an underline tab row with a list picker below that, without repeating the selected view as a heading, and its rows follow OpenBot's task list with the round task mark, struck-through titles when done and the hand-off buttons beside or under the title.
 Faint inset dividers separate its rows and hide beside a hovered, focused or drop-target row.
 Its add box is the conversation composer's single-row pill with a round `+` button, fixed at the bottom of the list column while the list scrolls above it, and hidden on a single to-do, an unavailable list and while loading.
 Flow nodes follow OpenBot's workflow nodes: the kind icon and step name above the card, a field holding the step's content in up to three lines and its machine or run result, and the typed ports at the card edges.
 Only the shared pane tab row sits above the flow canvas.
 The project dropdown floats at the top left and the save, review, run, details and more actions float at the top right, with zoom and node tools at the bottom.
-The phone header opens a modal navigation drawer on the left with 对话, 工单, 待办, 流程, 其他, 远程控制 and 设置.
+The phone header opens a modal navigation drawer on the left with 对话, 工单, 灵感, 流程, 其他, 远程控制 and 设置.
 The 其他 page groups flows, remote access, settings and system status in OpenBot's inset link groups.
 设置 follows OpenBot's settings page: a side column with the 设置 title and the grouped section links, and a content column with the section title, its sections of rows and a close button back to the workspace.
 Each simple preference is a row with its label and a short description on the left and its control on the right, in OpenBot's cards with inset dividers.
@@ -1513,7 +1513,12 @@ The card retains the arrangement fingerprint from that turn and uses the live st
 A changed arrangement cannot be started from its older card.
 
 - 设置 includes 历史 and 记忆.
-- 待办 stores personal to-dos and lists in the hub, including in the local edition.
+- 灵感 stores personal to-dos and lists in the hub, including in the local edition.
+  An active inbox source can send a single JSON-RPC `tools/call` POST to `/inbox/mcp` with the inbox Access assertion and tool name `add_todo`, without initialization or a session.
+  Arguments are a required `title` of up to 240 characters, a required `idempotency_key` of 1 to 256 characters, optional `notes` of up to 8,000 characters, an optional open `list` name (default Inbox) and an optional `due` ISO date or date-time in hub time or with an explicit offset.
+  The hub accepts 60 new to-dos per minute per source independently of transfers, returns the original `taskId` for matching retries and rejects a key reused with different arguments.
+  The list and details show the source name even after revocation.
+  These tasks use the usual live updates, TickTick sync and reminder settings without writing a topic message, entering routing or starting a brain turn.
   Quick entry and editing use the owner API without a brain or worker call.
   The hub's WebSocket tells open pages when to refresh their to-dos.
   今天 shows due and overdue open to-dos, 计划 groups future items by day, and 收件箱 holds open items without a list.
@@ -1558,8 +1563,8 @@ A changed arrangement cannot be started from its older card.
   Each brain answer and each owner message has a small topic label that opens the topic view.
   The label also shows the repository when reading all of 代码.
 - The default desktop preset displays the conversation beside 工单.
-  工单 and 待办 share the second pane on the right in landscape and above the conversation in portrait.
-  流程 occupies one pane, and returning to 工单 or 待办 restores the conversation.
+  工单 and 灵感 share the second pane on the right in landscape and above the conversation in portrait.
+  流程 occupies one pane, and returning to 工单 or 灵感 restores the conversation.
   The draggable dividers remember their positions for each destination, orientation and pane count.
   设置 and 远程控制 open outside the workspace.
   The rail shows separate hub and brain lamps and provider allowance rings below the primary destinations.

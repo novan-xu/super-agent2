@@ -4,6 +4,7 @@ import { isJson, readBody } from "./http-json.js";
 import type { Inbox } from "./inbox.js";
 import { inboxMcpBodyBytes, inboxTransferDefinitions, InboxTransferError, type InboxTransferSource } from "./inbox-transfers.js";
 import { CallParams, errorBody, handleMcp, resultBody, streamableMcpVersions } from "./mcp.js";
+import { inboxTodoDefinition, todoToolError } from "./todo-tools.js";
 import type { PushService } from "./push-service.js";
 
 export async function serveInboxMcp(options: {
@@ -11,6 +12,7 @@ export async function serveInboxMcp(options: {
   response: ServerResponse;
   inbox: Inbox;
   source: () => InboxTransferSource | undefined;
+  addTodo?: Inbox["addTodo"];
   allowedOrigin: boolean;
   changed: () => void;
   push?: PushService | undefined;
@@ -59,10 +61,18 @@ export async function serveInboxMcp(options: {
   const result = await handleMcp(raw, {
     name: "super-agent-inbox",
     versions: streamableMcpVersions,
-    list: () => inboxTransferDefinitions,
+    list: () => options.addTodo === undefined ? inboxTransferDefinitions : [...inboxTransferDefinitions, inboxTodoDefinition],
     call: async (id, params) => {
       const parsed = CallParams.safeParse(params);
       if (!parsed.success) return { status: 200, body: errorBody(id, -32602, "Invalid tool call") };
+      if (parsed.data.name === inboxTodoDefinition.name && options.addTodo !== undefined) {
+        try {
+          const data = options.addTodo(source.id, parsed.data.arguments);
+          return { status: 200, body: resultBody(id, { content: [{ type: "text", text: JSON.stringify(data) }] }) };
+        } catch (error) {
+          return { status: 200, body: resultBody(id, { isError: true, content: [{ type: "text", text: todoToolError(error) }] }) };
+        }
+      }
       try {
         const result = await inbox.transfer(source, parsed.data.name, parsed.data.arguments ?? {});
         if (result.published !== undefined) {

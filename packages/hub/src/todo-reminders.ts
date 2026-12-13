@@ -82,7 +82,7 @@ export function createTodoReminders({ database, clock, push, settings, ticker, r
         return;
       }
       send(key, due, {
-        title: text("navigation.todos"),
+        title: text("todo.push.summaryTitle"),
         body: text("todo.push.summary", { count: first.total, titles: rows.map(({ title }) => clipped(title, 64)).join("、") }),
         url: pagePath({ view: "todos" }), tag: `todo:${today}`,
       });

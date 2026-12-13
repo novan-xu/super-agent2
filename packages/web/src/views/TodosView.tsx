@@ -73,6 +73,7 @@ function TodoEditor({ todo, lists, today, busy, save, cancel, remove, before, af
   };
   return <form className="todo-editor" onSubmit={submit}>
     <label>{text("todo.title")}<input className="ui-input" data-size="md" name="title" defaultValue={original.title} required maxLength={240} autoFocus /></label>
+    {original.inboxSource == null ? null : <span className="todo-meta">{text("todo.inboxSource", { name: original.inboxSource })}</span>}
     <label>{text("todo.notes")}<textarea className="ui-textarea" data-size="md" name="notes" rows={3} defaultValue={original.notes} maxLength={8000} /></label>
     <label>{text("todo.lists")}<select className="ui-native-select" data-size="md" name="list" defaultValue={original.list ?? ""}>
       <option value="">{text("todo.view.inbox")}</option>
@@ -153,6 +154,7 @@ function TodoRows({ rows, lists, today, groupDate, busy, setEditing, apply, navi
               {!done && todo.date !== null && todo.date < today ? <span className="z-badge z-badge-variant-warning-light">{text("todo.overdue")}</span> : null}
               {todo.date !== null && todo.date !== groupDate ? <span>{dateLabel(todo.date)}</span> : null}
               {todo.time === null ? null : <time>{todo.time}</time>}
+              {todo.inboxSource == null ? null : <span className="todo-meta">{text("todo.inboxSource", { name: todo.inboxSource })}</span>}
               {list === undefined ? null : <span className="todo-list-label"><Icon name="folder" size={14} />{list.name}</span>}
             </div>
           </div>

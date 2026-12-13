@@ -840,7 +840,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       ...(verifyMcp === undefined ? {} : { verifyMcp }),
       ...(verifyPeer === undefined || peerStore === undefined ? {} : { peer: { verify: verifyPeer, store: peerStore, ...(peerExchange === undefined ? {} : { exchange: peerExchange }) } }),
       ...(loopback ? { loopback } : {}),
-      ...(verifyInbox === undefined && verifyMcp === undefined ? {} : { inbox: createInbox({ database, clock, conversations, tokens: options.inboxServiceTokens, push }) }),
+      ...(verifyInbox === undefined && verifyMcp === undefined ? {} : { inbox: createInbox({ database, clock, todos, conversations, tokens: options.inboxServiceTokens, push }) }),
       admit: ownerOnly(ownerEmail),
       conversations,
       waiting,
