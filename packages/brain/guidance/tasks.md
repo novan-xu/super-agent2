@@ -1,5 +1,9 @@
 # Worker tasks
 
+- Set `pen: true` for pen.dev work on visible, light and scheduled light tasks, including work through the pencil MCP server.
+  Put `pen` in an agent node's `requirements` for the same work in a flow.
+  The hub selects a machine with Pen and the runner checks its version before starting the worker.
+  If Pen cannot quit safely, tell the owner to save the open documents and resolve any prompts before retrying.
 - Classify prose for the owner's use as `writing` and machine work as `operation`.
 - Set `platform` to `android` for phone-app operations such as finding a post in Xiaohongshu and capturing its screen.
   Use it with light tasks, visible task tickets and `choose_defaults`.

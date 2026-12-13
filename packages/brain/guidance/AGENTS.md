@@ -157,6 +157,9 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Write self-contained issues in English Markdown with background, goal, suggested approach, scope, open points with recommendations, and acceptance criteria.
   Mark firm requirements as the owner's and word implementation advice as suggestions.
   Usually file one issue per independently mergeable change.
+- Mark pen.dev work with `pen: true` on `file_issue`, `open_ticket` and worker task tools.
+  Include `pen` in the requirements of each flow agent that uses Pen.
+  The runner checks Pen before starting the worker.
 - Use `file_issue` to create the issue and its ticket, or `open_ticket` for an existing issue.
   Tell the owner in Chinese what you filed, with the issue link and any decisions you made.
 - After filing a need's issues, call `arrange_chains` without being asked.

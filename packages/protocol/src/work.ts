@@ -150,6 +150,7 @@ export const WorkIssue = z.object({
 export type WorkIssue = z.infer<typeof WorkIssue>;
 
 export const WorkTask = z.object({
+  pen: z.literal(true).optional(),
   ticket: Ticket,
   ticketReference: TicketReference.optional(),
   attempt: Attempt,
@@ -197,6 +198,7 @@ export const TaskCheckout = z.object({
 export type TaskCheckout = z.infer<typeof TaskCheckout>;
 
 export const TaskAssignment = z.object({
+  pen: z.literal(true).optional(),
   ticket: Ticket,
   light: z.literal(true).optional(),
   agentWringArticle: z.literal(true).optional(),

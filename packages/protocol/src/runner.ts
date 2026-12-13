@@ -112,6 +112,7 @@ export const defaultMachineLoadSettings: Readonly<MachineLoadSettings> = {
 };
 
 export const MachineReport = z.object({
+  pen: z.literal(true).optional(),
   hostname: z.string(),
   platform: MachinePlatform,
   release: z.string(),

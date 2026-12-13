@@ -180,6 +180,7 @@ function handoffDefinition(peers: readonly string[]) {
 }
 
 const FileArguments = z.object({
+  pen: z.boolean().optional(),
   repository: RepositoryName,
   title: GeneratedText,
   summary: GeneratedText,
@@ -191,6 +192,7 @@ const FileArguments = z.object({
 });
 
 const OpenArguments = z.object({
+  pen: z.boolean().optional(),
   repository: RepositoryName,
   issue: z.number().int().positive(),
   title_zh: z.string().trim().min(1),
@@ -209,6 +211,7 @@ const MaterialArgument = z.object({
 });
 
 const TaskArguments = z.object({
+  pen: z.boolean().optional(),
   title: GeneratedText,
   summary: GeneratedText,
   task: z.string().trim().min(1),
@@ -665,6 +668,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           repository: { type: "string", description: "The repository as owner/name" },
           title: generatedSchema("issue title"),
           summary: generatedSchema("one or two sentence summary"),
@@ -683,6 +687,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           repository: { type: "string", description: "The repository as owner/name" },
           issue: { type: "integer", minimum: 1, description: "The issue number" },
           title_zh: { type: "string", description: "The issue title in Simplified Chinese, for the owner" },
@@ -701,6 +706,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           title: generatedSchema("ticket title"),
           summary: generatedSchema("one or two sentence summary"),
           task: { type: "string", description: "Standalone work instructions in English" },
@@ -726,6 +732,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           title: generatedSchema("task title"),
           summary: generatedSchema("short task summary"),
           task: { type: "string", description: "Full standalone work instructions in English for the worker, including what to deliver" },
@@ -1302,6 +1309,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (!material.ok) return material.result;
         const turn = writeTurn();
         const opened = await tools.tasks.open({
+          pen: parsed.data.pen,
           title: parsed.data.title,
           summary: parsed.data.summary,
           task: parsed.data.task,

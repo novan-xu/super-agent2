@@ -1984,6 +1984,13 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX routing_decisions_by_time ON routing_decisions (decided_at);
     `,
   },
+  {
+    version: 107,
+    sql: `
+      ALTER TABLE ticket_issues ADD COLUMN pen INTEGER NOT NULL DEFAULT 0 CHECK (pen IN (0, 1));
+      ALTER TABLE ticket_tasks ADD COLUMN pen INTEGER NOT NULL DEFAULT 0 CHECK (pen IN (0, 1));
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

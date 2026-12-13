@@ -1,6 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import {
   canMoveTicket,
+  mentionsPen,
   capReached,
   ClosedChainIssue,
   Decision,
@@ -68,6 +69,7 @@ import { verificationOf } from "./verification-record.js";
 import { scheduleAccess } from "./schedule-access.js";
 
 export interface TaskToOpen {
+  readonly pen?: boolean;
   readonly task: string;
   readonly materials: readonly TaskMaterial[];
   readonly commitRef?: string | null | undefined;
@@ -76,6 +78,7 @@ export interface TaskToOpen {
 }
 
 export interface TicketTask {
+  readonly pen?: true;
   readonly task: string;
   readonly materials: readonly TaskMaterial[];
   readonly commitRef: string | null;
@@ -354,6 +357,7 @@ const TicketRow = z.object({
 });
 
 const IssueRow = z.object({
+  pen: z.number().int(),
   repository: z.string(),
   number: z.number().int(),
   url: z.string(),
@@ -490,7 +494,7 @@ const IdRow = z.object({ ticket_id: z.number().int() });
 
 const FoundRow = z.object({ id: z.number().int() });
 
-const TaskRow = z.object({ task: z.string(), materials: z.string(), commit_ref: z.string().nullable(), commit_sha: z.string().nullable(), deploys: z.number().int(), local_build: z.number().int() });
+const TaskRow = z.object({ pen: z.number().int(), task: z.string(), materials: z.string(), commit_ref: z.string().nullable(), commit_sha: z.string().nullable(), deploys: z.number().int(), local_build: z.number().int() });
 
 const SeqRow = z.object({ seq: z.number().int().nullable() });
 
@@ -700,8 +704,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const updateFinalPullRequest = connection.prepare("UPDATE tickets SET pull_request = ? WHERE id = ?");
   const updateClosedOutside = connection.prepare("UPDATE tickets SET closed_outside = ? WHERE id = ? AND closed_outside <> ?");
   const updateReport = connection.prepare("UPDATE tickets SET report_en = ?, report_zh = ? WHERE id = ?");
-  const selectTask = connection.prepare("SELECT task, materials, commit_ref, commit_sha, deploys, local_build FROM ticket_tasks WHERE ticket_id = ?");
-  const insertTask = connection.prepare("INSERT INTO ticket_tasks (ticket_id, task, materials, commit_ref, deploys, local_build) VALUES (?, ?, ?, ?, ?, ?)");
+  const selectTask = connection.prepare("SELECT pen, task, materials, commit_ref, commit_sha, deploys, local_build FROM ticket_tasks WHERE ticket_id = ?");
+  const insertTask = connection.prepare("INSERT INTO ticket_tasks (ticket_id, task, materials, commit_ref, deploys, local_build, pen) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const updateTargets = connection.prepare("UPDATE tickets SET required_machine = ?, deployment_targets = ?, platform = ?, owner_machine = ? WHERE id = ?");
   const pinCommit = connection.prepare("UPDATE ticket_tasks SET commit_ref = ?, commit_sha = ? WHERE ticket_id = ?");
   const updateCommit = connection.prepare("UPDATE ticket_tasks SET commit_sha = ? WHERE ticket_id = ?");
@@ -717,7 +721,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
   );
   const insertIssue = connection.prepare(
-    "INSERT INTO ticket_issues (ticket_id, position, repository, number, url, title_en, title_zh, summary_en, summary_zh) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO ticket_issues (ticket_id, position, repository, number, url, title_en, title_zh, summary_en, summary_zh, pen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const deleteIssues = connection.prepare("DELETE FROM ticket_issues WHERE ticket_id = ?");
   const insertWait = connection.prepare("INSERT INTO ticket_waits (ticket_id, waits_for, deployment) VALUES (?, ?, ?)");
@@ -779,6 +783,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const issues = selectIssues.all(value.id).map((entry) => {
       const issue = IssueRow.parse(entry);
       return {
+        ...(issue.pen || mentionsPen(issue.title_en, issue.summary_en) ? { pen: true as const } : {}),
         repository: issue.repository,
         number: issue.number,
         url: issue.url,
@@ -807,6 +812,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       codeDate: value.code_date,
       form: value.form,
       light: value.light ?? undefined,
+      ...(task?.pen || issues.some((issue) => issue.pen) || mentionsPen(value.title_en, value.summary_en) ? { pen: true } : {}),
       repository: value.repository,
       ...(value.project === null ? {} : { project: value.project }),
       ...(value.workstream === null ? {} : { workstream: value.workstream }),
@@ -1006,6 +1012,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     }
     const value = TaskRow.parse(row);
     return {
+      ...(value.pen || mentionsPen(value.task) ? { pen: true as const } : {}),
       task: value.task,
       materials: z.array(TaskMaterial).parse(JSON.parse(value.materials)),
       commitRef: value.commit_ref,
@@ -1031,7 +1038,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
 
   const insertIssues = (id: number, issues: readonly TicketIssue[]) => {
     issues.forEach((issue, position) => {
-      insertIssue.run(id, position, issue.repository, issue.number, issue.url, issue.title.en.trim(), issue.title.zh.trim(), issue.summary.en.trim(), issue.summary.zh.trim());
+      insertIssue.run(id, position, issue.repository, issue.number, issue.url, issue.title.en.trim(), issue.title.zh.trim(), issue.summary.en.trim(), issue.summary.zh.trim(), issue.pen ? 1 : 0);
     });
   };
 
@@ -1121,7 +1128,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       }
       insertIssues(id, request.issues);
       if (request.task !== undefined) {
-        insertTask.run(id, request.task.task.trim(), JSON.stringify(request.task.materials), request.task.commitRef ?? null, request.task.deploys === true ? 1 : 0, request.task.localBuild === true ? 1 : 0);
+        insertTask.run(id, request.task.task.trim(), JSON.stringify(request.task.materials), request.task.commitRef ?? null, request.task.deploys === true ? 1 : 0, request.task.localBuild === true ? 1 : 0,
+          request.task.pen || request.task.materials.some((item) => mentionsPen(item.name, item.source, item.text)) ? 1 : 0);
       }
       for (const before of new Set(request.waitsFor ?? [])) {
         insertWait.run(id, before, 0);
@@ -1240,7 +1248,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           platform: old.platform ?? undefined,
           requiredMachine: old.machinePinned === true ? undefined : old.requiredMachine,
           deploymentTargets: old.deploymentTargets,
-          ...(task === undefined ? {} : { task: { task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
+          ...(task === undefined ? {} : { task: { pen: task.pen, task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
         }, writes.topic(id));
         writes.inheritPins(repair, old);
         if (task?.commit !== undefined && task.commit !== null) {
