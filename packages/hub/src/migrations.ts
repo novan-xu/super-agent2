@@ -1984,6 +1984,16 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX routing_decisions_by_time ON routing_decisions (decided_at);
     `,
   },
+  {
+    version: 107,
+    sql: `
+      ALTER TABLE todos ADD COLUMN inbox_source TEXT REFERENCES inbox_sources(id);
+      ALTER TABLE todos ADD COLUMN inbox_key TEXT;
+      ALTER TABLE todos ADD COLUMN inbox_hash TEXT;
+      CREATE UNIQUE INDEX todos_inbox_key ON todos(inbox_source, inbox_key) WHERE inbox_source IS NOT NULL;
+      CREATE INDEX todos_inbox_rate ON todos(inbox_source, created_at) WHERE inbox_source IS NOT NULL;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

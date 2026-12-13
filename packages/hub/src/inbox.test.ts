@@ -142,6 +142,67 @@ describe("inbox", () => {
   });
 });
 
+describe("inbox MCP to-dos", () => {
+  const args = { title: "Plant herbs", notes: "Try basil", idempotency_key: "note-1" };
+  const request = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "add_todo", arguments: args } };
+
+  it("creates directly in one POST and preserves the receipt and origin across restart and revocation", async () => {
+    const source = await create("phone");
+    const topics = hub.conversations.list();
+    let changes = 0;
+    const unsubscribe = hub.todos.subscribe(() => { changes++; });
+    const response = await mcp(inboxAssertion, request);
+    expect(response.status).toBe(200);
+    const [todo] = hub.todos.snapshot().todos;
+    expect(todo).toMatchObject({ title: args.title, notes: args.notes, list: null, inboxSource: "phone", sourceTopic: null, topic: null });
+    const receipt = { taskId: todo!.id };
+    expect(await response.json()).toMatchObject({ result: { content: [{ text: JSON.stringify(receipt) }] } });
+    expect(await call("add_todo", args)).toEqual({ data: receipt });
+    expect(changes).toBe(1);
+    unsubscribe();
+    expect(hub.conversations.list()).toEqual(topics);
+    expect(hub.database.connection.prepare("SELECT count(*) AS n FROM turns").get()?.["n"]).toBe(0);
+    hub.todos.edit(todo!.id, { title: "Edited" });
+    await hub.close();
+    hub = await launch();
+    expect(await call("add_todo", args)).toEqual({ data: receipt });
+    expect(await call("add_todo", { ...args, title: "Changed" })).toHaveProperty("error");
+    await owner(`/api/inbox/sources/${source.id}/revoke`, {});
+    expect((await mcp(inboxAssertion, request)).status).toBe(403);
+    expect(await (await owner("/api/todos")).json()).toMatchObject({ todos: [{ title: "Edited", inboxSource: "phone" }] });
+  });
+
+  it("validates fields and resolves list names and due dates without exposing other lists", async () => {
+    await create();
+    const list = hub.todos.addList("Garden");
+    for (const patch of [{ title: " " }, { title: "a".repeat(241) }, { notes: "b".repeat(8001) }, { due: "tomorrow" },
+      { idempotency_key: "" }, { idempotency_key: "x".repeat(257) }, { owner_requested: true }]) {
+      expect(await call("add_todo", { ...args, ...patch })).toHaveProperty("error");
+    }
+    expect(await call("add_todo", { ...args, list: "Unknown" })).toHaveProperty("error", expect.not.stringContaining("Garden"));
+    expect(await call("add_todo", { ...args, list: "garden", due: "2027-04-10T15:05" })).toHaveProperty("data.taskId");
+    expect(await call("add_todo", { title: "All day", idempotency_key: "2", due: "2027-04-11" })).toHaveProperty("data.taskId");
+    expect(hub.todos.snapshot().todos).toMatchObject([
+      { date: "2027-04-11", time: null, list: null, notes: "" },
+      { date: "2027-04-10", time: "15:05", list: list.id },
+    ]);
+  });
+
+  it("scopes keys and the rolling limit to each source and allows retries at the limit", async () => {
+    await create();
+    const other = await serviceAssertion((await create("other")).clientId);
+    const first = await call("add_todo", args);
+    for (let i = 1; i < 60; i++) expect(await call("add_todo", { ...args, idempotency_key: String(i) })).toHaveProperty("data.taskId");
+    const next = { ...args, idempotency_key: "next" };
+    expect(await call("add_todo", next)).toHaveProperty("error", expect.stringContaining("60 to-dos"));
+    expect(await call("add_todo", args)).toEqual(first);
+    expect(await call("add_todo", args, other)).toHaveProperty("data.taskId");
+    clock.advance(60001);
+    expect(await call("add_todo", next)).toHaveProperty("data.taskId");
+    expect(hub.todos.snapshot().todos).toHaveLength(62);
+  });
+});
+
 describe("inbox MCP transfers", () => {
   it("negotiates Streamable HTTP and lists tools only for valid active inbox sources", async () => {
     const list = { jsonrpc: "2.0", id: 1, method: "tools/list" };
@@ -163,7 +224,7 @@ describe("inbox MCP transfers", () => {
     expect((await fetch(`${base()}/inbox/mcp`, { headers: { "cf-access-jwt-assertion": inboxAssertion, accept: "text/event-stream" } })).status).toBe(405);
     const listed = await mcp(inboxAssertion, list, { "mcp-protocol-version": "2025-06-18" });
     const { result } = await listed.json() as { result: { tools: { name: string }[] } };
-    expect(result.tools.map(({ name }) => name)).toEqual(["send_files", "begin_upload", "upload_part", "finish_upload"]);
+    expect(result.tools.map(({ name }) => name)).toEqual(["send_files", "begin_upload", "upload_part", "finish_upload", "add_todo"]);
     failRemoval = true;
     await owner(`/api/inbox/sources/${source.id}/revoke`, {});
     expect((await mcp(inboxAssertion, list)).status).toBe(403);
@@ -363,7 +424,10 @@ describe("OAuth MCP transfers", () => {
     expect((await mcp(token, listTools, { origin: "https://elsewhere.example" }, "/mcp")).status).toBe(403);
     const listed = await mcp(token, listTools, {}, "/mcp");
     expect(listed.status).toBe(200);
-    expect(await listed.json()).toEqual(await (await mcp(inboxAssertion, listTools)).json());
+    const { result } = await listed.json() as { result: { tools: { name: string }[] } };
+    expect(result.tools.map(({ name }) => name)).toEqual(["send_files", "begin_upload", "upload_part", "finish_upload"]);
+    expect(await call("add_todo", { title: "Idea", idempotency_key: "1" }, token, "/mcp")).toHaveProperty("error");
+    expect(hub.todos.snapshot().todos).toHaveLength(0);
     expect((await mcp(token, listTools)).status).toBe(403);
     expect((await post(token)).status).toBe(403);
     expect((await fetch(`${base()}/api/transfer`, { headers: { "cf-access-jwt-assertion": token } })).status).toBe(403);

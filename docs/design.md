@@ -40,7 +40,7 @@ With Access audiences configured, the front door is Cloudflare Access on the exi
 The host's own application admits only the owner, signed in with Google.
 A second application for the path `runner` admits only service tokens the hub made for machines, through one Service Auth policy, so a machine's token never reaches the owner's pages and the owner's sign-in never reaches the runners' paths.
 A third application for the path `inbox` admits only service tokens tagged for inbox sources, and the hub checks the source identity and its separate audience on that path.
-The same application protects `/inbox/message` for text notices and `/inbox/mcp` for file sends from desktop agents.
+The same application protects `/inbox/message` for text notices and `/inbox/mcp` for file sends and direct to-do creation from devices.
 A fourth application for `/mcp` uses Cloudflare Managed OAuth and admits only the owner's email.
 The hub requires that application's own signed Access assertion and the owner identity on `/mcp`, and the endpoint is disabled when its audience is unset.
 Cloudflare handles OAuth discovery, client registration, authorization and token issuance.
@@ -1060,8 +1060,8 @@ The transfer tab is a private store independent of topics.
 Entries retain their exact text and files until deleted.
 Files are uploaded in parts to the hub's private data volume, outside the brain's mounts.
 Device and MCP uploads allow 100 MiB per file and 30 files per entry.
-Desktop agents use the stateless Streamable HTTP MCP endpoint at `/inbox/mcp`, with the inbox Access assertion and an active inbox source for every request.
-OAuth clients such as ChatGPT and Claude web use `/mcp` for the same tools and share the `OAuth MCP` source label, idempotency keys and limits.
+Devices use the stateless Streamable HTTP MCP endpoint at `/inbox/mcp`, with the inbox Access assertion and an active inbox source for every request.
+OAuth clients such as ChatGPT and Claude web use `/mcp` for the file transfer tools only and share the `OAuth MCP` source label, idempotency keys and limits.
 Each successful send creates one entry labelled with its source name and stores an optional note of up to 2,000 characters.
 `send_files` accepts up to 1 MiB of file data inline, while `begin_upload`, `upload_part` and `finish_upload` accept parts of up to 8 MiB before base64 encoding.
 The hub records each send by source and idempotency key and limits each source to 60 new sends per minute and two pending multipart uploads.
@@ -1514,6 +1514,11 @@ A changed arrangement cannot be started from its older card.
 
 - 设置 includes 历史 and 记忆.
 - 灵感 stores personal to-dos and lists in the hub, including in the local edition.
+  An active inbox source can send a single JSON-RPC `tools/call` POST to `/inbox/mcp` with the inbox Access assertion and tool name `add_todo`, without initialization or a session.
+  Arguments are a required `title` of up to 240 characters, a required `idempotency_key` of 1 to 256 characters, optional `notes` of up to 8,000 characters, an optional open `list` name (default Inbox) and an optional `due` ISO date or date-time in hub time or with an explicit offset.
+  The hub accepts 60 new to-dos per minute per source independently of transfers, returns the original `taskId` for matching retries and rejects a key reused with different arguments.
+  The list and details show the source name even after revocation.
+  These tasks use the usual live updates, TickTick sync and reminder settings without writing a topic message, entering routing or starting a brain turn.
   Quick entry and editing use the owner API without a brain or worker call.
   The hub's WebSocket tells open pages when to refresh their to-dos.
   今天 shows due and overdue open to-dos, 计划 groups future items by day, and 收件箱 holds open items without a list.

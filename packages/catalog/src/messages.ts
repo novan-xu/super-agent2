@@ -509,6 +509,7 @@ export const messages = {
   "todo.overdue": "已逾期",
   "todo.handoff": "交给大脑",
   "todo.openTopic": "打开话题",
+  "todo.inboxSource": "来源：{name}",
   "todo.sourceTopic": "来源话题",
   "todo.handoff.list": "清单：{list}",
   "todo.handoff.date": "日期：{date}",
