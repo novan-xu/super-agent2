@@ -82,6 +82,7 @@ export function PageFrame({ view, bare = false, heading, back, subtitle, fill, a
       <PhoneMenuButton />
       <div className={hideTitle ? "sr-only" : "top-title"}>
         {back}
+        {view === "todos" && !hideTitle ? <Icon name={todos.icon} /> : null}
         <h1>{heading ?? titleOf(view)}</h1>
         {subtitle == null ? null : <><span className="muted">/</span><span className="muted top-sub">{subtitle}</span></>}
       </div>

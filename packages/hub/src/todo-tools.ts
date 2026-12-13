@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { Clock } from "./clock.js";
 import { text } from "@super-agent2/catalog";
 import { pagePath, type Todo, TodoDate, TodoId, type TodoList, TodoListName, TodoTitle, todoTools } from "@super-agent2/protocol";
 import { CronDate } from "cron-parser";
@@ -15,6 +17,14 @@ const AddTodo = z.strictObject({
   notes: z.string().max(8000).optional(),
   remind: z.literal(true).optional().describe("Set when the owner asks for a reminder at the due time. Requires a date and time. The hub's notification setting applies."),
 });
+const InboxTodo = AddTodo.omit({ owner_requested: true, remind: true }).extend({
+  idempotency_key: z.string().min(1).max(256).describe("Reuse this key only for retries of the same to-do."),
+});
+export const inboxTodoDefinition = {
+  name: "add_todo",
+  description: "Create a built-in to-do without starting a conversation. Returns the task ID.",
+  inputSchema: z.toJSONSchema(InboxTodo, { io: "input" }),
+};
 const TodoLookup = z.strictObject({
   query: z.string().trim().min(1).max(1000).optional().describe("Search task titles and notes. Omit to list available lists."),
   offset: z.number().int().nonnegative().default(0),
@@ -63,11 +73,12 @@ function dueFields(due: string | null, timeZone: string): { date: string | null;
 const inbox = text("todo.view.inbox");
 const fold = (value: string) => value.normalize("NFC").toLowerCase();
 
-function listOf(lists: readonly TodoList[], name: string | undefined): TodoList | null {
+function listOf(lists: readonly TodoList[], name: string | undefined, showLists = true): TodoList | null {
   if (name === undefined) return null;
   const matches = lists.filter((list) => !list.archived && fold(list.name) === fold(name));
   if (matches.length === 1) return matches[0]!;
   if (matches.length === 0 && (fold(name) === "inbox" || name === inbox)) return null;
+  if (!showLists) throw new TodoToolError("Provide a unique open list name or omit list to use Inbox.");
   const available = [inbox, ...lists.filter((list) => !list.archived).map((list) => list.name)];
   throw new TodoToolError(`${matches.length === 0 ? "No open built-in list has that name." : "More than one open built-in list has that name."} Available lists: ${available.join(", ")}.`);
 }
@@ -81,6 +92,27 @@ function describe(todo: Todo, lists: readonly TodoList[]) {
     time: todo.time,
     done: todo.doneAt !== null,
     url: pagePath({ view: "todos", todo: todo.id }),
+  };
+}
+
+export function createInboxTodo(database: HubDatabase, clock: Clock, todos: Todos) {
+  const previous = database.connection.prepare("SELECT id, inbox_hash FROM todos WHERE inbox_source = ? AND inbox_key = ?");
+  const recent = database.connection.prepare("SELECT count(*) AS n FROM todos WHERE inbox_source = ? AND created_at > ?");
+  return (source: string, raw: unknown) => {
+    const { idempotency_key: key, ...input } = InboxTodo.parse(raw);
+    const hash = createHash("sha256").update(JSON.stringify(input)).digest("hex");
+    const found = previous.get(source, key);
+    if (found !== undefined) {
+      if (found["inbox_hash"] !== hash) throw new TodoToolError("This idempotency key is already in use for another to-do.");
+      return { taskId: found["id"] };
+    }
+    if (Number(recent.get(source, clock.now() - 60_000)?.["n"]) >= 60) {
+      throw new TodoToolError("This source can add at most 60 to-dos per minute.");
+    }
+    const due = dueFields(input.due ?? null, database.ticketTimeZone);
+    const list = listOf(todos.lists(), input.list, false);
+    const todo = todos.add({ title: input.title, notes: input.notes ?? "", list: list?.id ?? null, ...due }, { source, key, hash });
+    return { taskId: todo.id };
   };
 }
 

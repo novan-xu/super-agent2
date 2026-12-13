@@ -5,6 +5,8 @@ import type { Clock } from "./clock.js";
 import type { ConversationService } from "./conversations.js";
 import type { HubDatabase } from "./database.js";
 import { createInboxTransfers } from "./inbox-transfers.js";
+import { createInboxTodo } from "./todo-tools.js";
+import type { Todos } from "./todos.js";
 import type { PushService } from "./push-service.js";
 
 const Source = z.object({ id: z.string(), name: z.string(), client_id: z.string(), token_id: z.string(), topic: z.string().nullable() });
@@ -13,7 +15,7 @@ export const InboxName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/);
 export const InboxMessage = z.object({ text: z.string().min(1).max(16000).refine((value) => value.trim() !== ""), title: z.string().max(200).optional(), link: z.url().max(2048).refine((value) => /^https?:\/\//i.test(value)).optional() }).strict();
 export type InboxMessage = z.infer<typeof InboxMessage>;
 
-export function createInbox(options: { database: HubDatabase; clock: Clock; conversations: ConversationService; tokens?: AccessServiceTokens | undefined; push?: PushService | undefined }) {
+export function createInbox(options: { database: HubDatabase; clock: Clock; todos: Todos; conversations: ConversationService; tokens?: AccessServiceTokens | undefined; push?: PushService | undefined }) {
   const db = options.database.connection;
   const rates = new Map<string, number[]>();
   const activeSource = db.prepare("SELECT * FROM inbox_sources WHERE client_id = ? AND kind = 'service' AND revoked_at IS NULL");
@@ -25,6 +27,7 @@ export function createInbox(options: { database: HubDatabase; clock: Clock; conv
   return {
     sourceFor,
     oauthSource,
+    addTodo: createInboxTodo(options.database, options.clock, options.todos),
     transfer: createInboxTransfers(options.database, options.clock),
     list: () => db.prepare("SELECT id, name FROM inbox_sources WHERE kind = 'service' AND revoked_at IS NULL ORDER BY name").all(),
     create: async (name: string) => {

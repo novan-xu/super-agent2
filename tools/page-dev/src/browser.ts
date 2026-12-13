@@ -1345,7 +1345,7 @@ async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise
   const labels = await drawer.locator(".phone-drawer-label").allTextContents();
   await page.keyboard.press("Escape");
   await drawer.waitFor({ state: "hidden" });
-  if (labels.join("|") !== "对话|工单|待办|流程|其他|远程控制|设置" || await page.locator(".workspace-pane, .workspace-mode").count() !== 0) {
+  if (labels.join("|") !== "对话|工单|灵感|流程|其他|远程控制|设置" || await page.locator(".workspace-pane, .workspace-mode").count() !== 0) {
     throw new Error("Phone navigation is missing main destinations or shows the desktop workspace");
   }
   const paths = await page.locator(".more-nav a").evaluateAll((links) => links.map((link) => link.getAttribute("href")).sort());
@@ -1496,7 +1496,7 @@ async function checkWorkspaceAppearance(page: Page): Promise<void> {
     await page.waitForFunction((theme) => document.documentElement.dataset["theme"] === theme, colorScheme);
     for (const width of [1440, 1280, 1024, 768]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const label of ["工单", "待办", "流程"]) {
+      for (const label of ["工单", "灵感", "流程"]) {
         await page.locator(`.side a[title="${label}"]`).click();
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         const problems = await page.evaluate(() => {
@@ -2720,22 +2720,22 @@ function panePageProblems(index: number): string[] {
   };
   const todos = pane.querySelector(".todos-page");
   if (visible(todos)) {
-    if (todos.scrollWidth > todos.clientWidth + 1) problems.push("待办 overflows its pane");
+    if (todos.scrollWidth > todos.clientWidth + 1) problems.push("灵感 overflows its pane");
     const sidebar = todos.querySelector(".todo-sidebar");
     const content = todos.querySelector(".todo-content");
-    if (sidebar !== null && content !== null && overlap(box(sidebar), box(content))) problems.push("待办 navigation overlaps the list");
+    if (sidebar !== null && content !== null && overlap(box(sidebar), box(content))) problems.push("灵感 navigation overlaps the list");
     const nav = [...todos.querySelectorAll(".todo-views a, .todo-list-links a, .todo-list-picker, .todo-list-manage")].filter(visible);
-    separate("待办 navigation", nav);
-    for (const item of nav) if (!inside(box(item), area)) problems.push(`待办 ${label(item)} leaves the pane`);
+    separate("灵感 navigation", nav);
+    for (const item of nav) if (!inside(box(item), area)) problems.push(`灵感 ${label(item)} leaves the pane`);
     const heading = todos.querySelector(".todo-heading");
-    if (visible(todos.querySelector(".todo-list-picker")) && visible(heading) && heading.getAttribute("data-detail") !== "true" && box(heading).width > 1) problems.push("待办 repeats the selected view as a heading");
+    if (visible(todos.querySelector(".todo-list-picker")) && visible(heading) && heading.getAttribute("data-detail") !== "true" && box(heading).width > 1) problems.push("灵感 repeats the selected view as a heading");
     for (const row of todos.querySelectorAll(".todo-row")) {
       const parts = [...row.querySelectorAll(":scope > .todo-check, :scope > .todo-copy, :scope > .todo-topic, :scope > .todo-grip")].filter(visible);
-      separate("待办 row", parts);
-      for (const part of parts) if (!inside(box(part), box(row))) problems.push(`待办 row part ${label(part)} leaves its row`);
+      separate("灵感 row", parts);
+      for (const part of parts) if (!inside(box(part), box(row))) problems.push(`灵感 row part ${label(part)} leaves its row`);
       const check = row.querySelector(".todo-check");
       const title = row.querySelector(".todo-title");
-      if (check !== null && title !== null && box(title).left - box(check).right > 16) problems.push(`待办 row leaves a ${(box(title).left - box(check).right).toFixed(0)}px gutter before the title`);
+      if (check !== null && title !== null && box(title).left - box(check).right > 16) problems.push(`灵感 row leaves a ${(box(title).left - box(check).right).toFixed(0)}px gutter before the title`);
     }
   }
   const flows = pane.querySelector(".flows");
@@ -2830,7 +2830,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
     await page.locator(".conv-main .composer").first().waitFor();
     for (const width of [1280, 1920]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const label of ["工单", "待办"]) {
+      for (const label of ["工单", "灵感"]) {
         await page.locator(`.side a[title="${label}"]`).click();
         await panes.first().locator(".conversation-header").waitFor();
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -2986,7 +2986,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
         [(current: Browser) => checkLegacyScheduleProposals(current, url, fixture), "Legacy schedule proposals confirmed at both widths"],
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
-        [(current: Browser) => checkPanePages(current, url), "待办 and 流程 passed in every split-pane width at 1280px and 1920px"],
+        [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],
       ] as const;
       for (const [check, passed] of checks) {
         try {

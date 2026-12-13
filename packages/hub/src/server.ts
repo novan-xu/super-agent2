@@ -506,7 +506,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       if (path === "/inbox/mcp") {
         const { inbox } = options;
         const { clientId } = verified.identity;
-        await serveInboxMcp({ request, response, inbox, source: () => inbox.sourceFor(clientId),
+        await serveInboxMcp({ request, response, inbox, source: () => inbox.sourceFor(clientId), addTodo: inbox.addTodo,
           allowedOrigin: request.headers.origin === undefined || isSameOrigin(request), changed: transferChanged, push: options.push });
         return;
       }
