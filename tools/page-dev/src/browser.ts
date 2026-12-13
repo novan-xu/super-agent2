@@ -1724,7 +1724,6 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   const plants = "demo/plant-log";
   const other = "demo/empty-project-for-pane-links";
   const key = (repository: string | null | undefined) => repository === undefined ? "all" : repository === null ? "daily" : `repo:${repository.toLowerCase()}`;
-  const pickCode = (repository: string | null | undefined) => code.locator(`.repository-tab[data-key="${key(repository)}"]`).click();
   const codeProject = async (repository: string | null | undefined) => {
     await code.locator(`.repository-tab[aria-selected="true"][data-key="${key(repository)}"]`).waitFor();
   };
@@ -1743,7 +1742,8 @@ async function checkLinkedWorkspace(page: Page, fixture: LayoutFixture): Promise
   await code.locator(".topic-picker-button").waitFor();
   await pickProject(board, undefined);
   await codeProject(undefined);
-  await pickCode(garden);
+  await code.locator(`.repository-row[data-project="${key(garden)}"] .repository-row-link`).click();
+  await codeProject(garden);
   await expectProject(board, garden);
   await pickProject(board, null);
   await codeProject(null);
