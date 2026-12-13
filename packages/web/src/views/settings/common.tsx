@@ -2,6 +2,7 @@ import { text } from "@super-agent2/catalog";
 import type {
   GitHubAccount,
   MachineAdded,
+  MachineAllowance,
   MachineLoadSettings,
   MachineRevoked,
   MachineSystem,
@@ -21,6 +22,7 @@ export interface SettingsActions {
   readonly addMachine: (name: string, system: MachineSystem) => Promise<MachineAdded | { readonly refused: string } | undefined>;
   readonly revokeMachine: (name: string) => Promise<MachineRevoked | undefined>;
   readonly setMachineStorage: (name: string, storage: StorageSettings) => Promise<boolean>;
+  readonly setMachineAllowance: (name: string, change: MachineAllowance) => Promise<boolean>;
   readonly setMachineLoad: (limits: MachineLoadSettings) => Promise<boolean>;
   readonly setTodoReminders: (change: TodoReminderChange) => Promise<boolean>;
   readonly setPushCategories: (change: PushCategoryChange) => Promise<boolean>;

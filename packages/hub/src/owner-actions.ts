@@ -1,7 +1,7 @@
 import {
   AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
-  type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineLoadSettings, MachineName, MemoryText,
+  type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
@@ -396,6 +396,12 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     waiting?.refresh();
     return ok({ name: name.data, accessToken: outcome.accessToken });
   }, { enabled: () => admin !== undefined });
+  add("hub_settings", "machine_allowance", "PUT", "/api/machines/:machine/allowance", MachineAllowance, ({ machine }, given) => {
+    const name = MachineName.safeParse(machine);
+    if (!name.success) return bad();
+    if (settings === undefined || !runners?.setAllowanceMode(name.data, given.mode)) return missing();
+    return ok(settings.snapshot());
+  });
   add("hub_settings", "machine_storage", "PUT", "/api/machines/:machine/storage", StorageSettings, ({ machine }, given) => {
     const name = MachineName.safeParse(machine);
     if (!name.success) return bad();

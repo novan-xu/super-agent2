@@ -63,6 +63,7 @@ export interface Runners {
   recheckPrograms(machine?: string): void;
   onBattery(machine: string): boolean;
   report(machine: string): MachineReport | undefined;
+  setAllowanceMode(machine: string, mode: Machine["allowanceMode"]): boolean;
   setStorage(machine: string, storage: StorageSettings): boolean;
   setLocalProjects(source: (machine: string) => LocalProjectTarget[]): void;
   setFlowWatches(source: (machine: string) => FlowWatch[], arrived: (machine: string, arrival: FlowArrival) => void): void;
@@ -135,30 +136,35 @@ export function createRunners(options: RunnersOptions): Runners {
   };
   const now = options.now ?? Date.now;
   const fallbackDelay = options.allowanceFallbackMilliseconds ?? allowanceFallbackDelay;
-  let readerSeenAt = machines.list()
-    .filter((machine) => machine.revokedAt === null && readsAllowance(machine.report))
-    .reduce<number | undefined>((latest, machine) => Math.max(latest ?? 0, machine.lastSeenAt ?? 0), undefined);
+  const disabledReaders = new Set<string>();
+  const readerSeenAt = new Map<string, number>();
+  for (const machine of machines.list()) {
+    if (machine.allowanceMode === "off") disabledReaders.add(machine.name);
+    else if (machine.revokedAt === null && readsAllowance(machine.report) && machine.lastSeenAt !== null) readerSeenAt.set(machine.name, machine.lastSeenAt);
+  }
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let closing = false;
-  const readerOnline = () => [...links.values()].some((link) => readsAllowance(link.report));
-  const windowsReads = () => !readerOnline() && (readerSeenAt === undefined || now() - readerSeenAt >= fallbackDelay);
+  const primary = (link: Link) => !disabledReaders.has(link.machine.name) && readsAllowance(link.report);
   const updateAllowanceMode = () => {
     clearTimeout(fallbackTimer);
     fallbackTimer = undefined;
     if (closing) return;
-    const read = windowsReads();
+    const online = [...links.values()].some(primary);
+    const remaining = Math.max(...readerSeenAt.values()) + fallbackDelay - now();
     for (const link of links.values()) {
-      if (link.report?.platform !== "win32" || link.allowanceMode === read) continue;
+      if (link.report === undefined) continue;
+      const read = primary(link) || (link.report.platform === "win32" && !disabledReaders.has(link.machine.name) && !online && remaining <= 0);
+      if (link.allowanceMode === read) continue;
       link.allowanceMode = read;
       link.connection.send({ type: "allowance.mode", read });
     }
-    if (!read && !readerOnline() && readerSeenAt !== undefined) {
-      fallbackTimer = setTimeout(updateAllowanceMode, Math.max(1000, readerSeenAt + fallbackDelay - now()));
+    if (!online && remaining > 0) {
+      fallbackTimer = setTimeout(updateAllowanceMode, Math.max(1000, remaining));
       fallbackTimer.unref();
     }
   };
   const left = (link: Link) => {
-    if (readsAllowance(link.report)) readerSeenAt = now();
+    if (primary(link)) readerSeenAt.set(link.machine.name, now());
     updateAllowanceMode();
   };
   const listeners = new Set<() => void>();
@@ -215,6 +221,7 @@ export function createRunners(options: RunnersOptions): Runners {
           createdAt: machine.createdAt,
           lastSeenAt: machine.lastSeenAt,
           report: link?.report ?? machine.report,
+          ...(machine.allowanceMode === "off" ? { allowanceMode: machine.allowanceMode } : {}),
           ...(Object.keys(machine.storage).length === 0 ? {} : { storage: machine.storage }),
           ...(machine.system === null ? {} : { system: machine.system }),
           ...(machine.accessExpiresAt === null ? {} : { accessExpiresAt: machine.accessExpiresAt }),
@@ -266,7 +273,7 @@ export function createRunners(options: RunnersOptions): Runners {
     refreshAllowance: () => {
       let count = 0;
       for (const link of links.values()) {
-        if (link.report !== undefined && link.report.platform !== "android" && (link.report.platform !== "win32" || link.allowanceMode === true)) { link.connection.send({ type: "allowance.refresh" }); count++; }
+        if (link.allowanceMode === true) { link.connection.send({ type: "allowance.refresh" }); count++; }
       }
       return count;
     },
@@ -337,6 +344,16 @@ export function createRunners(options: RunnersOptions): Runners {
       for (const link of links.values()) {
         if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
       }
+    },
+    setAllowanceMode: (name, mode) => {
+      if (!machines.setAllowanceMode(name, mode)) return false;
+      if (mode === "off") {
+        disabledReaders.add(name);
+        readerSeenAt.delete(name);
+      } else disabledReaders.delete(name);
+      updateAllowanceMode();
+      announce();
+      return true;
     },
     setStorage: (name, storage) => {
       if (!machines.setStorage(name, storage)) {

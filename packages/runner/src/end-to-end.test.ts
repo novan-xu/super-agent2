@@ -261,7 +261,7 @@ it("rechecks a changed program without restarting the runner", { timeout: 30000 
     capture: async (_path, args) => args[0] === "--version" ? `codex-cli ${version}` : args[0] === "debug" ? JSON.stringify({ models: [{ slug: version, supported_reasoning_levels: [{ effort: "high" }] }] }) : "",
   };
   const runner = await startRunner(running, token, versionA, prober);
-  await runner.allowanceRead;
+  await runner.probed;
   expect(running.runners.report("pc")?.programs[0]?.version).toBe("1.0.0");
   version = "2.0.0";
   const results = await running.runners.refreshPrograms("pc");

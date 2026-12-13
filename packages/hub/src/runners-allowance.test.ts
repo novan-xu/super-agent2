@@ -57,6 +57,32 @@ function advance(milliseconds: number): void {
 const refreshed = (sent: readonly HubToRunner[]) => sent.filter((message) => message.type === "allowance.refresh").length;
 
 describe("allowance readings on Windows runners", () => {
+  it("excludes disabled machines from refreshes and fallback, including after restart", () => {
+    const hub = startRunners();
+    const laptop = connect("laptop", mac);
+    const pc = connect("pc", windows);
+    expect(hub.setAllowanceMode("laptop", "off")).toBe(true);
+    expect(laptop.modes()).toEqual([true, false]);
+    expect(pc.modes()).toEqual([false, true]);
+    expect(hub.refreshAllowance()).toBe(1);
+    expect(refreshed(laptop.sent)).toBe(0);
+    expect(refreshed(pc.sent)).toBe(1);
+    hub.close();
+    const restarted = startRunners();
+    const fallback = connect("pc", windows);
+    expect(fallback.modes()).toEqual([true]);
+    const air = connect("laptop", mac);
+    expect(air.modes()).toEqual([false]);
+    const mini = connect("mini", mac);
+    expect(mini.modes()).toEqual([true]);
+    expect(fallback.modes()).toEqual([true, false]);
+    expect(restarted.refreshAllowance()).toBe(1);
+    expect(refreshed(mini.sent)).toBe(1);
+    restarted.setAllowanceMode("laptop", "auto");
+    expect(air.modes()).toEqual([false, true]);
+    expect(restarted.refreshAllowance()).toBe(2);
+  });
+
   it("lets Windows runners read when they are the only runners online", () => {
     const hub = startRunners();
     const pc = connect("pc", windows);
@@ -73,7 +99,7 @@ describe("allowance readings on Windows runners", () => {
     const pc = connect("pc", windows);
     const mini = connect("mini", mac);
     expect(pc.modes()).toEqual([true, false]);
-    expect(mini.modes()).toEqual([]);
+    expect(mini.modes()).toEqual([true]);
     expect(hub.refreshAllowance()).toBe(1);
     expect(refreshed(pc.sent)).toBe(0);
     expect(refreshed(mini.sent)).toBe(1);

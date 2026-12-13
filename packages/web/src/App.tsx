@@ -587,6 +587,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       addMachine: (name, system) => controller.addMachine(name, system),
       revokeMachine: (name) => controller.revokeMachine(name),
       setMachineStorage: (name, storage) => controller.setMachineStorage(name, storage),
+      setMachineAllowance: (name, change) => controller.setMachineAllowance(name, change),
       setMachineLoad: (limits) => controller.setMachineLoad(limits),
       setTodoReminders: (settings) => controller.setTodoReminders(settings),
       setPushCategories: (change) => controller.setPushCategories(change),

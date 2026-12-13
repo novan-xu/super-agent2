@@ -5649,3 +5649,13 @@ Powered phones answer a hub ping every 50 seconds, leaving ten seconds of margin
 Program probes run on powered startup, power restoration and explicit requests.
 Android skips the balance and usage queries that dsh and Antigravity use to establish sign-in and reports those programs as unavailable.
 Assuming a valid account from the installed executable could route a job to a signed-out worker.
+
+## 2026-12-13 — Per-machine allowance reading (#679)
+
+- **Chosen:** Give each desktop machine 自动 and 关闭, and set the existing macbook-air to 关闭 in a one-time migration.
+  The hub sends the effective mode on connection and on changes, and runners wait for permission before reading.
+  Android always shows 关闭.
+- **Why:** The laptop saves battery while still reporting load and accepting work.
+  A one-time change lets the owner restore automatic reads later, and the Windows fallback still covers an absent mac-mini.
+- **Other options:** A forced-on mode could bypass the Windows fallback and open unwanted console windows.
+  A manual rollout step could leave the laptop reading until someone changes its setting.

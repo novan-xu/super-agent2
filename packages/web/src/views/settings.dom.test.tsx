@@ -19,6 +19,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
     addMachine: vi.fn(async () => undefined),
     revokeMachine: vi.fn(async () => undefined),
     setMachineStorage: vi.fn(async () => true),
+    setMachineAllowance: vi.fn(async () => true),
     setMachineLoad: vi.fn(async () => true),
     setTodoReminders: vi.fn(async () => true),
     setPushCategories: vi.fn(async () => true),
@@ -97,6 +98,13 @@ it("groups the sections in the side navigation and marks the open one", async ()
   expect(routes).toEqual([{ view: "settings", section: "appearance" }]);
   expect(nav.querySelector('[aria-current="page"]')?.getAttribute("href")).toBe("/settings/appearance");
   expect(heading()).toBe(text("settings.section.appearance"));
+});
+
+it("turns off allowance reading for the selected machine", async () => {
+  const actions = await show({ view: "settings", section: "machines", detail: "mac" }, settingsSnapshot({ machines: [machine] }));
+  const off = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent === text("machine.allowance.off"));
+  await act(async () => off!.click());
+  expect(actions.setMachineAllowance).toHaveBeenCalledWith("mac", { mode: "off" });
 });
 
 it("opens a machine as a sub-page and returns to the list from the crumb", async () => {

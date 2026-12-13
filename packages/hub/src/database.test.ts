@@ -18,6 +18,25 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
+  it("disables allowance reads only for the existing macbook-air during upgrade", () => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 109) });
+    prior.connection.exec(`
+      INSERT INTO machines (name, token_hash, access_client_id, created_at)
+        VALUES ('macbook-air', 'air', 'air.access', 0), ('mac-mini', 'mini', 'mini.access', 0);
+    `);
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT name, allowance_mode FROM machines ORDER BY name").all()).toEqual([
+        { name: "mac-mini", allowance_mode: "auto" },
+        { name: "macbook-air", allowance_mode: "off" },
+      ]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it("upgrades existing ticket version triggers without counting worker progress", () => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 91) });

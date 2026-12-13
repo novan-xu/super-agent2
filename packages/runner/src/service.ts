@@ -55,7 +55,6 @@ export interface RunnerService {
   readonly works: Works;
   readonly updater: Updater | undefined;
   readonly probed: Promise<void>;
-  readonly allowanceRead: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -395,7 +394,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const timer = phone ? undefined : setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? 6 * 60 * 60 * 1000);
   timer?.unref();
   let reading: Promise<void> | undefined;
-  let readsAllowance = !phone && platform !== "win32";
+  let readsAllowance = false;
   let lastAllowanceRead: number | undefined;
   const readAllowance = (): Promise<void> => {
     if (!readsAllowance) return Promise.resolve();
@@ -468,34 +467,24 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     if (battery) log("On battery, staying offline");
   }
   requestAllowance = () => { void probed.then(readAllowance).catch(() => undefined); };
-  const allowanceRead = probed.then(readAllowance).catch((error: unknown) => log(`Could not read the allowance: ${error instanceof Error ? error.message : String(error)}`));
   const allowanceInterval = options.allowanceMilliseconds ?? 10 * 60 * 1000;
   let allowanceTimer: ReturnType<typeof setInterval> | undefined;
-  const scheduleAllowance = () => {
+  setAllowanceMode = (read) => {
+    if (phone || read === readsAllowance || closed) return;
+    readsAllowance = read;
+    log(read ? "Hub enabled allowance reading" : "Hub disabled allowance reading");
     clearInterval(allowanceTimer);
     allowanceTimer = undefined;
-    if (!readsAllowance || closed) return;
-    allowanceTimer = setInterval(() => {
-      void readAllowance().catch(() => undefined);
-    }, allowanceInterval);
+    if (!read) return;
+    if (lastAllowanceRead === undefined || now() - lastAllowanceRead >= allowanceInterval) requestAllowance();
+    allowanceTimer = setInterval(requestAllowance, allowanceInterval);
     allowanceTimer.unref();
-  };
-  scheduleAllowance();
-  setAllowanceMode = (read) => {
-    if (platform !== "win32" || read === readsAllowance || closed) return;
-    readsAllowance = read;
-    log(read
-      ? "No macOS or Linux runner is online, so this Windows runner reads the allowance"
-      : "A macOS or Linux runner is online, so this Windows runner stops reading the allowance");
-    scheduleAllowance();
-    if (read && (lastAllowanceRead === undefined || now() - lastAllowanceRead >= allowanceInterval)) requestAllowance();
   };
   return {
     link,
     works,
     updater,
     probed,
-    allowanceRead,
     close: async () => {
       closed = true;
       ready = false;
