@@ -18,12 +18,14 @@ import {
   guidanceRefusal,
   isLocalProjectId,
   type LocalProject,
+  loadQueueReason,
   localRunText,
   type LoopFailure,
   mergedIssueNumbers,
   openIssueNumbers,
   openPullRequest,
   mergedCommit,
+  phoneQueueReason,
   type ProgramId,
   routeProvider,
   requiredMachineFor,
@@ -67,7 +69,7 @@ import type { TicketTurn } from "./ticket-versions.js";
 import { intervalTicker, type Ticker } from "./verification.js";
 import type { ContributorWaves } from "./contributor.js";
 
-export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "subscribe">;
+export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "onBattery" | "subscribe">;
 
 export interface WorkServiceOptions {
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
@@ -701,14 +703,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }
       if (report !== undefined && !acceptsTicket(ticket, report.platform)) continue;
       const loaded = report?.load?.high === true;
-      const phoneAdmission = report?.platform === "android" ? report.phoneAdmission : undefined;
-      const phoneReason = phoneAdmission === "travel" ? `${attempt.machine} is in travel mode.`
-        : phoneAdmission === "local" ? `${attempt.machine} is reserved for local use.` : null;
+      const phoneReason = ticket.platform === "android"
+        ? phoneQueueReason(attempt.machine, runners.onBattery(attempt.machine) ? "battery" : report?.phoneAdmission)
+        : null;
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
       const reason = missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
         ? holdReason(ticket, holder)
-        : loaded ? `${attempt.machine} is under high load. Work starts when its load falls.` : phoneReason;
+        : loaded ? loadQueueReason(attempt.machine) : phoneReason;
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
@@ -2007,6 +2009,15 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   let stopTicker: (() => void) | undefined;
 
   runners.bindWork({
+    readyToDisconnect: (machine) => {
+      drain();
+      if (closed) return true;
+      if ([...fetching.values()].some((pending) => pending.machine === machine)) return false;
+      for (const row of selectActiveOn.all(machine).map((value) => Attempt.parse(value))) {
+        if (row.state === "preparing" && row.last_seq === 0) defer(machine, row.ticket_id, row.attempt);
+      }
+      return true;
+    },
     deferred: (machine, message) => {
       drain();
       if (closed || runners.report(machine)?.platform !== "android") return;

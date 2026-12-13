@@ -154,6 +154,10 @@ async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     case "allowance": {
+      if (process.platform === "android") {
+        say("[]");
+        return 0;
+      }
       const loaded = loadConfig(readSettingsFile(files.settings) ?? {});
       const prober = systemProber({ environment: process.env, cwd: files.probe });
       const programs = await probePrograms(programDefinitions(loaded.ok ? loaded.config.models : {}), prober);

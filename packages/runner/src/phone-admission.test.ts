@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { startPhoneAdmission, type PhoneAdmissionOptions } from "./phone-admission.js";
 
-const Reply = z.object({ ok: z.boolean(), travel: z.boolean(), lease: z.object({ generation: z.uuid(), state: z.string(), expires: z.number() }).nullable() });
+const Reply = z.object({ ok: z.boolean(), external: z.boolean(), travel: z.boolean(), lease: z.object({ generation: z.uuid(), state: z.string(), expires: z.number() }).nullable() });
 let home: string;
 let now = 0;
 let groupGone = false;
@@ -24,6 +24,7 @@ beforeEach(() => {
 afterEach(async () => {
   await phone?.close();
   phone = undefined;
+  vi.useRealTimers();
   rmSync(home, { recursive: true, force: true });
 });
 const open = async (overrides: Partial<PhoneAdmissionOptions> = {}) => startPhoneAdmission({
@@ -80,22 +81,48 @@ it("keeps one authority and fences a surviving lease on restart while preserving
   expect(call({ op: "status" })).toMatchObject({ travel: false, lease: null });
 });
 
+it("ticks only during a reservation and cleanup, including a lease fenced by a restart on battery", async () => {
+  vi.useFakeTimers();
+  phone = await open();
+  expect(vi.getTimerCount()).toBe(0);
+  expect(call({ op: "power", external: false })).toMatchObject({ ok: true, external: false });
+  expect(phone.reason()).toBe("battery");
+  call(reserve);
+  expect(vi.getTimerCount()).toBe(1);
+  await phone.close();
+  phone = await open();
+  expect(call({ op: "status" })).toMatchObject({ external: false, lease: { state: "draining" } });
+  expect(vi.getTimerCount()).toBe(1);
+  groupGone = true;
+  vi.advanceTimersByTime(1000);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(call({ op: "status" }).lease).toBeNull();
+});
+
 it.skipIf(process.platform === "win32")("serves a framed request over a private Unix socket", async () => {
   const { listenPhoneSocket } = await import("./phone-socket.js");
   phone = await open({ listen: listenPhoneSocket });
   const path = join(home, "phone", "rpc");
   expect(statSync(path).mode & 0o777).toBe(0o600);
   expect(statSync(join(home, "phone")).mode & 0o777).toBe(0o700);
-  const response = await new Promise<string>((resolve, reject) => {
+  const send = (request: string) => new Promise<string>((resolve, reject) => {
     const socket = createConnection(path, () => {
-      socket.write('{"op":"tra');
-      socket.write('vel","on":true}\n');
+      socket.write(request.slice(0, 8));
+      socket.write(request.slice(8) + "\n");
     });
     let data = "";
     socket.on("data", (part) => { data += part; });
     socket.on("error", reject);
     socket.on("end", () => resolve(data));
   });
-  expect(JSON.parse(response)).toMatchObject({ version: 1, ok: true, travel: true });
-  expect(phone.reason()).toBeDefined();
+  const rpc = async (request: unknown) => Reply.parse(JSON.parse(await send(JSON.stringify(request))));
+  expect(await rpc({ op: "travel", on: true })).toMatchObject({ ok: true, travel: true });
+  expect(await rpc({ op: "power", external: false })).toMatchObject({ ok: true, external: false });
+  expect(await rpc({ op: "status" })).toMatchObject({ ok: true, travel: true, external: false });
+  const { generation } = (await rpc(reserve)).lease!;
+  expect(await rpc({ op: "renew", generation })).toMatchObject({ ok: true, lease: { state: "active" } });
+  expect(await rpc({ op: "release", generation })).toMatchObject({ ok: true, lease: { state: "draining" } });
+  groupGone = true;
+  expect(await rpc({ op: "status" })).toMatchObject({ ok: true, lease: null });
+  expect(phone.reason()).toBe("battery");
 });

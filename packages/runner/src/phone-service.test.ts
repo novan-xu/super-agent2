@@ -17,7 +17,7 @@ const Reply = z.object({
 let runner: RunnerService | undefined;
 afterEach(async () => { await runner?.close(); runner = undefined; });
 
-it.each(["wait", "stop"])("arbitrates both assignment orderings and holds the next slot when the owner chooses %s", async (choice) => {
+it.each(["wait", "stop", "unplug"])("arbitrates both assignment orderings and holds the next slot when the owner chooses %s", async (choice) => {
   const files = runnerFiles(home);
   mkdirSync(home, { recursive: true });
   writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "phone", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
@@ -60,6 +60,11 @@ it.each(["wait", "stop"])("arbitrates both assignment orderings and holds the ne
   gone = false;
   const job = { id: "42:1", title: writingTask(42).title };
   expect(rpc(local)).toMatchObject({ ok: false, jobs: [job] });
+  if (choice === "unplug") {
+    rpc({ op: "power", external: false });
+    expect(sent.items.at(-1)).toMatchObject({ type: "report", machine: { phoneAdmission: "battery", slots: { free: 0 } } });
+    expect(runner.link.connected()).toBe(true);
+  }
   const waiting = rpc({ ...local, op: "wait" }).lease!;
   expect(waiting.state).toBe("waiting");
   hub.message(JSON.stringify({ type: "work.task", task: writingTask(43) }));
@@ -67,13 +72,28 @@ it.each(["wait", "stop"])("arbitrates both assignment orderings and holds the ne
   const handle = await programs.prompted(1);
   expect(rpc({ op: "stopRemote", jobId: "42:2", generation: waiting.generation }).ok).toBe(false);
   expect(handle.closed).toBe(false);
-  if (choice === "wait") {
+  if (choice === "unplug") {
+    expect(rpc({ op: "stopRemote", jobId: job.id, generation: waiting.generation }).ok).toBe(false);
+    expect(handle.closed).toBe(false);
+  }
+  if (choice !== "stop") {
     writeOutput(42, { "result.txt": "Hello, world." }, { text: "result.txt", report: summary });
     handle.emit({ type: "turn.finished", outcome: "completed" });
     await runner.works.idle();
     expect(sent.items).toContainEqual(expect.objectContaining({ ticket: 42, event: expect.objectContaining({ kind: "delivered", outcome: "done" }) }));
     expect(rpc({ op: "renew", generation: waiting.generation })).toMatchObject({ lease: { state: "active" }, jobs: [] });
     expect(free()).toBe(0);
+    if (choice === "unplug") {
+      expect(sent.items.at(-1)).toEqual({ type: "phone.disconnect" });
+      hub.message(JSON.stringify({ type: "work.file", ticket: 42, attempt: 1, name: "result.txt", offset: 0, length: 13 }));
+      await runner.works.idle();
+      expect(sent.items.at(-1)).toMatchObject({ type: "work.file.part", data: Buffer.from("Hello, world.").toString("base64") });
+      hub.close(1000, "on battery");
+      expect(runner.link.connected()).toBe(false);
+      rpc({ op: "power", external: true });
+      hub.open();
+      expect(sent.items.at(-1)).toMatchObject({ type: "hello", machine: { phoneAdmission: "local", slots: { free: 0 } } });
+    }
     return;
   }
   let finish!: () => void;

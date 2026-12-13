@@ -20,6 +20,8 @@ export class FakeRunners implements WorkRunners {
     return true;
   }
 
+  onBattery(): boolean { return false; }
+
   report(machine: string): MachineReport | undefined {
     const total = this.online.get(machine);
     if (total === undefined) {

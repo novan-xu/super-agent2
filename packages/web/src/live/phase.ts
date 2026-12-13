@@ -1,4 +1,5 @@
-import { activeWorkStates, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { text } from "@super-agent2/catalog";
+import { activeWorkStates, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -93,7 +94,7 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
 export type TicketProblem =
   | { readonly kind: "waits"; readonly before: readonly { readonly id: number; readonly code: string | null; readonly title: string | null; readonly state: Ticket["state"] | null }[] }
   | { readonly kind: "beginFailed"; readonly reason: string }
-  | { readonly kind: "queued"; readonly machine: string; readonly highLoad?: boolean }
+  | { readonly kind: "queued"; readonly machine: string; readonly reason?: string }
   | { readonly kind: "providerWaiting" | "pinnedWaiting"; readonly reason: string }
   | { readonly kind: "unreachable"; readonly machine: string; readonly since: number }
   | { readonly kind: "failed"; readonly failure: WorkFailure; readonly reason: string }
@@ -102,6 +103,15 @@ export type TicketProblem =
   | { readonly kind: "verifyFailed"; readonly failures: readonly FailedStep[]; readonly reason: string | null }
   | { readonly kind: "conflicted"; readonly reason: string | null }
   | { readonly kind: "stuck"; readonly round: number; readonly failure: LoopFailureKind; readonly where: string | null; readonly detail: string };
+
+export function queueReason(work: Ticket["work"]): string | null {
+  if (work?.state !== "queued" || work.reason === null) return null;
+  for (const admission of ["battery", "travel", "local"] as const) {
+    if (work.reason === phoneQueueReason(work.machine, admission)) return text(`ticket.queuedPhone.${admission}`, { machine: work.machine });
+  }
+  if (work.reason === loadQueueReason(work.machine)) return text("ticket.queuedForLoad", { machine: work.machine });
+  return work.reason;
+}
 
 export function ticketProblem(ticket: Ticket, known: ReadonlyMap<number, Ticket>): TicketProblem | null {
   const phase = ticketPhase(ticket);
@@ -121,8 +131,11 @@ export function ticketProblem(ticket: Ticket, known: ReadonlyMap<number, Ticket>
       return { kind: "pinnedWaiting", reason: ticket.startBlock?.zh ?? "" };
     case "beginFailed":
       return { kind: "beginFailed", reason: ticket.beginFailure ?? "" };
-    case "queued":
-      return work === null ? null : { kind: "queued", machine: work.machine, ...(work.reason === null ? {} : { highLoad: true }) };
+    case "queued": {
+      if (!work) return null;
+      const reason = queueReason(work);
+      return { kind: "queued", machine: work.machine, ...(reason === null ? {} : { reason }) };
+    }
     case "providerWaiting":
       return work === null ? null : { kind: "providerWaiting", reason: work.reason ?? "" };
     case "unreachable":

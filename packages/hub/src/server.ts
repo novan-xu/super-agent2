@@ -1283,8 +1283,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
     });
   };
 
-  const heartbeat = options.heartbeatMilliseconds ?? 15000;
-
   const serveRunner = (client: WebSocket, machine: Machine): void => {
     const runners = options.runners;
     if (runners === undefined) {
@@ -1314,7 +1312,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       }
       alive = false;
       client.ping();
-    }, heartbeat);
+    }, options.heartbeatMilliseconds ?? (machine.system === "android" ? 50_000 : 15_000));
     timer.unref();
     client.on("close", () => {
       clearInterval(timer);
