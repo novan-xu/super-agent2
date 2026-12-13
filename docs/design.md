@@ -1756,6 +1756,27 @@ The vendor updater is checked while idle even when no new version is available.
 Installations without a verified safe updater are reported; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
 
+For pen.dev work, the hub accepts `pen: true` when filing or importing issues and opening visible, light or scheduled light tasks.
+It also detects `pen.dev`, `Pen.app`, `.pen` and the pencil MCP server in issue and task text and materials.
+The requirement follows the issue through chain changes and repairs.
+The runner checks open issue bodies again at launch in case the instructions changed after filing.
+An agent's `pen` requirement, tool or prompt marks the whole flow, including linked agent modules.
+The hub restricts dispatch to runners reporting a Pen installation in the system or user Applications folder on macOS or the per-user Programs folder on Windows.
+
+Before opening a marked worker, the runner checks the stable manifest from Pen's GitHub release feed and the pending download in the electron-updater cache.
+It starts a closed app and leaves a running current version alone.
+Current workers can share Pen, but an update waits until every other Pen worker on this runner has stopped.
+The runner verifies the package checksum before asking Pen to quit normally so Pen can save documents and ask about unsaved changes.
+A separate Pen window outside the saved tab list, a refusal or a timeout stops preparation with a Chinese message and leaves the save decision to the owner.
+The runner keeps the old installation while applying the signed Mac bundle or the Windows installer.
+If Pen is set to install on quit, the runner waits for that installation to finish instead of starting another installer.
+It checks the new process and fresh version log, waits for Pen to restore its saved desktop tabs and reopens missing local documents.
+A failed update blocks the worker and the runner attempts to restore and relaunch the previous installation without forcing an exit.
+Each brief gives the running version.
+If the feed is unavailable and no newer version is known, the brief and report disclose the fallback to the installed version.
+Set `SUPERAGENT2_PEN_AUTO_UPDATE=0` on a runner to skip release checks on that machine.
+Unmarked work and idle timers never trigger a Pen update.
+
 Runners read the DeepSeek balance through dsh’s own account service, without copying its login.
 The hub marks a balance below `HUB_DEEPSEEK_LOW_BALANCE` as low; the default is 30 in each currency.
 A failed read is unknown and does not clear a previously empty balance.

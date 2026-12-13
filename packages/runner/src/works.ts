@@ -39,6 +39,8 @@ import {
   isNativeImage,
   localRunExpectedFile,
   flowSources,
+  flowUsesPen,
+  mentionsPen,
   runFolderPath,
   parseFlowApproval,
   type MessageWork,
@@ -77,6 +79,8 @@ import type { HeavyJobs } from "./heavy-jobs.js";
 import { type Identity, readIdentity, shimFolder, withoutCredentials, workerEnvironment, writeGhShims } from "./identity.js";
 import { type BranchPullReader, checkHandback, type ClosedIssueReader, type PullRequestReader, readBranchPullWith, readClosedIssuesWith, readPullRequestWith } from "./handback.js";
 import type { Ledger } from "./ledger.js";
+import { systemPen } from "./pen-desktop.js";
+import { createPenGate, type PenDesktop, type PenLease } from "./pen-update.js";
 import { findExecutable } from "./programs.js";
 import { mergeEnvironment } from "./shell.js";
 import { replaceFile } from "./replace-file.js";
@@ -121,6 +125,7 @@ export const workerCodexConfig: Readonly<Record<string, unknown>> = {
 };
 
 export interface WorksOptions {
+  readonly pen?: () => PenDesktop;
   readonly home: string;
   readonly environment: Readonly<Record<string, string | undefined>>;
   readonly send: (message: RunnerToHub) => void;
@@ -271,6 +276,8 @@ interface Work {
   assignment: TaskAssignment | undefined;
   deployment?: DeploymentFile;
   buildAbort?: AbortController;
+  penAbort?: AbortController;
+  pen?: PenLease;
   handle: ProgramHandle | undefined;
   turn: boolean;
   queue: Prompt[];
@@ -287,6 +294,7 @@ interface Work {
 export function createWorks(options: WorksOptions): Works {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
+  const acquirePen = createPenGate(options.pen ?? (() => systemPen(options.environment)), options.environment.SUPERAGENT2_PEN_AUTO_UPDATE !== "0");
   const adapters = options.adapters ?? defaultAdapters;
   const find = options.findProgram ?? ((executable: string) => findExecutable(executable, options.environment, process.platform));
   const run = options.run ?? runProcess;
@@ -557,13 +565,46 @@ export function createWorks(options: WorksOptions): Works {
     work.generation += 1;
     work.stopping = true;
     await closeHandle(work);
+    work.pen?.release();
     work.live = false;
     const succeeded = event.kind === "delivered" && event.outcome !== "failed";
     const note = succeeded ? "" : await restoreAdopted(work);
     work.record = { ...work.record, ended: true };
     save(work);
+    const warning = work.pen?.warning;
+    if (warning && "report" in event && event.report) {
+      event = { ...event, report: { en: event.report.en + "\n" + warning.en, zh: event.report.zh + "\n" + warning.zh } };
+    }
     emit(work, withRestoreNote(event, note));
     changed();
+  };
+
+  const preparePen = async (work: Work, task: WorkTask | TaskAssignment, issueRequiresPen = false) => {
+    const flow = "flow" in task ? task.flow : undefined;
+    const marked = task.pen || issueRequiresPen || mentionsPen(task.title, task.note)
+      || ("task" in task && (mentionsPen(task.task) || task.materials.some((item) => mentionsPen(item.name, item.source, item.text))))
+      || (flow && flowUsesPen(flow.definition, flow.inputs, flow.modules));
+    if (!marked) return true;
+    work.penAbort = new AbortController();
+    const pending = acquirePen(work.penAbort.signal, (detail) => emit(work, { kind: "phase", phase: "preparing", detail }));
+    work.preparing = pending;
+    try {
+      work.pen = await pending;
+      if (work.stopping) {
+        work.pen.release();
+        return false;
+      }
+      emit(work, { kind: "phase", phase: "prepared", detail: work.pen.brief });
+      return true;
+    } catch (error) {
+      const reason = messageOf(error);
+      if (!work.stopping) await end(work, { kind: "failed", failure: "prepare", reason, report: {
+        en: `Pen preparation failed. ${reason}`, zh: `Pen 启动检查失败。请保存文档并检查 Pen 后重试。\n${reason}`,
+      } });
+      return false;
+    } finally {
+      work.preparing = undefined;
+    }
   };
 
   const startTurn = (work: Work, prompt: string, images: readonly PromptImage[] = []) => {
@@ -575,7 +616,7 @@ export function createWorks(options: WorksOptions): Works {
     work.turn = true;
     emit(work, { kind: "phase", phase: "turn", detail: "The worker is working" });
     try {
-      handle.start(prompt, images);
+      handle.start(work.pen ? `${prompt}\n\n${work.pen.brief}` : prompt, images);
     } catch (error) {
       track(work.record.ticket, end(work, { kind: "failed", failure: "program", reason: messageOf(error) }));
     }
@@ -1286,8 +1327,9 @@ export function createWorks(options: WorksOptions): Works {
     });
     const context = issueContext(work, task);
     let closedOutside: number[];
+    let issueRequiresPen = task.issues.some((issue) => mentionsPen(issue.title));
     try {
-      closedOutside = await readClosedIssues(context, context.outstanding);
+      closedOutside = await readClosedIssues(context, context.outstanding, (body) => { issueRequiresPen ||= mentionsPen(body); });
     } catch (error) {
       if (!work.stopping) {
         await end(work, { kind: "failed", failure: "prepare", reason: `Could not check the chain's issues on GitHub: ${messageOf(error)}` });
@@ -1334,6 +1376,7 @@ export function createWorks(options: WorksOptions): Works {
     if (work.stopping) {
       return;
     }
+    if (!await preparePen(work, task, issueRequiresPen) || work.stopping) return;
     const session = task.session ?? work.record.session;
     try {
       openProgram(work, task, session);
@@ -1497,6 +1540,7 @@ ${output}` },
     if (work.stopping) {
       return;
     }
+    if (!await preparePen(work, task) || work.stopping) return;
     const session = task.session ?? work.record.session;
     try {
       openProgram(work, task, session);
@@ -1543,9 +1587,11 @@ ${output}` },
     if (existing?.live === true) {
       existing.stopping = true;
       existing.buildAbort?.abort();
+      existing.penAbort?.abort();
       existing.generation += 1;
       await closeHandle(existing);
       await existing.preparing?.catch(() => undefined);
+      existing.pen?.release();
       existing.live = false;
     }
     const folderOf = task.folder ?? task.ticket;
@@ -1858,9 +1904,11 @@ ${output}` },
     const open = !work.record.ended;
     work.stopping = true;
     work.buildAbort?.abort();
+    work.penAbort?.abort();
     work.generation += 1;
     await closeHandle(work);
     await work.preparing?.catch(() => undefined);
+    work.pen?.release();
     work.live = false;
     changed();
     const restored = open ? await restoreAdopted(work) : "";
@@ -1933,6 +1981,7 @@ ${output}` },
     }
     work.record = { ...work.record, ended: true };
     save(work);
+    work.pen?.release();
     work.live = false;
     changed();
   };
@@ -1945,6 +1994,7 @@ ${output}` },
     work.stopping = true;
     work.generation++;
     work.buildAbort?.abort();
+    work.penAbort?.abort();
     for (const [key, part] of asked) {
       if (!key.startsWith(`${work.record.ticket}:`)) continue;
       asked.delete(key);
@@ -2024,9 +2074,11 @@ ${output}` },
       for (const work of works.values()) {
         work.stopping = true;
         work.buildAbort?.abort();
+        work.penAbort?.abort();
         work.generation += 1;
       }
       await Promise.all([...works.values()].map((work) => closeHandle(work)));
+      for (const work of works.values()) work.pen?.release();
       await Promise.all(tasks.keys());
     },
   };

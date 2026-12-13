@@ -16,7 +16,7 @@ export type PullRequestReader = (repository: string, number: number, environment
 
 type GitHubContext = { readonly repository: string; readonly environment: Readonly<Record<string, string>>; readonly cwd: string };
 
-export type ClosedIssueReader = (context: GitHubContext, numbers: readonly number[]) => Promise<number[]>;
+export type ClosedIssueReader = (context: GitHubContext, numbers: readonly number[], openBody?: (body: string) => void) => Promise<number[]>;
 export type BranchPullReader = (context: GitHubContext, branch: string, issues: readonly number[]) => Promise<number | null>;
 
 const ClosingReferences = z.array(z.looseObject({ number: z.number().int(), url: z.string().optional() })).default([]);
@@ -59,7 +59,7 @@ export function readPullRequestWith(run: ProcessRunner, gh: string): PullRequest
   };
 }
 
-const IssueState = z.object({ state: z.enum(["OPEN", "CLOSED"]) });
+const IssueState = z.object({ state: z.enum(["OPEN", "CLOSED"]), body: z.string().nullish() });
 const BranchPulls = z.array(z.object({
   number: z.number().int().positive(),
   headRepositoryOwner: z.object({ login: z.string() }).nullable(),
@@ -75,9 +75,10 @@ async function readGitHub(run: ProcessRunner, gh: string, context: GitHubContext
 }
 
 export function readClosedIssuesWith(run: ProcessRunner, gh: string): ClosedIssueReader {
-  return async (context, numbers) => {
+  return async (context, numbers, openBody) => {
     const states = await Promise.all(numbers.map(async (number) => {
-      const issue = IssueState.parse(await readGitHub(run, gh, context, ["issue", "view", String(number), "--json", "state"]));
+      const issue = IssueState.parse(await readGitHub(run, gh, context, ["issue", "view", String(number), "--json", openBody ? "state,body" : "state"]));
+      if (issue.state === "OPEN" && issue.body) openBody?.(issue.body);
       return issue.state === "CLOSED" ? [number] : [];
     }));
     return states.flat();
