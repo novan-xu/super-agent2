@@ -2008,6 +2008,15 @@ export const migrations: readonly Migration[] = [
       UPDATE machines SET allowance_mode = 'off' WHERE name = 'macbook-air';
     `,
   },
+  {
+    version: 110,
+    sql: `
+      ALTER TABLE ticket_issues ADD COLUMN phone INTEGER NOT NULL DEFAULT 0 CHECK (phone IN (0, 1));
+      ALTER TABLE ticket_tasks ADD COLUMN phone INTEGER NOT NULL DEFAULT 0 CHECK (phone IN (0, 1));
+      ALTER TABLE ticket_attempts ADD COLUMN phone_serial TEXT;
+      CREATE UNIQUE INDEX active_phone ON ticket_attempts(phone_serial) WHERE phone_serial IS NOT NULL AND state IN ('preparing', 'running');
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

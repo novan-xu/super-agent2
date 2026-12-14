@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mentionsPen, isOpenTicket, ticketReference, WorkEngine, type GitHubAccount, type Ticket } from "@super-agent2/protocol";
+import { mentionsPhone, mentionsPen, isOpenTicket, ticketReference, WorkEngine, type GitHubAccount, type Ticket } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { CredentialSource } from "./credentials.js";
 import type { HubDatabase } from "./database.js";
@@ -141,7 +141,7 @@ export function createFollowUps({ records, tickets, credentials, accountOf, fetc
         const difficulty = previous.difficulty ?? original.difficulty ?? "standard";
         const platform = previous.platform ?? original.platform ?? "any";
         const next = writes.open({
-          repository, issues: [mentionsPen(current.body, comment) ? { ...issue, pen: true } : issue], title: issue.title, summary: issue.summary, kind: given.kind,
+          repository, issues: [{ ...issue, ...(mentionsPen(current.body, comment) ? { pen: true } : {}), ...(mentionsPhone(current.body, comment) ? { phone: true } : {}) }], title: issue.title, summary: issue.summary, kind: given.kind,
           difficulty, platform, conversation: turn.conversation,
         });
         writes.state(next, {

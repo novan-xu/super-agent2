@@ -180,6 +180,14 @@ describe("flow runs", () => {
     expect(air.assignments()).toMatchObject([{ ticket: unpinned.ticket, flow: { flow: unpinned.flow } }]);
   });
 
+  it("holds a flow with a phone agent requirement until USB is available", async () => {
+    const desktop = connectRunner();
+    const flow = confirmedFlow({ ...graph, nodes: graph.nodes.map((node) => node.kind === "agent" ? { ...node, requirements: ["phone"] } : node) });
+    const run = await startRun(flow);
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ phone: true, state: "waiting", startBlock: { en: "No machine reports the phone attached over USB" } });
+    expect(desktop.assignments()).toEqual([]);
+  });
+
   it("waits visibly while the required runner is offline or has no slots", async () => {
     const air = connectRunner("macbook-air");
     hub.machines.add({ name: "mac-mini", accessClientId: "mini.access", system: "macos" });

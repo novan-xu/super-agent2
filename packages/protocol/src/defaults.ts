@@ -1,3 +1,4 @@
+import { attachedPhone, needsPhone } from "./usb-phone.js";
 import { z } from "zod";
 import { type EngineContext, noEngineContext } from "./providers.js";
 import { MachinePlatform, type MachineStatus, onBattery, ProgramId, ProgramModel, programIsConfigured } from "./runner.js";
@@ -86,6 +87,7 @@ export type EngineOffer = z.infer<typeof EngineOffer>;
 
 export const MachineChoice = z.object({
   pen: z.literal(true).optional(),
+  phone: z.literal(true).optional(),
   name: z.string().min(1),
   platform: MachinePlatform,
   free: z.number().int().nonnegative(),
@@ -104,6 +106,7 @@ export function machineChoices(statuses: readonly MachineStatus[]): MachineChoic
       {
         name: status.name,
         platform: report.platform,
+        ...(attachedPhone(report) ? { phone: true as const } : {}),
         ...(report.pen ? { pen: true as const } : {}),
         free: onBattery(report) ? 0 : report.slots.free,
         ...(report.load?.high === true ? { loaded: true as const } : {}),
@@ -128,7 +131,7 @@ export function machinesFor(platform: Platform | null, machines: readonly Machin
   return machines.filter((machine) => fitsPlatform(platform ?? "any", machine.platform));
 }
 
-type RoutingTicket = Pick<Ticket, "form" | "platform" | "deploys" | "localBuild" | "deploymentTargets" | "pen">;
+type RoutingTicket = Pick<Ticket, "form" | "platform" | "deploys" | "localBuild" | "deploymentTargets" | "pen" | "phone">;
 
 export function acceptsTicket(ticket: RoutingTicket, system: MachinePlatform): boolean {
   if (system !== "android") return ticket.platform !== "android";
@@ -137,7 +140,7 @@ export function acceptsTicket(ticket: RoutingTicket, system: MachinePlatform): b
 
 export function ticketMachines(ticket: RoutingTicket, machines: readonly MachineChoice[]): MachineChoice[] {
   const targets = ticket.deploymentTargets;
-  return machines.filter((machine) => (!ticket.pen || machine.pen) && acceptsTicket(ticket, machine.platform) && (targets === undefined || targets.includes(machine.name)));
+  return machines.filter((machine) => (!needsPhone(ticket) || machine.phone) && (!ticket.pen || machine.pen) && acceptsTicket(ticket, machine.platform) && (targets === undefined || targets.includes(machine.name)));
 }
 
 export function engineOn(machine: MachineChoice | undefined, engine: ProgramId): EngineOffer | undefined {
@@ -275,8 +278,8 @@ export function requiredMachineFor(ticket: Pick<Ticket, "machinePinned" | "requi
   return ticket.machinePinned === true ? owner.machine ?? ticket.requiredMachine : ticket.requiredMachine;
 }
 
-export function canQueueStart(ticket: Pick<Ticket, "machinePinned" | "enginePin" | "platform">, choice: StartChoice): boolean {
-  if (ticket.platform === "android" && choice.missing.length === 1 && choice.missing[0] === "machine") return true;
+export function canQueueStart(ticket: Pick<Ticket, "machinePinned" | "enginePin" | "platform" | "phone">, choice: StartChoice): boolean {
+  if ((ticket.platform === "android" || needsPhone(ticket)) && choice.missing.length === 1 && choice.missing[0] === "machine") return true;
   return isComplete(choice) || waitsForProvider(choice) || (hasStartPins(ticket) && !choice.missing.includes("defaults"));
 }
 

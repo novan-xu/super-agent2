@@ -29,6 +29,7 @@ export * from "./modules.js";
 export * from "./hub.js";
 export * from "./page.js";
 export * from "./pen.js";
+export * from "./usb-phone.js";
 export * from "./providers.js";
 export * from "./repositories.js";
 export * from "./rounds.js";

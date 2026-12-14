@@ -254,10 +254,51 @@ describe("light tasks", () => {
     expect(hub.waiting.cards()).toEqual([]);
   });
 
+  const device = { serial: "abc", model: "Nothing", state: "device" } as const;
+  const mini = { ...mac, hostname: "mini", slots: { total: 2, free: 1 }, phones: [device] };
+
+  it("prefers the USB host over a freer machine, preserves pins and retries on a report", async () => {
+    const { link } = connectBrain();
+    const air = connectRunner();
+    const host = connectRunner(mini);
+    const first = await agreed(link, hub.conversations.create().id, { ...writing, phone: true });
+    expect(first).toMatchObject({ phone: true, machine: "mini", work: { state: "preparing", phoneSerial: "abc" } });
+    expect(host.sent.filter((msg) => msg.type === "work.task")).toMatchObject([{ task: { phoneSerial: "abc" } }]);
+    const pinned = await agreed(link, hub.conversations.create().id, { ...writing, machine: "mac", task: "Install over USB with adb" });
+    expect(pinned).toMatchObject({ phone: true, machine: "mac", work: { state: "queued", reason: "The phone is not attached to mac" } });
+    air.runner.receive({ type: "report", machine: { ...mac, phones: [device] } });
+    expect(hub.tickets.get(pinned.id)?.work?.reason).toBe(`The phone is in use by ticket ${ticketReference(first)}`);
+    expect(air.sent.some((msg) => msg.type === "work.task")).toBe(false);
+    host.show(first.id, 1, { kind: "delivered", text: "Done", files: [], report });
+    expect(hub.tickets.get(pinned.id)?.work?.state).toBe("preparing");
+    expect(air.sent.filter((msg) => msg.type === "work.task")).toMatchObject([{ task: { ticket: pinned.id, phoneSerial: "abc" } }]);
+  });
+
+  it("waits through unauthorized and offline reports and reroutes a stale start without failing", async () => {
+    const { link } = connectBrain();
+    const air = connectRunner();
+    const host = connectRunner({ ...mini, phones: [{ ...device, state: "unauthorized" }] });
+    const ticket = await agreed(link, hub.conversations.create().id, { ...writing, phone: true });
+    const missing = "No machine reports the phone attached over USB";
+    expect(ticket).toMatchObject({ state: "waiting", machine: null, startBlock: { en: missing } });
+    host.runner.receive({ type: "report", machine: { ...mini, phones: [{ ...device, state: "offline" }] } });
+    await hub.chains.idle();
+    expect(hub.tickets.get(ticket.id)?.state).toBe("waiting");
+    host.runner.receive({ type: "report", machine: mini });
+    await hub.chains.idle();
+    expect(hub.tickets.get(ticket.id)).toMatchObject({ machine: "mini", work: { state: "preparing", phoneSerial: "abc" } });
+    host.runner.receive({ type: "report", machine: { ...mini, phones: [] } });
+    host.runner.receive({ type: "work.deferred", ticket: ticket.id, attempt: 1 });
+    expect(hub.tickets.get(ticket.id)?.work).toMatchObject({ state: "queued", reason: missing });
+    air.runner.receive({ type: "report", machine: { ...mac, phones: [device] } });
+    expect(hub.tickets.get(ticket.id)).toMatchObject({ machine: "mac", work: { state: "preparing", attempt: 1, reason: null } });
+    expect(air.sent.filter((msg) => msg.type === "work.task")).toMatchObject([{ task: { ticket: ticket.id, phoneSerial: "abc" } }]);
+  });
+
   it("holds phone-app work while only a desktop is online, then dispatches it to the phone", async () => {
     const { link } = connectBrain();
     const desktop = connectRunner();
-    const ticket = await agreed(link, hub.conversations.create().id, { ...operation, platform: "android", ownerEngine: "claude" });
+    const ticket = await agreed(link, hub.conversations.create().id, { ...operation, phone: true, platform: "android", ownerEngine: "claude" });
     expect(ticket).toMatchObject({ state: "waiting", machine: null, platform: "android" });
     const phone = connectRunner({ ...mac, hostname: "phone", platform: "android" });
     await hub.chains.idle();
