@@ -246,8 +246,24 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const localProjects = createLocalProjects(database, clock);
   let adoptions: LocalProjectAdoptions | undefined;
   const projectOrAdoption = (id: string) => localProjects.get(id) ?? adoptions?.project(id);
+  const retiredFolders = database.connection.prepare(`
+    WITH RECURSIVE folders(id, folder) AS (
+      SELECT t.id, coalesce(f.folder, t.id) FROM tickets t
+      LEFT JOIN ticket_follow_ups f ON t.id = f.ticket_id
+      WHERE NOT EXISTS (SELECT 1 FROM ticket_repairs WHERE ticket_id = t.id)
+      UNION ALL
+      SELECT r.ticket_id, f.folder FROM ticket_repairs r JOIN folders f ON r.repairs = f.id
+    )
+    SELECT DISTINCT f.folder FROM folders f JOIN ticket_attempts a ON a.ticket_id = f.id
+    WHERE a.machine = ? AND f.folder NOT IN (
+      SELECT x.folder FROM folders x JOIN tickets t ON x.id = t.id
+      WHERE t.state NOT IN ('merged', 'delivered', 'stopped')
+    ) ORDER BY f.folder DESC LIMIT 50000
+  `);
   const runners = createRunners({
     machines,
+    retiredFolders: (name) => retiredFolders.all(name).map((row) => Number(row["folder"])),
+    lowSpace: (name, free, threshold) => conversations.systemNotice(text("machine.cleanup.lowNotice", { name, free: `${(free / 2 ** 30).toFixed(1)} GiB`, threshold: `${threshold} GiB` })),
     now: () => clock.now(),
     ...(config.version === undefined ? {} : { version: config.version }),
     ...(options.machinePollMilliseconds === undefined ? {} : { pollMilliseconds: options.machinePollMilliseconds }),

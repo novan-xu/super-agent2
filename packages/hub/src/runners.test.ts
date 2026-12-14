@@ -136,6 +136,25 @@ describe("a runner's link", () => {
     expect(renewed.sent[1]).toEqual({ type: "storage.set", settings: {} });
   });
 
+  it("persists cleanup reports and notifies once across repeated low readings and reconnects until recovery", async () => {
+    const running = await start();
+    running.machines.add({ name: "pc", accessClientId: clientId });
+    const notice = vi.spyOn(running.conversations, "systemNotice");
+    const storage = { projectsDir: { path: "C:\\Projects" }, artifactsDir: { path: "C:\\Artifacts" } };
+    const low = (at: number, lowSince?: number): MachineReport => ({
+      ...report, storage: { ...storage, cleanup: { lowSince, last: { at, thresholdGiB: 30, trigger: "low", before: 1, after: 2, targets: [] } } },
+    });
+    const initial = new FakeRunner().connect(running, "pc", low(1, 1));
+    initial.link?.receive({ type: "report", machine: low(2, 1) });
+    initial.link?.closed();
+    expect(running.runners.statuses()[0]?.report?.storage?.cleanup?.last?.at).toBe(2);
+    const renewed = new FakeRunner().connect(running, "pc", low(2, 1));
+    expect(notice).toHaveBeenCalledTimes(1);
+    renewed.link?.receive({ type: "report", machine: low(2) });
+    renewed.link?.receive({ type: "report", machine: low(3, 3) });
+    expect(notice).toHaveBeenCalledTimes(2);
+  });
+
   it("sends the load limits right after the welcome and again only when they change", async () => {
     const running = await start();
     running.machines.add({ name: "pc", accessClientId: clientId });
