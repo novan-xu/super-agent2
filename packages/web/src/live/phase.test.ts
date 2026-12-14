@@ -44,9 +44,9 @@ describe("what a ticket's row and panel say", () => {
   });
 
   it.each([
-    ["No machine reports the phone attached over USB", "还没有机器通过 USB 连接手机"],
-    ["The phone is not attached to mini", "手机未通过 USB 连接到 mini"],
-    ["The phone is in use by ticket AA-2026-12-14", "任务 AA-2026-12-14 正在使用手机"],
+    ["No machine reports the phone attached over USB", "还没有机器通过数据线连接手机"],
+    ["The phone is not attached to mini", "手机未通过数据线连接到 mini"],
+    ["The phone is in use by ticket AA-2026-12-14", "工单 AA-2026-12-14 正在使用手机"],
   ])("translates the USB queue reason %s", (reason, translated) => {
     const work = workStatus({ state: "queued", machine: "mini", reason });
     expect(ticketProblem(ticket(1, { state: "working", phone: true, work }), none)).toMatchObject({ kind: "queued", reason: translated });

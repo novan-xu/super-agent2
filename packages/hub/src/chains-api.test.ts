@@ -578,6 +578,16 @@ describe("start defaults", () => {
     return startCall(running, { body: JSON.stringify({ chains: [{ ticket: id, fingerprint: card.fingerprint }] }) });
   };
 
+  it("keeps the phone requirement through a chain arrangement and restated defaults", async () => {
+    const running = await start();
+    await fileIssue(running, "Install the bridge", "安装桥接服务");
+    const chain = { name: "install", repository: sandbox, issues: [1] };
+    expect(await callBrainTool(running, "arrange_chains", { chains: [{ ...chain, phone: true }] })).toMatchObject({ isError: false });
+    expect(await callBrainTool(running, "arrange_chains", { chains: [chain] })).toMatchObject({ isError: false });
+    await stateDefaults(running);
+    expect((await cardOf(running, 1))).toMatchObject({ ticket: { phone: true, issues: [{ phone: true }] }, choice: { machine: null, missing: ["machine"] } });
+  });
+
   it.each(["open_task_ticket", "choose_defaults"])("queues a visible USB task marked by %s and starts on the next usable report", async (tool) => {
     const running = await start();
     expect(await callBrainTool(running, "open_task_ticket", { ...task, phone: tool === "open_task_ticket" })).toMatchObject({ isError: false });

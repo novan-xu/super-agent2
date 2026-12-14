@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { UsbPhone } from "@super-agent2/protocol";
 import { findExecutable } from "./programs.js";
@@ -23,6 +23,15 @@ export function adbPath(platform: NodeJS.Platform, environment: NodeJS.ProcessEn
     : home && (platform === "darwin" ? join(home, "Library", "Android", "sdk") : join(home, "Android", "Sdk"));
   const paths = [environment.ANDROID_HOME, environment.ANDROID_SDK_ROOT, sdk].flatMap((root) => root ? [join(root, "platform-tools")] : []);
   return findExecutable("adb", environment, platform) ?? findExecutable("adb", { PATH: paths.join(platform === "win32" ? ";" : delimiter) }, platform);
+}
+
+export function setPhoneEnvironment(environment: Record<string, string>, serial: string): void {
+  environment.ANDROID_SERIAL = serial;
+  if (findExecutable("adb", environment, process.platform)) return;
+  const adb = adbPath(process.platform, environment);
+  if (!adb) return;
+  const path = Object.keys(environment).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
+  environment[path] = [environment[path], dirname(adb)].filter(Boolean).join(delimiter);
 }
 
 export async function probePhones(platform: NodeJS.Platform, environment: NodeJS.ProcessEnv): Promise<UsbPhone[] | undefined> {

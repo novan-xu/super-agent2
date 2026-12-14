@@ -81,6 +81,7 @@ import { type BranchPullReader, checkHandback, type ClosedIssueReader, type Pull
 import type { Ledger } from "./ledger.js";
 import { systemPen } from "./pen-desktop.js";
 import { createPenGate, type PenDesktop, type PenLease } from "./pen-update.js";
+import { setPhoneEnvironment } from "./usb-phone.js";
 import { findExecutable } from "./programs.js";
 import { mergeEnvironment } from "./shell.js";
 import { replaceFile } from "./replace-file.js";
@@ -1167,7 +1168,7 @@ export function createWorks(options: WorksOptions): Works {
     if (work.stopping) return;
     const credentialed = "repository" in task ? task : credentialedOf(task);
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
-    if (task.phoneSerial) environment.ANDROID_SERIAL = task.phoneSerial;
+    if (task.phoneSerial) setPhoneEnvironment(environment, task.phoneSerial);
     if ("repository" in task && task.hubVerifies && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
@@ -1581,6 +1582,12 @@ ${output}` },
     withWaiting(task.note === null ? taskResumeText(task, where) : taskContinueText(task, where, task.note));
   };
 
+  let stoppingPhone: Promise<void> | undefined;
+  const checkPhone = async (serial: string) => {
+    if (stoppingPhone) await stoppingPhone;
+    return options.checkPhone?.(serial) ?? false;
+  };
+
   const start = async (given: { readonly code: WorkTask } | { readonly assignment: TaskAssignment }) => {
     const task = "code" in given ? given.code : given.assignment;
     const existing = works.get(task.ticket);
@@ -1649,7 +1656,7 @@ ${output}` },
     changed();
     try {
       if (task.phoneSerial) {
-        const checking = options.checkPhone?.(task.phoneSerial) ?? Promise.resolve(false);
+        const checking = checkPhone(task.phoneSerial);
         work.inbox = checking.then(() => undefined, () => undefined);
         const attached = await checking;
         if (work.stopping || closing) return;
@@ -2066,9 +2073,17 @@ ${output}` },
         case "work.attachment.part":
           receivePart(incoming);
           return;
-        case "work.stop":
-          track(incoming.ticket, stop(incoming.ticket, incoming.save, incoming.remove));
+        case "work.stop": {
+          const work = works.get(incoming.ticket);
+          const pending = stop(incoming.ticket, incoming.save, incoming.remove);
+          if (work?.task?.phoneSerial || work?.assignment?.phoneSerial) {
+            stoppingPhone = pending;
+            const clear = () => { if (stoppingPhone === pending) stoppingPhone = undefined; };
+            void pending.then(clear, clear);
+          }
+          track(incoming.ticket, pending);
           return;
+        }
         case "work.file":
           track(incoming.ticket, serveFile(incoming));
           return;

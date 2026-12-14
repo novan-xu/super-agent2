@@ -684,6 +684,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     return defaultMachine(ticket.platform ?? "any", attempt.engine, available, attempt.model, attempt.effort);
   };
 
+  const usbQueueReason = (ticket: Ticket, machine: string, attached: boolean): string | null => {
+    if (!attached) return ticket.ownerChoice.machine !== null || ticket.requiredMachine !== null ? detachedReason(machine) : noPhoneReason;
+    const occupied = activePhone.get();
+    return occupied ? phoneBusyPrefix + tickets.reference(Number(occupied.ticket_id)) : null;
+  };
+
   const dispatchOnce = () => {
     for (const row of selectWaitingForProvider.all()) {
       const waiting = Attempt.parse(row);
@@ -718,23 +724,19 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (report !== undefined && !acceptsTicket(ticket, report.platform)) continue;
       const loaded = report?.load?.high === true;
       const device = usb ? attachedPhone(report) : undefined;
-      const occupied = usb ? activePhone.get() : undefined;
-      const phoneReason = usb
-        ? device === undefined
-          ? ticket.ownerChoice.machine !== null || ticket.requiredMachine !== null ? detachedReason(attempt.machine) : noPhoneReason
-          : occupied ? phoneBusyPrefix + tickets.reference(Number(occupied.ticket_id)) : null
-        : ticket.platform === "android"
+      const usbReason = usb ? usbQueueReason(ticket, attempt.machine, device !== undefined) : null;
+      const phoneReason = ticket.platform === "android"
         ? phoneQueueReason(attempt.machine, runners.onBattery(attempt.machine) ? "battery" : report?.phoneAdmission)
         : null;
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
-      const reason = usb && phoneReason !== null ? phoneReason : missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
+      const reason = usbReason ?? (missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
         ? holdReason(ticket, holder)
-        : loaded ? loadQueueReason(attempt.machine) : phoneReason;
+        : loaded ? loadQueueReason(attempt.machine) : phoneReason);
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (missingPen || loaded || holder !== undefined || phoneReason !== null) continue;
+      if (reason !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));
@@ -842,12 +844,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     if (latest !== undefined && (latest.state === "queued" || isActive(latest.state))) {
       touch(ticket.id, () => end(ticket.id, latest.attempt, "stopped", null, ticket.stopReason?.en ?? `The ticket is ${ticket.state}`));
     }
-    if (latest?.phone_serial) dispatch();
     if (keepsFolder(ticket)) {
       saveFolder(ticket);
     } else {
       removeEverywhere(ticket);
     }
+    if (latest?.phone_serial) dispatch();
     for (const before of tickets.lineage(ticket.id)) {
       if (isFinal(before) && !keepsFolder(before)) {
         removeEverywhere(before);

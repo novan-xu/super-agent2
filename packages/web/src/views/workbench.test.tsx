@@ -311,9 +311,9 @@ describe("start cards in 工作台", () => {
   it("allows USB work to queue and explains a missing phone on the start card", () => {
     const ticket = { phone: true as const };
     const html = render(state(startCard(1, { ticket, choice: { machine: null, missing: ["machine"] } })));
-    expect(html).toContain("还没有机器通过 USB 连接手机");
+    expect(html).toContain("还没有机器通过数据线连接手机");
     expect(text(html)).toContain("|开始|");
-    expect(render(state(startCard(1, { ticket, choice: { machine: "mini" } })))).toContain("手机未通过 USB 连接到 mini");
+    expect(render(state(startCard(1, { ticket, choice: { machine: "mini" } })))).toContain("手机未通过数据线连接到 mini");
   });
 
   it("says what is missing and offers no 开始 until the choice is complete", () => {
