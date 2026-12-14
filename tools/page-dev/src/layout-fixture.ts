@@ -515,6 +515,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
         ],
       } },
     },
+    phones: [{ serial: "demo", model: "Nothing", state: "device" }],
     hostname: "mac-mini", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 4, free: 4 }, allowances: [],
     programs: [{ id: "claude", installed: true, path: null, version: null, source: "configuration", problem: null, models: [{ id: claude.model, efforts: [claude.effort] }] }],
     programsProbe: { at: now - 5 * 60_000, problems: [], retryAt: null },
@@ -526,7 +527,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const phone = hub.machines.add({ name: "android-phone", accessClientId: "phone.access", system: "android" }).machine;
   const phoneLink = hub.runners.attach(phone, { send: () => undefined, close: () => undefined });
   phoneLink.receive({ type: "hello", protocol: protocolVersion, works: [], machine: {
-    ...report, hostname: phone.name, platform: "android", phoneAdmission: "battery", slots: { total: 1, free: 0 },
+    ...report, phones: undefined, hostname: phone.name, platform: "android", phoneAdmission: "battery", slots: { total: 1, free: 0 },
     programs: (["codex", "claude", "dsh"] as const).map((id) => ({
       id, installed: true, signedIn: true, path: null, version: null, source: "configuration", problem: null, models: [],
     })),

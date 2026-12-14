@@ -5678,3 +5678,12 @@ Assuming a valid account from the installed executable could route a job to a si
   Retaining recent tools reduces downloads and the warning identifies machines that need attention beyond cache cleanup.
 - **Other options:** Manual cleanup needs repeated owner attention.
   An unrestricted temporary directory sweep could remove personal files, and general Homebrew cleanup could remove installed versions.
+
+## 2026-12-14 — Route desktop work to the USB phone (#685)
+
+- **Chosen:** Accept any authorized USB phone, bind each attempt to its serial and admit one USB ticket at a time across the hub.
+  Recheck the serial on the runner and queue the same attempt again if the phone moved.
+- **Why:** The owner moves one phone between computers, and reports from both computers can briefly describe the same device.
+  A fresh check catches a move after dispatch without consuming a retry.
+- **Other options:** A permanent machine pin would need updating whenever the phone moves.
+  Choosing a specific serial per ticket and allowing parallel work on different phones can wait until there is a second device.

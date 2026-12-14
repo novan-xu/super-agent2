@@ -157,6 +157,9 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Write self-contained issues in English Markdown with background, goal, suggested approach, scope, open points with recommendations, and acceptance criteria.
   Mark firm requirements as the owner's and word implementation advice as suggestions.
   Usually file one issue per independently mergeable change.
+- Mark desktop work that needs the USB-attached Android phone with `phone: true` on `file_issue`, `open_ticket` and worker task tools.
+  Put `phone` in the requirements of each flow agent that needs it.
+  The hub follows the phone automatically, so leave the machine unset unless the owner specifies one.
 - Mark pen.dev work with `pen: true` on `file_issue`, `open_ticket` and worker task tools.
   Include `pen` in the requirements of each flow agent that uses Pen.
   The runner checks Pen before starting the worker.

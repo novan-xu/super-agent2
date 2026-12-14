@@ -1,5 +1,9 @@
 # Worker tasks
 
+- Set `phone: true` for visible, light and scheduled light tasks that use the phone over USB, including adb installs and on-device checks.
+  Keep the desktop platform, usually `any`, and let the hub select the connected machine.
+  Use `phone` in an agent node's `requirements` for the same work in a flow.
+  The hub waits for an authorized device and for earlier USB work to finish.
 - Set `pen: true` for pen.dev work on visible, light and scheduled light tasks, including work through the pencil MCP server.
   Put `pen` in an agent node's `requirements` for the same work in a flow.
   The hub selects a machine with Pen and the runner checks its version before starting the worker.
