@@ -17,6 +17,8 @@ import { inspectPrograms, type Prober, programDefinitions, systemProber } from "
 import { createProbeLog, describeProbe, retryBaseMilliseconds, retryDelay, settlePrograms } from "./program-registry.js";
 import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps } from "./program-update.js";
 import { createUpdater, systemSteps, type Updater, type UpdateSteps } from "./update.js";
+import { createCleanup } from "./cleanup-schedule.js";
+import type { CleanupSystem } from "./cleanup-system.js";
 import { MachineStorage } from "./storage.js";
 import { createLocalProjectReaches, type PathProbe, systemDeclaredReader, systemPathProbe } from "./local-projects.js";
 import { changeLocalProject, scaffoldLocalProject } from "./local-project-scaffold.js";
@@ -24,6 +26,7 @@ import { createWorks, type WorkMessage, type Works, type WorksOptions } from "./
 
 export interface RunnerServiceOptions {
   readonly checkSignIn?: boolean;
+  readonly cleanup?: CleanupSystem;
   readonly tokenOnly?: boolean;
   readonly files: RunnerFiles;
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -96,6 +99,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let storageReport = storage.initialReport();
   let storageReading = 0;
   const refreshStorage = () => {
+    void cleanup?.refresh();
     const reading = ++storageReading;
     void storage.report().then((current) => {
       if (reading === storageReading && JSON.stringify(current) !== JSON.stringify(storageReport)) {
@@ -150,6 +154,16 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     log(`Stopped ${leftovers.length} process tree(s) left running by an earlier runner: ${leftovers.join(", ")}`);
   }
   const queued: WorkMessage[] = [];
+  let projectJobs = 0;
+  const waitingProjects: (() => void)[] = [];
+  const startProject = (job: () => Promise<void>) => {
+    if (cleaning()) {
+      waitingProjects.push(() => startProject(job));
+      return;
+    }
+    projectJobs++;
+    void job().catch((error: unknown) => log(`Local project change failed: ${String(error)}`)).finally(() => { projectJobs--; });
+  };
   const works = createWorks({
     home: files.home,
     environment: options.environment,
@@ -165,11 +179,24 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     ...options.work,
   });
   const busy = () => (phone ? works.jobs().length : works.busy()) + checks.busy();
+  const cleanup = options.cleanup && (platform === "darwin" || platform === "win32") ? createCleanup({
+    stateDir: files.home, platform, system: options.cleanup, log, now: options.now ?? Date.now,
+    projects: () => storage.selection().projectsDir,
+    busy: () => closed || updatingPrograms || projectJobs > 0 || busy() > 0 || works.pending(),
+    changed: () => {
+      if (!cleaning() && !closed) {
+        for (const message of queued.splice(0)) works.receive(message);
+        for (const start of waitingProjects.splice(0)) start();
+      }
+      changed();
+    },
+  }) : undefined;
+  const cleaning = () => cleanup?.report().running !== undefined;
   const checks = createChecks({
     home: files.home, environment: options.environment, storage: () => storage.selection(), ledger, log,
     ...(options.probeTimeout === undefined ? {} : { probeTimeout: options.probeTimeout }),
     heavy,
-    available: () => !phone?.reason() && !updatingPrograms && busy() < config.slots,
+    available: () => !phone?.reason() && !cleaning() && !updatingPrograms && busy() < config.slots,
     send: (reply) => bound?.send(reply),
     changed,
   });
@@ -178,11 +205,11 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let requestPrograms: (id: string) => void = () => undefined;
   const report = () => ({
     ...(phone?.reason() ? { phoneAdmission: phone.reason() } : {}),
-    ...machineReport(config.slots, programs, platform, allowances, (updatingPrograms || phone?.reason() || (phone && closed)) ? config.slots : busy()),
+    ...machineReport(config.slots, programs, platform, allowances, (cleaning() || updatingPrograms || phone?.reason() || (phone && closed)) ? config.slots : busy()),
     ...(penLocation(platform, options.environment) ? { pen: true as const } : {}),
     ...(programsProbe === undefined ? {} : { programsProbe }),
     updatingPrograms,
-    storage: storageReport,
+    storage: cleanup ? { ...storageReport, cleanup: cleanup.report() } : storageReport,
     ...(platform === "android" ? {} : {
       hubAwareChecks: true as const,
       repositoryChecks: true as const,
@@ -204,13 +231,14 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         return;
       }
     }
-    if (!phone && updatingPrograms) queued.push(message);
+    if (!phone && (updatingPrograms || cleaning())) queued.push(message);
     else works.receive(message);
   };
   ready = true;
   const link = createRunnerLink({
     config, android: platform === "android",
-    setStorage: (settings) => { storage.apply(settings); refreshStorage(); },
+    retiredFolders: (message) => cleanup?.retired(message),
+    setStorage: (settings) => { storage.apply(settings); cleanup?.configure(settings); refreshStorage(); },
     setLimits: (limits) => {
       applyLoadLimits(limits);
       heavy.setLimit(limits.heavyJobs);
@@ -218,22 +246,20 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
     setFlowWatches: (watches) => folderWatches?.set(watches),
-    scaffold: (request) => {
+    scaffold: (request) => startProject(async () => {
       log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
-      void scaffoldLocalProject(request.project, { platform, environment: options.environment }).then((result) => {
-        log(`Scaffolding ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
-        bound?.send({ type: "projects.scaffold.reply", id: request.id, result });
-        void localProjects.refresh();
-      });
-    },
-    changeProject: (request) => {
+      const result = await scaffoldLocalProject(request.project, { platform, environment: options.environment });
+      log(`Scaffolding ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
+      bound?.send({ type: "projects.scaffold.reply", id: request.id, result });
+      void localProjects.refresh();
+    }),
+    changeProject: (request) => startProject(async () => {
       log(`Changing the local project ${request.project.id} at ${request.project.path}: ${request.change.kind}`);
-      void changeLocalProject(request.project, request.change, { platform, environment: options.environment }).then((result) => {
-        log(`Changing ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
-        bound?.send({ type: "projects.change.reply", id: request.id, result });
-        void localProjects.refresh();
-      });
-    },
+      const result = await changeLocalProject(request.project, request.change, { platform, environment: options.environment });
+      log(`Changing ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
+      bound?.send({ type: "projects.change.reply", id: request.id, result });
+      void localProjects.refresh();
+    }),
     refreshAllowance: () => requestAllowance(),
     allowanceMode: (read) => setAllowanceMode(read),
     refreshPrograms: (id) => requestPrograms(id),
@@ -273,7 +299,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
           environment: options.environment,
           nodePath: process.execPath,
         }),
-      busy: () => busy() + (updatingPrograms || phone?.reserved() || onBattery() ? 1 : 0),
+      busy: () => busy() + (cleaning() || updatingPrograms || phone?.reserved() || onBattery() ? 1 : 0),
       restart: options.restart ?? (() => undefined),
       log,
       now,
@@ -326,7 +352,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   if (!phone && options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0") {
     programUpdater = createProgramUpdater({
       steps: options.programUpdateSteps ?? systemProgramUpdateSteps(prober),
-      busy: () => busy() + (probing ? 1 : 0),
+      busy: () => busy() + (cleaning() || probing ? 1 : 0),
       report: () => programs,
       publish: (reports) => { programs = reports; link.update(); },
       reprobe: () => probe("after a program update"),
@@ -495,6 +521,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       clearInterval(allowanceTimer);
       clearInterval(storageTimer);
       folderWatches?.close();
+      await cleanup?.settled();
       await programUpdater?.close();
       await checks.close();
       await works.close();

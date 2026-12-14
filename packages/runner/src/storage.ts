@@ -96,7 +96,8 @@ export class MachineStorage {
   private select(): { selection: StorageSettings; problems: Partial<Record<keyof StorageSettings, StorageProblem>> } {
     const selection: StorageSettings = {};
     const problems: Partial<Record<keyof StorageSettings, StorageProblem>> = {};
-    const accepted: StorageSettings = {};
+    const { cleanupEnabled, cleanupGiB } = this.requested;
+    const accepted: StorageSettings = { cleanupEnabled, cleanupGiB };
     for (const folder of storageFolders) {
       const asked = this.requested[folder];
       const local = this.env[folder];
@@ -113,7 +114,7 @@ export class MachineStorage {
       const reported = problem ?? (asked === undefined ? fallbackProblem : undefined);
       if (reported !== undefined) problems[folder] = reported;
     }
-    if (this.accepted.projectsDir !== accepted.projectsDir || this.accepted.artifactsDir !== accepted.artifactsDir) {
+    if (this.accepted.cleanupEnabled !== cleanupEnabled || this.accepted.cleanupGiB !== cleanupGiB || this.accepted.projectsDir !== accepted.projectsDir || this.accepted.artifactsDir !== accepted.artifactsDir) {
       this.accepted = accepted;
       try {
         mkdirSync(this.home, { recursive: true });

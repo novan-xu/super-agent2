@@ -6,6 +6,7 @@ export function speaks(version: number): boolean {
   return version === protocolVersion;
 }
 
+export { systemCleanup } from "./cleanup-system.js";
 export * from "./config.js";
 export * from "./install.js";
 export * from "./ledger.js";

@@ -87,6 +87,7 @@ function nodeOnly(folder) {
 function isolatedEnvironment(paths, home) {
   const root = dirname(home);
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(SystemRoot|ComSpec|TEMP|TMP|LOCALAPPDATA|USERPROFILE|HOME|PATHEXT|APPDATA)$/i.test(name)));
+  env.SUPERAGENT2_CACHE_CLEANUP = "0";
   env.CODEX_HOME = join(root, "codex-home");
   env.CLAUDE_CONFIG_DIR = join(root, "claude-config");
   mkdirSync(env.CODEX_HOME, { recursive: true });
