@@ -1007,6 +1007,18 @@ const views = {
     phone: settingsBack,
     desktop: settingsMenu,
   },
+  "machine-storage": {
+    route: { view: "settings", section: "machines", detail: "mac-mini" },
+    ready: ".settings-wide-input",
+    prepare: async (page) => {
+      const details = page.locator(".cleanup-details summary");
+      if (await details.count()) await details.click();
+      await page.locator(".settings-wide-input").first().evaluate((field) => field.closest("section")?.scrollIntoView());
+    },
+    targets: { "storage paths": ".settings-wide-input" },
+    phone: settingsBack,
+    desktop: settingsMenu,
+  },
   "machine-detail": {
     route: { view: "settings", section: "machines", detail: "android-phone" },
     ready: ".settings-wide-input",

@@ -1,5 +1,8 @@
 import { text } from "@super-agent2/catalog";
 import {
+  CleanupGiB,
+  type CleanupStatus,
+  defaultCleanupGiB,
   defaultMachineLoadSettings,
   type MachineAdded,
   MachineLoadSettings,
@@ -16,6 +19,7 @@ import {
 } from "@super-agent2/protocol";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { nameProblem, slotsOf, ticketsRunningOn } from "../../live/settings.js";
+import { sizeOf } from "../../live/size.js";
 import { Icon } from "../../parts/icons.js";
 import { IconButton } from "../../ui/Button.js";
 import { ItemGroup, SettingsLinkRow, SettingsRow, SettingsSection, SwitchField } from "../../ui/Settings.js";
@@ -149,25 +153,59 @@ function MachineList({ settings, page, now }: { readonly settings: SettingsSnaps
   </SettingsSection>;
 }
 
-function MachineStorage({ machine, actions }: { readonly machine: MachineStatus; readonly actions: SettingsActions }) {
+function CleanupDetails({ status, now }: { readonly status?: CleanupStatus; readonly now: number }) {
+  const last = status?.last;
+  if (status?.running) return <SettingsRow title={text("machine.cleanup.running")} />;
+  if (!last) return null;
+  const free = (bytes: number | null) => bytes === null ? text("machine.loadUnknown") : `${(bytes / 2 ** 30).toFixed(1)} GiB`;
+  return <details className="cleanup-details">
+    <summary>
+      {text("machine.cleanup.details")}
+      <span>{text("machine.cleanup.summary", {
+        time: momentOf(last.at, now), trigger: text(`machine.cleanup.${last.trigger}`), before: free(last.before), after: free(last.after),
+      })}</span>
+    </summary>
+    {last.targets.map(({ name, freed, skipped, error }) => <SettingsRow key={name} title={name} size="compact"
+      description={[...skipped.map((reason) => text(`machine.cleanup.${reason}`)), error].filter(Boolean).join(" · ") || undefined}>
+      <span className="settings-row-value">{freed === 0 && skipped.length ? text("machine.cleanup.skipped") : sizeOf(freed)}</span>
+    </SettingsRow>)}
+  </details>;
+}
+
+function MachineStorage({ machine, actions, now }: { readonly machine: MachineStatus; readonly now: number; readonly actions: SettingsActions }) {
   const id = useId();
   const [draft, setDraft] = useState<StorageSettings>({});
   const [saving, setSaving] = useState(false);
   const configured = machine.storage ?? {};
-  const changed = storageFolders.some((folder) => draft[folder] !== undefined && draft[folder]?.trim() !== (configured[folder] ?? ""));
+  const desktop = systemOf(machine) === "macos" || systemOf(machine) === "windows";
+  const [threshold, setThreshold] = useState<string>();
+  const saved = configured.cleanupGiB ?? defaultCleanupGiB;
+  const parsed = CleanupGiB.safeParse(Number(threshold ?? saved));
+  const changed = (threshold !== undefined && Number(threshold) !== saved) || storageFolders.some((folder) => draft[folder] !== undefined && draft[folder]?.trim() !== (configured[folder] ?? ""));
   const save = async () => {
-    if (!changed || saving) return;
-    const storage: StorageSettings = {};
+    if (!changed || saving || !parsed.success) return;
+    const storage = { ...configured };
+    if (threshold !== undefined) storage.cleanupGiB = parsed.data;
     for (const folder of storageFolders) {
       const value = (draft[folder] ?? configured[folder] ?? "").trim();
       if (value !== "") storage[folder] = value;
+      else delete storage[folder];
     }
     setSaving(true);
     try {
       if (await actions.setMachineStorage(machine.name, storage)) {
         setDraft({});
+        setThreshold(undefined);
         actions.notify(text("settings.saved"), "success");
       }
+    } finally {
+      setSaving(false);
+    }
+  };
+  const toggle = async (cleanupEnabled: boolean) => {
+    setSaving(true);
+    try {
+      if (await actions.setMachineStorage(machine.name, { ...configured, cleanupEnabled })) actions.notify(text("settings.saved"), "success");
     } finally {
       setSaving(false);
     }
@@ -175,6 +213,17 @@ function MachineStorage({ machine, actions }: { readonly machine: MachineStatus;
   return <SettingsSection title={text("machine.storage")}>
     <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <ItemGroup>
+        {desktop ? <>
+          <SwitchField label={text("machine.cleanup")} description={text("machine.cleanup.help")}
+            checked={configured.cleanupEnabled ?? true} disabled={saving} onChange={(checked) => void toggle(checked)} />
+          <SettingsRow title={text("machine.cleanup.threshold", { unit: "GiB" })} labelFor={id}
+            description={parsed.success ? undefined : <span className="ui-field-error" role="alert">{text("machine.cleanup.invalid")}</span>}>
+            <input className="ui-input cleanup-threshold" id={id} data-size="sm" type="number" inputMode="numeric" min={1} max={65536}
+              value={threshold ?? String(saved)} disabled={saving} required aria-invalid={!parsed.success || undefined}
+              onChange={(event) => setThreshold(event.currentTarget.value)} />
+          </SettingsRow>
+          <CleanupDetails status={machine.report?.storage?.cleanup} now={now} />
+        </> : null}
         {storageFolders.map((folder) => {
           const reported = machine.report?.storage?.[folder];
           const field = `${id}-${folder}`;
@@ -190,7 +239,7 @@ function MachineStorage({ machine, actions }: { readonly machine: MachineStatus;
         })}
       </ItemGroup>
     </form>
-    <PendingChanges dirty={changed} busy={saving} reset={() => setDraft({})} save={() => void save()} />
+    <PendingChanges dirty={changed} busy={saving} disabled={!parsed.success} reset={() => { setDraft({}); setThreshold(undefined); }} save={() => void save()} />
   </SettingsSection>;
 }
 
@@ -277,7 +326,7 @@ function MachineDetail({ machine, tickets, actions, page, now }: { readonly mach
         )}
       </ItemGroup>
     </SettingsSection>
-    <MachineStorage machine={machine} actions={actions} />
+    <MachineStorage key={machine.name} machine={machine} actions={actions} now={now} />
     <SettingsSection>
       <ItemGroup>
         <SettingsRow title={text("machine.revokeTitle")} description={step !== "idle" && running > 0 ? <span className="ui-field-error" role="alert">{text("machine.runningTickets", { count: running, name: machine.name })}</span> : text("machine.revokeHelp")}>

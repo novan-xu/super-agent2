@@ -1357,6 +1357,28 @@ A later session checks the shared folder again.
 Ticket cleanup removes its worktree and keeps its artifacts.
 Task hand-back files continue to use the task's delivery folder.
 
+### Desktop cache cleanup
+
+Settings → Machines places the automatic cleanup switch and free-space threshold above each desktop's storage folders.
+After receiving its settings, an idle macOS or Windows runner checks the home volume on every storage refresh, normally every 30 seconds.
+Cleanup defaults to enabled and runs on first use and after seven days without a run.
+Less than 30 GiB free by default triggers an immediate run, limited to one low-space run every six hours.
+The runner reserves all slots during cleanup, defers incoming work and waits for existing work, repository checks and project changes to finish.
+Android never runs cleanup.
+
+The platform list in `packages/runner/src/cleanup-targets.ts` limits removal to known package and build caches, browser caches, disposable signing clones, Lark update staging, aged logs and temporary files, and retired runner folders.
+The runner checks processes and open paths with macOS lsof, respects Windows deletion failures, rejects linked roots and ancestors and never follows directory links when removing trees.
+It prunes uv weekly and cleans its cache under space pressure.
+Playwright browsers must be unused for 14 days, Codex session logs older than 30 days, and temporary entries older than seven days.
+Only recognized runner scratch names and Windows temporary files ending in `.tmp` qualify in the temporary directory.
+Before removing an `_agent` folder, the runner requires confirmation for this run that the machine worked on the ticket and all tickets sharing the folder have finished.
+Git must recognize the worktree and allow its removal without force.
+Service releases, runner versions, project checkouts and ticket artifacts stay in place.
+
+The runner persists its last report and the start of a continuing low-space warning.
+The hub stores them with the machine report and shows the time, trigger, free space before and after and measured changes or skip reasons by target on the machine detail page.
+If the volume is still below the threshold after cleanup, the hub posts one owner notice until a storage reading shows recovery.
+
 ## Machine load limits
 
 Workers, repository checks and local builds run on the owner's own computer, so they must not make it noticeably slower to use.

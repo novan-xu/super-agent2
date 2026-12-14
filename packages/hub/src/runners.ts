@@ -84,6 +84,8 @@ export interface Runners {
 
 export interface RunnersOptions {
   readonly machines: MachineStore;
+  readonly retiredFolders?: (machine: string) => number[];
+  readonly lowSpace?: (machine: string, free: number, thresholdGiB: number) => void;
   readonly pollMilliseconds?: number;
   readonly version?: string;
   readonly now?: () => number;
@@ -120,6 +122,12 @@ export function createRunners(options: RunnersOptions): Runners {
   const changes = new Map<string, { name: string; finish: (result?: ProjectChangeResult) => void }>();
   let flowWatches: ((machine: string) => FlowWatch[]) | undefined;
   let arrivals: ((machine: string, arrival: FlowArrival) => void) | undefined;
+  const sendStorage = (link: Link, settings: StorageSettings) => {
+    const storage = link.report?.storage;
+    if (!storage) return;
+    const { cleanupEnabled, cleanupGiB, ...folders } = settings;
+    link.connection.send({ type: "storage.set", settings: storage.cleanup ? settings : folders });
+  };
   const sendProjects = (link: Link) => {
     if (localProjects !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "projects.set", projects: localProjects(link.machine.name) });
     if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
@@ -360,9 +368,7 @@ export function createRunners(options: RunnersOptions): Runners {
         return false;
       }
       const link = links.get(name);
-      if (link?.report?.storage !== undefined) {
-        link.connection.send({ type: "storage.set", settings: storage });
-      }
+      if (link) sendStorage(link, storage);
       announce();
       return true;
     },
@@ -382,8 +388,8 @@ export function createRunners(options: RunnersOptions): Runners {
       if (previous !== undefined) {
         drop(previous, runnerCloseCodes.replaced, "replaced");
       }
-      const priorLoad = machines.active(machine.name)?.report?.load;
-      const link: Link = { machine, connection, report: undefined, load: monitorMachineLoad(now, priorLoad), allowanceMode: undefined };
+      const previousReport = machines.active(machine.name)?.report;
+      const link: Link = { machine, connection, report: undefined, load: monitorMachineLoad(now, previousReport?.load), allowanceMode: undefined };
       links.set(machine.name, link);
       let disconnecting = false;
       const finishDisconnect = () => {
@@ -404,6 +410,10 @@ export function createRunners(options: RunnersOptions): Runners {
             const first = link.report === undefined;
             const load = link.load.read(message.machine.load, loadSettings);
             const report = load === undefined ? message.machine : { ...message.machine, load };
+            const cleanup = report.storage?.cleanup;
+            const previous = (link.report ?? previousReport)?.storage?.cleanup;
+            const request = cleanup?.running;
+            const sendFolders = request !== undefined && link.report?.storage?.cleanup?.running !== request;
             link.report = report;
             machines.seen(machine.name, report);
             if (message.type === "report" && message.refreshId !== undefined) {
@@ -412,11 +422,18 @@ export function createRunners(options: RunnersOptions): Runners {
             }
             if (first) {
               connection.send({ type: "welcome", protocol: protocolVersion, name: machine.name, ...(options.version === undefined ? {} : { version: options.version }) });
-              if (message.machine.storage !== undefined) {
-                connection.send({ type: "storage.set", settings: machines.active(machine.name)?.storage ?? {} });
-              }
+              sendStorage(link, machines.active(machine.name)?.storage ?? {});
               link.connection.send(limitsOf(loadSettings));
               sendProjects(link);
+            }
+            if (report.platform === "darwin" || report.platform === "win32") {
+              if (sendFolders && options.retiredFolders) {
+                connection.send({ type: "storage.retired", run: request, tickets: options.retiredFolders(machine.name) });
+              }
+              const last = cleanup?.last;
+              if (cleanup?.lowSince !== undefined && previous?.lowSince !== cleanup.lowSince && last?.after != null && last.after < last.thresholdGiB * 2 ** 30) {
+                options.lowSpace?.(machine.name, last.after, last.thresholdGiB);
+              }
             }
             updateAllowanceMode();
             if (message.type === "hello") {

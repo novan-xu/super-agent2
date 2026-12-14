@@ -503,6 +503,18 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const link = hub.runners.attach(machine, { send: () => undefined, close: () => undefined });
   const claude = startingEngineTable.claude.standard;
   const report: MachineReport = {
+    storage: {
+      projectsDir: { path: "/Users/demo/Projects" }, artifactsDir: { path: "/Volumes/Workspace/Artifacts" },
+      cleanup: { last: {
+        at: now - 3600000, trigger: "low", thresholdGiB: 30, before: 24 * 2 ** 30, after: 38 * 2 ** 30,
+        targets: [
+          { name: "npm", freed: 5 * 2 ** 30, skipped: [] },
+          { name: "Playwright", freed: 0, skipped: ["recent"] },
+          { name: "Chrome", freed: 0, skipped: ["busy"] },
+          { name: "code_sign_clone", freed: 9 * 2 ** 30, skipped: ["open"] },
+        ],
+      } },
+    },
     hostname: "mac-mini", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 4, free: 4 }, allowances: [],
     programs: [{ id: "claude", installed: true, path: null, version: null, source: "configuration", problem: null, models: [{ id: claude.model, efforts: [claude.effort] }] }],
     programsProbe: { at: now - 5 * 60_000, problems: [], retryAt: null },

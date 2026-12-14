@@ -151,6 +151,7 @@ export interface WorksOptions {
 
 export interface Works {
   held(): WorkHeld[];
+  pending(): boolean;
   busy(): number;
   jobs(): { id: string; title: string }[];
   stopOnPhone(jobId: string): boolean;
@@ -2018,6 +2019,7 @@ ${output}` },
   }
 
   return {
+    pending: () => tasks.size > 0,
     held: () =>
       [...works.values()].map((work) => ({
         ticket: work.record.ticket,

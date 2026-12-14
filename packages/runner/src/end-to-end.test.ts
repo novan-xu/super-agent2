@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { realpathSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Hub, type HubOptions, startHub } from "@super-agent2/hub";
@@ -8,6 +8,7 @@ import { startTestHub } from "@super-agent2/hub/testing";
 import type { OpenOptions, ProgramEvent, ProgramHandle, ProgramListener, SteerResult, WorkerAdapter } from "@super-agent2/programs";
 import type { Ticket } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { CleanupSystem } from "./cleanup-system.js";
 import { formatSettings, runnerFiles } from "./config.js";
 import { entryFiles, installEntry, readState } from "./entry.js";
 import { type Connect, connectWithWs } from "./link.js";
@@ -154,7 +155,7 @@ function untilLog(predicate: (line: string) => boolean, after = 0): Promise<stri
   return until(() => logs.slice(after).find(predicate));
 }
 
-async function startRunner(running: Hub, token: string, version: string, prober: Prober = noPrograms, programUpdateSteps?: ProgramUpdateSteps): Promise<RunnerService> {
+async function startRunner(running: Hub, token: string, version: string, prober: Prober = noPrograms, programUpdateSteps?: ProgramUpdateSteps, cleanup?: CleanupSystem): Promise<RunnerService> {
   if (!running.machines.setStorage("pc", {})) throw new Error("The test machine is missing");
   const files = runnerFiles(home);
   writeFileSync(
@@ -181,6 +182,7 @@ async function startRunner(running: Hub, token: string, version: string, prober:
   installEntry(home, mainPath, version);
   const started = await startRunnerService({
     files,
+    ...(cleanup ? { cleanup, platform: "darwin" as const } : {}),
     environment: prober === noPrograms || programUpdateSteps !== undefined ? process.env : { ...process.env, SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" },
     ...(programUpdateSteps === undefined ? {} : { programUpdateSteps }),
     log: (line) => {
@@ -250,6 +252,39 @@ function untilState(running: Hub, ticket: number, state: Ticket["state"]): Promi
     check();
   });
 }
+
+it("reserves the desktop during cleanup and sends the measured result to the hub", async () => {
+  const running = hub = await startTestHub(hubOptions(0, versionA));
+  const { token } = running.machines.add({ name: "pc", accessClientId: clientId });
+  const root = realpathSync.native(home);
+  const gate = Promise.withResolvers<void>();
+  let free = 10;
+  const unsubscribe = running.runners.subscribe(changed);
+  const cleanup: CleanupSystem = {
+    home: root, temp: join(root, "tmp"),
+    free: async () => free * 2 ** 30,
+    darwinUser: async () => join(root, "darwin"),
+    activity: async () => { await gate.promise; return { processes: "", open: () => false }; },
+    command: async () => undefined,
+    removeWorktree: async () => undefined,
+  };
+  const status = () => running.runners.report("pc");
+  try {
+    await startRunner(running, token, versionA, noPrograms, undefined, cleanup);
+    await until(() => status()?.storage?.cleanup?.running);
+    expect(status()?.slots.free).toBe(0);
+    free = 40;
+    gate.resolve();
+    const report = await until(() => status()?.storage?.cleanup?.last);
+    expect(report).toMatchObject({ before: 10 * 2 ** 30, after: 40 * 2 ** 30, trigger: "low" });
+    expect(report.targets.map((target) => target.name)).toContain("npm");
+    expect(running.machines.get("pc")?.report?.storage?.cleanup?.last).toEqual(report);
+    expect(status()?.slots.free).toBe(status()?.slots.total);
+  } finally {
+    gate.resolve();
+    unsubscribe();
+  }
+});
 
 it("rechecks a changed program without restarting the runner", { timeout: 30000 }, async () => {
   const running = await startTestHub(hubOptions(0, versionA));

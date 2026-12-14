@@ -119,10 +119,11 @@ it("lets the owner save storage for an offline machine and validates the request
   const running = await start();
   running.machines.add({ name: "pc", accessClientId: "client.access" });
   const path = "/api/machines/pc/storage";
-  const storage = { projectsDir: "C:\\My Projects", artifactsDir: "M:\\Zdir\\Super-agent" };
+  const storage = { cleanupEnabled: false, cleanupGiB: 50, projectsDir: "C:\\My Projects", artifactsDir: "M:\\Zdir\\Super-agent" };
   expect((await owner(running, path, "PUT", storage, { origin: "https://example.com" })).status).toBe(403);
   expect((await owner(running, path, "PUT", { projectsDir: "path\nwith\nnewline" })).status).toBe(400);
   expect((await owner(running, "/api/machines/missing/storage", "PUT", storage)).status).toBe(404);
+  expect((await owner(running, path, "PUT", { cleanupGiB: 0 })).status).toBe(400);
   const response = await owner(running, path, "PUT", storage);
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual(storage);

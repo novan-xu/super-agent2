@@ -115,6 +115,24 @@
   min-width: 0;
 }
 
+.cleanup-threshold.ui-input {
+  width: 96px;
+}
+
+.cleanup-details > summary {
+  padding: var(--openbot-space-3) var(--openbot-space-4);
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.cleanup-details > summary > span {
+  display: block;
+  margin-top: var(--openbot-space-1);
+  color: var(--openbot-text-muted);
+  font-size: var(--openbot-text-sm);
+  font-weight: 400;
+}
+
 .settings-wide-input {
   width: 100%;
 }

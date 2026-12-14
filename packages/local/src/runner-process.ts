@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { localBuilder } from "./local-build.js";
 import { once } from "node:events";
-import { runnerFiles, startRunnerService } from "@super-agent2/runner";
+import { runnerFiles, startRunnerService, systemCleanup } from "@super-agent2/runner";
 import { holdPresence } from "./presence.js";
 
 const [home, mode, checkout] = process.argv.slice(2);
@@ -20,6 +20,7 @@ async function main(): Promise<void> {
     if (stop.signal.aborted || !process.connected) return;
     const service = await startRunnerService({
       checkSignIn: true,
+      cleanup: process.env.SUPERAGENT2_CACHE_CLEANUP === "0" ? undefined : systemCleanup(process.platform),
       files: runnerFiles(home), environment: process.env, tokenOnly: mode === "--loopback",
       ...(checkout === undefined ? {} : { work: { localBuild: localBuilder(dirname(home), checkout, process.env) } }),
       log: (line) => process.stdout.write(`Local runner: ${line}\n`),
