@@ -5666,3 +5666,15 @@ Assuming a valid account from the installed executable could route a job to a si
   This supersedes the automatic topic switch in “Project links between panes” (#460).
 - **Why:** The owner wants to inspect a ticket and return to the same conversation.
 - **Other options:** Switch topics temporarily and restore the previous one when the dialog closes.
+
+## 2026-12-13 — Reclaim desktop caches while idle (#683)
+
+- **Chosen:** Run deterministic cleanup on macOS and Windows after a week or immediately below a configurable free-space threshold of 30 GiB.
+  Limit low-space runs to once per six hours and warn once until recovery.
+  Use uv prune weekly and clean when space is low, and keep recently used Playwright browsers.
+  Limit Homebrew to downloaded files and temporary cleanup to recognizable disposable entries.
+  Confirm completed ticket folders with the hub, including repairs and follow-ups that share a folder.
+- **Why:** A fixed list and idle checks bound the impact on the owner's files and running jobs.
+  Retaining recent tools reduces downloads and the warning identifies machines that need attention beyond cache cleanup.
+- **Other options:** Manual cleanup needs repeated owner attention.
+  An unrestricted temporary directory sweep could remove personal files, and general Homebrew cleanup could remove installed versions.

@@ -107,6 +107,24 @@ it("turns off allowance reading for the selected machine", async () => {
   expect(actions.setMachineAllowance).toHaveBeenCalledWith("mac", { mode: "off" });
 });
 
+it("saves cleanup switches immediately and validates the threshold with the desktop storage draft", async () => {
+  const route = { view: "settings", section: "machines", detail: "mac" } as const;
+  const storage = { projectsDir: "/Projects" };
+  const actions = await show(route, settingsSnapshot({ machines: [{ ...machine, system: "macos", storage }] }));
+  const input = host.querySelector<HTMLInputElement>(".cleanup-threshold")!;
+  expect(input.value).toBe("30");
+  await type(input, "0");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  await type(input, "50");
+  await frame();
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+  expect(actions.setMachineStorage).toHaveBeenCalledWith("mac", { ...storage, cleanupEnabled: false });
+  await act(async () => barButton(text("settings.save")).click());
+  expect(actions.setMachineStorage).toHaveBeenLastCalledWith("mac", { ...storage, cleanupGiB: 50 });
+  await show(route, settingsSnapshot({ machines: [{ ...machine, system: "android" }] }));
+  expect(host.querySelector(".cleanup-threshold")).toBeNull();
+});
+
 it("opens a machine as a sub-page and returns to the list from the crumb", async () => {
   await show({ view: "settings", section: "machines" }, settingsSnapshot({ machines: [machine] }));
   expect(host.querySelector(".settings-page-path")).toBeNull();
