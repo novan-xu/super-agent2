@@ -125,6 +125,7 @@ export const workerCodexConfig: Readonly<Record<string, unknown>> = {
 };
 
 export interface WorksOptions {
+  readonly checkPhone?: (serial: string) => Promise<boolean>;
   readonly pen?: () => PenDesktop;
   readonly home: string;
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -1166,6 +1167,7 @@ export function createWorks(options: WorksOptions): Works {
     if (work.stopping) return;
     const credentialed = "repository" in task ? task : credentialedOf(task);
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
+    if (task.phoneSerial) environment.ANDROID_SERIAL = task.phoneSerial;
     if ("repository" in task && task.hubVerifies && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
@@ -1646,6 +1648,18 @@ ${output}` },
     save(work);
     changed();
     try {
+      if (task.phoneSerial) {
+        const checking = options.checkPhone?.(task.phoneSerial) ?? Promise.resolve(false);
+        work.inbox = checking.then(() => undefined, () => undefined);
+        const attached = await checking;
+        if (work.stopping || closing) return;
+        if (!attached) {
+          work.live = false;
+          changed();
+          options.send({ type: "work.deferred", ticket: task.ticket, attempt: task.attempt });
+          return;
+        }
+      }
       const projects = storage.projectsDir;
       const localProject = "assignment" in given && given.assignment.localProject !== undefined;
       if (workspace === null && projects !== undefined && !localProject && !("assignment" in given && given.assignment.localBuild === true)) {
@@ -1799,6 +1813,7 @@ ${output}` },
   };
 
   const deliverMessage = async (work: Work, incoming: MessageWork) => {
+    if (!work.live || work.stopping) return;
     const { id, from, text } = incoming;
     const attachments = incoming.attachments ?? [];
     let files: AttachedFile[];
