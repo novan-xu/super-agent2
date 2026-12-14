@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { text } from "@super-agent2/catalog";
-import { chineseOf, type ChainBefore, type ChoiceChange, type StartCard as Card, ticketProject } from "@super-agent2/protocol";
+import { needsPhone, chineseOf, type ChainBefore, type ChoiceChange, type StartCard as Card, ticketProject } from "@super-agent2/protocol";
 import type { StartView } from "../live/chains.js";
 import { canStartCard, changeOfEffort, changeOfEngine, changeOfMachine, changeOfModel, choiceOptions } from "../live/choice.js";
 import { kindKey } from "../live/phase.js";
@@ -128,10 +128,14 @@ function Choice({ card, busy, choose }: { readonly card: Card; readonly busy: bo
 }
 
 export function MissingChoices({ card }: { readonly card: Card }) {
-  const { ticket } = card;
-  return card.choice.missing.length === 0 ? null : (
+  const { ticket, choice } = card;
+  const machine = choice.machine;
+  const usb = needsPhone(ticket) && (machine === null ? choice.missing.includes("machine") : !card.machines.some((item) => item.name === machine && item.phone));
+  return choice.missing.length === 0 && !usb ? null : (
     <ul className="chain-missing">
-      {card.choice.missing.map((part) => {
+      {usb ? <li>{machine === null ? text("ticket.usbMissing") : text("ticket.usbDetached", { machine })}</li> : null}
+      {choice.missing.map((part) => {
+        if (usb && part === "machine") return null;
         const key = part === "provider" && ticket.enginePin !== undefined ? "pinnedProvider"
           : part === "machine" && ticket.machinePinned === true ? "pinnedMachine"
             : part;

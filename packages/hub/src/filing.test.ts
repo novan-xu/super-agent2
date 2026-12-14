@@ -70,6 +70,14 @@ function filing(overrides: Partial<FileIssueRequest> = {}): FileIssueRequest {
 }
 
 describe("filing an issue", () => {
+  it("keeps explicit and detected USB requirements on filed and imported issues", async () => {
+    setUp();
+    expect(await filer.file(filing({ phone: true }))).toMatchObject({ ticket: { phone: true, issues: [{ phone: true }] } });
+    github.repositories.get(sandbox)?.push({ number: 2, title: "Install", body: "Install over USB with adb.", state: "open", pullRequest: false });
+    const imported = await filer.open({ repository: sandbox, number: 2, titleZh: "安装", summary: filing().summary, kind: "feature" });
+    expect(imported).toMatchObject({ ticket: { phone: true, issues: [{ phone: true }] } });
+  });
+
   it("keeps Pen requirements on individual issues when filing or importing them", async () => {
     setUp();
     expect(await filer.file(filing({ body: "Open the mockup in pen.dev." }))).toMatchObject({ ticket: { pen: true, issues: [{ pen: true }] } });

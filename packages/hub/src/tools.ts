@@ -180,6 +180,7 @@ function handoffDefinition(peers: readonly string[]) {
 }
 
 const FileArguments = z.object({
+  phone: z.boolean().optional(),
   pen: z.boolean().optional(),
   repository: RepositoryName,
   title: GeneratedText,
@@ -192,6 +193,7 @@ const FileArguments = z.object({
 });
 
 const OpenArguments = z.object({
+  phone: z.boolean().optional(),
   pen: z.boolean().optional(),
   repository: RepositoryName,
   issue: z.number().int().positive(),
@@ -211,6 +213,7 @@ const MaterialArgument = z.object({
 });
 
 const TaskArguments = z.object({
+  phone: z.boolean().optional(),
   pen: z.boolean().optional(),
   title: GeneratedText,
   summary: GeneratedText,
@@ -252,6 +255,7 @@ const DecisionArguments = z.object({ ticket: TicketReference, chosen: GeneratedT
 const MessageWorkerArguments = z.object({ ticket: TicketReference, text: z.string().trim().min(1), attachments: z.array(AttachmentId).optional() });
 
 const ChainArgument = z.object({
+  phone: z.boolean().optional(),
   name: z.string().trim().min(1).max(100),
   repository: RepositoryName,
   issues: z.array(z.number().int().positive()).min(1),
@@ -276,6 +280,7 @@ const StuckArguments = z.object({ ticket: TicketReference, where: GeneratedText 
 const MergeArguments = z.object({ ticket: TicketReference, reason: z.string().trim().min(1) });
 
 const DefaultsArgument = z.object({
+  phone: z.boolean().optional(),
   ticket: TicketReference,
   kind: TicketKind,
   issues: z.array(z.object({ number: z.number().int().positive(), difficulty: Difficulty })).optional(),
@@ -303,6 +308,8 @@ const generatedSchema = (what: string) => ({
   required: ["en", "zh"],
   additionalProperties: false,
 });
+
+const phoneRequirement = { type: "boolean", description: "Needs a desktop with an Android phone attached over USB for adb" };
 
 const pinArguments = {
   machine: { type: "string", description: "Machine explicitly requested by the owner. Wait for this machine if busy or offline." },
@@ -540,6 +547,7 @@ function defaultsDefinitions() {
                 difficulty: { type: "string", enum: [...difficulties], description: "Task difficulty, defaulting to standard for writing" },
                 reason: generatedSchema("one-line reason for the chain's difficulty"),
                 platform: { type: "string", enum: [...platforms], description: "The platform the work needs" },
+                phone: phoneRequirement,
                 ...pinArguments,
               },
               required: ["ticket", "kind", "reason", "platform"],
@@ -594,6 +602,7 @@ function chainDefinitions() {
                 title: generatedSchema("chain title"),
                 summary: generatedSchema("one or two sentence chain summary"),
                 kind: { type: "string", enum: [...codeKinds], description: "The chain's kind, if not its first ticket's" },
+                phone: phoneRequirement,
                 ...startChoices,
               },
               required: ["name", "repository", "issues"],
@@ -668,6 +677,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          phone: phoneRequirement,
           pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           repository: { type: "string", description: "The repository as owner/name" },
           title: generatedSchema("issue title"),
@@ -687,6 +697,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          phone: phoneRequirement,
           pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           repository: { type: "string", description: "The repository as owner/name" },
           issue: { type: "integer", minimum: 1, description: "The issue number" },
@@ -706,6 +717,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          phone: phoneRequirement,
           pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           title: generatedSchema("ticket title"),
           summary: generatedSchema("one or two sentence summary"),
@@ -732,6 +744,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       inputSchema: {
         type: "object",
         properties: {
+          phone: phoneRequirement,
           pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
           title: generatedSchema("task title"),
           summary: generatedSchema("short task summary"),
@@ -1309,6 +1322,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (!material.ok) return material.result;
         const turn = writeTurn();
         const opened = await tools.tasks.open({
+          phone: parsed.data.phone,
           pen: parsed.data.pen,
           title: parsed.data.title,
           summary: parsed.data.summary,
@@ -1755,6 +1769,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const turn = writeTurn();
         const outcome = chains.arrange(
             parsed.data.chains.map((chain) => ({
+              phone: chain.phone,
               name: chain.name,
               repository: chain.repository,
               issues: chain.issues,

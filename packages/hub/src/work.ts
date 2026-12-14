@@ -25,6 +25,11 @@ import {
   openIssueNumbers,
   openPullRequest,
   mergedCommit,
+  attachedPhone,
+  detachedReason,
+  needsPhone,
+  noPhoneReason,
+  phoneBusyPrefix,
   phoneQueueReason,
   type ProgramId,
   routeProvider,
@@ -201,6 +206,7 @@ export interface WorkService extends TicketWork {
 }
 
 const Attempt = z.object({
+  phone_serial: z.string().nullable(),
   check_mode_known: z.number(),
   verified_branch: z.string().nullable(),
   ticket_id: z.number().int(),
@@ -289,6 +295,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const selectQueued = connection.prepare(
     "SELECT a.* FROM ticket_attempts a WHERE a.state = 'queued' AND a.attempt = (SELECT MAX(attempt) FROM ticket_attempts b WHERE b.ticket_id = a.ticket_id) ORDER BY a.created_at, a.ticket_id",
   );
+  const activePhone = connection.prepare("SELECT ticket_id FROM ticket_attempts WHERE phone_serial IS NOT NULL AND state IN ('preparing', 'running') LIMIT 1");
   const selectActiveOn = connection.prepare("SELECT * FROM ticket_attempts WHERE machine = ? AND state IN ('preparing', 'running')");
   const selectActive = connection.prepare("SELECT * FROM ticket_attempts WHERE state IN ('preparing', 'running')");
   const activeLocalBuild = connection.prepare("SELECT 1 FROM ticket_attempts a JOIN ticket_tasks k ON k.ticket_id = a.ticket_id WHERE a.machine = 'local' AND a.state IN ('preparing', 'running') AND k.local_build = 1 LIMIT 1");
@@ -314,8 +321,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const updateState = connection.prepare("UPDATE ticket_attempts SET state = ? WHERE ticket_id = ? AND attempt = ?");
   const probingChecks = new Set<string>();
   const setVerification = connection.prepare("UPDATE ticket_attempts SET check_mode_known = 1, verified_branch = ? WHERE ticket_id = ? AND attempt = ?");
-  const deferPhoneWork = connection.prepare("UPDATE ticket_attempts SET state = 'queued', started_at = CASE WHEN last_seq = 0 THEN NULL ELSE started_at END, unreachable_since = NULL WHERE ticket_id = ? AND attempt = ? AND machine = ? AND state IN ('preparing', 'running')");
-  const updateStarted = connection.prepare("UPDATE ticket_attempts SET state = 'preparing', started_at = COALESCE(started_at, ?), unreachable_since = NULL, reason = NULL WHERE ticket_id = ? AND attempt = ?");
+  const deferPhoneWork = connection.prepare("UPDATE ticket_attempts SET state = 'queued', phone_serial = NULL, started_at = CASE WHEN last_seq = 0 THEN NULL ELSE started_at END, unreachable_since = NULL WHERE ticket_id = ? AND attempt = ? AND machine = ? AND state IN ('preparing', 'running')");
+  const updateStarted = connection.prepare("UPDATE ticket_attempts SET state = 'preparing', phone_serial = ?, started_at = COALESCE(started_at, ?), unreachable_since = NULL, reason = NULL WHERE ticket_id = ? AND attempt = ?");
   const updateQueueReason = connection.prepare("UPDATE ticket_attempts SET reason = ? WHERE ticket_id = ? AND attempt = ?");
   const selectProjectHolders = connection.prepare(
     `SELECT t.id AS id, t.workstream AS workstream, t.state AS state,
@@ -503,6 +510,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     return {
       ticket: ticket.id,
       ...(ticket.pen ? { pen: true as const } : {}),
+      ...(attempt.phone_serial === null ? {} : { phoneSerial: attempt.phone_serial }),
       ticketReference: ticketReference(ticket),
       attempt: attempt.attempt,
       repository: ticket.repository,
@@ -576,6 +584,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       ticket: ticket.id,
       ...(ticket.light === undefined ? {} : { light: true as const }),
       ...(ticket.pen ? { pen: true as const } : {}),
+      ...(attempt.phone_serial === null ? {} : { phoneSerial: attempt.phone_serial }),
       ...(isAgentWringWriting(ticket) ? { agentWringArticle: true as const } : {}),
       ticketReference: ticketReference(ticket),
       attempt: attempt.attempt,
@@ -612,6 +621,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
 
   const startOf = (ticket: Ticket, attempt: Attempt): WorkMessageToRunner | string => {
     const report = runners.report(attempt.machine);
+    if (needsPhone(ticket) && (attempt.phone_serial === null || attachedPhone(report)?.serial !== attempt.phone_serial)) return detachedReason(attempt.machine);
     if (ticket.pen && !report?.pen) return "The runner does not report Pen installed.";
     if (report !== undefined && !acceptsTicket(ticket, report.platform)) return "The runner platform does not accept this ticket.";
     if (ticket.form === "task") {
@@ -663,13 +673,21 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const alternateForQueuedWork = (ticket: Ticket, attempt: Attempt): string | null => {
     const defaults = options.defaults;
     if (defaults === undefined || ticket.ownerChoice.machine !== null
-      || requiredMachineFor(ticket) !== null || attempt.attempt !== 1 || attempt.started_at !== null || attempt.takeover === 1) return null;
+      || requiredMachineFor(ticket) !== null || attempt.started_at !== null
+      || (!needsPhone(ticket) && (attempt.attempt !== 1 || attempt.takeover === 1))) return null;
     const available = defaults.machinesFor(ticket).filter((machine) => {
       const report = runners.report(machine.name);
+      if (needsPhone(ticket)) return machine.name !== attempt.machine && attachedPhone(report) !== undefined;
       return machine.name !== attempt.machine && machine.free > 0 && report !== undefined
         && report.load?.high !== true && activeOn(machine.name) < report.slots.total;
     });
     return defaultMachine(ticket.platform ?? "any", attempt.engine, available, attempt.model, attempt.effort);
+  };
+
+  const usbQueueReason = (ticket: Ticket, machine: string, attached: boolean): string | null => {
+    if (!attached) return ticket.ownerChoice.machine !== null || ticket.requiredMachine !== null ? detachedReason(machine) : noPhoneReason;
+    const occupied = activePhone.get();
+    return occupied ? phoneBusyPrefix + tickets.reference(Number(occupied.ticket_id)) : null;
   };
 
   const dispatchOnce = () => {
@@ -689,32 +707,36 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (attempt.machine === "local" && (options.pauseLocalWork?.() === true
         || (ticket.localBuild === true && activeLocalBuild.get() !== undefined))) continue;
       let report = runners.report(attempt.machine);
-      if ((ticket.pen && !report?.pen) || (ticket.deploymentTargets !== undefined && (report === undefined || report.load?.high === true || activeOn(attempt.machine) >= report.slots.total))) {
+      const usb = needsPhone(ticket);
+      if ((usb && !attachedPhone(report)) || (ticket.pen && !report?.pen) || (ticket.deploymentTargets !== undefined && (report === undefined || report.load?.high === true || activeOn(attempt.machine) >= report.slots.total))) {
         const alternate = alternateForQueuedWork(ticket, attempt);
         const by = ticket.chosenBy;
         if (alternate !== null && by !== null) {
           tickets.change((writes) => {
             moveQueued.run(alternate, ticket.id, attempt.attempt);
+            if (usb) clearResumeSession.run(ticket.id, attempt.attempt);
             writes.choose(ticket.id, { machine: alternate, engine: attempt.engine, model: attempt.model, effort: attempt.effort, by });
           });
-          attempt = { ...attempt, machine: alternate, reason: null };
+          attempt = attemptOf(ticket.id, attempt.attempt)!;
           report = runners.report(alternate);
         }
       }
       if (report !== undefined && !acceptsTicket(ticket, report.platform)) continue;
       const loaded = report?.load?.high === true;
+      const device = usb ? attachedPhone(report) : undefined;
+      const usbReason = usb ? usbQueueReason(ticket, attempt.machine, device !== undefined) : null;
       const phoneReason = ticket.platform === "android"
         ? phoneQueueReason(attempt.machine, runners.onBattery(attempt.machine) ? "battery" : report?.phoneAdmission)
         : null;
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
-      const reason = missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
+      const reason = usbReason ?? (missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
         ? holdReason(ticket, holder)
-        : loaded ? loadQueueReason(attempt.machine) : phoneReason;
+        : loaded ? loadQueueReason(attempt.machine) : phoneReason);
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (missingPen || loaded || holder !== undefined || phoneReason !== null) continue;
+      if (reason !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));
@@ -753,16 +775,17 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         }
         continue;
       }
-      const message = startOf(ticket, attempt);
+      const serial = device?.serial ?? null;
+      const message = startOf(ticket, { ...attempt, phone_serial: serial });
       if (typeof message === "string") {
         touch(ticket.id, () => end(ticket.id, attempt.attempt, "failed", "prepare", message));
         failed(ticket, attempt, "prepare", message);
         continue;
       }
       const multiTarget = ticket.deploymentTargets !== undefined;
-      if (multiTarget) touch(ticket.id, () => updateStarted.run(clock.now(), ticket.id, attempt.attempt));
+      if (multiTarget) touch(ticket.id, () => updateStarted.run(serial, clock.now(), ticket.id, attempt.attempt));
       if (send(attempt.machine, message)) {
-        if (!multiTarget) touch(ticket.id, () => updateStarted.run(clock.now(), ticket.id, attempt.attempt));
+        if (!multiTarget) touch(ticket.id, () => updateStarted.run(serial, clock.now(), ticket.id, attempt.attempt));
         sendWaiting(attempt.machine, ticket.id, attempt.attempt);
       }
     }
@@ -826,6 +849,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     } else {
       removeEverywhere(ticket);
     }
+    if (latest?.phone_serial) dispatch();
     for (const before of tickets.lineage(ticket.id)) {
       if (isFinal(before) && !keepsFolder(before)) {
         removeEverywhere(before);
@@ -1527,7 +1551,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     silence.connected(machine);
     const resume = (ticket: Ticket, row: Attempt) => {
       const report = runners.report(machine);
-      if (report?.platform === "android" && report.slots.free === 0) {
+      if ((report?.platform === "android" && report.slots.free === 0)
+        || (needsPhone(ticket) && attachedPhone(report)?.serial !== row.phone_serial)) {
         defer(machine, ticket.id, row.attempt);
         return;
       }
@@ -2020,7 +2045,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     },
     deferred: (machine, message) => {
       drain();
-      if (closed || runners.report(machine)?.platform !== "android") return;
+      if (closed) return;
+      if (runners.report(machine)?.platform !== "android" && !attemptOf(message.ticket, message.attempt)?.phone_serial) return;
       defer(machine, message.ticket, message.attempt);
       dispatch();
     },

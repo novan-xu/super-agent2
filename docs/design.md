@@ -911,6 +911,9 @@ This is the complete list.
     Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.
     It passes only when an issue the pull request closes has the line `Allow-instruction-file-changes: yes` in its body, which the brain adds only when the owner agreed in the conversation.
     `CLAUDE.local.md` and other files are not covered.
+14. **USB phone access.**
+    The owner requires work that needs the phone over USB to start only on the desktop where it is attached.
+    The hub admits one USB ticket at a time and the desktop runner verifies the assigned serial before starting work.
 
 ## Personal app gateway
 
@@ -1795,6 +1798,21 @@ It invokes the vendor updater for the latter two, verifies that the resulting ve
 The vendor updater is checked while idle even when no new version is available.
 Installations without a verified safe updater are reported; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
+
+For desktop work that needs an Android phone over USB, set `phone: true` on an issue, task, chain or defaults statement, or include `phone` in a flow agent's requirements.
+The hub also detects adb device commands and references to using a phone over USB in issue bodies, tasks, materials and flow prompts.
+The requirement follows issues through chain changes and repairs.
+Tasks with `platform: "android"` run on the phone itself and keep their own admission rules.
+
+Desktop runners look for adb on PATH, in the configured Android SDK and in the usual per-user SDK directory.
+They run `adb devices -l` at startup and with each 15-second load sample, with a three-second timeout.
+They exclude emulators and wireless transports and report the serial, model when available and state of each device.
+Only `device` is usable, and the machine panel indicates the connection while the runner is online.
+The hub selects among eligible desktops reporting a usable phone and keeps an explicit machine choice even when the phone moves.
+Missing, unauthorized or offline phones leave work queued with a visible reason until a report allows it to start.
+The hub records the selected serial on the attempt and shows the ticket holding the phone to other queued workers.
+Before accepting the assignment the runner probes again and returns it to the queue if the serial is gone.
+The worker receives the selected serial in `ANDROID_SERIAL`.
 
 For pen.dev work, the hub accepts `pen: true` when filing or importing issues and opening visible, light or scheduled light tasks.
 It also detects `pen.dev`, `Pen.app`, `.pen` and the pencil MCP server in issue and task text and materials.

@@ -1,5 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import {
+  attachedPhone,
   CleanupGiB,
   type CleanupStatus,
   defaultCleanupGiB,
@@ -37,7 +38,7 @@ function systemOf(machine: MachineStatus): MachineSystem | null {
 
 function seenOf(machine: MachineStatus, now: number): string {
   if (onBattery(machine.report)) return text(machine.online ? "machine.finishingOnBattery" : "machine.offlineOnBattery");
-  if (machine.online) return text("machine.online");
+  if (machine.online) return text(attachedPhone(machine.report) ? "machine.onlineWithPhone" : "machine.online");
   return machine.lastSeenAt === null ? text("machine.never") : text("machine.seen", { time: momentOf(machine.lastSeenAt, now) });
 }
 

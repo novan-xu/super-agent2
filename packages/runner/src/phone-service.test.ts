@@ -17,6 +17,42 @@ const Reply = z.object({
 let runner: RunnerService | undefined;
 afterEach(async () => { await runner?.close(); runner = undefined; });
 
+it("reports the USB device and defers a stale assignment before opening a worker", async () => {
+  const files = runnerFiles(home);
+  mkdirSync(home, { recursive: true });
+  writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "mini", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
+  let hub!: LinkSocketEvents;
+  const device = { serial: "abc", model: "Nothing", state: "device" } as const;
+  let connected = true;
+  runner = await startRunnerService({
+    files, platform: "darwin", environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: () => undefined,
+    prober: { find: () => undefined, capture: async () => "" },
+    probePhones: async () => connected ? [device] : [],
+    work: { adapters: programs.factory, findProgram: (name) => `/programs/${name}` },
+    connect: (_url, _headers, events) => {
+      hub = events;
+      return { send: (raw) => sent.push(RunnerToHub.parse(JSON.parse(raw))), terminate: () => undefined, close: () => undefined };
+    },
+  });
+  if (!runner) throw new Error("Runner did not start");
+  await runner.probed;
+  hub.open();
+  hub.message(JSON.stringify({ type: "welcome", protocol: 1, name: "mini" }));
+  const reported = () => sent.items.flatMap((msg) => msg.type === "report" ? [msg.machine.phones] : []).at(-1);
+  expect(reported()).toEqual([device]);
+  const assign = () => hub.message(JSON.stringify({ type: "work.task", task: { ...writingTask(42), phoneSerial: device.serial } }));
+  connected = false;
+  assign();
+  await runner.works.idle();
+  expect(reported()).toEqual([]);
+  expect(sent.items).toContainEqual({ type: "work.deferred", ticket: 42, attempt: 1 });
+  expect(runner.works.busy()).toBe(0);
+  connected = true;
+  assign();
+  expect((await programs.prompted(1)).settings.environment.ANDROID_SERIAL).toBe("abc");
+  expect(reported()).toEqual([device]);
+});
+
 it.each(["wait", "stop", "unplug"])("arbitrates both assignment orderings and holds the next slot when the owner chooses %s", async (choice) => {
   const files = runnerFiles(home);
   mkdirSync(home, { recursive: true });

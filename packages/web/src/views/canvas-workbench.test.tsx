@@ -18,6 +18,12 @@ const props: CanvasWorkbenchProps = {
 };
 
 describe("workbench canvas", () => {
+  it("shows why a queued code ticket is waiting for the phone", () => {
+    const queued = { ...first, phone: true as const, work: workStatus({ state: "queued", machine: "mini", reason: "The phone is not attached to mini" }) };
+    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[queued]} />);
+    expect(html).toContain("手机未通过数据线连接到 mini");
+  });
+
   it("shows active light tasks separately in the matching scope", () => {
     const daily = ticket(8, { light: "transfer", repository: null, state: "waiting", startBlock: { en: "Waiting for a machine", zh: "等待机器" } });
     const project = ticket(9, { light: "agent_wring", repository: null, project: "Org/One", state: "working", work: workStatus() });

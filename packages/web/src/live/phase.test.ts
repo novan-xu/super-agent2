@@ -43,6 +43,15 @@ describe("what a ticket's row and panel say", () => {
     expect(ticketProblem(waiting, none)).toEqual({ kind: "beginFailed", reason: "\u7f3a\u5c11\u5f15\u64ce" });
   });
 
+  it.each([
+    ["No machine reports the phone attached over USB", "还没有机器通过数据线连接手机"],
+    ["The phone is not attached to mini", "手机未通过数据线连接到 mini"],
+    ["The phone is in use by ticket AA-2026-12-14", "工单 AA-2026-12-14 正在使用手机"],
+  ])("translates the USB queue reason %s", (reason, translated) => {
+    const work = workStatus({ state: "queued", machine: "mini", reason });
+    expect(ticketProblem(ticket(1, { state: "working", phone: true, work }), none)).toMatchObject({ kind: "queued", reason: translated });
+  });
+
   it("explains a phone waiting for power in the queue", () => {
     const work = workStatus({ state: "queued", machine: "phone", reason: "phone is offline on battery." });
     expect(ticketProblem(ticket(1, { state: "working", platform: "android", work }), none)).toMatchObject({ kind: "queued", reason: expect.stringContaining("接通电源") });

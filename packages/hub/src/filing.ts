@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   mentionsPen,
+  mentionsPhone,
   type CommandRecord,
   defaultGitHubAccount,
   type Difficulty,
@@ -175,6 +176,7 @@ export function commandIssueHost(options: CommandIssueHostOptions): IssueHost {
 
 export interface FileIssueRequest {
   readonly pen?: boolean;
+  readonly phone?: boolean;
   readonly repository: string;
   readonly title: GeneratedText;
   readonly summary: GeneratedText;
@@ -188,6 +190,7 @@ export interface FileIssueRequest {
 
 export interface OpenIssueRequest {
   readonly pen?: boolean;
+  readonly phone?: boolean;
   readonly repository: string;
   readonly number: number;
   readonly titleZh: string;
@@ -301,7 +304,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
     tickets.forIssue(repository, number).find((ticket) => ticket.state !== "stopped");
 
   const openFor = (
-    request: { readonly pen?: boolean; readonly repository: string; readonly kind: TicketKind; readonly difficulty?: Difficulty | undefined; readonly platform?: Platform | undefined; readonly conversation?: string | undefined },
+    request: { readonly phone?: boolean; readonly pen?: boolean; readonly repository: string; readonly kind: TicketKind; readonly difficulty?: Difficulty | undefined; readonly platform?: Platform | undefined; readonly conversation?: string | undefined },
     issue: IssueReference,
     title: GeneratedText,
     summary: GeneratedText,
@@ -315,7 +318,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
     try {
       const ticket = tickets.open({
         repository: request.repository,
-        issues: [{ ...(request.pen ? { pen: true } : {}), repository: request.repository, number: issue.number, url: issue.url, title, summary }],
+        issues: [{ ...(request.phone ? { phone: true } : {}), ...(request.pen ? { pen: true } : {}), repository: request.repository, number: issue.number, url: issue.url, title, summary }],
         title,
         summary,
         kind: request.kind,
@@ -384,7 +387,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
         records.found(key, created.value);
         return { ok: true, issue: created.value, created: true };
       });
-      return filed.ok ? openFor({ ...request, pen: request.pen || mentionsPen(request.body) }, filed.issue, title.data, summary.data, filed.created, turn) : filed;
+      return filed.ok ? openFor({ ...request, phone: request.phone || mentionsPhone(request.body), pen: request.pen || mentionsPen(request.body) }, filed.issue, title.data, summary.data, filed.created, turn) : filed;
     },
     open: async (request, turn) => {
       const problem = checkCommon(request.repository, request.kind);
@@ -414,7 +417,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
       if (!title.success) {
         return failed("The Chinese title must be Chinese");
       }
-      return openFor({ ...request, pen: request.pen || mentionsPen(read.value.body) }, read.value, title.data, summary.data, false, turn);
+      return openFor({ ...request, phone: request.phone || mentionsPhone(read.value.body), pen: request.pen || mentionsPen(read.value.body) }, read.value, title.data, summary.data, false, turn);
     },
   };
 }

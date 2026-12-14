@@ -1,3 +1,4 @@
+import { UsbPhone } from "./usb-phone.js";
 import { z } from "zod";
 import { AllowanceReading } from "./allowance.js";
 import { TargetName } from "./commands.js";
@@ -113,6 +114,7 @@ export const defaultMachineLoadSettings: Readonly<MachineLoadSettings> = {
 
 export const MachineReport = z.object({
   pen: z.literal(true).optional(),
+  phones: z.array(UsbPhone).optional(),
   hostname: z.string(),
   platform: MachinePlatform,
   release: z.string(),

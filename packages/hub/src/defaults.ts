@@ -148,7 +148,7 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
 
   const machines = (): MachineChoice[] => machineChoices(options.statuses());
   const eligible = (ticket: Ticket): MachineChoice[] => {
-    const offered = ticketMachines(ticket, machines());
+    const offered = ticketMachines({ ...ticket, phone: undefined }, machines());
     const project = ticket.repository === null && ticket.project !== undefined && isLocalProjectId(ticket.project) ? ticket.project : undefined;
     if (project === undefined) return offered;
     const registered = options.localProject?.(project);
@@ -242,7 +242,8 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
         owner,
       };
       const choices = table();
-      const offered = eligible(ticket);
+      const candidates = eligible(ticket);
+      const offered = owner.machine === null && input.requiredMachine === null ? ticketMachines(ticket, candidates) : candidates;
       const online = ticket.machinePinned === true ? machinesFor(ticket.platform, offered) : offered;
       const context = contextOf();
       const ordinary = resolveStart(input, choices, online, context);

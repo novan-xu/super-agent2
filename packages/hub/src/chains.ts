@@ -6,6 +6,9 @@ import {
   arrangedAfter,
   canStartAlone,
   canQueueStart,
+  detachedReason,
+  needsPhone,
+  noPhoneReason,
   cardKey,
   chainDifficulty,
   type ChainNode,
@@ -48,6 +51,7 @@ import { type ChosenRun, type DefaultsStatement, TicketError, type TicketService
 import type { TicketTurn } from "./ticket-versions.js";
 
 export interface ChainSpec {
+  readonly phone?: boolean | undefined;
   readonly name: string;
   readonly repository: string;
   readonly issues: readonly number[];
@@ -66,6 +70,7 @@ export interface IssueDifficulty {
 }
 
 export interface DefaultsSpec {
+  readonly phone?: boolean | undefined;
   readonly ticket: number;
   readonly kind: TicketKind;
   readonly issues?: readonly IssueDifficulty[] | undefined;
@@ -166,6 +171,7 @@ export function chainFingerprint(tickets: readonly Ticket[]): string {
     ticket.repository,
     ticket.requiredMachine,
     ...(ticket.deploymentTargets === undefined ? [] : [ticket.deploymentTargets]),
+    ...(ticket.phone ? ["phone"] : []),
     ticket.machinePinned,
     ticket.enginePin,
     ticket.commitRef,
@@ -200,6 +206,15 @@ const BeginRow = z.object({ ticket_id: z.number().int() });
 
 function antigravityForCode(ticket: Ticket, owner: OwnerChoice): boolean {
   return ticket.form === "code" && owner.engine === "antigravity";
+}
+
+function phoneBlock(ticket: Ticket): string {
+  const machine = ticket.ownerChoice.machine ?? ticket.requiredMachine;
+  return JSON.stringify({
+    en: machine === null ? noPhoneReason : detachedReason(machine),
+    zh: machine === null ? text("ticket.usbMissing") : text("ticket.usbDetached", { machine }),
+    pinned: true,
+  });
 }
 
 function pinnedBlock(ticket: Ticket, choice: StartChoice): string {
@@ -355,8 +370,9 @@ export function createChains(options: ChainsOptions): Chains {
               const choice = defaults.resolve(ticket);
               const run = chosenRun(choice);
               if (run === undefined) {
-                if (hasStartPins(ticket) || (ticket.light !== undefined && ticket.requiredMachine !== null)) {
-                  const block = pinnedBlock(ticket, choice);
+                const missingPhone = needsPhone(ticket) && choice.missing.includes("machine");
+                if (missingPhone || hasStartPins(ticket) || (ticket.light !== undefined && ticket.requiredMachine !== null)) {
+                  const block = missingPhone ? phoneBlock(ticket) : pinnedBlock(ticket, choice);
                   const key = `start_block:${id}`;
                   if (selectBlock.get(key)?.["value"] !== block) {
                     saveBlock.run(key, block, clock.now());
@@ -525,7 +541,7 @@ export function createChains(options: ChainsOptions): Chains {
           }
           const run = chosenRun(choices.get(id));
           if (hasStartPins(ticket) || run === undefined) {
-            if (!hasStartPins(ticket)) saveBlock.run(`start_block:${id}`, providerBlock, clock.now());
+            if (!hasStartPins(ticket)) saveBlock.run(`start_block:${id}`, needsPhone(ticket) && choices.get(id)?.missing.includes("machine") ? phoneBlock(ticket) : providerBlock, clock.now());
             writes.move(id, "waiting");
             continue;
           }
@@ -712,6 +728,7 @@ export function createChains(options: ChainsOptions): Chains {
           if (writes.get(id)?.state !== "pending") {
             throw new TicketError(`Ticket ${tickets.reference(id) ?? "(unavailable)"} is no longer pending`);
           }
+          if (spec.phone) writes.requirePhone(id);
           writes.pins(id, spec);
           writes.state(id, statement);
         }
@@ -997,6 +1014,7 @@ export function createChains(options: ChainsOptions): Chains {
             }
           }
           for (const source of plan.pins) writes.inheritPins(id, source);
+          if (spec.phone) writes.requirePhone(id);
           writes.pins(id, plan);
           writes.describe(id, plan);
           real.set(spec.name, id);

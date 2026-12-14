@@ -81,6 +81,7 @@ import { type BranchPullReader, checkHandback, type ClosedIssueReader, type Pull
 import type { Ledger } from "./ledger.js";
 import { systemPen } from "./pen-desktop.js";
 import { createPenGate, type PenDesktop, type PenLease } from "./pen-update.js";
+import { setPhoneEnvironment } from "./usb-phone.js";
 import { findExecutable } from "./programs.js";
 import { mergeEnvironment } from "./shell.js";
 import { replaceFile } from "./replace-file.js";
@@ -125,6 +126,7 @@ export const workerCodexConfig: Readonly<Record<string, unknown>> = {
 };
 
 export interface WorksOptions {
+  readonly checkPhone?: (serial: string) => Promise<boolean>;
   readonly pen?: () => PenDesktop;
   readonly home: string;
   readonly environment: Readonly<Record<string, string | undefined>>;
@@ -1166,6 +1168,7 @@ export function createWorks(options: WorksOptions): Works {
     if (work.stopping) return;
     const credentialed = "repository" in task ? task : credentialedOf(task);
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
+    if (task.phoneSerial) setPhoneEnvironment(environment, task.phoneSerial);
     if ("repository" in task && task.hubVerifies && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
@@ -1579,6 +1582,12 @@ ${output}` },
     withWaiting(task.note === null ? taskResumeText(task, where) : taskContinueText(task, where, task.note));
   };
 
+  let stoppingPhone: Promise<void> | undefined;
+  const checkPhone = async (serial: string) => {
+    if (stoppingPhone) await stoppingPhone;
+    return options.checkPhone?.(serial) ?? false;
+  };
+
   const start = async (given: { readonly code: WorkTask } | { readonly assignment: TaskAssignment }) => {
     const task = "code" in given ? given.code : given.assignment;
     const existing = works.get(task.ticket);
@@ -1646,6 +1655,18 @@ ${output}` },
     save(work);
     changed();
     try {
+      if (task.phoneSerial) {
+        const checking = checkPhone(task.phoneSerial);
+        work.inbox = checking.then(() => undefined, () => undefined);
+        const attached = await checking;
+        if (work.stopping || closing) return;
+        if (!attached) {
+          work.live = false;
+          changed();
+          options.send({ type: "work.deferred", ticket: task.ticket, attempt: task.attempt });
+          return;
+        }
+      }
       const projects = storage.projectsDir;
       const localProject = "assignment" in given && given.assignment.localProject !== undefined;
       if (workspace === null && projects !== undefined && !localProject && !("assignment" in given && given.assignment.localBuild === true)) {
@@ -1799,6 +1820,7 @@ ${output}` },
   };
 
   const deliverMessage = async (work: Work, incoming: MessageWork) => {
+    if (!work.live || work.stopping) return;
     const { id, from, text } = incoming;
     const attachments = incoming.attachments ?? [];
     let files: AttachedFile[];
@@ -2051,9 +2073,17 @@ ${output}` },
         case "work.attachment.part":
           receivePart(incoming);
           return;
-        case "work.stop":
-          track(incoming.ticket, stop(incoming.ticket, incoming.save, incoming.remove));
+        case "work.stop": {
+          const work = works.get(incoming.ticket);
+          const pending = stop(incoming.ticket, incoming.save, incoming.remove);
+          if (work?.task?.phoneSerial || work?.assignment?.phoneSerial) {
+            stoppingPhone = pending;
+            const clear = () => { if (stoppingPhone === pending) stoppingPhone = undefined; };
+            void pending.then(clear, clear);
+          }
+          track(incoming.ticket, pending);
           return;
+        }
         case "work.file":
           track(incoming.ticket, serveFile(incoming));
           return;

@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { activeWorkStates, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { activeWorkStates, detachedReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -106,6 +106,9 @@ export type TicketProblem =
 
 export function queueReason(work: Ticket["work"]): string | null {
   if (work?.state !== "queued" || work.reason === null) return null;
+  if (work.reason === noPhoneReason) return text("ticket.usbMissing");
+  if (work.reason === detachedReason(work.machine)) return text("ticket.usbDetached", { machine: work.machine });
+  if (work.reason.startsWith(phoneBusyPrefix)) return text("ticket.usbBusy", { ticket: work.reason.slice(phoneBusyPrefix.length) });
   for (const admission of ["battery", "travel", "local"] as const) {
     if (work.reason === phoneQueueReason(work.machine, admission)) return text(`ticket.queuedPhone.${admission}`, { machine: work.machine });
   }

@@ -277,6 +277,22 @@ describe("work for a started ticket", () => {
     expect(current(ticket.id).work?.attempt).toBe(1);
   });
 
+  it("keeps code workers exclusive on the phone and releases it when work ends", () => {
+    runners.connect("pc", 2);
+    const report = runners.report("pc")!;
+    vi.spyOn(runners, "report").mockReturnValue({ ...report, phones: [{ serial: "abc", state: "device", model: null }] });
+    const first = working([21]);
+    const second = working([22]);
+    for (const ticket of [first, second]) {
+      tickets.change((writes) => writes.requirePhone(ticket.id));
+      work.begin(current(ticket.id));
+    }
+    expect(runners.of("work.start")).toMatchObject([{ task: { ticket: first.id, phoneSerial: "abc" } }]);
+    expect(current(second.id).work).toMatchObject({ state: "queued", reason: `The phone is in use by ticket ${ticketReference(first)}` });
+    emit("pc", first.id, 1, 1, { kind: "failed", failure: "program", reason: "boom" });
+    expect(current(second.id).work).toMatchObject({ state: "preparing", phoneSerial: "abc" });
+  });
+
   it("waits for a free slot on a full machine", () => {
     runners.connect("pc", 1);
     const first = working([21]);

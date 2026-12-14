@@ -2,6 +2,7 @@ import { text } from "@super-agent2/catalog";
 import {
   canMoveTicket,
   mentionsPen,
+  mentionsPhone,
   capReached,
   ClosedChainIssue,
   Decision,
@@ -70,6 +71,7 @@ import { scheduleAccess } from "./schedule-access.js";
 
 export interface TaskToOpen {
   readonly pen?: boolean;
+  readonly phone?: boolean;
   readonly task: string;
   readonly materials: readonly TaskMaterial[];
   readonly commitRef?: string | null | undefined;
@@ -79,6 +81,7 @@ export interface TaskToOpen {
 
 export interface TicketTask {
   readonly pen?: true;
+  readonly phone?: true;
   readonly task: string;
   readonly materials: readonly TaskMaterial[];
   readonly commitRef: string | null;
@@ -214,6 +217,7 @@ export interface TicketWrites {
   topic(id: number): string;
   activateLightTopic(topic: string, project: string | undefined): boolean;
   open(request: TicketToOpen): number;
+  requirePhone(id: number): void;
   setIssues(id: number, issues: readonly TicketIssue[]): void;
   describe(id: number, description: TicketDescription): void;
   setWaits(id: number, waits: readonly WaitToSet[]): void;
@@ -357,6 +361,7 @@ const TicketRow = z.object({
 });
 
 const IssueRow = z.object({
+  phone: z.number().int(),
   pen: z.number().int(),
   repository: z.string(),
   number: z.number().int(),
@@ -372,6 +377,7 @@ const WaitRow = z.object({ waits_for: z.number().int(), deployment: z.number().i
 const BeginRow = z.object({ failure: z.string().nullable() });
 
 const AttemptRow = z.object({
+  phone_serial: z.string().nullable(),
   attempt: z.number().int(),
   state: z.string(),
   machine: z.string(),
@@ -391,6 +397,7 @@ const AttemptRow = z.object({
 export function workStatusOf(row: unknown): WorkStatus {
   const value = AttemptRow.parse(row);
   return WorkStatus.parse({
+    ...(value.phone_serial === null ? {} : { phoneSerial: value.phone_serial }),
     attempt: value.attempt,
     state: value.state,
     machine: value.machine,
@@ -494,7 +501,7 @@ const IdRow = z.object({ ticket_id: z.number().int() });
 
 const FoundRow = z.object({ id: z.number().int() });
 
-const TaskRow = z.object({ pen: z.number().int(), task: z.string(), materials: z.string(), commit_ref: z.string().nullable(), commit_sha: z.string().nullable(), deploys: z.number().int(), local_build: z.number().int() });
+const TaskRow = z.object({ phone: z.number().int(), pen: z.number().int(), task: z.string(), materials: z.string(), commit_ref: z.string().nullable(), commit_sha: z.string().nullable(), deploys: z.number().int(), local_build: z.number().int() });
 
 const SeqRow = z.object({ seq: z.number().int().nullable() });
 
@@ -704,8 +711,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const updateFinalPullRequest = connection.prepare("UPDATE tickets SET pull_request = ? WHERE id = ?");
   const updateClosedOutside = connection.prepare("UPDATE tickets SET closed_outside = ? WHERE id = ? AND closed_outside <> ?");
   const updateReport = connection.prepare("UPDATE tickets SET report_en = ?, report_zh = ? WHERE id = ?");
-  const selectTask = connection.prepare("SELECT pen, task, materials, commit_ref, commit_sha, deploys, local_build FROM ticket_tasks WHERE ticket_id = ?");
-  const insertTask = connection.prepare("INSERT INTO ticket_tasks (ticket_id, task, materials, commit_ref, deploys, local_build, pen) VALUES (?, ?, ?, ?, ?, ?, ?)");
+  const selectTask = connection.prepare("SELECT phone, pen, task, materials, commit_ref, commit_sha, deploys, local_build FROM ticket_tasks WHERE ticket_id = ?");
+  const insertTask = connection.prepare("INSERT INTO ticket_tasks (ticket_id, task, materials, commit_ref, deploys, local_build, pen, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const updateTargets = connection.prepare("UPDATE tickets SET required_machine = ?, deployment_targets = ?, platform = ?, owner_machine = ? WHERE id = ?");
   const pinCommit = connection.prepare("UPDATE ticket_tasks SET commit_ref = ?, commit_sha = ? WHERE ticket_id = ?");
   const updateCommit = connection.prepare("UPDATE ticket_tasks SET commit_sha = ? WHERE ticket_id = ?");
@@ -721,7 +728,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?)`,
   );
   const insertIssue = connection.prepare(
-    "INSERT INTO ticket_issues (ticket_id, position, repository, number, url, title_en, title_zh, summary_en, summary_zh, pen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO ticket_issues (ticket_id, position, repository, number, url, title_en, title_zh, summary_en, summary_zh, pen, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const deleteIssues = connection.prepare("DELETE FROM ticket_issues WHERE ticket_id = ?");
   const insertWait = connection.prepare("INSERT INTO ticket_waits (ticket_id, waits_for, deployment) VALUES (?, ?, ?)");
@@ -783,6 +790,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const issues = selectIssues.all(value.id).map((entry) => {
       const issue = IssueRow.parse(entry);
       return {
+        ...(issue.phone || mentionsPhone(issue.title_en, issue.summary_en, issue.title_zh, issue.summary_zh) ? { phone: true as const } : {}),
         ...(issue.pen || mentionsPen(issue.title_en, issue.summary_en) ? { pen: true as const } : {}),
         repository: issue.repository,
         number: issue.number,
@@ -812,6 +820,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       codeDate: value.code_date,
       form: value.form,
       light: value.light ?? undefined,
+      ...(value.platform !== "android" && (task?.phone || issues.some((issue) => issue.phone) || mentionsPhone(value.title_en, value.summary_en, value.title_zh, value.summary_zh)) ? { phone: true } : {}),
       ...(task?.pen || issues.some((issue) => issue.pen) || mentionsPen(value.title_en, value.summary_en) ? { pen: true } : {}),
       repository: value.repository,
       ...(value.project === null ? {} : { project: value.project }),
@@ -1012,6 +1021,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     }
     const value = TaskRow.parse(row);
     return {
+      ...(value.phone || mentionsPhone(value.task) ? { phone: true as const } : {}),
       ...(value.pen || mentionsPen(value.task) ? { pen: true as const } : {}),
       task: value.task,
       materials: z.array(TaskMaterial).parse(JSON.parse(value.materials)),
@@ -1038,7 +1048,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
 
   const insertIssues = (id: number, issues: readonly TicketIssue[]) => {
     issues.forEach((issue, position) => {
-      insertIssue.run(id, position, issue.repository, issue.number, issue.url, issue.title.en.trim(), issue.title.zh.trim(), issue.summary.en.trim(), issue.summary.zh.trim(), issue.pen ? 1 : 0);
+      insertIssue.run(id, position, issue.repository, issue.number, issue.url, issue.title.en.trim(), issue.title.zh.trim(), issue.summary.en.trim(), issue.summary.zh.trim(), issue.pen ? 1 : 0, issue.phone ? 1 : 0);
     });
   };
 
@@ -1129,7 +1139,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       insertIssues(id, request.issues);
       if (request.task !== undefined) {
         insertTask.run(id, request.task.task.trim(), JSON.stringify(request.task.materials), request.task.commitRef ?? null, request.task.deploys === true ? 1 : 0, request.task.localBuild === true ? 1 : 0,
-          request.task.pen || request.task.materials.some((item) => mentionsPen(item.name, item.source, item.text)) ? 1 : 0);
+          request.task.pen || request.task.materials.some((item) => mentionsPen(item.name, item.source, item.text)) ? 1 : 0,
+          request.task.phone || request.task.materials.some((item) => mentionsPhone(item.name, item.source, item.text)) ? 1 : 0);
       }
       for (const before of new Set(request.waitsFor ?? [])) {
         insertWait.run(id, before, 0);
@@ -1166,6 +1177,11 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         return topic;
       },
       open,
+      requirePhone: (id) => {
+        const table = existing(id).form === "task" ? "ticket_tasks" : "ticket_issues";
+        connection.prepare(`UPDATE ${table} SET phone = 1 WHERE ticket_id = ? AND phone = 0`).run(id);
+        touch(id);
+      },
       setIssues: (id, issues) => {
         const ticket = existing(id);
         const followUp = followUps.get(id);
@@ -1248,7 +1264,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           platform: old.platform ?? undefined,
           requiredMachine: old.machinePinned === true ? undefined : old.requiredMachine,
           deploymentTargets: old.deploymentTargets,
-          ...(task === undefined ? {} : { task: { pen: task.pen, task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
+          ...(task === undefined ? {} : { task: { phone: task.phone, pen: task.pen, task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
         }, writes.topic(id));
         writes.inheritPins(repair, old);
         if (task?.commit !== undefined && task.commit !== null) {

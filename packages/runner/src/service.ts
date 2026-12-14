@@ -11,6 +11,7 @@ import { loadConfig, readSettingsFile, type RunnerFiles } from "./config.js";
 import { createLedger } from "./ledger.js";
 import { type Connect, createRunnerLink, type LinkEvent, type RunnerLink } from "./link.js";
 import { penLocation } from "./pen-desktop.js";
+import { probePhones } from "./usb-phone.js";
 import { machineReport } from "./machine.js";
 import { createLoadSampler, loadChanged, loadSampleInterval } from "./machine-load.js";
 import { inspectPrograms, type Prober, programDefinitions, systemProber } from "./programs.js";
@@ -38,6 +39,7 @@ export interface RunnerServiceOptions {
   readonly reprobeMilliseconds?: number;
   readonly retryProbeMilliseconds?: number;
   readonly allowanceMilliseconds?: number;
+  readonly probePhones?: typeof probePhones;
   readonly sampleLoad?: () => Promise<MachineLoad>;
   readonly now?: () => number;
   readonly work?: Partial<Pick<WorksOptions, "adapters" | "findProgram" | "run" | "remote" | "readPullRequest" | "localBuild">>;
@@ -164,7 +166,26 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     projectJobs++;
     void job().catch((error: unknown) => log(`Local project change failed: ${String(error)}`)).finally(() => { projectJobs--; });
   };
+  let phones: Awaited<ReturnType<typeof probePhones>>;
+  let readingPhones: Promise<void> | undefined;
+  const refreshPhones = async () => {
+    if (phone || closed) return;
+    const reading = (options.probePhones ?? probePhones)(platform, options.environment).then((devices) => {
+      if (readingPhones !== reading || closed) return;
+      readingPhones = undefined;
+      if (JSON.stringify(phones) !== JSON.stringify(devices)) {
+        phones = devices;
+        bound?.update();
+      }
+    });
+    readingPhones = reading;
+    await reading;
+  };
   const works = createWorks({
+    checkPhone: async (serial) => {
+      await refreshPhones();
+      return phones?.some((item) => item.state === "device" && item.serial === serial) === true;
+    },
     home: files.home,
     environment: options.environment,
     send: (message) => bound?.send(message),
@@ -206,6 +227,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const report = () => ({
     ...(phone?.reason() ? { phoneAdmission: phone.reason() } : {}),
     ...machineReport(config.slots, programs, platform, allowances, (cleaning() || updatingPrograms || phone?.reason() || (phone && closed)) ? config.slots : busy()),
+    ...(phones === undefined ? {} : { phones }),
     ...(penLocation(platform, options.environment) ? { pen: true as const } : {}),
     ...(programsProbe === undefined ? {} : { programsProbe }),
     updatingPrograms,
@@ -369,6 +391,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const sampleLoad = phone ? undefined : options.sampleLoad ?? createLoadSampler({ platform });
   let readingLoad = false;
   const refreshLoad = () => {
+    if (!readingPhones) void refreshPhones();
     if (!sampleLoad || readingLoad) return;
     readingLoad = true;
     void sampleLoad().then((reading) => {

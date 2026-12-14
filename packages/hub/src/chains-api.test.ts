@@ -578,6 +578,31 @@ describe("start defaults", () => {
     return startCall(running, { body: JSON.stringify({ chains: [{ ticket: id, fingerprint: card.fingerprint }] }) });
   };
 
+  it("keeps the phone requirement through a chain arrangement and restated defaults", async () => {
+    const running = await start();
+    await fileIssue(running, "Install the bridge", "安装桥接服务");
+    const chain = { name: "install", repository: sandbox, issues: [1] };
+    expect(await callBrainTool(running, "arrange_chains", { chains: [{ ...chain, phone: true }] })).toMatchObject({ isError: false });
+    expect(await callBrainTool(running, "arrange_chains", { chains: [chain] })).toMatchObject({ isError: false });
+    await stateDefaults(running);
+    expect((await cardOf(running, 1))).toMatchObject({ ticket: { phone: true, issues: [{ phone: true }] }, choice: { machine: null, missing: ["machine"] } });
+  });
+
+  it.each(["open_task_ticket", "choose_defaults"])("queues a visible USB task marked by %s and starts on the next usable report", async (tool) => {
+    const running = await start();
+    expect(await callBrainTool(running, "open_task_ticket", { ...task, phone: tool === "open_task_ticket" })).toMatchObject({ isError: false });
+    const spec = { ticket: "aa", kind: "operation", reason: task.summary, difficulty: "standard", platform: "any", phone: tool === "choose_defaults" };
+    expect(await callBrainTool(running, "choose_defaults", { chains: [spec] })).toMatchObject({ isError: false });
+    expect((await cardOf(running, 1)).choice).toMatchObject({ machine: null, missing: ["machine"] });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ state: "waiting", startBlock: { en: "No machine reports the phone attached over USB" } });
+    expect(begun).toEqual([]);
+    connect(running, "mini", { ...machineReport("darwin"), phones: [{ serial: "abc", model: null, state: "device" }] });
+    await running.chains.idle();
+    expect(running.tickets.get(1)).toMatchObject({ state: "working", machine: "mini", startBlock: null });
+    expect(begun).toEqual([1]);
+  });
+
   it("keeps an owner-pinned machine through restating defaults and waits for that machine's free slot", async () => {
     const running = await start();
     const mac = machineReport("darwin");

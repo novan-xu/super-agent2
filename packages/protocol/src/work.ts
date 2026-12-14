@@ -125,6 +125,7 @@ export type WorkState = z.infer<typeof WorkState>;
 export const activeWorkStates: readonly WorkState[] = ["preparing", "running"];
 
 export const WorkStatus = z.object({
+  phoneSerial: z.string().min(1).max(256).optional(),
   attempt: Attempt,
   state: WorkState,
   machine: z.string().min(1),
@@ -151,6 +152,7 @@ export type WorkIssue = z.infer<typeof WorkIssue>;
 
 export const WorkTask = z.object({
   pen: z.literal(true).optional(),
+  phoneSerial: z.string().min(1).max(256).optional(),
   ticket: Ticket,
   ticketReference: TicketReference.optional(),
   attempt: Attempt,
@@ -199,6 +201,7 @@ export type TaskCheckout = z.infer<typeof TaskCheckout>;
 
 export const TaskAssignment = z.object({
   pen: z.literal(true).optional(),
+  phoneSerial: z.string().min(1).max(256).optional(),
   ticket: Ticket,
   light: z.literal(true).optional(),
   agentWringArticle: z.literal(true).optional(),

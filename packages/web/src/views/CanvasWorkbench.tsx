@@ -204,6 +204,7 @@ function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, o
       const { node } = row;
       const ticket = node.ticket, start = starts.get(ticket.id), phase = ticketPhase(ticket);
       const where = whereOf(ticket);
+      const usbWait = ticket.phone ? queueReason(ticket.work) : null;
       const state = ticket.stuck?.from ?? ticket.state;
       const phaseIndex = state === "pending" || state === "waiting" ? 0
         : state === "merged" || state === "delivered" || ticket.verification?.waiting === "finishing" || ticket.verification?.waiting === "mergeable" ? 3
@@ -227,6 +228,7 @@ function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, o
             onClick={(event) => { if (openLinked !== undefined) followLink(event, () => openLinked(id)); }}>{text(label, { ticket: codeOf(id) === "?" ? `#${id}` : codeOf(id) })}</a>)}
         {node.after.length === 0 ? null : <span className="sr-only">{text("workbench.follows", { tickets: node.after.map((id) => `${codeOf(id)} ${(related.get(id)?.title.zh ?? "")}`.trim()).join("、") })}</span>}
         {ticket.state !== "waiting" || waits.length === 0 ? null : <p className="wb-after">{waits.map((wait) => text(wait.deployment ? "workbench.waitDeployment" : related.get(wait.ticket)?.form === "task" ? "workbench.waitTicket" : "workbench.waitMerge", { ticket: codeOf(wait.ticket) })).join("、")}</p>}
+        {usbWait ? <p className="wb-after">{usbWait}</p> : null}
         {ticket.startBlock?.pinned ? <p className="wb-after">{ticket.startBlock.zh}</p> : null}
         {node.missing.length === 0 ? null : <p className="wb-after">{text("workbench.follows", { tickets: node.missing.map(codeOf).join("、") })}</p>}
       </div>;
