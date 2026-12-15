@@ -123,12 +123,12 @@ function seedAdoption(hub: Hub, topic: string, now: number): number {
   hub.tickets.change((writes) => writes.move(ticket.id, "working"));
   const claude = startingEngineTable.claude.standard;
   const moves = [
-    ["2026-10 苗床照片/北区.jpg", "01_苗床/inputs/2026-10-01_photos/北区.jpg"],
-    ["2026-10 苗床照片/南区.jpg", "01_苗床/inputs/2026-10-01_photos/南区.jpg"],
-    ["灌溉参数.json", "02_灌溉/config/irrigation.json"],
-    ["脚本/watering.py", "02_灌溉/tools/watering.py"],
-    ["输出/2026-10-15 浇水表.xlsx", "02_灌溉/archive/outputs/2026-10-15/watering.xlsx"],
-    ["种植图.dwg", "01_苗床/inputs/2026-09-20_layout/planting.dwg"],
+    ["2026-10 苗床照片/北区.jpg", "01_苗床/01_inputs/2026-10-01_photos/北区.jpg"],
+    ["2026-10 苗床照片/南区.jpg", "01_苗床/01_inputs/2026-10-01_photos/南区.jpg"],
+    ["灌溉参数.json", "02_灌溉/00_rules/config/irrigation.json"],
+    ["脚本/watering.py", "02_灌溉/00_rules/tools/watering.py"],
+    ["输出/2026-10-15 浇水表.xlsx", "_archive/02_灌溉/outputs/2026-10-15/watering.xlsx"],
+    ["种植图.dwg", "01_苗床/01_inputs/2026-09-20_layout/planting.dwg"],
   ];
   const events: WorkEvent[] = [
     { kind: "phase", phase: "prepared", detail: "Took the inventory of V:\Garden\Peony: 9 file(s), 186 MB, changing nothing" },
@@ -141,14 +141,14 @@ function seedAdoption(hub: Hub, topic: string, now: number): number {
         workstreams: [{ id: "beds", name: "苗床", path: "01_苗床" }, { id: "irrigation", name: "灌溉", path: "02_灌溉" }],
         moves: moves.map(([from, to]) => ({ from: from!, to: to! })),
         replaced: [
-          { from: "计划.md", into: ["docs/status.md", "01_苗床/docs/method.md"], reason: "计划里写着进度和做法" },
-          { from: "工作记录.txt", into: ["02_灌溉/docs/log.md"], reason: "旧工作记录改写成工作线日志" },
+          { from: "计划.md", into: ["01_苗床/00_rules/status.md", "01_苗床/00_rules/method.md"], reason: "计划里写着进度和做法" },
+          { from: "工作记录.txt", into: ["02_灌溉/00_rules/log.md"], reason: "旧工作记录改写成工作线日志" },
         ],
         deletions: [{ path: "种植图.dwg.bak", reason: "AutoCAD 自动生成的旧备份，与种植图.dwg 重复" }],
         documents: [
           { path: "AGENTS.md", from: ["计划.md"], content: "项目背景和工作线说明" },
-          { path: "02_灌溉/config/irrigation.schema.json", from: ["灌溉参数.json"], content: "灌溉参数的结构" },
-          { path: "02_灌溉/docs/method.md", from: ["工作记录.txt"], content: "浇水表的生成方法" },
+          { path: "02_灌溉/00_rules/config/irrigation.schema.json", from: ["灌溉参数.json"], content: "灌溉参数的结构" },
+          { path: "02_灌溉/00_rules/method.md", from: ["工作记录.txt"], content: "浇水表的生成方法" },
         ],
         sources: [{ name: "site-model", path: "../园区模型.3dm", kind: "file" }],
         absolutePaths: [{ file: "计划.md", found: "C:\Users\owner\Garden", replacement: "../" }],
@@ -320,15 +320,15 @@ function seedProposals(hub: Hub, project: string, weekly: string, insert: Return
   const run = hub.flowRuns.start(distil.id, {});
   hub.tickets.change((writes) => writes.move(run.id, "working"));
   hub.tickets.change((writes) => writes.move(run.id, "delivered"));
-  const evidence = { runs: ["20261104-0830_weekly-report", "20261111-0830_weekly-report"], excerpts: ["docs/status.md:5: more than one sentence on a line"] };
+  const evidence = { runs: ["20261104-0830_weekly-report", "20261111-0830_weekly-report"], excerpts: ["00_rules/status.md:5: more than one sentence on a line"] };
   const proposals: DistilProposal[] = [
     {
       kind: "status", title: "Shorter status after four weekly reports", evidence,
       content: "# Status\n\nThe weekly greenhouse reports for November are delivered.\nThe north zone humidity sensor needs a new calibration.\n\n## Where to resume\n\nRun the weekly report flow on Monday.\n",
     },
     {
-      kind: "check", title: "Check the status sentences before the run ends", failure: "sentences | docs/status.md:#: more than one sentence on a line", evidence,
-      name: "status-sentences", command: "node tools/status-sentences.mjs", script: { path: "tools/status-sentences.mjs", content: "process.exitCode = 0;\n" },
+      kind: "check", title: "Check the status sentences before the run ends", failure: "sentences | 00_rules/status.md:#: more than one sentence on a line", evidence,
+      name: "status-sentences", command: "node 00_rules/checks/status-sentences.mjs", script: { path: "00_rules/checks/status-sentences.mjs", content: "process.exitCode = 0;\n" },
       rule: "The status document is checked for one sentence per line before a run ends.",
     },
     {
@@ -337,9 +337,9 @@ function seedProposals(hub: Hub, project: string, weekly: string, insert: Return
     },
   ];
   const removable = [
-    { path: "reports/archive/runs/2026-07/20260707-0830_weekly-report/output/greenhouse.3dm", size: 48_234_496, reason: "archived 2026-08-12" },
-    { path: "reports/archive/runs/2026-07/20260714-0830_weekly-report/output/greenhouse.3dm", size: 48_512_000, reason: "archived 2026-08-19" },
-    { path: "inputs/_sources/wireframe/2026-06-02_3f9a1c07/Greenhouse - Wireframe.3dm", size: 104_857_600, reason: "source copy unused for 90 days and not the latest" },
+    { path: "_archive/reports/runs/2026-07/20260707-0830_weekly-report/output/greenhouse.3dm", size: 48_234_496, reason: "archived 2026-08-12" },
+    { path: "_archive/reports/runs/2026-07/20260714-0830_weekly-report/output/greenhouse.3dm", size: 48_512_000, reason: "archived 2026-08-19" },
+    { path: "reports/01_inputs/2026-06-02_wireframe/Greenhouse - Wireframe.3dm", size: 104_857_600, reason: "source copy unused for 90 days and not the latest" },
   ];
   proposals.push({ kind: "deletion", title: "Delete 3 old archived files and unused source copies", olderThanDays: 90, groups: deletionGroups(removable), files: removable });
   insert.run(run.id, 1, Date.now(), JSON.stringify({ kind: "flow.proposals", proposals, workstream: "reports" }));

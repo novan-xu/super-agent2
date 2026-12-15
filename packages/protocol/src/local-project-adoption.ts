@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { GeneratedText } from "./generated.js";
-import { defaultBinaryPatterns } from "./local-project-files.js";
 import { LocalProjectName, LocalSources, LocalWorkstreams, printable, relativeWithSlashes } from "./local-workstreams.js";
 import { LocalProjectId } from "./repositories.js";
 
@@ -27,7 +26,6 @@ export type AdoptionFile = z.infer<typeof AdoptionFile>;
 
 export const AdoptionInventory = z.object({
   takenAt: z.number().int(),
-  git: z.object({ head: z.string().regex(/^[0-9a-f]{40,64}$/).nullable() }).nullable(),
   folders: z.array(AdoptionPath).max(adoptionFileLimit),
   files: z.array(AdoptionFile).max(adoptionFileLimit),
 });
@@ -89,7 +87,6 @@ export type AdoptionPlanEvent = z.infer<typeof AdoptionPlanEvent>;
 export const AdoptedEvent = z.object({
   kind: z.literal("adoption.adopted"),
   project: LocalProjectId,
-  commit: z.string().regex(/^[0-9a-f]{40,64}$/),
 });
 export type AdoptedEvent = z.infer<typeof AdoptedEvent>;
 
@@ -122,13 +119,13 @@ export function parseAdoptionDecision(text: string): { readonly id: string; read
   return { id: match[1]!, approved: match[2] === "approved", comment: match[3]?.trim() ?? "" };
 }
 
-export const adoptionProjectLevel: readonly string[] = ["AGENTS.md", "docs", "inputs", "shared", ".gitattributes", ".gitignore"];
+export const adoptionProjectLevel: readonly string[] = ["AGENTS.md", "_archive"];
 
 const lower = (path: string) => path.toLowerCase();
 
 function looksBinary(path: string): boolean {
   const name = lower(path.split("/").at(-1) ?? path);
-  return defaultBinaryPatterns.some((pattern) => name.endsWith(pattern.slice(1)));
+  return /\.(3dm|3dmbak|dwg|dxf|pdf|xlsx|docx|png|jpg|zip)$/.test(name);
 }
 
 export function adoptionCounts(plan: AdoptionPlan, inventory: AdoptionInventory): AdoptionCounts {

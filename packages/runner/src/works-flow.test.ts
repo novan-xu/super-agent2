@@ -86,13 +86,13 @@ describe("a flow run on the runner", () => {
 });
 
 describe("a flow run in a local project", () => {
-  it("commits a checked flow with an approved write-back followed by an owner save", async () => {
+  it("records a checked flow with an approved write-back followed by an owner save", async () => {
     const path = join(realpathSync(scratch), "Projects", "rhino");
     mkdirSync(join(path, ".."), { recursive: true });
     const original = join(path, "..", "Report.txt");
     writeFileSync(original, "Earlier report.");
-    expect(await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform, environment: process.env })).toMatchObject({ state: "created" });
-    expect(await changeLocalProject({ id: "local:rhino", path }, { kind: "set-sources", sources: [{ name: "report", kind: "file", path: "../Report.txt" }] }, { platform: process.platform, environment: process.env })).toMatchObject({ state: "changed" });
+    expect(await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform })).toMatchObject({ state: "created" });
+    expect(await changeLocalProject({ id: "local:rhino", path }, { kind: "set-sources", sources: [{ name: "report", kind: "file", path: "../Report.txt" }] }, { platform: process.platform })).toMatchObject({ state: "changed" });
     const local: FlowGraph = {
       nodes: [
         { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
@@ -100,7 +100,7 @@ describe("a flow run in a local project", () => {
         { id: "pack", kind: "script", title: "Pack", command: "pack", inputs: [{ name: "final", kind: "text" }], outputs: [{ name: "file", kind: "file" }] },
         { id: "verify", kind: "check", title: "Verify", command: "verify", pass: { exitCode: 0 }, inputs: [{ name: "file", kind: "file" }], outputs: [{ name: "file", kind: "file" }] },
         { id: "review", kind: "approval", title: "Review", summary: "Read it.", inputs: [{ name: "file", kind: "file" }], outputs: [{ name: "file", kind: "file" }] },
-        { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "deliverables/report.txt" }, inputs: [{ name: "file", kind: "file" }] },
+        { id: "deliver", kind: "output", title: "Deliver", destination: { type: "project-path", path: "02_outputs/report.txt" }, inputs: [{ name: "file", kind: "file" }] },
         { id: "replace", kind: "output", title: "Update original", destination: { type: "source-write-back", name: "report" }, inputs: [{ name: "file", kind: "file" }] },
       ],
       edges: [
@@ -121,8 +121,8 @@ describe("a flow run in a local project", () => {
     works.receive({ type: "work.task", task: writingTask(71, { light: true, engine: "claude", model: "opus", ticketReference: "aj-2026-11-71", title: "Run the report flow", materials: [], localProject: { id: "local:rhino", path }, flow: plan }) });
     const handle = await programs.prompted(1);
     expect(handle.options.workspace).toBe(path);
-    const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
-    const runFolder = join(path, "W", "runs", run);
+    const run = readdirSync(join(path, "W", "02_outputs", "runs"))[0] ?? "";
+    const runFolder = join(path, "W", "02_outputs", "runs", run);
     await finishTurn(works, handle);
     expect(handle.prompts[1]).toContain(`${join(runFolder, "flow", "draft", "report.txt")}`);
     mkdirSync(join(runFolder, "flow", "draft"), { recursive: true });
@@ -133,22 +133,21 @@ describe("a flow run in a local project", () => {
     const approval = events(71).map(({ event }) => event).find((event) => event.kind === "flow.approval");
     expect(approval).toMatchObject({ kind: "flow.approval", writeBacks: [{ target: original, size: 19 }] });
     expect(readFileSync(original, "utf8")).toBe("Earlier report.");
-    expect(existsSync(join(path, "W", "deliverables", "report.txt"))).toBe(false);
+    expect(existsSync(join(path, "W", "02_outputs", "report.txt"))).toBe(false);
     works.receive({ type: "work.message", ticket: 71, attempt: 1, id: "approve-71", from: "owner", text: flowApprovalText(approval?.kind === "flow.approval" ? approval.id : "", { approved: true }) });
     await works.idle();
-    expect(handle.prompts.at(-1)).toContain("Update W/docs/status.md");
-    expect(handle.prompts.at(-1)).toContain("append an entry for this run at the end of W/docs/log.md");
+    expect(handle.prompts.at(-1)).toContain("Update W/00_rules/status.md");
+    expect(handle.prompts.at(-1)).toContain("append an entry for this run at the end of W/00_rules/log.md");
     expect(readFileSync(original, "utf8")).toBe("packed: The report.");
     writeFileSync(original, "The owner saved more changes.");
-    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe report flow ran.\n");
-    writeFileSync(join(path, "W", "docs", "log.md"), `${readFileSync(join(path, "W", "docs", "log.md"), "utf8")}\n## 2026-11-29 09:05 — report\n\nThe report flow ran.\n`);
+    writeFileSync(join(path, "W", "00_rules", "status.md"), "# Status\n\nThe report flow ran.\n");
+    writeFileSync(join(path, "W", "00_rules", "log.md"), `${readFileSync(join(path, "W", "00_rules", "log.md"), "utf8")}\n## 2026-11-29 09:05 — report\n\nThe report flow ran.\n`);
     await finishTurn(works, handle);
     const last = await ended(71);
     expect(last).toMatchObject({ kind: "delivered", outcome: "done", run: { project: "local:rhino", run } });
-    expect(readFileSync(join(path, "W", "deliverables", "report.txt"), "utf8")).toBe("packed: The report.");
+    expect(readFileSync(join(path, "W", "02_outputs", "report.txt"), "utf8")).toBe("packed: The report.");
     const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8")));
-    expect(record.writeBacks).toEqual([{ source: "report", target: original, size: 19, before: expect.stringMatching(/^[a-f0-9]{64}$/), after: expect.stringMatching(/^[a-f0-9]{64}$/), backup: expect.any(String) }]);
-    expect(readFileSync(join(path, record.writeBacks![0]!.backup), "utf8")).toBe("Earlier report.");
+    expect(record.writeBacks).toEqual([{ source: "report", target: original, size: 19, before: expect.stringMatching(/^[a-f0-9]{64}$/), after: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
     expect(readFileSync(original, "utf8")).toBe("The owner saved more changes.");
     expect(record.protectedChanges).toMatchObject([
       { path: original, before: { size: 15, hash: record.writeBacks![0]!.before }, after: { size: 29, hash: expect.any(String) } },

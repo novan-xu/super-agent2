@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -41,11 +40,11 @@ const plan = (deleteBackup: boolean): AdoptionPlan => ({
   summary: { en: "One stone workstream.", zh: "一条石材工作线。" },
   workstreams: [{ id: "stone", name: "Stone surfaces", path: "02_Stone" }],
   moves: [
-    { from: "model.3dm", to: "02_Stone/archive/model.3dm" },
-    { from: "scripts/check.py", to: "02_Stone/tools/check.py" },
-    ...(deleteBackup ? [] : [{ from: "model.3dmbak", to: "02_Stone/archive/model.3dmbak" }]),
+    { from: "model.3dm", to: "_archive/02_Stone/model.3dm" },
+    { from: "scripts/check.py", to: "02_Stone/00_rules/tools/check.py" },
+    ...(deleteBackup ? [] : [{ from: "model.3dmbak", to: "_archive/02_Stone/model.3dmbak" }]),
   ],
-  replaced: [{ from: "Plan.md", into: ["docs/status.md"], reason: "The plan is the status of the job." }],
+  replaced: [{ from: "Plan.md", into: ["02_Stone/00_rules/status.md"], reason: "The plan is the status of the job." }],
   deletions: deleteBackup ? [{ path: "model.3dmbak", reason: "A stray Rhino backup of model.3dm." }] : [],
   documents: [],
   sources: [],
@@ -61,10 +60,6 @@ function planEvent(ticket: number, count: number): Extract<WorkEvent, { kind: "a
   const found = events(ticket).filter(({ event }) => event.kind === "adoption.plan")[count - 1]?.event;
   if (found?.kind !== "adoption.plan") throw new Error("no plan event");
   return found;
-}
-
-function git(root: string, ...args: string[]): string {
-  return execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: root, encoding: "utf8" }).trim();
 }
 
 describe("an adoption ticket", () => {
@@ -110,20 +105,20 @@ describe("an adoption ticket", () => {
     expect(planner.closed).toBe(true);
     expect(executor.prompts[0]).toContain("The owner approved the migration plan");
     expect(executor.options.boundary?.writeRoots.some((path) => path.toLowerCase() === root.toLowerCase())).toBe(true);
-    expect(existsSync(join(root, "02_Stone", "archive", "model.3dmbak"))).toBe(true);
+    expect(existsSync(join(root, "_archive", "02_Stone", "model.3dmbak"))).toBe(true);
     expect(existsSync(join(root, "Plan.md"))).toBe(true);
 
     rmSync(join(root, "Plan.md"));
-    writeFileSync(join(root, "docs", "status.md"), "# Status\n\nThe stone surfaces are being checked.\n");
+    writeFileSync(join(root, "02_Stone", "00_rules", "status.md"), "# Status\n\nThe stone surfaces are being checked.\n");
     writeFileSync(taskPaths(home, 80).handback, JSON.stringify({ report: summary }));
     executor.emit({ type: "turn.finished", outcome: "completed" });
     const last = await ended(80);
     expect(last).toMatchObject({ kind: "delivered", outcome: "done" });
     const adopted = events(80).find(({ event }) => event.kind === "adoption.adopted")?.event;
-    expect(adopted).toMatchObject({ kind: "adoption.adopted", project: "local:met", commit: git(root, "rev-parse", "HEAD") });
-    expect(git(root, "rev-list", "--count", "HEAD")).toBe("1");
+    expect(adopted).toMatchObject({ kind: "adoption.adopted", project: "local:met" });
+    expect(existsSync(join(root, ".git"))).toBe(false);
     expect(existsSync(join(root, ".superagent2-adoption"))).toBe(false);
-    expect(existsSync(join(root, "02_Stone", "tools", "check.py"))).toBe(true);
+    expect(existsSync(join(root, "02_Stone", "00_rules", "tools", "check.py"))).toBe(true);
   });
 
   it("restores the folder and registers nothing when the execution loses a file", async () => {
@@ -138,13 +133,13 @@ describe("an adoption ticket", () => {
     works.receive({ type: "work.message", ticket: 81, attempt: 1, id: "approve-1", from: "owner", text: adoptionDecisionText(planEvent(81, 1).id, { approved: true }) });
     await programs.changed.until(() => programs.handles.length === 2 && (programs.handles[1]?.prompts.length ?? 0) === 1);
     const executor = programs.last();
-    rmSync(join(root, "02_Stone", "archive", "model.3dm"));
-    writeFileSync(join(root, "docs", "status.md"), "# Status\n\nDone.\n");
+    rmSync(join(root, "_archive", "02_Stone", "model.3dm"));
+    writeFileSync(join(root, "02_Stone", "00_rules", "status.md"), "# Status\n\nDone.\n");
     writeFileSync(taskPaths(home, 81).handback, JSON.stringify({ report: summary }));
     executor.emit({ type: "turn.finished", outcome: "completed" });
     const last = await ended(81);
     expect(last).toMatchObject({ kind: "failed", failure: "task-failed" });
-    expect(last.kind === "failed" ? last.reason : "").toContain("model.3dm is missing: it should be at 02_Stone/archive/model.3dm.");
+    expect(last.kind === "failed" ? last.reason : "").toContain("model.3dm is missing: it should be at _archive/02_Stone/model.3dm.");
     expect(last.kind === "failed" ? last.reason : "").toContain("restored");
     expect(events(81).some(({ event }) => event.kind === "adoption.adopted")).toBe(false);
     expect(snapshot(root)).toEqual(before);

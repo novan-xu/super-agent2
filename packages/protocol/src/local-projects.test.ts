@@ -112,23 +112,20 @@ describe("local project files", () => {
   it("validates the template's project and check declarations", () => {
     const files = new Map(localProjectTemplate({ id: "local:met", name: "MET", workstreams }).map((file) => [file.path, file.content]));
     const declared = readLocalProjectFile(files.get(localProjectFile)!);
-    expect(declared).toMatchObject({ schema: 2, id: "local:met", name: "MET", workstreams, sources: [], protected: [], largeFileBytes: 5 * 1024 * 1024 });
-    expect(declared?.binaryPatterns).toEqual(expect.arrayContaining(["*.3dm", "*.dwg", "*.pdf", "*.zip"]));
-    expect(declared?.readOnly).toEqual(expect.arrayContaining(["AGENTS.md", "docs/**", "shared/**", ".superagent2/**"]));
-    expect(declared?.appendOnly).toEqual(["inputs/**", "{workstream}/inputs/**"]);
+    expect(declared).toMatchObject({ schema: 3, id: "local:met", name: "MET", workstreams, sources: [], protected: [] });
+    expect(declared?.readOnly).toEqual(["AGENTS.md", ".superagent2/**", "{workstream}/00_rules/method.md", "{workstream}/00_rules/checks/**", "_archive/**"]);
+    expect(declared?.appendOnly).toEqual(["{workstream}/01_inputs/**"]);
     expect(LocalCheckFile.parse(JSON.parse(files.get(localCheckFile)!))).toEqual({ command: "node .superagent2/check.mjs" });
     expect([...files.values()].every((content) => !content.includes("\r"))).toBe(true);
     expect([...files.keys()]).toEqual(expect.arrayContaining([
-      "AGENTS.md", "docs/status.md", "docs/decisions.md", ".gitattributes", ".gitignore", ".superagent2/check.mjs", "inputs/.gitkeep", "shared/.gitkeep",
-      "01_EPS drawings/docs/status.md", "01_EPS drawings/docs/decisions.md", "01_EPS drawings/docs/method.md", "01_EPS drawings/docs/log.md",
-      "01_EPS drawings/inputs/.gitkeep", "01_EPS drawings/config/.gitkeep", "01_EPS drawings/tools/.gitkeep", "01_EPS drawings/runs/.gitkeep", "01_EPS drawings/deliverables/.gitkeep", "01_EPS drawings/archive/.gitkeep",
+      "AGENTS.md", ".superagent2/check.mjs", "01_EPS drawings/00_rules/status.md", "01_EPS drawings/00_rules/method.md", "01_EPS drawings/00_rules/log.md",
     ]));
   });
 
   it("expands the workstream placeholder only for a run of that workstream", () => {
     const file = localProjectFileFor({ id: "local:met", name: "MET", workstreams });
-    expect(expandPatterns(file.appendOnly, "01_EPS drawings")).toEqual(["inputs/**", "01_EPS drawings/inputs/**"]);
-    expect(expandPatterns(file.appendOnly, null)).toEqual(["inputs/**"]);
+    expect(expandPatterns(file.appendOnly, "01_EPS drawings")).toEqual(["01_EPS drawings/01_inputs/**"]);
+    expect(expandPatterns(file.appendOnly, null)).toEqual([]);
   });
 
   it("accepts sources outside the folder and refuses any other pattern that leaves it", () => {
@@ -156,7 +153,7 @@ describe("local project files", () => {
     const valid = localProjectFileFor({ id: "local:met", name: "MET", workstreams });
     expect(LocalProjectFile.safeParse({ ...valid, workstreams: [...workstreams, { id: "eps", name: "Again", path: "Other" }] }).success).toBe(false);
     expect(LocalProjectFile.safeParse({ ...valid, workstreams: [...workstreams, { id: "two", name: "Again", path: "01_eps DRAWINGS" }] }).success).toBe(false);
-    for (const path of ["docs", "Inputs", "shared", ".superagent2", "a/b", "trailing ", "x."]) {
+    for (const path of ["_ARCHIVE", "AGENTS.md", "node_modules", ".superagent2", "a/b", "trailing ", "x."]) {
       expect(LocalProjectFile.safeParse({ ...valid, workstreams: [{ id: "bad", name: "Bad", path }] }).success, path).toBe(false);
     }
     expect(workstreamSlug("02_STN surfaces")).toBe("stn-surfaces");
@@ -173,7 +170,7 @@ describe("local project files", () => {
 
   it("treats first-level folders as workstreams without registration, leaving out reserved names", () => {
     const declared = [{ id: "door-location", name: "Doors", path: "01_Doors" }];
-    const folders = ["04_door location", "01_Doors", "docs", "Inputs", ".git", ".vscode", "node_modules", "05 door location", "嵌件", "project", "trailing.", "02_stn"];
+    const folders = ["04_door location", "01_Doors", "_archive", "AGENTS.md", ".git", ".vscode", "node_modules", "05 door location", "嵌件", "project", "trailing.", "02_stn"];
     expect(implicitWorkstreams(declared, folders)).toEqual([
       { id: "stn", name: "02_stn", path: "02_stn" },
       { id: "door-location-2", name: "04_door location", path: "04_door location" },

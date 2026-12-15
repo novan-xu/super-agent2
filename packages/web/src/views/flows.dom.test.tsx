@@ -42,7 +42,7 @@ function actions(overrides: Partial<NewProjectActions> = {}): NewProjectActions 
     },
     createLocal: async (request) => {
       requests.push(request);
-      return { ok: true, value: { project: { id: "local:made", name: request.name, path: request.path, machines: null, active: true, createdAt: 1, updatedAt: 1 }, scaffold: { machine: "mac-mini", state: "created", commit: "0123456789abcdef" } } };
+      return { ok: true, value: { project: { id: "local:made", name: request.name, path: request.path, machines: null, active: true, createdAt: 1, updatedAt: 1 }, scaffold: { machine: "mac-mini", state: "created" } } };
     },
     ...overrides,
   };
@@ -102,7 +102,7 @@ it("creates a local project with the scaffold and lists the machines that reach 
   expect(working.requests).toEqual([{ name: "Rhino", path: "V:\\Rhino", scaffold: true }]);
   expect(done).toHaveBeenCalledWith("local:made");
   expect(host.textContent).toContain(text("flows.form.created"));
-  expect(host.textContent).toContain(text("flows.form.scaffoldCreated", { commit: "01234567" }));
+  expect(host.textContent).toContain(text("flows.form.scaffoldCreated"));
   await render([created]);
   expect(host.querySelector(".flows-reach")?.textContent).toContain("mac-mini");
 });

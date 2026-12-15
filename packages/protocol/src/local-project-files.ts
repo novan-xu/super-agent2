@@ -6,12 +6,10 @@ import { LocalProjectId } from "./repositories.js";
 
 export const localProjectFile = ".superagent2/project.json";
 export const localCheckFile = checkFile;
-export const localProjectSchemaVersion = 2;
+export const localProjectSchemaVersion = 3;
 export const workstreamPlaceholder = "{workstream}";
 
-export const defaultBinaryPatterns: readonly string[] = ["*.3dm", "*.3dmbak", "*.dwg", "*.dxf", "*.pdf", "*.xlsx", "*.docx", "*.png", "*.jpg", "*.zip"];
-export const defaultLargeFileBytes = 5 * 1024 * 1024;
-export const defaultAppendOnly: readonly string[] = ["inputs/**", `${workstreamPlaceholder}/inputs/**`];
+export const defaultAppendOnly: readonly string[] = [`${workstreamPlaceholder}/01_inputs/**`];
 
 const onlyPlaceholderBraces = (pattern: string) => !/[{}]/.test(pattern.split(workstreamPlaceholder).join(""));
 
@@ -23,10 +21,6 @@ export const ProjectPathPattern = z.string().min(1).max(500)
 
 export const ProtectedPath = z.string().trim().min(1).max(4096).refine(printable, { message: "has a control character" });
 
-export const BinaryPattern = z.string().min(1).max(200)
-  .refine(printable, { message: "has a control character" })
-  .refine((pattern) => !/\s/.test(pattern) && !pattern.startsWith("#") && !pattern.startsWith("!"), { message: "is not a plain file pattern" });
-
 export const LocalProjectFile = z.strictObject({
   schema: z.literal(localProjectSchemaVersion),
   id: LocalProjectId,
@@ -37,8 +31,6 @@ export const LocalProjectFile = z.strictObject({
   readOnly: z.array(ProjectPathPattern).max(200),
   appendOnly: z.array(ProjectPathPattern).max(200).default([...defaultAppendOnly]),
   protected: z.array(ProtectedPath).max(200),
-  binaryPatterns: z.array(BinaryPattern).max(200),
-  largeFileBytes: z.number().int().positive(),
 });
 export type LocalProjectFile = z.infer<typeof LocalProjectFile>;
 
@@ -53,12 +45,13 @@ export const LocalVerifyScript = z.strictObject({
 });
 export type LocalVerifyScript = z.infer<typeof LocalVerifyScript>;
 
+export const DeliveryChecks = z.array(LocalVerifyScript).max(20)
+  .refine((scripts) => new Set(scripts.map((script) => script.name)).size === scripts.length, { message: "names a verification script twice" });
+
 export const LocalCheckFile = z.strictObject({
   command: checkCommand,
   platform: z.enum(checkPlatforms).optional(),
-  verify: z.array(LocalVerifyScript).max(20)
-    .refine((scripts) => new Set(scripts.map((script) => script.name)).size === scripts.length, { message: "names a verification script twice" })
-    .optional(),
+  verify: DeliveryChecks.optional(),
 });
 export type LocalCheckFile = z.infer<typeof LocalCheckFile>;
 
@@ -83,17 +76,15 @@ export function workstreamOf(file: Pick<LocalProjectFile, "workstreams">, id: st
   return file.workstreams.find((workstream) => workstream.id === id);
 }
 
-export const projectRequiredPaths: readonly string[] = ["AGENTS.md", "docs/status.md", "docs/decisions.md", "inputs", "shared", localProjectFile, localCheckFile];
+export const localProjectFolders = ["_archive", ".superagent2"];
+export const projectRequiredPaths = ["AGENTS.md", "_archive", localProjectFile, localCheckFile];
+export const workstreamFolders = ["00_rules/config", "00_rules/tools", "00_rules/checks", "01_inputs", "02_outputs"];
+export const workstreamRequiredPaths = ["00_rules/status.md", "00_rules/method.md", "00_rules/log.md", ...workstreamFolders];
+export const deliveryFile = "00_rules/checks/checks.json";
 
-export const workstreamRequiredPaths: readonly string[] = ["docs/status.md", "docs/decisions.md", "docs/method.md", "docs/log.md", "inputs", "config", "tools", "runs", "deliverables", "archive"];
-
-export const workstreamKeptFolders: readonly string[] = ["inputs", "config", "tools", "runs", "deliverables", "archive"];
-
-export const projectKeptFolders: readonly string[] = ["inputs", "shared"];
-
-export const localProjectFolders: readonly string[] = ["docs", "inputs", "shared", ".superagent2"];
-
-export const sourceCopiesFolder = "inputs/_sources";
+export function templateFolders(workstreams: readonly Pick<LocalWorkstream, "path">[]): string[] {
+  return [...localProjectFolders, ...workstreams.flatMap((item) => workstreamFolders.map((folder) => `${item.path}/${folder}`))];
+}
 
 export interface TemplateFile {
   readonly path: string;
@@ -103,7 +94,7 @@ export interface TemplateFile {
 const lines = (...text: string[]) => `${text.join("\n")}\n`;
 
 const checkScript = lines(
-  "import { existsSync, readdirSync, readFileSync } from \"node:fs\";",
+  "import { existsSync, readdirSync, readFileSync, lstatSync } from \"node:fs\";",
   "import { join } from \"node:path\";",
   "",
   "const problems = [];",
@@ -128,7 +119,6 @@ const checkScript = lines(
   "const relevant = (folder, name) => {",
   "  if (!scope) return true;",
   "  if (folder === join(\".superagent2\", \"manifests\")) return name === process.env.SUPERAGENT2_RUN + \".json\";",
-  "  if (folder === join(\".superagent2\", \"backup\")) return name === process.env.SUPERAGENT2_RUN;",
   "  return true;",
   "};",
   "const walk = (folder) => existsSync(folder)",
@@ -139,16 +129,20 @@ const checkScript = lines(
   `const projectPaths = ${JSON.stringify(projectRequiredPaths)};`,
   `const workstreamPaths = ${JSON.stringify(workstreamRequiredPaths)};`,
   "const required = [...projectPaths, ...workstreams.flatMap((workstream) => workstreamPaths.map((path) => `${workstream.path}/${path}`))];",
-  "for (const path of required) if (!existsSync(path)) problems.push(`${path}: missing`);",
+  `const folders = new Set(["_archive", ...workstreams.flatMap((item) => ${JSON.stringify(workstreamFolders)}.map((path) => item.path + "/" + path))]);`,
+  "for (const path of required) {",
+  "  const stat = lstatSync(path, { throwIfNoEntry: false });",
+  "  if (folders.has(path) ? !stat?.isDirectory() : !stat?.isFile()) problems.push(`${path}: missing or wrong type`);",
+  "}",
   "for (const path of walk(\".superagent2\").filter((file) => file.endsWith(\".json\"))) readJson(path);",
-  "const declared = [\"shared\", ...workstreams.map((workstream) => join(workstream.path, \"config\"))];",
+  "const declared = workstreams.map((workstream) => join(workstream.path, \"00_rules\", \"config\"));",
   "for (const path of declared.flatMap(walk).filter((file) => file.endsWith(\".json\") && !file.endsWith(\".schema.json\"))) {",
   "  readJson(path);",
   "  const schema = path.replace(/\\.json$/, \".schema.json\");",
   "  if (!existsSync(schema)) problems.push(`${path}: no schema at ${schema}`);",
   "}",
   "for (const workstream of workstreams) {",
-  "  const runs = join(workstream.path, \"runs\");",
+  "  const runs = join(workstream.path, \"02_outputs\", \"runs\");",
   "  const folders = existsSync(runs) ? readdirSync(runs, { withFileTypes: true }).filter((entry) => entry.isDirectory()) : [];",
   "  for (const run of folders) {",
   "    const folder = join(runs, run.name);",
@@ -186,12 +180,10 @@ export function localProjectFileFor(project: LocalProjectIdentity): LocalProject
     name: project.name,
     workstreams: [...(project.workstreams ?? [])],
     sources: [],
-    writable: [`${w}/docs/status.md`, `${w}/docs/log.md`, `${w}/tools/**`, `${w}/runs/**`, `${w}/deliverables/**`, `${w}/archive/**`],
-    readOnly: ["AGENTS.md", "docs/**", "shared/**", ".superagent2/**", `${w}/docs/decisions.md`, `${w}/docs/method.md`, `${w}/config/**`],
+    writable: [`${w}/00_rules/status.md`, `${w}/00_rules/log.md`, `${w}/00_rules/config/**`, `${w}/00_rules/tools/**`, `${w}/02_outputs/**`],
+    readOnly: ["AGENTS.md", ".superagent2/**", `${w}/00_rules/method.md`, `${w}/00_rules/checks/**`, "_archive/**"],
     appendOnly: [...defaultAppendOnly],
     protected: [],
-    binaryPatterns: [...defaultBinaryPatterns],
-    largeFileBytes: defaultLargeFileBytes,
   });
 }
 
@@ -199,7 +191,7 @@ export function workstreamTemplate(workstream: Pick<LocalWorkstream, "name" | "p
   const at = (path: string) => `${workstream.path}/${path}`;
   return [
     {
-      path: at("docs/status.md"),
+      path: at("00_rules/status.md"),
       content: lines(
         `# Status of ${workstream.name}`,
         "",
@@ -215,44 +207,37 @@ export function workstreamTemplate(workstream: Pick<LocalWorkstream, "name" | "p
       ),
     },
     {
-      path: at("docs/decisions.md"),
+      path: at("00_rules/method.md"),
       content: lines(
-        "# Decisions",
+        `# Method for ${workstream.name}`,
         "",
-        "Each record is a section headed `## <yyyy-mm-dd> — <title>`.",
-        "A section holds one or more choices, each as three bullets in this order: `- **Chosen:** ...`, `- **Why:** ...` and `- **Other options:** ...`.",
-        "Records are added with the newest last.",
+        "## Purpose",
+        "",
+        "Describe the result and the standing rules in the present tense.",
+        "",
+        "## Inputs",
+        "",
+        "Read the dated folders in 01_inputs without changing their files.",
+        "",
+        "## Tools",
+        "",
+        "Keep scripts without comments in 00_rules/tools and parameters with their schemas in 00_rules/config.",
+        "",
+        "## What to check",
+        "",
+        "Confirm the inputs and output requirements before starting.",
+        "",
+        "## What to consider",
+        "",
+        "Keep only current deliverables at the top of 02_outputs.",
+        "",
+        "## Delivery checks",
+        "",
+        "List the delivery standards enforced by 00_rules/checks/checks.json here.",
       ),
     },
     {
-      path: at("docs/method.md"),
-      content: lines(
-        "# Method",
-        "",
-        `This document describes how the work of ${workstream.name} is done.`,
-        "",
-        "## Steps",
-        "",
-        "- Describe the steps of the work here.",
-        "",
-        "## Enforced rules",
-        "",
-        "The rules below are declared in `.superagent2/project.json` and enforced by Super Agent, and this list is closed.",
-        "",
-        "- A run changes only the writable paths of its workstream, and may add new files anywhere in its workstream folder outside the read-only paths.",
-        "- A run never changes the read-only paths, the project level, other workstreams or the registered sources.",
-        "- A run may add files under the append-only paths, such as `inputs`, but never changes or deletes a file that was there before.",
-        "- Leave protected originals untouched during offline work.",
-        "- A run backs up a binary file outside Git under `.superagent2/backup/<run>/` before it changes or deletes it.",
-        "- A run records `runs/<run>/run.json`, updates `docs/status.md` and appends an entry to `docs/log.md`.",
-        "- Files matching the binary patterns, and files larger than the size limit, stay out of Git.",
-        `- The project check, the generic checks and the check command \`${localCheckCommand}\`, passes before a run is committed and before results are promoted.`,
-        "",
-        "The run record lists observed changes to protected files and registered originals.",
-      ),
-    },
-    {
-      path: at("docs/log.md"),
+      path: at("00_rules/log.md"),
       content: lines(
         "# Log",
         "",
@@ -260,7 +245,6 @@ export function workstreamTemplate(workstream: Pick<LocalWorkstream, "name" | "p
         "Entries are never changed or removed.",
       ),
     },
-    ...workstreamKeptFolders.map((folder) => ({ path: at(`${folder}/.gitkeep`), content: "" })),
   ];
 }
 
@@ -273,45 +257,18 @@ export function localProjectTemplate(project: LocalProjectIdentity): TemplateFil
       content: lines(
         `# ${file.name}`,
         "",
-        "This folder is a Super Agent local project: one job, with one folder per workstream.",
-        "Read [the project status](docs/status.md) first, then the status, method and log in the workstream's own `docs` folder.",
-        "The workstreams are declared in `.superagent2/project.json`, with the external sources the project reads in place.",
-        "Material received for the whole project goes in a new folder under `inputs` named with the date and a label, and definitions every workstream reads go in `shared`.",
-        "Material for one workstream goes under that workstream's `inputs`, and inputs are never changed after they arrive.",
-        "Prefer one folder per run under the workstream's `runs`, holding everything the run used and produced and its `run.json`.",
-        "Copy results to the workstream's `deliverables` only from runs whose checks passed.",
+        "Read the status, method and log in your workstream's 00_rules folder.",
+        "The project declaration in .superagent2/project.json lists workstreams, sources and path rules.",
+        "Keep shared definitions in the owning workstream's 00_rules/config.",
+        "Add received material in 01_inputs/YYYY-MM-DD_topic and leave existing inputs unchanged.",
+        "Keep current results at the top of 02_outputs and run records in 02_outputs/runs.",
+        "Update status.md and append one entry to log.md after each run.",
         `Run \`${localCheckCommand}\` from the project root before finishing.`,
-        "The rules that must hold are in `.superagent2/project.json`, and this file is advice only.",
-      ),
-    },
-    {
-      path: "docs/status.md",
-      content: lines(
-        "# Status",
-        "",
-        "The project was created and holds no work yet.",
-        "",
-        "## Workstreams",
-        "",
-        "- Add a workstream for each kind of work in this job.",
-      ),
-    },
-    {
-      path: "docs/decisions.md",
-      content: lines(
-        "# Decisions",
-        "",
-        "Each record is a section headed `## <yyyy-mm-dd> — <title>`.",
-        "A section holds one or more choices, each as three bullets in this order: `- **Chosen:** ...`, `- **Why:** ...` and `- **Other options:** ...`.",
-        "Records are added with the newest last.",
       ),
     },
     { path: localProjectFile, content: `${JSON.stringify(file, null, 2)}\n` },
     { path: localCheckFile, content: `${JSON.stringify(check, null, 2)}\n` },
     { path: localCheckScriptPath, content: checkScript },
-    { path: ".gitattributes", content: lines("* text=auto eol=lf", ...file.binaryPatterns.map((pattern) => `${pattern} binary`)) },
-    { path: ".gitignore", content: lines(...file.binaryPatterns) },
-    ...projectKeptFolders.map((folder) => ({ path: `${folder}/.gitkeep`, content: "" })),
     ...file.workstreams.flatMap(workstreamTemplate),
   ];
 }

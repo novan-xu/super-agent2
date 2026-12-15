@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { LocalSourceCopy, localRunBackupFolder, SourceWriteBack, type LocalSourceUse } from "@super-agent2/protocol";
+import { LocalSourceCopy, SourceWriteBack, type LocalSourceUse } from "@super-agent2/protocol";
 import { z } from "zod";
 import { readProjectDeclaration } from "./local-project-check.js";
 import { hashFile, sourceDigest, sourceRecordFile } from "./local-project-sources.js";
@@ -14,7 +14,7 @@ export interface WriteBackContext {
   readonly sources: readonly LocalSourceUse[];
 }
 
-export const WriteBackFile = SourceWriteBack.extend({ input: z.string(), canonical: z.string() });
+export const WriteBackFile = SourceWriteBack.extend({ input: z.string(), canonical: z.string(), approval: z.string() });
 export type WriteBackFile = z.infer<typeof WriteBackFile>;
 
 function plainFile(path: string, canonical: string): void {
@@ -61,28 +61,13 @@ export async function planWriteBack(context: WriteBackContext, name: string, art
     plainFile(target, canonical);
     if (await hashFile(target) !== before) throw new Error(`Source conflict at ${target}: the original changed since the copy.`);
     const input = kind === "file" ? artifact : join(artifact, path);
-    const backup = [localRunBackupFolder, context.run, "source-backups", approval, name, path].join("/");
-    files.push({ source: name, input, canonical, target, backup, before, after: await hashFile(input), size: statSync(input).size });
+    files.push({ source: name, input, canonical, target, approval, before, after: await hashFile(input), size: statSync(input).size });
   }
   return files;
 }
 
 async function verify(path: string, hash: string, description: string): Promise<void> {
   if (await hashFile(path) !== hash) throw new Error(`${description}: ${path}`);
-}
-
-function backupLocation(root: string, path: string): string {
-  const canonicalRoot = realpathSync(root);
-  const location = resolve(canonicalRoot, path);
-  const inside = relative(canonicalRoot, location);
-  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) throw new Error(`Backup outside project: ${path}`);
-  let current = canonicalRoot;
-  for (const part of dirname(inside).split(sep)) {
-    current = join(current, part);
-    mkdirSync(current, { recursive: true });
-    if (realpathSync(current) !== current) throw new Error(`Redirected backup folder: ${current}`);
-  }
-  return location;
 }
 
 function checkRegistration(context: WriteBackContext, files: readonly WriteBackFile[]): void {
@@ -171,14 +156,14 @@ export async function applyWriteBack(context: WriteBackContext, files: readonly 
   };
   const staged: StagedFile[] = [];
   const replaced: StagedFile[] = [];
+  let needsRecovery = false;
   const records = changed.map((file) => SourceWriteBack.parse(file));
   try {
     for (const [index, file] of changed.entries()) {
-      const backup = backupLocation(context.root, file.backup);
       const folder = join(dirname(file.canonical), `.sa2-write-${digest(basename(file.canonical).toLowerCase()).slice(0, 20)}`);
       const marker = join(folder, key);
+      const backup = join(folder, "rollback");
       if (progress === "done") {
-        await verify(backup, file.before, "Completed backup changed");
         if (existsSync(marker)) staged.push({ file, folder, backup });
         continue;
       }
@@ -213,13 +198,15 @@ export async function applyWriteBack(context: WriteBackContext, files: readonly 
     return records;
   } catch (error) {
     const failures = await restoreReplacements(replaced);
-    if (failures.length) throw new Error(`${String(error)}. Rollback needs attention: ${failures.join(", ")}`);
+    needsRecovery = failures.length > 0;
+    if (needsRecovery) throw new Error(`${String(error)}. Rollback needs attention: ${failures.join(", ")}`);
     if (progress !== "done") rmSync(receipt, { force: true });
     throw error;
   } finally {
     for (const { folder } of staged) {
+      if (needsRecovery) continue;
       plainFile(join(folder, key), join(folder, key));
-      for (const name of ["replacement", "restore", key]) rmSync(join(folder, name), { force: true });
+      for (const name of ["replacement", "restore", "rollback", key]) rmSync(join(folder, name), { force: true });
       rmdirSync(folder);
     }
   }

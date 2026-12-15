@@ -5,6 +5,7 @@ import { findHtmlComments } from "./html.js";
 import { findScriptComments } from "./javascript.js";
 import { findJsonComments } from "./json.js";
 import { findMarkdownComments } from "./markdown.js";
+import { findPythonComments } from "./python.js";
 import { findPowerShellComments } from "./powershell.js";
 import { findShellComments } from "./shell.js";
 import { findYamlComments } from "./yaml.js";
@@ -21,6 +22,7 @@ export type Language =
   | "markdown"
   | "yaml"
   | "shell"
+  | "python"
   | "powershell"
   | "dockerfile"
   | "json";
@@ -43,6 +45,7 @@ const byExtension: Record<string, Language> = {
   yaml: "yaml",
   sh: "shell",
   bash: "shell",
+  py: "python",
   ps1: "powershell",
   psm1: "powershell",
   psd1: "powershell",
@@ -89,6 +92,8 @@ export function findComments(language: Language, text: string): Finding[] {
       return findYamlComments(text);
     case "shell":
       return findShellComments(text);
+    case "python":
+      return findPythonComments(text);
     case "powershell":
       return findPowerShellComments(text);
     case "dockerfile":

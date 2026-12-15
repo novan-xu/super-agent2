@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -6,25 +5,15 @@ import { checkReport, FlowRunPlan, LocalProjectFile, localProjectFile, LocalRunR
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { archiveRuns, deletionCandidates, deletionProposal, runFlowBuiltin } from "./distillation.js";
 import { advanceFlow, type FlowPlace, initialFlowState } from "./flow-engine.js";
-import type { Git } from "./git.js";
 import type { CommandRunner } from "./local-project-check.js";
 import { finishLocalRun, type LocalRunState, openLocalRun } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
-import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 const options = { platform: process.platform, environment: process.env };
 const eps = "01_EPS drawings";
 let root: string;
 let path: string;
 let minute = 0;
-
-function git(...args: string[]): string {
-  return execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: path, encoding: "utf8" }).trim();
-}
-
-function projectGit<T>(body: (given: Git) => Promise<T>): Promise<T> {
-  return withProjectGit(options, projectGitProgram(options) ?? "git", body);
-}
 
 function write(relative: string, content: string): void {
   const file = join(path, ...relative.split("/"));
@@ -37,18 +26,18 @@ function old(relative: string, days: number, now: Date): void {
   utimesSync(join(path, ...relative.split("/")), at, at);
 }
 
-async function opened(ticket: number, extra: Partial<Parameters<typeof openLocalRun>[1]> = {}): Promise<LocalRunState> {
-  const result = await projectGit((given) => openLocalRun(given, { target: { id: "local:met", path }, ticket, title: `Task ${ticket}`, machine: null, now: new Date(2026, 11, 3, 9, minute++), workstream: "eps", ...extra }));
+async function opened(ticket: number, extra: Partial<Parameters<typeof openLocalRun>[0]> = {}): Promise<LocalRunState> {
+  const result = await openLocalRun({ target: { id: "local:met", path }, ticket, title: `Task ${ticket}`, machine: null, now: new Date(2026, 11, 3, 9, minute++), workstream: "eps", ...extra });
   if (!result.ok) throw new Error(result.reason);
   return result.state;
 }
 
 const finished = (state: LocalRunState) =>
-  projectGit((given) => finishLocalRun(given, { state, reference: null, title: `Task ${state.ticket}`, outcome: "done", now: new Date(2026, 11, 3, 10, 0), checks: options }));
+  finishLocalRun({ state, reference: null, title: `Task ${state.ticket}`, outcome: "done", now: new Date(2026, 11, 3, 10, 0), checks: options });
 
 function workIn(text: string): void {
-  write(`${eps}/docs/status.md`, `# Status\n\n${text}\n`);
-  write(`${eps}/docs/log.md`, `${readFileSync(join(path, eps, "docs", "log.md"), "utf8")}\n## 2026-12-03 09:00 — run\n\n${text}\n`);
+  write(`${eps}/00_rules/status.md`, `# Status\n\n${text}\n`);
+  write(`${eps}/00_rules/log.md`, `${readFileSync(join(path, eps, "00_rules", "log.md"), "utf8")}\n## 2026-12-03 09:00 — run\n\n${text}\n`);
 }
 
 beforeEach(async () => {
@@ -59,7 +48,6 @@ beforeEach(async () => {
   expect(await scaffoldLocalProject({ id: "local:met", name: "MET", path, workstreams }, options)).toMatchObject({ state: "created" });
   const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
   write(localProjectFile, `${JSON.stringify({ ...file, sources: [{ name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" }] }, null, 2)}\n`);
-  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register the wireframe");
 });
 
 afterEach(() => {
@@ -78,9 +66,9 @@ describe("flows bound to a workstream", () => {
           nodes: [
             { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
             { id: "model", kind: "input", title: "Wireframe", source: { type: "project-source", name: "wireframe" }, outputs: [{ name: "model", kind: "file" }] },
-            { id: "grid", kind: "input", title: "Grid", source: { type: "project-path", path: "/shared/.gitkeep" }, outputs: [{ name: "grid", kind: "file" }] },
+            { id: "grid", kind: "input", title: "Grid", source: { type: "project-path", path: "/02_STN surfaces/00_rules/status.md" }, outputs: [{ name: "grid", kind: "file" }] },
             { id: "check", kind: "script", title: "Check", command: "check-model", inputs: [{ name: "model", kind: "file" }, { name: "grid", kind: "file" }], outputs: [{ name: "report", kind: "file" }] },
-            { id: "save", kind: "output", title: "Save", destination: { type: "project-path", path: "deliverables/wireframe-check.txt" }, inputs: [{ name: "report", kind: "file" }] },
+            { id: "save", kind: "output", title: "Save", destination: { type: "project-path", path: "02_outputs/wireframe-check.txt" }, inputs: [{ name: "report", kind: "file" }] },
           ],
           edges: [
             { from: { node: "model", port: "model" }, to: { node: "check", port: "model" } },
@@ -90,7 +78,7 @@ describe("flows bound to a workstream", () => {
         },
       },
     });
-    const runFolder = join(path, eps, "runs", state.run);
+    const runFolder = join(path, eps, "02_outputs", "runs", state.run);
     const place: FlowPlace = {
       root: path, artifacts: join(runFolder, "flow"), output: join(runFolder, "output"), local: true,
       workstreamRoot: join(path, eps), sources: { wireframe: join(path, ...copy.copy.split("/"), basename(copy.path)) },
@@ -103,12 +91,11 @@ describe("flows bound to a workstream", () => {
     };
     const step = await advanceFlow(plan, initialFlowState(plan, place), place, run, {}, () => "00000000-0000-4000-8000-00000000000a");
     expect(step.step).toMatchObject({ kind: "finished" });
-    expect(seen).toEqual([join(path, ...copy.copy.split("/"), "MET - Wireframe.3dm"), join(path, "shared", ".gitkeep")]);
-    expect(readFileSync(join(path, eps, "deliverables", "wireframe-check.txt"), "utf8")).toBe("checked: wireframe v1");
+    expect(seen).toEqual([join(path, ...copy.copy.split("/"), "MET - Wireframe.3dm"), join(path, "02_STN surfaces/00_rules/status.md")]);
+    expect(readFileSync(join(path, eps, "02_outputs", "wireframe-check.txt"), "utf8")).toBe("checked: wireframe v1");
     workIn("The wireframe was checked.");
     const done = await finished(state);
     expect(done.ok ? "" : checkReport(done.checks)).toBe("");
-    expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toContain(`${eps}/deliverables/wireframe-check.txt`);
   });
 
   it("copies only the sources a flow references and records saves to other registered originals", async () => {
@@ -116,16 +103,15 @@ describe("flows bound to a workstream", () => {
     mkdirSync(join(root, "Models"));
     writeFileSync(join(root, "Models", "a.3dm"), "a");
     write(localProjectFile, `${JSON.stringify({ ...file, sources: [...file.sources, { name: "models", path: "../Models", kind: "folder" }] }, null, 2)}\n`);
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register the models");
     const state = await opened(2, { sources: ["models"] });
     expect(state.sources.map((source) => source.name)).toEqual(["models"]);
-    expect(existsSync(join(path, "inputs", "_sources", "wireframe"))).toBe(false);
+    expect(existsSync(join(path, eps, "01_inputs/2026-12-03_wireframe"))).toBe(false);
     const original = join(root, "MET - Wireframe.3dm");
     writeFileSync(original, "wireframe saved during the flow");
     workIn("The models were checked.");
     const done = await finished(state);
     expect(done.ok ? "" : checkReport(done.checks)).toBe("");
-    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "02_outputs", "runs", state.run, "run.json"), "utf8")));
     expect(record.protectedChanges).toMatchObject([
       { path: original, before: { size: 12 }, after: { size: 31 } },
     ]);
@@ -137,39 +123,39 @@ describe("archive and cleanup per workstream", () => {
 
   it("archives old runs, then proposes deleting only old archived files and unused source copies, never logs or records", async () => {
     const run = (name: string, endedAt: string) => {
-      write(`${eps}/runs/${name}/run.json`, JSON.stringify({ run: name, title: name, outcome: "done", endedAt, failures: [] }));
-      write(`${eps}/runs/${name}/output/model.3dm`, "big model");
+      write(`${eps}/02_outputs/runs/${name}/run.json`, JSON.stringify({ run: name, title: name, outcome: "done", endedAt, failures: [] }));
+      write(`${eps}/02_outputs/runs/${name}/output/model.3dm`, "big model");
     };
     run("20260601-0900_old", "2026-06-01T09:30:00.000Z");
     run("20261201-0900_new", "2026-12-01T09:30:00.000Z");
     const archived = archiveRuns(path, new Date("2026-07-15T00:00:00.000Z"), 30, eps);
-    expect(archived.archived.map((item) => item.to)).toEqual([`${eps}/archive/runs/2026-06/20260601-0900_old`]);
-    expect(JSON.parse(readFileSync(join(path, eps, "archive", "archived.json"), "utf8")).entries).toEqual([{ path: `${eps}/archive/runs/2026-06/20260601-0900_old`, archivedAt: "2026-07-15T00:00:00.000Z" }]);
-    write(`${eps}/archive/adopted/old-notes.md`, "# Notes\n");
-    write(`${eps}/archive/adopted/backup.dwg`, "backup");
-    old(`${eps}/archive/adopted/backup.dwg`, 200, now);
-    write(`${eps}/archive/adopted/recent.dwg`, "recent");
-    for (const [copy, copiedAt] of [["2026-05-01_aaaaaaaa", "2026-05-01T00:00:00.000Z"], ["2026-06-01_bbbbbbbb", "2026-06-01T00:00:00.000Z"], ["2026-11-01_cccccccc", "2026-11-01T00:00:00.000Z"]] as const) {
-      write(`inputs/_sources/wireframe/${copy}/MET - Wireframe.3dm`, copy);
-      write(`inputs/_sources/wireframe/${copy}/source.json`, JSON.stringify({ copiedAt }));
+    expect(archived.archived.map((item) => item.to)).toEqual([`_archive/${eps}/runs/2026-06/20260601-0900_old`]);
+    expect(JSON.parse(readFileSync(join(path, "_archive", eps, "archived.json"), "utf8")).entries).toEqual([{ path: `_archive/${eps}/runs/2026-06/20260601-0900_old`, archivedAt: "2026-07-15T00:00:00.000Z" }]);
+    write(`_archive/${eps}/adopted/old-notes.md`, "# Notes\n");
+    write(`_archive/${eps}/adopted/backup.dwg`, "backup");
+    old(`_archive/${eps}/adopted/backup.dwg`, 200, now);
+    write(`_archive/${eps}/adopted/recent.dwg`, "recent");
+    for (const [copy, copiedAt] of [["2026-05-01_wireframe", "2026-05-01T00:00:00.000Z"], ["2026-06-01_wireframe", "2026-06-01T00:00:00.000Z"], ["2026-11-01_wireframe", "2026-11-01T00:00:00.000Z"]] as const) {
+      write(`${eps}/01_inputs/${copy}/MET - Wireframe.3dm`, copy);
+      write(`${eps}/01_inputs/${copy}/source.json`, JSON.stringify({ name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file", copy: `${eps}/01_inputs/${copy}`, copiedAt, hash: "a".repeat(64), files: [] }));
     }
-    write(`${eps}/runs/20261201-0900_new/run.json`, JSON.stringify({ run: "20261201-0900_new", title: "new", outcome: "done", endedAt: "2026-12-01T09:30:00.000Z", failures: [], sources: [{ copy: "inputs/_sources/wireframe/2026-06-01_bbbbbbbb" }] }));
+    write(`${eps}/02_outputs/runs/20261201-0900_new/run.json`, JSON.stringify({ run: "20261201-0900_new", title: "new", outcome: "done", endedAt: "2026-12-01T09:30:00.000Z", failures: [], sources: [{ copy: `${eps}/01_inputs/2026-06-01_wireframe` }] }));
     const files = deletionCandidates(path, eps, now, 90).map((file) => file.path);
     expect(files.sort()).toEqual([
-      `${eps}/archive/adopted/backup.dwg`,
-      `${eps}/archive/runs/2026-06/20260601-0900_old/output/model.3dm`,
-      "inputs/_sources/wireframe/2026-05-01_aaaaaaaa/MET - Wireframe.3dm",
-      "inputs/_sources/wireframe/2026-05-01_aaaaaaaa/source.json",
-    ]);
+      `_archive/${eps}/adopted/backup.dwg`,
+      `_archive/${eps}/runs/2026-06/20260601-0900_old/output/model.3dm`,
+      `${eps}/01_inputs/2026-05-01_wireframe/MET - Wireframe.3dm`,
+      `${eps}/01_inputs/2026-05-01_wireframe/source.json`,
+    ].sort());
     expect(files.some((file) => neverDeleted(file) !== undefined)).toBe(false);
     const proposal = deletionProposal(path, eps, now, 90);
-    expect(proposal).toMatchObject({ kind: "deletion", olderThanDays: 90, groups: expect.arrayContaining([{ folder: "inputs/_sources/wireframe/2026-05-01_aaaaaaaa", files: 2, bytes: 58 }]) });
+    expect(proposal).toMatchObject({ kind: "deletion", olderThanDays: 90, groups: expect.arrayContaining([{ folder: `${eps}/01_inputs/2026-05-01_wireframe`, files: 2, bytes: expect.any(Number) }]) });
     expect(deletionCandidates(path, eps, now, 400)).toEqual([]);
   });
 
   it("adds the deletion proposal to the verified proposals in the archive step", () => {
-    write(`${eps}/archive/adopted/backup.dwg`, "backup");
-    old(`${eps}/archive/adopted/backup.dwg`, 200, now);
+    write(`_archive/${eps}/adopted/backup.dwg`, "backup");
+    old(`_archive/${eps}/adopted/backup.dwg`, 200, now);
     const folder = mkdtempSync(join(tmpdir(), "runner-archive-step-"));
     try {
       writeFileSync(join(folder, "in.json"), JSON.stringify({ proposals: [] }));
@@ -177,34 +163,31 @@ describe("archive and cleanup per workstream", () => {
       expect(runFlowBuiltin("superagent2:archive-runs", path, env, now)?.code).toBe(0);
       const written = JSON.parse(readFileSync(join(folder, "out.json"), "utf8")) as { proposals: { kind: string; files: { path: string }[] }[] };
       expect(written.proposals.map((item) => item.kind)).toEqual(["deletion"]);
-      expect(written.proposals[0]!.files.map((file) => file.path)).toEqual([`${eps}/archive/adopted/backup.dwg`]);
+      expect(written.proposals[0]!.files.map((file) => file.path)).toEqual([`_archive/${eps}/adopted/backup.dwg`]);
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
   });
 
-  it("deletes exactly the listed files when the owner accepts, commits the removal, and refuses to delete a log", async () => {
-    write(`${eps}/archive/adopted/backup.dwg`, "backup");
-    write(`${eps}/archive/adopted/plan.txt`, "old plan");
-    write(`${eps}/archive/adopted/keep.txt`, "keep");
-    git("-c", "user.name=t", "-c", "user.email=t@t", "add", "--all");
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "Adopted leftovers");
+  it("deletes exactly the listed files when the owner accepts, and refuses to delete a log", async () => {
+    write(`_archive/${eps}/adopted/backup.dwg`, "backup");
+    write(`_archive/${eps}/adopted/plan.txt`, "old plan");
+    write(`_archive/${eps}/adopted/keep.txt`, "keep");
     const proposal = { kind: "deletion" as const, title: "Delete", olderThanDays: 90, groups: [], files: [
-      { path: `${eps}/archive/adopted/backup.dwg`, size: 6, reason: "old" },
-      { path: `${eps}/archive/adopted/plan.txt`, size: 8, reason: "old" },
+      { path: `_archive/${eps}/adopted/backup.dwg`, size: 6, reason: "old" },
+      { path: `_archive/${eps}/adopted/plan.txt`, size: 8, reason: "old" },
     ] };
     const edits = projectEditsOf(proposal, eps) ?? [];
-    expect(edits).toEqual([{ mode: "delete", path: `${eps}/archive/adopted/backup.dwg` }, { mode: "delete", path: `${eps}/archive/adopted/plan.txt` }]);
+    expect(edits).toEqual([{ mode: "delete", path: `_archive/${eps}/adopted/backup.dwg` }, { mode: "delete", path: `_archive/${eps}/adopted/plan.txt` }]);
     const state = await opened(3, { edits });
-    expect(existsSync(join(path, eps, "archive", "adopted", "backup.dwg"))).toBe(false);
-    expect(existsSync(join(path, eps, "archive", "adopted", "plan.txt"))).toBe(false);
-    expect(readFileSync(join(path, eps, "archive", "adopted", "keep.txt"), "utf8")).toBe("keep");
-    expect(git("show", "--name-status", "--format=", state.ownerChanges!)).toBe(`D\t${eps}/archive/adopted/plan.txt`);
+    expect(existsSync(join(path, "_archive", eps, "adopted", "backup.dwg"))).toBe(false);
+    expect(existsSync(join(path, "_archive", eps, "adopted", "plan.txt"))).toBe(false);
+    expect(readFileSync(join(path, "_archive", eps, "adopted", "keep.txt"), "utf8")).toBe("keep");
     workIn("The old leftovers were deleted.");
     const done = await finished(state);
     expect(done.ok ? "" : checkReport(done.checks)).toBe("");
-    const refused = await projectGit((given) => openLocalRun(given, { target: { id: "local:met", path }, ticket: 4, title: "t", machine: null, now, workstream: "eps", edits: [{ mode: "delete", path: `${eps}/docs/log.md` }] }));
+    const refused = await openLocalRun({ target: { id: "local:met", path }, ticket: 4, title: "t", machine: null, now, workstream: "eps", edits: [{ mode: "delete", path: `${eps}/00_rules/log.md` }] });
     expect(refused.ok ? "" : refused.reason).toContain("is the work log, which is never deleted");
-    expect(existsSync(join(path, eps, "docs", "log.md"))).toBe(true);
+    expect(existsSync(join(path, eps, "00_rules", "log.md"))).toBe(true);
   });
 });

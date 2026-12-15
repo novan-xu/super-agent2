@@ -92,11 +92,10 @@ import { currentBranch, folderState, gitHubRemote, pathsInProjects, prepareWorkt
 import { withFlowBuiltins } from "./distillation.js";
 import { expandModules } from "./modules.js";
 import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
-import { compareWithInventory, commitAdoption, finishAdoption, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
+import { compareWithInventory, finishAdoption, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
 import { type AdoptionPlace, antigravityTaskPaths, checkTaskHandback, clearOutput, inputFolder, readTaskQuestion, taskQuestionPath, deploymentProblem, listOutput, localTaskPaths, outputFolder, prepareCheckout, prepareScratch, readDeploymentAt, scratchFolder, taskPaths, taskPlace } from "./task.js";
 import { finishLocalRun, LocalRunState, openLocalRun, releaseLocalRun, rememberWorkerWrites } from "./local-project-run.js";
 import { type CheckOptions, type CommandRunner, defaultCommandRunner, projectCheck } from "./local-project-check.js";
-import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 export type WorkMessage = Extract<
   HubToRunner,
@@ -481,13 +480,6 @@ export function createWorks(options: WorksOptions): Works {
     return taskPlace(work.paths, assignment.checkout, work.record.commit, options.machine, work.deployment, local === null ? undefined : { id: local.project, root: local.root, run: local.run, folder: runFolderPath(local.workstream, local.run), workstream: local.workstream, sources: local.sources, notes: local.notes }, adoptionPlace(work, assignment));
   };
 
-  const projectGit = <T>(body: (git: Git) => Promise<T>): Promise<T> => {
-    const gitOptions = { platform: process.platform, environment: options.environment, run, ...(options.findProgram === undefined ? {} : { gitProgram: find("git") ?? "git" }) };
-    const program = projectGitProgram(gitOptions);
-    if (program === undefined) return Promise.reject(new Error("Git is not installed on this machine."));
-    return withProjectGit(gitOptions, program, body);
-  };
-
   const localHolder = (work: Work): number => work.record.folder ?? work.record.ticket;
 
   const checkOptions: CheckOptions = { environment: options.environment, platform: process.platform, ...(options.runCommand === undefined ? {} : { runCommand: options.runCommand }) };
@@ -715,12 +707,12 @@ export function createWorks(options: WorksOptions): Works {
         emit(work, { kind: "phase", phase: "checking", detail: `Running the run check of ${local.project} on ${runFolderPath(local.workstream, local.run)}` });
         let finished;
         try {
-          finished = await projectGit((git) => finishLocalRun(git, { state: local, writeBacks: work.record.flow?.writeBacks ?? [], reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()), checks: checkOptions }));
+          finished = await finishLocalRun({ state: local, writeBacks: work.record.flow?.writeBacks ?? [], reference: assignment.ticketReference ?? null, title: assignment.title, outcome: outcome.outcome, now: new Date(now()), checks: checkOptions });
         } catch (error) {
           return { ok: true, event: { kind: "failed", failure: "prepare", reason: `The worker handed back, but the run in ${local.root} could not be recorded: ${messageOf(error)}` } };
         }
         if (!finished.ok) {
-          return { ok: true, event: { kind: "failed", failure: "run-check", reason: `The run check of ${runFolderPath(local.workstream, local.run)} in ${local.root} failed, so the run was not committed. Fix the work, never the checks, and hand back again:\n${checkReport(clipChecks(finished.checks))}` } };
+          return { ok: true, event: { kind: "failed", failure: "run-check", reason: `The run check of ${runFolderPath(local.workstream, local.run)} in ${local.root} failed. Fix the work and hand back again. Never weaken, change or skip a check:\n${checkReport(clipChecks(finished.checks))}` } };
         }
         run = finished.summary;
       }
@@ -859,7 +851,7 @@ export function createWorks(options: WorksOptions): Works {
     if (local !== null && !advanced.state.wrapped) {
       work.record = { ...work.record, flow: { ...advanced.state, wrapped: true } };
       save(work);
-      startTurn(work, `[flow] Every step of the flow is done. Update ${local.workstream === null ? "docs" : `${local.workstream.path}/docs`}/status.md in the project with the result of this run and where to resume${local.workstream === null ? "" : `, and append an entry for this run at the end of ${local.workstream.path}/docs/log.md`}, then end your turn. Do not write a hand-back file; the runner does that.`);
+      startTurn(work, `[flow] Every step of the flow is done. Update ${local.workstream === null ? "00_rules" : `${local.workstream.path}/00_rules`}/status.md in the project with the result of this run and where to resume${local.workstream === null ? "" : `, and append an entry for this run at the end of ${local.workstream.path}/00_rules/log.md`}, then end your turn. Do not write a hand-back file; the runner does that.`);
       return;
     }
     mkdirSync(where.output, { recursive: true });
@@ -982,14 +974,7 @@ export function createWorks(options: WorksOptions): Works {
     if (!current()) return;
     const checks = { passed: results.every((result) => result.ok), results };
     if (!checks.passed) {
-      await adoptionNudge(work, `The project check of ${state.root} failed, so nothing was committed. Fix the documents, never the checks, and hand back again:\n${checkReport(clipChecks(checks))}`);
-      return;
-    }
-    let commit: string;
-    try {
-      commit = await projectGit((git) => commitAdoption(git, state.root, target, plan, inventory, files.log));
-    } catch (error) {
-      await end(work, { kind: "failed", failure: "task-failed", reason: `The adoption could not be committed: ${messageOf(error)}` });
+      await adoptionNudge(work, `The project check of ${state.root} failed. Fix the documents, never the checks, and hand back again:\n${checkReport(clipChecks(checks))}`);
       return;
     }
     work.record = { ...work.record, adoption: { ...state, stage: "done" } };
@@ -999,8 +984,8 @@ export function createWorks(options: WorksOptions): Works {
     } catch (error) {
       log(`Could not remove the adoption's staging folder in ${state.root}: ${messageOf(error)}`);
     }
-    emit(work, { kind: "adoption.adopted", project: target.id, commit });
-    await end(work, { kind: "delivered", outcome: "done", commit, text: outcome.text, files: [...outcome.files], report: outcome.report, ...decisions });
+    emit(work, { kind: "adoption.adopted", project: target.id });
+    await end(work, { kind: "delivered", outcome: "done", text: outcome.text, files: [...outcome.files], report: outcome.report, ...decisions });
   };
 
   const adoptionBoundary = (work: Work, task: TaskAssignment, root: string, writable: boolean): WriteBoundary => ({
@@ -1078,7 +1063,7 @@ export function createWorks(options: WorksOptions): Works {
         return undefined;
       }
     }
-    const taken = await takeInventory(target, { platform: process.platform, git: (body) => projectGit(body), now });
+    const taken = await takeInventory(target, { platform: process.platform, now });
     if (!taken.ok) {
       await end(work, { kind: "failed", failure: "prepare", reason: taken.reason });
       return undefined;
@@ -1090,8 +1075,7 @@ export function createWorks(options: WorksOptions): Works {
     const boundary = adoptionBoundary(work, task, target.path, false);
     work.boundary = boundary;
     const bytes = taken.inventory.files.reduce((sum, file) => sum + file.size, 0);
-    const git = taken.inventory.git === null ? "no Git repository" : `a Git repository at ${taken.inventory.git.head ?? "no commit"}`;
-    return `Took the inventory of ${target.path}: ${taken.inventory.files.length} file(s), ${bytes} bytes and ${git}, changing nothing; ${boundaryNote(task.engine, boundary)}`;
+    return `Took the inventory of ${target.path}: ${taken.inventory.files.length} file(s), ${bytes} bytes, changing nothing; ${boundaryNote(task.engine, boundary)}`;
   };
 
   const check = async (work: Work) => {
@@ -1444,7 +1428,7 @@ ${output}` },
   };
 
   const openRun = async (work: Work, task: TaskAssignment, target: NonNullable<TaskAssignment["localProject"]>): Promise<string | undefined> => {
-    const opened = await projectGit((git) => openLocalRun(git, { target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }), ...(target.workstream === undefined ? {} : { workstream: target.workstream }), ...(task.flow === undefined ? {} : { sources: flowSources(task.flow.definition) }) }));
+    const opened = await openLocalRun({ target, ticket: localHolder(work), title: task.title, machine: options.machine ?? null, now: new Date(now()), precheck: () => projectCheck(target.path, checkOptions), ...(task.edits === undefined ? {} : { edits: task.edits }), ...(target.workstream === undefined ? {} : { workstream: target.workstream }), ...(task.flow === undefined ? {} : { sources: flowSources(task.flow.definition) }) });
     if (work.assignment !== task || work.stopping) return undefined;
     if (!opened.ok) {
       await end(work, { kind: "failed", failure: "prepare", reason: opened.reason });
@@ -1455,9 +1439,7 @@ ${output}` },
     work.record = { ...work.record, local: opened.state, workspace: locationOf(work.paths) };
     save(work);
     const { state } = opened;
-    return opened.resumed
-      ? `Continued the run ${state.run} in ${state.root} from ${state.base}`
-      : `Started the run ${state.run} in ${state.root} from ${state.base}${state.ownerChanges === null ? "" : ` after committing the owner's changes as ${state.ownerChanges}`}`;
+    return `${opened.resumed ? "Continued" : "Started"} the run ${state.run} in ${state.root}`;
   };
 
   const writeBoundary = async (work: Work, task: TaskAssignment, projectRoot: string): Promise<WriteBoundary> => {
@@ -1465,7 +1447,7 @@ ${output}` },
     const sandbox = program !== undefined && await probeSandbox(program, mergeEnvironment(clean, {}), projectRoot).catch(() => false);
     const local = work.record.local;
     const workstreamRoot = local?.workstream === null || local?.workstream === undefined ? undefined : join(projectRoot, local.workstream.path);
-    const roots = workstreamRoot === undefined || local === null ? localWriteRoots(work.paths) : localWriteRoots(work.paths, undefined, [workstreamRoot, join(projectRoot, "inputs"), join(projectRoot, ".superagent2", "backup", local.run)]);
+    const roots = workstreamRoot === undefined || local === null ? localWriteRoots(work.paths) : localWriteRoots(work.paths, undefined, [workstreamRoot]);
     return { projectRoot, ...(workstreamRoot === undefined ? {} : { workstreamRoot }), writeRoots: roots, enforcement: writeEnforcement(task.engine, sandbox) };
   };
 

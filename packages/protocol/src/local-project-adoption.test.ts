@@ -5,7 +5,6 @@ const hash = "a".repeat(64);
 
 const inventory: AdoptionInventory = {
   takenAt: 1,
-  git: null,
   folders: ["scripts", "out"],
   files: [
     { path: "Plan.md", size: 120, modified: 1, sha256: hash },
@@ -20,13 +19,13 @@ const plan = (overrides: Partial<Record<keyof AdoptionPlan, unknown>> = {}) => A
   summary: { en: "One stone workstream.", zh: "一条石材工作线。" },
   workstreams: [{ id: "stone", name: "Stone surfaces", path: "02_Stone" }],
   moves: [
-    { from: "model.3dm", to: "02_Stone/archive/model.3dm" },
-    { from: "scripts/run.py", to: "02_Stone/tools/run.py" },
-    { from: "out/result.csv", to: "02_Stone/archive/out/result.csv" },
+    { from: "model.3dm", to: "_archive/02_Stone/model.3dm" },
+    { from: "scripts/run.py", to: "02_Stone/00_rules/tools/run.py" },
+    { from: "out/result.csv", to: "_archive/02_Stone/out/result.csv" },
   ],
-  replaced: [{ from: "Plan.md", into: ["docs/status.md", "02_Stone/docs/method.md"], reason: "The plan holds the status and the method." }],
+  replaced: [{ from: "Plan.md", into: ["02_Stone/00_rules/status.md", "02_Stone/00_rules/method.md"], reason: "The plan holds the status and the method." }],
   deletions: [{ path: "model.3dmbak", reason: "A stray Rhino backup of model.3dm." }],
-  documents: [{ path: "02_Stone/docs/status.md", from: ["Plan.md"], content: "Where the stone work stands." }],
+  documents: [{ path: "02_Stone/00_rules/status.md", from: ["Plan.md"], content: "Where the stone work stands." }],
   ...overrides,
 });
 
@@ -39,10 +38,10 @@ describe("an adoption plan", () => {
   it("names files the plan leaves out, lists twice or does not know", () => {
     const problems = adoptionPlanProblems(plan({
       moves: [
-        { from: "model.3dm", to: "02_Stone/archive/model.3dm" },
-        { from: "scripts/run.py", to: "02_Stone/tools/run.py" },
-        { from: "model.3dmbak", to: "02_Stone/archive/model.3dmbak" },
-        { from: "ghost.txt", to: "02_Stone/archive/ghost.txt" },
+        { from: "model.3dm", to: "_archive/02_Stone/model.3dm" },
+        { from: "scripts/run.py", to: "02_Stone/00_rules/tools/run.py" },
+        { from: "model.3dmbak", to: "_archive/02_Stone/model.3dmbak" },
+        { from: "ghost.txt", to: "_archive/02_Stone/ghost.txt" },
       ],
     }), inventory);
     expect(problems).toContain("out/result.csv is not in the plan; list it in moves, replaced or deletions.");
@@ -59,7 +58,7 @@ describe("an adoption plan", () => {
       ],
       documents: [{ path: "inputs/2026-11-01_out/result.csv", from: [], content: "A clash." }],
     }), inventory);
-    expect(problems).toContain("The new path Elsewhere/model.3dm is neither in a declared workstream folder nor at a project-level place (AGENTS.md, docs, inputs, shared, .gitattributes, .gitignore).");
+    expect(problems).toContain("The new path Elsewhere/model.3dm is neither in a declared workstream folder nor at a project-level place (AGENTS.md, _archive).");
     expect(problems).toContain("The new path .superagent2/run.py is inside .superagent2, which the runner manages.");
     expect(problems).toContain("The document inputs/2026-11-01_out/result.csv would overwrite out/result.csv, which moves there.");
   });
@@ -67,16 +66,16 @@ describe("an adoption plan", () => {
   it("refuses to rewrite a binary file and a path that is both a file and a folder", () => {
     const problems = adoptionPlanProblems(plan({
       moves: [
-        { from: "scripts/run.py", to: "02_Stone/tools/run" },
-        { from: "out/result.csv", to: "02_Stone/tools/run/result.csv" },
+        { from: "scripts/run.py", to: "02_Stone/00_rules/tools/run" },
+        { from: "out/result.csv", to: "02_Stone/00_rules/tools/run/result.csv" },
       ],
       replaced: [
-        { from: "Plan.md", into: ["docs/status.md"], reason: "The status." },
-        { from: "model.3dm", into: ["docs/model.md"], reason: "Described instead." },
+        { from: "Plan.md", into: ["02_Stone/00_rules/status.md"], reason: "The status." },
+        { from: "model.3dm", into: ["00_rules/model.md"], reason: "Described instead." },
       ],
     }), inventory);
     expect(problems).toContain("model.3dm is a binary file and cannot be replaced by a rewritten document; move it or list it for deletion.");
-    expect(problems).toContain("02_Stone/tools/run is both a file and the folder of 02_Stone/tools/run/result.csv.");
+    expect(problems).toContain("02_Stone/00_rules/tools/run is both a file and the folder of 02_Stone/00_rules/tools/run/result.csv.");
   });
 
   it("lists every file in the full table", () => {

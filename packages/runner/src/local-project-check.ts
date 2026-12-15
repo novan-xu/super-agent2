@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
 import {
   expandPatterns,
@@ -10,9 +10,9 @@ import {
   type LocalCheckResult,
   localCheckFile,
   localProjectFile,
-  LocalProjectFile,
   type LocalProjectFile as LocalProjectFileType,
-  localRunBackupFolder,
+  DeliveryChecks,
+  deliveryFile,
   type LocalRunChanges,
   LocalRunExpected,
   localRunLockFile,
@@ -26,7 +26,7 @@ import {
   projectRequiredPaths,
   runFolderPath,
   type RunWorkstream,
-  workstreamArchiveFolder,
+  workstreamFolders,
   workstreamRequiredPaths,
 } from "@super-agent2/protocol";
 import { findSentenceLines } from "@super-agent2/sentence-lines";
@@ -34,9 +34,10 @@ import { checkText } from "@super-agent2/zero-comment";
 import { Ajv, type ErrorObject } from "ajv";
 import { Ajv2019 } from "ajv/dist/2019.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
+import { runnerWrites } from "./local-project-receipts.js";
 import { withoutCredentials } from "./identity.js";
-import type { LocalRunManifest, ManifestEntry } from "./local-project-run.js";
-import { implicitIn } from "./local-project-scaffold.js";
+import type { LocalRunManifest } from "./local-project-run.js";
+import { implicitIn, projectFromText } from "./local-project-scaffold.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -82,7 +83,7 @@ const skippedFolders = new Set([".git", "node_modules"]);
 
 export function projectFiles(root: string, folder: string): string[] {
   const start = join(root, ...folder.split("/"));
-  if (!existsSync(start)) return [];
+  if (!lstatSync(start, { throwIfNoEntry: false })?.isDirectory()) return [];
   const found: string[] = [];
   const visit = (relative: string) => {
     for (const entry of readdirSync(join(root, ...relative.split("/")), { withFileTypes: true })) {
@@ -130,10 +131,6 @@ export function matchesPattern(path: string, pattern: string): boolean {
   return globPattern(pattern).test(path);
 }
 
-export function isBinaryPath(path: string, patterns: readonly string[]): boolean {
-  return patterns.some((pattern) => pattern.includes("/") ? matchesPattern(path, pattern) : matchesPattern(basename(path), pattern));
-}
-
 function readJson(root: string, path: string): { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly problem: string } {
   try {
     return { ok: true, value: JSON.parse(readFileSync(join(root, ...path.split("/")), "utf8").replace(/^﻿/, "")) };
@@ -151,12 +148,10 @@ export function readProjectDeclaration(root: string): { readonly project?: Local
   let project: LocalProjectFileType | undefined;
   let check: LocalCheckFileType | undefined;
   if (existsSync(join(root, ...localProjectFile.split("/")))) {
-    const read = readJson(root, localProjectFile);
-    if (!read.ok) problems.push(read.problem);
-    else {
-      const parsed = LocalProjectFile.safeParse(read.value);
-      if (parsed.success) project = parsed.data;
-      else problems.push(`${localProjectFile}: ${issuesOf(parsed.error)}`);
+    try {
+      project = projectFromText(root, readFileSync(join(root, localProjectFile), "utf8"));
+    } catch (error) {
+      problems.push(String(error));
     }
   }
   if (existsSync(join(root, ...localCheckFile.split("/")))) {
@@ -183,17 +178,47 @@ export function sourcePlace(root: string, path: string): string {
   return resolve(root, ...path.split("/"));
 }
 
+export function readDeliveryChecks(root: string, folder: string): LocalVerifyScript[] {
+  const file = join(root, folder, deliveryFile);
+  if (!existsSync(file)) return [];
+  const text = readFileSync(file, "utf8").replace(/^\uFEFF/, "").trim();
+  return text === "" ? [] : DeliveryChecks.parse(JSON.parse(text));
+}
+
+function deliveryProblems(root: string, folder: string): string[] {
+  const problems: string[] = [];
+  try {
+    for (const script of readDeliveryChecks(root, folder)) {
+      const words = script.command.match(/"[^"]*"|'[^']*'|[^\s;&|]+/g) ?? [];
+      for (const word of words) {
+        const path = word.replace(/^["']|["']$/g, "").replaceAll("\\", "/");
+        if (!/^(?:\.\/)?00_rules\/checks\//i.test(path) && !/^[^\s=]+\.(?:[cm]?js|ts|py|ps1|sh|cmd|bat|rb)$/i.test(path)) continue;
+        if (!lstatSync(resolve(root, folder, path), { throwIfNoEntry: false })?.isFile()) {
+          problems.push(`${folder}/${deliveryFile}: ${script.name} names a missing script at ${path}`);
+        }
+      }
+    }
+  } catch (error) {
+    problems.push(`${folder}/${deliveryFile}: ${String(error)}`);
+  }
+  return problems;
+}
+
 export function checkStructure(root: string, scope?: RunWorkstream | null): LocalCheckResult {
   const declaration = readProjectDeclaration(root);
-  const exists = (path: string) => existsSync(join(root, ...path.split("/")));
-  const problems = projectRequiredPaths.filter((path) => !exists(path)).map((path) => `${path}: missing`);
+  const valid = (path: string, directory: boolean) => {
+    const stat = lstatSync(join(root, path), { throwIfNoEntry: false });
+    return directory ? stat?.isDirectory() : stat?.isFile();
+  };
+  const problems = projectRequiredPaths.filter((path) => !valid(path, path === "_archive")).map((path) => `${path}: missing or wrong type`);
   const warnings: string[] = [];
   for (const workstream of scope ? [scope] : declaration.project?.workstreams ?? []) {
-    if (!exists(workstream.path)) {
+    if (!valid(workstream.path, true)) {
       problems.push(`${workstream.path}: missing, but ${localProjectFile} declares it as the folder of the workstream ${workstream.id}`);
       continue;
     }
-    problems.push(...workstreamRequiredPaths.filter((path) => !exists(at(workstream, path))).map((path) => `${at(workstream, path)}: missing in the workstream ${workstream.id}`));
+    problems.push(...workstreamRequiredPaths.filter((path) => !valid(at(workstream, path), workstreamFolders.includes(path))).map((path) => `${at(workstream, path)}: missing in the workstream ${workstream.id}`));
+    problems.push(...deliveryProblems(root, workstream.path));
   }
   for (const source of declaration.project?.sources ?? []) {
     let kind: "file" | "folder" | "other" | undefined;
@@ -211,7 +236,7 @@ export function checkStructure(root: string, scope?: RunWorkstream | null): Loca
 
 export function documentFiles(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): string[] {
   const top = existsSync(join(root, "AGENTS.md")) ? ["AGENTS.md"] : [];
-  const folders = ["docs", "shared", ...workstreams.flatMap((workstream) => ["docs", "tools", "config"].map((folder) => at(workstream, folder)))];
+  const folders = workstreams.map((workstream) => at(workstream, "00_rules"));
   return [...top, ...folders.flatMap((folder) => projectFiles(root, folder))].filter((path) => path.toLowerCase().endsWith(".md"));
 }
 
@@ -222,7 +247,7 @@ export function checkSentences(root: string, workstreams: readonly RunWorkstream
 }
 
 export function checkToolComments(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): LocalCheckResult {
-  const problems = workstreams.flatMap((workstream) => projectFiles(root, at(workstream, "tools"))).flatMap((path) => {
+  const problems = workstreams.flatMap((workstream) => ["00_rules/tools", "00_rules/checks"].flatMap((folder) => projectFiles(root, at(workstream, folder)))).flatMap((path) => {
     let text: string;
     try {
       text = readFileSync(join(root, ...path.split("/")), "utf8");
@@ -258,7 +283,7 @@ export function validateAgainst(path: string, value: unknown, schemaPath: string
 
 export function checkConfigSchemas(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): LocalCheckResult {
   const problems: string[] = [];
-  const folders = ["shared", ...workstreams.map((workstream) => at(workstream, "config"))];
+  const folders = workstreams.map((workstream) => at(workstream, "00_rules/config"));
   for (const path of folders.flatMap((folder) => projectFiles(root, folder)).filter((file) => file.endsWith(".json") && !file.endsWith(".schema.json"))) {
     const schemaPath = path.replace(/\.json$/, ".schema.json");
     if (!existsSync(join(root, ...schemaPath.split("/")))) {
@@ -272,61 +297,6 @@ export function checkConfigSchemas(root: string, workstreams: readonly RunWorkst
     if (value.ok && schema.ok) problems.push(...validateAgainst(path, value.value, schemaPath, schema.value));
   }
   return result("config-schemas", problems);
-}
-
-const decisionHeading = /^## (\d{4})-(\d{2})-(\d{2}) [—–-] \S.*$/;
-const decisionLabels = ["Chosen", "Why", "Other options"] as const;
-
-function validDate(year: string, month: string, day: string): boolean {
-  const date = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-  return date.getUTCFullYear() === Number(year) && date.getUTCMonth() === Number(month) - 1 && date.getUTCDate() === Number(day);
-}
-
-export function decisionProblems(text: string, path = "docs/decisions.md"): string[] {
-  const problems: string[] = [];
-  const lines = text.replace(/^﻿/, "").split(/\r?\n/);
-  let section: { line: number; expected: number; choices: number } | undefined;
-  const close = () => {
-    if (section === undefined) return;
-    if (section.choices === 0 && section.expected === 0) problems.push(`${path}:${section.line}: the record has no "- **Chosen:**" bullet`);
-    if (section.expected !== 0) problems.push(`${path}:${section.line}: the record's last choice has no "- **${decisionLabels[section.expected]}:**" bullet`);
-  };
-  lines.forEach((line, index) => {
-    const number = index + 1;
-    if (line.startsWith("# ") || line.startsWith("## ")) {
-      close();
-      section = undefined;
-      if (line.startsWith("## ")) {
-        const match = decisionHeading.exec(line.trimEnd());
-        if (match === null || !validDate(match[1]!, match[2]!, match[3]!)) problems.push(`${path}:${number}: a record heading needs a date and a title as "## yyyy-mm-dd — title"`);
-        section = { line: number, expected: 0, choices: 0 };
-      }
-      return;
-    }
-    if (section === undefined) return;
-    const bullet = /^- \*\*(Chosen|Why|Other options):\*\*(.*)$/.exec(line);
-    if (bullet === null) return;
-    const label = bullet[1] as (typeof decisionLabels)[number];
-    const wanted = decisionLabels[section.expected]!;
-    if (label !== wanted) {
-      problems.push(`${path}:${number}: expected "- **${wanted}:**" here, found "- **${label}:**"`);
-      section.expected = (decisionLabels.indexOf(label) + 1) % decisionLabels.length;
-    } else {
-      section.expected = (section.expected + 1) % decisionLabels.length;
-    }
-    if (bullet[2]!.trim() === "") problems.push(`${path}:${number}: "- **${label}:**" says nothing`);
-    if (section.expected === 0) section.choices += 1;
-  });
-  close();
-  return problems;
-}
-
-export function checkDecisions(root: string, workstreams: readonly RunWorkstream[] = declaredWorkstreams(root)): LocalCheckResult {
-  const paths = ["docs/decisions.md", ...workstreams.map((workstream) => at(workstream, "docs/decisions.md"))];
-  return result("decisions", paths.flatMap((path) => {
-    const file = join(root, ...path.split("/"));
-    return existsSync(file) ? decisionProblems(readFileSync(file, "utf8"), path) : [];
-  }));
 }
 
 const platformNames: Readonly<Record<string, NodeJS.Platform>> = { windows: "win32", macos: "darwin" };
@@ -359,34 +329,21 @@ export async function projectCheck(root: string, options: CheckOptions, scope?: 
     checkSentences(root, workstreams),
     checkToolComments(root, workstreams),
     checkConfigSchemas(root, workstreams),
-    checkDecisions(root, workstreams),
     await checkProjectCommand(root, options, scope ? runEnvironment(root, scope.run, scope.workstream) : {}),
   ];
-}
-
-export interface RunChanges {
-  readonly tracked: LocalRunChanges;
-  readonly untracked: LocalRunChanges;
 }
 
 export interface RunCheckInput {
   readonly root: string;
   readonly run: string;
   readonly manifest: LocalRunManifest;
-  readonly changes: RunChanges;
+  readonly changes: LocalRunChanges;
   readonly writeBacks?: readonly SourceWriteBack[];
   readonly options: CheckOptions;
-  readonly log?: LogTexts;
-}
-
-export interface LogTexts {
-  readonly before: string | null;
-  readonly after: string | null;
 }
 
 export function runnerOwned(path: string, run: string, workstream: RunWorkstream | null): boolean {
-  return path === `${runFolderPath(workstream, run)}/${localRunRecordFile}` || path === `${localRunManifestFolder}/${run}.json` || path === localRunLockFile
-    || path.startsWith(`${localRunBackupFolder}/${run}/`);
+  return path === `${runFolderPath(workstream, run)}/${localRunRecordFile}` || path === `${localRunManifestFolder}/${run}.json` || path === localRunLockFile;
 }
 
 export function runPatterns(project: LocalProjectFileType, workstream: RunWorkstream | null): { readonly writable: string[]; readonly readOnly: string[]; readonly appendOnly: string[] } {
@@ -398,97 +355,37 @@ export function insideFolder(path: string, folder: string): boolean {
   return path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
 }
 
-export function checkRunPaths(project: LocalProjectFileType, run: string, changes: RunChanges, workstream: RunWorkstream | null, implicit: readonly LocalWorkstream[] = []): LocalCheckResult {
+export function checkRunPaths(project: LocalProjectFileType, run: string, changes: LocalRunChanges, workstream: RunWorkstream | null, implicit: readonly LocalWorkstream[] = []): LocalCheckResult {
   const problems: string[] = [];
   const patterns = runPatterns(project, workstream);
   const others = [...project.workstreams, ...implicit].filter((other) => other.id !== workstream?.id);
-  const kinds = [["added", "added"], ["changed", "changed"], ["deleted", "deleted"]] as const;
-  for (const list of [changes.tracked, changes.untracked]) {
-    for (const [key, word] of kinds) {
-      for (const path of list[key]) {
-        if (runnerOwned(path, run, workstream)) continue;
-        const other = others.find((item) => insideFolder(path, item.path));
-        if (other !== undefined) {
-          problems.push(`${path}: ${word}, but it belongs to the workstream ${other.id}, and a run changes only its own workstream`);
-          continue;
-        }
-        const appendOnly = patterns.appendOnly.find((pattern) => matchesPattern(path, pattern));
-        if (appendOnly !== undefined) {
-          if (key !== "added") problems.push(`${path}: ${word}, but ${appendOnly} is append-only: a run may add new files there and never changes or deletes one that was there before`);
-          continue;
-        }
-        const readOnly = patterns.readOnly.find((pattern) => matchesPattern(path, pattern));
-        const own = workstream !== null && insideFolder(path, workstream.path);
-        if (readOnly !== undefined) {
-          problems.push(`${path}: ${word}, but it is read-only (${readOnly})${own ? "" : "; the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report"}`);
-          continue;
-        }
-        if (own && key === "added") continue;
-        if (!patterns.writable.some((pattern) => matchesPattern(path, pattern))) {
-          problems.push(`${path}: ${word} outside the writable paths${own ? "; a run may add new files in its workstream, but it changes or deletes a file that was there before only under the writable paths" : ""}`);
-        }
+  for (const key of ["added", "changed", "deleted"] as const) {
+    for (const path of changes[key]) {
+      const word = key;
+      if (runnerOwned(path, run, workstream)) continue;
+      const other = others.find((item) => insideFolder(path, item.path));
+      if (other !== undefined) {
+        problems.push(`${path}: ${word}, but it belongs to the workstream ${other.id}, and a run changes only its own workstream`);
+        continue;
+      }
+      const appendOnly = patterns.appendOnly.find((pattern) => matchesPattern(path, pattern));
+      if (appendOnly !== undefined) {
+        if (key !== "added") problems.push(`${path}: ${word}, but ${appendOnly} is append-only: a run may add new files there and never changes or deletes one that was there before`);
+        continue;
+      }
+      const readOnly = patterns.readOnly.find((pattern) => matchesPattern(path, pattern));
+      const own = workstream !== null && insideFolder(path, workstream.path);
+      if (readOnly !== undefined) {
+        problems.push(`${path}: ${word}, but it is read-only (${readOnly})${own ? "" : "; the project level is shared material that only the owner changes, so restore it and describe the change it needs in the report"}`);
+        continue;
+      }
+      if (own && key === "added") continue;
+      if (!patterns.writable.some((pattern) => matchesPattern(path, pattern))) {
+        problems.push(`${path}: ${word} outside the writable paths${own ? "; a run may add new files in its workstream, but it changes or deletes a file that was there before only under the writable paths" : ""}`);
       }
     }
   }
   return result("writable-paths", problems);
-}
-
-async function hashOf(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
-  return hash.digest("hex");
-}
-
-async function matchesHash(path: string, hash: string): Promise<boolean> {
-  try {
-    return lstatSync(path).isFile() && await hashOf(path) === hash;
-  } catch {
-    return false;
-  }
-}
-
-export function archivedPath(path: string, workstream: Pick<RunWorkstream, "path">): string | undefined {
-  const prefix = `${workstream.path}/runs/`;
-  if (!path.startsWith(prefix)) return undefined;
-  const match = /^(([0-9]{4})([0-9]{2})[0-9]{2}-[0-9]{4}_[a-z0-9][a-z0-9-]*)\/(.+)$/.exec(path.slice(prefix.length));
-  return match === null ? undefined : `${workstream.path}/${workstreamArchiveFolder}/${match[2]}-${match[3]}/${match[1]}/${match[4]}`;
-}
-
-async function sameFile(file: string, entry: ManifestEntry): Promise<boolean> {
-  try {
-    const stat = lstatSync(file);
-    if (!stat.isFile()) return false;
-    return entry.hash !== null ? (await hashOf(file)) === entry.hash : stat.size === entry.size;
-  } catch {
-    return false;
-  }
-}
-
-export async function checkBackups(root: string, run: string, project: LocalProjectFileType, manifest: LocalRunManifest, untracked: LocalRunChanges): Promise<LocalCheckResult> {
-  const before = new Map<string, ManifestEntry>(manifest.files.map((entry) => [entry.path, entry]));
-  const workstream = manifest.workstream;
-  const problems: string[] = [];
-  for (const path of [...untracked.changed, ...untracked.deleted]) {
-    const entry = before.get(path);
-    if (entry === undefined || runnerOwned(path, run, workstream)) continue;
-    if (!isBinaryPath(path, project.binaryPatterns) && entry.size <= project.largeFileBytes) continue;
-    const moved = workstream === null ? undefined : archivedPath(path, workstream);
-    if (moved !== undefined && untracked.deleted.includes(path) && await sameFile(join(root, ...moved.split("/")), entry)) continue;
-    const backup = `${localRunBackupFolder}/${run}/${path}`;
-    const file = join(root, ...backup.split("/"));
-    let size: number;
-    try {
-      const stat = lstatSync(file);
-      if (!stat.isFile()) throw new Error("not a file");
-      size = stat.size;
-    } catch {
-      problems.push(`${path}: changed or deleted without a backup at ${backup}`);
-      continue;
-    }
-    const same = entry.hash !== null ? (await hashOf(file)) === entry.hash : size === entry.size;
-    if (!same) problems.push(`${backup}: not a copy of ${path} as it was before the run`);
-  }
-  return result("binary-backups", problems);
 }
 
 export function checkRunRecord(root: string, run: string, workstream: RunWorkstream | null): LocalCheckResult {
@@ -502,23 +399,25 @@ export function checkRunRecord(root: string, run: string, workstream: RunWorkstr
   return result("run-record", parsed.data.workstream === (workstream?.id ?? null) ? [] : [`${path}: names the workstream ${parsed.data.workstream ?? "of the project level"}`]);
 }
 
-const updatedIn = (changes: RunChanges, path: string) => changes.tracked.added.includes(path) || changes.tracked.changed.includes(path);
+const updatedIn = (changes: LocalRunChanges, path: string) => changes.added.includes(path) || changes.changed.includes(path);
 
-export function checkStatusUpdated(changes: RunChanges, workstream: RunWorkstream | null): LocalCheckResult {
+export function checkStatusUpdated(changes: LocalRunChanges, workstream: RunWorkstream | null): LocalCheckResult {
   if (workstream === null) return result("status-updated", [], "A run without a workstream has no status to update.");
-  const status = `${workstream.path}/docs/status.md`;
+  const status = `${workstream.path}/00_rules/status.md`;
   return result("status-updated", updatedIn(changes, status) ? [] : [`${status}: not updated in the run`]);
 }
 
-export function checkLogUpdated(changes: RunChanges, workstream: RunWorkstream | null, log: LogTexts | undefined): LocalCheckResult {
+export function checkLogUpdated(root: string, changes: LocalRunChanges, manifest: LocalRunManifest): LocalCheckResult {
+  const { workstream } = manifest;
   if (workstream === null) return result("log-updated", [], "A run without a workstream has no log.");
-  const path = `${workstream.path}/docs/log.md`;
+  const path = `${workstream.path}/00_rules/log.md`;
   if (!updatedIn(changes, path)) return result("log-updated", [`${path}: no entry was appended in the run`]);
-  const normal = (text: string) => text.replace(/\r\n/g, "\n").trimEnd();
-  if (log !== undefined && log.before !== null && log.after !== null && !normal(log.after).startsWith(normal(log.before))) {
-    return result("log-updated", [`${path}: an earlier entry was changed or removed; append new entries at the end only`]);
+  const before = manifest.files.find((entry) => entry.path === path);
+  const after = readFileSync(join(root, path));
+  if (before && (!before.hash || createHash("sha256").update(after.subarray(0, before.size)).digest("hex") !== before.hash)) {
+    return result("log-updated", [`${path}: an earlier entry was changed or removed. Append new entries at the end only.`]);
   }
-  return result("log-updated", []);
+  return result("log-updated", after.subarray(before?.size ?? 0).toString().trim() ? [] : [`${path}: no entry was appended in the run`]);
 }
 
 export function checkExpectedOutputs(root: string, run: string, workstream: RunWorkstream | null): LocalCheckResult {
@@ -578,22 +477,32 @@ export async function runCheck(input: RunCheckInput): Promise<LocalCheckResult[]
   const declaration = readProjectDeclaration(root);
   const project = declaration.project;
   const writes = new Map(input.writeBacks?.map((file) => [file.target, file]));
-  const otherChanges = (list: LocalRunChanges): LocalRunChanges => ({
-    ...list, changed: list.changed.filter((path) => !writes.has(resolve(root, path))),
-  });
-  const other = writes.size ? { tracked: otherChanges(changes.tracked), untracked: otherChanges(changes.untracked) } : changes;
+  const approved = runnerWrites(root, run);
+  const attributed = (path: string) => !approved.has(path);
+  const other = {
+    added: changes.added.filter(attributed),
+    changed: changes.changed.filter((path) => attributed(path) && !writes.has(resolve(root, path))),
+    deleted: changes.deleted.filter(attributed),
+  };
   const built: LocalCheckResult[] = project === undefined
     ? [result("writable-paths", [`${localProjectFile}: missing or not valid, so the run's paths cannot be checked`])]
     : [checkRunPaths(project, run, other, workstream, implicitIn(root, project))];
-  if (project !== undefined) {
-    const binaries = await checkBackups(root, run, project, manifest, other.untracked);
-    const backups: string[] = [];
-    for (const { target, before, backup } of writes.values()) {
-      if (!await matchesHash(join(root, backup), before)) backups.push(`${backup}: the backup of ${target} is missing or differs from its original hash`);
-    }
-    built.push(result(binaries.name, [...binaries.problems, ...backups]));
-  }
-  built.push(checkRunRecord(root, run, workstream), checkStatusUpdated(changes, workstream), checkLogUpdated(changes, workstream, input.log), checkExpectedOutputs(root, run, workstream));
+  built.push(checkRunRecord(root, run, workstream), checkStatusUpdated(changes, workstream), checkLogUpdated(root, changes, manifest), checkExpectedOutputs(root, run, workstream));
+  const paths = [...changes.added, ...changes.changed, ...changes.deleted];
+  if (paths.some((path) => path.startsWith(".superagent2/") && attributed(path))) return built;
+  built.push(...await projectCheck(root, options, { workstream, run }));
   built.push(...await checkVerifyScripts(root, run, workstream, declaration.check?.verify ?? [], options));
-  return [...built, ...await projectCheck(root, options, { workstream, run })];
+  if (workstream && !paths.some((path) => insideFolder(path, `${workstream.path}/00_rules/checks`))) {
+    const env = { ...runEnvironment(root, run, workstream), SUPERAGENT2_PROJECT_ROOT: root };
+    let checks;
+    try {
+      checks = readDeliveryChecks(root, workstream.path);
+    } catch {
+      return built;
+    }
+    for (const script of checks) {
+      built.push(await commandResult(`deliver:${script.name}`, script.command, script.platform, join(root, workstream.path), options, env));
+    }
+  }
+  return built;
 }

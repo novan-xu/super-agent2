@@ -19,7 +19,7 @@ export const StoredWorkstream = z.union([WorkstreamId, z.literal(projectLevel)])
 export const workstreamDescription = "For a local project, the workstream the work runs in: the id of a declared workstream, or of a first-level folder of the project, which counts as a workstream without registration and is declared on its first run. Every run works in one workstream, and there is no project-level task. May be left out when the project has exactly one workstream";
 export type StoredWorkstream = z.infer<typeof StoredWorkstream>;
 
-export const projectLevelFolders: readonly string[] = ["AGENTS.md", "docs", "inputs", "shared", ".superagent2", ".git", ".gitattributes", ".gitignore", "node_modules"];
+export const projectLevelFolders: readonly string[] = ["AGENTS.md", "_archive", ".superagent2", "node_modules"];
 
 export function reservedFolder(name: string): boolean {
   return name.startsWith(".") || projectLevelFolders.some((reserved) => reserved.toLowerCase() === name.toLowerCase());

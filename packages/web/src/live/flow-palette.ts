@@ -35,7 +35,7 @@ export function defaultSource(type: FlowInputSource["type"]): FlowInputSource {
 
 export function defaultDestination(type: FlowOutputDestination["type"]): FlowOutputDestination {
   if (type === "source-write-back") return { type, name: "wireframe" };
-  return type === "project-path" ? { type, path: "deliverables/result" } : { type };
+  return type === "project-path" ? { type, path: "02_outputs/result" } : { type };
 }
 
 export interface NodeChoice {

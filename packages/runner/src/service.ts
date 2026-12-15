@@ -270,14 +270,14 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     setFlowWatches: (watches) => folderWatches?.set(watches),
     scaffold: (request) => startProject(async () => {
       log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
-      const result = await scaffoldLocalProject(request.project, { platform, environment: options.environment });
+      const result = await scaffoldLocalProject(request.project, { platform });
       log(`Scaffolding ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
       bound?.send({ type: "projects.scaffold.reply", id: request.id, result });
       void localProjects.refresh();
     }),
     changeProject: (request) => startProject(async () => {
       log(`Changing the local project ${request.project.id} at ${request.project.path}: ${request.change.kind}`);
-      const result = await changeLocalProject(request.project, request.change, { platform, environment: options.environment });
+      const result = await changeLocalProject(request.project, request.change, { platform });
       log(`Changing ${request.project.id}: ${result.state}${"reason" in result ? ` (${result.reason})` : ""}`);
       bound?.send({ type: "projects.change.reply", id: request.id, result });
       void localProjects.refresh();

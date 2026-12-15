@@ -155,10 +155,10 @@ describe("consolidation proposals", () => {
     const { sent, show } = connectRunner();
     const run = await startRun(distil, {});
     tickWork();
-    const evidence = { runs: ["20261001-0900_survey", "20261102-0900_export"], excerpts: ["docs/status.md:3: two sentences on one line"] };
+    const evidence = { runs: ["20261001-0900_survey", "20261102-0900_export"], excerpts: ["00_rules/status.md:3: two sentences on one line"] };
     const proposals: DistilProposal[] = [
       { kind: "status", title: "Shorter status", content: "# Status\n\nThe letters are sent.\n", evidence },
-      { kind: "decision", title: "Tone", record: "## 2026-11-29 — Tone\n\n- **Chosen:** A warm tone.\n- **Why:** The owner asked twice.\n- **Other options:** A formal tone.", evidence },
+      { kind: "decision", title: "Tone", record: "Use a warm tone.", evidence },
       {
         kind: "flow-edit", title: "Add the greeting step", flow: letter, evidence,
         patch: { addNodes: [{ id: "greet", kind: "agent", title: "Greeting", prompt: "Add the greeting.", inputs: [], outputs: [] }] },
@@ -196,7 +196,7 @@ describe("consolidation proposals", () => {
     tickWork();
     const task = sent.filter((message) => message.type === "work.task" && message.task.ticket === applied.id).at(-1);
     expect(task?.type === "work.task" ? task.task.edits : undefined).toEqual(projectEditsOf(proposals[1]!));
-    expect(task?.type === "work.task" ? task.task.task : "").toContain("docs/decisions.md: appended to");
+    expect(task?.type === "work.task" ? task.task.task : "").toContain("00_rules/method.md: appended to");
 
     const revised = await call("POST", `/api/flows/runs/${run.ticket}/proposals/2`, { accept: true });
     expect(revised.status).toBe(200);

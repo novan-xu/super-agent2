@@ -5,14 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkReport, localCheckScript, localCheckScriptPath, LocalProjectFile, localProjectFile, LocalRunRecord } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Git } from "./git.js";
 import { projectCheck } from "./local-project-check.js";
 import { finishLocalRun, type LocalRunState, openLocalRun, readRunLock, releaseLocalRun, rememberWorkerWrites } from "./local-project-run.js";
 import { scaffoldLocalProject } from "./local-project-scaffold.js";
 import { systemDeclaredReader } from "./local-projects.js";
 import { latestCopy } from "./local-project-sources.js";
 import { applyWriteBack, planWriteBack } from "./source-write-back.js";
-import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 const options = { platform: process.platform, environment: process.env };
 const eps = "01_EPS drawings";
@@ -21,14 +19,6 @@ const previousCheckScript = readFileSync(new URL("../test/fixtures/local-check-b
 let root: string;
 let path: string;
 let minute = 0;
-
-function git(...args: string[]): string {
-  return execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: path, encoding: "utf8" }).trim();
-}
-
-function projectGit<T>(body: (given: Git) => Promise<T>): Promise<T> {
-  return withProjectGit(options, projectGitProgram(options) ?? "git", body);
-}
 
 function write(relative: string, content: string): void {
   const file = join(path, ...relative.split("/"));
@@ -41,7 +31,7 @@ function append(relative: string, content: string): void {
 }
 
 const open = (ticket: number, workstream: string, title = `Task ${ticket}`) =>
-  projectGit((given) => openLocalRun(given, { target: { id: "local:met", path }, ticket, title, machine: "studio", now: new Date(2026, 11, 3, 9, minute++), workstream, precheck: () => projectCheck(path, options) }));
+  openLocalRun({ target: { id: "local:met", path }, ticket, title, machine: "studio", now: new Date(2026, 11, 3, 9, minute++), workstream, precheck: () => projectCheck(path, options) });
 
 async function opened(ticket: number, workstream: string, title?: string): Promise<LocalRunState> {
   const result = await open(ticket, workstream, title);
@@ -50,11 +40,11 @@ async function opened(ticket: number, workstream: string, title?: string): Promi
 }
 
 const finished = (state: LocalRunState) =>
-  projectGit((given) => finishLocalRun(given, { state, reference: null, title: `Task ${state.ticket}`, outcome: "done", now: new Date(2026, 11, 3, 10, 0), checks: options }));
+  finishLocalRun({ state, reference: null, title: `Task ${state.ticket}`, outcome: "done", now: new Date(2026, 11, 3, 10, 0), checks: options });
 
 function workIn(folder: string, text: string): void {
-  write(`${folder}/docs/status.md`, `# Status\n\n${text}\n`);
-  append(`${folder}/docs/log.md`, `\n## 2026-12-03 09:00 — run\n\n${text}\n`);
+  write(`${folder}/00_rules/status.md`, `# Status\n\n${text}\n`);
+  append(`${folder}/00_rules/log.md`, `\n## 2026-12-03 09:00 — run\n\n${text}\n`);
 }
 
 beforeEach(async () => {
@@ -71,7 +61,6 @@ beforeEach(async () => {
     { name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" },
     { name: "shop-dwgs", path: "../Shop DWGs", kind: "folder", include: "*.dwg" },
   ] }, null, 2)}\n`);
-  git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register sources");
 });
 
 afterEach(() => {
@@ -79,63 +68,54 @@ afterEach(() => {
 });
 
 describe("runs in workstreams", () => {
-  it("runs two workstreams at the same time and commits each run with only its own changes", async () => {
+  it("runs two workstreams at the same time and records each run with only its own changes", async () => {
     const first = await opened(1, "eps");
-    write(`${eps}/runs/${first.run}/output/elevation.md`, "Elevation.\n");
+    write(`${eps}/02_outputs/runs/${first.run}/output/elevation.md`, "Elevation.\n");
     const second = await opened(2, "stn");
     expect(readRunLock(path, "eps")).toMatchObject({ ticket: 1, workstream: "eps" });
     expect(readRunLock(path, "stn")).toMatchObject({ ticket: 2, workstream: "stn" });
     workIn(eps, "The elevations are drawn.");
-    write("inputs/2026-12-03_eps-survey/points.csv", "x,y\n");
+    write(`${eps}/01_inputs/2026-12-03_eps-survey/points.csv`, "x,y\n");
     workIn(stn, "The surfaces are checked.");
-    write(`${stn}/runs/${second.run}/output/surfaces.md`, "Surfaces.\n");
-    write(`${stn}/tools/check-surfaces.mjs`, "process.exitCode = 0;\n");
+    write(`${stn}/02_outputs/runs/${second.run}/output/surfaces.md`, "Surfaces.\n");
+    write(`${stn}/00_rules/tools/check-surfaces.mjs`, "process.exitCode = 0;\n");
     const one = await finished(first);
     expect(one.ok ? "" : checkReport(one.checks)).toBe("");
-    const firstFiles = git("show", "--name-only", "--format=", "HEAD").split("\n");
+    const firstFiles = one.ok ? Object.values(one.summary.changes!).flat() : [];
     expect(firstFiles.every((file) => !file.startsWith(stn))).toBe(true);
-    expect(firstFiles).toEqual(expect.arrayContaining([`${eps}/docs/status.md`, `${eps}/runs/${first.run}/run.json`, "inputs/2026-12-03_eps-survey/points.csv"]));
-    expect(git("status", "--porcelain", "--", stn)).not.toBe("");
+    expect(firstFiles).toEqual(expect.arrayContaining([`${eps}/00_rules/status.md`, `${eps}/02_outputs/runs/${first.run}/output/elevation.md`, `${eps}/01_inputs/2026-12-03_eps-survey/points.csv`]));
     const two = await finished(second);
     expect(two.ok ? "" : checkReport(two.checks)).toBe("");
-    const secondFiles = git("show", "--name-only", "--format=", "HEAD").split("\n");
-    expect(secondFiles.every((file) => file.startsWith(stn) || file.startsWith(".superagent2/") || file.startsWith("inputs/_sources/"))).toBe(true);
-    expect(secondFiles).toContain(`${stn}/tools/check-surfaces.mjs`);
-    expect(git("status", "--porcelain")).toBe("");
+    const secondFiles = two.ok ? Object.values(two.summary.changes!).flat() : [];
+    expect(secondFiles.every((file) => file.startsWith(stn))).toBe(true);
+    expect(secondFiles).toContain(`${stn}/00_rules/tools/check-surfaces.mjs`);
   });
 
-  it("commits its own work while an outside tool and the owner change an unlocked neighbour", async () => {
-    const previous = readFileSync(new URL("../test/fixtures/local-check-before-workstream-scope.mjs", import.meta.url), "utf8");
-    write(localCheckScriptPath, previous);
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Use the previous standard check");
-    const existing = `${stn}/inputs/existing.dwg`;
+  it("records its own work while an outside tool and the owner change an unlocked neighbour", async () => {
+    const existing = `${stn}/01_inputs/existing.dwg`;
     write(existing, "original");
     const state = await opened(1, "eps");
     expect(readFileSync(join(path, localCheckScriptPath), "utf8")).toBe(localCheckScript);
     workIn(eps, "The elevations are drawn.");
-    const method = `${stn}/docs/method.md`;
-    const drawing = `${stn}/inputs/raw/plan.dwg`;
-    const output = `${stn}/runs/20261203-0915_outside/output.txt`;
-    const config = `${stn}/config/draft.json`;
+    const method = `${stn}/00_rules/method.md`;
+    const drawing = `${stn}/01_inputs/raw/plan.dwg`;
+    const output = `${stn}/02_outputs/runs/20261203-0915_outside/output.txt`;
+    const config = `${stn}/00_rules/config/draft.json`;
     write(method, "First sentence. Second sentence.\n");
-    git("add", "--", method);
     write(existing, "modified drawing");
     write(drawing, "new drawing");
     write(output, "in progress");
     write(config, "{");
-    const before = git("status", "--porcelain", "--ignored", "-uall", "--", stn);
-    const unfinished = join(eps, "runs", "20261203-0916_unfinished");
+    const unfinished = join(eps, "02_outputs", "runs", "20261203-0916_unfinished");
     mkdirSync(join(path, unfinished));
     const refused = await finished(state);
     expect(refused.ok ? "" : checkReport(refused.checks)).toContain(`${unfinished}: no run.json`);
     rmSync(join(path, unfinished), { recursive: true });
     const result = await finished(state);
     if (!result.ok) throw new Error(checkReport(result.checks));
-    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "02_outputs", "runs", state.run, "run.json"), "utf8")));
     expect(record.excludedPaths).toEqual([method, existing, drawing, output, config].sort());
     expect(JSON.stringify(result.summary)).not.toContain(stn);
-    expect(git("show", "--name-only", "--format=", "HEAD")).not.toContain(stn);
-    expect(git("status", "--porcelain", "--ignored", "-uall", "--", stn)).toBe(before);
     expect(readFileSync(join(path, output), "utf8")).toBe("in progress");
     const full = await projectCheck(path, options);
     expect(full.find((check) => check.name === "project-command")?.problems.join("\n")).toContain("no run.json");
@@ -143,71 +123,80 @@ describe("runs in workstreams", () => {
 
   it("reports unrecorded runs without their own lock and validates existing records", async () => {
     const first = await opened(1, "eps");
-    const active = `${eps}/runs/${first.run}`;
-    const stale = join(eps, "runs", "20261203-0800_leftover");
+    const active = `${eps}/02_outputs/runs/${first.run}`;
+    const stale = join(eps, "02_outputs", "runs", "20261203-0800_leftover");
     write(`${active}/output/elevation.md`, "Elevation.\n");
     mkdirSync(join(path, stale));
     const refused = await open(2, "stn");
     expect(refused.ok ? "" : refused.reason).toContain(`${stale}: no run.json`);
-    expect(refused.ok ? "" : refused.reason).not.toContain(`${join(eps, "runs", first.run)}: no run.json`);
+    expect(refused.ok ? "" : refused.reason).not.toContain(`${join(eps, "02_outputs", "runs", first.run)}: no run.json`);
     expect(readRunLock(path, "stn")).toBeUndefined();
     rmSync(join(path, stale), { recursive: true });
     write(`${active}/run.json`, "invalid JSON");
     const malformed = await open(2, "stn");
-    expect(malformed.ok ? "" : malformed.reason).toContain(`${join(eps, "runs", first.run, "run.json")}: not valid JSON`);
+    expect(malformed.ok ? "" : malformed.reason).toContain(`${join(eps, "02_outputs", "runs", first.run, "run.json")}: not valid JSON`);
     rmSync(join(path, active, "run.json"));
     expect(releaseLocalRun(path, 1)).toBe(true);
     const abandoned = await open(2, "stn");
-    expect(abandoned.ok ? "" : abandoned.reason).toContain(`${join(eps, "runs", first.run)}: no run.json`);
+    expect(abandoned.ok ? "" : abandoned.reason).toContain(`${join(eps, "02_outputs", "runs", first.run)}: no run.json`);
   });
 
-  it("refreshes the previous standard script before a new run and commits only the update", async () => {
-    const first = await opened(1, "eps");
-    write(`${eps}/runs/${first.run}/output/elevation.md`, "Elevation.\n");
+  it("upgrades the MET declaration and check without moving files or touching .git", async () => {
+    const current = JSON.parse(readFileSync(join(path, localProjectFile), "utf8"));
+    const old = { ...current, schema: 2, protected: ["../protected"], writable: ["old/**"], binaryPatterns: ["*.pdf"], largeFileBytes: 10 };
+    write(localProjectFile, JSON.stringify(old));
     write(localCheckScriptPath, previousCheckScript);
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Use the previous standard check");
-    write("docs/owner-notes.md", "Owner notes.\n");
-    git("add", "docs/owner-notes.md");
-    const checks = await projectCheck(path, options);
-    expect(checks.find((check) => check.name === "project-command")?.problems.join("\n")).toContain("no run.json");
-    await opened(2, "stn");
+    write(".git/HEAD", "unchanged");
+    write("04_door location/owner.pdf", "existing");
+    expect((await systemDeclaredReader()(path))?.implicit?.map((item) => item.id)).toEqual(["door-location"]);
+    expect(JSON.parse(readFileSync(join(path, localProjectFile), "utf8"))).toEqual({ ...current, protected: old.protected });
     expect(readFileSync(join(path, localCheckScriptPath), "utf8")).toBe(localCheckScript);
-    const update = git("log", "-1", "--format=%H", "--", localCheckScriptPath);
-    expect(git("show", "--name-only", "--format=", update)).toBe(localCheckScriptPath);
-    expect(git("diff", "--cached", "--name-only")).toBe("docs/owner-notes.md");
+    expect((await projectCheck(path, options)).filter((item) => !item.ok)).toEqual([]);
+    const first = await opened(1, "eps");
+    await opened(2, "door-location");
+    expect(readFileSync(join(path, "04_door location/owner.pdf"), "utf8")).toBe("existing");
+    expect(readFileSync(join(path, ".git/HEAD"), "utf8")).toBe("unchanged");
+    workIn(eps, "Ready.");
+    expect((await finished(first)).ok).toBe(true);
+  });
+
+  it("requires adoption when a declared workstream lacks 00_rules", async () => {
+    const old = { ...JSON.parse(readFileSync(join(path, localProjectFile), "utf8")), schema: 2 };
+    write(localProjectFile, JSON.stringify(old));
+    rmSync(join(path, stn, "00_rules"), { recursive: true });
+    expect(await open(1, "eps")).toMatchObject({ ok: false, reason: expect.stringContaining("needs adoption") });
+    expect(JSON.parse(readFileSync(join(path, localProjectFile), "utf8"))).toEqual(old);
   });
 
   it("preserves a customised project check", async () => {
-    const customised = `${previousCheckScript}console.log("Custom project check.");\n`;
+    const customised = `${localCheckScript}console.log("Custom project check.");\n`;
     write(localCheckScriptPath, customised);
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Add a custom check");
-    const head = git("rev-parse", "HEAD");
     await opened(1, "eps");
     expect(readFileSync(join(path, localCheckScriptPath), "utf8")).toBe(customised);
-    expect(git("rev-parse", "HEAD")).toBe(head);
   });
 
   it("refuses a second task in the same workstream while other workstreams run beside it, and has no project-level run", async () => {
-    await opened(1, "eps");
+    const first = await opened(1, "eps");
     const same = await open(2, "eps");
     expect(same.ok ? "" : same.reason).toContain("Another run holds the workstream eps");
     const project = await open(3, "project");
     expect(project.ok ? "" : project.reason).toContain("The project level no longer runs tasks, and every run works in one workstream.");
     expect(readRunLock(path)).toBeUndefined();
     expect((await open(4, "stn")).ok).toBe(true);
-    releaseLocalRun(path, 1);
+    workIn(eps, "Done.");
+    expect((await finished(first)).ok).toBe(true);
     expect((await open(2, "eps")).ok).toBe(true);
   });
 
-  it("commits a run whose neighbour finished first and left files outside Git in its own folder", async () => {
+  it("records a run whose neighbour finished first and left files in its own folder", async () => {
     const first = await opened(1, "eps");
     const second = await opened(2, "stn");
     workIn(stn, "The surfaces are checked.");
-    write(`${stn}/runs/${second.run}/output/surfaces.pdf`, "surfaces");
+    write(`${stn}/02_outputs/runs/${second.run}/output/surfaces.pdf`, "surfaces");
     expect((await finished(second)).ok).toBe(true);
     const third = await opened(3, "stn");
     workIn(stn, "The surfaces are checked again.");
-    write(`${stn}/runs/${third.run}/output/again.pdf`, "surfaces again");
+    write(`${stn}/02_outputs/runs/${third.run}/output/again.pdf`, "surfaces again");
     expect((await finished(third)).ok).toBe(true);
     workIn(eps, "The elevations are drawn.");
     const one = await finished(first);
@@ -230,20 +219,18 @@ describe("runs in workstreams", () => {
   it("declares a folder on its first run, keeps the owner's files and lets the run save results in the folder's root", async () => {
     const folder = "04_test folder";
     write(`${folder}/owner.md`, "Owner material.\n");
-    write(`${folder}/docs/notes.md`, "The owner's notes.\n");
-    write(`${folder}/runs/old.txt`, "An earlier result.\n");
+    write(`${folder}/00_rules/notes.md`, "The owner's notes.\n");
+    write(`${folder}/02_outputs/runs/old.txt`, "An earlier result.\n");
     write(`${folder}/model.pdf`, "vendor model");
     const state = await opened(1, "test-folder");
     expect(state.workstream).toEqual({ id: "test-folder", path: folder });
     const file = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
     expect(file.workstreams.at(-1)).toEqual({ id: "test-folder", name: folder, path: folder });
     expect(readFileSync(join(path, folder, "owner.md"), "utf8")).toBe("Owner material.\n");
-    expect(readFileSync(join(path, folder, "docs", "notes.md"), "utf8")).toBe("The owner's notes.\n");
-    expect(existsSync(join(path, folder, "runs", ".gitkeep"))).toBe(false);
-    expect(existsSync(join(path, folder, "deliverables", ".gitkeep"))).toBe(true);
-    expect(existsSync(join(path, folder, "docs", "method.md"))).toBe(true);
-    expect(git("status", "--porcelain", "--", localProjectFile, `${folder}/docs`)).toBe("");
-    expect(git("log", "-1", "--format=%s")).toBe(`Owner changes before ${state.run}`);
+    expect(readFileSync(join(path, folder, "00_rules", "notes.md"), "utf8")).toBe("The owner's notes.\n");
+    expect(existsSync(join(path, folder, "02_outputs", "runs", ".gitkeep"))).toBe(false);
+    expect(existsSync(join(path, folder, "02_outputs", ".gitkeep"))).toBe(false);
+    expect(existsSync(join(path, folder, "00_rules", "method.md"))).toBe(true);
     workIn(folder, "The doors are placed.");
     write(`${folder}/MET - Doors from vendor.pdf`, "placed doors");
     write(`${folder}/owner.md`, "Changed by the run.\n");
@@ -263,27 +250,27 @@ describe("runs in workstreams", () => {
   });
 
   it("refuses a folder whose structure path is taken by a file and changes nothing", async () => {
-    write("04_test folder/docs", "a file named docs");
+    write("04_test folder/00_rules", "a file named docs");
     const before = readFileSync(join(path, localProjectFile), "utf8");
     const result = await open(1, "test-folder");
-    expect(result.ok ? "" : result.reason).toContain("04_test folder/docs is a file where the structure needs a folder");
+    expect(result.ok ? "" : result.reason).toContain("04_test folder/00_rules is a file where the structure needs a folder");
     expect(readFileSync(join(path, localProjectFile), "utf8")).toBe(before);
     expect(readRunLock(path, "test-folder")).toBeUndefined();
   });
 
-  it("fails a workstream run that writes into another workstream or shared", async () => {
+  it("fails a workstream run that writes into another workstream or the archive", async () => {
     const state = await opened(1, "eps");
     workIn(eps, "Done.");
-    write(`${stn}/docs/notes.md`, "Not mine.\n");
-    rememberWorkerWrites(state, [`${stn}/docs/notes.md`]);
-    write("shared/grid.csv", "A,1\n");
+    write(`${stn}/00_rules/notes.md`, "Not mine.\n");
+    rememberWorkerWrites(state, [`${stn}/00_rules/notes.md`]);
+    write("_archive/grid.csv", "A,1\n");
     const result = await finished(state);
     const report = result.ok ? "" : checkReport(result.checks);
-    expect(report).toContain(`${stn}/docs/notes.md: added, but it belongs to the workstream stn`);
-    expect(report).toContain("shared/grid.csv: added, but it is read-only (shared/**); the project level is shared material that only the owner changes");
+    expect(report).toContain(`${stn}/00_rules/notes.md: added, but it belongs to the workstream stn`);
+    expect(report).toContain("_archive/grid.csv: added, but it is read-only (_archive/**); the project level is shared material that only the owner changes");
   });
 
-  it("commits a run when registered sources are saved and records the versions it observed", async () => {
+  it("records a run when registered sources are saved and records the versions it observed", async () => {
     const state = await opened(1, "eps");
     workIn(eps, "Done.");
     const model = join(root, "MET - Wireframe.3dm");
@@ -292,7 +279,7 @@ describe("runs in workstreams", () => {
     writeFileSync(drawing, "sheet 101 saved by the owner");
     const result = await finished(state);
     expect(result.ok ? "" : checkReport(result.checks)).toBe("");
-    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "02_outputs", "runs", state.run, "run.json"), "utf8")));
     const hash = (value: string) => createHash("sha256").update(value).digest("hex");
     expect(record.protectedChanges).toMatchObject([
       { path: model, before: { hash: hash("wireframe v1") }, after: { hash: hash("wireframe saved by the owner") } },
@@ -301,32 +288,26 @@ describe("runs in workstreams", () => {
   });
 
   it.each([
-    { target: "inputs/registered/model.txt", inScope: true },
-    { target: `${stn}/inputs/registered/model.txt`, inScope: false },
-  ])("checks the backup on retry and preserves the commit scope after an owner save to $target", async ({ target, inScope }) => {
+    { target: `${eps}/01_inputs/registered/model.txt`, inScope: true },
+    { target: `${stn}/01_inputs/registered/model.txt`, inScope: false },
+  ])("preserves attribution after an owner save to $target", async ({ target, inScope }) => {
     write(target, "original");
     const declaration = LocalProjectFile.parse(JSON.parse(readFileSync(join(path, localProjectFile), "utf8")));
     write(localProjectFile, JSON.stringify({ ...declaration, sources: [...declaration.sources, { name: "local-model", kind: "file", path: target }] }));
-    git("add", "--", target);
-    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Register the model");
     const state = await opened(1, "eps");
     const context = { ...state, receipts: join(root, "runner") };
-    const replacement = `${eps}/runs/${state.run}/output/model.txt`;
+    const replacement = `${eps}/02_outputs/runs/${state.run}/output/model.txt`;
     write(replacement, "approved");
     const writes = await applyWriteBack(context, await planWriteBack(context, "local-model", join(path, replacement), "file", "review"));
     workIn(eps, "Model updated.");
-    const finish = () => projectGit((git) => finishLocalRun(git, { state, writeBacks: writes, reference: null, title: "Update model", outcome: "done", now: new Date(), checks: options }));
+    const finish = () => finishLocalRun({ state, writeBacks: writes, reference: null, title: "Update model", outcome: "done", now: new Date(), checks: options });
     expect(readFileSync(join(path, target), "utf8")).toBe("approved");
     write(target, "saved after write-back");
-    write(writes[0]!.backup, "corrupted backup");
-    const first = await finish();
-    expect(first.ok ? "" : checkReport(first.checks)).toContain("differs from its original hash");
-    write(writes[0]!.backup, "original");
+    expect(writes[0]).not.toHaveProperty("backup");
     const result = await finish();
     expect(result.ok ? "" : checkReport(result.checks)).toBe("");
-    expect(git("show", `HEAD:${target}`)).toBe(inScope ? "saved after write-back" : "original");
     expect(readFileSync(join(path, target), "utf8")).toBe("saved after write-back");
-    const record = LocalRunRecord.parse(JSON.parse(git("show", `HEAD:${eps}/runs/${state.run}/run.json`)));
+    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "02_outputs", "runs", state.run, "run.json"), "utf8")));
     expect(record.writeBacks).toEqual(writes);
     expect(record.excludedPaths ?? []).toEqual(inScope ? [] : [target]);
     expect(record.protectedChanges).toMatchObject([
@@ -337,7 +318,7 @@ describe("runs in workstreams", () => {
   it("copies a source only when it changed and records the copy it used in run.json", async () => {
     const first = await opened(1, "eps");
     const wireframe = first.sources.find((source) => source.name === "wireframe");
-    expect(wireframe).toMatchObject({ kind: "file", path: "../MET - Wireframe.3dm", copy: expect.stringMatching(/^inputs\/_sources\/wireframe\/2026-12-03_[0-9a-f]{8}$/), size: 12 });
+    expect(wireframe).toMatchObject({ kind: "file", path: "../MET - Wireframe.3dm", copy: `${eps}/01_inputs/2026-12-03_wireframe`, size: 12 });
     expect(readFileSync(join(path, ...wireframe!.copy.split("/"), "MET - Wireframe.3dm"), "utf8")).toBe("wireframe v1");
     const drawings = first.sources.find((source) => source.name === "shop-dwgs");
     expect(drawings?.files).toBe(1);
@@ -345,13 +326,13 @@ describe("runs in workstreams", () => {
     workIn(eps, "First.");
     const one = await finished(first);
     expect(one.ok ? "" : checkReport(one.checks)).toBe("");
-    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "runs", first.run, "run.json"), "utf8")));
+    const record = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "02_outputs", "runs", first.run, "run.json"), "utf8")));
     expect(record.sources?.map((source) => source.copy)).toEqual([wireframe!.copy, drawings!.copy]);
 
     utimesSync(join(root, "MET - Wireframe.3dm"), new Date(2027, 0, 1), new Date(2027, 0, 1));
     const second = await opened(2, "stn");
-    expect(second.sources.map((source) => source.copy)).toEqual([wireframe!.copy, drawings!.copy]);
-    expect(readdirSync(join(path, "inputs", "_sources", "wireframe"))).toHaveLength(1);
+    expect(second.sources[0]?.copy).toBe(`${stn}/01_inputs/2026-12-03_wireframe`);
+    expect(readdirSync(join(path, eps, "01_inputs")).filter((name) => name.includes("wireframe"))).toHaveLength(1);
     workIn(stn, "Second.");
     expect((await finished(second)).ok).toBe(true);
 
@@ -359,13 +340,13 @@ describe("runs in workstreams", () => {
     const third = await opened(3, "eps");
     const changed = third.sources.find((source) => source.name === "wireframe");
     expect(changed?.copy).not.toBe(wireframe!.copy);
-    expect(readdirSync(join(path, "inputs", "_sources", "wireframe"))).toHaveLength(2);
-    expect(latestCopy(path, "wireframe")?.copy).toBe(changed?.copy);
+    expect(readdirSync(join(path, eps, "01_inputs")).filter((name) => name.includes("wireframe"))).toHaveLength(2);
+    expect(latestCopy(path, eps, "wireframe")?.copy).toBe(changed?.copy);
     expect(third.sources.find((source) => source.name === "shop-dwgs")?.copy).toBe(drawings!.copy);
     workIn(eps, "Third.");
     const three = await finished(third);
     expect(three.ok ? "" : checkReport(three.checks)).toBe("");
-    const latest = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "runs", third.run, "run.json"), "utf8")));
+    const latest = LocalRunRecord.parse(JSON.parse(readFileSync(join(path, eps, "02_outputs", "runs", third.run, "run.json"), "utf8")));
     expect(latest.sources?.find((source) => source.name === "wireframe")).toMatchObject({ copy: changed?.copy, size: 25 });
     expect(existsSync(join(path, ...wireframe!.copy.split("/"), "MET - Wireframe.3dm"))).toBe(true);
   });

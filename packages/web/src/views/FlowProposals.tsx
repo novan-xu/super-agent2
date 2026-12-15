@@ -26,7 +26,7 @@ function body(proposal: DistilProposal): string {
     case "decision":
       return proposal.record;
     case "check":
-      return `${proposal.rule}\nverify:${proposal.name} · ${proposal.command}\n${proposal.failure}`;
+      return `${proposal.rule}\ndeliver:${proposal.name} · ${proposal.command}\n${proposal.failure}`;
     case "script":
       return `${proposal.description}\n${proposal.path}`;
     case "flow-edit": {
