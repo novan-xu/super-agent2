@@ -454,7 +454,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     return outcome.ok ? ok({ project: active, scaffold: { machine: outcome.machine, ...outcome.result } }) : scaffoldFailure(outcome);
   }, { ignoreBody: true });
   const changeReply = (project: LocalProject, outcome: ProjectChangeOutcome) => outcome.ok
-    ? ok({ project, machine: outcome.machine, commit: outcome.commit, declared: outcome.declared })
+    ? ok({ project, machine: outcome.machine, declared: outcome.declared })
     : refusal(outcome.status, outcome.status === 409 ? "refused" : "unavailable", { reason: outcome.reason, ...(outcome.machine === undefined ? {} : { machine: outcome.machine }) });
   const changeProject = (project: LocalProject, change: Parameters<typeof changeOnMachine>[2]) =>
     runners === undefined ? Promise.resolve<ProjectChangeOutcome>({ ok: false, status: 503, reason: "No machine can be reached." })

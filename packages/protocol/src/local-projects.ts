@@ -33,7 +33,7 @@ export type LocalProjectCreate = z.infer<typeof LocalProjectCreate>;
 export const LocalProjectCreated = z.object({
   project: LocalProject,
   scaffold: z.discriminatedUnion("state", [
-    z.object({ machine: LocalProjectMachine, state: z.literal("created"), commit: z.string() }),
+    z.object({ machine: LocalProjectMachine, state: z.literal("created") }),
     z.object({ machine: LocalProjectMachine, state: z.literal("existing") }),
   ]).optional(),
 });
@@ -126,7 +126,7 @@ export function localProjectSlug(name: string): string {
 const ScaffoldReason = z.string().min(1).max(2000);
 
 export const ScaffoldResult = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("created"), commit: z.string().regex(/^[0-9a-f]{40,64}$/) }),
+  z.object({ state: z.literal("created") }),
   z.object({ state: z.literal("existing") }),
   z.object({ state: z.literal("refused"), reason: ScaffoldReason }),
   z.object({ state: z.literal("unavailable"), reason: ScaffoldReason }),
@@ -150,7 +150,7 @@ export const LocalProjectChangeRequest = z.discriminatedUnion("kind", [
 export type LocalProjectChangeRequest = z.infer<typeof LocalProjectChangeRequest>;
 
 export const ProjectChangeResult = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("changed"), commit: z.string().regex(/^[0-9a-f]{40,64}$/), declared: LocalProjectDeclared }),
+  z.object({ state: z.literal("changed"), declared: LocalProjectDeclared }),
   z.object({ state: z.literal("refused"), reason: ScaffoldReason }),
   z.object({ state: z.literal("unavailable"), reason: ScaffoldReason }),
   z.object({ state: z.literal("failed"), reason: ScaffoldReason }),
@@ -169,5 +169,5 @@ export type WorkstreamAdd = WorkstreamCreate;
 export const LocalSourcesChange = z.strictObject({ sources: LocalSources });
 export type LocalSourcesChange = z.infer<typeof LocalSourcesChange>;
 
-export const LocalProjectDeclaration = z.object({ project: LocalProject, machine: LocalProjectMachine, commit: z.string(), declared: LocalProjectDeclared });
+export const LocalProjectDeclaration = z.object({ project: LocalProject, machine: LocalProjectMachine, declared: LocalProjectDeclared });
 export type LocalProjectDeclaration = z.infer<typeof LocalProjectDeclaration>;

@@ -8,9 +8,9 @@ export const distilRepeatThreshold = 2;
 export const distilStatusLimit = 4000;
 export const distilArchiveDays = 30;
 export const distilDeleteDays = 90;
-export const archiveIndexFile = "archive/archived.json";
-export const distilArchiveFolder = "runs/_archive";
-export const workstreamArchiveFolder = "archive/runs";
+export const workstreamArchive = (folder: string) => `_archive/${folder}`;
+export const archiveIndexFile = (folder: string) => `${workstreamArchive(folder)}/archived.json`;
+export const workstreamArchiveFolder = (folder: string) => `${workstreamArchive(folder)}/runs`;
 export const distilHistoryLimit = 20_000;
 export const distilCommands = { collect: "superagent2:distil-collect", verify: "superagent2:distil-verify", archive: "superagent2:archive-runs" } as const;
 export const deletionFileLimit = 2000;
@@ -22,8 +22,8 @@ export function neverDeleted(path: string): string | undefined {
   if (name === "summary.md") return "an archive summary";
   if (name === "archived.json") return "the archive index";
   if (name === "decisions.md" || lower.includes("/decisions/")) return "a decision record";
-  if (/(^|\/)docs\/log\.md$/.test(lower)) return "the work log";
-  if (/(^|\/)archive\//.test(lower) && name.endsWith(".md")) return "a Markdown log in an archive";
+  if (/(^|\/)00_rules\/log\.md$/.test(lower)) return "the work log";
+  if (/(^|\/)_archive\//.test(lower) && name.endsWith(".md")) return "a Markdown log in an archive";
   return undefined;
 }
 
@@ -95,9 +95,7 @@ export function deletionGroups(files: readonly DeletionFile[]): DeletionGroup[] 
   const groups = new Map<string, DeletionGroup>();
   for (const file of files) {
     const parts = file.path.split("/");
-    const at = parts.indexOf("_sources");
-    const archive = parts.indexOf("archive");
-    const depth = at >= 0 ? at + 3 : archive >= 0 ? Math.min(parts.length - 1, archive + 3) : parts.length - 1;
+    const depth = parts[1] === "01_inputs" ? 3 : parts[0] === "_archive" ? Math.min(parts.length - 1, 4) : parts.length - 1;
     const folder = parts.slice(0, Math.max(1, depth)).join("/");
     const found = groups.get(folder) ?? { folder, files: 0, bytes: 0 };
     groups.set(folder, { folder, files: found.files + 1, bytes: found.bytes + file.size });
@@ -110,7 +108,7 @@ export const DistilEvidence = z.object({
   since: z.number().int().nullable(),
   runs: z.array(DistilRunSummary),
   repeated: z.array(DistilFailureClass),
-  documents: z.object({ status: z.number().int().nonnegative(), decisions: z.number().int().nonnegative(), method: z.number().int().nonnegative() }),
+  documents: z.object({ status: z.number().int().nonnegative(), method: z.number().int().nonnegative() }),
   statusLimit: z.number().int().positive(),
   verifyNames: z.array(z.string()),
 });
@@ -135,7 +133,8 @@ export function repeatedFailures(sources: readonly DistilFailureSource[], thresh
 
 const Title = z.string().trim().min(1).max(160);
 const OneLine = z.string().trim().min(1).max(400).refine((value) => !/[\r\n]/.test(value), { message: "must be one line" });
-const ToolPath = FlowProjectPath.refine((path) => /^tools\/[^/\\]/.test(path), { message: "must be a file inside tools/" });
+const ToolPath = FlowProjectPath.refine((path) => /^00_rules\/tools\/[^/\\]/.test(path), { message: "must be a file inside 00_rules/tools/" });
+const CheckPath = FlowProjectPath.refine((path) => /^00_rules\/checks\/[^/\\]/.test(path) && path.toLowerCase() !== "00_rules/checks/checks.json", { message: "must be a script inside 00_rules/checks/" });
 
 export const DistilEvidenceRef = z.strictObject({
   runs: z.array(z.string().trim().min(1).max(120)).min(1).max(20),
@@ -149,10 +148,10 @@ export type DistilProposalKind = z.infer<typeof DistilProposalKind>;
 
 export const DistilProposal = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("status"), title: Title, content: z.string().trim().min(1).max(distilStatusLimit), evidence: DistilEvidenceRef }),
-  z.strictObject({ kind: z.literal("decision"), title: Title, record: z.string().trim().min(1).max(4000).refine((value) => value.startsWith("## "), { message: "must be one record headed ## <yyyy-mm-dd> — <title>" }), evidence: DistilEvidenceRef }),
+  z.strictObject({ kind: z.literal("decision"), title: Title, record: OneLine, evidence: DistilEvidenceRef }),
   z.strictObject({
     kind: z.literal("check"), title: Title, failure: z.string().min(1).max(320), name: LocalVerifyName, command: OneLine,
-    script: z.strictObject({ path: ToolPath, content: z.string().min(1).max(20_000) }), rule: OneLine, evidence: DistilEvidenceRef,
+    script: z.strictObject({ path: CheckPath, content: z.string().min(1).max(20_000) }), rule: OneLine, evidence: DistilEvidenceRef,
   }),
   z.strictObject({ kind: z.literal("script"), title: Title, path: ToolPath, content: z.string().min(1).max(20_000), description: OneLine, evidence: DistilEvidenceRef }),
   z.strictObject({ kind: z.literal("flow-edit"), title: Title, flow: FlowId, patch: FlowPatch, evidence: DistilEvidenceRef }),
@@ -169,7 +168,7 @@ export type DistilProposals = z.infer<typeof DistilProposals>;
 export function distilProblems(proposals: readonly DistilProposal[], evidence: DistilEvidence, history: DistilHistory | undefined): string[] {
   const problems: string[] = [];
   const statuses = proposals.filter((proposal) => proposal.kind === "status");
-  if (statuses.length !== 1) problems.push(`Propose exactly one updated docs/status.md, not ${statuses.length}.`);
+  if (statuses.length !== 1) problems.push(`Propose exactly one updated 00_rules/status.md, not ${statuses.length}.`);
   const known = new Set([...evidence.runs.map((run) => run.run), ...(history?.approvals ?? []).map((item) => item.run), ...(history?.failures ?? []).map((item) => item.run)]);
   const repeated = new Map(evidence.repeated.map((item) => [item.key, item]));
   const covered = new Set<string>();
@@ -191,7 +190,7 @@ export function distilProblems(proposals: readonly DistilProposal[], evidence: D
         const cited = found.runs.filter((run) => proposal.evidence.runs.includes(run.run)).length;
         if (cited < distilRepeatThreshold) problems.push(`${label} must cite at least ${distilRepeatThreshold} of the runs where ${JSON.stringify(proposal.failure)} failed.`);
       }
-      if (names.has(proposal.name) || evidence.verifyNames.includes(proposal.name)) problems.push(`${label} names the verification script ${proposal.name}, which exists already.`);
+      if (names.has(proposal.name)) problems.push(`${label} names the verification script ${proposal.name}, which exists already.`);
       names.add(proposal.name);
     }
     const path = proposal.kind === "check" ? proposal.script.path : proposal.kind === "script" ? proposal.path : undefined;
@@ -223,13 +222,13 @@ export function projectEditsOf(proposal: DistilProposal, workstream: string | nu
   const at = (path: string) => workstream === null ? path : `${workstream}/${path}`;
   switch (proposal.kind) {
     case "status":
-      return [{ mode: "replace", path: at("docs/status.md"), text: ensureLine(proposal.content.trim()) }];
+      return [{ mode: "replace", path: at("00_rules/status.md"), text: ensureLine(proposal.content.trim()) }];
     case "decision":
-      return [{ mode: "append", path: at("docs/decisions.md"), text: `\n${ensureLine(proposal.record.trim())}` }];
+      return [{ mode: "append", path: at("00_rules/method.md"), text: `- ${proposal.record.trim()}\n` }];
     case "check":
       return [
         { mode: "replace", path: at(proposal.script.path), text: ensureLine(proposal.script.content) },
-        { mode: "append", path: at("docs/method.md"), text: `- ${proposal.rule}\n` },
+        { mode: "append", path: at("00_rules/method.md"), text: `- ${proposal.name}: ${proposal.rule}\n` },
         { mode: "verify", name: proposal.name, command: proposal.command },
       ];
     case "script":
@@ -242,7 +241,7 @@ export function projectEditsOf(proposal: DistilProposal, workstream: string | nu
 }
 
 export function editLabel(edit: ProjectEdit): string {
-  if (edit.mode === "verify") return `.superagent2/check.json: add the verification script ${edit.name} running \`${edit.command}\``;
+  if (edit.mode === "verify") return `00_rules/checks/checks.json: set the delivery check ${edit.name} running \`${edit.command}\``;
   if (edit.mode === "delete") return `${edit.path}: deleted`;
   return `${edit.path}: ${edit.mode === "replace" ? "replaced" : "appended to"}`;
 }
@@ -250,14 +249,14 @@ export function editLabel(edit: ProjectEdit): string {
 const draftPrompt = [
   "Distil the project's recent work into proposals the owner approves one by one.",
   "Read the evidence (runs since the last consolidation, their check failures and the repeated failure classes) and the history (the project's flows, approvals and rejections with comments, and failures of flow checks).",
-  "The evidence's workstream is the folder of the workstream this consolidation covers: docs, tools and runs below are that workstream's, and every path in a proposal is relative to that folder.",
-  "Commands of verification scripts run from the project root, so a command names its script with the workstream folder in front, in quotes when the folder has a space.",
-  "Read docs/status.md, docs/decisions.md, docs/method.md and the runs the evidence names.",
+  "Every proposal path is relative to the workstream folder named in the evidence.",
+  "Delivery check commands run from that folder and name the script under 00_rules/checks/.",
+  "Read AGENTS.md, 00_rules/status.md, 00_rules/log.md, 00_rules/method.md, 00_rules/checks/checks.json if present and the named runs in 02_outputs/runs.",
   "Write the proposals JSON with these proposals, each citing its evidence as run names or run references with short excerpts:",
-  "- exactly one `status` proposal: the whole new docs/status.md, short, within the evidence's statusLimit characters, one sentence per line, saying where the work stands and where to resume;",
-  "- `decision` proposals for standing decisions the runs show, each one record in the docs/decisions.md format;",
-  "- one `check` proposal for every failure class in `repeated`, with `failure` set to its key: a deterministic Node script in tools/ without comments, the command that runs it, a verification name and one rule sentence for the closed list in docs/method.md; propose no check for a failure that happened only once;",
-  "- `script` proposals for procedures that were done the same way in several runs, as scripts in tools/ without comments;",
+  "- exactly one `status` proposal: the whole new 00_rules/status.md, short, within the evidence's statusLimit characters, one sentence per line, saying where the work stands and where to resume;",
+  "- `decision` proposals for standing rules, each record one present-tense sentence for method.md without dates, exceptions or conflicting rules.",
+  "- One `check` proposal per failure class in repeated, citing its key as failure, with a deterministic script in 00_rules/checks/ without comments, a command, a name and a rule sentence for Delivery checks in method.md. Reuse a name to replace its check.",
+  "- `script` proposals for repeated procedures in 00_rules/tools/ without comments.",
   "- `flow-edit` proposals, as a patch of one of the history's flows, for steps the owner keeps adding by hand.",
   "Propose nothing without evidence, and leave the project files unchanged: the owner's acceptance applies each proposal.",
 ].join("\n");
@@ -266,7 +265,7 @@ export function distilFlowDefinition(workstream?: string): FlowDefinition {
   const json = (name: string) => ({ name, kind: "json" as const });
   return {
     title: distilFlowTitle,
-    description: "Distils the workstream's runs since the last consolidation into proposals for the status, decisions, checks, scripts and flows, archives old runs, and proposes deleting old archived files and unused source copies.",
+    description: "Distils the workstream's runs since the last consolidation into proposals for the status, standing rules, checks, scripts and flows, archives old runs, and proposes deleting old archived files and unused source copies.",
     ...(workstream === undefined ? {} : { workstream }),
     graph: {
       nodes: [

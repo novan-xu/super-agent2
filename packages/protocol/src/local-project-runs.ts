@@ -5,12 +5,11 @@ import { localSourceKinds, LocalSourceName, WorkstreamId, WorkstreamPath } from 
 export const localRunLockFile = ".superagent2/run.lock";
 export const localRunLocksFolder = ".superagent2/locks";
 export const localRunManifestFolder = ".superagent2/manifests";
-export const localRunsFolder = "runs";
+export const localRunsFolder = "02_outputs/runs";
 export const localRunRecordFile = "run.json";
-export const localRunSchemaVersion = 2;
+export const localRunSchemaVersion = 3;
 export const projectRunsFolder = ".superagent2/runs";
 export const localRunListLimit = 200;
-export const localRunBackupFolder = ".superagent2/backup";
 export const localRunExpectedFile = "expected.json";
 export const localCheckProblemLimit = 20;
 
@@ -45,7 +44,6 @@ export const SourceWriteBack = z.object({
   size: z.number().int().nonnegative(),
   before: Sha256,
   after: Sha256,
-  backup: z.string().min(1),
 });
 export type SourceWriteBack = z.infer<typeof SourceWriteBack>;
 
@@ -86,7 +84,9 @@ export function runFolderPath(workstream: { readonly path: string } | null, run:
   return `${runsFolderOf(workstream)}/${run}`;
 }
 
-const Commit = z.string().regex(/^[0-9a-f]{40,64}$/);
+const FileSnapshot = z.object({ size: z.number().int().nonnegative(), modified: z.number(), hash: Sha256.nullable() });
+export const LocalFileChange = z.object({ path: z.string().min(1), before: FileSnapshot.nullable(), after: FileSnapshot.nullable() });
+export type LocalFileChange = z.infer<typeof LocalFileChange>;
 
 export const LocalRunChanges = z.object({
   added: z.array(z.string().min(1)),
@@ -139,11 +139,7 @@ export const LocalRunSummary = z.object({
   run: LocalRunName,
   folder: z.string().min(1).optional(),
   workstream: WorkstreamId.nullable().optional(),
-  owner: Commit.nullable(),
-  base: Commit,
-  commit: Commit,
-  tracked: LocalRunChanges,
-  untracked: LocalRunChanges,
+  changes: LocalRunChanges.optional(),
   omitted: z.number().int().nonnegative().default(0),
   checks: LocalRunChecks.optional(),
 });
@@ -208,9 +204,7 @@ export const LocalRunRecord = z.object({
   startedAt: z.iso.datetime({ offset: true }),
   endedAt: z.iso.datetime({ offset: true }),
   outcome: z.enum(["done", "failed"]),
-  commits: z.object({ owner: Commit.nullable(), base: Commit }),
-  tracked: LocalRunChanges,
-  untracked: LocalRunChanges,
+  changes: z.array(LocalFileChange),
   checks: LocalRunChecks.optional(),
   failures: z.array(LocalRunFailure).max(localRunFailureLimit).optional(),
   sources: z.array(LocalSourceUse).max(100).optional(),
@@ -220,22 +214,19 @@ export const LocalRunRecord = z.object({
 });
 export type LocalRunRecord = z.infer<typeof LocalRunRecord>;
 
-export function clipRunChanges(tracked: LocalRunChanges, untracked: LocalRunChanges, limit: number = localRunListLimit): { tracked: LocalRunChanges; untracked: LocalRunChanges; omitted: number } {
-  let left = limit;
+export function clipRunChanges(changes: LocalRunChanges, limit: number = localRunListLimit) {
   let omitted = 0;
-  const clip = (paths: readonly string[]): string[] => {
-    const kept = paths.slice(0, Math.max(0, left));
-    left -= kept.length;
+  const clip = (paths: readonly string[]) => {
+    const kept = paths.slice(0, limit);
+    limit -= kept.length;
     omitted += paths.length - kept.length;
     return kept;
   };
-  const clipAll = (changes: LocalRunChanges): LocalRunChanges => ({ added: clip(changes.added), changed: clip(changes.changed), deleted: clip(changes.deleted) });
-  const clippedTracked = clipAll(tracked);
-  return { tracked: clippedTracked, untracked: clipAll(untracked), omitted };
+  return { changes: { added: clip(changes.added), changed: clip(changes.changed), deleted: clip(changes.deleted) }, omitted };
 }
 
 export function localRunText(summary: LocalRunSummary, language: "en" | "zh" = "en"): string {
-  const folder = summary.folder ?? `runs/${summary.run}`;
+  const folder = summary.folder ?? `${localRunsFolder}/${summary.run}`;
   if (language === "zh") return [
     ...(summary.workstream === undefined || summary.workstream === null ? [] : [`工作线：${summary.workstream}`]),
     `运行目录：${folder}`,

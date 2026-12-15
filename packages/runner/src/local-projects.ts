@@ -2,8 +2,8 @@ import { spawn } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type LocalProjectDeclared, localProjectFile, type LocalProjectProblem, type LocalProjectReach, type LocalProjectTarget, readLocalProjectFile } from "@super-agent2/protocol";
-import { declaredOf } from "./local-project-scaffold.js";
+import { type LocalProjectDeclared, localProjectFile, type LocalProjectProblem, type LocalProjectReach, type LocalProjectTarget } from "@super-agent2/protocol";
+import { declaredOf, projectFromText } from "./local-project-scaffold.js";
 import { absoluteOn } from "./storage.js";
 
 export type PathProbe = (path: string) => Promise<LocalProjectProblem | undefined>;
@@ -17,11 +17,10 @@ export function systemDeclaredReader(limit = 5000): DeclaredReader {
       timer = setTimeout(() => resolve(undefined), limit);
     });
     const read = readFile(join(path, ...localProjectFile.split("/")), "utf8").then(async (text) => {
-      const file = readLocalProjectFile(text);
-      if (file === undefined) return undefined;
+      const file = projectFromText(path, text);
       const folders = await readdir(path, { withFileTypes: true }).then((entries) => entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name), () => []);
       return declaredOf(file, folders);
-    }, () => undefined);
+    }).catch(() => undefined);
     try {
       return await Promise.race([read, late]);
     } finally {

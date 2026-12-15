@@ -4,8 +4,11 @@ import {
   type LocalProjectChangeRequest,
   type LocalProjectDeclared,
   localProjectFile,
-  type LocalProjectFile,
-  localProjectFolders,
+  LocalProjectFile,
+  templateFolders,
+  localProjectFileFor,
+  localCheckScript,
+  localCheckScriptPath,
   localProjectTemplate,
   type LocalProjectTarget,
   type LocalWorkstream,
@@ -15,13 +18,49 @@ import {
   type ScaffoldResult,
   type ScaffoldTarget,
   type TemplateFile,
-  workstreamKeptFolders,
+  workstreamFolders,
   workstreamTemplate,
 } from "@super-agent2/protocol";
-import { type ProjectGitOptions, projectGitProgram, withProjectGit } from "./project-git.js";
+import { z } from "zod";
+import { publishFile } from "./replace-file.js";
+import { recordRunnerWrites } from "./local-project-receipts.js";
 import { absoluteOn } from "./storage.js";
 
-export type ScaffoldOptions = ProjectGitOptions;
+export interface ScaffoldOptions {
+  readonly platform: NodeJS.Platform;
+}
+
+const legacy = LocalProjectFile.pick({ id: true, name: true, workstreams: true, sources: true, protected: true })
+  .extend({ schema: z.literal(2), protected: LocalProjectFile.shape.protected.default([]) }).strip();
+
+export function projectFromText(root: string, text: string, expectedId?: string): LocalProjectFile {
+  const current = readLocalProjectFile(text);
+  if (current) return current;
+  const invalid = new Error(`${localProjectFile} in ${root} is not a valid structure 3 declaration.`);
+  if (text.length > 65_536) throw invalid;
+  let value: unknown;
+  try {
+    value = JSON.parse(text.replace(/^\uFEFF/, ""));
+  } catch {
+    throw invalid;
+  }
+  const parsed = legacy.safeParse(value);
+  if (!parsed.success) throw invalid;
+  const old = parsed.data;
+  if (expectedId !== undefined && old.id !== expectedId) throw new Error(`${root} belongs to ${old.id}, not ${expectedId}.`);
+  for (const item of old.workstreams) {
+    if (!lstatSync(join(root, item.path), { throwIfNoEntry: false })?.isDirectory() ||
+        !lstatSync(join(root, item.path, "00_rules"), { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error(`This structure 2 project needs adoption because ${item.path}/00_rules is missing.`);
+    }
+  }
+  const next = { ...localProjectFileFor(old), sources: old.sources, protected: old.protected };
+  const path = join(root, localProjectFile);
+  if (readFileSync(path, "utf8") !== text) throw new Error(`${path} changed during upgrade. Retry the upgrade.`);
+  publishFile(join(root, localCheckScriptPath), localCheckScript);
+  publishFile(path, `${JSON.stringify(next, null, 2)}\n`);
+  return next;
+}
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -35,8 +74,12 @@ function existing(path: string, id: string): ScaffoldResult {
   } catch {
     return { state: "refused", reason: `${path} is not empty and has no ${localProjectFile}; adopt the folder instead of scaffolding it.` };
   }
-  const declared = readLocalProjectFile(text);
-  if (declared === undefined) return { state: "refused", reason: `${path} is not empty and its ${localProjectFile} is not a valid structure 2 declaration.` };
+  let declared;
+  try {
+    declared = projectFromText(path, text, id);
+  } catch (error) {
+    return { state: "refused", reason: reasonOf(error) };
+  }
   if (declared.id !== id) return { state: "refused", reason: `${path} already belongs to the local project ${declared.id}.` };
   return { state: "existing" };
 }
@@ -67,27 +110,15 @@ export async function scaffoldLocalProject(target: ScaffoldTarget, options: Scaf
   } catch (error) {
     return { state: "unavailable", reason: `${path} cannot be read on this machine: ${reasonOf(error)}` };
   }
-  const gitProgram = projectGitProgram(options);
-  if (gitProgram === undefined) {
-    if (created) rmSync(path, { recursive: true, force: true });
-    return { state: "unavailable", reason: "Git is not installed on this machine." };
-  }
   const written = new Set<string>();
   try {
-    for (const folder of localProjectFolders) {
+    const files = localProjectTemplate(target);
+    for (const folder of templateFolders(target.workstreams ?? [])) {
       mkdirSync(join(path, folder), { recursive: true });
       written.add(folder.split("/")[0]!);
     }
-    writeTemplate(path, localProjectTemplate(target), written);
-    written.add(".git");
-    const commit = await withProjectGit(options, gitProgram, async (git) => {
-      await git.must(["init", "--quiet", "--template="], path);
-      await git.must(["symbolic-ref", "HEAD", "refs/heads/main"], path);
-      await git.must(["add", "--all"], path);
-      await git.must(["commit", "--quiet", "-m", "Create the standard local project structure"], path);
-      return (await git.must(["rev-parse", "HEAD"], path)).trim();
-    });
-    return { state: "created", commit };
+    writeTemplate(path, files, written);
+    return { state: "created" };
   } catch (error) {
     if (created) rmSync(path, { recursive: true, force: true });
     else for (const entry of written) rmSync(join(path, entry), { recursive: true, force: true });
@@ -117,43 +148,38 @@ export function declaredOf(file: Pick<LocalProjectFile, "workstreams" | "sources
 }
 
 export function missingTemplate(root: string, workstream: Pick<LocalWorkstream, "name" | "path">): TemplateFile[] {
-  const kept = new Set(workstreamKeptFolders.map((folder) => `${workstream.path}/${folder}/.gitkeep`));
-  return workstreamTemplate(workstream).filter((file) => {
-    const parts = file.path.split("/");
-    if (kept.has(file.path)) return !existsSync(join(root, ...parts.slice(0, -1)));
-    return !existsSync(join(root, ...parts));
-  });
+  return workstreamTemplate(workstream).filter((file) => !existsSync(join(root, file.path)));
 }
 
 export function materialiseWorkstream(root: string, workstream: LocalWorkstream): { readonly ok: true; readonly paths: string[] } | { readonly ok: false; readonly reason: string } {
-  const declarationPath = join(root, ...localProjectFile.split("/"));
-  const before = readFileSync(declarationPath, "utf8");
-  const declared = readLocalProjectFile(before);
-  if (declared === undefined) return { ok: false, reason: `${localProjectFile} in ${root} is not a valid structure 2 declaration; correct it first.` };
+  const declarationPath = join(root, localProjectFile);
+  const declared = projectFromText(root, readFileSync(declarationPath, "utf8"));
   if (declared.workstreams.some((item) => item.id === workstream.id || item.path.toLowerCase() === workstream.path.toLowerCase())) return { ok: true, paths: [] };
   const files = missingTemplate(root, workstream);
-  for (const file of files) {
-    const parts = file.path.split("/");
-    for (let end = 2; end < parts.length; end += 1) {
-      const place = join(root, ...parts.slice(0, end));
-      if (existsSync(place) && !lstatSync(place).isDirectory()) {
-        return { ok: false, reason: `The folder ${workstream.path} cannot become a workstream because ${parts.slice(0, end).join("/")} is a file where the structure needs a folder; rename it, and nothing was changed.` };
-      }
+  for (const name of ["00_rules", ...workstreamFolders]) {
+    const place = join(root, workstream.path, name);
+    if (existsSync(place) && !lstatSync(place).isDirectory()) {
+      return { ok: false, reason: `The folder ${workstream.path} cannot become a workstream because ${workstream.path}/${name} is a file where the structure needs a folder. Nothing was changed.` };
     }
+  }
+  for (const file of workstreamTemplate(workstream)) {
+    const place = join(root, file.path);
+    if (existsSync(place) && !lstatSync(place).isFile()) return { ok: false, reason: `${place} must be a regular file.` };
   }
   const written: string[] = [];
   try {
+    for (const folder of workstreamFolders) mkdirSync(join(root, workstream.path, folder), { recursive: true });
     for (const file of files) {
       const destination = join(root, ...file.path.split("/"));
       mkdirSync(dirname(destination), { recursive: true });
       writeFileSync(destination, file.content, { flag: "wx" });
       written.push(file.path);
     }
-    writeFileSync(declarationPath, `${JSON.stringify({ ...declared, workstreams: [...declared.workstreams, workstream] }, null, 2)}
-`, "utf8");
+    const next = LocalProjectFile.parse({ ...declared, workstreams: [...declared.workstreams, workstream] });
+    publishFile(declarationPath, `${JSON.stringify(next, null, 2)}\n`);
+    recordRunnerWrites(root, [localProjectFile]);
   } catch (error) {
     for (const path of written) rmSync(join(root, ...path.split("/")), { force: true });
-    writeFileSync(declarationPath, before, "utf8");
     return { ok: false, reason: `The folder ${workstream.path} could not become a workstream: ${reasonOf(error)}` };
   }
   return { ok: true, paths: [localProjectFile, ...written] };
@@ -167,22 +193,16 @@ export async function changeLocalProject(target: LocalProjectTarget, change: Loc
   const root = target.path;
   if (!absoluteOn(options.platform, root)) return { state: "unavailable", reason: `${root} is not an absolute path on this machine.` };
   const declarationPath = join(root, ...localProjectFile.split("/"));
-  let before: string;
+  let declared: LocalProjectFile;
   try {
     if (!existsSync(root) || !statSync(root).isDirectory()) return { state: "unavailable", reason: `The local project folder ${root} cannot be reached on this machine.` };
     if (!existsSync(declarationPath)) return { state: "refused", reason: `${root} has no ${localProjectFile}; scaffold or adopt the project first.` };
-    before = readFileSync(declarationPath, "utf8");
+    declared = projectFromText(root, readFileSync(declarationPath, "utf8"), target.id);
   } catch (error) {
-    return { state: "unavailable", reason: `${root} cannot be read on this machine: ${reasonOf(error)}` };
+    return { state: "refused", reason: reasonOf(error) };
   }
-  const declared = readLocalProjectFile(before);
-  if (declared === undefined) return { state: "refused", reason: `${localProjectFile} in ${root} is not a valid structure 2 declaration; correct it first.` };
   if (declared.id !== target.id) return { state: "refused", reason: `${root} belongs to the local project ${declared.id}, not ${target.id}.` };
-  if (!existsSync(join(root, ".git"))) return { state: "refused", reason: `${root} is not a Git repository; scaffold the project first.` };
-  const gitProgram = projectGitProgram(options);
-  if (gitProgram === undefined) return { state: "unavailable", reason: "Git is not installed on this machine." };
   let next: LocalProjectFile;
-  let message: string;
   let files: TemplateFile[] = [];
   let folder: string | undefined;
   if (change.kind === "add-workstream") {
@@ -196,28 +216,20 @@ export async function changeLocalProject(target: LocalProjectTarget, change: Loc
       return { state: "refused", reason: `${place} cannot be read: ${reasonOf(error)}` };
     }
     next = { ...declared, workstreams: [...declared.workstreams, workstream] };
-    message = `Add the workstream ${workstream.name}`;
     files = workstreamTemplate(workstream);
     folder = workstream.path;
   } else {
     next = { ...declared, sources: [...change.sources] };
-    message = change.sources.length === 0 ? "Remove the registered sources" : `Register the sources ${change.sources.map((source) => source.name).join(", ")}`;
   }
   const createdFolder = folder !== undefined && !existsSync(join(root, folder));
   try {
+    LocalProjectFile.parse(next);
+    if (folder !== undefined) for (const name of workstreamFolders) mkdirSync(join(root, folder, name), { recursive: true });
     writeTemplate(root, files, new Set());
-    writeFileSync(declarationPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
-    const commit = await withProjectGit(options, gitProgram, async (git) => {
-      const paths = [localProjectFile, ...(folder === undefined ? [] : [folder])];
-      await git.must(["add", "--", ...paths], root);
-      const staged = await git.run(["diff", "--cached", "--quiet", "--", ...paths], root);
-      if (staged.code === 1) await git.must(["commit", "--quiet", "--no-verify", "-m", message, "--", ...paths], root);
-      else if (staged.code !== 0) throw new Error(`git diff --cached failed: ${`${staged.stderr}${staged.stdout}`.trim()}`);
-      return (await git.must(["rev-parse", "HEAD"], root)).trim();
-    });
-    return { state: "changed", commit, declared: declaredOf(next, firstLevelFolders(root)) };
+    publishFile(declarationPath, `${JSON.stringify(next, null, 2)}\n`);
+    recordRunnerWrites(root, [localProjectFile]);
+    return { state: "changed", declared: declaredOf(next, firstLevelFolders(root)) };
   } catch (error) {
-    writeFileSync(declarationPath, before, "utf8");
     if (folder !== undefined) {
       if (createdFolder) rmSync(join(root, folder), { recursive: true, force: true });
       else for (const file of files) rmSync(join(root, ...file.path.split("/")), { force: true });

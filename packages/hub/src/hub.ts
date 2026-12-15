@@ -588,7 +588,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           if (event.kind === "adoption.adopted") {
             return () => {
               try {
-                adoptionService.adopted(ticket, event.commit);
+                adoptionService.adopted(ticket);
               } catch (error) {
                 (options.report ?? ((line: string) => process.stderr.write(`${line}
 `)))(`Could not register the adopted project ${event.project}: ${error instanceof Error ? error.message : String(error)}`);

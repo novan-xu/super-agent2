@@ -1,22 +1,17 @@
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type AdoptionInventory, AdoptionPlan, adoptionPlanProblems, type AdoptionTarget } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Git } from "./git.js";
-import { commitAdoption, compareWithInventory, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
+import { finishAdoption, compareWithInventory, restoreAdoption, startExecution, takeInventory, verifyAdoption } from "./local-project-adoption.js";
 import { projectCheck } from "./local-project-check.js";
-import { projectGitProgram, withProjectGit } from "./project-git.js";
 
 let scratch: string;
 let root: string;
 let logPath: string;
 
-const gitOptions = { platform: process.platform, environment: process.env };
-const projectGit = <T>(body: (git: Git) => Promise<T>): Promise<T> => withProjectGit(gitOptions, projectGitProgram(gitOptions) ?? "git", body);
-const inventoryOptions = { platform: process.platform, git: (body: (git: Git) => Promise<unknown>) => projectGit(body), now: () => 1_000 };
+const inventoryOptions = { platform: process.platform, now: () => 1_000 };
 const target = (): AdoptionTarget => ({ id: "local:met", name: "MET facade", path: root });
 
 function write(path: string, content: string | Buffer): void {
@@ -42,40 +37,29 @@ function snapshot(folder: string): string[] {
   return entries.sort();
 }
 
-function git(...args: string[]): string {
-  try {
-    return execFileSync("git", ["-c", "safe.directory=*", "-c", "core.autocrlf=false", ...args], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  } catch (error) {
-    const failed = error as { message: string; status?: number | null; signal?: string | null; stderr?: string };
-    throw new Error(`${failed.message}
-exit ${failed.status ?? "none"}, signal ${failed.signal ?? "none"}
-stderr: ${failed.stderr ?? ""}`);
-  }
-}
-
 const plan = AdoptionPlan.parse({
   summary: { en: "One stone workstream with its inputs, tools and archive.", zh: "一条石材工作线，含输入、工具和归档。" },
   workstreams: [{ id: "stone", name: "Stone surfaces", path: "02_Stone" }],
   moves: [
-    { from: "inputs/2026-11-01 drawings/A.dwg", to: "02_Stone/inputs/2026-11-01_drawings/A.dwg" },
-    { from: "model.3dm", to: "02_Stone/archive/model.3dm" },
-    { from: "scripts/check.py", to: "02_Stone/tools/check.py" },
-    { from: "params/levels.json", to: "02_Stone/config/levels.json" },
-    { from: "out/2026-11-02/result.csv", to: "02_Stone/archive/out/2026-11-02/result.csv" },
+    { from: "inputs/2026-11-01 drawings/A.dwg", to: "02_Stone/01_inputs/2026-11-01_drawings/A.dwg" },
+    { from: "model.3dm", to: "_archive/02_Stone/model.3dm" },
+    { from: "scripts/check.py", to: "02_Stone/00_rules/tools/check.py" },
+    { from: "params/levels.json", to: "02_Stone/00_rules/config/levels.json" },
+    { from: "out/2026-11-02/result.csv", to: "_archive/02_Stone/out/2026-11-02/result.csv" },
   ],
   replaced: [
-    { from: "Plan.md", into: ["docs/status.md", "02_Stone/docs/method.md"], reason: "The plan holds the status and the method." },
-    { from: "worklog.txt", into: ["02_Stone/docs/log.md"], reason: "The old work log becomes the workstream's log." },
+    { from: "Plan.md", into: ["02_Stone/00_rules/status.md", "02_Stone/00_rules/method.md"], reason: "The plan holds the status and the method." },
+    { from: "worklog.txt", into: ["02_Stone/00_rules/log.md"], reason: "The old work log becomes the workstream's log." },
   ],
   deletions: [{ path: "model.3dmbak", reason: "A stray Rhino backup of model.3dm." }],
-  documents: [{ path: "02_Stone/config/levels.schema.json", from: ["params/levels.json"], content: "The schema of the levels." }],
+  documents: [{ path: "02_Stone/00_rules/config/levels.schema.json", from: ["params/levels.json"], content: "The schema of the levels." }],
 });
 
 function writeDocuments(): void {
-  write("docs/status.md", "# Status\n\nThe stone surfaces are being checked.\n");
-  write("02_Stone/docs/method.md", "# Method\n\nThe surfaces are checked against the levels.\n");
-  write("02_Stone/docs/log.md", "# Log\n\n## 2026-11-02 09:00 — check\n\nThe first check ran.\n");
-  write("02_Stone/config/levels.schema.json", `${JSON.stringify({ type: "object" })}\n`);
+  write("02_Stone/00_rules/status.md", "# Status\n\nThe stone surfaces are being checked.\n");
+  write("02_Stone/00_rules/method.md", "# Method\n\nThe surfaces are checked against the levels.\n");
+  write("02_Stone/00_rules/log.md", "# Log\n\n## 2026-11-02 09:00 — check\n\nThe first check ran.\n");
+  write("02_Stone/00_rules/config/levels.schema.json", `${JSON.stringify({ type: "object" })}\n`);
 }
 
 beforeEach(() => {
@@ -115,11 +99,10 @@ describe("adopting a folder", () => {
       "Plan.md", "inputs/2026-11-01 drawings/A.dwg", "model.3dm", "model.3dmbak", "out/2026-11-02/result.csv", "params/levels.json", "scripts/check.py", "worklog.txt",
     ]);
     expect(taken.inventory.files.every((file) => file.sha256?.length === 64)).toBe(true);
-    expect(taken.inventory.git).toBeNull();
     expect(snapshot(root)).toEqual(before);
   });
 
-  it("moves the files by the approved plan, deletes only the listed backup, passes the project check and makes one commit", async () => {
+  it("moves the files by the approved plan, deletes only the listed backup, passes the project check without creating a repository", async () => {
     const inventory = await inventoried();
     const started = startExecution({ root, target: target(), inventory, plan, logPath });
     expect(started).toMatchObject({ ok: true });
@@ -128,20 +111,14 @@ describe("adopting a folder", () => {
     expect(await verifyAdoption(root, inventory, plan)).toEqual([]);
     const checks = await projectCheck(root, { environment: process.env, platform: process.platform });
     expect(checks.filter((check) => !check.ok)).toEqual([]);
-    const commit = await projectGit((runner) => commitAdoption(runner, root, target(), plan, inventory, logPath));
-    expect(git("rev-list", "--count", "HEAD")).toBe("1");
-    expect(git("rev-parse", "HEAD")).toBe(commit);
+    finishAdoption(root, logPath);
+    expect(existsSync(join(root, ".git"))).toBe(false);
     const hashes = new Map(inventory.files.map((file) => [file.path, file.sha256]));
     for (const move of plan.moves) {
       expect(createHash("sha256").update(readFileSync(join(root, ...move.to.split("/")))).digest("hex")).toBe(hashes.get(move.from));
     }
-    const tracked = git("ls-files").split("\n");
-    expect(tracked).toContain(".superagent2/project.json");
-    expect(tracked).toContain("02_Stone/tools/check.py");
-    expect(tracked).not.toContain("02_Stone/archive/model.3dm");
-    expect(tracked.some((path) => path.startsWith(".superagent2-adoption"))).toBe(false);
     const declared = JSON.parse(readFileSync(join(root, ".superagent2", "project.json"), "utf8"));
-    expect(declared).toMatchObject({ schema: 2, id: "local:met", name: "MET facade", workstreams: [{ id: "stone", path: "02_Stone" }] });
+    expect(declared).toMatchObject({ schema: 3, id: "local:met", name: "MET facade", workstreams: [{ id: "stone", path: "02_Stone" }] });
   });
 
   it("fails verification when an unlisted file is lost and restores the folder byte for byte", async () => {
@@ -149,12 +126,12 @@ describe("adopting a folder", () => {
     const inventory = await inventoried();
     expect(startExecution({ root, target: target(), inventory, plan, logPath })).toMatchObject({ ok: true });
     writeDocuments();
-    rmSync(join(root, "02_Stone", "archive", "model.3dm"));
-    writeFileSync(join(root, "02_Stone", "tools", "check.py"), "print('changed')\n");
+    rmSync(join(root, "_archive", "02_Stone", "model.3dm"));
+    writeFileSync(join(root, "02_Stone", "00_rules", "tools", "check.py"), "print('changed')\n");
     const problems = await verifyAdoption(root, inventory, plan);
     expect(problems).toEqual([
-      "model.3dm is missing: it should be at 02_Stone/archive/model.3dm.",
-      "02_Stone/tools/check.py does not have the content of scripts/check.py any more.",
+      "model.3dm is missing: it should be at _archive/02_Stone/model.3dm.",
+      "02_Stone/00_rules/tools/check.py does not have the content of scripts/check.py any more.",
     ]);
     expect(await restoreAdoption(root, inventory, logPath)).toEqual([]);
     expect(snapshot(root)).toEqual(before);
@@ -169,30 +146,19 @@ describe("adopting a folder", () => {
     expect(compared.problems).toEqual(["late.txt was added after the inventory."]);
   });
 
-  it("commits on top of an existing history and refuses a repository with uncommitted changes", async () => {
-    git("init", "--quiet", "--initial-branch=main");
-    git("-c", "user.name=Owner", "-c", "user.email=owner@example.invalid", "add", "Plan.md");
-    git("-c", "user.name=Owner", "-c", "user.email=owner@example.invalid", "commit", "--quiet", "-m", "Start");
-    write("Plan.md", "# Plan\nChanged.\n");
-    const refused = await takeInventory(target(), inventoryOptions);
-    expect(refused).toMatchObject({ ok: false, state: "refused" });
-    expect(refused.ok ? "" : refused.reason).toContain("uncommitted changes");
-    git("checkout", "--", "Plan.md");
+  it("leaves an existing .git folder untouched throughout adoption and restore", async () => {
+    write(".git/HEAD", "untouched");
     const inventory = await inventoried();
-    expect(inventory.git?.head).toMatch(/^[0-9a-f]{40}$/);
     expect(startExecution({ root, target: target(), inventory, plan, logPath })).toMatchObject({ ok: true });
-    writeDocuments();
-    expect(await verifyAdoption(root, inventory, plan)).toEqual([]);
-    await projectGit((runner) => commitAdoption(runner, root, target(), plan, inventory, logPath));
-    expect(git("rev-list", "--count", "HEAD")).toBe("2");
-    expect(git("log", "-1", "--format=%s")).toBe("Adopt the folder as the local project MET facade");
+    expect(await restoreAdoption(root, inventory, logPath)).toEqual([]);
+    expect(readFileSync(join(root, ".git/HEAD"), "utf8")).toBe("untouched");
   });
 
   it("refuses an empty folder and one that is already a local project", async () => {
     const empty = join(scratch, "empty");
     mkdirSync(empty);
     expect(await takeInventory({ ...target(), path: empty }, inventoryOptions)).toMatchObject({ ok: false, state: "refused" });
-    write(".superagent2/project.json", JSON.stringify({ schema: 2, id: "local:other", name: "Other", workstreams: [], sources: [], writable: [], readOnly: [], appendOnly: [], protected: [], binaryPatterns: [], largeFileBytes: 1 }));
+    write(".superagent2/project.json", JSON.stringify({ schema: 3, id: "local:other", name: "Other", workstreams: [], sources: [], writable: [], readOnly: [], appendOnly: [], protected: [] }));
     const refused = await takeInventory(target(), inventoryOptions);
     expect(refused.ok ? "" : refused.reason).toContain("already the local project local:other");
   });

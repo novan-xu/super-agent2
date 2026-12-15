@@ -8,14 +8,13 @@ import {
   adoptionHashLimit,
   adoptionStagingFolder,
   type AdoptionTarget,
-  defaultLargeFileBytes,
+  templateFolders,
   localProjectFile,
   localProjectFileFor,
   localProjectTemplate,
   readLocalProjectFile,
 } from "@super-agent2/protocol";
 import { z } from "zod";
-import type { Git } from "./git.js";
 import { absoluteOn } from "./storage.js";
 
 export type AdoptionRefusal = { readonly ok: false; readonly state: "refused" | "unavailable"; readonly reason: string };
@@ -68,7 +67,6 @@ const skipManaged = (path: string) => path === ".git" || path === adoptionStagin
 
 export interface InventoryOptions {
   readonly platform: NodeJS.Platform;
-  readonly git: (body: (git: Git) => Promise<unknown>) => Promise<unknown>;
   readonly now: () => number;
 }
 
@@ -92,25 +90,6 @@ export async function takeInventory(target: AdoptionTarget, options: InventoryOp
     return { ok: false, state: "refused", reason: `${root} holds links or special files that an adoption does not move: ${walked.links.slice(0, 10).join(", ")}${walked.links.length > 10 ? ", …" : ""}. Replace them with the files they point to first.` };
   }
   if (walked.files.length === 0) return { ok: false, state: "refused", reason: `${root} holds no files; create the project with the scaffold instead of adopting it.` };
-  let git: AdoptionInventory["git"] = null;
-  if (existsSync(join(root, ".git"))) {
-    let probed: { readonly head: string | null } | { readonly refused: string[] };
-    try {
-      probed = await options.git(async (runner) => {
-        const status = await runner.run(["status", "--porcelain", "--untracked-files=no"], root);
-        if (status.code !== 0) throw new Error(`git status failed: ${`${status.stderr}${status.stdout}`.trim()}`);
-        if (status.stdout.trim() !== "") return { refused: status.stdout.trim().split(/\r?\n/).slice(0, 10) };
-        const head = await runner.run(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"], root);
-        return { head: head.code === 0 ? head.stdout.trim() : null };
-      }) as typeof probed;
-    } catch (error) {
-      return { ok: false, state: "refused", reason: `${root} has a .git folder that Git cannot read: ${reasonOf(error)}` };
-    }
-    if ("refused" in probed) {
-      return { ok: false, state: "refused", reason: `The Git repository in ${root} has uncommitted changes, which the adoption would mix into its commit; commit or discard them first: ${probed.refused.join("; ")}` };
-    }
-    git = { head: probed.head };
-  }
   const files: AdoptionInventory["files"] = [];
   try {
     for (const file of walked.files) {
@@ -119,7 +98,7 @@ export async function takeInventory(target: AdoptionTarget, options: InventoryOp
   } catch (error) {
     return { ok: false, state: "unavailable", reason: `A file in ${root} cannot be read: ${reasonOf(error)}` };
   }
-  return { ok: true, inventory: { takenAt: options.now(), git, folders: walked.folders, files } };
+  return { ok: true, inventory: { takenAt: options.now(), folders: walked.folders, files } };
 }
 
 export async function compareWithInventory(root: string, inventory: AdoptionInventory): Promise<{ readonly problems: string[]; readonly inventory: AdoptionInventory }> {
@@ -149,7 +128,6 @@ export async function compareWithInventory(root: string, inventory: AdoptionInve
 export const MoveLog = z.object({
   renames: z.array(z.object({ from: z.string(), to: z.string() })),
   deleted: z.array(z.string()),
-  createdGit: z.boolean().default(false),
 });
 export type MoveLog = z.infer<typeof MoveLog>;
 
@@ -170,7 +148,7 @@ function keepCopy(root: string, file: AdoptionInventory["files"][number]): void 
   const source = native(root, file.path);
   const destination = native(root, `${keepFolder}/${file.path}`);
   mkdirSync(dirname(destination), { recursive: true });
-  if (file.size > defaultLargeFileBytes) {
+  if (file.size > 5 * 1024 * 1024) {
     try {
       linkSync(source, destination);
       return;
@@ -206,7 +184,7 @@ export function adoptionDeclaration(target: AdoptionTarget, plan: AdoptionPlan) 
 
 export function startExecution(start: ExecutionStart): { readonly ok: true; readonly written: string[] } | { readonly ok: false; readonly reason: string } {
   const { root, inventory, plan, logPath } = start;
-  const log: MoveLog = { renames: [], deleted: [], createdGit: false };
+  const log: MoveLog = { renames: [], deleted: [] };
   writeLog(logPath, log);
   try {
     for (const file of inventory.files) keepCopy(root, file);
@@ -218,6 +196,7 @@ export function startExecution(start: ExecutionStart): { readonly ok: true; read
     const moving = plan.moves.filter((move) => move.from !== move.to);
     moving.forEach((move, index) => rename(root, move.from, `${stageFolder}/${index}`, log, logPath));
     moving.forEach((move, index) => rename(root, `${stageFolder}/${index}`, move.to, log, logPath));
+    for (const folder of templateFolders(plan.workstreams)) mkdirSync(native(root, folder), { recursive: true });
     const written: string[] = [];
     for (const file of localProjectTemplate({ id: start.target.id, name: start.target.name, workstreams: plan.workstreams })) {
       const destination = native(root, file.path);
@@ -327,41 +306,11 @@ export async function restoreAdoption(root: string, inventory: AdoptionInventory
     for (const link of walked.links) rmSync(native(root, link), { force: true });
     rmSync(native(root, adoptionStagingFolder), { recursive: true, force: true });
     removeEmptyFolders(root, new Set(inventory.folders));
-    if (log?.createdGit === true) rmSync(join(root, ".git"), { recursive: true, force: true });
   } catch (error) {
     problems.push(`The files the adoption added could not all be removed: ${reasonOf(error)}`);
   }
   if (problems.length === 0) rmSync(logPath, { force: true });
   return [...problems, ...lost];
-}
-
-function mergeLines(path: string, wanted: readonly string[]): void {
-  const before = existsSync(path) ? readFileSync(path, "utf8") : "";
-  const present = new Set(before.split(/\r?\n/).map((line) => line.trim()));
-  const missing = wanted.filter((line) => !present.has(line));
-  if (missing.length === 0) return;
-  writeFileSync(path, `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${missing.join("\n")}\n`, "utf8");
-}
-
-export async function commitAdoption(git: Git, root: string, target: AdoptionTarget, plan: AdoptionPlan, inventory: AdoptionInventory, logPath: string): Promise<string> {
-  const declaration = adoptionDeclaration(target, plan);
-  mergeLines(join(root, ".gitattributes"), ["* text=auto eol=lf", ...declaration.binaryPatterns.map((pattern) => `${pattern} binary`)]);
-  mergeLines(join(root, ".gitignore"), declaration.binaryPatterns);
-  const message = `Adopt the folder as the local project ${target.name}`;
-  if (inventory.git === null) {
-    const log = readMoveLog(logPath);
-    if (log !== undefined) writeLog(logPath, { ...log, createdGit: true });
-    await git.must(["init", "--quiet", "--template="], root);
-    await git.must(["symbolic-ref", "HEAD", "refs/heads/main"], root);
-  }
-  try {
-    await git.must(["add", "--all", "--", ".", `:(exclude)${adoptionStagingFolder}`], root);
-    await git.must(["commit", "--quiet", "--no-verify", "--allow-empty", "-m", message], root);
-    return (await git.must(["rev-parse", "HEAD"], root)).trim();
-  } catch (error) {
-    if (inventory.git !== null) await git.run(["reset", "--quiet"], root);
-    throw error;
-  }
 }
 
 export function finishAdoption(root: string, logPath: string): void {

@@ -6,11 +6,12 @@ import {
   deletionFileLimit,
   deletionGroups,
   distilArchiveDays,
-  distilArchiveFolder,
+  workstreamArchive,
   distilDeleteDays,
   type DistilProposal,
   neverDeleted,
-  sourceCopiesFolder,
+  deliveryFile,
+  DeliveryChecks,
   expandPatterns,
   distilCommands,
   DistilEvidence,
@@ -19,8 +20,6 @@ import {
   DistilProposals,
   type DistilRunSummary,
   distilStatusLimit,
-  localCheckFile,
-  LocalCheckFile,
   type LocalProjectFile,
   LocalRunFailure,
   LocalRunName,
@@ -32,8 +31,10 @@ import {
 } from "@super-agent2/protocol";
 import { findSentenceLines } from "@super-agent2/sentence-lines";
 import { checkText } from "@super-agent2/zero-comment";
+import { sourceCopies } from "./local-project-sources.js";
+import { recordRunnerWrites } from "./local-project-receipts.js";
 import { z } from "zod";
-import { type CommandOutcome, type CommandRunner, decisionProblems, matchesPattern, readProjectDeclaration } from "./local-project-check.js";
+import { type CommandOutcome, type CommandRunner, readDeliveryChecks, matchesPattern, readProjectDeclaration } from "./local-project-check.js";
 
 const RunRecord = z.object({
   run: LocalRunName,
@@ -96,9 +97,9 @@ export function collectEvidence(root: string, history: DistilHistory | undefined
     since,
     runs,
     repeated: repeatedFailures(sources),
-    documents: { status: lengthOf(root, inside(workstream, "docs/status.md")), decisions: lengthOf(root, inside(workstream, "docs/decisions.md")), method: lengthOf(root, inside(workstream, "docs/method.md")) },
+    documents: { status: lengthOf(root, inside(workstream, "00_rules/status.md")), method: lengthOf(root, inside(workstream, "00_rules/method.md")) },
     statusLimit: distilStatusLimit,
-    verifyNames: (readProjectDeclaration(root).check?.verify ?? []).map((script) => script.name),
+    verifyNames: readDeliveryChecks(root, workstream ?? "").map((script) => script.name),
   };
 }
 
@@ -110,9 +111,8 @@ export function proposalFileProblems(given: unknown, evidence: DistilEvidence, h
   const problems = distilProblems(parsed.data.proposals, evidence, history);
   parsed.data.proposals.forEach((proposal, index) => {
     const label = `Proposal ${index + 1} (${proposal.kind})`;
-    if (proposal.kind === "status") problems.push(...lineFindings(`${label} docs/status.md`, proposal.content));
+    if (proposal.kind === "status") problems.push(...lineFindings(`${label} 00_rules/status.md`, proposal.content));
     if (proposal.kind === "decision") {
-      problems.push(...decisionProblems(`# Decisions\n\n${proposal.record.trim()}\n`, `${label} record`));
       problems.push(...lineFindings(`${label} record`, proposal.record));
     }
     if (proposal.kind === "check") {
@@ -132,7 +132,8 @@ export interface Archived {
 }
 
 export function archiveRuns(root: string, now: Date, days: number = distilArchiveDays, workstream: string | null = null): { readonly archived: Archived[]; readonly upgradedCheck: boolean } {
-  const archive = workstream === null ? distilArchiveFolder : inside(workstream, workstreamArchiveFolder);
+  if (workstream === null) return { archived: [], upgradedCheck: false };
+  const archive = workstreamArchiveFolder(workstream);
   const limit = now.getTime() - days * 86_400_000;
   const locks = [join(root, ".superagent2", "run.lock"), ...(existsSync(join(root, ".superagent2", "locks")) ? readdirSync(join(root, ".superagent2", "locks")).filter((name) => name.endsWith(".lock")).map((name) => join(root, ".superagent2", "locks", name)) : [])];
   const heldRuns = new Set(locks.flatMap((file) => {
@@ -152,8 +153,8 @@ export function archiveRuns(root: string, now: Date, days: number = distilArchiv
     const failures = run.failures.length === 0 ? "" : ` Failed checks: ${run.failures.map((failure) => `\`${failure.key.replaceAll("`", "'")}\``).join(", ")}.`;
     lines.set(month, [...(lines.get(month) ?? []), `- \`${run.run}\` ${run.outcome === "done" ? "finished" : "failed"}: ${run.title.replace(/\s+/g, " ").trim()}.${failures}`]);
   }
-  if (workstream !== null && archived.length > 0) {
-    const indexPath = fileOf(root, inside(workstream, archiveIndexFile));
+  if (archived.length > 0) {
+    const indexPath = fileOf(root, archiveIndexFile(workstream));
     const index = readArchiveIndex(indexPath);
     writeFileSync(indexPath, `${JSON.stringify({ entries: [...index.entries, ...archived.map((item) => ({ path: item.to, archivedAt: now.toISOString() }))] }, null, 2)}\n`, "utf8");
   }
@@ -162,6 +163,11 @@ export function archiveRuns(root: string, now: Date, days: number = distilArchiv
     const before = existsSync(summary) ? readFileSync(summary, "utf8") : `# Runs of ${month}\n\nThe runs of this month were archived here, and each line summarises one of them.\n\n`;
     writeFileSync(summary, `${before}${before.endsWith("\n") ? "" : "\n"}${added.join("\n")}\n`, "utf8");
   }
+  if (archived.length) recordRunnerWrites(root, [
+    archiveIndexFile(workstream),
+    ...[...lines.keys()].map((month) => `${archive}/${month}/summary.md`),
+    ...archived.flatMap(({ to }) => filesUnder(root, to)),
+  ]);
   return { archived, upgradedCheck: false };
 }
 
@@ -197,13 +203,13 @@ function runRecords(root: string): string[] {
   const workstreams = readProjectDeclaration(root).project?.workstreams ?? [];
   return workstreams.flatMap((item) => [
     ...filesUnder(root, `${item.path}/${localRunsFolder}`),
-    ...filesUnder(root, `${item.path}/${workstreamArchiveFolder}`),
+    ...filesUnder(root, workstreamArchiveFolder(item.path)),
   ]).filter((path) => path.endsWith(`/${localRunRecordFile}`));
 }
 
 export function deletionCandidates(root: string, workstream: string, now: Date, days: number = distilDeleteDays): DeletionFile[] {
   const limit = now.getTime() - days * 86_400_000;
-  const index = readArchiveIndex(fileOf(root, inside(workstream, archiveIndexFile)));
+  const index = readArchiveIndex(fileOf(root, archiveIndexFile(workstream)));
   const archivedAt = (path: string): number => {
     const entry = index.entries.filter((item) => path === item.path || path.startsWith(`${item.path}/`)).sort((a, b) => b.path.length - a.path.length)[0];
     if (entry !== undefined) return Date.parse(entry.archivedAt);
@@ -214,7 +220,7 @@ export function deletionCandidates(root: string, workstream: string, now: Date, 
     }
   };
   const files: DeletionFile[] = [];
-  for (const path of filesUnder(root, inside(workstream, "archive"))) {
+  for (const path of filesUnder(root, workstreamArchive(workstream))) {
     if (neverDeleted(path) !== undefined || path.endsWith("/.gitkeep")) continue;
     const at = archivedAt(path);
     if (Number.isNaN(at) || at >= limit) continue;
@@ -226,23 +232,16 @@ export function deletionCandidates(root: string, workstream: string, now: Date, 
     if (!parsed.success || Date.parse(parsed.data.endedAt) < limit) continue;
     for (const source of parsed.data.sources) used.add(source.copy);
   }
-  const copies = fileOf(root, sourceCopiesFolder);
-  if (existsSync(copies)) {
-    for (const name of readdirSync(copies, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()) {
-      const folders = readdirSync(join(copies, name), { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.endsWith(".partial")).map((entry) => entry.name);
-      const dated = folders.map((folder) => {
-        const record = z.object({ copiedAt: z.string() }).safeParse(readJson(join(copies, name, folder, "source.json")));
-        return { folder, copiedAt: record.success ? Date.parse(record.data.copiedAt) : 0 };
-      }).sort((a, b) => a.copiedAt - b.copiedAt);
-      const latest = dated.at(-1)?.folder;
-      for (const { folder, copiedAt } of dated) {
-        const copy = `${sourceCopiesFolder}/${name}/${folder}`;
-        if (folder === latest || used.has(copy) || copiedAt >= limit) continue;
-        for (const path of filesUnder(root, copy)) {
-          if (neverDeleted(path) !== undefined) continue;
-          files.push({ path, size: sizeOf(root, path), reason: `source copy unused for ${days} days and not the latest` });
-        }
-      }
+  const latest = new Set<string>();
+  for (const { copy, name, copiedAt } of sourceCopies(root, workstream)) {
+    if (!latest.has(name)) {
+      latest.add(name);
+      continue;
+    }
+    if (used.has(copy) || Date.parse(copiedAt) >= limit) continue;
+    for (const path of filesUnder(root, copy)) {
+      if (neverDeleted(path) !== undefined) continue;
+      files.push({ path, size: sizeOf(root, path), reason: `source copy unused for ${days} days and not the latest` });
     }
   }
   return files.slice(0, deletionFileLimit);
@@ -320,18 +319,15 @@ export function editStage(root: string, edit: ProjectEdit, workstream: string | 
 
 export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], stage: "owner" | "run", workstream: string | null = null): string[] {
   const applied: string[] = [];
+  const checks = edits.filter((edit) => edit.mode === "verify");
+  const delivery = stage === "owner" && checks.length ? (() => {
+    if (!workstream) throw new Error("A delivery check needs a workstream.");
+    const scripts = new Map(readDeliveryChecks(root, workstream).map((script) => [script.name, script]));
+    for (const { name, command } of checks) scripts.set(name, { ...scripts.get(name), name, command });
+    return { path: inside(workstream, deliveryFile), scripts: DeliveryChecks.parse([...scripts.values()]) };
+  })() : undefined;
   for (const edit of edits) {
-    if (editStage(root, edit, workstream) !== stage) continue;
-    if (edit.mode === "verify") {
-      const path = fileOf(root, localCheckFile);
-      const parsed = LocalCheckFile.safeParse(readJson(path));
-      if (!parsed.success) throw new Error(`${localCheckFile} is not valid, so the verification script ${edit.name} cannot be added.`);
-      const verify = parsed.data.verify ?? [];
-      if (verify.some((script) => script.name === edit.name)) continue;
-      writeFileSync(path, `${JSON.stringify({ ...parsed.data, verify: [...verify, { name: edit.name, command: edit.command }] }, null, 2)}\n`, "utf8");
-      applied.push(localCheckFile);
-      continue;
-    }
+    if (edit.mode === "verify" || editStage(root, edit, workstream) !== stage) continue;
     if (edit.mode === "delete") {
       const kept = neverDeleted(edit.path);
       if (kept !== undefined) throw new Error(`${edit.path} is ${kept}, which is never deleted.`);
@@ -346,10 +342,27 @@ export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], s
       writeFileSync(file, edit.text, "utf8");
     } else {
       const before = existsSync(file) && statSync(file).isFile() ? readFileSync(file, "utf8") : "";
-      if (before.replace(/\r\n/g, "\n").includes(edit.text.trim())) continue;
+      if (before.replace(/\r\n/g, "\n").split("\n").includes(edit.text.trim())) continue;
+      if (edit.path.endsWith("/00_rules/method.md")) {
+        const check = checks.find((item) => edit.text.startsWith(`- ${item.name}: `));
+        const heading = "## Delivery checks";
+        const index = before.indexOf(heading);
+        const advice = index < 0 ? before : before.slice(0, index);
+        const rules = index < 0 ? heading : before.slice(index);
+        const updated = check
+          ? `${advice}${rules.split("\n").filter((line) => !line.startsWith(`- ${check.name}: `)).join("\n").trimEnd()}\n${edit.text}`
+          : `${advice.trimEnd()}\n\n${edit.text}\n${rules}`;
+        writeFileSync(file, updated);
+        applied.push(edit.path);
+        continue;
+      }
       writeFileSync(file, `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${edit.text}`, "utf8");
     }
     applied.push(edit.path);
+  }
+  if (delivery) {
+    writeFileSync(fileOf(root, delivery.path), `${JSON.stringify(delivery.scripts, null, 2)}\n`, "utf8");
+    applied.push(delivery.path);
   }
   return applied;
 }

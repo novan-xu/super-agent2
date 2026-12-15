@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
-import { copyFileSync, createReadStream, existsSync, linkSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { type LocalSource, type LocalSourceUse, LocalSourceCopy, sourceCopiesFolder } from "@super-agent2/protocol";
+import { type LocalSource, type LocalSourceUse, LocalSourceCopy } from "@super-agent2/protocol";
 
 export const sourceRecordFile = "source.json";
 
@@ -60,20 +60,24 @@ function listFolder(folder: string, include: string | undefined): { readonly pat
   return found.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-export function latestCopy(root: string, name: string): LocalSourceCopy | undefined {
-  const folder = join(root, ...sourceCopiesFolder.split("/"), name);
-  if (!existsSync(folder)) return undefined;
-  let latest: LocalSourceCopy | undefined;
+export function sourceCopies(root: string, workstream: string): LocalSourceCopy[] {
+  const folder = join(root, workstream, "01_inputs");
+  if (!existsSync(folder)) return [];
+  const copies: LocalSourceCopy[] = [];
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
+    if (!entry.isDirectory() || !/^\d{4}-\d\d-\d\d_[a-z0-9-]+(?:_[a-f0-9]{8}(?:_\d+)?)?$/.test(entry.name)) continue;
     try {
-      const parsed = LocalSourceCopy.safeParse(JSON.parse(readFileSync(join(folder, entry.name, sourceRecordFile), "utf8")));
-      if (parsed.success && parsed.data.copy === `${sourceCopiesFolder}/${name}/${entry.name}` && (latest === undefined || parsed.data.copiedAt > latest.copiedAt)) latest = parsed.data;
+      const record = LocalSourceCopy.parse(JSON.parse(readFileSync(join(folder, entry.name, sourceRecordFile), "utf8")));
+      if (record.copy === `${workstream}/01_inputs/${entry.name}` && entry.name.slice(11).split("_")[0] === record.name) copies.push(record);
     } catch {
       continue;
     }
   }
-  return latest;
+  return copies.sort((a, b) => Date.parse(b.copiedAt) - Date.parse(a.copiedAt));
+}
+
+export function latestCopy(root: string, workstream: string, name: string): LocalSourceCopy | undefined {
+  return sourceCopies(root, workstream).find((copy) => copy.name === name);
 }
 
 function placeCopy(from: string, to: string, earlier: string | undefined): void {
@@ -92,7 +96,7 @@ function placeCopy(from: string, to: string, earlier: string | undefined): void 
 
 export type SourceOutcome = { readonly ok: true; readonly use: LocalSourceUse; readonly created: boolean } | { readonly ok: false; readonly name: string; readonly reason: string };
 
-export async function copySource(root: string, source: LocalSource, at: Date): Promise<SourceOutcome> {
+export async function copySource(root: string, workstream: string, source: LocalSource, at: Date): Promise<SourceOutcome> {
   const original = resolve(root, ...source.path.split("/"));
   let stat;
   try {
@@ -101,7 +105,7 @@ export async function copySource(root: string, source: LocalSource, at: Date): P
     return { ok: false, name: source.name, reason: `the source ${source.name} at ${source.path} cannot be found on this machine` };
   }
   if (source.kind === "file" ? !stat.isFile() : !stat.isDirectory()) return { ok: false, name: source.name, reason: `the source ${source.name} at ${source.path} is not a ${source.kind}` };
-  const latest = latestCopy(root, source.name);
+  const latest = latestCopy(root, workstream, source.name);
   const known = new Map((latest?.files ?? []).map((file) => [file.path, file]));
   const listed = source.kind === "file"
     ? [{ path: basename(original), size: stat.size, modified: Math.trunc(stat.mtimeMs) }]
@@ -115,20 +119,24 @@ export async function copySource(root: string, source: LocalSource, at: Date): P
     files.push({ ...item, hash });
   }
   const digest = sourceDigest(files);
+  const dated = `${workstream}/01_inputs/${copyDate(at)}_${source.name}`;
   const use: LocalSourceUse = {
     name: source.name, kind: source.kind, path: source.path, original: realpathSync(original), hash: digest, files: files.length,
-    copy: `${sourceCopiesFolder}/${source.name}/${copyDate(at)}_${digest.slice(0, 8)}`,
+    copy: dated,
     ...(source.include === undefined ? {} : { include: source.include }),
     ...(source.kind === "file" ? { size: files[0]!.size, modified: files[0]!.modified } : {}),
   };
   if (latest?.hash === digest) {
     return { ok: true, use: { ...use, copy: latest.copy }, created: false };
   }
+  const suffix = `${dated}_${digest.slice(0, 8)}`;
+  if (existsSync(join(root, dated))) use.copy = suffix;
+  for (let index = 2; existsSync(join(root, use.copy)); index++) use.copy = `${suffix}_${index}`;
   const copy = use.copy;
-  const target = join(root, ...copy.split("/"));
-  const partial = `${target}.partial`;
-  rmSync(partial, { recursive: true, force: true });
+  const target = join(root, copy);
+  const partial = `${target}.${randomUUID()}.partial`;
   try {
+    mkdirSync(partial, { recursive: true });
     const earlierFolder = latest === undefined ? undefined : join(root, ...latest.copy.split("/"));
     for (const file of files) {
       const previous = known.get(file.path);
@@ -137,25 +145,13 @@ export async function copySource(root: string, source: LocalSource, at: Date): P
         : undefined;
       placeCopy(source.kind === "file" ? original : join(original, ...file.path.split("/")), join(partial, ...file.path.split("/")), reuse);
     }
-    const record: LocalSourceCopy = { name: source.name, path: source.path, kind: source.kind, copy, copiedAt: at.toISOString(), hash: digest, files };
+    const record: LocalSourceCopy = { name: source.name, path: source.path, kind: source.kind, copy, copiedAt: new Date(Math.max(at.getTime(), latest ? Date.parse(latest.copiedAt) + 1 : at.getTime())).toISOString(), hash: digest, files };
     writeFileSync(join(partial, sourceRecordFile), `${JSON.stringify(record, null, 2)}\n`);
-    if (existsSync(target)) rmSync(target, { recursive: true, force: true });
+    if (existsSync(target)) throw new Error(`${copy} already exists.`);
     renameSync(partial, target);
   } catch (error) {
     rmSync(partial, { recursive: true, force: true });
     return { ok: false, name: source.name, reason: `the source ${source.name} could not be copied: ${error instanceof Error ? error.message : String(error)}` };
   }
   return { ok: true, use, created: true };
-}
-
-export function isCopyFile(path: string): boolean {
-  return path.startsWith(`${sourceCopiesFolder}/`);
-}
-
-export function copyIsComplete(root: string, copy: string): boolean {
-  try {
-    return lstatSync(join(root, ...copy.split("/"), sourceRecordFile)).isFile();
-  } catch {
-    return false;
-  }
 }

@@ -168,7 +168,7 @@ export function createLocalProjects(database: HubDatabase, clock: Clock): LocalP
 }
 
 export type ProjectChangeOutcome =
-  | { readonly ok: true; readonly machine: string; readonly commit: string; readonly declared: LocalProjectDeclared }
+  | { readonly ok: true; readonly machine: string; readonly declared: LocalProjectDeclared }
   | { readonly ok: false; readonly status: 409 | 503; readonly reason: string; readonly machine?: string };
 
 export function declaredOn(project: Pick<LocalProject, "id" | "path" | "machines" | "active">, statuses: readonly MachineStatus[]): LocalProjectDeclared | undefined {
@@ -209,7 +209,7 @@ export async function changeOnMachine(
       reasons.push(`${status.name} did not answer`);
       continue;
     }
-    if (result.state === "changed") return { ok: true, machine: status.name, commit: result.commit, declared: result.declared };
+    if (result.state === "changed") return { ok: true, machine: status.name, declared: result.declared };
     if (result.state === "unavailable") {
       reasons.push(`${status.name}: ${result.reason}`);
       continue;

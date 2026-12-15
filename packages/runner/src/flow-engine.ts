@@ -28,7 +28,6 @@ import { z } from "zod";
 import type { CommandRunner } from "./local-project-check.js";
 import { validateAgainst } from "./local-project-check.js";
 import { applyWriteBack, planWriteBack, WriteBackFile, type WriteBackContext } from "./source-write-back.js";
-import { withRepository } from "./project-git.js";
 
 export const FlowRunState = z.object({
   done: z.array(z.string()).default([]),
@@ -596,7 +595,7 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
       for (const file of planned) files.push(file);
     }
     try {
-      const writeBacks = await withRepository(place.root, () => applyWriteBack(context, files));
+      const writeBacks = await applyWriteBack(context, files);
       state = { ...state, writeBacks, done: [...state.done, ...writeBackNodes.map(({ node }) => node.id)] };
       for (const { node: output } of writeBackNodes) changes.push({ node: output.id, state: "done" });
     } catch (error) {

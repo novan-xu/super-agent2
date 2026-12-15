@@ -11,7 +11,6 @@ import { startTestHub } from "./testing/http.js";
 
 const path = "V:\\Jobs\\MET agent";
 const id = "local:met-facade";
-const commit = "0123456789abcdef0123456789abcdef01234567";
 
 const mac: MachineReport = {
   hostname: "mac", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 2, free: 2 },
@@ -26,7 +25,7 @@ const mac: MachineReport = {
 const plan: AdoptionPlan = {
   summary: { en: "One stone workstream.", zh: "一条石材工作线。" },
   workstreams: [{ id: "stone", name: "Stone surfaces", path: "02_Stone" }],
-  moves: [{ from: "model.3dm", to: "02_Stone/archive/model.3dm" }],
+  moves: [{ from: "model.3dm", to: "_archive/02_Stone/model.3dm" }],
   replaced: [],
   deletions: [{ path: "model.3dmbak", reason: "A stray backup." }],
   documents: [],
@@ -116,8 +115,8 @@ describe("adopting a folder through the API", () => {
     const plan2 = "00000000-0000-4000-8000-0000000000a2";
     show(adoption.ticket, { kind: "adoption.plan", id: plan2, project: id, counts: { files: 2, bytes: 10, moved: 2, unchanged: 0, replaced: 0, deleted: 0, deletedBytes: 0, documents: 0 }, plan });
     expect((await call("POST", `/api/tickets/${adoption.ticket}/adoption/${plan2}`, { approved: true })).status).toBe(202);
-    show(adoption.ticket, { kind: "adoption.adopted", project: id, commit });
-    show(adoption.ticket, { kind: "delivered", outcome: "done", commit, text: null, files: [], report: { en: "Adopted.", zh: "已接管。" } });
+    show(adoption.ticket, { kind: "adoption.adopted", project: id });
+    show(adoption.ticket, { kind: "delivered", outcome: "done", text: null, files: [], report: { en: "Adopted.", zh: "已接管。" } });
     expect(hub.localProjects.get(id)).toMatchObject({ id, name: "MET facade", path, active: true });
     expect(hub.tickets.get(adoption.ticket)?.state).toBe("delivered");
   });

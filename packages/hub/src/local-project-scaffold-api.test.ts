@@ -9,7 +9,6 @@ import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestCl
 import { startTestHub } from "./testing/http.js";
 
 const path = "V:\\Engineering\\Rhino flows";
-const commit = "0123456789abcdef0123456789abcdef01234567";
 
 let dataDir: string;
 let clock: TestClock;
@@ -60,12 +59,12 @@ function connect(name: string, answer: ((request: ScaffoldLocalProject) => Scaff
 
 describe("local project scaffolding through the API", () => {
   it("creates the project after a machine scaffolds its folder", async () => {
-    const pc = connect("pc", () => ({ state: "created", commit }));
+    const pc = connect("pc", () => ({ state: "created" }));
     const response = await request("", "POST", { name: "Rhino flows", path, scaffold: true });
     expect(response.status).toBe(201);
-    const body = (await response.json()) as { project: LocalProject; scaffold: { machine: string; state: string; commit: string } };
+    const body = (await response.json()) as { project: LocalProject; scaffold: { machine: string; state: string } };
     expect(body.project).toMatchObject({ id: "local:rhino-flows", path, active: true });
-    expect(body.scaffold).toEqual({ machine: "pc", state: "created", commit });
+    expect(body.scaffold).toEqual({ machine: "pc", state: "created" });
     expect(pc.asked.map((asked) => asked.project)).toEqual([{ id: "local:rhino-flows", name: "Rhino flows", path }]);
   });
 
@@ -78,8 +77,8 @@ describe("local project scaffolding through the API", () => {
   });
 
   it("tries the next machine when one cannot reach the path, preferring one that reports it reachable", async () => {
-    const mac = connect("mac", (asked) => asked.project.path === path ? { state: "unavailable", reason: "not absolute" } : { state: "created", commit });
-    const pc = connect("pc", () => ({ state: "created", commit }), [{ id: "local:rhino-flows", path, reachable: true }]);
+    const mac = connect("mac", (asked) => asked.project.path === path ? { state: "unavailable", reason: "not absolute" } : { state: "created" });
+    const pc = connect("pc", () => ({ state: "created" }), [{ id: "local:rhino-flows", path, reachable: true }]);
     const laptop = connect("laptop", () => ({ state: "unavailable", reason: "parent missing" }));
     const response = await request("", "POST", { name: "Rhino flows", path, scaffold: true });
     expect(response.status).toBe(201);
@@ -96,7 +95,7 @@ describe("local project scaffolding through the API", () => {
 
   it("answers unavailable when no allowed machine can scaffold", async () => {
     const old = connect("old", null);
-    const pc = connect("pc", () => ({ state: "created", commit }));
+    const pc = connect("pc", () => ({ state: "created" }));
     const response = await request("", "POST", { name: "Rhino flows", path, machines: ["old"], scaffold: true });
     expect(response.status).toBe(503);
     expect(((await response.json()) as { error: string }).error).toBe("unavailable");
@@ -126,7 +125,7 @@ describe("local project scaffolding through the API", () => {
   });
 
   it("scaffolds the workstreams named at creation", async () => {
-    const pc = connect("pc", () => ({ state: "created", commit }));
+    const pc = connect("pc", () => ({ state: "created" }));
     const response = await request("", "POST", { name: "MET", path, scaffold: true, workstreams: [{ name: "01_EPS drawings" }, { id: "stn", name: "Stone surfaces", path: "02_STN surfaces" }] });
     expect(response.status).toBe(201);
     expect(pc.asked[0]?.project.workstreams).toEqual([
@@ -134,7 +133,7 @@ describe("local project scaffolding through the API", () => {
       { id: "stn", name: "Stone surfaces", path: "02_STN surfaces" },
     ]);
     expect((await request("", "POST", { name: "Other", path: "W:\\Other", workstreams: [{ name: "A" }] })).status).toBe(400);
-    expect((await request("", "POST", { name: "Other", path: "W:\\Other", scaffold: true, workstreams: [{ name: "docs" }] })).status).toBe(400);
+    expect((await request("", "POST", { name: "Other", path: "W:\\Other", scaffold: true, workstreams: [{ name: "_archive" }] })).status).toBe(400);
   });
 
   it("adds a workstream and registers sources on a machine that reaches the project, and shows the declaration", async () => {
@@ -150,8 +149,8 @@ describe("local project scaffolding through the API", () => {
       if (message.type !== "projects.change") return;
       asked.push(message);
       const result: ProjectChangeResult = message.change.kind === "add-workstream"
-        ? { state: "changed", commit, declared: { ...declared, workstreams: [...declared.workstreams, message.change.workstream] } }
-        : { state: "changed", commit, declared: { ...declared, sources: message.change.sources.map(({ name, kind }) => ({ name, kind })) } };
+        ? { state: "changed", declared: { ...declared, workstreams: [...declared.workstreams, message.change.workstream] } }
+        : { state: "changed", declared: { ...declared, sources: message.change.sources.map(({ name, kind }) => ({ name, kind })) } };
       queueMicrotask(() => link?.receive({ type: "projects.change.reply", id: message.id, result }));
     };
     link = hub.runners.attach(machine, { send, close: () => undefined });
@@ -164,7 +163,7 @@ describe("local project scaffolding through the API", () => {
     const added = await request(`/${project.id}/workstreams`, "POST", { name: "EPS", path: "EPS 2" });
     expect(added.status).toBe(200);
     expect(asked[0]?.change).toEqual({ kind: "add-workstream", workstream: { id: "eps-2", name: "EPS", path: "EPS 2" } });
-    expect(await added.json()).toMatchObject({ machine: "pc", commit, declared: { workstreams: [{ id: "eps" }, { id: "eps-2" }] } });
+    expect(await added.json()).toMatchObject({ machine: "pc", declared: { workstreams: [{ id: "eps" }, { id: "eps-2" }] } });
     expect((await request(`/${project.id}/workstreams`, "POST", { name: "Again", path: "eps" })).status).toBe(409);
     const sources = [{ name: "wireframe", path: "../MET - Wireframe.3dm", kind: "file" }];
     const registered = await request(`/${project.id}/sources`, "PUT", { sources });

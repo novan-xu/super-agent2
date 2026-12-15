@@ -241,7 +241,7 @@ export function NewLocalProjectDialog({ open, close, actions, machines, projects
       </div>
     </form> : <div className="flows-form">
       <p><strong>{text("flows.form.created")}</strong> <span className="z-badge z-badge-variant-secondary badge-mono">{project.name}</span></p>
-      {created.scaffold === undefined ? null : <p className="muted">{created.scaffold.state === "created" ? text("flows.form.scaffoldCreated", { commit: created.scaffold.commit.slice(0, 8) }) : text("flows.form.scaffoldExisting")}</p>}
+      {created.scaffold === undefined ? null : <p className="muted">{created.scaffold.state === "created" ? text("flows.form.scaffoldCreated") : text("flows.form.scaffoldExisting")}</p>}
       <MachineReach project={project} machines={machines} />
       <div className="card-actions"><button className="ui-button ui-button-variant-default ui-button-size-default" type="button" onClick={finish}>{text("flows.form.done")}</button></div>
     </div>}

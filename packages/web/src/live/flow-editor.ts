@@ -166,10 +166,10 @@ export function newNode(kind: FlowPaletteKind, id: string, position: FlowPositio
   const base = { id, title, position };
   switch (kind) {
     case "trigger": return { ...base, kind, trigger: { type: "manual" } };
-    case "input": return { ...base, kind, source: { type: "project-path", path: "inputs/file" }, outputs: [{ name: "file", kind: "file" }] };
+    case "input": return { ...base, kind, source: { type: "project-path", path: "01_inputs/file" }, outputs: [{ name: "file", kind: "file" }] };
     case "agent": return { ...base, kind, prompt: "Describe the work for this step.", inputs: [], outputs: [{ name: "result", kind: "text" }] };
-    case "script": return { ...base, kind, command: "node tools/step.mjs", inputs: [], outputs: [] };
-    case "check": return { ...base, kind, command: "node tools/check.mjs", pass: { exitCode: 0 }, inputs: [] };
+    case "script": return { ...base, kind, command: "node workstream/00_rules/tools/step.mjs", inputs: [], outputs: [] };
+    case "check": return { ...base, kind, command: "node workstream/00_rules/checks/check.mjs", pass: { exitCode: 0 }, inputs: [] };
     case "approval": return { ...base, kind, summary: "Review before continuing.", inputs: [] };
     case "output": return { ...base, kind, destination: { type: "topic" }, inputs: [{ name: "result", kind: "text" }] };
   }

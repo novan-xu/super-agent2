@@ -54,10 +54,10 @@ export function isDistilFlow(definition: FlowDefinition): boolean {
 function applyTask(proposal: DistilProposal, edits: readonly ProjectEdit[], flow: string, reference: string): string {
   return [
     `The owner accepted the proposal ${JSON.stringify(proposal.title)} of the consolidation flow ${JSON.stringify(flow)}, from its run ${reference}.`,
-    "Before you started, the runner applied its edits to the project; edits of paths a run may not change were committed as the owner's changes before the run:",
+    "Before you started, the runner applied its edits to the project; the runner applied read-only edits before recording the baseline.",
     ...edits.map((edit) => `- ${editLabel(edit)}`),
     "Read the edited files and run the project's check command from .superagent2/check.json.",
-    ...(edits.some((edit) => edit.mode !== "verify" && /(^|\/)docs\/status\.md$/.test(edit.path)) ? [] : ["Add one line to the status document of the work, docs/status.md, that records the accepted proposal."]),
+    ...(edits.some((edit) => edit.mode !== "verify" && /(^|\/)00_rules\/status\.md$/.test(edit.path)) ? [] : ["Add one line to the status document of the work, 00_rules/status.md, that records the accepted proposal."]),
     "Leave the applied edits as they are; if they make a check fail, explain why in your report instead of changing them.",
   ].join("\n");
 }

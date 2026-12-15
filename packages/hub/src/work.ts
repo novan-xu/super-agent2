@@ -254,7 +254,7 @@ export function branchFor(ticket: Pick<Ticket, "code" | "codeDate">, suffix: str
 function taskWords(ticket: Ticket): string {
   const project = localProjectOf(ticket);
   if (project !== undefined) {
-    return `It is a task ticket of the local project ${project}, worked on in the project folder inside its run folder; a run-check failure leaves the run uncommitted and the project held for the next attempt.`;
+    return `It is a task ticket of the local project ${project}, worked on in the project folder inside its run folder; a run-check failure keeps the workstream locked for the next attempt.`;
   }
   if (ticket.repository === null) {
     return "It is a task ticket, worked on in a scratch folder.";
@@ -268,7 +268,7 @@ const failureWords: Readonly<Record<WorkFailure, string>> = {
   "no-pull-request": "ended without a pull request",
   lost: "was lost",
   "task-failed": "handed back that its task failed",
-  "run-check": "handed back work that failed the run check of its local project, so the run was not committed",
+  "run-check": "handed back work that failed the run check of its local project",
 };
 
 export function createWorkService(options: WorkServiceOptions): WorkService {
@@ -993,7 +993,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
               `It deployed ${ticket.repository}${commit === null ? "" : ` at ${commit}`}. The hub marks the merged tickets of ${ticket.repository} that ${commit === null ? "it" : short(commit)} contains as deployed, so what was arranged after this deployment begins by itself.`,
             ]
           : event.run !== undefined
-            ? [`It ran in the local project ${event.run.project}. The run folder is in the delivered text, and the run's commits and changed files are recorded in the ticket details.`]
+            ? [`It ran in the local project ${event.run.project}. The run folder is in the delivered text, and the run's changed files are recorded in the ticket details.`]
             : ticket.repository === null
             ? []
             : [`It worked on ${ticket.repository}${commit === null ? "" : ` at ${commit}`}.`]),

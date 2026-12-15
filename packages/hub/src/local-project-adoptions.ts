@@ -55,7 +55,7 @@ export interface LocalProjectAdoptions {
   project(id: string): LocalProject | undefined;
   forTicket(ticket: number): AdoptionTarget | undefined;
   targets(machine: string): LocalProjectTarget[];
-  adopted(ticket: Ticket, commit: string): LocalProject | undefined;
+  adopted(ticket: Ticket): LocalProject | undefined;
   decide(ticket: number, plan: string, decision: AdoptionDecision): { readonly id: string; readonly approved: boolean };
   subscribe(listener: () => void): () => void;
 }
@@ -74,7 +74,7 @@ const sameFolder = (a: string, b: string) => a.replace(/[\\/]+$/, "").toLowerCas
 export function adoptionTaskText(name: string, path: string, workstreams: readonly string[]): string {
   return [
     `Adopt the existing folder ${path} as the local project ${name}.`,
-    "The owner wants the real work already in this folder to become a structure 2 local project without being recreated by hand.",
+    "The owner wants the real work already in this folder to become a structure 3 local project without being recreated by hand.",
     "First take stock of the folder and write a migration plan as the adoption section below describes; the owner approves it before anything in the folder changes.",
     "After approval, write the documents of the structure from the old ones so that the project check passes.",
     ...(workstreams.length === 0 ? [] : [`The owner named these workstreams: ${workstreams.join(", ")}.`]),
@@ -154,14 +154,14 @@ export function createLocalProjectAdoptions(options: AdoptionOptions): LocalProj
       return row === undefined || row.adopted_at !== null ? undefined : { id: row.id, name: row.name, path: row.path };
     },
     targets: (machine) => pending().filter((row) => localProjectAllows({ machines: machinesOf(row) }, machine)).map((row) => ({ id: row.id, path: row.path })),
-    adopted: (ticket, commit) => {
+    adopted: (ticket) => {
       const row = rowOfTicket(ticket.id);
       if (row === undefined || row.adopted_at !== null) return undefined;
       const machines = machinesOf(row);
       const created = options.localProjects.create({ slug: row.id.slice("local:".length), name: row.name, path: row.path, ...(machines === null ? {} : { machines }) });
       markAdopted.run(options.clock.now(), ticket.id);
       changed();
-      if (!created.ok) throw new AdoptionRefused(`The folder was adopted at ${commit}, but the project could not be registered: ${created.reason}`, 409);
+      if (!created.ok) throw new AdoptionRefused(`The folder was adopted, but the project could not be registered: ${created.reason}`, 409);
       return created.project;
     },
     decide: (ticket, plan, decision) => {

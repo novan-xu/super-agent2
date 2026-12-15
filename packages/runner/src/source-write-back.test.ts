@@ -30,7 +30,7 @@ beforeEach(async () => {
   for (const name of ["a.3dm", "floor/b.3dm", "same.3dm", "notes.txt"]) write(share, name, "original");
   for (const name of ["a.3dm", "floor/b.3dm"]) write(edits, name, "updated");
   write(edits, "same.3dm", "original");
-  const copy = await copySource(root, source, new Date());
+  const copy = await copySource(root, "W", source, new Date());
   if (!copy.ok) throw new Error(copy.reason);
   context = { root, run: "20261205-0900_review", sources: [copy.use], receipts: join(base, "runner") };
 });
@@ -39,13 +39,14 @@ afterEach(() => rmSync(base, { recursive: true, force: true }));
 
 const plan = () => planWriteBack(context, "models", edits, "folder", "review");
 
-it("backs up changed originals, retains untouched files and can replay a completed batch", async () => {
+it("replaces originals without keeping rollback files, retains untouched files and can replay a completed batch", async () => {
   const files = await plan();
   const unchanged = statSync(join(share, "same.3dm"));
   const records = await applyWriteBack(context, files);
   expect(records.map(({ target }) => target)).toEqual(["a.3dm", "floor/b.3dm"].map((path) => join(share, path)));
   for (const file of records) {
-    expect(read(context.root, file.backup)).toBe("original");
+    expect(file).not.toHaveProperty("backup");
+    expect(readdirSync(dirname(file.target)).some((name) => name.startsWith(".sa2-write-"))).toBe(false);
     expect(readFileSync(file.target, "utf8")).toBe("updated");
   }
   expect(statSync(join(share, "same.3dm")).mtimeMs).toBe(unchanged.mtimeMs);
@@ -92,7 +93,8 @@ it("fails when the bytes installed at write time differ from the approved replac
   };
   await expect(applyWriteBack({ ...context, active }, files)).rejects.toThrow("Write-back verification failed");
   expect(read(share, "floor/b.3dm")).toBe("original");
-  expect(read(context.root, files[0]!.backup)).toBe("original");
+  const folder = readdirSync(share).find((name) => name.startsWith(".sa2-write-"))!;
+  expect(read(share, `${folder}/rollback`)).toBe("original");
 });
 
 it("rolls back an earlier replacement when the run stops before the next replacement", async () => {

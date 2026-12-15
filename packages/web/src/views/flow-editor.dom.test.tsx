@@ -532,8 +532,8 @@ it("adds the consolidation flow to a local project and lets the owner accept or 
   const evidence = { runs: ["20261101-0900_survey", "20261102-0900_survey"], excerpts: ["sentences failed twice"] };
   const status = { kind: "status" as const, title: "Shorter status", content: "# Status\n\nThe survey is done.\n", evidence };
   const check = {
-    kind: "check" as const, title: "Check sentences early", failure: "sentences | docs/status.md:# two sentences on one line", name: "sentences-early",
-    command: "node tools/sentences-early.mjs", script: { path: "tools/sentences-early.mjs", content: "process.exitCode = 0;\n" }, rule: "Documents are checked for one sentence per line before a run ends.", evidence,
+    kind: "check" as const, title: "Check sentences early", failure: "sentences | 00_rules/status.md:# two sentences on one line", name: "sentences-early",
+    command: "node 00_rules/checks/sentences-early.mjs", script: { path: "00_rules/checks/sentences-early.mjs", content: "process.exitCode = 0;\n" }, rule: "Documents are checked for one sentence per line before a run ends.", evidence,
   };
   for (const [index, proposal] of [status, check].entries()) {
     fake.cards.push({ ticket: 7, reference: "AA-7", index, proposal, edits: projectEditsOf(proposal) ?? [], state: "pending", decidedAt: null, result: null });
@@ -542,7 +542,7 @@ it("adds the consolidation flow to a local project and lets the owner accept or 
   await settle();
   const cards = host.querySelectorAll(".flows-proposal");
   expect(cards).toHaveLength(2);
-  expect(cards[1]?.textContent).toContain("tools/sentences-early.mjs");
+  expect(cards[1]?.textContent).toContain("00_rules/checks/sentences-early.mjs");
   expect(cards[1]?.textContent).toContain(text("flows.proposals.evidence", { runs: evidence.runs.join("，") }));
   await click(cards[0]!.querySelector(".flows-proposal-decline")!);
   await click(host.querySelectorAll(".flows-proposal")[1]!.querySelector(".flows-proposal-accept")!);

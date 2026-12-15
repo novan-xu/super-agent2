@@ -10,6 +10,13 @@ const text = (...lines: string[]): string => `${lines.join("\n")}\n`;
 
 export const fixtures: Fixture[] = [
   {
+    name: "Python",
+    file: "check.py",
+    clean: 'name = "#1"\ntext = """a\n# value\nb"""\n',
+    commented: 'value = "#2" # units\n# second\n',
+    lines: [1, 2],
+  },
+  {
     name: "TypeScript",
     file: "source.ts",
     clean: text(

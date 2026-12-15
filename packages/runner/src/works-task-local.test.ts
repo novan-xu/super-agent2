@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,48 +16,43 @@ function prepared(ticket: number): string {
 async function project(): Promise<string> {
   const path = join(realpathSync(scratch), "Projects", "rhino");
   mkdirSync(join(path, ".."), { recursive: true });
-  const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform, environment: process.env });
+  const result = await scaffoldLocalProject({ id: "local:rhino", name: "Rhino flows", path, workstreams: [{ id: "work", name: "Work", path: "W" }] }, { platform: process.platform });
   expect(result).toMatchObject({ state: "created" });
   return path;
 }
 
 function appendLog(path: string): void {
-  const log = join(path, "W", "docs", "log.md");
+  const log = join(path, "W", "00_rules", "log.md");
   writeFileSync(log, `${readFileSync(log, "utf8")}\n## 2026-11-29 09:05 — export\n\nThe layers were exported.\n`);
-}
-
-function git(path: string, ...args: string[]): string {
-  return execFileSync("git", ["-c", "safe.directory=*", ...args], { cwd: path, encoding: "utf8" }).trim();
 }
 
 const localTask = (ticket: number, path: string) =>
   writingTask(ticket, { engine: "claude", model: "opus", ticketReference: `ae-2026-11-${ticket}`, title: "Export the layers", localProject: { id: "local:rhino", path } });
 
 describe("a task in a local project", () => {
-  it("works in the project folder inside a run folder, commits the run and reports the changes", async () => {
+  it("works in the project folder inside a run folder, records the run and reports the changes", async () => {
     const path = await project();
-    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe owner edited this.\n");
+    writeFileSync(join(path, "W", "00_rules", "status.md"), "# Status\n\nThe owner edited this.\n");
     const projectsDir = join(realpathSync(scratch), "Shared projects");
     const works = start({ storage: () => ({ projectsDir }) });
     works.receive({ type: "work.task", task: localTask(70, path) });
     const handle = await programs.prompted(1);
-    const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
+    const run = readdirSync(join(path, "W", "02_outputs", "runs"))[0] ?? "";
     expect(run).toMatch(/^[0-9]{8}-[0-9]{4}_export-the-layers$/);
-    const runFolder = join(path, "W", "runs", run);
+    const runFolder = join(path, "W", "02_outputs", "runs", run);
     expect(handle.options.workspace).toBe(path);
     const prompt = handle.prompts[0] ?? "";
     expect(prompt).toContain(`Project folder: ${path}`);
     expect(prompt).toContain(`Run folder: ${runFolder}`);
     expect(prompt).toContain(`Output folder: ${join(runFolder, "output")}`);
-    expect(prompt).toContain("Read AGENTS.md, docs/status.md, W/docs/status.md, W/docs/method.md and W/docs/log.md in the project first");
-    expect(prompt).toContain("You work in its workstream work, whose folder is W in the project");
+    expect(prompt).toContain("Read AGENTS.md, W/00_rules/status.md, W/00_rules/method.md and W/00_rules/log.md in the project first");
+    expect(prompt).toContain("Work only in workstream work in W");
     expect(prompt).toContain("never change a file outside the folder in place");
     expect(readFileSync(join(runFolder, "input", "notice.txt"), "utf8")).toBe("你好，世界。");
-    expect(git(path, "log", "-1", "--format=%s")).toBe(`Owner changes before ${run}`);
     expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(true);
     writeFileSync(join(runFolder, "output", "result.md"), "Exported.\n");
     writeFileSync(join(runFolder, "output", "layers.pdf"), "drawing");
-    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
+    writeFileSync(join(path, "W", "00_rules", "status.md"), "# Status\n\nThe layers were exported.\n");
     appendLog(path);
     const handback = taskPaths(home, 70).handback;
     writeFileSync(handback, JSON.stringify({ report: summary, text: "result.md", files: ["layers.pdf"] }));
@@ -72,15 +66,11 @@ describe("a task in a local project", () => {
       run: {
         project: "local:rhino",
         workstream: "work",
-        folder: `W/runs/${run}`,
+        folder: `W/02_outputs/runs/${run}`,
         run,
-        commit: git(path, "rev-parse", "HEAD"),
-        tracked: { changed: ["W/docs/log.md", "W/docs/status.md"] },
-        untracked: { added: [`W/runs/${run}/output/layers.pdf`], changed: [], deleted: [] },
+        changes: { changed: ["W/00_rules/log.md", "W/00_rules/status.md"], added: expect.arrayContaining([`W/02_outputs/runs/${run}/output/layers.pdf`]) },
       },
     });
-    expect(git(path, "log", "--format=%s", "-3").split("\n")).toEqual([`Run ${run}: Export the layers`, `Owner changes before ${run}`, "Create the standard local project structure"]);
-    expect(git(path, "status", "--porcelain")).toBe("");
     expect(LocalRunRecord.parse(JSON.parse(readFileSync(join(runFolder, "run.json"), "utf8")))).toMatchObject({ ticket: 70, reference: "ae-2026-11-70", outcome: "done" });
     expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(false);
     expect(existsSync(join(projectsDir, "_agent"))).toBe(false);
@@ -91,56 +81,58 @@ describe("a task in a local project", () => {
     expect(existsSync(taskPaths(home, 70).folder)).toBe(false);
   });
 
-  it("sends a run that fails its run check back without a commit and commits it once the next attempt passes", async () => {
+  it("sends a run that fails its run check back and records it once the next attempt passes", async () => {
     const path = await project();
     const works = start();
+    writeFileSync(join(path, "W/00_rules/checks/checks.json"), JSON.stringify([{ name: "result", command: "node 00_rules/checks/result.mjs" }]));
+    writeFileSync(join(path, "W/00_rules/checks/result.mjs"), 'import { existsSync } from "node:fs"; process.exitCode = existsSync("02_outputs/result.txt") ? 0 : 1;');
     const task = { ...localTask(74, path), localProject: { id: "local:rhino", path, workstream: "work" } } as const;
     works.receive({ type: "work.task", task });
     let handle = await programs.prompted(1);
-    expect(handle.prompts[0]).toContain("never change or delete a file that was there before");
-    expect(handle.prompts[0]).toContain("copy it unchanged to .superagent2/backup/");
-    const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
+    expect(handle.prompts[0]).toContain("without changing or deleting existing inputs");
+    expect(handle.prompts[0]).toContain("00_rules/checks/checks.json");
+    const run = readdirSync(join(path, "W", "02_outputs", "runs"))[0] ?? "";
     const sibling = join(path, "Another stream", "notes.txt");
     mkdirSync(join(sibling, ".."));
     handle.emit({ type: "tool.started", call: "edit", name: "Write", input: JSON.stringify({ file_path: sibling }) });
     writeFileSync(sibling, "Written by the worker.");
     handle.emit({ type: "tool.finished", call: "edit", ok: true, output: null });
+    const original = readFileSync(join(path, "AGENTS.md"), "utf8");
     writeFileSync(join(path, "AGENTS.md"), "# Rewritten\n");
     writeFileSync(taskPaths(home, 74).handback, JSON.stringify({ report: summary }));
     handle.emit({ type: "turn.finished", outcome: "completed" });
     const failed = await ended(74);
     expect(failed).toMatchObject({ kind: "failed", failure: "run-check" });
     const reason = failed.kind === "failed" ? failed.reason : "";
+    expect(reason).toContain("deliver:result failed");
     expect(reason).toContain("AGENTS.md: changed, but it is read-only (AGENTS.md)");
-    expect(reason).toContain("docs/status.md: not updated in the run");
+    expect(reason).toContain("00_rules/status.md: not updated in the run");
     expect(reason).toContain("Another stream/notes.txt: added, but it belongs to the workstream another-stream");
-    expect(git(path, "log", "-1", "--format=%s")).toBe("Create the standard local project structure");
     expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(true);
     works.receive({ type: "work.task", task: { ...task, attempt: 2, note: "Restore AGENTS.md and update the status." } });
     const first = handle;
     await programs.changed.until(() => programs.last() !== first && programs.last().prompts.length === 1);
     handle = programs.last();
-    expect(handle.prompts[0]).toContain(`Run folder: ${join(path, "W", "runs", run)}`);
+    expect(handle.prompts[0]).toContain(`Run folder: ${join(path, "W", "02_outputs", "runs", run)}`);
     rmSync(sibling);
-    writeFileSync(join(path, "AGENTS.md"), `${git(path, "show", "HEAD:AGENTS.md")}\n`);
-    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nThe layers were exported.\n");
+    writeFileSync(join(path, "W/02_outputs/result.txt"), "fixed");
+    writeFileSync(join(path, "AGENTS.md"), original);
+    writeFileSync(join(path, "W", "00_rules", "status.md"), "# Status\n\nThe layers were exported.\n");
     appendLog(path);
     writeFileSync(taskPaths(home, 74).handback, JSON.stringify({ report: summary }));
     handle.emit({ type: "turn.finished", outcome: "completed" });
     expect(await ended(74, 2)).toMatchObject({ kind: "delivered", run: { run, checks: { passed: true } } });
-    expect(git(path, "log", "--format=%s", "-2").split("\n")).toEqual([`Run ${run}: Export the layers`, "Create the standard local project structure"]);
     expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(false);
   });
 
   it("refuses to start a run while the project fails its own check", async () => {
     const path = await project();
-    writeFileSync(join(path, "W", "docs", "status.md"), "# Status\n\nOne sentence. Another one.\n");
-    execFileSync("git", ["-c", "safe.directory=*", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "Owner"], { cwd: path });
+    writeFileSync(join(path, "W", "00_rules", "status.md"), "# Status\n\nOne sentence. Another one.\n");
     const works = start();
     works.receive({ type: "work.task", task: localTask(75, path) });
     const refused = await ended(75);
     expect(refused).toMatchObject({ kind: "failed", failure: "prepare" });
-    expect(refused.kind === "failed" ? refused.reason : "").toContain("docs/status.md:3:");
+    expect(refused.kind === "failed" ? refused.reason : "").toContain("00_rules/status.md:3:");
     expect(existsSync(join(path, ".superagent2", "locks", "work.lock"))).toBe(false);
   });
 
@@ -164,8 +156,7 @@ describe("a task in a local project", () => {
     const works = start();
     works.receive({ type: "work.task", task: localTask(76, path) });
     const handle = await programs.prompted(1);
-    const run = readdirSync(join(path, "W", "runs")).find((name) => name !== ".gitkeep") ?? "";
-    const roots = [join(path, "W"), join(path, "inputs"), join(path, ".superagent2", "backup", run), taskPaths(home, 76).folder, join(home, "artifacts", "_tasks", "tickets", "t76"), tmpdir()].map((root) => resolve(root));
+    const roots = [join(path, "W"), taskPaths(home, 76).folder, join(home, "artifacts", "_tasks", "tickets", "t76"), tmpdir()].map((root) => resolve(root));
     expect(handle.options.boundary).toEqual({ projectRoot: path, workstreamRoot: join(path, "W"), writeRoots: roots, enforcement: "hook" });
     expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
     expect(handle.settings.environment["SUPERAGENT2_WORKSTREAM_ROOT"]).toBe(join(path, "W"));
@@ -209,13 +200,13 @@ describe("a task in a local project", () => {
     expect(prepared(79)).toContain("Write boundary: check only; Antigravity has no write restriction the runner can set");
   });
 
-  it("refuses a registered folder that is not a Git repository", async () => {
+  it("refuses a registered folder without a declaration", async () => {
     const path = join(realpathSync(scratch), "Plain");
     mkdirSync(path);
     const works = start();
     works.receive({ type: "work.task", task: localTask(73, path) });
     const refused = await ended(73);
-    expect(refused.kind === "failed" ? refused.reason : "").toContain("is not a Git repository");
+    expect(refused.kind === "failed" ? refused.reason : "").toContain("has no .superagent2/project.json");
     expect(readdirSync(path)).toEqual([]);
     expect(events(73).some(({ event }) => event.kind === "phase" && event.phase === "started")).toBe(false);
   });
