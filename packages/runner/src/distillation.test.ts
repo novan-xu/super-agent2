@@ -16,7 +16,7 @@ import {
   projectEditsOf,
 } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { archiveRuns, collectEvidence, proposalFileProblems, withFlowBuiltins } from "./distillation.js";
+import { applyProjectEdits, archiveRuns, collectEvidence, proposalFileProblems, withFlowBuiltins } from "./distillation.js";
 import { advanceFlow, type FlowPlace, type FlowRunState, handbackPath, initialFlowState, nodeFolder } from "./flow-engine.js";
 import type { CommandRunner } from "./local-project-check.js";
 import { finishLocalRun, type LocalRunState, openLocalRun } from "./local-project-run.js";
@@ -203,6 +203,27 @@ describe("the consolidation flow", () => {
 });
 
 describe("applying an accepted proposal", () => {
+  it("replaces a named check, its script and its method rule without changing project verification", () => {
+    const project = join(path, ".superagent2/check.json");
+    const before = readFileSync(project, "utf8");
+    const script = "00_rules/checks/units.mjs";
+    const apply = (unit: string) => {
+      const edits = projectEditsOf({
+        kind: "check", title: "Units", failure: "verify:units | unit mismatch", name: "units", command: `node ${script} ${unit}`,
+        script: { path: script, content: `console.log("${unit}");\n` }, rule: `Use ${unit}.`, evidence: { runs: ["20261001-0900_survey", "20261102-0900_export"], excerpts: [] },
+      }, "W");
+      applyProjectEdits(path, edits!, "owner", "W");
+    };
+    apply("centimetres");
+    apply("millimetres");
+    const method = readFileSync(join(path, "W/00_rules/method.md"), "utf8");
+    expect(method).not.toContain("centimetres");
+    expect(method).toContain("- units: Use millimetres.");
+    expect(readFileSync(join(path, "W", script), "utf8")).toBe('console.log("millimetres");\n');
+    expect(JSON.parse(readFileSync(join(path, "W/00_rules/checks/checks.json"), "utf8"))).toEqual([{ name: "units", command: `node ${script} millimetres` }]);
+    expect(readFileSync(project, "utf8")).toBe(before);
+  });
+
   it("applies the read-only edits as the owner's changes, makes the writable ones in the run, and the run's checks pass", async () => {
     const runs = ["20261001-0900_survey", "20261102-0900_export"];
     const proposals: DistilProposal[] = [

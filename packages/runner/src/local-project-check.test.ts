@@ -296,8 +296,9 @@ describe("the run check", () => {
     const state = await passingRun();
     write(`${eps}/00_rules/checks/plan.mjs`, "process.exit(0);");
     write(`${eps}/00_rules/checks/new.py`, "pass");
+    mkdirSync(join(path, eps, "00_rules/checks/empty"));
     const results = await checkRun(state);
-    expect(failures(results)["writable-paths"]).toHaveLength(2);
+    expect(failures(results)["writable-paths"]).toHaveLength(3);
     expect(results.some((check) => check.name === "deliver:plan")).toBe(false);
   });
 

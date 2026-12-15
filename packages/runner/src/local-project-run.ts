@@ -1,4 +1,5 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readlinkSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   checkReport,
@@ -37,10 +38,11 @@ import {
   RunWorkstream,
   runsFolderOf,
 } from "@super-agent2/protocol";
-import { recordRunnerWrites } from "./local-project-receipts.js";
+import { publishFile } from "./replace-file.js";
+import { clearRunnerWrites, recordRunnerWrites } from "./local-project-receipts.js";
 import { applyProjectEdits } from "./distillation.js";
 import { type CheckOptions, readProjectDeclaration, runCheck } from "./local-project-check.js";
-import { implicitIn, materialiseWorkstream, projectFromText, publishFile } from "./local-project-scaffold.js";
+import { implicitIn, materialiseWorkstream, projectFromText } from "./local-project-scaffold.js";
 import { copySource, hashFile } from "./local-project-sources.js";
 import { z } from "zod";
 
@@ -218,8 +220,10 @@ function manifestPaths(root: string): string[] {
     for (const entry of readdirSync(join(root, folder), { withFileTypes: true })) {
       const path = folder ? `${folder}/${entry.name}` : entry.name;
       if (entry.name === ".git" || isRunnerPath(path) || path === localRunLocksFolder || path === localRunManifestFolder) continue;
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() || entry.isSymbolicLink()) paths.push(path);
+      if (entry.isDirectory()) {
+        if (/^[^/]+\/00_rules\/checks(?:\/|$)/i.test(path)) paths.push(path);
+        visit(path);
+      } else if (entry.isFile() || entry.isSymbolicLink()) paths.push(path);
     }
   };
   visit("");
@@ -236,14 +240,19 @@ export async function manifestOf(root: string, paths: readonly string[], known: 
     } catch {
       continue;
     }
-    if (stat.isSymbolicLink()) throw new Error(`${path}: symbolic links are not supported in a local project.`);
-    if (!stat.isFile()) continue;
+    if (stat.isDirectory()) {
+      entries.push({ path, size: 0, modified: 0, hash: null });
+      continue;
+    }
+    if (!stat.isFile() && !stat.isSymbolicLink()) continue;
     const size = stat.size;
     const modified = stat.mtimeMs;
     const previous = known.get(path);
     let hash: string | null = null;
     if (!inOtherWorkstream(path, workstream) && size <= hashLimit) {
-      hash = !path.includes("/00_rules/checks/") && previous?.size === size && previous.modified === modified && previous.hash !== null ? previous.hash : await hashFile(full);
+      const cached = !path.toLowerCase().includes("/00_rules/checks/") && previous?.size === size && previous.modified === modified && previous.hash !== null;
+      hash = stat.isSymbolicLink() ? createHash("sha256").update("link\0").update(readlinkSync(full)).digest("hex")
+        : cached ? previous.hash : await hashFile(full);
     }
     entries.push({ path, size, modified, hash });
   }
@@ -494,6 +503,7 @@ export async function openLocalRun(given: OpenRun): Promise<OpenedRun> {
       schema: localRunSchemaVersion, run, workstream, hashLimit: manifestHashLimit, files, protected: guarded,
     };
     mkdirSync(join(root, ...localRunManifestFolder.split("/")), { recursive: true });
+    clearRunnerWrites(root, run);
     publishFile(manifestPathOf(root, run), `${JSON.stringify(manifest, null, 2)}\n`);
     const sources: LocalSourceUse[] = [];
     const notes: string[] = [];

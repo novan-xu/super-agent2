@@ -355,6 +355,12 @@ export function insideFolder(path: string, folder: string): boolean {
   return path.toLowerCase().startsWith(`${folder.toLowerCase()}/`);
 }
 
+function deliveryPath(path: string, workstream: RunWorkstream | null): boolean {
+  if (!workstream) return false;
+  const folder = `${workstream.path}/00_rules/checks`;
+  return path.toLowerCase() === folder.toLowerCase() || insideFolder(path, folder);
+}
+
 export function checkRunPaths(project: LocalProjectFileType, run: string, changes: LocalRunChanges, workstream: RunWorkstream | null, implicit: readonly LocalWorkstream[] = []): LocalCheckResult {
   const problems: string[] = [];
   const patterns = runPatterns(project, workstream);
@@ -366,6 +372,10 @@ export function checkRunPaths(project: LocalProjectFileType, run: string, change
       const other = others.find((item) => insideFolder(path, item.path));
       if (other !== undefined) {
         problems.push(`${path}: ${word}, but it belongs to the workstream ${other.id}, and a run changes only its own workstream`);
+        continue;
+      }
+      if (deliveryPath(path, workstream) || insideFolder(path, ".superagent2")) {
+        problems.push(`${path}: ${word}, but it is read-only`);
         continue;
       }
       const appendOnly = patterns.appendOnly.find((pattern) => matchesPattern(path, pattern));
@@ -481,7 +491,7 @@ export async function runCheck(input: RunCheckInput): Promise<LocalCheckResult[]
   const attributed = (path: string) => !approved.has(path);
   const other = {
     added: changes.added.filter(attributed),
-    changed: changes.changed.filter((path) => attributed(path) && !writes.has(resolve(root, path))),
+    changed: changes.changed.filter((path) => attributed(path) && (deliveryPath(path, workstream) || !writes.has(resolve(root, path)))),
     deleted: changes.deleted.filter(attributed),
   };
   const built: LocalCheckResult[] = project === undefined
@@ -489,10 +499,10 @@ export async function runCheck(input: RunCheckInput): Promise<LocalCheckResult[]
     : [checkRunPaths(project, run, other, workstream, implicitIn(root, project))];
   built.push(checkRunRecord(root, run, workstream), checkStatusUpdated(changes, workstream), checkLogUpdated(root, changes, manifest), checkExpectedOutputs(root, run, workstream));
   const paths = [...changes.added, ...changes.changed, ...changes.deleted];
-  if (paths.some((path) => path.startsWith(".superagent2/") && attributed(path))) return built;
+  if (paths.some((path) => insideFolder(path, ".superagent2") && attributed(path))) return built;
   built.push(...await projectCheck(root, options, { workstream, run }));
   built.push(...await checkVerifyScripts(root, run, workstream, declaration.check?.verify ?? [], options));
-  if (workstream && !paths.some((path) => insideFolder(path, `${workstream.path}/00_rules/checks`))) {
+  if (workstream && !paths.some((path) => deliveryPath(path, workstream))) {
     const env = { ...runEnvironment(root, run, workstream), SUPERAGENT2_PROJECT_ROOT: root };
     let checks;
     try {

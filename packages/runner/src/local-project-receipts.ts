@@ -1,11 +1,16 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { localProjectFile, localRunLocksFolder, localRunManifestFolder, LocalRunName } from "@super-agent2/protocol";
 import { z } from "zod";
+import { publishFile } from "./replace-file.js";
 
 const receipts = z.record(z.string(), z.string().nullable());
 const receiptPath = (root: string, run: string) => join(root, localRunManifestFolder, `${run}.writes`);
+
+export function clearRunnerWrites(root: string, run: string): void {
+  rmSync(receiptPath(root, run), { force: true });
+}
 
 function recorded(root: string, run: string) {
   const file = receiptPath(root, run);
@@ -23,13 +28,19 @@ export function recordRunnerWrites(root: string, paths: readonly string[]): void
   if (!existsSync(folder)) return;
   const writes = paths.filter((path) => path === localProjectFile || path.startsWith("_archive/"));
   if (!writes.length) return;
+  const active = readdirSync(folder).filter((name) => name.endsWith(".lock")).flatMap((name) => {
+    try {
+      const { run, ready } = JSON.parse(readFileSync(join(folder, name), "utf8"));
+      const parsed = LocalRunName.safeParse(run);
+      return ready === true && parsed.success ? [parsed.data] : [];
+    } catch {
+      return [];
+    }
+  });
+  if (!active.length) return;
   const changes = Object.fromEntries(writes.map((path) => [path, fingerprint(join(root, path))]));
-  for (const name of readdirSync(folder).filter((file) => file.endsWith(".lock"))) {
-    const lock = join(folder, name);
-    if (!existsSync(lock)) continue;
-    const { run, ready } = JSON.parse(readFileSync(lock, "utf8"));
-    if (!ready || !LocalRunName.safeParse(run).success) continue;
-    writeFileSync(receiptPath(root, run), JSON.stringify({ ...recorded(root, run), ...changes }));
+  for (const run of active) {
+    publishFile(receiptPath(root, run), JSON.stringify({ ...recorded(root, run), ...changes }));
   }
 }
 

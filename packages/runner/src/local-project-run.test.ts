@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkReport, LocalRunRecord, type LocalRunSummary, localRunText } from "@super-agent2/protocol";
@@ -46,6 +46,15 @@ beforeEach(async () => {
 
 afterEach(() => {
   rmSync(root, { recursive: true, force: true });
+});
+
+it.skipIf(process.platform === "win32")("records a link itself without following its target", async () => {
+  const target = join(root, "outside");
+  writeFileSync(target, "initial");
+  symlinkSync(target, join(path, "link"));
+  const state = await opened(83);
+  const entry = readManifest(path, state.run).files.find((item) => item.path === "link");
+  expect(entry?.hash).toBe(createHash("sha256").update("link\0").update(target).digest("hex"));
 });
 
 describe("local project runs", () => {

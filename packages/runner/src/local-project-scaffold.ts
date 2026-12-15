@@ -22,8 +22,7 @@ import {
   workstreamTemplate,
 } from "@super-agent2/protocol";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
-import { replaceFile } from "./replace-file.js";
+import { publishFile } from "./replace-file.js";
 import { recordRunnerWrites } from "./local-project-receipts.js";
 import { absoluteOn } from "./storage.js";
 
@@ -31,18 +30,8 @@ export interface ScaffoldOptions {
   readonly platform: NodeJS.Platform;
 }
 
-export function publishFile(file: string, content: string): void {
-  const temporary = `${file}.${randomUUID()}.new`;
-  try {
-    writeFileSync(temporary, content, { flag: "wx" });
-    replaceFile(temporary, file, content);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
 const legacy = LocalProjectFile.pick({ id: true, name: true, workstreams: true, sources: true, protected: true })
-  .extend({ schema: z.literal(2) }).strip();
+  .extend({ schema: z.literal(2), protected: LocalProjectFile.shape.protected.default([]) }).strip();
 
 export function projectFromText(root: string, text: string, expectedId?: string): LocalProjectFile {
   const current = readLocalProjectFile(text);

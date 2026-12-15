@@ -319,18 +319,15 @@ export function editStage(root: string, edit: ProjectEdit, workstream: string | 
 
 export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], stage: "owner" | "run", workstream: string | null = null): string[] {
   const applied: string[] = [];
+  const checks = edits.filter((edit) => edit.mode === "verify");
+  const delivery = stage === "owner" && checks.length ? (() => {
+    if (!workstream) throw new Error("A delivery check needs a workstream.");
+    const scripts = new Map(readDeliveryChecks(root, workstream).map((script) => [script.name, script]));
+    for (const { name, command } of checks) scripts.set(name, { ...scripts.get(name), name, command });
+    return { path: inside(workstream, deliveryFile), scripts: DeliveryChecks.parse([...scripts.values()]) };
+  })() : undefined;
   for (const edit of edits) {
-    if (editStage(root, edit, workstream) !== stage) continue;
-    if (edit.mode === "verify") {
-      if (!workstream) throw new Error("A delivery check needs a workstream.");
-      const path = inside(workstream, deliveryFile);
-      const scripts = readDeliveryChecks(root, workstream);
-      const previous = scripts.find((script) => script.name === edit.name);
-      const next = DeliveryChecks.parse([...scripts.filter((script) => script !== previous), { ...previous, name: edit.name, command: edit.command }]);
-      writeFileSync(fileOf(root, path), `${JSON.stringify(next, null, 2)}\n`, "utf8");
-      applied.push(path);
-      continue;
-    }
+    if (edit.mode === "verify" || editStage(root, edit, workstream) !== stage) continue;
     if (edit.mode === "delete") {
       const kept = neverDeleted(edit.path);
       if (kept !== undefined) throw new Error(`${edit.path} is ${kept}, which is never deleted.`);
@@ -345,14 +342,14 @@ export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], s
       writeFileSync(file, edit.text, "utf8");
     } else {
       const before = existsSync(file) && statSync(file).isFile() ? readFileSync(file, "utf8") : "";
-      if (before.replace(/\r\n/g, "\n").includes(edit.text.trim())) continue;
+      if (before.replace(/\r\n/g, "\n").split("\n").includes(edit.text.trim())) continue;
       if (edit.path.endsWith("/00_rules/method.md")) {
-        const check = edits.find((item) => item.mode === "verify" && edit.text.startsWith(`- ${item.name}: `));
+        const check = checks.find((item) => edit.text.startsWith(`- ${item.name}: `));
         const heading = "## Delivery checks";
         const index = before.indexOf(heading);
         const advice = index < 0 ? before : before.slice(0, index);
         const rules = index < 0 ? heading : before.slice(index);
-        const updated = check && check.mode === "verify"
+        const updated = check
           ? `${advice}${rules.split("\n").filter((line) => !line.startsWith(`- ${check.name}: `)).join("\n").trimEnd()}\n${edit.text}`
           : `${advice.trimEnd()}\n\n${edit.text}\n${rules}`;
         writeFileSync(file, updated);
@@ -362,6 +359,10 @@ export function applyProjectEdits(root: string, edits: readonly ProjectEdit[], s
       writeFileSync(file, `${before}${before === "" || before.endsWith("\n") ? "" : "\n"}${edit.text}`, "utf8");
     }
     applied.push(edit.path);
+  }
+  if (delivery) {
+    writeFileSync(fileOf(root, delivery.path), `${JSON.stringify(delivery.scripts, null, 2)}\n`, "utf8");
+    applied.push(delivery.path);
   }
   return applied;
 }
