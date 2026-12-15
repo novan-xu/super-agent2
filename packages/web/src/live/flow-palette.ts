@@ -24,7 +24,7 @@ export const destinationTypes = ["project-path", "source-write-back", "transfer"
 
 export function defaultSource(type: FlowInputSource["type"]): FlowInputSource {
   switch (type) {
-    case "project-path": return { type, path: "inputs/file" };
+    case "project-path": return { type, path: "01_inputs/file" };
     case "project-source": return { type, name: "wireframe" };
     case "parameters": return { type, schema: { type: "object" } };
     case "owner": return { type, ask: "Provide the material." };

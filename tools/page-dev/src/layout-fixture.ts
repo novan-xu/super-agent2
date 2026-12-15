@@ -181,17 +181,17 @@ function seedFlows(hub: Hub, project: string, destination: string): void {
   const confirmed: FlowGraph = {
     nodes: [
       { id: "start", kind: "trigger", title: "每周一早上", trigger: { type: "cron", cron: "0 8 * * 1" } },
-      { id: "logs", kind: "input", title: "传感器记录", source: { type: "project-path", path: "inputs/sensor-logs" }, outputs: [{ name: "logs", kind: "folder" }] },
+      { id: "logs", kind: "input", title: "传感器记录", source: { type: "project-path", path: "01_inputs/2026-11-01_sensor-logs" }, outputs: [{ name: "logs", kind: "folder" }] },
       { id: "limits", kind: "input", title: "报警阈值", source: { type: "parameters", schema: { type: "object", properties: { humidity: { type: "number", title: "湿度上限", description: "超过此百分比时报警。", minimum: 0, maximum: 100 } } }, value: { humidity: 85 } }, outputs: [{ name: "limits", kind: "json", schema: { type: "object" } }] },
       {
         id: "analyze", kind: "agent", title: "分析一周数据", prompt: "Summarize the week's sensor logs against the limits and draw the charts.",
         inputs: [{ name: "logs", kind: "folder" }, { name: "limits", kind: "json" }],
         outputs: [{ name: "report", kind: "file" }, { name: "charts", kind: "images" }, { name: "summary", kind: "text" }],
       },
-      { id: "render", kind: "script", title: "生成 PDF", command: "python tools/render_pdf.py", inputs: [{ name: "report", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
-      { id: "verify", kind: "check", title: "检查 PDF", command: "python tools/check_pdf.py", pass: { exitCode: 0 }, inputs: [{ name: "pdf", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
+      { id: "render", kind: "script", title: "生成 PDF", command: "python reports/00_rules/tools/render_pdf.py", inputs: [{ name: "report", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
+      { id: "verify", kind: "check", title: "检查 PDF", command: "python reports/00_rules/checks/check_pdf.py", pass: { exitCode: 0 }, inputs: [{ name: "pdf", kind: "file" }], outputs: [{ name: "pdf", kind: "file" }] },
       { id: "review", kind: "approval", title: "确认图表", summary: "Check the charts before the report goes out.", images: "charts", inputs: [{ name: "charts", kind: "images" }, { name: "summary", kind: "text" }], outputs: [{ name: "summary", kind: "text" }] },
-      { id: "deliver", kind: "output", title: "交付周报", destination: { type: "project-path", path: "deliverables/weekly-report.pdf" }, inputs: [{ name: "pdf", kind: "file" }] },
+      { id: "deliver", kind: "output", title: "交付周报", destination: { type: "project-path", path: "02_outputs/weekly-report.pdf" }, inputs: [{ name: "pdf", kind: "file" }] },
     ],
     edges: [
       { from: { node: "logs", port: "logs" }, to: { node: "analyze", port: "logs" } },
@@ -301,9 +301,9 @@ function seedModules(hub: Hub, project: string): void {
     graph: {
       nodes: [
         { id: "start", kind: "trigger", title: "手动开始", trigger: { type: "manual" } },
-        { id: "facts", kind: "input", title: "房间事实", source: { type: "project-path", path: "inputs/rooms.json" }, outputs: [{ name: "facts", kind: "json" }] },
+        { id: "facts", kind: "input", title: "房间事实", source: { type: "project-path", path: "01_inputs/2026-11-01_rooms/rooms.json" }, outputs: [{ name: "facts", kind: "json" }] },
         { ...moduleNode({ library, id: "facts-sheet", version: "1.0.0", commit: "1".repeat(40) }, versions[0]!, "table"), parameters: { sheet: "Rooms" } },
-        { id: "deliver", kind: "output", title: "交付表格", destination: { type: "project-path", path: "deliverables/rooms.xlsx" }, inputs: [{ name: "sheet", kind: "file" }] },
+        { id: "deliver", kind: "output", title: "交付表格", destination: { type: "project-path", path: "02_outputs/rooms.xlsx" }, inputs: [{ name: "sheet", kind: "file" }] },
       ],
       edges: [
         { from: { node: "facts", port: "facts" }, to: { node: "table", port: "facts" } },
