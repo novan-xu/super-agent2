@@ -268,11 +268,20 @@ describe("the run check", () => {
       { name: "platform", command: "exit 5", platform: process.platform === "win32" ? "macos" : "windows" },
     ]));
     write(`${eps}/00_rules/checks/env.mjs`, [
-      'import { join } from "node:path";',
+      'import assert from "node:assert/strict";',
+      'import { realpathSync } from "node:fs";',
+      'import { isAbsolute, join, relative } from "node:path";',
       'const env = process.env;',
-      'if (env.SUPERAGENT2_WORKSTREAM !== "eps" || env.SUPERAGENT2_WORKSTREAM_ROOT !== process.cwd()) process.exit(1);',
-      'if (join(env.SUPERAGENT2_PROJECT_ROOT, "01_EPS drawings") !== process.cwd()) process.exit(2);',
-      'if (join(process.cwd(), "02_outputs", "runs", env.SUPERAGENT2_RUN) !== env.SUPERAGENT2_RUN_FOLDER) process.exit(3);',
+      'assert.equal(env.SUPERAGENT2_WORKSTREAM, "eps", "SUPERAGENT2_WORKSTREAM must be eps");',
+      'function directory(name, expected, child = "") {',
+      '  const value = env[name];',
+      '  assert.ok(value && isAbsolute(value), `${name} must be absolute, got ${value}`);',
+      '  const actual = join(value, child);',
+      '  assert.equal(relative(realpathSync.native(actual), realpathSync.native(expected)), "", `${name} resolves to the wrong directory: ${actual} vs ${expected}`);',
+      '}',
+      'directory("SUPERAGENT2_WORKSTREAM_ROOT", process.cwd());',
+      'directory("SUPERAGENT2_PROJECT_ROOT", process.cwd(), "01_EPS drawings");',
+      'directory("SUPERAGENT2_RUN_FOLDER", join(process.cwd(), "02_outputs", "runs", env.SUPERAGENT2_RUN));',
     ].join("\n"));
     write(`${eps}/00_rules/checks/plan.mjs`, 'import { existsSync } from "node:fs"; process.exitCode = existsSync("02_outputs/plan.pdf") ? 0 : 4;');
     write(`${stn}/00_rules/checks/checks.json`, JSON.stringify([{ name: "other", command: "exit 2" }]));
