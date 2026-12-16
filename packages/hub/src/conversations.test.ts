@@ -374,6 +374,34 @@ describe("the hub's tools for the brain", () => {
 });
 
 describe("conversations for the page", () => {
+  it("counts only visible incoming messages and broadcasts forward-only reads to both devices", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const topic = service.create().id;
+    const other = service.create().id;
+    const preview = () => service.get(topic)!.preview!;
+    service.writePromptNotice("initial", topic, "First");
+    const first = preview().incoming;
+    service.markRead(topic, first);
+    service.writePromptNotice("elsewhere", other, "Other");
+    service.send(topic, "Owner");
+    service.writeMailReview("private", topic, "Hidden");
+    service.writePromptNotice("next", topic, "Second");
+    expect(preview().unread).toBe(1);
+    service.writePromptNotice("another", other, "Other again");
+    service.writePromptNotice("last", topic, "Third");
+    expect(preview().unread).toBe(2);
+    const phone = await pageSocket(running);
+    const desktop = await pageSocket(running);
+    phone.socket.send(JSON.stringify({ type: "topic.read", conversation: topic, through: preview().incoming }));
+    for (const { received, socket } of [phone, desktop]) {
+      await until(() => received.some((event) => event.type === "conversation" && event.conversation.id === topic && event.conversation.preview?.unread === 0), socket);
+    }
+    service.markRead(topic, first);
+    expect(preview().unread).toBe(0);
+    expect(service.get(other)?.preview?.unread).toBe(2);
+  });
+
   it("creates a scoped topic and returns its latest visible summary without starting a turn", async () => {
     const running = await start();
     const headers = { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" };
@@ -386,11 +414,11 @@ describe("conversations for the page", () => {
     running.conversations.send(conversation.id, "  The first message  ", []);
     running.conversations.writeMailReview("hidden-preview", conversation.id, "Private prompt");
     expect(running.conversations.list()).toContainEqual(expect.objectContaining({
-      id: conversation.id, preview: { text: "The first message", at: expect.any(Number), incoming: 0, awaitingAnswer: false },
+      id: conversation.id, preview: { text: "The first message", at: expect.any(Number), incoming: 0, unread: 0, awaitingAnswer: false },
     }));
     running.conversations.writePromptNotice("visible-preview", conversation.id, "  Ready\nfor review ");
     expect(running.conversations.list()).toContainEqual(expect.objectContaining({
-      id: conversation.id, preview: { text: "Ready for review", at: expect.any(Number), incoming: expect.any(Number), awaitingAnswer: false },
+      id: conversation.id, preview: { text: "Ready for review", at: expect.any(Number), incoming: expect.any(Number), unread: 1, awaitingAnswer: false },
     }));
   });
 

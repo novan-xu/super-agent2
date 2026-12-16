@@ -16,7 +16,7 @@ it("renders only the open repository with its status", () => {
   const running = ticket(1, { repository: "org/running", state: "working", work: workStatus() });
   const pending = ticket(2, { repository: "org/waiting" });
   const waiting = { ...initialWaiting, cards: [startCard(2, { ticket: pending })] };
-  const summary = (project: Project) => summarize(project, [], [running, pending], waiting, new Set(), () => 0);
+  const summary = (project: Project) => summarize(project, [], [running, pending], waiting, new Set());
   const html = renderToStaticMarkup(<RepositoryTabs projects={[
     { id: "org/legacy", label: "org/legacy", pinned: true },
     { id: "org/running", label: "Running", pinned: true },
@@ -33,18 +33,17 @@ it("renders only the open repository with its status", () => {
 
 it("sums unread messages, working and waiting topics over a repository and keeps Daily apart", () => {
   const topics = [
-    topic("one", "org/code", { preview: { text: "older", at: 5, incoming: 4, awaitingAnswer: false } }),
-    topic("two", "org/code", { state: "working", preview: { text: "newer", at: 9, incoming: 2, awaitingAnswer: false } }),
+    topic("one", "org/code", { preview: { text: "older", at: 5, incoming: 1000, unread: 4, awaitingAnswer: false } }),
+    topic("two", "org/code", { state: "working", preview: { text: "newer", at: 9, incoming: 1000, unread: 2, awaitingAnswer: false } }),
     topic("asks", "org/code", { pendingQuestions: [{ id: "q" }] as never }),
-    topic("gone", "org/code", { topicState: "archived", preview: { text: "archived", at: 20, incoming: 7, awaitingAnswer: false } }),
-    topic("home", null, { preview: { text: "personal", at: 3, incoming: 1, awaitingAnswer: false } }),
+    topic("gone", "org/code", { topicState: "archived", preview: { text: "archived", at: 20, incoming: 1000, unread: 7, awaitingAnswer: false } }),
+    topic("home", null, { preview: { text: "personal", at: 3, incoming: 1000, unread: 1, awaitingAnswer: false } }),
   ];
-  const unread = (item: Conversation) => item.preview?.incoming ?? 0;
-  const code = summarize("ORG/CODE", topics, [], initialWaiting, new Set(), unread);
+  const code = summarize("ORG/CODE", topics, [], initialWaiting, new Set());
   expect(code).toMatchObject({ unread: 6, working: true, waiting: true, tickets: 0 });
   expect(code.latest?.id).toBe("two");
-  expect(summarize(null, topics, [], initialWaiting, new Set(), unread)).toMatchObject({ unread: 1, working: false, waiting: false });
-  expect(summarize(undefined, topics, [], initialWaiting, new Set(), unread).unread).toBe(6);
+  expect(summarize(null, topics, [], initialWaiting, new Set())).toMatchObject({ unread: 1, working: false, waiting: false });
+  expect(summarize(undefined, topics, [], initialWaiting, new Set()).unread).toBe(6);
 });
 
 it("opens local projects as closable tabs with a local mark", () => {
@@ -69,13 +68,13 @@ it("shows a selected repository that is not pinned as a closable tab", () => {
 
 it("lights the tab of the project whose conversation requested a held command", () => {
   const waiting = { ...initialWaiting, cards: [holdCard("met", { project: "local:met" })] };
-  const waitingIn = (project: Project) => summarize(project, [], [], waiting, new Set(), () => 0).waiting;
+  const waitingIn = (project: Project) => summarize(project, [], [], waiting, new Set()).waiting;
   expect(waitingIn("local:met")).toBe(true);
   expect(waitingIn("LOCAL:MET")).toBe(true);
   expect(waitingIn(undefined)).toBe(true);
   expect(waitingIn("org/one")).toBe(false);
   expect(waitingIn(null)).toBe(false);
   const daily = { ...initialWaiting, cards: [holdCard("home")] };
-  expect(summarize(null, [], [], daily, new Set(), () => 0).waiting).toBe(true);
-  expect(summarize("local:met", [], [], daily, new Set(), () => 0).waiting).toBe(false);
+  expect(summarize(null, [], [], daily, new Set()).waiting).toBe(true);
+  expect(summarize("local:met", [], [], daily, new Set()).waiting).toBe(false);
 });

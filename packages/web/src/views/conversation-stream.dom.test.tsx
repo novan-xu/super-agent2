@@ -976,9 +976,21 @@ it("opens an unscoped old daily topic link and keeps its entry anchor", async ()
   expect(host.querySelector(".conv .repository-filter")).toBeNull();
 });
 
+it("marks the visible topic through its incoming position only when the page becomes visible", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const conversation = { ...topics[1]!, preview: { text: "Hello", incoming: 501, unread: 2, awaitingAnswer: false } };
+  await open(`/code/${conversation.id}`);
+  await act(async () => TestSocket.current.deliver({ type: "topic.detail", requested: conversation.id, conversation, turns: [], entries: [] }));
+  const reads = () => TestSocket.current.messages.filter((message) => message.type === "topic.read");
+  expect(reads()).toEqual([]);
+  hidden.mockReturnValue(false);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(reads()).toEqual([{ type: "topic.read", conversation: conversation.id, through: 501 }]);
+});
+
 it("sorts the topic picker by recency, searches previews and keeps archived topics apart", async () => {
   const older = { ...topics[1]!, updatedAt: at - 1 };
-  const newer = { ...topics[2]!, repository: older.repository, preview: { text: "温室巡检结果", incoming: 5, awaitingAnswer: true } };
+  const newer = { ...topics[2]!, repository: older.repository, preview: { text: "温室巡检结果", incoming: 5000, unread: 5, awaitingAnswer: true } };
   const archived = { ...older, id: "archived", title: "Archived", topicState: "archived" };
   vi.stubGlobal("fetch", vi.fn(async (path: string) => path === "/api/conversations?all=1"
     ? Response.json({ conversations: [older, archived, newer], repositories, brain: { linked: true } })
@@ -1004,6 +1016,9 @@ it("sorts the topic picker by recency, searches previews and keeps archived topi
   expect(first.querySelector(".sr-only")?.textContent).toBe(`${text("conversation.waitingOwner")}，${text("conversation.unread")}`);
   expect(first.querySelector(".agent-role-badge")).toBeNull();
   expect(first.querySelector(".topic-actions-button")).not.toBeNull();
+  await act(async () => TestSocket.current.deliver({ type: "conversation", conversation: { ...newer, preview: { ...newer.preview, unread: 0 } } }));
+  expect(first.querySelector(".agent-row-agent-status-unread")).toBeNull();
+  expect(row.querySelector(".agent-row-agent-status-unread")).toBeNull();
   await act(async () => picker.querySelector<HTMLElement>('[role="tab"][data-key="archived"]')!.click());
   expect(titles()).toEqual(["Archived"]);
   await act(async () => picker.querySelector<HTMLElement>('[role="tab"][data-key="any"]')!.click());

@@ -8,6 +8,10 @@ function pick(current: Conversation | undefined, incoming: Conversation, ties: b
   if (current === undefined || incoming.updatedAt > current.updatedAt || (ties && incoming.updatedAt === current.updatedAt)) {
     return incoming;
   }
+  if (incoming.updatedAt === current.updatedAt && current.preview && incoming.preview
+    && current.preview.incoming === incoming.preview.incoming && incoming.preview.unread < current.preview.unread) {
+    return { ...current, preview: { ...current.preview, unread: incoming.preview.unread } };
+  }
   return current;
 }
 

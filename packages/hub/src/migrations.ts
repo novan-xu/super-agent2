@@ -2017,6 +2017,19 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX active_phone ON ticket_attempts(phone_serial) WHERE phone_serial IS NOT NULL AND state IN ('preparing', 'running');
     `,
   },
+  {
+    version: 111,
+    sql: `
+      CREATE TABLE topic_reads (
+        conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+        read_seq INTEGER NOT NULL
+      );
+      INSERT INTO topic_reads (conversation_id, read_seq)
+        SELECT conversation_id, max(stream_seq) FROM conversation_entries
+        WHERE hidden = 0 AND kind IN ('text', 'notice', 'delivery', 'question', 'chains')
+        GROUP BY conversation_id;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

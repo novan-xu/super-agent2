@@ -147,6 +147,8 @@ export class PageController {
     }
   }
 
+  readonly markRead = (conversation: string, through: number) => this.socket.markRead(conversation, through);
+
   loadOlderStream(): void {
     const { status, stream } = this.store.getState();
     if (status === "open" && !stream.loading && stream.before !== null) {

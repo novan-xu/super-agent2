@@ -18,6 +18,26 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
+  it("seeds read marks at the last visible incoming entry on upgrade", () => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 111) });
+    prior.connection.exec(`
+      INSERT INTO conversations (id, title, state, created_at, updated_at) VALUES ('c', 'Topic', 'idle', 1, 1);
+      INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq, hidden) VALUES
+        ('a', 'c', 1, 'text', '{}', 1, 10, 0),
+        ('b', 'c', 2, 'notice', '{}', 2, 42, 0),
+        ('d', 'c', 3, 'owner', '{}', 3, 43, 0),
+        ('e', 'c', 4, 'notice', '{}', 4, 44, 1);
+    `);
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT * FROM topic_reads").all()).toEqual([{ conversation_id: "c", read_seq: 42 }]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it("disables allowance reads only for the existing macbook-air during upgrade", () => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 109) });

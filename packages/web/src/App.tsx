@@ -653,7 +653,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           openStream={openStream}
           phoneHeaderAction={remoteReturn}
           transferContent={inTransfer ? (transferAvailable ? <TransferView phone={!desktop} headerAction={remoteReturn} /> : <div className="page"><p className="empty">{transferAvailable === false ? text("transfer.unavailable") : null}</p></div>) : undefined}
-          browser={{ visible, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
+          browser={{ visible, markRead: controller.markRead, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
             repositoryLabel: (repository) => projectLabel(repository, workProjects),
             projects: workProjects, selected: codeSelection, projectHref, choose: selectProject, pin: pinProject,
             order: (projects) => controller.setRepositoryOrder(projects), creations: projectCreations }}
