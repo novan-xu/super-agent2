@@ -24,6 +24,7 @@ import {
   StuckFrom,
   TicketRound,
   type TicketStuck,
+  BrainMachine,
   ChosenBy,
   type Difficulty,
   GeneratedText,
@@ -115,6 +116,13 @@ export interface TicketDescription {
   readonly kind: TicketKind;
   readonly difficulty: Difficulty | null;
   readonly platform: Platform | null;
+}
+
+export interface MachineSettings {
+  readonly machine?: string | undefined;
+  readonly machineReason?: GeneratedText | undefined;
+  readonly machineConstraint?: BrainMachine["constraint"] | undefined;
+  readonly ownerEngine?: ProgramId | undefined;
 }
 
 export interface DefaultsStatement {
@@ -230,7 +238,7 @@ export interface TicketWrites {
   touched(id: number): void;
   state(id: number, statement: DefaultsStatement): void;
   forgetDefaults(id: number): void;
-  pins(id: number, settings: { machine?: string | undefined; ownerEngine?: ProgramId | undefined; platform: Platform | null; kind: TicketKind }): void;
+  pins(id: number, settings: MachineSettings & { platform: Platform | null; kind: TicketKind }): void;
   inheritPins(id: number, from: Ticket): void;
   ownerChoice(id: number, choice: OwnerChoice): void;
   choose(id: number, chosen: ChosenRun): void;
@@ -306,6 +314,7 @@ const TicketRow = z.object({
   form: z.string(),
   required_machine: z.string().nullable(),
   deployment_targets: z.string().nullable(),
+  brain_machine: z.string().nullable(),
   machine_pinned: z.union([z.literal(0), z.literal(1)]),
   engine_pin: z.string().nullable(),
   repository: z.string().nullable(),
@@ -754,8 +763,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     "UPDATE tickets SET kind = ?, difficulty = ?, difficulty_reason_en = ?, difficulty_reason_zh = ?, platform = ?, brain_engine = NULL WHERE id = ?",
   );
   const clearDefaults = connection.prepare(
-    "UPDATE tickets SET difficulty_reason_en = NULL, difficulty_reason_zh = NULL, brain_engine = NULL, owner_machine = NULL, owner_engine = NULL, owner_model = NULL, owner_effort = NULL WHERE id = ?",
+    "UPDATE tickets SET difficulty_reason_en = NULL, difficulty_reason_zh = NULL, brain_engine = NULL, brain_machine = NULL, owner_machine = NULL, owner_engine = NULL, owner_model = NULL, owner_effort = NULL WHERE id = ?",
   );
+  const updateBrainMachine = connection.prepare("UPDATE tickets SET brain_machine = ? WHERE id = ?");
   const updatePins = connection.prepare("UPDATE tickets SET required_machine = ?, machine_pinned = ?, engine_pin = ? WHERE id = ?");
   const updateOwnerChoice = connection.prepare("UPDATE tickets SET owner_machine = ?, owner_engine = ?, owner_model = ?, owner_effort = ? WHERE id = ?");
   const updateChosen = connection.prepare("UPDATE tickets SET machine = ?, engine = ?, model = ?, effort = ?, chosen_by = ?, chosen_at = ? WHERE id = ?");
@@ -837,6 +847,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       platform: value.platform,
       requiredMachine: value.required_machine,
       ...(value.deployment_targets === null ? {} : { deploymentTargets: parsedJson(value.deployment_targets) }),
+      ...(value.brain_machine === null ? {} : { brainMachine: BrainMachine.parse(parsedJson(value.brain_machine)) }),
       machinePinned: value.machine_pinned === 1,
       enginePin: ProgramId.optional().parse(value.engine_pin ?? undefined),
       commitRef: task?.commitRef ?? null,
@@ -1372,28 +1383,45 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       },
       pins: (id, settings) => {
         const ticket = existing(id);
-        const required = settings.machine ?? ticket.requiredMachine;
-        const pinned = ticket.machinePinned === true || (settings.machine !== undefined && ticket.requiredMachine === null);
+        const fromBrain = settings.machineReason !== undefined || settings.machineConstraint !== undefined;
+        const brain = fromBrain ? BrainMachine.safeParse({
+          name: settings.machine, reason: settings.machineReason, constraint: settings.machineConstraint ?? "soft",
+        }) : undefined;
+        if (brain && !brain.success) throw new TicketError("Give a machine and a one-line machineReason in English and Chinese.");
+        const ownerMachine = fromBrain ? undefined : settings.machine;
+        const required = ownerMachine ?? ticket.requiredMachine;
+        const pinned = ticket.machinePinned === true || (ownerMachine !== undefined && ticket.requiredMachine === null);
+        const selection = pinned ? required : settings.machine ?? ticket.brainMachine?.name ?? required;
         const engine = settings.ownerEngine ?? ticket.enginePin;
         if (engine === "antigravity" && settings.kind !== "writing") {
           throw new TicketError("Antigravity is available only for writing tasks.");
         }
-        if (settings.machine !== undefined && !pinned && settings.machine !== ticket.requiredMachine) {
+        if (settings.machine !== undefined && !pinned && ticket.requiredMachine !== null && settings.machine !== ticket.requiredMachine) {
           throw new TicketError(`This ticket requires machine ${ticket.requiredMachine}.`);
         }
-        if (required !== null && ticket.deploymentTargets !== undefined && !ticket.deploymentTargets.includes(required)) {
+        if (selection !== null && ticket.deploymentTargets !== undefined && !ticket.deploymentTargets.includes(selection)) {
           throw new TicketError(`This deployment can run only on ${ticket.deploymentTargets.join(", ")}.`);
         }
-        if (settings.machine !== undefined || pinned) {
-          const machine = options.machines?.().find((entry) => entry.name === required);
+        if (settings.machine !== undefined || pinned || ticket.brainMachine) {
+          const machine = options.machines?.().find((entry) => entry.name === selection);
           if (machine === undefined && settings.machine !== undefined) {
-            throw new TicketError(`Machine ${required} is not registered.`);
+            throw new TicketError(`Machine ${selection} is not registered.`);
           }
           const platform = machine?.report?.platform ?? (machine?.system === "macos" ? "darwin" : machine?.system === "windows" ? "win32" : machine?.system ?? undefined);
           const wanted = ticket.deploymentTargets === undefined ? settings.platform : ticket.platform;
           if (platform !== undefined && wanted !== null && !fitsPlatform(wanted, platform)) {
-            throw new TicketError(`Machine ${required} does not match platform ${wanted}.`);
+            throw new TicketError(`Machine ${selection} does not match platform ${wanted}.`);
           }
+        }
+        if (ownerMachine !== undefined && !pinned) {
+          writes.ownerChoice(id, { ...ticket.ownerChoice, machine: ownerMachine });
+        }
+        if (brain && !pinned) {
+          updateBrainMachine.run(JSON.stringify(brain.data), id);
+          touch(id);
+        } else if (ownerMachine !== undefined && ticket.brainMachine) {
+          updateBrainMachine.run(null, id);
+          touch(id);
         }
         if (required !== ticket.requiredMachine || pinned !== (ticket.machinePinned === true) || engine !== ticket.enginePin) {
           updatePins.run(required, pinned ? 1 : 0, engine ?? null, id);
@@ -1411,7 +1439,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         const { machine, engine, model, effort } = from.ownerChoice;
         writes.ownerChoice(id, {
           ...ticket.ownerChoice,
-          ...(copyMachine ? { machine } : {}),
+          ...(copyMachine || (from.brainMachine && machine !== null) ? { machine } : {}),
           ...(from.enginePin === undefined ? {} : { engine, model, effort }),
         });
       },

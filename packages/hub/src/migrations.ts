@@ -2060,6 +2060,10 @@ export const migrations: readonly Migration[] = [
         GROUP BY conversation_id;
     `,
   },
+  {
+    version: 113,
+    sql: "ALTER TABLE tickets ADD COLUMN brain_machine TEXT;",
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

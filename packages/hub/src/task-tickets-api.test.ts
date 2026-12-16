@@ -470,6 +470,21 @@ describe("a deployment with several eligible machines", () => {
     expect(tasksSent(runners.get(name)!.sent, ticket.id)).toHaveLength(1);
   });
 
+  it("dispatches to the brain's credentialed target even when another listed machine has more slots", async () => {
+    const started = await start([pc, mini, air, outside]);
+    const { running, runners } = started;
+    const ticket = await open(started);
+    const select = (machine: string) => callBrainTool(running, "choose_defaults", { chains: [{
+      ticket: ticket.code, kind: "operation", difficulty: "standard", reason: ticket.summary, platform: "any",
+      machine, machineConstraint: "hard", machineReason: { en: "Only this Mac has NAS access.", zh: "只有这台 Mac 能访问 NAS。" },
+    }] });
+    expect((await select("outside")).isError).toBe(true);
+    expect((await select("mac-mini")).isError).toBe(false);
+    await approve(running, ticket);
+    expect(tasksSent(runners.get("mac-mini")!.sent, ticket.id)).toHaveLength(1);
+    expect(current(running, ticket.id)).toMatchObject({ machine: "mac-mini", chosenBy: { machine: "brain" } });
+  });
+
   it("prefers a listed, normal-load machine that offers the requested engine and model", async () => {
     const started = await start([pc, mini, { ...air, programs: [] }, outside]);
     const { running, runners } = started;

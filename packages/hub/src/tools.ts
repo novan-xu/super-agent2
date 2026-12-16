@@ -216,6 +216,8 @@ const MaterialArgument = z.object({
 const TaskArguments = z.strictObject({
   mode: TaskDeliveryMode.optional(),
   machine: MachineName.optional(),
+  machineReason: GeneratedText.optional(),
+  machineConstraint: z.enum(["hard", "soft"]).optional(),
   ownerEngine: ProgramId.optional(),
   reason: GeneratedText.optional(),
   engine: CodeEngineChoice.optional(),
@@ -290,6 +292,8 @@ const DefaultsArgument = z.object({
   reason: GeneratedText,
   platform: Platform,
   machine: MachineName.optional(),
+  machineReason: GeneratedText.optional(),
+  machineConstraint: z.enum(["hard", "soft"]).optional(),
   ownerEngine: ProgramId.optional(),
 });
 
@@ -314,7 +318,9 @@ const generatedSchema = (what: string) => ({
 const phoneRequirement = { type: "boolean", description: "Needs a desktop with an Android phone attached over USB for adb" };
 
 const pinArguments = {
-  machine: { type: "string", description: "Machine explicitly requested by the owner. Wait for this machine if busy or offline." },
+  machine: { type: "string", description: "Choose for every task or lane from dependencies, credentials, devices, logins, deployment targets, load, capacity and quota. Include machineReason unless recording the owner's explicit machine pin." },
+  machineReason: generatedSchema("one-line reason for your machine choice. Omit only for a machine explicitly named by the owner"),
+  machineConstraint: { type: "string", enum: ["hard", "soft"], description: "Use hard with machineReason to wait for unique access or hardware. Soft (default) asks you to reconsider if unavailable." },
   ownerEngine: { type: "string", enum: ProgramId.options, description: "Provider explicitly requested by the owner. Wait for it if unavailable." },
 };
 
@@ -501,7 +507,7 @@ function defaultsDefinitions() {
     {
       name: "read_allowance",
       title: "Read provider allowances",
-      description: "Read subscription quotas, DeepSeek balance, unavailable providers and online machines' CPU and GPU load and worker capacity.",
+      description: "Read subscription quotas, DeepSeek balance, unavailable providers and online machines' USB phones, Pen, program sign-ins, CPU and GPU load and worker capacity.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
     },
     {
@@ -516,7 +522,7 @@ function defaultsDefinitions() {
       description: [
         "Give each issue's difficulty for code chains and one difficulty for a task.",
         "Use mechanical for fixed procedures, standard for bounded work, and complex for cross-module, state, concurrency or open design work.",
-        "Writing defaults to Antigravity. Other work follows the owner's worker order. Set machine or ownerEngine only for an explicit owner request. Pins apply to the whole ticket and survive restating its defaults.",
+        "Writing defaults to Antigravity. Other work follows the owner's worker order. Choose machine with machineReason per lane. On a start notice recheck read_allowance, read_ticket and restate the same defaults with a revised machine choice. Only pin ownerEngine on explicit request.",
       ].join(" "),
       inputSchema: {
         type: "object",
@@ -577,7 +583,7 @@ function statedText(outcome: StateOutcome, defaults: StartDefaults, scheduled: b
     return { text: outcome.reason, isError: true };
   }
   const lines = outcome.tickets.map((ticket) => `Ticket ${ticketReference(ticket)}: ${ticket.kind}, ${ticket.difficulty ?? "?"}, ${ticket.platform ?? "?"}. ${pinText(ticket)}${choiceText(defaults.resolve(ticket))}${laneStatus(ticket)}`);
-  if (outcome.tickets.some((ticket) => !ticket.lane)) lines.push(scheduled ? "The hub will use these defaults when it starts the scheduled work after this turn." : "The owner sees these on the cards in 工作台 and can change them before the start.");
+  if (outcome.tickets.some((ticket) => ticket.state === "pending" && !ticket.lane)) lines.push(scheduled ? "The hub will use these defaults when it starts the scheduled work after this turn." : "The owner sees these on the cards in 工作台 and can change them before the start.");
   return { text: lines.join("\n") };
 }
 
@@ -1328,6 +1334,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const opened = await tools.tasks.open({
           mode: parsed.data.mode,
           machine: parsed.data.machine,
+          machineReason: parsed.data.machineReason,
+          machineConstraint: parsed.data.machineConstraint,
           ownerEngine: parsed.data.ownerEngine,
           reason: parsed.data.reason,
           phone: parsed.data.phone,

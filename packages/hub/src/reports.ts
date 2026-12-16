@@ -1,4 +1,4 @@
-import { noProgramsReason, programIsConfigured, type ProgramsProbe, ticketProject, ticketReference } from "@super-agent2/protocol";
+import { attachedPhone, noProgramsReason, programIsConfigured, type ProgramsProbe, ticketProject, ticketReference } from "@super-agent2/protocol";
 import { type CommandRecord, deploymentFile, type LoopFailureKind, type MachineStatus, mergedIssueNumbers, openIssueNumbers, openPullRequest, type ProviderUnavailable, requiredMachineFor, type StartChoice, type Subscription, type Subscriptions, type Ticket, type TicketDecision, type TicketMove, type TicketWait } from "@super-agent2/protocol";
 import { durationWords, overrunFactor } from "./pipeline-times.js";
 import type { WaitedFor } from "./verification.js";
@@ -307,9 +307,12 @@ export function ticketReport(ticket: Ticket, moves: readonly TicketMove[] = []):
 
 export function pinText(ticket: Ticket): string {
   const pins = [];
-  if (ticket.machinePinned === true) pins.push(`machine ${requiredMachineFor(ticket)}`);
+  const owner = ticket.ownerChoice.machine ?? (ticket.machinePinned ? ticket.requiredMachine : null);
+  if (owner !== null) pins.push(`machine ${owner}`);
   if (ticket.enginePin !== undefined) pins.push(`engine ${ticket.ownerChoice.engine ?? ticket.enginePin}`);
-  return pins.length === 0 ? "" : `Pinned by the owner's request: ${pins.join(" and ")}. `;
+  const brain = owner === null ? ticket.brainMachine : undefined;
+  const selected = brain ? `Brain chose ${brain.name} (${brain.constraint}): ${brain.reason.en} ` : "";
+  return selected + (pins.length === 0 ? "" : `Pinned by the owner's request: ${pins.join(" and ")}. `);
 }
 
 export function choiceText(choice: StartChoice): string {
@@ -392,8 +395,13 @@ export function allowanceReport(subscriptions: Subscriptions, machines: readonly
       ? `loaded${load.since == null ? "" : ` since ${new Date(load.since).toISOString()}`}`
       : load === undefined ? "normal (load reporting unavailable)" : "normal";
     const sampled = load === undefined ? "" : `, sampled at ${new Date(load.sampledAt).toISOString()}`;
-    const programs = report.programs.filter(programIsConfigured).map((program) => program.id);
-    lines.push(`Machine ${name} (${report.platform}), ${report.slots.free} free slot(s), CPU ${percent(load?.cpuPercent)} (own ${percent(load?.ownCpuPercent)}), GPU ${percent(load?.gpuPercent)}, ${state}${sampled}: ${programs.join(", ") || `no programs (${noProgramsReason(report.programs)})`}${programsProbeNote(report.programsProbe)}`);
+    const programs = report.programs.some(programIsConfigured) ? report.programs.map((program) => {
+      const status = !program.installed ? "not installed" : program.signedIn === false ? "signed out"
+        : program.signedIn ? "signed in" : "login unknown";
+      return `${program.id} (${status}${program.installed && program.problem ? ", problem" : ""})`;
+    }) : [];
+    const devices = [attachedPhone(report) && "USB phone", report.pen && "Pen"].filter(Boolean);
+    lines.push(`Machine ${name} (${report.platform}), ${report.slots.free} free slot(s), CPU ${percent(load?.cpuPercent)} (own ${percent(load?.ownCpuPercent)}), GPU ${percent(load?.gpuPercent)}, ${state}${sampled}: ${programs.join(", ") || `no programs (${noProgramsReason(report.programs)})`}${programsProbeNote(report.programsProbe)}; capacity ${report.slots.total}${devices.length ? `, ${devices.join(", ")}` : ""}`);
   }
   return lines.join("\n");
 }
