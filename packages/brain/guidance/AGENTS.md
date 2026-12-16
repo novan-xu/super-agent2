@@ -144,7 +144,9 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Use this output for the final replacement so the runner can present the changed files, check for conflicts and keep backups.
 - Only when the owner explicitly requests Lark delivery in a flow, connect one required text input to an output with destination `{"type":"lark"}`.
   Set its optional `title` to override the flow title and supply the complete owner-facing report as text.
-  The NAS bot handles private delivery after handoff.
+  Omit `channel` for private delivery or set it to `mail`, `briefing` or `automation` as requested.
+  A brain schedule can send its reply to one such output and always keeps the topic reply.
+  For `propose_schedule`, pass the settings in `lark` without the type field.
   Never forward other notifications or use this for ad hoc replies.
 - When drafting a flow, ask the owner what goes in and what must come out, and name each input and output port with its kind.
 - When designing or revising a flow, give settings the owner is likely to adjust, such as times, thresholds, targets, and report format or destination, their own nodes and put the adjustable values at the top of each node.

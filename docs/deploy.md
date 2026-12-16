@@ -578,5 +578,8 @@ The production deploy script mounts that directory into the hub when present and
 Other instances and installations without the directory leave intake disabled.
 Set `HUB_PUBLIC_URL` in the hub environment to the public HTTPS origin to include a link to the run ticket.
 Only an explicit `{"type":"lark"}` output sends its single required text input, with an optional `title` overriding the flow title.
-A successful node records handoff to the bot inbox, which handles private delivery and deduplication.
+Deploy a channel-aware bot before enabling named channels or mail intake.
+Inbox JSON contains `source`, `id`, `title`, `text`, optional `link` and optional `channel` (`mail`, `briefing` or `automation`).
+Omitting the channel preserves private delivery.
+The bot deduplicates by ID and handles delivery after handoff.
 A missing or unwritable inbox or a JSON envelope over 4 MiB fails that node while other outputs continue.

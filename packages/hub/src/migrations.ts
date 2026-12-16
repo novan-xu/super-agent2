@@ -2085,6 +2085,10 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX batch_deployment ON batches(deployment_ticket);
     `,
   },
+  {
+    version: 116,
+    sql: "ALTER TABLE schedule_runs ADD COLUMN lark TEXT;",
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

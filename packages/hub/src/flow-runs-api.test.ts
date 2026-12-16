@@ -133,7 +133,7 @@ describe("flow runs", () => {
     const plan = hub.flowRuns.plan(run.ticket)!;
     const output = plan.definition.graph.nodes.find((node) => node.id === "notify");
     if (output?.kind !== "output") throw new Error("Missing output");
-    output.destination = { type: "lark", title: "Daily update" };
+    output.destination = { type: "lark", title: "Daily update", channel: "automation" };
     const inbox = join(dataDir, "inbox");
     mkdirSync(inbox);
     expect(handOffLark(run.ticket, "notify", "Report", plan)).toMatchObject({ state: "failed", note: expect.stringContaining("not configured") });
@@ -143,6 +143,7 @@ describe("flow runs", () => {
     const [file] = readdirSync(inbox);
     const message = JSON.parse(readFileSync(join(inbox, file!), "utf8"));
     expect(message.title).toBe("Daily update");
+    expect(message.channel).toBe("automation");
     expect(message.link).toBeUndefined();
     expect(handOffLark(run.ticket, "notify", "Report", plan, inbox).state).toBe("done");
     expect(readdirSync(inbox)).toEqual([file]);

@@ -209,7 +209,12 @@ function DestinationFields({ destination, change }: { readonly destination: Flow
       change={(type) => change(defaultDestination(type))} />
     {destination.type === "source-write-back" ? <TextField label={text("flows.field.sourceName")} value={destination.name} commit={(name) => change({ type: "source-write-back", name: name.trim() })} /> : null}
     {destination.type === "project-path" ? <TextField label={text("flows.field.path")} value={destination.path} commit={(path) => change({ type: "project-path", path })} /> : null}
-    {destination.type === "lark" ? <TextField label={text("flows.field.larkTitle")} value={destination.title ?? ""} commit={(title) => change({ type: "lark", ...optional("title", title) })} /> : null}
+    {destination.type === "lark" ? <>
+      <Choice label={text("flows.field.larkChannel")} value={destination.channel ?? "private"} options={["private", "mail", "briefing", "automation"] as const}
+        labelOf={(channel) => text(`flows.channel.${channel}`)}
+        change={(channel) => change({ type: "lark", ...optional("title", destination.title ?? ""), ...(channel === "private" ? {} : { channel }) })} />
+      <TextField label={text("flows.field.larkTitle")} value={destination.title ?? ""} commit={(title) => change({ type: "lark", channel: destination.channel, ...optional("title", title) })} />
+    </> : null}
     {destination.type === "mail-draft" ? <>
       <TextField label={text("flows.field.to")} value={destination.to ?? ""} commit={(to) => change({ type: "mail-draft", ...optional("subject", destination.subject ?? ""), ...optional("to", to) })} />
       <TextField label={text("flows.field.subject")} value={destination.subject ?? ""} commit={(subject) => change({ type: "mail-draft", ...optional("to", destination.to ?? ""), ...optional("subject", subject) })} />

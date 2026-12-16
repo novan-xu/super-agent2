@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { text } from "@super-agent2/catalog";
-import { flowStepOutputLanguage, openTicketStates, ScheduleFields, ScheduleState, TicketState, type ScheduleList, type ScheduleRun, type ScheduleAction, type ScheduleRecurrence } from "@super-agent2/protocol";
+import { writeLark } from "./flow-lark.js";
+import { peerHubUrl } from "./peer-link.js";
+import { LarkSettings, pagePath, flowStepOutputLanguage, openTicketStates, ScheduleFields, ScheduleState, TicketState, type ScheduleList, type ScheduleRun, type ScheduleAction, type ScheduleRecurrence } from "@super-agent2/protocol";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 import type { Chains } from "./chains.js";
@@ -19,6 +21,7 @@ const ScheduleRow = z.object({
 });
 const RunRow = z.object({
   id: z.string(), schedule: z.string(), revision: z.number(), due_at: z.number(), entry: z.string(),
+  lark: z.string().nullable(),
   result_entry: z.string().nullable(),
   state: z.enum(["pending", "completed", "skipped", "failed", "interrupted", "cancelled"]),
   topic: z.string(), at: z.number(), turn_state: z.string().nullable(), reply: z.string().nullable(), delivery: z.string().nullable(),
@@ -52,6 +55,8 @@ interface ScheduleOptions {
   readonly owner: string;
   readonly ticker?: Ticker | undefined;
   readonly report: (line: string) => void;
+  readonly inbox?: string | undefined;
+  readonly publicUrl?: string | undefined;
   readonly finished?: (run: FinishedRun) => void;
 }
 
@@ -84,7 +89,7 @@ function runPrompt(id: string, fields: ScheduleFields): string {
   ].join("\n");
 }
 
-export function createSchedules({ database, clock, conversations, tickets, chains, owner, ticker, report, finished: told }: ScheduleOptions) {
+export function createSchedules({ database, clock, conversations, tickets, chains, owner, ticker, report, inbox, publicUrl, finished: told }: ScheduleOptions) {
   const { connection, ticketTimeZone: timeZone } = database;
   const confirmation = ownerConfirmation(database);
   const selectAll = connection.prepare("SELECT * FROM schedules WHERE state <> 'deleted' ORDER BY confirmed_at DESC, rowid DESC");
@@ -110,7 +115,9 @@ export function createSchedules({ database, clock, conversations, tickets, chain
   const advance = connection.prepare("UPDATE schedules SET next_at = ? WHERE id = ?");
   const completeOnce = connection.prepare(`UPDATE schedules SET state = 'completed' WHERE id = ? AND revision = ? AND state = 'active'
     AND next_at IS NULL AND json_type(fields, '$.recurrence.at') IS NOT NULL`);
-  const insertRun = connection.prepare("INSERT INTO schedule_runs (id, schedule, revision, due_at, entry, state) VALUES (?, ?, ?, ?, ?, ?)");
+  const replyText = connection.prepare("SELECT json_extract(body, '$.text') AS body FROM conversation_entries WHERE id = ?");
+  const destination = (fields: ScheduleFields) => fields.lark ? JSON.stringify({ ...fields.lark, title: fields.lark.title ?? fields.title }) : null;
+  const insertRun = connection.prepare("INSERT INTO schedule_runs (id, schedule, revision, due_at, entry, state, lark) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const runView = `SELECT r.*, e.conversation_id AS topic, e.created_at AS at, t.state AS turn_state,
     (SELECT reply.id FROM conversation_entries reply WHERE reply.turn_id = t.id AND reply.kind = 'text' AND reply.hidden = 0
       AND json_extract(reply.body, '$.text') <> '' ORDER BY reply.seq DESC LIMIT 1) AS reply,
@@ -250,8 +257,12 @@ export function createSchedules({ database, clock, conversations, tickets, chain
       if (unused.length > 0) tickets.change((writes) => {
         for (const id of unused) writes.move(id, "stopped", { en: "The scheduled turn did not start this task.", zh: text("schedule.notice.discardedTask") });
       });
-      const notice = state === "completed" && run.reply !== null ? undefined : randomUUID();
-      const key = started !== undefined && started > 0 ? "schedule.notice.incomplete"
+      const lark = state === "completed" && run.lark ? LarkSettings.parse(JSON.parse(run.lark)) : undefined;
+      const origin = peerHubUrl(publicUrl);
+      const handoff = lark && writeLark(inbox, ["schedule", run.id], lark.title!, String(replyText.get(run.reply)?.body ?? ""), lark.channel,
+        origin && origin + pagePath({ view: "flows", flow: run.schedule }));
+      const notice = state === "completed" && run.reply !== null && !handoff ? undefined : randomUUID();
+      const key = handoff ? handoff.state === "done" ? "schedule.notice.sent" : "schedule.notice.unsent" : started !== undefined && started > 0 ? "schedule.notice.incomplete"
         : state === "completed" ? "schedule.notice.completed"
           : state === "cancelled" ? "schedule.notice.cancelled" : "schedule.notice.failed";
       transaction(() => {
@@ -294,7 +305,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
       ].join("\n\n");
       transaction(() => {
         conversations.writePromptNotice(id, topic.id, notice, prompt, source);
-        insertRun.run(id, row.id, row.revision, row.due_at, id, "pending");
+        insertRun.run(id, row.id, row.revision, row.due_at, id, "pending", destination(fields));
         clearTrigger.run(row.id);
       });
       conversations.publishPromptNotice(id);
@@ -311,7 +322,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
       const prompt = skip ? undefined : runPrompt(id, fields);
       transaction(() => {
         conversations.writePromptNotice(id, topic.id, text(skip ? "schedule.notice.skipped" : "schedule.notice.started", { title: fields.title }), prompt);
-        insertRun.run(id, row.id, row.revision, row.next_at, id, skip ? "skipped" : "pending");
+        insertRun.run(id, row.id, row.revision, row.next_at, id, skip ? "skipped" : "pending", destination(fields));
         advance.run("at" in recurrence ? null : nextOccurrence(recurrence, now, timeZone), row.id);
         if (skip) completeOnce.run(row.id, row.revision);
       });

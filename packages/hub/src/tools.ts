@@ -886,6 +886,7 @@ function scheduleDefinitions() {
     {
       name: "propose_schedule",
       description: [
+        "For requested Lark delivery set lark to an object with optional title and channel (mail, briefing, automation, omitted for private chat).",
         "Read list_schedules first for existing plans and the hub time zone.",
         "Write a short title and the instruction, including the run's scope and limits, in Simplified Chinese by default.",
         "State in the instruction that all step outputs are written in English by default, including the reply posted to the topic, and specify any language the owner requests for a particular output.",
@@ -934,6 +935,7 @@ function flowDefinitions() {
       name: "propose_flow_revision",
       title: "Propose a flow revision",
       description: [
+        "A brain schedule may connect its text to one lark destination alongside topic outputs. Optional channel is mail, briefing or automation, default private chat.",
         "Propose a new revision of any flow by ID from any topic, as a complete definition or as a patch on the based-on revision.",
         "The revision appears on the 流程 canvas as pending. Confirm or discard it with flow_action only when the owner explicitly asks in the current message.",
         "Reply briefly in Chinese with the link and what changed.",

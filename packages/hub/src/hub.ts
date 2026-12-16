@@ -717,6 +717,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       },
     });
     schedules = createSchedules({
+      inbox: environment.HUB_LARK_INBOX, publicUrl: environment.HUB_PUBLIC_URL,
       database, clock, conversations, tickets, chains, owner: ownerEmail, ticker: options.scheduleTicker,
       report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
       finished: (run) => {

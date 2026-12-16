@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FlowDetail, protocolVersion, PushPayload, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
@@ -45,6 +45,7 @@ async function start() {
     config: { ...testConfig(dataDir), workRequests: { port: 0, directory: dataDir }, vapid },
     keySource: staticKeySource(keySet(key)), clock, credentials: testCredentials, targets: [github],
     pushFetch: (_input, init) => { pushes.push(Buffer.from(init?.body as Uint8Array)); return Promise.resolve(new Response(null, { status: 201 })); },
+    environment: { HUB_LARK_INBOX: join(dataDir, "lark") },
     scheduleTicker: () => () => undefined,
   });
 }
@@ -137,6 +138,31 @@ function fire(schedule: Schedule, inputs: readonly BrainInput[]): string {
   if (input === undefined || input.scheduleRun !== input.id) throw new Error("The scheduled input did not arrive");
   return input.id;
 }
+
+it("delivers a confirmed schedule reply once and reports empty replies and inbox failures", async () => {
+  const { link, inputs } = brain();
+  const topic = hub.conversations.create().id;
+  const schedule = await approve(await propose(link, topic, { ...fields, lark: { channel: "briefing" }, recurrence: { cron: "* * * * *" } }));
+  const run = (words: string) => {
+    const scheduled = turn(link, topic, fire(hub.schedules.list().schedules.find((item) => item.id === schedule.id)!, inputs));
+    if (words) scheduled.reply(words);
+    scheduled.finish();
+    return hub.conversations.entries(topic).at(-1);
+  };
+  expect(run("Missing inbox")).toMatchObject({ text: expect.stringContaining("未交给") });
+  const inbox = join(dataDir, "lark");
+  mkdirSync(inbox);
+  expect(run("")).toMatchObject({ text: expect.stringContaining("未交给") });
+  expect(readdirSync(inbox)).toEqual([]);
+  expect(run("Good morning")).toMatchObject({ text: expect.stringContaining("已交给") });
+  const files = readdirSync(inbox);
+  expect(files).toHaveLength(1);
+  const file = join(inbox, files[0]!);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ title: fields.title, text: "Good morning", channel: "briefing" });
+  rmSync(file);
+  hub.schedules.tick();
+  expect(readdirSync(inbox)).toEqual([]);
+});
 
 async function openLight(scheduled: ReturnType<typeof turn>) {
   const result = await scheduled.call("run_scheduled_light_task", light);

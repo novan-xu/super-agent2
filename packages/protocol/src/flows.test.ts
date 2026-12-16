@@ -321,6 +321,12 @@ describe("scheduled flows", () => {
 
   it("refuses a brain step with other steps, other outputs or without a timed trigger", () => {
     const definition = scheduleDefinition(fields);
+    const graph = scheduleDefinition({ ...fields, lark: { channel: "briefing" } }).graph;
+    expect(rulesOf(graph, true)).toEqual([]);
+    const only = { nodes: graph.nodes.filter((node) => node.kind !== "output" || node.id === "lark"), edges: graph.edges.slice(1) };
+    expect(rulesOf(only, true)).toEqual([]);
+    expect(rulesOf({ ...only, edges: [] }, true)).toContain("brain-flow");
+    expect(rulesOf({ ...graph, nodes: [...graph.nodes, { ...graph.nodes.at(-1)!, id: "again" }] }, true)).toContain("brain-flow");
     const manual = { ...definition.graph, nodes: definition.graph.nodes.map((node) => node.kind === "trigger" ? { ...node, trigger: { type: "manual" as const } } : node) };
     expect(rulesOf(manual, false)).toEqual([]);
     expect(rulesOf(manual, true)).toEqual(["brain-flow"]);
@@ -374,7 +380,7 @@ it("accepts only a single required text input and a short optional title for Lar
   if (output?.kind !== "output") throw new Error("Missing output");
   output.destination = { type: "lark", title: "Report" };
   expect(checkFlowDefinition({ title: "Report", graph }, { runnable: true }).ok).toBe(true);
-  for (const destination of [{ type: "lark", title: "x".repeat(201) }, { type: "lark", recipient: "other" }]) {
+  for (const destination of [{ type: "lark", title: "x".repeat(201) }, { type: "lark", recipient: "other" }, { type: "lark", channel: "unknown" }]) {
     expect(FlowNode.safeParse({ ...output, destination }).success).toBe(false);
   }
   output.inputs = [{ name: "report", kind: "file" }];
