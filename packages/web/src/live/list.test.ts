@@ -20,6 +20,13 @@ describe("upsertConversation", () => {
 });
 
 describe("mergeConversations", () => {
+  it("picks up reads missed while disconnected without restoring stale badges", () => {
+    const topic = { ...conversation("a", 5), preview: { text: "Hello", incoming: 120, unread: 1, awaitingAnswer: false } };
+    const read = { ...topic, preview: { ...topic.preview, unread: 0 } };
+    expect(mergeConversations([topic], [read])).toEqual([read]);
+    expect(mergeConversations([read], [topic])).toEqual([read]);
+  });
+
   it("keeps what arrived while the list was being read", () => {
     const list = [conversation("new", 9), conversation("a", 7, "live")];
     const merged = mergeConversations(list, [conversation("a", 6, "stale"), conversation("b", 1)]);

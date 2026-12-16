@@ -37,13 +37,13 @@ export function openTickets(tickets: readonly Ticket[], waiting: WaitingState): 
 }
 
 export function summarize(project: Project, topics: readonly Conversation[], tickets: readonly Ticket[], waiting: WaitingState,
-  awaiting: ReadonlySet<string>, unread: (topic: Conversation) => number): RepositorySummary {
+  awaiting: ReadonlySet<string>): RepositorySummary {
   const scope = workbenchScope(project);
   const own = topics.filter((topic) => topic.mergedInto === undefined && topic.topicState !== "archived" && topicInScope(topic, scope));
   const work = tickets.filter((ticket) => ticketIn(project, ticket));
   const latest = own.reduce<Conversation | undefined>((best, topic) => best === undefined || activityOf(topic) > activityOf(best) ? topic : best, undefined);
   return {
-    unread: own.reduce((sum, topic) => sum + unread(topic), 0),
+    unread: own.reduce((sum, topic) => sum + (topic.preview?.unread ?? 0), 0),
     working: own.some((topic) => topic.state === "working") || work.some((ticket) => ticket.state !== "pending"),
     waiting: own.some((topic) => isWaiting(topic, awaiting))
       || work.some((ticket) => waiting.cards.some((card) => card.kind !== "hold" && card.ticket.id === ticket.id))

@@ -347,6 +347,7 @@ function fitField(element: HTMLTextAreaElement): void {
 }
 
 interface ConversationBrowser {
+  readonly markRead: (conversation: string, through: number) => void;
   readonly visible: boolean;
   readonly openTransfer: () => void;
   readonly phone: boolean;
@@ -417,12 +418,12 @@ export function ConversationView(props: ConversationViewProps) {
   const awaiting = useMemo(() => awaitingTopics(waiting), [waiting]);
   const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
     .sort((a, b) => b.updatedAt - a.updatedAt), [list, scope]);
-  const read = useTopicReading(browser === undefined || !browser.visible || browser.listOnly ? {}
-    : conversation !== null ? (state === null ? {} : { [conversation]: selected?.preview?.incoming ?? 0 })
-      : stream === null ? {} : Object.fromEntries(filtered.map((topic) => [topic.id, topic.preview?.incoming ?? 0])));
-  const unread = useCallback((topic: Conversation) => Math.max(0, (topic.preview?.incoming ?? 0) - (read[topic.id] ?? 0)), [read]);
+  const visibleTopics = !browser?.visible || browser.listOnly ? []
+    : conversation !== null ? (state !== null && selected ? [selected] : [])
+      : stream === null ? [] : filtered;
+  useTopicReading(visibleTopics, props.status === "open" ? browser?.markRead : undefined);
   const tickets = useMemo(() => openTickets(props.tickets ?? [], waiting), [props.tickets, waiting]);
-  const summary = useCallback((project: Project) => summarize(project, list, tickets, waiting, awaiting, unread), [awaiting, list, tickets, unread, waiting]);
+  const summary = useCallback((project: Project) => summarize(project, list, tickets, waiting, awaiting), [awaiting, list, tickets, waiting]);
   const openEdit = (selection: TopicEdit) => {
     picker.current?.close();
     setEdit(selection);
@@ -469,7 +470,7 @@ export function ConversationView(props: ConversationViewProps) {
   const blocked = machine && (!online || !machine.online ? text("machine.chatOffline")
     : !machine.engine || !machine.engines.includes(machine.engine) ? text("machine.chatUnavailable") : null);
   const engine = machine && conversation && <EnginePicker key={conversation} id={conversation} machine={machine} disabled={working || !online} />;
-  const listRows = { current: conversation, hrefOf, open: openTopic, now, scope, edit: openEdit, awaiting, unread, repositoryLabel: browser?.repositoryLabel };
+  const listRows = { current: conversation, hrefOf, open: openTopic, now, scope, edit: openEdit, awaiting, repositoryLabel: browser?.repositoryLabel };
   const togglePanel = (next: typeof panel) => {
     movePanelFocus.current = true;
     setPanel(next);
@@ -506,7 +507,7 @@ export function ConversationView(props: ConversationViewProps) {
     <div className={browser === undefined ? "conv" : "conv conv--topics"} data-panel={panel} data-list-only={browser?.listOnly || undefined}
       data-phone={browser?.phone || undefined} onKeyDown={(event) => { if (event.key === "Escape" && panel === "open") togglePanel("default"); }}>
       {browser === undefined ? null : <RepositoryBrowser id={browserId} shown={browser.phone ? browser.listOnly : panel !== "closed"}
-        machines={<MachineRows list={list} current={conversation} hrefOf={hrefOf} open={(id) => { setPanel("default"); open(id); }} unread={unread} />}
+        machines={<MachineRows list={list} current={conversation} hrefOf={hrefOf} open={(id) => { setPanel("default"); open(id); }} />}
         machineSelected={!!machine}
         projects={browser.projects} summary={summary} selected={selectedRow} hrefOf={browser.projectHref} unpin={(id) => void browser.pin(id, false)} saveOrder={browser.order} select={choose}
         pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}

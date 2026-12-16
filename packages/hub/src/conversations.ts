@@ -87,6 +87,7 @@ export interface ConversationService {
   rearrange(repository: string | null | undefined): Conversation | undefined;
   get(id: string): Conversation | undefined;
   list(limit?: number): Conversation[];
+  markRead(id: string, through: number): void;
   announce(id: string): void;
   announceEntry(id: string): void;
   taskProgress(event: StoredWorkEvent): void;
@@ -534,6 +535,14 @@ export function createConversationService(options: ConversationServiceOptions): 
     UPDATE conversation_entries SET body = json_set(body, '$.answer', json_object('kind', 'withdrawn', 'reason', ?, 'at', ?))
     WHERE id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL
   `);
+  const incomingFilter = "hidden = 0 AND kind IN ('text', 'notice', 'delivery', 'question', 'chains')";
+  const advanceRead = connection.prepare(`
+    INSERT INTO topic_reads (conversation_id, read_seq)
+    SELECT conversation_id, stream_seq FROM conversation_entries
+    WHERE conversation_id = ? AND stream_seq = ? AND ${incomingFilter}
+    ON CONFLICT(conversation_id) DO UPDATE SET read_seq = excluded.read_seq
+    WHERE excluded.read_seq > topic_reads.read_seq
+  `);
   const selectTopicPreview = connection.prepare(`
     WITH latest AS (
       SELECT body, created_at FROM conversation_entries
@@ -551,9 +560,13 @@ export function createConversationService(options: ConversationServiceOptions): 
     (SELECT created_at FROM latest) AS message_at,
     coalesce((
       SELECT stream_seq FROM conversation_entries
-      WHERE conversation_id = ?1 AND hidden = 0 AND kind IN ('text', 'notice', 'delivery', 'question', 'chains')
+      WHERE conversation_id = ?1 AND ${incomingFilter}
       ORDER BY stream_seq DESC LIMIT 1
     ), 0) AS incoming,
+    (SELECT count(*) FROM conversation_entries
+      WHERE conversation_id = ?1 AND ${incomingFilter}
+        AND stream_seq > coalesce((SELECT read_seq FROM topic_reads WHERE conversation_id = ?1), 0)
+    ) AS unread,
     EXISTS (
       SELECT 1 FROM conversation_entries
       WHERE conversation_id = ?1 AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL
@@ -718,7 +731,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     const name = ConversationRow.parse(row).machine_name;
     if (name !== null && chats) topic.machine = chats.get(topic.id, name);
     const sources = topic.mergedInto === undefined ? corrections.mergedSources(topic.id) : [];
-    const preview = selectTopicPreview.get(topic.id) as { text: string; message_at: number | null; incoming: number; awaiting_answer: number };
+    const preview = selectTopicPreview.get(topic.id) as { text: string; message_at: number | null; incoming: number; unread: number; awaiting_answer: number };
     const pendingQuestions = preview.awaiting_answer === 1 && !topic.system && topic.mergedInto === undefined
       ? selectUnanswered.all(topic.id).map((entry) => toEntry(EntryRow.parse(entry)))
       : [];
@@ -726,7 +739,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       ...topic,
       ...(pendingQuestions.length === 0 ? {} : { pendingQuestions: pendingQuestions.filter((entry) => entry.kind === "question") }),
       ...(preview.text !== "" || preview.incoming > 0 ? {
-        preview: { text: preview.text.replace(/\s+/gu, " ").trim(), at: preview.message_at ?? undefined, incoming: preview.incoming, awaitingAnswer: preview.awaiting_answer === 1 },
+        preview: { text: preview.text.replace(/\s+/gu, " ").trim(), at: preview.message_at ?? undefined, incoming: preview.incoming, unread: preview.unread, awaitingAnswer: preview.awaiting_answer === 1 },
       } : {}),
       ...(corrections.pending(topic.id) ? { mergePending: true } : {}),
       ...(sources.length > 0 ? { mergedSources: sources } : {}),
@@ -1828,6 +1841,9 @@ export function createConversationService(options: ConversationServiceOptions): 
     restoreArchived: (id) => {
       const topic = get(id);
       if (topic?.topicState === "archived" && topic.mergedInto === undefined) updateConversation(id, { topic_state: "active" });
+    },
+    markRead: (id, through) => {
+      if (advanceRead.run(id, through).changes > 0) announce(id);
     },
     archive: corrections.archive,
     archiveForBrain: corrections.archiveForBrain,

@@ -1420,6 +1420,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
         followed.delete(message.command);
         return;
       }
+      if (message.type === "topic.read") {
+        options.conversations?.markRead(message.conversation, message.through);
+        return;
+      }
       if (message.type === "unwatch") {
         watched.delete(message.conversation);
         topicSnapshots.delete(message.conversation);

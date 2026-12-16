@@ -56,17 +56,16 @@ export interface TopicListProps {
   readonly scope: TopicScope;
   readonly edit: (topic: TopicEdit) => void;
   readonly awaiting: ReadonlySet<string>;
-  readonly unread: (topic: Conversation) => number;
   readonly repositoryLabel?: ((repository: string) => string) | undefined;
 }
 
-export function TopicList({ list, current, hrefOf, open, now, scope, edit, awaiting, unread, repositoryLabel }: TopicListProps) {
+export function TopicList({ list, current, hrefOf, open, now, scope, edit, awaiting, repositoryLabel }: TopicListProps) {
   return <ul className="topic-rows">
     {list.map((topic) => {
       const waiting = isWaiting(topic, awaiting);
       const working = topic.state === "working";
       const repository = scope.kind === "code" ? topic.repository ?? (topic.needsRepository === true ? text("conversation.repository.pending") : null) : null;
-      const count = unread(topic);
+      const count = topic.preview?.unread ?? 0;
       const selected = topic.id === current;
       const status = statusText(waiting, working, count);
       return <li className="sidebar-agent-item topic-row" key={topic.id}>
@@ -186,7 +185,7 @@ function RepositoryRow({ row, selected, href, select, now, unpin, reorder, drag 
   </li>;
 }
 
-export function MachineRows({ list, current, hrefOf, open, unread }: Pick<TopicListProps, "list" | "current" | "hrefOf" | "open" | "unread">) {
+export function MachineRows({ list, current, hrefOf, open }: Pick<TopicListProps, "list" | "current" | "hrefOf" | "open">) {
   return list.filter((topic) => topic.machine && !topic.machine.retired).sort((a, b) => a.title.localeCompare(b.title)).map((topic) => {
     const machine = topic.machine!;
     const online = text(machine.online ? "machine.online" : "machine.offline");
@@ -195,7 +194,7 @@ export function MachineRows({ list, current, hrefOf, open, unread }: Pick<TopicL
         aria-current={current === topic.id ? "page" : undefined} onClick={(event) => followLink(event, () => open(topic.id))}>
         <span className="agent-row-avatar topic-avatar">
           <span className="topic-avatar-mark" aria-hidden="true"><Icon name="machine" /></span>
-          <RowStatus waiting={false} working={topic.state === "working"} unread={unread(topic)} />
+          <RowStatus waiting={false} working={topic.state === "working"} unread={topic.preview?.unread ?? 0} />
         </span>
         <span className="agent-row-copy">
           <span className="agent-row-heading">
