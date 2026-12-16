@@ -694,6 +694,22 @@ describe("light tasks", () => {
     expect(starts()[2]).toMatchObject({ ...assignment, attempt: 3, engine: "codex" });
   });
 
+  function articleDelivery(ticket: number) {
+    return new Promise<void>((resolve, reject) => {
+      const unsubscribe = hub.tickets.subscribe(updated => {
+        if (updated.id !== ticket || (updated.state !== "delivered" && updated.work?.state !== "failed")) return;
+        clearTimeout(timeout);
+        unsubscribe();
+        if (updated.state === "delivered") resolve();
+        else reject(new Error(updated.work?.reason ?? "Article delivery failed"));
+      });
+      const timeout = setTimeout(() => {
+        unsubscribe();
+        reject(new Error(`Timed out waiting for article delivery on ticket ${ticket}`));
+      }, 30_000);
+    });
+  }
+
   it("retries a transient fetch and delivers only the saved HTML in the topic and transfer", async () => {
     const { link } = connectBrain();
     const run = connectRunner();
@@ -703,11 +719,13 @@ describe("light tasks", () => {
       if (articleRequests.length === 1) response.writeHead(503).end();
       else response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(savedHtml);
     };
+    const published = articleDelivery(ticket.id);
     run.show(ticket.id, 1, { kind: "delivered", products: [product], text: "Worker summary", report, files: [{ name: "draft.md", size: 5, mediaType: "text/markdown" }] });
 
     const name = `${product}.html`;
     const size = Buffer.byteLength(savedHtml);
-    await expect.poll(() => entries(topic).at(-1), { timeout: 5_000 }).toMatchObject({
+    await published;
+    expect(entries(topic).at(-1)).toMatchObject({
       kind: "delivery", light: true, title: article.title, text: null, report: null, files: [{ name, size }],
     });
     expect(hub.tickets.get(ticket.id)).toMatchObject({ state: "delivered", report });
@@ -737,9 +755,11 @@ describe("light tasks", () => {
       "content-type": "text/html",
       "content-disposition": `inline; filename="fallback.html"; filename*=UTF-8''${encodeURIComponent(name)}`,
     }).end(savedHtml);
+    const published = articleDelivery(ticket.id);
     run.show(ticket.id, 1, { kind: "delivered", products: [product, otherProduct], text: null, report, files: [] });
     const names = [name, "文章：标题 (2).html"];
-    await expect.poll(() => entries(topic).at(-1), { timeout: 5_000 }).toMatchObject({ files: names.map((fileName) => ({ name: fileName })) });
+    await published;
+    expect(entries(topic).at(-1)).toMatchObject({ files: names.map((fileName) => ({ name: fileName })) });
     for (const fileName of names) {
       const path = `/api/tickets/${ticket.id}/files/${encodeURIComponent(fileName)}`;
       const response = await get(path);
@@ -770,14 +790,7 @@ describe("light tasks", () => {
       response.writeHead(200, { "content-type": "text/html" });
       void pipeline(Readable.from(chunks()), response).catch(error => response.destroy(error));
     };
-    const published = new Promise<void>((resolve, reject) => {
-      const unsubscribe = hub.tickets.subscribe(updated => {
-        if (updated.id !== ticket.id || (updated.state !== "delivered" && updated.work?.state !== "failed")) return;
-        unsubscribe();
-        if (updated.state === "delivered") resolve();
-        else reject(new Error(updated.work?.reason ?? "Article delivery failed"));
-      });
-    });
+    const published = articleDelivery(ticket.id);
     run.show(ticket.id, 1, { kind: "delivered", products: [product], text: null, report, files: [] });
     await published;
     expect(entries(topic).at(-1)).toMatchObject({ kind: "delivery", files: [{ name, size }] });
