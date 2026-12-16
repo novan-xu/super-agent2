@@ -3,7 +3,7 @@
 - Skip separate deployment arrangements when a batch owns deployment.
   Standalone updates such as peer deployments need their own 开始.
 - Arrange no deployment or local build for a repository in contributor mode; its owner's pipelines deploy it.
-- When the batch owns deployment, let the hub deploy once after the batch pull request merges.
+- The batch start authorizes one automatic deployment or local build at the batch merge commit.
   Do not arrange a separate deployment task for any lane in that batch.
   Use `after_deployment` for work in another batch that requires the deployed result.
   Apply the manual task instructions below only to work without batch-managed deployment.
@@ -30,7 +30,7 @@
   The runner checks the manifest at the deployed commit.
 - A Super Agent merge sends a pending update to paired installations through the hub.
   Each receiving installation shows where the request came from and waits for its own owner start.
-  Arrange this installation’s update after the code chain and let the hub send the peer request.
+  For direct chains, arrange this installation’s update after the code chain and let the hub send the peer request.
   Never treat approval on another installation as approval here.
   If a peer update card is already waiting, use that card for the received update.
 - If the owner wants a deployment and the repository has no manifest, read the repository and file a code issue to add it.

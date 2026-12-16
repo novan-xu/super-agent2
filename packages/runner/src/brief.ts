@@ -34,6 +34,15 @@ export function contributorGuidance(): string {
 }
 
 function branchLine(task: WorkTask, place: BriefPlace): string {
+  if (task.batchClose) return [
+    `You are now closing a batch on ${task.branch} in this working folder. This replaces any earlier lane instructions.`,
+    `All lanes are already integrated. Fetch and fast-forward to the pushed integration head, then merge the latest default branch ${place.base} into it and resolve any conflicts.`,
+    "Run the full local check on the combined result before pushing. Fix failures here. Never force push.",
+    task.batchClose.pullRequest === null
+      ? `Use exactly one pull request from ${task.branch} to ${place.base}. Update the existing one if present or open it with gh pr create.`
+      : `Update and hand back the same pull request #${task.batchClose.pullRequest}.`,
+    "Include a separate Closes #<number> line for every open issue below. Do not split this batch. Capture screenshots for the combined change.",
+  ].join("\n");
   if (task.integrationBranch) return `Lane branch: ${task.branch}. Integration branch: ${task.integrationBranch}.`;
   const wave = task.contributor;
   if (wave === undefined) return `Branch: ${task.branch}, made from ${place.base}, which is the default branch`;
@@ -115,7 +124,10 @@ export function taskText(task: WorkTask, place: BriefPlace): string {
 }
 
 export function brief(task: WorkTask, place: BriefPlace): string {
-  const parts = [task.integrationBranch ? laneGuidance() : workerGuidance(), ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
+  const instructions = task.batchClose
+    ? guidanceSections().filter((section) => !/^## (Batch lanes|How the chain goes|When you take over)/.test(section)).join("").trim()
+    : task.integrationBranch ? laneGuidance() : workerGuidance();
+  const parts = [instructions, ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
   if (task.note !== null) {
     parts.push(`# A note from the hub\n\n${task.note}`);
   }
@@ -123,7 +135,7 @@ export function brief(task: WorkTask, place: BriefPlace): string {
 }
 
 export function resumeText(task: WorkTask, place: BriefPlace): string {
-  if (task.integrationBranch) return continueText(task, place, task.note ?? "The runner restarted. Inspect git status and continue the lane.");
+  if (task.integrationBranch || task.batchClose) return continueText(task, place, task.note ?? "The runner restarted. Inspect git status and continue on your assigned branch.");
   return [
     `[hub] Your previous turn was cut off because the machine's runner restarted. Continue ${task.ticketReference === undefined ? "the task" : `ticket ${task.ticketReference}`} from where you left off.`,
     "Check `git status` and `git log` in your working folder first, and look at what is already on the branch and in any open pull request from it.",
@@ -140,7 +152,7 @@ export function resumeText(task: WorkTask, place: BriefPlace): string {
 }
 
 export function continueText(task: WorkTask, place: BriefPlace, note: string): string {
-  if (task.integrationBranch) return brief({ ...task, note }, place);
+  if (task.integrationBranch || task.batchClose) return brief({ ...task, note }, place);
   return [`[hub] ${task.ticketReference === undefined ? "" : `Continue ticket ${task.ticketReference}. `}${note}`, "", ...issueLines(task), "", `Hand in the pull request by writing the JSON file at ${place.handback}, as before.`, failedHandback, ...artifactLines(place.artifacts), ...handInLines(task, place)].join("\n");
 }
 

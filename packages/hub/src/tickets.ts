@@ -685,6 +685,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const selectIssues = connection.prepare("SELECT * FROM ticket_issues WHERE ticket_id = ? ORDER BY position");
   const selectWaits = connection.prepare("SELECT waits_for, deployment, waived_at FROM ticket_waits WHERE ticket_id = ? ORDER BY waits_for");
   const selectStartBlock = connection.prepare("SELECT value FROM hub_settings WHERE key = ?");
+  const selectClosing = connection.prepare("SELECT code, last_lane AS lastLane FROM batches WHERE closing_ticket = ?");
   const selectLane = connection.prepare("SELECT batch, late, previous_base, merged_sha FROM batch_lanes WHERE ticket_id = ?");
   const selectBegin = connection.prepare("SELECT failure FROM ticket_begins WHERE ticket_id = ? AND failed_at IS NOT NULL AND done_at IS NULL");
   const selectMoves = connection.prepare("SELECT * FROM ticket_moves WHERE ticket_id = ? ORDER BY seq");
@@ -825,6 +826,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const repairedBy = repaired === undefined ? null : IdRow.parse(repaired).ticket_id;
     return Ticket.parse({
       id: value.id,
+      closingBatch: selectClosing.get(value.id),
       ...(lane === undefined ? {} : { lane: {
         batch: lane["batch"], late: lane["late"] === 1,
         previousBase: lane["previous_base"] ?? undefined, merged: lane["merged_sha"] ?? undefined,

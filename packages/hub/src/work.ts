@@ -117,6 +117,7 @@ export const defaultProviderRetry = 30_000;
 const programNames: Readonly<Record<ProgramId, string>> = { codex: "Codex", claude: "Claude Code", dsh: "dsh", antigravity: "Antigravity" };
 
 export interface GuidedRound {
+  readonly lane?: number;
   readonly guidance: GeneratedText;
   readonly failure: LoopFailure;
 }
@@ -541,7 +542,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
       ...(ticket.lane ? { integrationBranch: ticket.lane.previousBase ?? `batch/${ticket.lane.batch}` } : {}),
-      ...(!ticket.lane && contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
+      ...(ticket.closingBatch ? { batchClose: { pullRequest: ticket.pullRequest } } : {}),
+      ...(!ticket.lane && !ticket.closingBatch && contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
       ...(contributor === undefined ? {} : { contributor }),
     };
   };
@@ -712,14 +714,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         || (ticket.localBuild === true && activeLocalBuild.get() !== undefined))) continue;
       let report = runners.report(attempt.machine);
       const usb = needsPhone(ticket);
-      if ((ticket.lane && (report === undefined || report.load?.high || activeOn(attempt.machine) >= report.slots.total))
+      if (((ticket.lane || ticket.closingBatch) && (report === undefined || report.load?.high || activeOn(attempt.machine) >= report.slots.total))
         || (usb && !attachedPhone(report)) || (ticket.pen && !report?.pen) || (ticket.deploymentTargets !== undefined && (report === undefined || report.load?.high === true || activeOn(attempt.machine) >= report.slots.total))) {
         const alternate = alternateForQueuedWork(ticket, attempt);
         const by = ticket.chosenBy;
         if (alternate !== null && by !== null) {
           tickets.change((writes) => {
             moveQueued.run(alternate, ticket.id, attempt.attempt);
-            if (usb) clearResumeSession.run(ticket.id, attempt.attempt);
+            if (usb || ticket.closingBatch) clearResumeSession.run(ticket.id, attempt.attempt);
             writes.choose(ticket.id, { machine: alternate, engine: attempt.engine, model: attempt.model, effort: attempt.effort, by });
           });
           attempt = attemptOf(ticket.id, attempt.attempt)!;
@@ -766,7 +768,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         || activeOn(attempt.machine) >= report.slots.total) {
         continue;
       }
-      if (!ticket.lane && report.hubAwareChecks && attempt.check_mode_known === 0 && options.verifiesHead
+      if (!ticket.lane && !ticket.closingBatch && report.hubAwareChecks && attempt.check_mode_known === 0 && options.verifiesHead
         && ticket.form === "code" && ticket.repository !== null && ticket.branch !== null && !options.contributor?.(ticket.repository)) {
         const key = `${ticket.id}:${attempt.attempt}`;
         if (!probingChecks.has(key)) {
@@ -865,7 +867,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   interface Passing {
     readonly takeover: boolean;
     readonly record?: (attempt: number) => void;
-    readonly resumeSession?: string;
+    readonly resumeSession?: string | null;
+    readonly choose?: NonNullable<ReturnType<typeof chosenRun>>;
   }
 
   const nextAttempt = (
@@ -888,12 +891,13 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     }
     const machine = ticket.machine;
     const sameMachine = previous?.machine === machine;
-    const resume = passing.resumeSession ?? (previous !== undefined && sameMachine && previous.engine === engine.data && (engine.data !== "antigravity" || previous.model === ticket.model)
+    const resume = passing.resumeSession !== undefined ? passing.resumeSession : (previous !== undefined && sameMachine && previous.engine === engine.data && (engine.data !== "antigravity" || previous.model === ticket.model)
       ? previous.session ?? previous.resume_session : null);
     const moving = previous !== undefined && !sameMachine;
     const handover = moving && (isActive(previous.state) || (previous.state === "unavailable" && CountRow.parse(countStartedOn.get(ticket.id, previous.machine)).count > 0));
     const number = (previous?.attempt ?? 0) + 1;
     tickets.change((writes) => {
+      if (passing.choose) writes.choose(ticket.id, passing.choose);
       if (back !== undefined) {
         const current = writes.get(ticket.id);
         if (current?.state === "verifying") {
@@ -946,6 +950,13 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const firstAttempt = (ticket: Ticket) => {
+    if (ticket.closingBatch) {
+      const source = latestOf(ticket.closingBatch.lastLane);
+      const resumeSession = source && source.machine === ticket.machine && source.engine === ticket.engine
+        ? source.session ?? source.resume_session : null;
+      nextAttempt(ticket, null, undefined, undefined, { takeover: false, resumeSession });
+      return;
+    }
     const followUp = followUpContext(ticket);
     if (followUp !== undefined) {
       const source = followUp.source;
@@ -2185,7 +2196,20 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         }
       }
       try {
-        nextAttempt(ticket, note, latest, { reason, round }, undefined, turn);
+        if (ticket.closingBatch) {
+          const source = round === undefined ? attemptOf(id, 1) : round.lane === undefined ? undefined : latestOf(round.lane);
+          const preferred = source && options.defaults?.resolve(ticket, {
+            machine: source.machine, engine: source.engine, model: source.model, effort: source.effort,
+          });
+          const run = chosenRun(preferred) ?? chosenRun(options.defaults?.resolve(ticket));
+          const machine = run?.machine ?? ticket.machine;
+          const engine = run?.engine ?? ticket.engine;
+          const resumeSession = source && source.machine === machine && source.engine === engine
+            ? source.session ?? source.resume_session : null;
+          nextAttempt({ ...ticket, ...run }, note, latest, { reason, round }, { takeover: false, resumeSession, choose: run }, turn);
+        } else {
+          nextAttempt(ticket, note, latest, { reason, round }, undefined, turn);
+        }
       } catch (error) {
         return { ok: false, reason: error instanceof Error ? error.message : String(error) };
       }

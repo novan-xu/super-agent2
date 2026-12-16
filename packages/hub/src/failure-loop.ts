@@ -1,3 +1,4 @@
+import type { Batches } from "./batches.js";
 import { ticketReference } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import {
@@ -44,7 +45,7 @@ export interface OwnerStuckAnswer {
 
 export interface FailureLoop {
   failed(report: FailureReport): void;
-  guide(ticket: number, guidance: GeneratedText, turn?: TicketTurn): LoopOutcome;
+  guide(ticket: number, guidance: GeneratedText, turn?: TicketTurn, lane?: number): LoopOutcome;
   describe(ticket: number, where: GeneratedText, turn?: TicketTurn): LoopOutcome;
   answer(given: OwnerStuckAnswer, turn?: TicketTurn): Promise<StuckAnswerOutcome>;
   ownerStopped(ticket: Ticket): void;
@@ -53,6 +54,7 @@ export interface FailureLoop {
 }
 
 export interface FailureLoopOptions {
+  readonly batches?: Batches;
   readonly tickets: TicketService;
   readonly work: () => WorkService | undefined;
   readonly verification?: () => VerificationService | undefined;
@@ -149,6 +151,12 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     );
   };
 
+  const routing = (ticket: Ticket) => ticket.closingBatch && options.batches ? [
+    `Batch ${ticket.closingBatch.code} failed. Guide the closing ticket ${ticketReference(ticket)}. Set lane to the responsible lane ticket code to resume its worker on the integration branch. Omit lane for a fresh worker if unclear.`,
+    ...options.batches.integrated(ticket.closingBatch.code).map((lane) =>
+      `${described(lane)} at ${lane.lane?.merged}: ${lane.issues.map((issue) => `#${issue.number} ${issue.title.en}`).join(", ")}`),
+  ] : [];
+
   const failed = (report: FailureReport) => {
     if (closed) {
       return;
@@ -181,6 +189,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
         report.evidence,
         counting,
         ...providerBlock,
+        ...routing(ticket),
         ...retryAdvice,
         ticket.directDelivery === undefined
           ? "Use stop_ticket only if the work cannot be done. Tell the owner briefly in Chinese what failed and what you told the worker."
@@ -189,7 +198,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     );
   };
 
-  const guide = (id: number, guidance: GeneratedText, turn?: TicketTurn): LoopOutcome => {
+  const guide = (id: number, guidance: GeneratedText, turn?: TicketTurn, lane?: number): LoopOutcome => {
     const ticket = tickets.get(id);
     if (ticket === undefined) {
       return { ok: false, reason: `There is no ticket ${tickets.reference(id) ?? "(unavailable)"}.` };
@@ -207,7 +216,10 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     const reason = next.counted
       ? { en: `Back to its worker for guided round ${next.round}`, zh: text("timeline.round", { round: next.round }) }
       : { en: "Back to its worker for a retry not counted as a round", zh: text("timeline.retry") };
-    const outcome = work.again(id, workerNote(ticket, failure, guidance, next.counted, next.round), reason, { guidance, failure }, turn);
+    if (lane !== undefined && (!ticket.closingBatch || !options.batches?.integrated(ticket.closingBatch.code).some((member) => member.id === lane))) {
+      return { ok: false, reason: "Choose an integrated lane of this batch or omit lane for a fresh worker." };
+    }
+    const outcome = work.again(id, workerNote(ticket, failure, guidance, next.counted, next.round), reason, { guidance, failure, lane }, turn);
     if (!outcome.ok) {
       return outcome;
     }
@@ -284,6 +296,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
         words === "" ? "The owner gave no words." : `The owner's words to you: ${words}`,
         `The failure it stopped on: ${failureWords[stuck.failure.kind]}${stuck.failure.detail === "" ? "" : `: ${stuck.failure.detail}`}`,
         ...(evidence === "" ? [] : [evidence]),
+        ...routing(resumed),
         ...retryAdvice,
         `Now call guide_ticket with your guidance to the worker, taking the owner's words into account; it starts round 1 of the new count${isMachineFailure(stuck.failure.kind) ? ", or a retry that is not counted, since the failure was the machine's" : ""}. Tell the owner in Chinese what you told the worker.`,
       ].join("\n"),
