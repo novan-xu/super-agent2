@@ -1725,12 +1725,18 @@ async function checkRepositoryList(page: Page, width: Width): Promise<void> {
   await menu.waitFor({ state: "detached" });
   if ((await keys()).length !== first.length) throw new Error("Clearing the repository filter did not restore every row");
   if (width === "phone") {
+    await page.setViewportSize({ width: viewports.phone.width, height: 600 });
     const scroll = list.locator(".repository-browser-scroll");
+    await page.waitForFunction(() => {
+      const pane = document.querySelector(".repository-browser-scroll")!;
+      return pane.scrollHeight > pane.clientHeight;
+    });
     await scroll.evaluate((pane) => { pane.scrollTop = 0; });
     const box = (await movable.nth(1).boundingBox())!;
     await dragSelection(page, width, { x: box.x + 30, y: box.y + 30 }, { x: box.x + 30, y: box.y - 80 });
     await page.waitForFunction(() => document.querySelector(".repository-browser-scroll")!.scrollTop > 0);
     await expectFirst(original);
+    await page.setViewportSize(viewports.phone);
   }
 }
 

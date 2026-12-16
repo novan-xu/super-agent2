@@ -18,7 +18,9 @@ export function sidebarEntries(projects: readonly ProjectItem[], list: readonly 
   const entries: SidebarEntry[] = [];
   for (const id of order) {
     const entry = remaining.get(key(id));
-    if (entry && remaining.delete(key(id))) entries.push(entry);
+    if (!entry) continue;
+    entries.push(entry);
+    remaining.delete(key(id));
   }
   return [...entries, ...remaining.values()];
 }

@@ -66,7 +66,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
     const row = readSidebar.get();
     if (!row) return undefined;
     try {
-      return SidebarOrder.parse(JSON.parse(z.string().parse(row["value"]))).map((id) => id.includes("/") ? moves.canonical(id) : id);
+      return SidebarOrder.parse(JSON.parse(z.string().parse(row["value"]))).map(moves.resolver());
     } catch { return undefined; }
   };
   const saveSidebar = (order: readonly string[]) => writeSidebar.run(JSON.stringify(order), clock.now());
@@ -252,7 +252,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
         }
         const update = connection.prepare("UPDATE repositories SET pinned_order = ? WHERE repository = ?");
         keys.forEach((key, index) => update.run(index + 1, names.get(key)!));
-        const previous = sidebarOrder();
+        const previous = sidebar ? undefined : sidebarOrder();
         if (sidebar) saveSidebar(sidebar);
         else if (previous) {
           const reordered = keys.map((key) => names.get(key)!);

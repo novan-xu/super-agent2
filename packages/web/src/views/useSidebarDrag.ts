@@ -28,6 +28,7 @@ export function useSidebarDrag(scroll: RefObject<HTMLDivElement | null>, enabled
       if (!source) return;
       const rows = [...pane.querySelectorAll<HTMLElement>("[data-sidebar-id]")];
       const from = rows.indexOf(source);
+      if (from < 0) return;
       const gesture = new AbortController();
       const options = { signal: gesture.signal };
       let active = false;
@@ -57,8 +58,9 @@ export function useSidebarDrag(scroll: RefObject<HTMLDivElement | null>, enabled
         if (x >= left && x <= right && y >= top && y <= bottom) {
           const delta = y < top + 32 ? -8 : y > bottom - 32 ? 8 : 0;
           if (delta) {
+            const before = pane.scrollTop;
             pane.scrollTop += delta;
-            indicate();
+            if (before !== pane.scrollTop) indicate();
           }
         }
         frame = requestAnimationFrame(autoScroll);
