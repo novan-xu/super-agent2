@@ -117,6 +117,8 @@ test("a fresh local installation exposes only configured integrations", async ()
     connection = live(url);
     const initial = await connection.wait((message) => message.type === "settings"
       && message.settings.machines.some((machine) => machine.name === "local" && machine.online));
+    const { conversations } = await (await fetch(new URL("api/conversations", url))).json();
+    assert.equal(conversations.some((topic) => topic.machine?.name === "local"), false);
     assert.deepEqual(initial.settings.features, { enabled: [], workerPrograms: [], brainProviders: [], extraMcp: [] });
     assert.doesNotMatch(running.output, /could not start|gateway|converter|Woodpecker|Agent_wring/i);
     connection.socket.close();

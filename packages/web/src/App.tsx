@@ -27,6 +27,7 @@ import { useNavigation } from "./parts/useNavigation.js";
 import { activeTab, closePreviewTab, type PageTab } from "./live/workspace.js";
 import { type Project, ticketTitle } from "./live/workspace-links.js";
 import { failureText } from "./views/HoldCard.js";
+import { sidebarEntries } from "./views/sidebar-order.js";
 import { ConversationView } from "./views/ConversationView.js";
 import { TransferView } from "./views/TransferView.js";
 import { type TopicActions, titleOf as topicTitle } from "./views/TopicActions.js";
@@ -154,7 +155,6 @@ interface RoutedPageProps extends ReturnType<typeof useAppearance> {
   readonly openBoardTicket: OpenBoardTicket;
   readonly backOnPhone: ReturnType<typeof useNavigation>["backOnPhone"];
   readonly localPins: readonly string[];
-  readonly pinProject: (id: string, pinned: boolean) => Promise<boolean>;
   readonly visible?: boolean;
   readonly mediaOpen: boolean;
   readonly shareProject: (project: Project) => void;
@@ -202,21 +202,12 @@ export function App() {
   const hrefOf = useCallback((view: PageView) => pagePath(routeOf(view)), [routeOf]);
   const peer = remoteName();
   const localPinKey = `conversation.localPins:${peer ?? ""}`;
-  const [localPins, setLocalPins] = useState<string[]>(() => {
+  const [localPins] = useState<string[]>(() => {
     try {
       const names: unknown = JSON.parse(storageOf()?.getItem(localPinKey) ?? "[]");
       return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
     } catch { return []; }
   });
-  const pinProject = useCallback(async (project: string, pinned: boolean) => {
-    if (!isLocalProjectId(project)) return controller.setPinned(project, pinned);
-    const id = project.toLowerCase();
-    setLocalPins((previous) => pinned ? [...new Set([...previous, id])] : previous.filter((name) => name !== id));
-    return true;
-  }, [controller]);
-  useEffect(() => {
-    try { storageOf()?.setItem(localPinKey, JSON.stringify(localPins)); } catch {}
-  }, [localPinKey, localPins]);
   const reportedFeatures = page.settings === null ? emptyFeatures : page.settings.features;
   const features = peer === undefined || reportedFeatures === undefined ? reportedFeatures
     : { ...reportedFeatures, enabled: reportedFeatures.enabled.filter((feature) => feature !== "push") };
@@ -266,7 +257,7 @@ export function App() {
     : desktop && pageTitle !== "" ? `${pageTitle} · ${text("app.name")}` : text("app.name");
   useEffect(() => { document.title = title; }, [title]);
   const hasPeers = Boolean(page.peers?.length);
-  const routed = { ...appearance, localPins, pinProject, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
+  const routed = { ...appearance, localPins, openAddress: open, openBoardTicket, backOnPhone, shareProject, now, pushEnabled, transferAvailable: page.settings === null ? undefined : canTransfer, push: pushPhase(pushFacts), togglePush, showToast, mediaOpen: media !== undefined };
   const navigate: Navigate = (route) => openPage({ route });
   const contents = desktop
     ? <>
@@ -321,7 +312,7 @@ export function App() {
   </AnnotationHost></FeatureContext.Provider>;
 }
 
-function RoutedPage({ address, controller, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, pinProject, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
+function RoutedPage({ address, controller, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
   const { route } = address;
   const navigate = useCallback<Navigate>((next, replace) => openAddress({ route: next }, { replace }), [openAddress]);
   const changePage = useCallback((next: PageRoute) => openAddress({ route: next }), [openAddress]);
@@ -399,12 +390,20 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   }, [page.list, page.repositories, page.settings, page.tickets.open, page.waiting.cards, scope, workRepository]);
   const workProjects = useMemo<ProjectItem[]>(() => {
     const configured = new Map(page.settings?.repositories.map((row) => [row.repository.toLowerCase(), row.pinned]));
+    const pins = new Set(page.settings?.sidebarOrder ?? localPins);
     const locals = new Set(page.settings?.localProjects?.filter((project) => project.active).map((project) => project.id.toLowerCase()));
     return repositories.map(({ repository, label }) => {
       const key = repository.toLowerCase();
-      return { id: repository, label: label === repository ? shortRepositoryName(repository) : label, pinned: configured.get(key) === true || locals.has(key) && localPins.includes(key), local: locals.has(key) };
+      return { id: repository, label: label === repository ? shortRepositoryName(repository) : label, pinned: configured.get(key) === true || locals.has(key) && pins.has(key), local: locals.has(key) };
     });
   }, [localPins, page.settings, repositories]);
+  const sidebar = useMemo(() => sidebarEntries(workProjects, page.list, page.settings?.sidebarOrder), [workProjects, page.list, page.settings?.sidebarOrder]);
+  const pinProject = useCallback((project: string, pinned: boolean) => {
+    if (!isLocalProjectId(project)) return controller.setPinned(project, pinned);
+    const ids = sidebar.map((item) => item.id);
+    if (ids.includes(project) === pinned) return Promise.resolve(true);
+    return controller.setSidebarOrder(pinned ? [...ids, project] : ids.filter((id) => id !== project));
+  }, [controller, sidebar]);
   const codeSelection: Project = route.view === "daily" ? null : codeRepository;
   const selectProject = useCallback((project: Project) => {
     if (!desktop) shareProject(project);
@@ -656,7 +655,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           browser={{ visible, markRead: controller.markRead, openTransfer: () => changePage({ view: "transfer" }), phone: !desktop, listOnly: topicListOnly, listHref: pagePath(listRoute), backToList: () => backOnPhone(listRoute), create: createTopic,
             repositoryLabel: (repository) => projectLabel(repository, workProjects),
             projects: workProjects, selected: codeSelection, projectHref, choose: selectProject, pin: pinProject,
-            order: (projects) => controller.setRepositoryOrder(projects), creations: projectCreations }}
+            sidebar, order: (ids) => controller.setSidebarOrder(ids), creations: projectCreations }}
           send={send}
           previewStream={previewStream}
           stop={stop}

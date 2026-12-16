@@ -544,7 +544,15 @@ describe("repository checks", () => {
     const ticket = verifying([41], 17, head, ["config.json"]);
     for (const ref of ["HEAD", head]) {
       for (const os of ["macos", "windows"]) {
-        forge.file(repository, ref, `.woodpecker/cleanup-${os}.yaml`, "when:\n  - event: [cron, manual]\n  - event: push\n    path: ci/cleanup/*");
+        forge.file(repository, ref, `.woodpecker/cleanup-${os}.yaml`, `when:
+  - event: cron
+    cron: runner-cleanup-${os}
+  - event: push
+    path:
+      include:
+        - 'ci/cleanup/*${os}*'
+        - '.woodpecker/cleanup-${os}.yaml'
+  - event: manual`);
       }
     }
     expect(await verification.verifiesHead(repository)).toBe(false);
@@ -556,7 +564,8 @@ describe("repository checks", () => {
   it.each([
     "when: {event: pull_request}",
     "steps: []",
-    "when: {event: cron, evaluate: something}",
+    "when: {event: pull_request, evaluate: something}",
+    "when: {ref: refs/heads/main, branch: release/*}",
     "when: [",
     "when: [{event: push}, {branch: main, path: {include: 'src/**', exclude: 'src/test/*'}}]",
   ])("waits when a workflow may run with %s", async (content) => {
@@ -583,7 +592,7 @@ describe("repository checks", () => {
     woodpeckerRepository();
     const ticket = verifying([41], 17, head, ["src/app.ts"]);
     forge.file(repository, head, ".woodpecker/check.yaml", "when: {event: pull_request}");
-    forge.file(repository, head, ".woodpecker/cleanup.yml", "when: {event: cron}");
+    forge.file(repository, head, ".woodpecker/cleanup.yml", "when: {event: [cron, manual], evaluate: something}");
     pipeline(6, head, 17, "success", [["check", "success"]], ["check"]);
     await settle();
     expect(current(ticket.id).verification).toMatchObject({ state: "merged", rule: "workflows" });

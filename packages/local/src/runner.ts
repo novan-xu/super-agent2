@@ -5,6 +5,8 @@ import { formatSettings, loadConfig, modelsVariable, readSettingsFile, runnerFil
 import { programIds } from "@super-agent2/protocol";
 import type { Environment } from "./settings.js";
 
+export const builtInRunner = "local";
+
 type RunnerSettings = { readonly url: string; readonly clientId: string; readonly clientSecret: string; readonly tokenOnly: boolean };
 
 export function runnerSettings(localUrl: string, access: boolean, environment: Environment): RunnerSettings {
@@ -21,12 +23,12 @@ export function runnerSettings(localUrl: string, access: boolean, environment: E
 export function prepareRunner(hub: Hub, home: string, projects: string, settings: RunnerSettings, env: Environment): void {
   const path = runnerFiles(home).settings;
   const previous = readSettingsFile(path);
-  const machine = hub.machines.active("local");
+  const machine = hub.machines.active(builtInRunner);
   const oldToken = previous?.[settingNames.runnerToken];
-  const keep = machine?.accessClientId === settings.clientId && oldToken !== undefined && hub.machines.byToken(oldToken)?.name === "local";
+  const keep = machine?.accessClientId === settings.clientId && oldToken !== undefined && hub.machines.byToken(oldToken)?.name === builtInRunner;
   const values: Record<string, string> = {
     [settingNames.hub]: settings.url,
-    [settingNames.name]: "local",
+    [settingNames.name]: builtInRunner,
     [settingNames.accessClientId]: settings.tokenOnly ? "" : settings.clientId,
     [settingNames.accessClientSecret]: settings.clientSecret,
     [settingNames.runnerToken]: keep ? oldToken : "a".repeat(43),
@@ -39,8 +41,8 @@ export function prepareRunner(hub: Hub, home: string, projects: string, settings
   const loaded = loadConfig(values, settings.tokenOnly);
   if (!loaded.ok) throw new Error(loaded.problems.join("\n"));
   if (!keep) {
-    if (machine !== undefined) hub.machines.revoke("local");
-    values[settingNames.runnerToken] = hub.machines.add({ name: "local", accessClientId: settings.clientId, hub: settings.url }).token;
+    if (machine !== undefined) hub.machines.revoke(builtInRunner);
+    values[settingNames.runnerToken] = hub.machines.add({ name: builtInRunner, accessClientId: settings.clientId, hub: settings.url }).token;
   }
   if (JSON.stringify(previous) !== JSON.stringify(values)) writeSecretFile(path, formatSettings(values));
 }

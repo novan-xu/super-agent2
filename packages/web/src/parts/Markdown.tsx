@@ -1,3 +1,4 @@
+import { CodeBlock, DataTable, MarkdownSource } from "./MarkdownBlocks.js";
 import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkBreaks from "remark-breaks";
@@ -26,6 +27,8 @@ const plugins = [remarkGfm, remarkHtmlAsText];
 const pluginsWithBreaks = [remarkBreaks, ...plugins];
 
 const components: Components = {
+  pre: CodeBlock,
+  table: DataTable,
   a: ({ href, children }) => (
     <a href={href} target="_blank" rel="noopener noreferrer">
       {children}
@@ -40,8 +43,10 @@ const components: Components = {
 
 export const Markdown = memo(function Markdown({ text, preserveBreaks = false }: { readonly text: string; readonly preserveBreaks?: boolean }) {
   return (
-    <ReactMarkdown remarkPlugins={preserveBreaks ? pluginsWithBreaks : plugins} components={components} skipHtml={false}>
-      {text}
-    </ReactMarkdown>
+    <MarkdownSource value={text}>
+      <ReactMarkdown remarkPlugins={preserveBreaks ? pluginsWithBreaks : plugins} components={components} skipHtml={false}>
+        {text}
+      </ReactMarkdown>
+    </MarkdownSource>
   );
 });

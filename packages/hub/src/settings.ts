@@ -169,6 +169,7 @@ export function createSettings(options: SettingsOptions): Settings {
       machineLoad: loadSettings(),
       canAdd: { ...options.admin.canAdd },
       repositories: options.repositories.list(),
+      sidebarOrder: options.repositories.sidebarOrder(),
       ...(options.localProjects === undefined ? {} : { localProjects: options.localProjects() }),
       ...(options.flowProjects === undefined ? {} : { flowProjects: options.flowProjects() }),
       accounts: gitHubAccounts.map((account) => ({ account, configured: options.credentials(account).ok })),

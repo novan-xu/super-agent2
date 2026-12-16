@@ -92,6 +92,7 @@ import { createWorkRequestServer } from "./work-requests.js";
 import { createLocalProjectAdoptions, type LocalProjectAdoptions } from "./local-project-adoptions.js";
 
 export interface HubOptions {
+  readonly builtInRunner?: string;
   readonly commandShell?: { readonly powerShell?: string };
   readonly config: Config;
   readonly localInstallation?: LocalInstallation;
@@ -535,7 +536,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     const routingModels = config.routingModels;
     conversations = createConversationService({
-      chat: { runners, defaults, attachments, memory: () => memories.list().map(({ text }) => text).join("\n"), repositories: () => repositories.conversationNames() },
+      chat: {
+        runners, defaults, attachments, builtInRunner: options.builtInRunner,
+        memory: () => memories.list().map(({ text }) => text).join("\n"),
+        repositories: () => repositories.conversationNames(),
+      },
       extraMcp: extraMcp.brain,
       mailReviewEnabled: mailEnabled,
       queueWorkerAnswer: (topic, card, owner, text) => {
