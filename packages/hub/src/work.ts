@@ -690,7 +690,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const usbQueueReason = (ticket: Ticket, machine: string, attached: boolean): string | null => {
-    if (!attached) return ticket.ownerChoice.machine !== null || ticket.requiredMachine !== null ? detachedReason(machine) : noPhoneReason;
+    if (!attached) return ticket.ownerChoice.machine !== null || requiredMachineFor(ticket) !== null ? detachedReason(machine) : noPhoneReason;
     const occupied = activePhone.get();
     return occupied ? phoneBusyPrefix + tickets.reference(Number(occupied.ticket_id)) : null;
   };
@@ -2018,7 +2018,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
           engine: routing.engine,
           model: routing.model,
           effort: routing.effort,
-          by: { machine: ticket.chosenBy?.machine === "owner" && routing.machine === ticket.machine ? "owner" : "default", engine: pinnedEngine === undefined ? "default" : "owner", model: "default", effort: "default" },
+          by: { machine: routing.machine === ticket.machine ? ticket.chosenBy?.machine ?? "default" : "default", engine: pinnedEngine === undefined ? "default" : "owner", model: "default", effort: "default" },
         });
       });
       const updated = tickets.get(id) ?? ticket;

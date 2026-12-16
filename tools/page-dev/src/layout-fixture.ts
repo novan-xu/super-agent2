@@ -551,6 +551,8 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       ticket, kind: "feature", issues: [{ number: issue, difficulty: "standard" }], platform: "macos",
       reason: { en: "A bounded review of the greenhouse checklist.", zh: "复核温室巡检表中的一项改动。" },
       machine: "mac-mini", ownerEngine: "claude",
+      machineReason: { en: "The inspection records are on this Mac.", zh: "巡检记录保存在这台 Mac 上。" },
+      machineConstraint: "hard",
     }]);
     if (!pinned.ok) throw new Error(pinned.reason);
   };

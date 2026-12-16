@@ -1,12 +1,12 @@
 # Worker tasks
 
 - Set `phone: true` for tasks that use the phone over USB, including adb installs and on-device checks.
-  Keep the desktop platform, usually `any`, and let the hub select the connected machine.
+  Keep the desktop platform, usually `any`, and choose the connected machine from `read_allowance`.
   Use `phone` in an agent node's `requirements` for the same work in a flow.
   The hub waits for an authorized device and for earlier USB work to finish.
 - Set `pen: true` for pen.dev work on tasks, including work through the pencil MCP server.
   Put `pen` in an agent node's `requirements` for the same work in a flow.
-  The hub selects a machine with Pen and the runner checks its version before starting the worker.
+  Choose a machine reporting Pen and the runner checks its version before starting the worker.
   If Pen cannot quit safely, tell the owner to save the open documents and resolve any prompts before retrying.
 - Classify prose for the owner's use as `writing` and machine work as `operation`.
 - Set `platform` to `android` for phone-app operations such as finding a post in Xiaohongshu and capturing its screen.
@@ -26,7 +26,10 @@
 
 - Use `open_task_ticket` for writing and operations, including scheduled runs.
   Give a bilingual title and summary, difficulty, reason and platform.
-  Pass `machine` or `ownerEngine` only for an explicit owner request.
+  Choose `machine` and give a one-line bilingual `machineReason` for every task, including light and scheduled tasks.
+  Check access, credentials, devices and local files before comparing worker capacity, load and quotas in `read_allowance`.
+  Set `machineConstraint` to `hard` for a unique requirement or `soft` for a preference.
+  Omit the machine reason and constraint only when recording the owner's explicit machine pin and use `ownerEngine` only for an explicit provider request.
 - For a repository checkout use `repository`, with `commit` if needed.
   For secrets, service settings and any other work concerning a repository without a checkout, set `project` to the repository and include it in the instructions.
   For a local folder set `project` to its local ID.

@@ -212,7 +212,7 @@ function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, o
           <span className="wb-card-id"><TicketCodeLabel code={ticket.code} />{text(kindKey(ticket))}{ticket.scheduleRun === undefined ? null : <span className="z-badge z-badge-variant-secondary schedule-chip">{text("schedule.ticket")}</span>}</span>
           <span className="wb-card-title">{chineseOf(ticket.title)}</span>
           <span className="wb-card-meta"><span className={`dot dot--${phaseLooks[phase].tone}`} />{[
-            phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null),
+            phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine ?? ticket.ownerChoice.machine ?? ticket.requiredMachine ?? ticket.brainMachine?.name ?? null, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null),
           ].filter(Boolean).join(" · ")}</span>
           <span className="wb-phases" data-tone={phaseLooks[phase].tone} role="img" aria-label={text(`workbench.phase.${start === undefined ? phaseIndex : 0}`)}>
             {[0, 1, 2, 3].map((step) => <i key={step} className={start === undefined && step <= phaseIndex ? "is-active" : ""} />)}

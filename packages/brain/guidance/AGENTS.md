@@ -162,7 +162,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Usually file one issue per independently mergeable change.
 - Mark desktop work that needs the USB-attached Android phone with `phone: true` on `file_issue`, `open_ticket` and worker task tools.
   Put `phone` in the requirements of each flow agent that needs it.
-  The hub follows the phone automatically, so leave the machine unset unless the owner specifies one.
+  Choose the machine reporting the authorized USB phone in `read_allowance`.
 - Mark pen.dev work with `pen: true` on `file_issue`, `open_ticket` and worker task tools.
   Include `pen` in the requirements of each flow agent that uses Pen.
   The runner checks Pen before starting the worker.
@@ -183,8 +183,13 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   To drop an issue from a started chain, close it on GitHub as not planned with an explanation and record the decision.
 - Call `choose_defaults` right after arranging or rearranging chains.
   Use `any` for desktop work unless it needs macOS or Windows.
-  If the owner explicitly names a machine or provider, record it using `machine` or `ownerEngine` in `choose_defaults`.
-  Apply it to each affected chain.
+  Choose `machine` for every lane and every task, including daily and scheduled work, and give a one-line bilingual `machineReason`.
+  Check dependencies, deployment manifest targets, credentials, devices, local folders and logins, then compare load, free slots and quotas with `read_allowance`.
+  Use `machineConstraint` set to `hard` for unique access or hardware and `soft` (default) for load or locality.
+  For a machine explicitly requested by the owner, pass `machine` alone without the reason or constraint to pin it.
+  Use `ownerEngine` only for an explicit provider request and respect card overrides.
+  On a machine start notice, recheck `read_ticket` and `read_allowance` before using `choose_defaults` with the original defaults and an updated machine choice.
+  The hub's suggestion is optional and the work waits on the chosen machine unless you revise it.
   Tell the owner which batch each lane joined and what is missing.
   For a started batch, report that the new lanes started automatically after defaults and mention any outstanding waits.
   Otherwise tell the owner the batch waits for 开始 on the card.

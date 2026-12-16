@@ -5,7 +5,6 @@ import type { GitHubAccount } from "@super-agent2/protocol";
 import {
   CommitRef,
   type Difficulty,
-  type ProgramId,
   type TaskDeliveryMode,
   type GeneratedText,
   deploymentFile,
@@ -25,14 +24,12 @@ import { accountFor } from "./filing.js";
 import { createGitHubApi, type Fetch, type GitHubApi } from "./github-api.js";
 import { sharedUpdateRepository } from "./peer-exchange.js";
 import type { MachineStore } from "./machines.js";
-import { TicketError, type TicketService } from "./tickets.js";
+import { TicketError, type MachineSettings, type TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import type { AttachmentStore } from "./attachments.js";
 
-export interface TaskTicketRequest {
+export interface TaskTicketRequest extends MachineSettings {
   readonly mode?: TaskDeliveryMode | undefined;
-  readonly machine?: string | undefined;
-  readonly ownerEngine?: ProgramId | undefined;
   readonly reason?: GeneratedText | undefined;
   readonly pen?: boolean;
   readonly phone?: boolean;
@@ -213,7 +210,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
       const targets = reading.file.target;
       return { targets, notes: [targets.length === 1
         ? `${deploymentFile} names the machine ${targets[0]} for this deployment.`
-        : `${deploymentFile} allows this deployment on ${targets.join(", ")}. The hub chooses an available machine from that list, and the owner can choose one on the card.`] };
+        : `${deploymentFile} allows this deployment on ${targets.join(", ")}. Choose a listed machine with access to the deployment. The owner can override it on the card.`] };
     } catch (error) {
       return { targets: [], notes: [`GitHub could not be read (${reasonOf(error)}), so the ticket's machine follows its platform; its worker reads the file in its checkout and refuses to deploy on a machine the file does not name.`] };
     }

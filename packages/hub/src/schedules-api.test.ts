@@ -226,11 +226,11 @@ describe("scheduled work", () => {
     expect(await scheduled.call("run_scheduled_light_task", { ...light, machine: "other" })).toMatchObject({
       isError: true, text: expect.stringContaining("requires machine mac-mini"),
     });
-    const resultWithProject = await scheduled.call("run_scheduled_light_task", { ...light, project: repository, machine: "mac-mini", ownerEngine: "claude" });
+    const resultWithProject = await scheduled.call("run_scheduled_light_task", { ...light, project: repository, machine: "mac-mini", machineReason: light.reason, machineConstraint: "hard", ownerEngine: "claude" });
     expect(resultWithProject.isError, resultWithProject.text).toBe(false);
     expect(hub.conversations.get(topic)?.repository).toBeNull();
     const ticket = hub.tickets.list()[0]!;
-    expect(ticket).toMatchObject({ scheduleRun: run, directDelivery: "transfer", project: repository, state: "pending", requiredMachine: "mac-mini", enginePin: "claude" });
+    expect(ticket).toMatchObject({ scheduleRun: run, directDelivery: "transfer", project: repository, state: "pending", requiredMachine: "mac-mini", brainMachine: { name: "mac-mini", constraint: "hard" }, enginePin: "claude" });
     expect(hub.chains.startScheduled(run)).toBeUndefined();
     scheduled.finish();
     expect(other.sent.filter((message) => message.type === "work.task")).toEqual([]);

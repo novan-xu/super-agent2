@@ -182,6 +182,7 @@ export interface StartInput {
   readonly difficulty: Difficulty | null;
   readonly platform: Platform | null;
   readonly requiredMachine?: string | null;
+  readonly brainMachine?: Ticket["brainMachine"];
   readonly machinePinned?: boolean | undefined;
   readonly waitForSlot?: boolean;
   readonly enginePin?: ProgramId | undefined;
@@ -191,7 +192,8 @@ export interface StartInput {
 
 export function resolveStart(input: StartInput, table: EngineTable, machines: readonly MachineChoice[], context: EngineContext = noEngineContext): StartChoice {
   const { owner } = input;
-  const required = input.requiredMachine ?? null;
+  const brain = owner.machine === null && input.machinePinned !== true ? input.brainMachine : undefined;
+  const required = input.requiredMachine ?? brain?.name ?? null;
   const available = table.antigravity.filter((choice) => !context.antigravityOut?.has(choice.model));
   const startContext = input.kind === "writing" && available.length === 0
     ? { ...context, out: new Set([...context.out, "antigravity" as const]) }
@@ -237,7 +239,7 @@ export function resolveStart(input: StartInput, table: EngineTable, machines: re
     missing.add("machine");
   } else if (chosen === undefined || (input.platform === "android") !== (chosen.platform === "android")) {
     missing.add("machine");
-  } else if ((input.machinePinned === true || input.waitForSlot === true) && chosen.free === 0 && !chosen.loaded) {
+  } else if ((brain && (chosen.loaded || chosen.free === 0)) || ((input.machinePinned === true || input.waitForSlot === true) && chosen.free === 0 && !chosen.loaded)) {
     missing.add("slot");
   } else if (engine !== null && engineOn(chosen, engine) === undefined) {
     missing.add("engine");
@@ -253,7 +255,7 @@ export function resolveStart(input: StartInput, table: EngineTable, machines: re
     model,
     effort,
     by: {
-      machine: owner.machine === null && input.machinePinned !== true ? "default" : "owner",
+      machine: brain ? "brain" : owner.machine === null && input.machinePinned !== true ? "default" : "owner",
       engine: owner.engine === null && input.enginePin === undefined ? "default" : "owner",
       model: owner.model === null ? "default" : "owner",
       effort: owner.effort === null ? "default" : "owner",
@@ -270,15 +272,16 @@ export function waitsForProvider(choice: StartChoice): boolean {
   return choice.missing.length === 1 && choice.missing[0] === "provider";
 }
 
-export function hasStartPins(ticket: Pick<Ticket, "machinePinned" | "enginePin">): boolean {
-  return ticket.machinePinned === true || ticket.enginePin !== undefined;
+export function hasStartPins(ticket: Pick<Ticket, "brainMachine" | "machinePinned" | "enginePin">): boolean {
+  return ticket.brainMachine !== undefined || ticket.machinePinned === true || ticket.enginePin !== undefined;
 }
 
-export function requiredMachineFor(ticket: Pick<Ticket, "machinePinned" | "requiredMachine" | "ownerChoice">, owner = ticket.ownerChoice): string | null {
-  return ticket.machinePinned === true ? owner.machine ?? ticket.requiredMachine : ticket.requiredMachine;
+export function requiredMachineFor(ticket: Pick<Ticket, "brainMachine" | "machinePinned" | "requiredMachine" | "ownerChoice">, owner = ticket.ownerChoice): string | null {
+  if (ticket.machinePinned === true) return owner.machine ?? ticket.requiredMachine;
+  return ticket.requiredMachine ?? (ticket.brainMachine ? owner.machine ?? ticket.brainMachine.name : null);
 }
 
-export function canQueueStart(ticket: Pick<Ticket, "machinePinned" | "enginePin" | "platform" | "phone">, choice: StartChoice): boolean {
+export function canQueueStart(ticket: Pick<Ticket, "brainMachine" | "machinePinned" | "enginePin" | "platform" | "phone">, choice: StartChoice): boolean {
   if ((ticket.platform === "android" || needsPhone(ticket)) && choice.missing.length === 1 && choice.missing[0] === "machine") return true;
   return isComplete(choice) || waitsForProvider(choice) || (hasStartPins(ticket) && !choice.missing.includes("defaults"));
 }

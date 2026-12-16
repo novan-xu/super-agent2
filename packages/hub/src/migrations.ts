@@ -2073,6 +2073,10 @@ export const migrations: readonly Migration[] = [
   },
   {
     version: 114,
+    sql: "ALTER TABLE tickets ADD COLUMN brain_machine TEXT;",
+  },
+  {
+    version: 115,
     sql: `
       ALTER TABLE batches ADD COLUMN last_lane INTEGER REFERENCES tickets(id);
       ALTER TABLE batches ADD COLUMN closing_ticket INTEGER REFERENCES tickets(id);

@@ -122,8 +122,15 @@ export type OwnerChoice = z.infer<typeof OwnerChoice>;
 
 export const noOwnerChoice: OwnerChoice = { machine: null, engine: null, model: null, effort: null };
 
+export const BrainMachine = z.object({
+  name: z.string().min(1).max(63),
+  reason: GeneratedText.refine(({ en, zh }) => !/[\r\n]/.test(en + zh)),
+  constraint: z.enum(["soft", "hard"]),
+});
+export type BrainMachine = z.infer<typeof BrainMachine>;
+
 export const ChosenBy = z.object({
-  machine: Chooser,
+  machine: z.union([Chooser, z.literal("brain")]),
   engine: Chooser,
   model: Chooser,
   effort: Chooser,
@@ -235,6 +242,7 @@ export const Ticket = z.object({
   platform: Platform.nullable(),
   requiredMachine: z.string().nullable().default(null),
   deploymentTargets: z.array(z.string()).min(2).optional(),
+  brainMachine: BrainMachine.optional(),
   machinePinned: z.boolean().optional(),
   enginePin: ProgramId.optional(),
   commitRef: z.string().nullable().default(null),
@@ -266,7 +274,10 @@ export const Ticket = z.object({
   waits: z.array(TicketWait),
   deployedAt: z.number().int().nullable(),
   beginFailure: z.string().nullable(),
-  startBlock: z.object({ en: z.string(), zh: z.string(), provider: z.literal(true).optional(), pinned: z.literal(true).optional() }).nullable().optional(),
+  startBlock: z.object({
+    en: z.string(), zh: z.string(), provider: z.literal(true).optional(), pinned: z.literal(true).optional(),
+    review: z.object({ machine: z.string(), since: z.number(), notified: z.boolean() }).optional(),
+  }).nullable().optional(),
   stopReason: GeneratedText.nullable(),
   joinedInto: TicketId.nullable(),
   repairs: TicketId.nullable().default(null),

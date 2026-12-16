@@ -604,6 +604,91 @@ describe("start defaults", () => {
     expect(begun).toEqual([1]);
   });
 
+  const machineReason = { en: "The Mac has the login.", zh: "这台 Mac 已登录。" };
+  const notices = (running: Hub) => running.database.connection.prepare(
+    "SELECT prompt FROM conversation_entries WHERE kind = 'notice' AND prompt LIKE '%Suggested alternative:%'",
+  ).all();
+
+  it("reports the USB phone and mixed program sign-ins without exposing device identifiers", async () => {
+    const running = await start();
+    const mac = machineReport("darwin");
+    connect(running, "mini", {
+      ...mac, phones: [{ serial: "secret-serial", model: null, state: "device" }],
+      programs: mac.programs.map((program) => ({ ...program, signedIn: program.id === "codex" })),
+    });
+    const report = await callBrainTool(running, "read_allowance", {});
+    expect(report.text).toMatch(/Machine mini .*codex \(signed in\).*claude \(signed out\).*USB phone/);
+    expect(report.text).not.toContain("secret-serial");
+  });
+
+  it("waits for hard access without moving to another Mac or asking again", async () => {
+    const running = await start();
+    running.machines.add({ name: "mac-mini", accessClientId: "mini.access", system: "macos" });
+    connect(running, "air", machineReport("darwin"));
+    const request = { ...task, ...machinePin, machineReason, machineConstraint: "hard" };
+    expect((await callBrainTool(running, "open_task_ticket", request)).isError).toBe(false);
+    expect(await cardOf(running, 1)).toMatchObject({
+      ticket: { brainMachine: { name: "mac-mini", constraint: "hard", reason: machineReason }, machinePinned: false },
+      choice: { machine: "mac-mini", by: { machine: "brain" }, missing: ["machine"] },
+    });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ state: "waiting", chosenAt: null });
+    expect(notices(running)).toEqual([]);
+    connect(running, "mac-mini", machineReport("darwin"));
+    await expect.poll(() => running.tickets.get(1)).toMatchObject({ state: "working", machine: "mac-mini", chosenBy: { machine: "brain" } });
+    expect(begun).toEqual([1]);
+  });
+
+  it("asks once for a soft choice and accepts only a machine revision before work begins", async () => {
+    const running = await start();
+    running.machines.add({ name: "mac-mini", accessClientId: "mini.access", system: "macos" });
+    connect(running, "air", machineReport("darwin"));
+    await callBrainTool(running, "open_task_ticket", task);
+    const choose = (change: object) => callBrainTool(running, "choose_defaults", { chains: [{ ticket: "aa", ...machinePin, machineReason, ...change }] });
+    expect((await choose({ machineReason: { ...machineReason, en: "Two\nlines" } })).isError).toBe(true);
+    expect((await choose({})).isError).toBe(false);
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(notices(running)).toEqual([{ prompt: expect.stringContaining("Suggested alternative: air") }]);
+    connect(running, "mac-mini", { ...machineReport("darwin"), programs: [] });
+    await expect.poll(() => running.tickets.get(1)?.startBlock?.en).toContain("engine");
+    expect(notices(running)).toHaveLength(1);
+    expect(begun).toEqual([]);
+    expect((await choose({ machine: "air", difficulty: "complex" })).isError).toBe(true);
+    expect((await choose({ machine: "air" })).isError).toBe(false);
+    expect(running.tickets.get(1)).toMatchObject({ startBlock: null, state: "working", machine: "air", chosenBy: { machine: "brain" } });
+    expect(begun).toEqual([1]);
+    expect((await choose({})).isError).toBe(true);
+  });
+
+  it("gives a busy machine a minute before asking for a new soft choice", async () => {
+    const running = await start();
+    const busy = { ...machineReport("darwin"), slots: { total: 1, free: 0 } };
+    connect(running, "mac-mini", busy);
+    await callBrainTool(running, "open_task_ticket", { ...task, ...machinePin, machineReason });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(notices(running)).toEqual([]);
+    clock.advance(60_000);
+    connect(running, "mac-mini", busy);
+    await expect.poll(() => notices(running)).toHaveLength(1);
+    expect(begun).toEqual([]);
+  });
+
+  it.each(["card", "words"])("honors the owner's %s over a restated brain choice", async (source) => {
+    const running = await start();
+    connect(running, "mac-mini", machineReport("darwin"));
+    connect(running, "air", machineReport("darwin"));
+    await callBrainTool(running, "open_task_ticket", { ...task, ...machinePin, machineReason });
+    if (source === "card") {
+      expect((await ownerSend(running, chainChoicePath, { ticket: 1, machine: "air" })).status).toBe(202);
+    } else {
+      expect((await callBrainTool(running, "choose_defaults", { chains: [{ ticket: "aa", ...machinePin, machine: "air" }] })).isError).toBe(false);
+    }
+    expect((await callBrainTool(running, "choose_defaults", { chains: [{ ticket: "aa", ...machinePin, machineReason }] })).isError).toBe(false);
+    expect((await cardOf(running, 1)).choice).toMatchObject({ machine: "air", by: { machine: "owner" } });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ machine: "air", chosenBy: { machine: "owner" } });
+  });
+
   it("keeps an owner-pinned machine through restating defaults and waits for that machine's free slot", async () => {
     const running = await start();
     const mac = machineReport("darwin");
