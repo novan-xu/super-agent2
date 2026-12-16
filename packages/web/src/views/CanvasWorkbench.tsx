@@ -212,9 +212,9 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       <div className="wb-toolbar-bar wb-toolbar-actions canvas-hud">
         <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm" onClick={toggleHistory}><Icon name="history" />{text("navigation.history")}</button>
         <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm wb-rearrange" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
+        {startable.length > 0 && <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm wb-start-all" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}
         <Menu label={text("history.more")} placement="bottom-end" trigger={(trigger) => <button {...trigger} type="button" className="ui-button ui-button-variant-ghost ui-icon-button" aria-label={text("history.more")}><Icon name="more" /></button>}>
           <MenuItem onSelect={() => props.history?.()}>{text("history.search")}</MenuItem>
-          {startable.length > 0 && <MenuItem className="wb-start-all" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onSelect={() => start(startable)}>{text("chains.startAll")} {startable.length}</MenuItem>}
         </Menu>
       </div>
     </div>

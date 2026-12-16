@@ -1622,8 +1622,9 @@ The phone conversation header shows the current stream destination in a pill bes
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
 Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.
 A conversation or transfer stream fades over 24 px at an edge only while more of it lies beyond that edge.
-Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and 历史, 编排 and the more menu at the top right.
-The menu offers full history search and 全部开始 for the selected project.
+Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and 历史, 编排, 全部开始 and the more menu at the top right.
+The primary 全部开始 button shows the number of startable cards in the selected scope and disappears when there are none.
+The more menu offers full history search.
 The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部项目, 日常 and the pinned repositories first, and adds a search field when the list is long.
 In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.

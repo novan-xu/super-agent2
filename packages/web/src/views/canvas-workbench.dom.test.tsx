@@ -38,27 +38,22 @@ describe("chain canvas actions", () => {
     const cards = [startCard(1, { ticket: { repository: "org/one" } }), startCard(2, { ticket: { repository: "org/two" } }), startCard(3, { ticket: { repository: null } }), startCard(4, { ticket: { repository: "org/one" }, choice: { missing: ["defaults"] } }), startCard(5, { startable: false })];
     const waiting = { ...initialWaiting, known: true, cards };
     const actions = { ...props.actions, start };
-    const button = () => document.querySelector<HTMLElement>('[role="menu"] .wb-start-all');
-    const menu = () => act(async () => host.querySelector<HTMLButtonElement>('.wb-toolbar-actions [aria-haspopup="menu"]')!.click());
+    const button = () => host.querySelector<HTMLButtonElement>(".wb-toolbar-actions > button.wb-start-all");
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={{ ...waiting, cards: [] }} actions={actions} />));
     expect(button()).toBeNull();
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} />));
-    await menu();
     expect(button()?.textContent).toContain("3");
     await act(async () => button()!.click());
     expect(start).toHaveBeenLastCalledWith(["start:1", "start:2", "start:3"], { "start:1": cards[0]!.fingerprint, "start:2": cards[1]!.fingerprint, "start:3": cards[2]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} repository="ORG/ONE" />));
-    await menu();
     expect(button()?.textContent).toContain("1");
     await act(async () => button()!.click());
     expect(start).toHaveBeenLastCalledWith(["start:1"], { "start:1": cards[0]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} repository={null} />));
-    await menu();
     await act(async () => button()!.click());
     expect(start).toHaveBeenLastCalledWith(["start:3"], { "start:3": cards[2]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={{ ...waiting, use: { "start:1": { step: "sending", verdict: null, failure: null } } }} actions={actions} />));
-    await menu();
-    expect(button()?.getAttribute("aria-disabled")).toBe("true");
+    expect(button()?.disabled).toBe(true);
   });
 
   it("keeps the repository dropdown and the board actions in separate groups without a phase legend", async () => {
@@ -67,7 +62,7 @@ describe("chain canvas actions", () => {
     const groups = [...host.querySelectorAll(".wb-toolbar > .canvas-hud")];
     expect(groups.map((group) => group.classList.contains("wb-toolbar-project") ? "project" : group.classList.contains("wb-toolbar-actions") ? "actions" : "other")).toEqual(["project", "actions"]);
     expect(groups[0]!.querySelector(".project-select")).not.toBeNull();
-    expect([...groups[1]!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["历史", "编排", ""]);
+    expect([...groups[1]!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["历史", "编排", "全部开始 1", ""]);
     expect(host.querySelector(".wb-toolbar")?.textContent).not.toMatch(/等待|执行|验证|合并|通知/);
     expect(host.querySelector('.wb-toolbar [role="switch"]')).toBeNull();
     expect([...host.querySelectorAll(".wb-phases")].map((phases) => phases.getAttribute("aria-label"))).toContain("执行");
