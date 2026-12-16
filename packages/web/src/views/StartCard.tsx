@@ -180,6 +180,11 @@ export function StartCard({ card, use, focused, start, choose, stop, inDialog = 
         ))}
       </ol>
       <Choice card={card} busy={sending} choose={choose} />
+      <p className="chain-reason">
+        {card.choice.by.machine === "brain" && ticket.brainMachine
+          ? text("chains.brainMachine", { reason: chineseOf(ticket.brainMachine.reason) })
+          : card.choice.by.machine === "owner" ? text("chains.ownerMachine") : text("chains.defaultMachine")}
+      </p>
       <MissingChoices card={card} />
       {use.failure === null ? null : (
         <p className="field-err" role="alert">

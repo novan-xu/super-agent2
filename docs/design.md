@@ -705,7 +705,13 @@ The brain proposes a row change and uses `set_engine_row` only with the owner's 
 Changed pairs must be offered by an online machine, as for page edits.
 
 For each chain the brain states its kind, difficulty, difficulty reason and platform.
-The hub resolves the machine, engine, model and effort.
+The brain chooses a machine for each lane and task using access, devices, dependencies, provider sign-ins, load and capacity.
+It supplies `machine` with a one-line bilingual `machineReason` and an optional `machineConstraint` of `hard` or `soft` (default).
+A bare machine name retains the explicit owner pin semantics.
+Hard choices wait for that machine.
+If a soft choice cannot start, the hub asks the brain once per interruption to reconsider with `choose_defaults`, allowing a minute for load or full slots to clear.
+The hub suggests a compatible alternative and keeps waiting on the selected machine until it recovers or the brain revises the choice.
+The hub still selects a machine for unassigned work and resolves the engine, model and effort.
 The owner can change these values on the card before the start, and the owner's choice wins.
 The brain records any machine or provider the owner explicitly requests with `choose_defaults` or `open_task_ticket`.
 The card marks pinned values, and an approved start waits for the pinned machine or provider and resumes when available.
@@ -1857,7 +1863,7 @@ Desktop runners look for adb on PATH, in the configured Android SDK and in the u
 They run `adb devices -l` at startup and with each 15-second load sample, with a three-second timeout.
 They exclude emulators and wireless transports and report the serial, model when available and state of each device.
 Only `device` is usable, and the machine panel indicates the connection while the runner is online.
-The hub selects among eligible desktops reporting a usable phone and keeps an explicit machine choice even when the phone moves.
+The brain chooses a desktop reporting a usable phone, and the hub follows the phone automatically only for unassigned work.
 Missing, unauthorized or offline phones leave work queued with a visible reason until a report allows it to start.
 The hub records the selected serial on the attempt and shows the ticket holding the phone to other queued workers.
 Before accepting the assignment the runner probes again and returns it to the queue if the serial is gone.

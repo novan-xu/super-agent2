@@ -24,7 +24,8 @@
   If later work needs the deployed version, arrange it after the deployment ticket or use `after_deployment` on the code chain it deploys.
 - The repository's `.superagent2/deployment.json` names the eligible work machines in `target`.
   Use one name for machine-local services or credentials, and a non-empty array of distinct names when each machine can run the same recipe.
-  For a list of several machines, the hub derives the platform from their systems, chooses an available machine from the list, and lets the owner choose a listed machine on the card.
+  Choose a listed machine with the required credentials and network access, marking the choice hard if only that machine can deploy.
+  The hub derives the platform from the targets and the owner can select another listed machine on the card.
   If the manifest is being added and the hub cannot read it yet, state the platform the new recipe needs, using `any` for a mixed macOS and Windows list.
   The runner checks the manifest at the deployed commit.
 - A Super Agent merge sends a pending update to paired installations through the hub.

@@ -302,6 +302,14 @@ describe("start cards in 工作台", () => {
     expect([...html.matchAll(/<label for="choice-1-[a-z]+">([^<]+)<\/label>/g)].map((match) => match[1])).toEqual(["机器", "供应商", "模型", "推理强度"]);
   });
 
+  it("shows the brain's machine reason only while its choice applies", () => {
+    const ticket = { brainMachine: { name: "pc", constraint: "hard" as const, reason: { en: "USB phone", zh: "手机连在这台电脑上" } } };
+    const card = (machine: "owner" | "brain") => render(state(startCard(1, { ticket, choice: { by: { machine, engine: "default", model: "default", effort: "default" } } })));
+    expect(card("brain")).toContain("大脑选择 · 手机连在这台电脑上");
+    expect(card("owner")).toContain("你选择的机器");
+    expect(card("owner")).not.toContain("手机连在这台电脑上");
+  });
+
   it("marks each field the owner set, on its own", () => {
     const html = render(state(startCard(1, { choice: { by: { machine: "default", engine: "default", model: "default", effort: "owner" } } })));
     expect(html).toContain('<select data-size="sm" class="ui-native-select start-owned" id="choice-1-effort"');
