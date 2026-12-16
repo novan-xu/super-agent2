@@ -87,3 +87,11 @@ describe("the decisions to review", () => {
     expect(state.tickets.reviews).toEqual([{ ticket: 3, count: 4 }]);
   });
 });
+
+it("applies worker updates without losing delivery files or loading the ticket dialog", () => {
+  const state = pageReducer(initialPage, { type: "server", message: { type: "board", batches: [], deliveries: [],
+    work: [{ id: 1, update: null, files: ["plan.pdf"] }] } });
+  const changed = pageReducer(state, { type: "server", message: { type: "board.activity", changes: [{ id: 1, update: "正在处理" }] } });
+  expect(changed.board?.work).toEqual([{ id: 1, update: "正在处理", files: ["plan.pdf"] }]);
+  expect(changed.detail).toBeNull();
+});

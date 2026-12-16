@@ -168,6 +168,16 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
         return waiting === state.waiting ? state : { ...state, waiting };
       }
       if (message.type === "board") return { ...state, board: message };
+      if (message.type === "board.activity") {
+        if (!state.board) return state;
+        const changes = new Map(message.changes.map((change) => [change.id, change]));
+        const refresh = <T extends { id: number; update: string | null }>(item: T) => {
+          const change = changes.get(item.id);
+          return change ? { ...item, update: change.update } : item;
+        };
+        const batches = state.board.batches.map((batch) => ({ ...batch, lanes: batch.lanes.map(refresh) }));
+        return { ...state, board: { ...state.board, batches, work: state.board.work.map(refresh) } };
+      }
       if (message.type === "tickets") {
         const detail = state.detail;
         const changed = detail === null ? undefined : message.tickets.find((ticket) => ticket.id === detail.id);

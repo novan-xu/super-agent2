@@ -119,11 +119,14 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (highlighted === null) return;
     expand(true);
     answer(highlighted);
-    const element = canvasElement.current?.querySelector(`[data-card="${CSS.escape(highlighted)}"]`);
-    if (element instanceof HTMLElement) requestAnimationFrame(() => centerIn(element, canvasElement.current));
     const timer = window.setTimeout(() => setHighlighted(null), 1000);
     return () => window.clearTimeout(timer);
   }, [highlighted, repository]);
+  useEffect(() => {
+    if (!answering) return;
+    const element = canvasElement.current?.querySelector(".wb-holds > div:not([hidden])");
+    if (element instanceof HTMLElement) centerIn(element, canvasElement.current);
+  }, [answering]);
   const startable = waiting.cards.filter((card): card is StartData => card.kind === "start" && belongs(repository, ticketProject(card.ticket)) && canStartCard(card));
   const questionCards = (props.topics ?? [])
     .flatMap((topic) => (topic.pendingQuestions ?? []).flatMap((entry) =>
@@ -172,6 +175,14 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       needs.push({ key: `check:${ticket.id}`, kind: "stuck", title: ticket.title.zh, note: ticket.stuck?.where?.zh ?? text(`ticket.phase.${ticketPhase(ticket)}`),
         action: text("board.resolve"), execute: () => openTicket(ticket, true) });
     }
+  }
+  for (const batch of batches) {
+    if (!batch.blocked || batch.finished) continue;
+    const ids = [batch.closer, batch.deployment, ...batch.lanes.map((lane) => lane.id)];
+    if (all.some((ticket) => ids.includes(ticket.id) && (ticket.state === "stuck" || ticketPhase(ticket) === "verifyFailed" || ticketPhase(ticket) === "conflicted"))) continue;
+    const id = batch.deployment ?? batch.closer ?? batch.lanes[0]!.id;
+    needs.push({ key: `batch:${batch.code}`, kind: "stuck", title: `${label(batch.repository)} · ${batchName(batch)}`,
+      note: text("board.blocked"), action: text("board.resolve"), execute: () => openTicket({ id }, true) });
   }
   const pending = new Set<string>();
   for (const card of [...starts.values()].sort((a, b) => Number(!!b.ticket.lane) - Number(!!a.ticket.lane))) {

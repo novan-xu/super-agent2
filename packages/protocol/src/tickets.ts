@@ -397,3 +397,9 @@ export const BoardUpdate = z.object({
   work: z.array(z.object({ id: TicketId, update: z.string().nullable(), files: z.array(z.string()) })),
 });
 export type BoardUpdate = z.infer<typeof BoardUpdate>;
+
+export const BoardActivity = z.object({
+  type: z.literal("board.activity"),
+  changes: z.array(z.object({ id: TicketId, update: z.string().nullable() })),
+});
+export type BoardActivity = z.infer<typeof BoardActivity>;

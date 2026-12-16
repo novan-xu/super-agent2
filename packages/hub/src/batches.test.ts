@@ -340,7 +340,7 @@ it("keeps both lanes in their repository batches when waiting for deployment acr
   await hub.taskTickets.idle();
   await hub.chains.idle();
   expect(read(later.id).state).toBe("working");
-  const board = createBoard(hub.database, hub.tickets)();
+  const board = createBoard(hub.database, hub.tickets).snapshot();
   expect(board.batches.find((item) => item.code === batch(first.id))).toMatchObject({
     finished: true, stage: "deployed", merged: 1, total: 1, commit: `merge-of-${sha(4)}`, deploymentState: "delivered",
   });
@@ -515,12 +515,13 @@ it("keeps integrated issues on the board and checks the original batch on owner 
   const a = add(1);
   const b = add(2);
   const c = add(3, [b]);
-  const snapshot = createBoard(hub.database, hub.tickets);
+  const { snapshot, activity } = createBoard(hub.database, hub.tickets);
   const code = batch(a);
   expect(snapshot().batches[0]).toMatchObject({ stage: "pending", merged: 0, total: 3 });
   await start(a);
   submit(a, 1);
   await hub.chains.idle();
+  expect(activity(new Set([a]))).toEqual({ type: "board.activity", changes: [{ id: a, update: title.zh }] });
   expect(snapshot().batches[0]).toMatchObject({ stage: "running", merged: 1, total: 3,
     lanes: [{ id: a, issues: [{ number: 1, merged: true }] }, { id: b }, { id: c, waits: [b] }] });
   const origin = `http://127.0.0.1:${hub.address.port}`;

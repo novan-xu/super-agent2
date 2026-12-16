@@ -348,19 +348,27 @@ export function createHubServer(options: HubServerOptions): HubServer {
   const ownerSockets = new Set<WebSocket>();
   const board = options.tickets && createBoard(options.database, options.tickets);
   let boardTimer: NodeJS.Timeout | undefined;
-  const refreshBoard = () => {
-    if (!board || boardTimer || !ownerSockets.size) return;
+  const activity = new Set<number>();
+  let rebuild = false;
+  const refreshBoard = (id?: number) => {
+    if (!board || !ownerSockets.size) return;
+    if (id === undefined) rebuild = true;
+    else activity.add(id);
+    if (boardTimer) return;
     boardTimer = setTimeout(() => {
       boardTimer = undefined;
-      if (!ownerSockets.size) return;
-      const message = JSON.stringify(board());
+      const update = rebuild ? board.snapshot() : board.activity(activity);
+      rebuild = false;
+      activity.clear();
+      if (update.type === "board.activity" && !update.changes.length) return;
+      const message = JSON.stringify(update);
       for (const client of ownerSockets) if (client.readyState === client.OPEN) client.send(message);
     }, 350);
   };
-  const stopBoard = options.tickets?.subscribe(refreshBoard);
+  const stopBoard = options.tickets?.subscribe(() => refreshBoard());
   const stopBatch = options.batches?.subscribe(refreshBoard);
-  const stopText = options.work?.subscribe(({ event }) => {
-    if (event.kind === "text") refreshBoard();
+  const stopText = options.work?.subscribe(({ ticket, event }) => {
+    if (event.kind === "text" || event.kind === "question" || event.kind === "message") refreshBoard(ticket);
   });
   let sharingMemories = options.memories?.sharing();
   const peerRelay = options.peer === undefined ? undefined : new PeerRelay(options.peer, (peers) => {
@@ -1521,7 +1529,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       send({ type: "waiting", cards: options.waiting.cards() });
     }
     if (options.tickets !== undefined) {
-      if (board) send(board());
+      if (board) send(board.snapshot());
       send({ type: "tickets", recent: options.tickets.history({ limit: 12 }).tickets, tickets: options.tickets.list({ open: true, limit: maximumListLimit }), reviews: options.tickets.reviews() });
     }
     if (options.memories !== undefined) {

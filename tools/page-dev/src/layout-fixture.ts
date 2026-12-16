@@ -673,6 +673,15 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       if (status === "delivered") db.prepare("INSERT INTO ticket_files (ticket_id, name, size, media_type, data) VALUES (?, ?, ?, ?, ?)").run(task.id, "尺寸图.png", icon.length, "image/png", icon);
     }
   }
+  const archive = { en: "Archive irrigation records", zh: "归档灌溉记录" };
+  const lane = open(repositories[1], archive);
+  const closer = open(repositories[1], { en: "Merge the archive", zh: "合并归档批次" });
+  db.prepare("UPDATE tickets SET state='merged', ended_at=?, deployed_at=? WHERE id IN (?, ?)").run(now, now, lane, closer);
+  db.prepare(`INSERT INTO batches(code, repository, title, urgent, state, created_at, started_at, ready, last_lane, closing_ticket)
+    VALUES ('a000', ?, ?, 0, 'deployed', ?, ?, 1, ?, ?)`).run(repositories[1], JSON.stringify(archive), now - 60000, now - 60000, lane, closer);
+  db.prepare("INSERT INTO batch_lanes(ticket_id, batch, late, merged_sha) VALUES (?, 'a000', 0, ?)").run(lane, "b".repeat(40));
+  db.prepare(`INSERT INTO ticket_pull_requests(ticket_id, seq, number, url, branch, state, closes, merge_commit, deployment, handed_at, merged_at)
+    VALUES (?, 1, 42, ?, 'batch/a000', 'merged', ?, ?, 1, ?, ?)`).run(closer, `https://github.com/${repositories[1]}/pull/42`, JSON.stringify([number - 1]), "ba12cde9".repeat(5), now, now);
   hub.waiting.refresh();
   const adoption = seedAdoption(hub, daily, now);
   if (deviceTransfer) await seedTransfer(url, icon);

@@ -701,6 +701,19 @@ const views = {
       await row.evaluate((element) => element.scrollIntoView({ block: "start" }));
     },
   },
+  "workbench-history": {
+    route: { view: "tickets" },
+    ready: ".board-history[open] .past-batch",
+    targets: { "merged batch": ".past-batch", "finished work": ".board-history .wb-card" },
+    prepare: async (page) => {
+      const history = page.locator(".board-history");
+      await history.locator(".past-batch").waitFor({ state: "attached" });
+      if (await history.getAttribute("open") !== null) throw new Error("History must start collapsed");
+      await page.locator(".wb-toolbar-actions").getByRole("button", { name: "历史" }).click();
+      const result = await history.locator(".past-batch").first().innerText();
+      if (!/ba12cde9.*已上线[\s\S]*#\d+ 归档灌溉记录/.test(result)) throw new Error(`Incomplete batch history: ${result}`);
+    },
+  },
   "workbench-portrait": {
     route: { view: "home" },
     ready: ".wb-card",

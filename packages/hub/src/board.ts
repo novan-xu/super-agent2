@@ -1,4 +1,4 @@
-import { type BoardBatch, type BoardUpdate, type Ticket, unmetWaits } from "@super-agent2/protocol";
+import { type BoardActivity, type BoardBatch, type BoardUpdate, type Ticket, unmetWaits } from "@super-agent2/protocol";
 import type { HubDatabase } from "./database.js";
 import type { TicketService } from "./tickets.js";
 
@@ -81,5 +81,12 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
       .map((ticket) => ({ id: ticket.id, update: update(ticket), files: files.all(ticket.id).map((file) => String(file["name"])) }));
     return { type: "board", batches, work, deliveries };
   }
-  return snapshot;
+  function activity(ids: Set<number>): BoardActivity {
+    const changes = [...ids].flatMap((id) => {
+      const ticket = tickets.get(id);
+      return ticket && (ticket.lane || ticket.form === "task") ? [{ id, update: update(ticket) }] : [];
+    });
+    return { type: "board.activity", changes };
+  }
+  return { snapshot, activity };
 }

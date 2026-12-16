@@ -9,7 +9,7 @@ import { FlowsUpdate } from "./flows.js";
 import { SchedulesUpdate } from "./schedules.js";
 import { TodoChanged } from "./todos.js";
 import { SettingsUpdate } from "./settings.js";
-import { BoardUpdate, TicketsUpdate, TicketUpdate } from "./tickets.js";
+import { BoardActivity, BoardUpdate, TicketsUpdate, TicketUpdate } from "./tickets.js";
 import { WaitingUpdate } from "./waiting.js";
 import { UnwatchTicket, WatchTicket, WorkEventUpdate } from "./work.js";
 
@@ -83,6 +83,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   WaitingUpdate,
   TicketsUpdate,
   BoardUpdate,
+  BoardActivity,
   TicketUpdate,
   WorkEventUpdate,
   MemoriesUpdate,

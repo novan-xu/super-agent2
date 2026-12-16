@@ -131,3 +131,38 @@ describe("workbench questions", () => {
     expect(host.querySelector(".wb-owner")).toBeNull();
   });
 });
+
+it("opens a pending batch once across project filters and keeps its sibling lanes in the start plan", async () => {
+  const start = vi.fn();
+  const cards = [1, 2].map((id) => startCard(id, { ticket: { lane: { batch: "a001", late: false } } }));
+  await act(async () => root.render(<CanvasWorkbench {...props} tickets={[]} repository={null} waiting={{ ...initialWaiting, known: true, cards }}
+    actions={{ ...props.actions, start }} />));
+  const prompts = host.querySelectorAll<HTMLButtonElement>('.board-need[data-kind="start"]');
+  expect(prompts).toHaveLength(1);
+  await act(async () => prompts[0]!.click());
+  expect(host.querySelector(".wb-start-plan")?.textContent).toContain("工作 2");
+  await act(async () => host.querySelector<HTMLButtonElement>(".wb-dialog .ui-button-variant-default")!.click());
+  expect(start).toHaveBeenCalledWith(["start:1"], { "start:1": cards[0]!.fingerprint });
+});
+
+it("expands lanes, keeps the batch identity on moves and shows the integration result in history", async () => {
+  const move = vi.spyOn(hubApi, "moveLane").mockResolvedValue({ ok: false, error: "conflict" });
+  const batch = {
+    code: "a001", number: 2, repository: "org/one", title: "整理记录", urgent: true,
+    stage: "running" as const, blocked: false, finished: false, closer: null, deployment: null, deploymentState: null,
+    commit: null, merged: 0, total: 1, lanes: [{ id: 1, title: "巡检", late: true, state: "working" as const, waits: [],
+      issues: [{ number: 4, title: "核对", merged: false }], machine: "mini", engine: "codex" as const, update: "正在核对" }],
+  };
+  const board = { type: "board" as const, batches: [batch], work: [], deliveries: [] };
+  await act(async () => root.render(<CanvasWorkbench {...props} board={board} />));
+  await act(async () => host.querySelector<HTMLButtonElement>(".batch-row")!.click());
+  expect(host.querySelector(".batch-detail")?.textContent).toContain("正在核对");
+  await act(async () => host.querySelector<HTMLButtonElement>(".batch-move")!.click());
+  expect(move).toHaveBeenCalledWith(1, "a001");
+  expect(host.querySelector(".batch-lane [role=alert]")?.textContent).toContain("移动失败");
+  await act(async () => root.render(<CanvasWorkbench {...props} board={{ ...board, batches: [{ ...batch, finished: true,
+    commit: "aabbccdd0011", stage: "deployed", merged: 1, lanes: [{ ...batch.lanes[0]!, state: "merged" }] }] }} />));
+  expect(host.querySelector(".batch-row")).toBeNull();
+  expect(host.querySelector<HTMLDetailsElement>(".board-history")?.open).toBe(false);
+  expect(host.querySelector(".past-batch")?.textContent).toMatch(/aabbccdd.*已上线.*#4 核对/);
+});
