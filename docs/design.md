@@ -1605,7 +1605,10 @@ Repository rows use the same agent row with the latest preview of the repository
 The active and hover backgrounds of repository, topic and picker rows keep the same inset from both edges of their column, and the row lists hide their scrollbar without reserving room for it.
 Selecting a repository row opens or selects its tab in the conversation header.
 The browser remembers open tabs separately for each installation, and closing a tab leaves the repository pinned.
-Drag a pinned repository row or use Alt with the up or down arrow key to reorder the pins.
+Drag a machine or pinned project row, or use Alt with the up or down arrow key, to reorder the unfiltered conversation list in pinned order.
+On touch screens a long press starts the drag, and Escape or dropping outside the list cancels it.
+The hub saves the mixed order and updates the relative order of repository pins in the same transaction.
+New entries follow the saved rows.
 The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
@@ -1695,7 +1698,8 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   Each machine row shows its name, online lamp and engine on phones and desktops.
   Its header switches engines and its composer explains when a machine is offline or no engine is available.
   The column and header each have a `+` menu for pinning and opening a project or creating one.
-  Local project pins are stored on the device for the selected installation.
+  Until the first reorder or local pin change, the browser reads local project pins from this device for the selected installation.
+  That first edit saves the visible local pins with the order on the hub for all devices.
   On phones 对话 opens this list, and choosing a row opens its stream or the transfer page.
   A selected repository shows one continuous stream of its topics, and the composer routes each message to a topic in the background.
   日常 shows daily topics, including System.

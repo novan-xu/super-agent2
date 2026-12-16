@@ -204,7 +204,7 @@ export const hubApi = {
   setTickTickSync: (enabled: boolean) => call(tickTickSyncPath, SettingsSnapshot, { enabled }, "PUT"),
   setOrder: (role: "brain" | "worker", order: readonly Provider[]) => call(role === "brain" ? "/api/brain/order" : "/api/workers/order", SettingsSnapshot, { order }, "PUT"),
   setAccount: (repository: string, account: GitHubAccount) => call("/api/repositories/account", SettingsSnapshot, { repository, account }, "PUT"),
-  setRepositoryOrder: (repositories: readonly string[]) => call("/api/repositories/order", SettingsSnapshot, { repositories }),
+  setSidebarOrder: (sidebar: readonly string[]) => call("/api/repositories/order", SettingsSnapshot, { sidebar }),
   setPinned: (repository: string, pinned: boolean) => call("/api/repositories/pin", SettingsSnapshot, { repository, pinned }),
   addRepositoryProject: (request: RepositoryProject) => call("/api/repositories", RepositoryProjectAdded, request),
   createLocalProject: (request: LocalProjectCreate) => call("/api/local-projects", LocalProjectCreateReply, request),

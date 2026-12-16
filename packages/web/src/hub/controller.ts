@@ -343,8 +343,8 @@ export class PageController {
     return "saved";
   }
 
-  setRepositoryOrder(repositories: readonly string[]): Promise<boolean> {
-    return this.changeSettings(() => this.options.api.setRepositoryOrder(repositories));
+  setSidebarOrder(sidebar: readonly string[]): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setSidebarOrder(sidebar));
   }
 
   setFlowPinned(project: string, pinned: boolean): Promise<boolean> {

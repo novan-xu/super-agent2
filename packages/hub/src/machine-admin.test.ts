@@ -610,6 +610,38 @@ describe("the other settings", () => {
     expect(ordered(restarted.settings.snapshot())).toEqual(["org/second", "org/first"]);
   });
 
+  it("broadcasts and restores mixed sidebar pins while keeping repository order compatible", async () => {
+    const running = await start();
+    for (const repository of ["org/a", "org/b"]) {
+      running.repositories.set(repository, "nuofan-island");
+      running.repositories.setPinned(repository, true);
+    }
+    running.machines.add({ name: "pc", accessClientId: "pc.access" });
+    const machine = "machine:" + running.conversations.list().find((topic) => topic.machine)!.id;
+    expect(running.localProjects.create({ slug: "rhino", name: "Rhino", path: join(dataDir, "rhino") }).ok).toBe(true);
+    const path = "/api/repositories/order";
+    const sidebar = ["org/b", machine, "local:rhino", "org/a"];
+    const updates: SettingsSnapshot[] = [];
+    const unsubscribe = running.settings.subscribe((snapshot) => updates.push(snapshot));
+    const response = await owner(running, path, "POST", { sidebar });
+    expect(response.status).toBe(200);
+    expect(SettingsSnapshot.parse(await response.json()).sidebarOrder).toEqual(sidebar);
+    expect(updates.at(-1)?.sidebarOrder).toEqual(sidebar);
+    unsubscribe();
+    for (const extra of ["daily", "machine:missing", "local:missing", machine, "org/c"]) {
+      expect((await owner(running, path, "POST", { sidebar: [...sidebar, extra] })).ok).toBe(false);
+    }
+    await running.close();
+    hub = undefined;
+    const restarted = await start();
+    expect(restarted.settings.snapshot().sidebarOrder).toEqual(sidebar);
+    expect(restarted.repositories.list().find((row) => row.repository === "org/b")?.pinnedOrder).toBe(1);
+    expect((await owner(restarted, path, "POST", { repositories: ["org/a", "org/b"] })).ok).toBe(true);
+    expect(restarted.settings.snapshot().sidebarOrder).toEqual(["org/a", machine, "local:rhino", "org/b"]);
+    restarted.repositories.setPinned("org/a", false);
+    expect(restarted.settings.snapshot().sidebarOrder).toEqual([machine, "local:rhino", "org/b"]);
+  });
+
   it("pins a repository when a ticket opens or a topic is assigned, and leaves manual unpins until new work", async () => {
     const running = await start();
     const title = { en: "Example work", zh: "示例工单" };

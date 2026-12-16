@@ -1124,6 +1124,59 @@ it("sends from a repository's stream without choosing a topic", async () => {
   expect(location.pathname + location.search).toBe("/code?repository=owner%2Fone");
 });
 
+it("drags a local pin across repositories and cancels fixed, outside and escaped drops", async () => {
+  localStorage.setItem("conversation.localPins:", JSON.stringify(["local:garden"]));
+  await open("/code");
+  const settings = settingsSnapshot({
+    repositories: repositories.map((repository) => ({ repository, account: "novan-xu", chosen: false, pinned: true })),
+    localProjects: [{ id: "local:garden", name: "Garden", path: "/garden", machines: null, active: true, createdAt: at, updatedAt: at }],
+  });
+  await act(async () => {
+    for (const socket of TestSocket.active) socket.deliver({ type: "settings", settings });
+  });
+  const saved: string[][] = [];
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path !== "/api/repositories/order") return Response.json({}, { status: 404 });
+    const { sidebar } = JSON.parse(String(init?.body));
+    saved.push(sidebar);
+    return Response.json({ ...settings, sidebarOrder: sidebar });
+  });
+  const pane = host.querySelector<HTMLElement>(".repository-browser-scroll")!;
+  const rows = () => [...pane.querySelectorAll<HTMLElement>("[data-sidebar-id]")];
+  const ids = () => rows().map((row) => row.dataset["sidebarId"]);
+  expect(ids()).toEqual([...repositories, "local:garden"]);
+  vi.spyOn(pane, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 300, 500));
+  rows().forEach((row, index) => vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 200 + index * 60, 300, 60)));
+  const pointer = (type: string, y: number, target: EventTarget = window) => {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: "mouse", pointerId: 1, clientX: 100, clientY: y }));
+  };
+  const drag = (link: Element) => {
+    pointer("pointerdown", 345, link);
+    pointer("pointermove", 205);
+  };
+  const local = rows()[2]!.querySelector("a")!;
+  for (const fixed of pane.querySelectorAll("li:not([data-sidebar-id]) a")) {
+    drag(fixed);
+    expect(pane.querySelector("[data-dragging]")).toBeNull();
+    pointer("pointerup", 205);
+  }
+  drag(local);
+  expect(rows()[0]!.dataset["drop"]).toBe("before");
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(pane.querySelector("[data-drop]")).toBeNull();
+  pointer("pointerup", 205);
+  drag(local);
+  pointer("pointerup", 510);
+  expect(saved).toEqual([]);
+  drag(local);
+  await act(async () => pointer("pointerup", 205));
+  expect(saved).toEqual([["local:garden", ...repositories]]);
+  expect(ids()).toEqual(saved[0]);
+  await act(async () => rows()[0]!.querySelector<HTMLButtonElement>("button")!.click());
+  expect(saved[1]).toEqual(repositories);
+  expect(ids()).toEqual(repositories);
+});
+
 it("opens a permanent machine row and blocks input while its runner is offline", async () => {
   await open("/code");
   const machine: Conversation = {
