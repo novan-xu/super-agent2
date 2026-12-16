@@ -105,7 +105,9 @@ export function ticketLine(ticket: Ticket): string {
   const issues = ticket.issues.map((issue) => `#${issue.number}${merged.has(issue.number) ? " merged" : closedOutside.has(issue.number) ? " closed on GitHub" : ""}`).join(", ");
   const pulls = ticket.pullRequests.map((pull) => `#${pull.number} ${pull.state}`).join(", ");
   const task = ticket.form === "task" ? ` task${ticket.deploys ? " deploying" : ""}${ticket.commit === null ? (ticket.commitRef === null ? "" : ` at ${ticket.commitRef}`) : ` at ${ticket.commit.slice(0, 12)}`}` : "";
-  const links = [repairWords(ticket), ticket.followUpOf === undefined ? "" : `follow-up of ticket ${ticket.followUpOf}`].filter(Boolean).join(", ");
+  const lane = ticket.lane;
+  const batch = lane ? `lane of batch/${lane.batch}${lane.merged ? ` integrated at ${lane.merged}` : ""}` : "";
+  const links = [batch, repairWords(ticket), ticket.followUpOf === undefined ? "" : `follow-up of ticket ${ticket.followUpOf}`].filter(Boolean).join(", ");
   return `Ticket ${ticketReference(ticket)} [${ticket.state}] ${ticket.kind}${task} in ${where}${issues === "" ? "" : ` (issues ${issues}${pulls === "" ? "" : `; pull requests ${pulls}`})`}${links === "" ? "" : ` [${links}]`}: ${ticket.title.en}`;
 }
 
@@ -138,6 +140,12 @@ export function repairReport(ended: Ticket, repair: Ticket, followers: readonly 
 export function chainProgress(ticket: Ticket): string[] {
   if (ticket.repository === null) {
     return [];
+  }
+  if (ticket.lane) {
+    const destination = `batch/${ticket.lane.batch}`;
+    return [ticket.lane.merged
+      ? `Integrated into ${destination} at ${ticket.lane.merged}. Issues await the batch pull request.`
+      : `This lane hands back a checked commit for ${destination}.`];
   }
   const merged = ticket.pullRequests.filter((pull) => pull.state === "merged");
   const open = openPullRequest(ticket.pullRequests);

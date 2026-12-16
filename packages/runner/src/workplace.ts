@@ -327,9 +327,10 @@ async function carryOver(git: Git, worktree: string, commit: string): Promise<bo
   return false;
 }
 
-export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: string, branch: string, paths: WorkPaths): Promise<Prepared> {
+export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: string, branch: string, paths: WorkPaths, integrationBranch?: string): Promise<Prepared> {
   return withClone(paths.clone, async () => {
-    const base = await prepareRepository(git, remote(repository), repository, paths);
+    const defaultBase = await prepareRepository(git, remote(repository), repository, paths);
+    const base = integrationBranch ?? defaultBase;
     const tracking = trackingRemote(paths);
     await checkWorktreePath(git, paths);
     if (existsSync(paths.worktree)) {

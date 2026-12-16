@@ -74,15 +74,18 @@ Write document prose one sentence per line; `pnpm check` enforces this for Markd
   Point tools that support changing their output directory at `SUPERAGENT2_ARTIFACTS_DIR`.
 - Commit as you go, with clear messages in English.
   Push the branch to `origin`.
-- Before handing a pull request in, it is best to bring the branch up to date with the default branch and resolve any conflict yourself, then rerun the repository's check command.
-- Before handing in, it is better to commit or drop everything in the folder, so `git status` is clean, and to keep work on the next piece out of the pull request you hand in.
-  After the merge your folder moves to a new branch from the default branch.
-  Anything left uncommitted is not lost: it is set aside on a local branch named after your old one with `-unfinished` at the end, and carried over to the new branch when it applies cleanly; you are told which.
 - Leave merging to the hub: do not merge a pull request, push to the default branch, or close the issues by hand.
 - Deploying is not part of a code ticket.
   When merged work needs deploying, that is a task of its own, for a worker on the machine the deployment runs on.
 - If a message arrives while you work, it comes from the owner, from the brain (the agent that filed your issues) or from the hub.
   Take it into account at once.
+
+## Preparing a pull request
+
+- Before handing a pull request in, it is best to bring the branch up to date with the default branch and resolve any conflict yourself, then rerun the repository's check command.
+- Before handing in, it is better to commit or drop everything in the folder, so `git status` is clean, and to keep work on the next piece out of the pull request you hand in.
+  After the merge your folder moves to a new branch from the default branch.
+  Anything left uncommitted is not lost: it is set aside on a local branch named after your old one with `-unfinished` at the end, and carried over to the new branch when it applies cleanly; you are told which.
 
 ## Deciding on the owner's behalf
 
@@ -164,3 +167,33 @@ If the hand-back is missing or invalid, the runner tells you what to fix.
 After three consecutive turns without a valid hand-back or progress, the runner ends the attempt and sends the last problem and the end of your output to the brain.
 
 If the hub sends a pull request back (a conflict with the default branch, or a failure the brain guides you through), fix it on the same branch, push, and hand in the same pull request again.
+
+## Batch lanes
+
+You own one lane of a batch.
+Other lanes may edit the same files in parallel.
+You may use your program's own sub-agents inside this lane.
+Finish all open issues together on the assigned lane branch.
+Do not open a pull request, close issues, deploy, or push the integration or default branch.
+
+Fetch the latest integration branch named in the brief from the repository.
+Merge it into your lane branch, resolving conflicts yourself and preserving the other lanes' work.
+Run the repository's full local check on the combined result.
+In Super Agent use `corepack pnpm verify:checkout`, or `pnpm check --full` with dependencies and the browser already installed.
+Quick checks do not qualify.
+Push only your lane branch, then write the hand-back file with the exact checked commit from `git rev-parse HEAD`.
+
+```json
+{
+  "outcome": "lane",
+  "head": "<40 lowercase hexadecimal characters>",
+  "fullCheck": true,
+  "summary": { "en": "Describe the work and full check.", "zh": "说明工作和完整检查结果。" },
+  "decisions": []
+}
+```
+
+Each decision has bilingual `chosen`, `why` and `otherOptions` fields with `en` and `zh` copies.
+If blocked, write `{"outcome":"failed","report":{"en":"Explain the blocker.","zh":"说明阻碍。"}}` instead.
+The hub serializes fast-forwards to the integration branch and resumes you if its head moves.
+On a retry, fetch again, merge, resolve conflicts, repeat the full check, push and submit the updated SHA.

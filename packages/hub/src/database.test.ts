@@ -20,7 +20,7 @@ afterEach(() => {
 describe("openDatabase", () => {
   it("seeds read marks at the last visible incoming entry on upgrade", () => {
     const clock = new TestClock();
-    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 111) });
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 112) });
     prior.connection.exec(`
       INSERT INTO conversations (id, title, state, created_at, updated_at) VALUES ('c', 'Topic', 'idle', 1, 1);
       INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq, hidden) VALUES
