@@ -12,15 +12,19 @@ const OwnerBody = z.object({ text: z.string(), attachments: z.array(Attachment).
 
 export function createWorkerQuestions({ connection }: HubDatabase) {
   const questions = `SELECT q.entry, t.id AS ticket, t.code, t.code_date AS codeDate, coalesce(json_extract(e.body, '$.questions[0].prompt'), json_extract(e.body, '$.text')) AS text`;
-  const available = `FROM light_task_questions q
+  const source = `FROM light_task_questions q
     JOIN tickets t ON t.id = q.ticket
     JOIN conversation_entries e ON e.id = q.entry
     JOIN ticket_attempts a ON a.ticket_id = t.id AND a.attempt = q.attempt
+  `;
+  const active = `q.answered_by IS NULL AND t.state = 'working' AND a.state IN ('preparing', 'running')
+      AND q.attempt = (SELECT MAX(attempt) FROM ticket_attempts WHERE ticket_id = t.id)`;
+  const forDismissal = connection.prepare(`SELECT q.ticket ${source} WHERE q.entry = ? AND ${active}`);
+  const available = `${source}
     JOIN conversation_entries owner ON owner.conversation_id = e.conversation_id
     WHERE e.conversation_id = ? AND owner.kind = 'owner' AND owner.stream_seq > e.stream_seq
       AND json_extract(owner.body, '$.questionResponse') IS NULL AND json_extract(owner.body, '$.delegated') IS NOT 1
-      AND q.answered_by IS NULL AND t.state = 'working' AND a.state IN ('preparing', 'running')
-      AND q.attempt = (SELECT MAX(attempt) FROM ticket_attempts WHERE ticket_id = t.id)`;
+      AND ${active}`;
   const forMessage = connection.prepare(`${questions} ${available} AND owner.id = ? ORDER BY e.stream_seq`);
   const forTurn = connection.prepare(`${questions}, owner.id AS owner, owner.body ${available} AND t.id = ? AND owner.turn_id = ? AND owner.taken = 1
     ORDER BY owner.stream_seq DESC, e.stream_seq DESC LIMIT 1`);
@@ -39,6 +43,12 @@ export function createWorkerQuestions({ connection }: HubDatabase) {
   const answeredByWorkerMessage = connection.prepare("UPDATE light_task_questions SET answered_by = entry WHERE ticket = ? AND attempt = ? AND answered_by IS NULL");
 
   return {
+    dismiss: (entry: string) => {
+      const row = forDismissal.get(entry);
+      if (row === undefined) return undefined;
+      answered.run(entry, entry);
+      return z.number().parse(row.ticket);
+    },
     forCard: (topic: string, entry: string, owner: string) => {
       const row = QuestionRow.optional().parse(card.get(topic, entry, owner));
       if (row === undefined) return undefined;

@@ -551,6 +551,10 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     const conversation = conversations?.interrupt(topic);
     return conversation === undefined ? missing() : ok({ conversation }, 202);
   }, { ...topicAccess, ignoreBody: true });
+  add("topic_action", "dismiss_question", "POST", "/api/conversations/:topic/questions/dismiss", z.object({ id: z.string().min(1) }), ({ topic }, input) => {
+    const entry = conversations?.dismissQuestion(topic, input.id);
+    return entry === undefined ? missing() : ok(entry);
+  }, topicAccess);
   add("topic_action", "answer_question", "POST", "/api/conversations/:topic/questions", z.object({ id: z.string().min(1), answers: QuestionAnswers }), ({ topic }, input, ctx) => {
     if (conversations?.get(topic) === undefined) return missing();
     const entry = conversations.answerQuestions(topic, input.id, input.answers, messageSource(ctx));

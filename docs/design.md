@@ -266,6 +266,8 @@ The repository rule is an instruction to the full-access program, not a filesyst
   A quoted reply goes to the quoted message's topic and gives the session the quoted message.
   The topic view offers quotes from its own messages, and the main stream can quote across topics.
   Answers to a question card stay in the card's topic.
+  The owner can dismiss an open question from the topic or the board with one click.
+  The prompts and dismissal remain in history without notifying the brain or starting a turn.
   None of these is routed.
 - In the main stream the hub suggests a destination while the owner writes.
   Sending to the displayed or selected destination counts as owner placement.
@@ -526,7 +528,8 @@ All work appears on the board and in ticket history when it ends.
 The board shows pending work, active work and recent completions.
 Worker questions appear in 等你 and the topic.
 A card answer goes directly to the waiting attempt and the brain uses `answer_worker` to forward a free-form topic answer with its original attachments.
-A question closes when answered or when the attempt ends.
+A worker question closes when the owner answers or dismisses it or when the attempt ends.
+Dismissing it tells the waiting worker to use its best judgment and record its choice as a decision.
 
 The hub delivers text and files in the topic and creates one titled entry in 传输 for a result.
 Agent_wring workers save in Agent_wring and report the saved item and summary in the conversation.

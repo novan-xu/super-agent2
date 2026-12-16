@@ -2005,7 +2005,37 @@ describe("question cards", () => {
     { id: "scope", prompt: "选择范围", required: true, multiple: false, options: [{ id: "a", label: "甲", recommended: true }, { id: "b", label: "乙" }] },
     { id: "extras", prompt: "选择附加项", required: false, multiple: true, options: [{ id: "x", label: "一" }, { id: "y", label: "二" }] },
   ];
-  it("sends structured answers in the same topic, with text overriding options, and rejects a second submission", async () => {
+  it("dismisses silently and preserves settled answers on repeated requests", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const topic = service.create().id;
+    const sent: HubToBrain[] = [];
+    const brain = service.attach({ send: (message) => sent.push(message), close: () => undefined });
+    brain.receive({ type: "hello", protocol: protocolVersion, running: [] });
+    const scope = startToolTurn(brain, topic);
+    const old = service.askOwner(topic, scope.turn, questions)!;
+    service.withdrawQuestion(old, "Resolved");
+    const card = service.askOwner(topic, scope.turn, questions)!;
+    brain.receive({ type: "turn.finished", ...scope, outcome: "completed", reason: null });
+    const headers = { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" };
+    const dismiss = (id: string, conversation = topic) => fetch(`${base(running)}/api/conversations/${conversation}/questions/dismiss`, {
+      method: "POST", headers, body: JSON.stringify({ id }),
+    });
+    expect((await dismiss(card, service.create().id)).status).toBe(404);
+    sent.length = 0;
+    const answer = { kind: "dismissed", at: clock.now() };
+    expect(await (await dismiss(card)).json()).toMatchObject({ answer });
+    clock.advance(100);
+    expect(await (await dismiss(card)).json()).toMatchObject({ answer });
+    expect(await (await dismiss(old)).json()).toMatchObject({ answer: { kind: "withdrawn" } });
+    expect(service.entries(topic).some((entry) => entry.kind === "owner")).toBe(false);
+    expect(service.get(topic)?.pendingQuestions).toBeUndefined();
+    expect(service.get(topic)?.preview?.awaitingAnswer).toBe(false);
+    expect(service.listOpenQuestions(Number.MAX_SAFE_INTEGER, 10).questions).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("sends structured answers in the same topic, with notes supplementing options, and rejects a second submission", async () => {
     const running = await start();
     const topic = running.conversations.create();
     const sent: HubToBrain[] = [];
@@ -2020,14 +2050,34 @@ describe("question cards", () => {
     const headers = { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" };
     const incomplete = await fetch(`${base(running)}/api/conversations/${topic.id}/questions`, { method: "POST", headers, body: JSON.stringify({ id: card!.id, answers: [] }) });
     expect(incomplete.status).toBe(409);
-    const request = () => fetch(`${base(running)}/api/conversations/${topic.id}/questions`, { method: "POST", headers, body: JSON.stringify({ id: card!.id, answers: [{ question: "scope", options: ["a"], text: "自己写" }, { question: "extras", options: ["x", "y"], text: "" }] }) });
+    const answer = { card: card!.id, answers: [{ question: "scope", options: ["a"], text: "只改首页" }, { question: "extras", options: ["x", "y"], text: "分开提交" }] };
+    const request = () => fetch(`${base(running)}/api/conversations/${topic.id}/questions`, { method: "POST", headers, body: JSON.stringify({ id: answer.card, answers: answer.answers }) });
     expect((await request()).status).toBe(202);
     expect((await request()).status).toBe(409);
-    expect(running.conversations.entries(topic.id).find((entry) => entry.id === card?.id)).toMatchObject({ answer: { kind: "card", answers: [{ question: "scope", options: [], text: "自己写" }, { question: "extras", options: ["x", "y"] }] } });
-    const message = "选择范围：自己写\n选择附加项：一、二";
-    const answer = { card: card!.id, answers: [{ question: "scope", options: [], text: "自己写" }, { question: "extras", options: ["x", "y"], text: "" }] };
+    expect(running.conversations.entries(topic.id).find((entry) => entry.id === card?.id)).toMatchObject({ answer: { kind: "card", answers: answer.answers } });
+    const message = "选择范围：甲（补充：只改首页）\n选择附加项：一、二（补充：分开提交）";
     expect(sent).toContainEqual(expect.objectContaining({ type: "input", conversation: topic.id, input: expect.objectContaining({ text: `${message}\n[hub] Structured question answers: ${JSON.stringify(answer)}`, questionResponse: answer }) }));
     expect(running.conversations.entries(topic.id).at(-1)).toMatchObject({ kind: "owner", text: message });
+  });
+
+  it("validates options even with notes and accepts a custom answer on its own", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const topic = service.create();
+    const brain = service.attach({ send: () => undefined, close: () => undefined });
+    brain.receive({ type: "hello", protocol: protocolVersion, running: [] });
+    brain.receive({ type: "turn.started", conversation: topic.id, turn: "t", provider: "gpt", model: "test", inputs: [] });
+    const card = service.askOwner(topic.id, "t", questions)!;
+    const submit = (options: string[], text: string) => service.answerQuestions(topic.id, card, [
+      { question: "scope", options, text }, { question: "extras", options: ["x", "y"], text: "" },
+    ]);
+    expect(submit([], "  ")).toBeUndefined();
+    expect(submit(["unknown"], "备注")).toBeUndefined();
+    expect(submit(["a", "b"], "备注")).toBeUndefined();
+    expect(submit([], " 自己写 ")).toMatchObject({ text: "选择范围：自己写\n选择附加项：一、二" });
+    expect(service.entries(topic.id).find((entry) => entry.id === card)).toMatchObject({ answer: { answers: [
+      { question: "scope", options: [], text: "自己写" }, { question: "extras", options: ["x", "y"], text: "" },
+    ] } });
   });
 
   it("keeps earlier cards open when a later card is answered", async () => {

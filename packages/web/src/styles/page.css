@@ -378,7 +378,11 @@ a.back:hover { text-decoration: none; }
 .hold-evidence strong { color: var(--muted); font-weight: 500; }
 .question-card legend.question-prompt-header { float: none; width: 100%; }
 .question-prompt-required { color: var(--openbot-text-muted); font-weight: 400; }
-.question-card--withdrawn .question-prompt-header { padding-bottom: 0; }
+.question-card { position: relative; }
+.question-card .question-dismiss { position: absolute; top: 0; right: 0; width: 44px; height: 44px; padding: 0; color: var(--openbot-text-muted); }
+.question-card > fieldset:first-child legend.question-prompt-header { padding-right: 44px; }
+.question-card > .wb-question-topic { max-width: calc(100% - 44px); overflow-wrap: anywhere; }
+:is(.question-card--withdrawn, .question-card--dismissed) .question-prompt-header { padding-bottom: 0; }
 .wb-holds { grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
 .wb-holds .question-prompt { width: 100%; }
 .wb-holds .wcard--focus.question-prompt { border-color: var(--openbot-question-option); }
@@ -416,6 +420,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .wb-toolbar-actions.canvas-hud { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .wb-rearrange.ui-button { color: var(--openbot-text-secondary); }
 @media (max-width: 767px) {
+  .wb-question { scroll-margin-top: calc(6 * var(--space-4)); }
   .wb-grid { grid-template-columns: minmax(0, 1fr); }
   dialog.wb-dialog { position: fixed; width: 100%; max-width: 100%; border-radius: var(--radius-card) var(--radius-card) 0 0; }
 }

@@ -50,6 +50,7 @@ export const QuestionEntry = z.object({
   answer: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("card"), answers: QuestionAnswers }),
     z.object({ kind: z.literal("message"), text: z.string() }),
+    z.object({ kind: z.literal("dismissed"), at: z.number().int() }),
     z.object({ kind: z.literal("withdrawn"), reason: QuestionWithdrawalReason, at: z.number().int() }),
   ]).nullable(),
 });
