@@ -29,7 +29,7 @@ function itemText(item: HistoryItem): string {
 export function createTopicContext({ connection }: HubDatabase, itemOf: (row: unknown) => HistoryItem, resolve: (topic: string) => string) {
   const selectBoard = connection.prepare(
     `SELECT id, title, repository, topic_state AS state, board_status AS status, merged_into AS mergedInto, board_revision AS revision
-      FROM conversations WHERE board_revision > ? ORDER BY board_revision`,
+      FROM conversations WHERE machine_name IS NULL AND board_revision > ? ORDER BY board_revision`,
   );
   const selectTickets = connection.prepare(
     `SELECT code, code_date AS codeDate, conversation_id IS ? AS own, state, coalesce(repository, project) AS repository, title_en AS title FROM tickets

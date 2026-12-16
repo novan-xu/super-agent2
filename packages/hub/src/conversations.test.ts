@@ -2072,3 +2072,67 @@ describe("question cards", () => {
     expect(await call("withdraw_question", { card, reason: "其他原因" })).toMatchObject({ isError: true, text: expect.stringContaining("was withdrawn") });
   });
 });
+
+it("keeps machine topics outside brain routing, preserves sessions and hands repository edits to the brain", async () => {
+  const { conversations, runners, machines, settings, attachments, memories, tickets } = await start(1);
+  const { machine } = machines.add({ name: "pc", accessClientId: "pc.access" });
+  machines.add({ name: "phone", accessClientId: "phone.access", system: "android" });
+  const [offline] = conversations.list();
+  const id = offline!.id;
+  expect(conversations.list().filter((topic) => topic.machine)).toHaveLength(1);
+  expect(offline?.machine).toMatchObject({ name: "pc", online: false });
+  expect(conversations.send(id, "offline")).toBeUndefined();
+  expect(conversations.entries(id)).toEqual([]);
+  const inputs: import("@super-agent2/protocol").MachineInput[] = [];
+  const link = runners.attach(machine, { send: (message) => {
+    if (message.type === "machine.input") inputs.push(message);
+  }, close: () => undefined });
+  link.receive({ type: "hello", protocol: protocolVersion, works: [], machine: MachineReport.parse({
+    hostname: "pc", platform: "win32", release: "11", arch: "x64", user: "owner", slots: { total: 1, free: 0 }, machineChat: true,
+    programs: ["codex", "claude"].map((engine) => ({ id: engine, installed: true, path: engine, version: "1", models: [{ id: engine, efforts: ["high"] }], source: "program", problem: null })),
+  }) });
+  settings.setOrder("worker", ["claude", "gpt", "deepseek"]);
+  memories.add("Use a quiet fan profile");
+  expect(conversations.get(id)?.machine).toMatchObject({ engine: "claude", online: true });
+  conversations.send(id, "Windows version?");
+  const first = inputs[0]!;
+  expect(first.context).toContain("Use a quiet fan profile");
+  expect(first.engine).toBe("claude");
+  const brainMessages: HubToBrain[] = [];
+  const brain = conversations.attach({ send: (message) => brainMessages.push(message), close: () => undefined });
+  brain.receive({ type: "hello", protocol: protocolVersion, running: [] });
+  expect(conversations.get(id)?.state).toBe("working");
+  const reply = (event: import("@super-agent2/protocol").MachineReply["event"]) => link.receive({ type: "machine.event", event });
+  const scope = { conversation: id, turn: first.turn };
+  reply({ ...scope, type: "session", session: "persistent" });
+  reply({ ...scope, type: "text", block: "1", delta: "Windows " });
+  reply({ ...scope, type: "text", block: "1", delta: "11" });
+  reply({ ...scope, type: "turn.finished", outcome: "completed", reason: null });
+  expect(conversations.entries(id).at(-1)).toMatchObject({ text: "Windows 11" });
+  clock.advance(5 * hour);
+  conversations.archiveIdle();
+  expect(conversations.get(id)?.topicState).toBe("active");
+  expect(conversations.archive(id).ok).toBe(false);
+  expect(conversations.rename(id, "other").ok).toBe(false);
+  expect(conversations.stream().entries).toEqual([]);
+  conversations.send(id, "edition?");
+  expect(inputs.at(-1)?.session).toBe("persistent");
+  expect(conversations.switchMachine(id, "codex")).toBeUndefined();
+  conversations.interrupt(id);
+  expect(conversations.switchMachine(id, "codex")?.machine?.engine).toBe("codex");
+  const file = await attachments.copy({ name: "issue.txt", size: 3, mediaType: "text/plain" }, Buffer.from("bug"));
+  conversations.send(id, "Fix a repository", [file]);
+  const last = inputs.at(-1)!;
+  expect(last).toMatchObject({ engine: "codex", session: null, attachments: [file] });
+  expect(last.summary).toContain("Windows 11");
+  expect(brainMessages.filter((message) => message.type === "input")).toEqual([]);
+  expect(tickets.list({})).toEqual([]);
+  reply({ type: "handoff", conversation: id, turn: last.turn, text: "Fix a repository" });
+  const handoff = brainMessages.find((message) => message.type === "input");
+  expect(handoff?.input).toMatchObject({ attachments: [{ id: file.id }], needsRepository: true });
+  expect(conversations.entries(id).at(-1)).toMatchObject({ kind: "notice", destination: handoff?.conversation });
+  link.closed();
+  expect(conversations.get(id)).toMatchObject({ state: "idle", machine: { online: false } });
+  runners.revoke("pc");
+  expect(conversations.list().some((topic) => topic.id === id)).toBe(false);
+});

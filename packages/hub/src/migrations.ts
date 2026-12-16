@@ -2017,6 +2017,17 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX active_phone ON ticket_attempts(phone_serial) WHERE phone_serial IS NOT NULL AND state IN ('preparing', 'running');
     `,
   },
+  {
+    version: 111,
+    sql: `
+      ALTER TABLE conversations ADD COLUMN machine_name TEXT;
+      ALTER TABLE conversations ADD COLUMN machine_pin TEXT;
+      ALTER TABLE conversations ADD COLUMN machine_engine TEXT;
+      ALTER TABLE conversations ADD COLUMN machine_session TEXT;
+      ALTER TABLE machines ADD COLUMN chat_topic TEXT REFERENCES conversations(id);
+      CREATE INDEX machine_conversations ON conversations(machine_name) WHERE machine_name IS NOT NULL;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

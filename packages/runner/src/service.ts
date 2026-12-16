@@ -1,3 +1,4 @@
+import { createResident } from "./machine-chat.js";
 import { join } from "node:path";
 import { applyLoadLimits } from "@super-agent2/programs";
 import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
@@ -199,11 +200,15 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     ...(options.now === undefined ? {} : { now: options.now }),
     ...options.work,
   });
+  const chat = createResident({
+    home: files.home, environment: options.environment, send: (message) => bound?.send(message),
+    ledger, heavy, changed, ...options.work,
+  });
   const busy = () => (phone ? works.jobs().length : works.busy()) + checks.busy();
   const cleanup = options.cleanup && (platform === "darwin" || platform === "win32") ? createCleanup({
     stateDir: files.home, platform, system: options.cleanup, log, now: options.now ?? Date.now,
     projects: () => storage.selection().projectsDir,
-    busy: () => closed || updatingPrograms || projectJobs > 0 || busy() > 0 || works.pending(),
+    busy: () => closed || chat.busy() || updatingPrograms || projectJobs > 0 || busy() > 0 || works.pending(),
     changed: () => {
       if (!cleaning() && !closed) {
         for (const message of queued.splice(0)) works.receive(message);
@@ -233,6 +238,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     updatingPrograms,
     storage: cleanup ? { ...storageReport, cleanup: cleanup.report() } : storageReport,
     ...(platform === "android" ? {} : {
+      machineChat: true as const,
       hubAwareChecks: true as const,
       repositoryChecks: true as const,
       localProjects: localProjects.report(),
@@ -258,6 +264,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   };
   ready = true;
   const link = createRunnerLink({
+    chat: (message) => { if (!phone) chat.receive(message); },
     config, android: platform === "android",
     retiredFolders: (message) => cleanup?.retired(message),
     setStorage: (settings) => { storage.apply(settings); cleanup?.configure(settings); refreshStorage(); },
@@ -291,7 +298,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         bound?.send({ type: "check.reply", id: request.id, result: { state: "unavailable", reason: "Android runners do not offer repository checks" } });
       } else checks.receive(request);
     },
-    works: () => ({ held: works.held, disconnected: works.disconnected, receive }),
+    works: () => ({ held: works.held, disconnected: () => { void chat.stop(); works.disconnected(); }, receive }),
     ...(options.connect === undefined ? {} : { connect: options.connect }),
     ...(options.retryDelay === undefined ? {} : { retryDelay: options.retryDelay }),
     onEvent: (event) => {
@@ -321,7 +328,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
           environment: options.environment,
           nodePath: process.execPath,
         }),
-      busy: () => busy() + (cleaning() || updatingPrograms || phone?.reserved() || onBattery() ? 1 : 0),
+      busy: () => busy() + (chat.busy() || cleaning() || updatingPrograms || phone?.reserved() || onBattery() ? 1 : 0),
       restart: options.restart ?? (() => undefined),
       log,
       now,
@@ -374,7 +381,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   if (!phone && options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0") {
     programUpdater = createProgramUpdater({
       steps: options.programUpdateSteps ?? systemProgramUpdateSteps(prober),
-      busy: () => busy() + (cleaning() || probing ? 1 : 0),
+      busy: () => busy() + (chat.busy() || cleaning() || probing ? 1 : 0),
       report: () => programs,
       publish: (reports) => { programs = reports; link.update(); },
       reprobe: () => probe("after a program update"),
@@ -546,6 +553,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       folderWatches?.close();
       await cleanup?.settled();
       await programUpdater?.close();
+      await chat.stop();
       await checks.close();
       await works.close();
       await link.close();
