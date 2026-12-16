@@ -83,7 +83,7 @@ const BrainText = memo(function BrainText({
     <div className="msg msg--brain chat-message">
       {topic}
       <div className="chat-message-row">
-        <div className="chat-actions"><CopyButton source={entry.text} />{action}</div>
+        <div className="chat-actions">{action}<CopyButton source={entry.text} /></div>
         <TextBody text={entry.text} live={live} />
       </div>
     </div>
@@ -116,7 +116,7 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
   const preview = useFilePreview();
   const viewFiles = files.map(file => ({ ...file, mime: "", url: ticketFilePath(ticket, file.name) }));
   const message = body ?? report;
-  const actions = <>{message && <CopyButton source={message} />}{action}</>;
+  const actions = <>{action}{message && <CopyButton source={message} />}</>;
   const content = message === null ? null : (
     <div className={light === true || body === null ? "msg-text" : "msg-text delivery-text"}><Markdown text={message} preserveBreaks /></div>
   );

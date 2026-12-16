@@ -35,7 +35,7 @@ export function CopyButton({ source, label }: { readonly source: string | (() =>
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const caption = result === undefined ? label ?? text("markdown.copyMessage") : text(result ? "machine.copied" : "transfer.copyFailed");
-  return <Button variant="ghost" size={label ? "xs" : "icon-sm"} className={label ? "markdown-copy" : "ui-icon-button message-quote"}
+  return <Button variant="ghost" size={label ? "xs" : "icon-sm"} className={label ? "markdown-copy" : "ui-icon-button message-copy"}
     aria-label={caption} title={caption} onClick={async () => {
       const copied = await copyText(typeof source === "string" ? source : source());
       window.clearTimeout(timer.current);
