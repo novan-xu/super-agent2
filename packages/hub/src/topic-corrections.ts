@@ -70,7 +70,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
   const renameTopic = connection.prepare("UPDATE conversations SET title = ?, title_origin = 'owner', updated_at = ? WHERE id = ?");
   const archiveTopic = connection.prepare("UPDATE conversations SET topic_state = 'archived', updated_at = ? WHERE id = ? AND topic_state = 'active'");
   const archivable = `
-    c.topic_state = 'active' AND c.system = 0 AND c.code_system = 0 AND c.merged_into IS NULL
+    c.topic_state = 'active' AND c.machine_name IS NULL AND c.system = 0 AND c.code_system = 0 AND c.merged_into IS NULL
       AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.conversation_id = c.id AND t.state = 'running')
       AND NOT EXISTS (SELECT 1 FROM conversation_entries e WHERE e.conversation_id = c.id AND e.taken = 0)
       AND NOT EXISTS (SELECT 1 FROM topic_merges m WHERE m.source = c.id OR m.destination = c.id)
@@ -285,7 +285,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
   const mergeGuard = (id: string, topic: Conversation | undefined): string | undefined => {
     if (topic === undefined) return "not found";
     if (topic.mergedInto !== undefined) return "already merged";
-    if (topic.system === true) return "system topic";
+    if (topic.system || topic.machine) return "system topic";
     if (topic.needsRepository === true) return "repository unresolved";
     if (pending(id)) return "merge pending";
     if (running.get(id) !== undefined) return "turn running";
@@ -339,6 +339,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
     }
     const owner = Movable.parse(row);
     const source = owner.conversation_id;
+    if (options.topic(source)?.machine || (destination && options.topic(destination)?.machine)) return conflict;
     if (source === destination) {
       return success(destination);
     }
@@ -460,6 +461,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       if (topic === undefined) {
         return missing;
       }
+      if (options.topic(topic)?.machine) return conflict;
       renameTopic.run(title, clock.now(), topic);
       options.announce(topic);
       return success(topic);
@@ -469,6 +471,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       if (topic === undefined) {
         return missing;
       }
+      if (options.topic(topic)?.machine) return conflict;
       archiveAndAnnounce(topic);
       return success(topic);
     },
@@ -476,7 +479,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       const topic = options.topic(id);
       if (topic === undefined) return "not found";
       if (topic.mergedInto !== undefined) return "merged";
-      if (topic.system === true) return "system topic";
+      if (topic.system || topic.machine) return "system topic";
       if (id === current) return "current topic";
       if (topic.topicState === "archived") return "already archived";
       if (pending(id)) return "merge pending";
@@ -494,7 +497,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       if (source === destination) {
         return sourceId === source ? conflict : success(destination);
       }
-      if (options.topic(source)?.system === true || pending(source) || pending(destination)) {
+      if (options.topic(source)?.system || options.topic(source)?.machine || options.topic(destination)?.machine || pending(source) || pending(destination)) {
         return conflict;
       }
       queueMerge([source], destination, "merge");

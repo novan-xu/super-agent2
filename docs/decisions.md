@@ -5721,3 +5721,17 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — Shared files alone do not require an earlier result, and workers resolve conflicts when integrating.
   The owner needs to see which lanes one start authorizes.
 - **Other options** — Add a second arrangement tool or order work by file overlap.
+
+## 2026-12-15 — Direct machine conversations (#695)
+
+- **Chosen** Bind the conversation to the runner registration and resume the provider session from a dedicated directory for each turn.
+  Share the heavy job limit, keep ticket slots separate and interrupt work on disconnect.
+  Use the configured worker order with Antigravity as the last option and allow an idle conversation to override it.
+  Forward repository work to a fresh brain topic with the current owner attachments.
+- **Why** Registration identifies the machine even when a name is reused.
+  Resuming preserves context without leaving idle processes open.
+  The hub cannot safely repeat a system command after losing its connection.
+  A fresh topic keeps the hand-off visible and avoids routing it into unrelated work.
+- **Other options** Keeping a child process running between messages would consume resources on idle machines.
+  Restricting writes to the conversation folder would also prevent requested system changes.
+  A ticket for each question would require a free ticket slot and an extra brain turn.

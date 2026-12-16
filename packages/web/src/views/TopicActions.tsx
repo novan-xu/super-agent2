@@ -50,7 +50,7 @@ export function TopicActionDialog({ edit, list, actions, done }: {
   const [busy, setBusy] = useState(false);
   const source = edit.message === undefined ? edit.topic.id : edit.source;
   const label = operation === null ? titleOf(edit.topic) : text(operationText[operation]);
-  const targets = list.filter((topic) => topic.id !== source && topic.mergedInto === undefined && (operation !== "merge" || !topic.mergePending));
+  const targets = list.filter((topic) => !topic.machine && topic.id !== source && topic.mergedInto === undefined && (operation !== "merge" || !topic.mergePending));
   const mergedSources = edit.topic?.mergedSources ?? [];
   const firstMerged = mergedSources[0];
   const submit = async () => {

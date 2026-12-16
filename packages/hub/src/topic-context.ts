@@ -29,7 +29,7 @@ function itemText(item: HistoryItem): string {
 export function createTopicContext({ connection }: HubDatabase, itemOf: (row: unknown) => HistoryItem, resolve: (topic: string) => string) {
   const selectBoard = connection.prepare(
     `SELECT id, title, repository, topic_state AS state, board_status AS status, merged_into AS mergedInto, board_revision AS revision
-      FROM conversations WHERE board_revision > ? ORDER BY board_revision`,
+      FROM conversations WHERE machine_name IS NULL AND board_revision > ? ORDER BY board_revision`,
   );
   const selectTickets = connection.prepare(
     `SELECT code, code_date AS codeDate, conversation_id IS ? AS own, state, coalesce(repository, project) AS repository, title_en AS title FROM tickets
@@ -60,13 +60,15 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
     `SELECT * FROM conversation_entries WHERE conversation_id = ? AND taken IS NOT 0
       AND (turn_id IS NULL OR turn_id IN (SELECT value FROM json_each(?))) ORDER BY seq`,
   );
-  const selectEntry = connection.prepare("SELECT * FROM conversation_entries WHERE id = ?");
+  const isMachine = connection.prepare("SELECT 1 FROM conversations WHERE machine_name IS NOT NULL AND id = ?");
+  const outsideMachines = "conversation_id NOT IN (SELECT id FROM conversations WHERE machine_name IS NOT NULL)";
+  const selectEntry = connection.prepare(`SELECT * FROM conversation_entries WHERE id = ? AND ${outsideMachines}`);
   const selectRecent = connection.prepare(
-    "SELECT * FROM conversation_entries WHERE conversation_id = ? AND stream_seq < ? ORDER BY stream_seq DESC LIMIT ?",
+    `SELECT * FROM conversation_entries WHERE conversation_id = ? AND stream_seq < ? AND ${outsideMachines} ORDER BY stream_seq DESC LIMIT ?`,
   );
   const searchable = ["text", "name", "input", "output", "title.en", "title.zh", "report.en", "report.zh", "attachments"].map((field) => `coalesce(json_extract(body, '$.${field}'), '')`).join(" || char(10) || ");
   const selectMatches = connection.prepare(
-    `SELECT * FROM conversation_entries WHERE stream_seq < ? AND (? IS NULL OR conversation_id = ?)
+    `SELECT * FROM conversation_entries WHERE stream_seq < ? AND ${outsideMachines} AND (? IS NULL OR conversation_id = ?)
       AND (kind <> 'tool' OR coalesce(json_extract(body, '$.name'), '') NOT IN (SELECT value FROM json_each(?)))
       AND instr(lower(${searchable}), lower(?)) > 0 ORDER BY stream_seq DESC LIMIT ?`,
   );
@@ -153,7 +155,8 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
         saveTurnSummary.run(turnSummary(id, state).summary, id);
       }
     },
-    summary: (topic: string) => summary(resolve(topic)),
+    machineSummary: (topic: string) => summary(topic),
+    summary: (topic: string) => isMachine.get(topic) ? "" : summary(resolve(topic)),
     tickets: (topic: string | null) => tickets(topic === null ? null : resolve(topic)),
     message: (id: string) => {
       const row = selectEntry.get(id);

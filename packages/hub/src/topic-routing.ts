@@ -227,7 +227,7 @@ export function createTopicRouter(database: HubDatabase, options: RoutingOptions
   const primary = options.primary ?? "model";
   const report = options.report ?? (() => undefined);
   const mergePending = "EXISTS (SELECT 1 FROM topic_merges WHERE source = c.id OR destination = c.id)";
-  const eligibleTopic = "c.merged_into IS NULL AND c.system = 0 AND c.code_system = 0";
+  const eligibleTopic = "c.merged_into IS NULL AND c.machine_name IS NULL AND c.system = 0 AND c.code_system = 0";
   const recentArchive = `c.archived_at >= ? AND (
     EXISTS (SELECT 1 FROM conversation_entries e WHERE e.conversation_id = c.id AND e.kind = 'owner')
     OR EXISTS (SELECT 1 FROM tickets t WHERE t.conversation_id = c.id)

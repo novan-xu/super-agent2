@@ -21,7 +21,7 @@ export function createTopicTidy(options: {
   const cron = `${minute} ${hour} * * *`;
   const next = (at: number) => CronExpressionParser.parse(cron, { currentDate: new Date(at), tz: "America/New_York" }).next().getTime();
   const topics = connection.prepare(`SELECT c.id, c.title, c.repository
-    FROM conversations c WHERE c.system = 0 AND c.code_system = 0 AND c.needs_repository = 0 AND c.merged_into IS NULL
+    FROM conversations c WHERE c.machine_name IS NULL AND c.system = 0 AND c.code_system = 0 AND c.needs_repository = 0 AND c.merged_into IS NULL
       AND (max(c.activity_at, c.created_at) >= ? OR c.archived_at >= ?)
       AND NOT EXISTS (SELECT 1 FROM turns t WHERE t.conversation_id = c.id AND t.state = 'running')
       AND NOT EXISTS (SELECT 1 FROM conversation_entries e WHERE e.conversation_id = c.id AND e.taken = 0)

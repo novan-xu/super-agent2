@@ -149,6 +149,9 @@ export function historyPath(page: HistoryRequest): string {
   return `/api/tickets?${parameters.toString()}`;
 }
 
+export const switchMachineEngine = (id: string, engine: import("@super-agent2/protocol").MachineEngine | null) =>
+  call(`${conversationPath(id)}/engine`, ConversationResponse, { engine });
+
 export const hubApi = {
   rearrange: (repository: string | null | undefined) => call("/api/workbench/rearrange", ConversationResponse, { repository }),
   conversations: () => call("/api/conversations?all=1", ConversationList),
