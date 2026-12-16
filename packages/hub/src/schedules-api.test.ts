@@ -139,10 +139,10 @@ function fire(schedule: Schedule, inputs: readonly BrainInput[]): string {
   return input.id;
 }
 
-it("delivers a confirmed schedule reply once and reports empty replies and inbox failures", async () => {
+it.each(["briefing", "articles"] as const)("delivers a schedule reply once to %s and reports empty replies and inbox failures", async (channel) => {
   const { link, inputs } = brain();
   const topic = hub.conversations.create().id;
-  const schedule = await approve(await propose(link, topic, { ...fields, lark: { channel: "briefing" }, recurrence: { cron: "* * * * *" } }));
+  const schedule = await approve(await propose(link, topic, { ...fields, lark: { channel }, recurrence: { cron: "* * * * *" } }));
   const run = (words: string) => {
     const scheduled = turn(link, topic, fire(hub.schedules.list().schedules.find((item) => item.id === schedule.id)!, inputs));
     if (words) scheduled.reply(words);
@@ -158,7 +158,7 @@ it("delivers a confirmed schedule reply once and reports empty replies and inbox
   const files = readdirSync(inbox);
   expect(files).toHaveLength(1);
   const file = join(inbox, files[0]!);
-  expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ title: fields.title, text: "Good morning", channel: "briefing" });
+  expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({ title: fields.title, text: "Good morning", channel });
   rmSync(file);
   hub.schedules.tick();
   expect(readdirSync(inbox)).toEqual([]);

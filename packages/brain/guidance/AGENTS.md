@@ -146,7 +146,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Use this output for the final replacement so the runner can present the changed files, check for conflicts and keep backups.
 - Only when the owner explicitly requests Lark delivery in a flow, connect one required text input to an output with destination `{"type":"lark"}`.
   Set its optional `title` to override the flow title and supply the complete owner-facing report as text.
-  Omit `channel` for private delivery or set it to `mail`, `briefing` or `automation` as requested.
+  Omit `channel` for private delivery or set it to `mail`, `briefing`, `articles` or `automation` as requested.
   A brain schedule can send its reply to one such output and always keeps the topic reply.
   For `propose_schedule`, pass the settings in `lark` without the type field.
   Never forward other notifications or use this for ad hoc replies.

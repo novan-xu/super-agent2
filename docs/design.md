@@ -1387,7 +1387,7 @@ In a local project the worker then gets one last turn to update the workstream's
 When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `expected.json` in the run folder, so the run check from the local project rules verifies them.
 
 A `lark` output takes one required text input and an optional destination title.
-Its optional `channel` selects `mail`, `briefing` or `automation` and defaults to private chat.
+Its optional `channel` selects `mail`, `briefing`, `articles` or `automation` and defaults to private chat.
 The hub checks the output against the run revision and hands the full report to the NAS bot through its private inbox.
 The node records success at handoff or a failure with the reason, independently of the other outputs.
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
