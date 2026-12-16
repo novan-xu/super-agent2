@@ -7,7 +7,7 @@ import { systemClock } from "@super-agent2/programs";
 import { discardBuild, fastForwardCheckout, readLocalSource, stageRestart, verifyPendingBuild } from "./local-build.js";
 import { localCredentials } from "./credentials.js";
 import { commandShell, preflight } from "./preflight.js";
-import { prepareRunner, runnerSettings, superviseRunner } from "./runner.js";
+import { builtInRunner, prepareRunner, runnerSettings, superviseRunner } from "./runner.js";
 import { brainFolders, hubEnvironment,readLocalSettings, stateFolder } from "./settings.js";
 
 const report = (line: string) => process.stdout.write(`${line}\n`);
@@ -47,7 +47,7 @@ async function main(): Promise<void> {
   if (access) runnerSettings("", true, env);
   const credentials = localCredentials(environment);
   const hub = await startHub(environment, {
-    credentials, commandShell: commandShell(environment), projectFolders: [projects], report,
+    builtInRunner, credentials, commandShell: commandShell(environment), projectFolders: [projects], report,
     ...(source === undefined ? {} : { localInstallation: { ...source, restart } }),
   });
   if (hub === undefined) throw new Error("The hub could not start");

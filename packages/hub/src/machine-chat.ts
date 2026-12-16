@@ -9,6 +9,7 @@ import type { StartDefaults } from "./defaults.js";
 import type { Runners } from "./runners.js";
 
 export interface ChatOptions {
+  readonly builtInRunner: string | undefined;
   readonly runners: Runners;
   readonly defaults: StartDefaults;
   readonly attachments: AttachmentStore;
@@ -70,6 +71,7 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
   const refresh = () => {
     const remaining = new Set(active.keys());
     for (const machine of runners.statuses()) {
+      if (machine.name === options.builtInRunner) continue;
       if (machine.system === "android" || machine.report?.platform === "android") continue;
       const row = current.get(machine.name);
       if (!row) continue;
