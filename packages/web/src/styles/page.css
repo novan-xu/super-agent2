@@ -420,6 +420,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .wb-toolbar-actions.canvas-hud { flex-wrap: wrap; justify-content: flex-end; margin-inline-start: auto; }
 .wb-rearrange.ui-button { color: var(--openbot-text-secondary); }
 @media (max-width: 767px) {
+  .wb-question { scroll-margin-top: calc(6 * var(--space-4)); }
   .wb-grid { grid-template-columns: minmax(0, 1fr); }
   dialog.wb-dialog { position: fixed; width: 100%; max-width: 100%; border-radius: var(--radius-card) var(--radius-card) 0 0; }
 }
