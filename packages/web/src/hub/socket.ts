@@ -114,6 +114,10 @@ export class HubSocket {
     }
   }
 
+  markRead(conversation: string, through: number): void {
+    this.send({ type: "topic.read", conversation, through });
+  }
+
   readStream(before: number): void {
     this.send({ type: "read.stream", before });
   }

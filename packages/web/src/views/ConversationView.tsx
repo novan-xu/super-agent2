@@ -345,6 +345,7 @@ function fitField(element: HTMLTextAreaElement): void {
 }
 
 interface ConversationBrowser {
+  readonly markRead: (conversation: string, through: number) => void;
   readonly visible: boolean;
   readonly openTransfer: () => void;
   readonly phone: boolean;
@@ -414,12 +415,12 @@ export function ConversationView(props: ConversationViewProps) {
   const awaiting = useMemo(() => awaitingTopics(waiting), [waiting]);
   const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
     .sort((a, b) => b.updatedAt - a.updatedAt), [list, scope]);
-  const read = useTopicReading(browser === undefined || !browser.visible || browser.listOnly ? {}
-    : conversation !== null ? (state === null ? {} : { [conversation]: selected?.preview?.incoming ?? 0 })
-      : stream === null ? {} : Object.fromEntries(filtered.map((topic) => [topic.id, topic.preview?.incoming ?? 0])));
-  const unread = useCallback((topic: Conversation) => Math.max(0, (topic.preview?.incoming ?? 0) - (read[topic.id] ?? 0)), [read]);
+  const visibleTopics = !browser?.visible || browser.listOnly ? []
+    : conversation !== null ? (state !== null && selected ? [selected] : [])
+      : stream === null ? [] : filtered;
+  useTopicReading(visibleTopics, props.status === "open" ? browser?.markRead : undefined);
   const tickets = useMemo(() => openTickets(props.tickets ?? [], waiting), [props.tickets, waiting]);
-  const summary = useCallback((project: Project) => summarize(project, list, tickets, waiting, awaiting, unread), [awaiting, list, tickets, unread, waiting]);
+  const summary = useCallback((project: Project) => summarize(project, list, tickets, waiting, awaiting), [awaiting, list, tickets, waiting]);
   const openEdit = (selection: TopicEdit) => {
     picker.current?.close();
     setEdit(selection);
@@ -463,7 +464,7 @@ export function ConversationView(props: ConversationViewProps) {
   );
 
   const online = props.status === "open";
-  const listRows = { current: conversation, hrefOf, open: openTopic, now, scope, edit: openEdit, awaiting, unread, repositoryLabel: browser?.repositoryLabel };
+  const listRows = { current: conversation, hrefOf, open: openTopic, now, scope, edit: openEdit, awaiting, repositoryLabel: browser?.repositoryLabel };
   const togglePanel = (next: typeof panel) => {
     movePanelFocus.current = true;
     setPanel(next);

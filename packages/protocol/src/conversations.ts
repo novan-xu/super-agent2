@@ -73,6 +73,7 @@ export const Conversation = z.object({
     text: z.string(),
     at: z.number().int().optional(),
     incoming: z.number().int().nonnegative(),
+    unread: z.number().int().nonnegative(),
     awaitingAnswer: z.boolean(),
   }).optional(),
 });
@@ -287,6 +288,7 @@ export const WatchStream = z.object({
   subscription: StreamSubscription,
   revision: z.number().int().nonnegative().optional(),
 });
+export const MarkTopicRead = z.object({ type: z.literal("topic.read"), conversation: ConversationId, through: z.number().int().positive() });
 export const UnwatchStream = z.object({ type: z.literal("unwatch.stream") });
 export const ReadStreamPage = z.object({ type: z.literal("read.stream"), before: z.number().int().positive() });
 

@@ -56,17 +56,16 @@ export interface TopicListProps {
   readonly scope: TopicScope;
   readonly edit: (topic: TopicEdit) => void;
   readonly awaiting: ReadonlySet<string>;
-  readonly unread: (topic: Conversation) => number;
   readonly repositoryLabel?: ((repository: string) => string) | undefined;
 }
 
-export function TopicList({ list, current, hrefOf, open, now, scope, edit, awaiting, unread, repositoryLabel }: TopicListProps) {
+export function TopicList({ list, current, hrefOf, open, now, scope, edit, awaiting, repositoryLabel }: TopicListProps) {
   return <ul className="topic-rows">
     {list.map((topic) => {
       const waiting = isWaiting(topic, awaiting);
       const working = topic.state === "working";
       const repository = scope.kind === "code" ? topic.repository ?? (topic.needsRepository === true ? text("conversation.repository.pending") : null) : null;
-      const count = unread(topic);
+      const count = topic.preview?.unread ?? 0;
       const selected = topic.id === current;
       const status = statusText(waiting, working, count);
       return <li className="sidebar-agent-item topic-row" key={topic.id}>
