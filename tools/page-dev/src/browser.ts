@@ -46,7 +46,7 @@ const composer = {
   "message field": ".composer textarea",
   "send button": ".composer button[type=submit]",
 };
-const conversation = { ...composer, "conversation toolbar": ".conv-toolbar, .conversation-header", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".msg-text pre", "table": ".msg-text table" };
+const conversation = { ...composer, "conversation toolbar": ".conv-toolbar, .conversation-header", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".markdown-code .scroll-edges-view:has(> pre)", "table": ".markdown-table .scroll-edges-view:has(> table)" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar-bar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
 const flowBar = { "project dropdown": ".flows-project", "project HUD": ".flows-project-hud" };
 const flowPanes = { "flow list": ".flows-list", "flow items": ".flows-item" };
@@ -1272,7 +1272,7 @@ async function checkBrainBubbles(page: Page, narrow: boolean): Promise<string[]>
     }
     if (narrow) {
       for (const selector of ["pre", "table"]) {
-        const blocks = bubbles.flatMap((bubble) => [...bubble.querySelectorAll(selector)]);
+        const blocks = bubbles.flatMap((bubble) => [...bubble.querySelectorAll(`.scroll-edges-view:has(> ${selector})`)]);
         if (!blocks.some((block) => block.scrollWidth > block.clientWidth && getComputedStyle(block).overflowX === "auto")) {
           issues.push(`Wide brain ${selector} cannot scroll inside its bubble`);
         }
@@ -2122,7 +2122,7 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
       for (const element of stream.querySelectorAll("*")) {
         const box = element.getBoundingClientRect();
         if (box.width === 0 || (box.left >= left - 0.5 && box.right <= right + 0.5)) continue;
-        const localScroller = element.parentElement?.closest(".msg-text pre, .msg-text table");
+        const localScroller = element.parentElement?.closest(".markdown-block > .scroll-edges > .scroll-edges-view");
         if (localScroller && ["auto", "scroll"].includes(getComputedStyle(localScroller).overflowX)
           && !element.closest('[popover], dialog[open]') && ["static", "relative"].includes(getComputedStyle(element).position)) continue;
         const path = [];
@@ -2148,7 +2148,7 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
         issues.push("Stream fixture needs a short brain bubble with a quote button");
       }
       for (const tag of ["pre", "table"]) {
-        const blocks = [...stream.querySelectorAll(`.chat-message:has(${brainQuote}) .msg-text ${tag}`)];
+        const blocks = [...stream.querySelectorAll(`.chat-message:has(${brainQuote}) .msg-text .scroll-edges-view:has(> ${tag})`)];
         if (!blocks.some((block) => block.scrollWidth > block.clientWidth && getComputedStyle(block).overflowX === "auto")) {
           issues.push(`Wide brain ${tag} cannot scroll inside its bubble`);
         }

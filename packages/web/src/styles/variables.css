@@ -7,6 +7,11 @@
   --openbot-accent-strong: rgba(249, 115, 22, 0.34);
   --openbot-text-on-accent: #000000;
 
+  --syntax-keyword: light-dark(#8039a6, #d9a6ff);
+  --syntax-string: light-dark(#116839, #98d9a3);
+  --syntax-value: light-dark(#934400, #ffc08a);
+  --syntax-name: light-dark(#1859a0, #8dc8ff);
+
   --frame: var(--openbot-bg-frame);
   --panel: var(--openbot-bg-canvas);
   --surface: var(--openbot-bg-surface);
