@@ -28,6 +28,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     conversations: () => answer("conversations", { brain: { linked: true, model: null }, conversations: [] }),
     createTopic: (title) => answer(`create topic ${title}`, { conversation }),
     detail: (id) => answer(`detail ${id}`, { conversation, turns: [], entries: [] }),
+    dismissQuestion: () => Promise.resolve({ ok: false, error: "network" }),
     answerQuestions: (id) => answer(`questions ${id}`, { entry }),
     send: (id, text) => answer(`send ${id} ${text}`, { entry }),
     previewStream: () => Promise.resolve({ ok: false, error: "network" }),
