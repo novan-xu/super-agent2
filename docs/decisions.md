@@ -5699,3 +5699,11 @@ Assuming a valid account from the installed executable could route a job to a si
   Reusing ticket identities keeps worktrees, sessions, decisions and dependency waits intact.
 - **Other options** — Give workers temporary push leases, open a pull request per lane, or serialize work by file.
   Leases need recovery when a worker disappears, separate pull requests duplicate verification and file overlap alone does not establish a dependency.
+
+## 2026-12-15 — Arrange lanes by real dependencies
+
+- **Chosen** — Keep `arrange_chains` as the brain's entry point and use a chain for each independent issue or dependent sequence.
+  Report automatic starts in the conversation and show the full batch on a pending start card.
+- **Why** — Shared files alone do not require an earlier result, and workers resolve conflicts when integrating.
+  The owner needs to see which lanes one start authorizes.
+- **Other options** — Add a second arrangement tool or order work by file overlap.

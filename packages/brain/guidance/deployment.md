@@ -1,6 +1,10 @@
 # Deployment
 
 - Arrange no deployment or local build for a repository in contributor mode; its owner's pipelines deploy it.
+- When the batch owns deployment, let the hub deploy once after the batch pull request merges.
+  Do not arrange a separate deployment task for any lane in that batch.
+  Use `after_deployment` for work in another batch that requires the deployed result.
+  Apply the manual task instructions below only to work without batch-managed deployment.
 - Arrange a deployment task ticket only when the recipe names a machine registered with this installation, even if that machine is offline.
   Use `recheck_machines` to identify this installation's machines when needed.
   If the recipe belongs to another installation, tell the owner and leave the deployment to that installation's brain.

@@ -1,3 +1,4 @@
+import { callBrainTool } from "./testing/brain-tools.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -89,11 +90,15 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function add(number: number, after: number[] = [], urgent = false) {
-  const ticket = hub.tickets.open({
-    repository, kind: "feature", title, summary: title, conversation: hub.conversations.create().id,
-    issues: [{ repository, number, title, summary: title, url: `https://github.com/${repository}/issues/${number}` }],
+function file(number: number, repo = repository) {
+  return hub.tickets.open({
+    repository: repo, kind: "feature", title, summary: title, conversation: hub.conversations.create().id,
+    issues: [{ repository: repo, number, title, summary: title, url: `https://github.com/${repo}/issues/${number}` }],
   });
+}
+
+function add(number: number, after: number[] = [], urgent = false) {
+  const ticket = file(number);
   expect(hub.chains.arranger.arrange([{ repository, issues: [number], name: "lane", after, urgent }])).toMatchObject({ ok: true });
   expect(hub.chains.arranger.state([{
     ticket: ticket.id, kind: "feature", issues: [{ number, difficulty: "standard" }], platform: "any", reason: title, ownerEngine: "codex",
@@ -232,4 +237,61 @@ it("retries a rejected push and defers an active lane until the next integration
   submit(b, 10);
   await hub.chains.idle();
   expect(forge.repository(repository).refs.get(branch(b))).toBe(sha(10));
+});
+
+it("arranges four issues into three parallel lanes through brain tools and moves an urgent lane", async () => {
+  const first = file(1);
+  file(2);
+  const second = file(3);
+  const third = file(4);
+  const urgent = file(5);
+  const arranged = await callBrainTool(hub, "arrange_chains", { chains: [
+    { name: "producer-consumer", repository, issues: [1, 2], title, summary: title },
+    { name: "independent", repository, issues: [3] },
+    { name: "another", repository, issues: [4] },
+    { name: "fix", repository, issues: [5], urgent: true },
+  ] });
+  expect(arranged.isError, arranged.text).toBe(false);
+  expect(arranged.text).toContain("开始");
+  expect(hub.chains.batches!.members(batch(first.id))).toEqual([first.id, second.id, third.id]);
+  expect(batch(urgent.id)).not.toBe(batch(first.id));
+  for (const name of ["read_ticket", "list_tickets"]) {
+    expect((await callBrainTool(hub, name, name === "read_ticket" ? { ticket: first.code } : {})).text).toContain(branch(first.id));
+  }
+  const previous = batch(urgent.id);
+  const moved = await callBrainTool(hub, "move_lane_to_next_batch", { ticket: urgent.code });
+  expect(moved.isError, moved.text).toBe(false);
+  expect(batch(urgent.id)).not.toBe(previous);
+  expect(moved.text).toContain(branch(urgent.id));
+});
+
+it("reports automatic starts after defaults and posts only a notice for a late lane", async () => {
+  const first = add(1);
+  await start(first);
+  const late = file(2);
+  const arranged = await callBrainTool(hub, "arrange_chains", { chains: [{ name: "later", repository, issues: [2] }] });
+  expect(arranged.text).toContain(branch(first));
+  expect(arranged.text).toContain("starts automatically");
+  const result = await callBrainTool(hub, "choose_defaults", { chains: [{
+    ticket: late.code, kind: "feature", issues: [{ number: 2, difficulty: "standard" }], platform: "any", reason: title, ownerEngine: "codex",
+  }] });
+  expect(result.text).toContain("started automatically");
+  await hub.chains.idle();
+  expect(read(late.id).state).toBe("working");
+  const entries = hub.database.connection.prepare("SELECT kind, body FROM conversation_entries WHERE kind IN ('notice', 'chains')").all();
+  expect(entries.some((entry) => entry["kind"] === "chains")).toBe(false);
+  expect(entries.some((entry) => String(entry["body"]).includes(batch(first)))).toBe(true);
+});
+
+it("keeps both lanes in their repository batches when waiting for deployment across repositories", async () => {
+  const other = "novan-xu/other-sandbox";
+  const first = file(1);
+  const later = file(2, other);
+  const arranged = await callBrainTool(hub, "arrange_chains", { chains: [
+    { name: "api", repository, issues: [1] },
+    { name: "client", repository: other, issues: [2], after: ["api"], after_deployment: true },
+  ] });
+  expect(arranged.isError, arranged.text).toBe(false);
+  expect(batch(first.id)).not.toBe(batch(later.id));
+  expect(read(later.id).waits).toMatchObject([{ ticket: first.id, deployment: true }]);
 });

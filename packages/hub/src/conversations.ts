@@ -1027,7 +1027,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     }
     const turn = toTurn(row);
     let continuation: string | undefined;
-    let chainEntry: string | undefined;
+    const startEntries: string[] = [];
     let fellBack = false;
     connection.exec("BEGIN IMMEDIATE");
     try {
@@ -1046,7 +1046,14 @@ export function createConversationService(options: ConversationServiceOptions): 
         return cards.find((card) => card.ticket.id === ticket)?.ticket.waits.some((wait) => !wait.waived && dependsOn(wait.ticket, root, seen)) ?? false;
       };
       const selected = cards.filter((card) => card.startable && [...changed].some((ticket) => dependsOn(ticket, card.ticket.id)));
-      if (selected.length > 0) chainEntry = writeEntry({ conversation: turn.conversation, kind: "chains", turn: id, body: { chains: selected.map((card) => ({ ticket: card.ticket.id, fingerprint: card.fingerprint })) } });
+      if (selected.length > 0) startEntries.push(writeEntry({ conversation: turn.conversation, kind: "chains", turn: id, body: { chains: selected.map((card) => ({ ticket: card.ticket.id, fingerprint: card.fingerprint })) } }));
+      for (const ticketId of changed) {
+        const ticket = tickets.get(ticketId);
+        if (ticket?.lane?.late && (ticket.state === "waiting" || ticket.state === "working")) {
+          startEntries.push(writeEntry({ conversation: turn.conversation, kind: "notice", turn: id,
+            body: { text: text("conversation.chains.auto", { batch: ticket.lane.batch, ticket: ticket.code }) } }));
+        }
+      }
       if (continuation === undefined && needsClassification(turn.conversation)) {
         connection.prepare("UPDATE conversations SET needs_classification = 0 WHERE id = ?").run(turn.conversation);
         fellBack = true;
@@ -1066,7 +1073,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     if (fellBack) options.routing?.report?.(`To-do topic ${turn.conversation} defaulted to daily at the end of turn ${id} (${outcome}).`);
     emitTurn(id);
     if (continuation !== undefined) emitEntry(continuation);
-    if (chainEntry !== undefined) emitEntry(chainEntry);
+    for (const entry of startEntries) emitEntry(entry);
     announce(turn.conversation);
     corrections.finishOfflineMerges();
   };

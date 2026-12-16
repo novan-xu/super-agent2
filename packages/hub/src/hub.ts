@@ -904,6 +904,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           filer: createIssueFiler({ host: issueHost, tickets, database, clock, accountOf }),
           followUp: createFollowUps({ records: createFollowUpRecords(database), tickets, credentials, accountOf, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase }),
           chains: chains.arranger,
+          ...(chains.batches ? { batches: chains.batches } : {}),
           defaults,
           runners,
           verification,

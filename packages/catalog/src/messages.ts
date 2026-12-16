@@ -923,6 +923,8 @@ export const messages = {
   "chains.now": "可以开始",
   "chains.later": "之后",
   "chains.start": "开始",
+  "conversation.chains.batch": "批次 {batch}",
+  "conversation.chains.auto": "工单 {ticket} 已加入批次 {batch}，自动开始。",
   "conversation.chains.title": "准备开始",
   "conversation.chains.unavailable": "工单已不在等待列表中",
   "conversation.chains.joined": "已并入另一条链",
