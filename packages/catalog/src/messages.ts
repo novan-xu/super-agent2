@@ -311,6 +311,7 @@ export const messages = {
   "flows.channel.private": "私聊",
   "flows.channel.mail": "邮件提醒",
   "flows.channel.briefing": "晨报",
+  "flows.channel.articles": "文章",
   "flows.channel.automation": "自动化结果",
   "flows.field.larkTitle": "消息标题（默认用流程标题）",
   "flows.destination.topic": "流程对话",

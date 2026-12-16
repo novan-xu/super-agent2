@@ -1387,7 +1387,7 @@ In a local project the worker then gets one last turn to update the workstream's
 When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `expected.json` in the run folder, so the run check from the local project rules verifies them.
 
 A `lark` output takes one required text input and an optional destination title.
-Its optional `channel` selects `mail`, `briefing` or `automation` and defaults to private chat.
+Its optional `channel` selects `mail`, `briefing`, `articles` or `automation` and defaults to private chat.
 The hub checks the output against the run revision and hands the full report to the NAS bot through its private inbox.
 The node records success at handoff or a failure with the reason, independently of the other outputs.
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
@@ -1622,8 +1622,9 @@ The phone conversation header shows the current stream destination in a pill bes
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
 Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.
 A conversation or transfer stream fades over 24 px at an edge only while more of it lies beyond that edge.
-Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and 历史, 编排 and the more menu at the top right.
-The menu offers full history search and 全部开始 for the selected project.
+Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and 历史, 编排, 全部开始 and the more menu at the top right.
+The primary 全部开始 button shows the number of startable cards in the selected scope and disappears when there are none.
+The more menu offers full history search.
 The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部项目, 日常 and the pinned repositories first, and adds a search field when the list is long.
 In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.

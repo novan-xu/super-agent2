@@ -77,7 +77,7 @@ export const FlowInputSource = z.discriminatedUnion("type", [
 ]);
 export type FlowInputSource = z.infer<typeof FlowInputSource>;
 
-export const LarkSettings = z.strictObject({ title: z.string().trim().min(1).max(200).optional(), channel: z.enum(["mail", "briefing", "automation"]).optional() });
+export const LarkSettings = z.strictObject({ title: z.string().trim().min(1).max(200).optional(), channel: z.enum(["mail", "briefing", "articles", "automation"]).optional() });
 export const FlowOutputDestination = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("source-write-back"), name: LocalSourceName }),
   z.strictObject({ type: z.literal("project-path"), path: FlowWorkPath }),
