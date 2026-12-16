@@ -1,3 +1,5 @@
+import { machineChats, type ChatOptions } from "./machine-chat.js";
+import type { MachineEngine } from "@super-agent2/protocol";
 import { ticketReferences } from "./ticket-codes.js";
 import { rearrangePrefix, rearrangePrompt } from "./rearrange.js";
 import { scheduleAccess } from "./schedule-access.js";
@@ -107,6 +109,8 @@ export interface ConversationService {
   needsClassification(conversation: string): boolean;
   classifyTopic(conversation: string, turn: string, scope: TopicScope): string | undefined;
   assignRepository(conversation: string, turn: string, repository: string | null, topic?: string): string | undefined;
+  refreshMachines(): void;
+  switchMachine(id: string, engine: MachineEngine | null): Conversation | undefined;
   interrupt(id: string): Conversation | undefined;
   rename(id: string, title: string): TopicEdit<string>;
   proposeTitle(conversation: string, turn: string, title: string): boolean;
@@ -202,6 +206,7 @@ export interface Delivery {
 
 export interface ConversationServiceOptions {
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
+  readonly chat?: ChatOptions;
   readonly mailReviewEnabled?: boolean;
   readonly database: HubDatabase;
   readonly clock: Clock;
@@ -260,6 +265,7 @@ const ConversationRow = z.object({
   needs_repository: z.number().int(),
   system: z.number().int(),
   code_system: z.number().int(),
+  machine_name: z.string().nullable(),
   merged_into: z.string().nullable(),
   provider: z.string().nullable(),
   created_at: z.number().int(),
@@ -506,14 +512,14 @@ export function createConversationService(options: ConversationServiceOptions): 
   const classificationPrompt = "[hub] This to-do topic is unclassified. Call classify_topic with daily or code before taking action. For code, include the repository only if clear.";
   const assignTopicRepository = connection.prepare(`
     UPDATE conversations SET needs_repository = 0, repository = ?, updated_at = ?
-    WHERE id = ? AND system = 0 AND code_system = 0 AND merged_into IS NULL AND needs_classification = 0
+    WHERE id = ? AND machine_name IS NULL AND system = 0 AND code_system = 0 AND merged_into IS NULL AND needs_classification = 0
       AND (repository IS NULL OR ? IS NULL OR repository = ? COLLATE NOCASE)
       AND NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND form = 'code' AND repository IS NOT ? COLLATE NOCASE)
       AND NOT EXISTS (SELECT 1 FROM topic_merges WHERE source = conversations.id OR destination = conversations.id)
   `);
   const assignmentTurn = connection.prepare("SELECT 1 FROM turns WHERE id = ? AND conversation_id = ? AND state = 'running' AND ticket_writes_revoked = 0");
   const changeTopicHistory = connection.prepare("UPDATE topic_history_revision SET revision = revision + 1");
-  const selectConversations = connection.prepare("SELECT * FROM conversations WHERE merged_into IS NULL ORDER BY updated_at DESC, rowid DESC LIMIT ?");
+  const selectConversations = connection.prepare("SELECT * FROM conversations WHERE machine_name IS NULL AND merged_into IS NULL ORDER BY updated_at DESC, rowid DESC LIMIT ?");
   const selectUnanswered = connection.prepare(
     "SELECT * FROM conversation_entries WHERE conversation_id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL ORDER BY seq DESC",
   );
@@ -649,7 +655,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     ) END AS latest_owner
     FROM ${entrySource} JOIN conversations AS c ON c.id = e.conversation_id`;
   const selectStreamEntry = connection.prepare(`${streamSelect} WHERE e.id = ? AND e.hidden = 0`);
-  const aggregateVisible = "(e.kind <> 'notice' OR json_extract(e.body, '$.destinationRepository') IS NULL)";
+  const aggregateVisible = "c.machine_name IS NULL AND (e.kind <> 'notice' OR json_extract(e.body, '$.destinationRepository') IS NULL)";
   const selectStreamPage = connection.prepare(`${streamSelect} WHERE e.hidden = 0 AND ${aggregateVisible} AND e.stream_seq < ? ORDER BY e.stream_seq DESC LIMIT ?`);
   const scopeFilter = `AND CASE ?
     WHEN 'code' THEN (c.repository IS NOT NULL OR c.needs_repository = 1) AND ${aggregateVisible}
@@ -719,8 +725,11 @@ export function createConversationService(options: ConversationServiceOptions): 
     publishBrainStatus();
   };
 
+  let chats: ReturnType<typeof machineChats> | undefined;
   const withMerge = (row: unknown): Conversation => {
     const topic = toConversation(row);
+    const name = ConversationRow.parse(row).machine_name;
+    if (name !== null && chats) topic.machine = chats.get(topic.id, name);
     const sources = topic.mergedInto === undefined ? corrections.mergedSources(topic.id) : [];
     const preview = selectTopicPreview.get(topic.id) as { text: string; message_at: number | null; incoming: number; unread: number; awaiting_answer: number };
     const pendingQuestions = preview.awaiting_answer === 1 && !topic.system && topic.mergedInto === undefined
@@ -962,6 +971,11 @@ export function createConversationService(options: ConversationServiceOptions): 
     if (body !== undefined && get(row.conversation_id)?.needsRepository === true) {
       input.needsRepository = true;
     }
+    if (selectConversation.get(row.conversation_id)?.machine_name != null) {
+      const quote = input.quote?.item;
+      chats?.deliver(row.conversation_id, input.id, quote && quote.kind !== "tool" ? `Quoted message: ${quote.text}\n${input.text}` : input.text, attached);
+      return;
+    }
     sendToBrain({ type: "input", conversation: row.conversation_id, input });
   };
 
@@ -1101,7 +1115,7 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const providerOfTurn = (turn: string): Provider | null => {
     const found = getTurn(turn);
-    return found === undefined ? null : found.provider;
+    return found === undefined || found.provider === "antigravity" ? null : found.provider;
   };
 
   const appendField = (id: string, field: "text" | "output", delta: string) => {
@@ -1148,6 +1162,7 @@ export function createConversationService(options: ConversationServiceOptions): 
         const running = new Set(message.running.map((item) => `${item.conversation}\n${item.turn}`));
         let resumedModel: string | null = null;
         for (const turn of selectRunningTurns.all().map(toTurn)) {
+          if (selectConversation.get(turn.conversation)?.machine_name != null) continue;
           if (!running.has(`${turn.conversation}\n${turn.id}`)) {
             endTurn(turn.id, "interrupted", brainRestartedReason, { restarting: true });
           } else if (turn.model?.trim()) {
@@ -1163,7 +1178,7 @@ export function createConversationService(options: ConversationServiceOptions): 
         }
         corrections.sync();
         for (const row of selectWaiting.all().map((value) => EntryRow.parse(value))) {
-          deliver(row);
+          if (selectConversation.get(row.conversation_id)?.machine_name == null) deliver(row);
         }
         return;
       }
@@ -1554,6 +1569,12 @@ export function createConversationService(options: ConversationServiceOptions): 
       return undefined;
     }
     const conversation = explicit ?? (quote === undefined ? undefined : get(quote.conversation));
+    if (conversation?.machine) {
+      chats?.refresh();
+      const chat = chats?.get(conversation.id, conversation.machine.name);
+      if (!chat) return undefined;
+      if (source.delegated || !chat.online || !chat.engine || !chat.engines.includes(chat.engine)) return undefined;
+    }
     return conversation === undefined ? undefined : publishOwner(writeOwner(conversation, message, attachments, { ...source, quotedMessage, ...(id === undefined ? {} : { id }) }));
   };
 
@@ -1680,6 +1701,52 @@ export function createConversationService(options: ConversationServiceOptions): 
     return item === undefined ? notFound : { ok: true, item };
   };
 
+  const cancelWaiting = (id: string, turn: string) => {
+    for (const value of selectTopicWaiting.all(id)) {
+      const row = EntryRow.parse(value);
+      markTaken.get(turn, row.id, id);
+      emitEntry(row.id);
+    }
+  };
+
+  if (options.chat) {
+    chats = machineChats(options.database, options.chat, {
+      create: (name) => {
+        const id = storeTopic(options.database, clock.now(), name);
+        connection.prepare("UPDATE conversations SET machine_name = ? WHERE id = ?").run(name, id);
+        return id;
+      },
+      announce: (id) => updateConversation(id, {}),
+      running: runningTurnOf, receive,
+      summary: topics.machineSummary,
+      start: (id, turn, engine, model, input) => {
+        const provider = engine === "codex" ? "gpt" : engine === "dsh" ? "deepseek" : engine;
+        insertTurn.run(turn, id, provider, model, clock.now());
+        revokeTicketWrites.run(turn);
+        const entry = markTaken.get(turn, input, id);
+        if (entry) emitEntry(String(entry.id));
+        emitTurn(turn);
+        updateConversation(id, { state: "working", provider: provider === "antigravity" ? null : provider });
+      },
+      next: (id, turn, available) => {
+        const first = selectTopicWaiting.get(id);
+        if (!first) return;
+        if (available) deliver(EntryRow.parse(first));
+        else {
+          cancelWaiting(id, turn);
+          addEntry({ conversation: id, kind: "notice", turn, body: { text: text("machine.chatUnavailable") } });
+        }
+      },
+      cancel: cancelWaiting,
+      handoff: (id, turn, message, repository, attachments) => {
+        const destination = create(titleOf(message), false, repository ? { kind: "repository", repository } : { kind: "code" });
+        const name = get(id)?.title ?? "";
+        sendDirect(destination.id, `[${name}] ${message}`, attachments, undefined, undefined, { delegated: true });
+        addEntry({ conversation: id, kind: "notice", turn, body: { text: text("machine.handoff", { title: destination.title }), destination: destination.id, ...(repository ? { destinationRepository: repository } : {}) } });
+      },
+    });
+  }
+
   return {
     create,
     rearrange: (repository) => {
@@ -1756,7 +1823,12 @@ export function createConversationService(options: ConversationServiceOptions): 
     announce,
     announceEntry: emitEntry,
     taskProgress,
-    list: (limit = 50) => selectConversations.all(limit).map(withMerge),
+    list: (limit = 50) => {
+      chats?.refresh();
+      return [...(chats?.list() ?? []).map((id) => rawGet(id)!), ...selectConversations.all(limit).map(withMerge)];
+    },
+    refreshMachines: () => chats?.refresh(),
+    switchMachine: (id, engine) => chats?.switch(id, engine) ? get(id) : undefined,
     move: corrections.move,
     handover: corrections.handover,
     rename: corrections.rename,
@@ -1930,7 +2002,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       const topic = rawGet(target);
       if (topic === undefined) return "Topic not found.";
       if (needsClassification(target)) return "Use classify_topic in the unclassified to-do topic first.";
-      if (topic.system === true) return "System topics cannot be moved.";
+      if (topic.system || topic.machine) return "System topics cannot be moved.";
       if (topic.mergedInto !== undefined) return "Merged topics cannot be moved.";
       if (corrections.pending(target)) return "Topics with a pending merge cannot be moved.";
       if (topic.repository !== null && repository !== null && topic.repository.toLowerCase() !== repository.toLowerCase()) {
@@ -1951,6 +2023,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       }
       const running = runningTurnOf(conversation.id);
       if (running !== undefined) {
+        if (conversation.machine) { chats?.interrupt(id, running.id); return get(id); }
         revokeTicketWrites.run(running.id);
         if (!sendToBrain({ type: "interrupt", conversation: conversation.id })) {
           endTurn(running.id, "interrupted", brainAbsentReason);
@@ -1980,7 +2053,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     brainReady: () => link?.ready === true,
     activeTurnProvider: (conversation, turn) => {
       const current = getTurn(turn);
-      return link?.ready === true && current?.state === "running" && current.conversation === conversation ? current.provider ?? undefined : undefined;
+      return link?.ready === true && current?.state === "running" && current.conversation === conversation && current.provider !== "antigravity" && !get(conversation)?.machine ? current.provider : undefined;
     },
     ownerAppTurn: (conversation, turn) => ownerAppInput.get(conversation, turn) !== undefined
       && schedules.forTurn({ conversation, id: turn }) === undefined,
@@ -2017,7 +2090,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       connection.send({ type: "hello", protocol: protocolVersion, ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}) });
       return {
         receive: (message) => {
-          if (link === current) {
+          if (link === current && !("conversation" in message && selectConversation.get(message.conversation)?.machine_name != null)) {
             receive(message);
           }
         },
@@ -2041,6 +2114,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     },
     close: () => {
       closing = true;
+      chats?.close();
       corrections.close();
       router.close();
       unsubscribeCommands();

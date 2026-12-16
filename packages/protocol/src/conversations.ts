@@ -23,7 +23,8 @@ export const TopicScope = z.discriminatedUnion("kind", [
 ]);
 export type TopicScope = z.infer<typeof TopicScope>;
 
-export function topicInScope(topic: { readonly repository: string | null; readonly needsRepository?: true | undefined }, scope: TopicScope): boolean {
+export function topicInScope(topic: { readonly repository: string | null; readonly machine?: MachineChat | undefined; readonly needsRepository?: true | undefined }, scope: TopicScope): boolean {
+  if (topic.machine) return false;
   switch (scope.kind) {
     case "daily":
       return topic.repository === null && topic.needsRepository !== true;
@@ -54,6 +55,14 @@ export const QuestionEntry = z.object({
 });
 export type QuestionEntry = z.infer<typeof QuestionEntry>;
 
+export const MachineEngine = z.enum(["codex", "claude", "dsh", "antigravity"]);
+export type MachineEngine = z.infer<typeof MachineEngine>;
+export const MachineChat = z.object({
+  name: z.string(), online: z.boolean(), engines: z.array(MachineEngine), engine: MachineEngine.nullable(),
+  pinned: z.boolean(), retired: z.literal(true).optional(),
+});
+export type MachineChat = z.infer<typeof MachineChat>;
+
 export const Conversation = z.object({
   id: ConversationId,
   title: z.string(),
@@ -62,6 +71,7 @@ export const Conversation = z.object({
   repository: ProjectName.nullable().default(null),
   needsRepository: z.literal(true).optional(),
   system: z.literal(true).optional(),
+  machine: MachineChat.optional(),
   mergedInto: ConversationId.optional(),
   mergePending: z.literal(true).optional(),
   mergedSources: z.array(z.object({ id: ConversationId, title: z.string() })).optional(),
@@ -87,7 +97,7 @@ export const finishedTurnStates: readonly TurnState[] = ["completed", "interrupt
 export const Turn = z.object({
   id: z.string().min(1),
   conversation: ConversationId,
-  provider: Provider,
+  provider: Provider.or(z.literal("antigravity")),
   model: z.string(),
   state: TurnState,
   reason: z.string().nullable(),

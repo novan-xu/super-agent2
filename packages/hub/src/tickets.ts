@@ -660,12 +660,13 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const resolveTopic = createTopicResolver(options.database);
   const noTopicMerge = "NOT EXISTS (SELECT 1 FROM topic_merges WHERE source = conversations.id OR destination = conversations.id)";
   const noConflictingTickets = "NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND form = 'code' AND repository IS NOT ? COLLATE NOCASE)";
+  const machineTopic = connection.prepare("SELECT 1 FROM conversations WHERE id = ? AND machine_name IS NOT NULL");
   const claimTopic = connection.prepare(
     `UPDATE conversations SET repository = ?, needs_repository = 0
-     WHERE id = ? AND system = 0 AND merged_into IS NULL AND repository IS NULL AND needs_classification = 0
+     WHERE id = ? AND machine_name IS NULL AND system = 0 AND merged_into IS NULL AND repository IS NULL AND needs_classification = 0
      AND ${noTopicMerge} AND ${noConflictingTickets}`,
   );
-  const flowTopicScope = `id = ? AND system = 0 AND merged_into IS NULL
+  const flowTopicScope = `id = ? AND machine_name IS NULL AND system = 0 AND merged_into IS NULL
      AND ${noTopicMerge} AND (
        (repository IS NULL AND needs_repository = 0)
        OR repository = ? COLLATE NOCASE
@@ -1084,7 +1085,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       const source = request.conversation ?? turn?.conversation;
       const repository = ticketProject(request);
       const topic = (source === undefined ? undefined : resolveTopic(source)) ?? turn?.conversation;
-      if (topic === undefined) {
+      if (topic === undefined || machineTopic.get(topic)) {
         return openTopic(request.title.zh.trim(), repository);
       }
       if (formOf(request) === "code" && repository !== null && claimTopic.run(repository, topic, repository).changes > 0) {

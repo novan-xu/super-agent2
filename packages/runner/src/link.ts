@@ -3,7 +3,7 @@ import {
   accessClientSecretHeader,
   type CancelCheck,
   HubToRunner,
-  type MachineReport,
+  type MachineReport, type MachineRequest,
   protocolVersion,
   runnerCloseCodes,
   runnerLinkPath,
@@ -47,6 +47,7 @@ export type LinkEvent =
   | { readonly type: "retrying"; readonly delay: number };
 
 export interface RunnerLinkOptions {
+  readonly chat?: (message: MachineRequest) => void;
   readonly check?: (message: RunCheck | CancelCheck) => void;
   readonly config: RunnerConfig;
   readonly report: () => MachineReport;
@@ -235,6 +236,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
           emit({ type: "connected", name: message.name, ...(message.version === undefined ? {} : { version: message.version }) });
           return;
         }
+        if (message.type === "machine.input" || message.type === "machine.part" || message.type === "machine.interrupt") { options.chat?.(message); return; }
         if (message.type === "programs.refresh") { options.refreshPrograms?.(message.id); return; }
         if (message.type === "allowance.refresh") { options.refreshAllowance?.(); return; }
         if (message.type === "allowance.mode") { options.allowanceMode?.(message.read); return; }

@@ -231,3 +231,13 @@
 @media (hover: none) { .repository-unpin { opacity: 1; top: 50%; transform: translateY(-50%); } .repository-row:has(.repository-unpin) .agent-row { padding-inline-end: var(--space-8); } }
 .conv-main[data-transfer] { grid-template-rows: auto minmax(0, 1fr); }
 .conv[data-phone] > .conv-main[data-transfer] { grid-template-rows: minmax(0, 1fr); }
+
+.machine-blocked {
+  margin: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--openbot-radius-md);
+  background: var(--openbot-bg-control);
+  color: var(--openbot-text-secondary);
+  text-align: center;
+}
+.machine-row .agent-row-title .dot { flex: none; }

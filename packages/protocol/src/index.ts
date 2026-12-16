@@ -50,3 +50,4 @@ export * from "./questions.js";
 
 export * from "./live-events.js";
 export * from "./peers.js";
+export * from "./machine-chat.js";

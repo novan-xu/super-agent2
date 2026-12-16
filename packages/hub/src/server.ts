@@ -1367,7 +1367,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
             send({ type: "entry", entry: event.entry });
           }
           const moveNotice = event.entry.kind === "notice" && event.entry.destinationRepository !== undefined;
-          if (watchingStream !== undefined && (!moveNotice || watchingStream.scope?.kind === "repository")
+          if (watchingStream !== undefined && !options.conversations?.get(event.topic.id)?.machine && (!moveNotice || watchingStream.scope?.kind === "repository")
             && (watchingStream.scope === undefined || topicInScope(event.topic, watchingStream.scope))) {
             send({ ...event, type: "stream.entry", ...streamTag() });
           }

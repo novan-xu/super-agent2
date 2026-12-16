@@ -1,3 +1,4 @@
+import { MachineReply, MachineRequest } from "./machine-chat.js";
 import { UsbPhone } from "./usb-phone.js";
 import { z } from "zod";
 import { AllowanceReading } from "./allowance.js";
@@ -113,6 +114,7 @@ export const defaultMachineLoadSettings: Readonly<MachineLoadSettings> = {
 };
 
 export const MachineReport = z.object({
+  machineChat: z.literal(true).optional(),
   pen: z.literal(true).optional(),
   phones: z.array(UsbPhone).optional(),
   hostname: z.string(),
@@ -184,7 +186,7 @@ export type WorkDeferred = z.infer<typeof WorkDeferred>;
 
 const PhoneDisconnect = z.object({ type: z.literal("phone.disconnect") });
 
-export const RunnerToHub = z.discriminatedUnion("type", [RunnerHello, RunnerReport, PhoneDisconnect, RunnerWorkEvent, WorkDeferred, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
+export const RunnerToHub = z.discriminatedUnion("type", [MachineReply, RunnerHello, RunnerReport, PhoneDisconnect, RunnerWorkEvent, WorkDeferred, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
 export type RunnerToHub = z.infer<typeof RunnerToHub>;
 
 export const RunnerWelcome = z.object({
@@ -221,7 +223,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

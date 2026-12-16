@@ -173,6 +173,30 @@ A worker does the same, decided by the hub.
   When all models in the row are marked, or when a provider-wide problem such as a failed login marks Antigravity itself, prose falls to the code providers in the owner's order.
   The timeline names the previous model and the reason for the switch, including when the owner chose that model.
 
+## Machine conversations
+
+The hub binds one permanent conversation to each desktop runner registration, including a local runner when present.
+It excludes those conversations from the topic router, aggregate streams, brain board, automatic archival and tidy jobs.
+Revocation hides the row, and registering the same name again creates an independent conversation.
+The hub sends messages over the authenticated runner connection without opening a ticket or starting a brain turn.
+Only that runner can report events for the active turn or fetch its attachments.
+Offline sends are refused, and a lost connection interrupts the active turn without replaying commands on reconnect.
+
+The runner uses its own state directory under `machine-chat/<conversation>` and resumes the saved provider session on each turn.
+A resident turn shares the heavy job limit and process priority with other work and consumes no ticket slot.
+The runner passes owner attachments as files, streams text and tools, and steers the running program when supported.
+Other input waits for the next turn.
+The worker order in Settings determines the first available engine, with Antigravity last.
+An idle conversation can pin an engine or return to automatic selection.
+A changed engine or a lost session starts fresh with a short summary from the topic history.
+
+The instructions include confirmed memory, the connected machines and their systems, a Simplified Chinese reply preference and a prohibition on repository changes.
+The worker can administer the machine with normal worker access.
+It must decline repository edits and write a short hand-off file instead.
+The hub posts the request and owner attachments to a new brain topic in the named project or to a code topic awaiting project selection.
+The worker has no brain tools or ticket write authority.
+The repository rule is an instruction to the full-access program, not a filesystem sandbox.
+
 ## The brain's topics
 
 - The owner talks to the brain in one continuous stream.
@@ -1630,8 +1654,10 @@ Both start actions submit the displayed fingerprints and report a conflict if th
 - 流程 took over 定时: 全部 lists the flows of every project and the daily schedules, each with its triggers, next time or state, and a 有触发器 filter.
   `/schedules` opens 流程 with that filter, and an old proposal link opens the flow it became.
   The canvas pauses, resumes and deletes a flow's triggers, and the workbench marks tickets that came from schedules.
-- The conversation column starts with permanent 全部, 日常 and 传输 rows, followed by pinned projects.
-  The search and activity filters apply to projects and leave the three permanent rows available.
+- The conversation column starts with permanent 全部, 日常 and 传输 rows, followed by permanent machine rows and pinned projects.
+  The search and activity filters apply to projects and leave all permanent rows available.
+  Each machine row shows its name, online lamp and engine on phones and desktops.
+  Its header switches engines and its composer explains when a machine is offline or no engine is available.
   The column and header each have a `+` menu for pinning and opening a project or creating one.
   Local project pins are stored on the device for the selected installation.
   On phones 对话 opens this list, and choosing a row opens its stream or the transfer page.

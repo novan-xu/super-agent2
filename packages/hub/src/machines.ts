@@ -122,7 +122,7 @@ export function createMachineStore(database: HubDatabase, clock: Clock): Machine
     "INSERT INTO machines (token_hash, access_client_id, access_token_id, access_expires_at, system, hub, created_at, name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const replace = connection.prepare(
-    "UPDATE machines SET token_hash = ?, access_client_id = ?, access_token_id = ?, access_expires_at = ?, system = ?, hub = ?, created_at = ?, access_warned_at = NULL, revoked_at = NULL, last_seen_at = NULL, report = NULL WHERE name = ?",
+    "UPDATE machines SET chat_topic = NULL, token_hash = ?, access_client_id = ?, access_token_id = ?, access_expires_at = ?, system = ?, hub = ?, created_at = ?, access_warned_at = NULL, revoked_at = NULL, last_seen_at = NULL, report = NULL WHERE name = ?",
   );
   const markWarned = connection.prepare("UPDATE machines SET access_warned_at = ? WHERE name = ?");
   const markRevoked = connection.prepare("UPDATE machines SET revoked_at = ? WHERE name = ? AND revoked_at IS NULL");

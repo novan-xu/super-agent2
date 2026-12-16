@@ -459,7 +459,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     tokens: options.serviceTokens,
     version: config.version !== undefined && config.sourceRepository !== undefined ? config.version : undefined,
     report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
-    changed: () => settingsChanged(),
+    changed: () => { conversations.refreshMachines(); settingsChanged(); },
     tell: (notice, prompt) => tellOwner(notice, prompt),
   });
   const files = createTicketFiles(database);
@@ -534,6 +534,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     const routingModels = config.routingModels;
     conversations = createConversationService({
+      chat: { runners, defaults, attachments, memory: () => memories.list().map(({ text }) => text).join("\n"), repositories: () => repositories.conversationNames() },
       extraMcp: extraMcp.brain,
       mailReviewEnabled: mailEnabled,
       queueWorkerAnswer: (topic, card, owner, text) => {
@@ -838,6 +839,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         return { ...status, mailboxes: mailIntake?.status() ?? status.mailboxes };
       } }),
     });
+    conversations.refreshMachines();
     const current = settings;
     settingsChanged = () => current.changed();
     localProjects.subscribe(() => {
