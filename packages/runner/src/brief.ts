@@ -16,7 +16,15 @@ let contributorText: string | undefined;
 
 export function workerGuidance(): string {
   guidance ??= readFileSync(workerGuidanceFile, "utf8").trim();
-  return guidance;
+  return guidance.split("## Batch lanes")[0]!.trim();
+}
+
+function laneGuidance(): string {
+  const common = workerGuidance();
+  const sections = common.split(/^## /m);
+  const shared = sections.filter((section) => /^(What you know|How to work|Deciding on|Language)/.test(section)).map((section) =>
+    "## " + section.replace(/- Before handing a pull request in,[\s\S]*?(?=- Leave merging)/, ""));
+  return ["# Guidance for a lane worker", ...shared, "## Batch lanes" + guidance!.split("## Batch lanes")[1]].join("\n\n");
 }
 
 export function contributorGuidance(): string {
@@ -25,6 +33,7 @@ export function contributorGuidance(): string {
 }
 
 function branchLine(task: WorkTask, place: BriefPlace): string {
+  if (task.integrationBranch) return `Lane branch: ${task.branch}. Integration branch: ${task.integrationBranch}.`;
   const wave = task.contributor;
   if (wave === undefined) return `Branch: ${task.branch}, made from ${place.base}, which is the default branch`;
   return wave.pullRequest === null
@@ -95,14 +104,16 @@ export function taskText(task: WorkTask, place: BriefPlace): string {
     "",
     ...issueLines(task),
     "",
-    `Hand in each pull request by writing the JSON file at: ${place.handback}`,
-    failedHandback,
-    ...handInLines(task, place),
+    ...(task.integrationBranch ? [`Write the lane JSON hand-back at ${place.handback}.`] : [
+      `Hand in each pull request by writing the JSON file at: ${place.handback}`,
+      failedHandback,
+      ...handInLines(task, place),
+    ]),
   ].join("\n");
 }
 
 export function brief(task: WorkTask, place: BriefPlace): string {
-  const parts = [workerGuidance(), ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
+  const parts = [task.integrationBranch ? laneGuidance() : workerGuidance(), ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
   if (task.note !== null) {
     parts.push(`# A note from the hub\n\n${task.note}`);
   }
@@ -110,6 +121,7 @@ export function brief(task: WorkTask, place: BriefPlace): string {
 }
 
 export function resumeText(task: WorkTask, place: BriefPlace): string {
+  if (task.integrationBranch) return continueText(task, place, task.note ?? "The runner restarted. Inspect git status and continue the lane.");
   return [
     `[hub] Your previous turn was cut off because the machine's runner restarted. Continue ${task.ticketReference === undefined ? "the task" : `ticket ${task.ticketReference}`} from where you left off.`,
     "Check `git status` and `git log` in your working folder first, and look at what is already on the branch and in any open pull request from it.",
@@ -126,6 +138,7 @@ export function resumeText(task: WorkTask, place: BriefPlace): string {
 }
 
 export function continueText(task: WorkTask, place: BriefPlace, note: string): string {
+  if (task.integrationBranch) return brief({ ...task, note }, place);
   return [`[hub] ${task.ticketReference === undefined ? "" : `Continue ticket ${task.ticketReference}. `}${note}`, "", ...issueLines(task), "", `Hand in the pull request by writing the JSON file at ${place.handback}, as before.`, failedHandback, ...artifactLines(place.artifacts), ...handInLines(task, place)].join("\n");
 }
 

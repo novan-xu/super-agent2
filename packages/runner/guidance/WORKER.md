@@ -164,3 +164,33 @@ If the hand-back is missing or invalid, the runner tells you what to fix.
 After three consecutive turns without a valid hand-back or progress, the runner ends the attempt and sends the last problem and the end of your output to the brain.
 
 If the hub sends a pull request back (a conflict with the default branch, or a failure the brain guides you through), fix it on the same branch, push, and hand in the same pull request again.
+
+## Batch lanes
+
+You own one lane of a batch.
+Other lanes may edit the same files in parallel.
+You may use your program's own sub-agents inside this lane.
+Finish all open issues together on the assigned lane branch.
+Do not open a pull request, close issues, deploy, or push the integration or default branch.
+
+Fetch the latest integration branch named in the brief from the repository.
+Merge it into your lane branch, resolving conflicts yourself and preserving the other lanes' work.
+Run the repository's full local check on the combined result.
+In Super Agent use `corepack pnpm verify:checkout`, or `pnpm check --full` with dependencies and the browser already installed.
+Quick checks do not qualify.
+Push only your lane branch, then write the hand-back file with the exact checked commit from `git rev-parse HEAD`.
+
+```json
+{
+  "outcome": "lane",
+  "head": "<40 lowercase hexadecimal characters>",
+  "fullCheck": true,
+  "summary": { "en": "Describe the work and full check.", "zh": "说明工作和完整检查结果。" },
+  "decisions": []
+}
+```
+
+Each decision has bilingual `chosen`, `why` and `otherOptions` fields with `en` and `zh` copies.
+If blocked, write `{"outcome":"failed","report":{"en":"Explain the blocker.","zh":"说明阻碍。"}}` instead.
+The hub serializes fast-forwards to the integration branch and resumes you if its head moves.
+On a retry, fetch again, merge, resolve conflicts, repeat the full check, push and submit the updated SHA.

@@ -23,6 +23,7 @@ export interface FakeRepository {
   readonly trees: Map<string, string[]>;
   readonly texts: Map<string, string>;
   readonly mainline: string[];
+  readonly refs: Map<string, string>;
   readonly branches: Set<string>;
   readonly checkRuns: Map<string, FakeCheckRun[]>;
   readonly statuses: Map<string, FakeStatus[]>;
@@ -143,7 +144,7 @@ export function fakeForge(): FakeForge {
     if (found !== undefined) {
       return found;
     }
-    const created: FakeRepository = { pulls: new Map(), issues: new Map(), issueComments: new Map(), issueClosures: new Map(), trees: new Map(), texts: new Map(), mainline: [], branches: new Set(),
+    const created: FakeRepository = { pulls: new Map(), issues: new Map(), issueComments: new Map(), issueClosures: new Map(), trees: new Map(), texts: new Map(), mainline: [], branches: new Set(), refs: new Map(),
       checkRuns: new Map(), statuses: new Map(), reviews: new Map(), issueBodies: new Map(), required: [], squash: true };
     github.set(name, created);
     return created;
@@ -262,6 +263,20 @@ export function fakeForge(): FakeForge {
         allow_squash_merge: repository.squash, allow_merge_commit: true, allow_rebase_merge: true,
       });
     }
+    if (rest === "git/refs" && method === "POST") {
+      const { ref, sha } = JSON.parse(String(init?.body)) as { ref: string; sha: string };
+      const name = ref.slice("refs/heads/".length);
+      if (repository.refs.has(name)) return json(422, {});
+      repository.refs.set(name, sha);
+      return json(201, { ref, object: { sha } });
+    }
+    if (rest.startsWith("git/refs/heads/") && method === "PATCH") {
+      const { force, sha } = JSON.parse(String(init?.body)) as { force: boolean; sha: string };
+      const name = rest.slice("git/refs/heads/".length);
+      if (force !== false || !repository.refs.has(name)) return json(422, {});
+      repository.refs.set(name, sha);
+      return json(200, { object: { sha } });
+    }
     const checksMatch = /^commits\/([^/]+)\/(check-runs|status)$/.exec(rest);
     if (checksMatch !== null && method === "GET") {
       const sha = checksMatch[1] ?? "";
@@ -358,6 +373,7 @@ export function fakeForge(): FakeForge {
     const commitMatch = /^commits\/(.+)$/.exec(rest);
     if (commitMatch !== null) {
       const ref = commitMatch[1] ?? "";
+      if (repository.refs.has(ref)) return json(200, { sha: repository.refs.get(ref) });
       const sha = repository.trees.has(ref) ? ref : ref === "main" || ref === "HEAD" ? repository.mainline.at(-1) : undefined;
       return sha === undefined ? json(422, { message: `No commit found for SHA: ${ref}` }) : json(200, { sha });
     }
