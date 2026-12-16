@@ -20,6 +20,8 @@ import {
   type VerifiedPipeline,
   type VerifiedWorkflow,
 } from "@super-agent2/protocol";
+import picomatch from "picomatch";
+import { parseDocument } from "yaml";
 import { z } from "zod";
 import type { LocalInstallation } from "./task-tickets.js";
 import type { Tell } from "./chains.js";
@@ -29,7 +31,7 @@ import type { HubDatabase } from "./database.js";
 import { accountFor } from "./filing.js";
 import { type ContributorWaves, createWaveWatch, instructionAllowance, instructionFiles, instructionsAllowed, readChecks } from "./contributor.js";
 import { createFollowUpRecords } from "./follow-ups.js";
-import { createGitHubApi, type Fetch, type GitHubApi, type MergeMethod, type MergeMethods, type PullRequestState } from "./github-api.js";
+import { createGitHubApi, type ChangedFile, type Fetch, type GitHubApi, type MergeMethod, type MergeMethods, type PullRequestState } from "./github-api.js";
 import type { FailureReport } from "./failure-loop.js";
 import { createPipelineTimes, durationChinese, durationWords, defaultFirstAllowanceMinutes, noticesDue, overrunFactor, thresholdOf, usualMinimum } from "./pipeline-times.js";
 import { clip, decisionReport, tail } from "./reports.js";
@@ -132,6 +134,47 @@ export function workflowName(path: string): string {
   return base.replace(/\.ya?ml$/i, "").replace(/^\./, "");
 }
 
+const pattern = z.string().min(1);
+const patterns = z.union([pattern.transform((value) => [value]), z.array(pattern)]);
+const filter = z.union([
+  patterns.transform((include) => ({ include, exclude: [] })),
+  z.strictObject({ include: patterns.default([]), exclude: patterns.default([]) }),
+]);
+const condition = z.strictObject({ event: patterns.optional(), branch: filter.optional(), path: filter.optional() });
+const workflowConfig = z.object({ when: z.union([condition.transform((value) => [value]), z.array(condition).min(1)]).optional() });
+
+function matchesFilter({ include, exclude }: z.infer<typeof filter>, values: readonly string[]): boolean {
+  const options = { dot: true, nonegate: true, windows: false, strictBrackets: true };
+  const included = picomatch(include, options);
+  const excluded = picomatch(exclude, options);
+  return values.some((value) => (include.length === 0 || included(value)) && !excluded(value));
+}
+
+interface PullContext {
+  readonly base: string;
+  readonly files: () => Promise<ChangedFile[]>;
+}
+
+async function runsOnPull(content: string | null, pull?: PullContext): Promise<boolean> {
+  try {
+    const document = parseDocument(content ?? "", { merge: true });
+    if (document.errors.length || document.warnings.length) return true;
+    const { when } = workflowConfig.parse(document.toJS());
+    if (!when) return true;
+    for (const { event, branch, path } of when) {
+      if (event?.length && !event.includes("pull_request")) continue;
+      if (!branch && !path) return true;
+      if (!pull || (branch && !matchesFilter(branch, [pull.base]))) continue;
+      if (!path) return true;
+      const paths = (await pull.files()).flatMap((file) => file.previous === null ? [file.path] : [file.path, file.previous]);
+      if (matchesFilter(path, paths)) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function short(sha: string): string {
   return sha.slice(0, 7);
 }
@@ -179,10 +222,10 @@ export function judge(head: string, expected: readonly string[], pipeline: Pipel
 
 const ruleWords: Readonly<Record<VerificationRule, string>> = {
   documentation: "only text and documentation files changed, so no pipeline was waited for",
-  workflows: "every Woodpecker workflow on the head commit was green",
+  workflows: "every applicable Woodpecker workflow on the head commit was green",
   check: "the repository's check on the head commit was green",
   "no-check": "the repository declares no check",
-  none: "the repository has no Woodpecker workflow, so there was no rule to wait for",
+  none: "no Woodpecker workflow applies to this pull request, so there was no rule to wait for",
   skipped: "you merged it with the rules skipped",
   outside: "it was merged on GitHub outside the hub",
   "github-checks": "the repository's own GitHub checks on the head commit passed",
@@ -190,7 +233,7 @@ const ruleWords: Readonly<Record<VerificationRule, string>> = {
 
 type Patch = Partial<Omit<VerificationRow, "ticket_id">>;
 
-type Outcome = { readonly kind: "none"; readonly reason: string } | { readonly kind: "green"; readonly pipeline: VerifiedPipeline; readonly workflows: readonly VerifiedWorkflow[] } | {
+type Outcome = { readonly kind: "none"; readonly reason: string; readonly filtered?: boolean } | { readonly kind: "green"; readonly pipeline: VerifiedPipeline; readonly workflows: readonly VerifiedWorkflow[] } | {
   readonly kind: "red";
   readonly pipeline: VerifiedPipeline;
   readonly workflows: readonly VerifiedWorkflow[];
@@ -450,9 +493,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
         continue;
       }
       if (found.kind === "file") {
-        return [workflowName(path)];
+        return [path];
       }
-      const names = found.files.filter((name) => /\.ya?ml$/i.test(name)).map(workflowName);
+      const names = found.files.filter((name) => /\.ya?ml$/i.test(name)).map((name) => `${path.replace(/\/$/, "")}/${name}`);
       if (names.length > 0) {
         return names.sort();
       }
@@ -482,7 +525,8 @@ export function createVerification(options: VerificationOptions): VerificationSe
     return undefined;
   };
 
-  const workflowsOutcome = async (woodpecker: WoodpeckerApi | "incomplete", ticket: Ticket, repository: string, pullRequest: number, head: string, gitHub: GitHubApi): Promise<Outcome> => {
+  const workflowsOutcome = async (woodpecker: WoodpeckerApi | "incomplete", repository: string, pull: PullRequestState, gitHub: GitHubApi, files: PullContext["files"]): Promise<Outcome> => {
+    const { head, number: pullRequest } = pull;
     if (woodpecker === "incomplete") {
       return {
         kind: "waiting",
@@ -501,9 +545,17 @@ export function createVerification(options: VerificationOptions): VerificationSe
     if (known === null || !known.active) {
       return { kind: "none", reason: `Woodpecker does not run ${repository}` };
     }
-    const names = await configured(gitHub, repository, head, known.configFile);
-    if (names.length === 0) {
+    const source = pull.headRepository ?? repository;
+    const paths = await configured(gitHub, source, head, known.configFile);
+    if (paths.length === 0) {
       return { kind: "none", reason: `The head ${short(head)} defines no Woodpecker workflow` };
+    }
+    const names: string[] = [];
+    for (const path of paths) {
+      if (await runsOnPull(await gitHub.fileText(source, path, head), { base: pull.base, files })) names.push(workflowName(path));
+    }
+    if (!names.length) {
+      return { kind: "none", filtered: true, reason: `The head defines no Woodpecker workflow that runs on this pull request (${paths.map(workflowName).join(", ")} do not trigger on pull_request for these files)` };
     }
     try {
       const summary = await findPipeline(woodpecker, known.id, repository, pullRequest, head);
@@ -702,7 +754,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       wait(ticket.id, "finishing", "Waiting for GitHub to return the batch merge commit");
       return;
     }
-    save(ticket.id, { rule, state: "merging", waiting: null, reason: null, merge_commit: commit, merged_at: before?.merged_at ?? clock.now(), head: pull.head });
+    save(ticket.id, { rule, state: "merging", waiting: null, reason: rule === "no-check" && before?.state === "merging" ? before.reason : null, merge_commit: commit, merged_at: before?.merged_at ?? clock.now(), head: pull.head });
     let closing: number[];
     let closures: ClosedChainIssue[];
     try {
@@ -773,7 +825,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       writes.setClosedOutside(ticket.id, closures);
       const now = writes.get(ticket.id);
       remaining = now === undefined ? [] : openIssueNumbers(now);
-      write(ticket.id, { state: "merged", waiting: null, reason: null });
+      write(ticket.id, { state: "merged", waiting: null });
       if (firstMerge && commit !== null) options.mergedCommit?.(repository, commit);
       if (remaining.length > 0) {
         return;
@@ -835,19 +887,19 @@ export function createVerification(options: VerificationOptions): VerificationSe
   };
 
   const mergingBatches = new Set<string>();
-  const merge = async (ticket: Ticket, gitHub: GitHubApi, pull: PullRequestState, rule: VerificationRule): Promise<void> => {
-    if (!ticket.closingBatch) return mergeHead(ticket, gitHub, pull, rule);
+  const merge = async (ticket: Ticket, gitHub: GitHubApi, pull: PullRequestState, rule: VerificationRule, reason: string | null = null): Promise<void> => {
+    if (!ticket.closingBatch) return mergeHead(ticket, gitHub, pull, rule, reason);
     const key = ticket.repository!.toLowerCase();
     if (mergingBatches.has(key)) return;
     mergingBatches.add(key);
     try {
-      await mergeHead(ticket, gitHub, pull, rule);
+      await mergeHead(ticket, gitHub, pull, rule, reason);
     } finally {
       mergingBatches.delete(key);
     }
   };
 
-  const mergeHead = async (ticket: Ticket, gitHub: GitHubApi, pull: PullRequestState, rule: VerificationRule): Promise<void> => {
+  const mergeHead = async (ticket: Ticket, gitHub: GitHubApi, pull: PullRequestState, rule: VerificationRule, reason: string | null = null): Promise<void> => {
     const repository = ticket.repository ?? "";
     const number = ticket.pullRequest ?? 0;
     const { head } = pull;
@@ -922,7 +974,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       const issue = await gitHub.issue(repository, number).catch(() => null);
       return issue?.state === "closed" ? [] : [number];
     }))).flat();
-    save(ticket.id, { rule, state: "merging", waiting: null, reason: null, merging_head: head, merging_rule: rule, closes: JSON.stringify(closes) });
+    save(ticket.id, { rule, state: "merging", waiting: null, reason, merging_head: head, merging_rule: rule, closes: JSON.stringify(closes) });
     const answer = await gitHub.merge(repository, number, head, method);
     if (closed) {
       return;
@@ -1203,6 +1255,8 @@ export function createVerification(options: VerificationOptions): VerificationSe
     if (!skipping && row.state === "conflict") {
       return;
     }
+    let changed: Promise<ChangedFile[]> | undefined;
+    const changedFiles = () => changed ??= gitHub.files(repository, number);
     let level = row.level;
     let uiRequired = row.ui_required === 1;
     const base = JSON.stringify([number, pull.base, pull.baseHead]);
@@ -1214,7 +1268,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
         returnScreenshots(ticket, invalidUiConfig);
         return;
       }
-      const files = paths.length > 0 || !skipping ? await gitHub.files(repository, number) : [];
+      const files = paths.length > 0 || !skipping ? await changedFiles() : [];
       if (closed || tickets.get(id)?.state !== "verifying") return;
       if (!skipping) level = changeLevel(files);
       uiRequired = touchesUi(files, paths);
@@ -1229,6 +1283,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
     }
     const promised = promisedCheck.get(id, ticket.branch) !== undefined;
     let rule: VerificationRule;
+    let mergeReason: string | null = null;
     if (skipping) {
       rule = "skipped";
     } else {
@@ -1242,7 +1297,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
           if (result !== undefined) await merge(ticket, gitHub, pull, result);
           return;
         }
-        const outcome = await workflowsOutcome(woodpecker, ticket, repository, number, pull.head, gitHub);
+        const outcome = await workflowsOutcome(woodpecker, repository, pull, gitHub, changedFiles);
         if (closed) {
           return;
         }
@@ -1297,18 +1352,19 @@ export function createVerification(options: VerificationOptions): VerificationSe
         if (outcome.kind === "green") {
           rule = "workflows";
           save(id, { rule, pipeline: JSON.stringify(outcome.pipeline), workflows: JSON.stringify(outcome.workflows), reason: null, ...unwatched });
-        } else if (promised) {
+        } else if (promised || outcome.filtered) {
           if (row.state === "failed" && row.rule === "check") return;
-          const result = await repositoryCheck(ticket, repository, pull, entry, gitHub, true);
+          const result = await repositoryCheck(ticket, repository, pull, entry, gitHub, promised);
           if (result === undefined) return;
           rule = result;
+          if (rule === "no-check") mergeReason = outcome.reason;
         } else {
           rule = "none";
           save(id, { rule, reason: outcome.reason });
         }
       }
     }
-    await merge(ticket, gitHub, pull, rule);
+    await merge(ticket, gitHub, pull, rule, mergeReason);
   };
 
   const guarded = async (id: number): Promise<void> => {
@@ -1383,7 +1439,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
       if (typeof gitHub === "string" || woodpecker === "incomplete") return false;
       if ((await gitHub.contents(repository, checkFile, "HEAD"))?.kind === "file") return true;
       const known = await woodpecker?.repository(repository);
-      return !!known?.active && (await configured(gitHub, repository, "HEAD", known.configFile)).length > 0;
+      if (!known?.active) return false;
+      for (const path of await configured(gitHub, repository, "HEAD", known.configFile)) {
+        if (await runsOnPull(await gitHub.fileText(repository, path, "HEAD"))) return true;
+      }
+      return false;
     },
     skip: async (id, reason, turn) => {
       const ticket = tickets.get(id);

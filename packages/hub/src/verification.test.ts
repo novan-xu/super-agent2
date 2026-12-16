@@ -501,7 +501,7 @@ describe("a repository without a Woodpecker workflow", () => {
     const ticket = verifying([41], 17, "n1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
     await settle();
     expect(current(ticket.id).verification).toMatchObject({ rule: "none", state: "merged" });
-    expect(told[0]?.prompt).toContain("the repository has no Woodpecker workflow");
+    expect(told[0]?.prompt).toContain("no Woodpecker workflow applies to this pull request");
   });
 
   it("merges when Woodpecker runs the repository but the head defines no workflow", async () => {
@@ -538,6 +538,56 @@ describe("repository checks", () => {
   const head = "a".repeat(40);
   const later = "b".repeat(40);
   const declaration = JSON.stringify({ command: "node check.mjs" });
+
+  it("merges without promising or waiting for cleanup pipelines", async () => {
+    woodpeckerRepository();
+    const ticket = verifying([41], 17, head, ["config.json"]);
+    for (const ref of ["HEAD", head]) {
+      for (const os of ["macos", "windows"]) {
+        forge.file(repository, ref, `.woodpecker/cleanup-${os}.yaml`, "when:\n  - event: [cron, manual]\n  - event: push\n    path: ci/cleanup/*");
+      }
+    }
+    expect(await verification.verifiesHead(repository)).toBe(false);
+    await settle();
+    expect(current(ticket.id).verification).toMatchObject({ state: "merged", rule: "no-check", reason: expect.stringContaining("cleanup-macos, cleanup-windows") });
+    expect(forge.calledWith(/\/pipelines/)).toEqual([]);
+  });
+
+  it.each([
+    "when: {event: pull_request}",
+    "steps: []",
+    "when: {event: cron, evaluate: something}",
+    "when: [",
+    "when: [{event: push}, {branch: main, path: {include: 'src/**', exclude: 'src/test/*'}}]",
+  ])("waits when a workflow may run with %s", async (content) => {
+    woodpeckerRepository();
+    const ticket = verifying([41], 17, head, ["src/app.ts"]);
+    forge.file(repository, head, ".woodpecker.yml", content);
+    await settle();
+    expect(current(ticket.id).verification).toMatchObject({ state: "waiting", waiting: "pipeline" });
+  });
+
+  it.each(["path: {include: ['docs/**']}", "path: {exclude: 'src/**'}", "branch: release/*"])("falls back to the declared check for a missed %s", async (filter) => {
+    woodpeckerRepository();
+    const ticket = verifying([41], 17, head, ["src/app.ts"]);
+    forge.file(repository, head, ".woodpecker.yml", `when: {event: pull_request, ${filter}}`);
+    forge.file(repository, head, checkFile, declaration);
+    const worker = online("pc");
+    await settle();
+    complete(worker, sent("pc").id, 0);
+    await settle();
+    expect(current(ticket.id).verification).toMatchObject({ state: "merged", rule: "check" });
+  });
+
+  it("expects only the pull request workflow in the green pipeline", async () => {
+    woodpeckerRepository();
+    const ticket = verifying([41], 17, head, ["src/app.ts"]);
+    forge.file(repository, head, ".woodpecker/check.yaml", "when: {event: pull_request}");
+    forge.file(repository, head, ".woodpecker/cleanup.yml", "when: {event: cron}");
+    pipeline(6, head, 17, "success", [["check", "success"]], ["check"]);
+    await settle();
+    expect(current(ticket.id).verification).toMatchObject({ state: "merged", rule: "workflows" });
+  });
 
   function online(machine: string, free = 1, platform: "win32" | "android" = "win32"): RunnerLink {
     const store = createMachineStore(database, clock);
