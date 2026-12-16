@@ -127,6 +127,23 @@ function submit(id: number, commit: number) {
   });
 }
 
+it("uses each lane's brain choice when the owner starts the batch", async () => {
+  const first = add(1);
+  const second = add(2);
+  const third = add(3);
+  const choices = [first, second, third].map((ticket, index) => ({
+    ticket, kind: "feature" as const, issues: [{ number: index + 1, difficulty: "standard" as const }],
+    platform: "any" as const, reason: title, machine: index ? "two" : "three", machineReason: title,
+  }));
+  expect(hub.chains.arranger.state(choices)).toMatchObject({ ok: true });
+  await start(first);
+  expect(read(first)).toMatchObject({ chosenBy: { machine: "brain" }, work: { machine: "three" } });
+  const competing = [read(second), read(third)];
+  expect(competing.find((ticket) => ticket.state === "working")).toMatchObject({ chosenBy: { machine: "brain" }, work: { machine: "two" } });
+  expect(competing.find((ticket) => ticket.state === "waiting")).toMatchObject({ chosenAt: null, startBlock: { en: expect.stringContaining("slot") } });
+  expect(starts).toHaveLength(2);
+});
+
 it("starts three independent lanes, serializes concurrent submissions and releases true dependencies after integration", async () => {
   const a = add(1);
   const b = add(2);

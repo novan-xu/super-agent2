@@ -323,6 +323,17 @@ describe("light tasks", () => {
     expect(run.sent.filter((message) => message.type === "work.task")).toMatchObject([{ task: { engine: ownerEngine ?? "dsh" } }]);
   });
 
+  it("records the brain's machine choice for daily work", async () => {
+    const { link } = connectBrain();
+    connectRunner();
+    const topic = hub.conversations.create().id;
+    const request = turn(link, topic, [owner(topic, "处理这个任务")]);
+    const result = await request.call("start_light_task", { ...operation, machine: "mac", machineReason: operation.summary });
+    expect(result.isError, result.text).toBe(false);
+    request.finish();
+    expect(hub.tickets.list()[0]).toMatchObject({ machine: "mac", chosenBy: { machine: "brain" }, brainMachine: { constraint: "soft" } });
+  });
+
   it("holds an explicitly requested light-task engine through a worker quota failure", async () => {
     const { link } = connectBrain();
     const run = connectRunner();

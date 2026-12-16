@@ -35,6 +35,7 @@ function Choice({ card, busy, choose }: { readonly card: Card; readonly busy: bo
   const options = choiceOptions(card);
   const { choice } = card;
   const id = `choice-${card.ticket.id}`;
+  const pinnedMachine = card.ticket.machinePinned || (choice.by.machine === "brain" && card.ticket.brainMachine?.constraint === "hard");
   const owned = (field: "machine" | "engine" | "model" | "effort") => (choice.by[field] === "owner" ? "ui-native-select start-owned" : "ui-native-select");
   return (
     <div className="wcard-where">
@@ -51,7 +52,7 @@ function Choice({ card, busy, choose }: { readonly card: Card; readonly busy: bo
           {choice.machine === null ? <option value="" /> : null}
           {options.machines.map((name) => (
             <option key={name} value={name}>
-              {card.ticket.machinePinned === true && name === choice.machine ? text("chains.pinned", { value: name }) : name}
+              {pinnedMachine && name === choice.machine ? text("chains.pinned", { value: name }) : name}
             </option>
           ))}
         </select>
@@ -180,6 +181,11 @@ export function StartCard({ card, use, focused, start, choose, stop, inDialog = 
         ))}
       </ol>
       <Choice card={card} busy={sending} choose={choose} />
+      <p className="chain-reason">
+        {card.choice.by.machine === "brain" && ticket.brainMachine
+          ? text("chains.brainMachine", { reason: chineseOf(ticket.brainMachine.reason) })
+          : card.choice.by.machine === "owner" ? text("chains.ownerMachine") : text("chains.defaultMachine")}
+      </p>
       <MissingChoices card={card} />
       {use.failure === null ? null : (
         <p className="field-err" role="alert">

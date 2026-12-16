@@ -29,7 +29,8 @@ import {
   inWorkingOrder,
   indexOf,
   type Platform,
-  type ProgramId,
+  defaultMachine,
+  ticketMachines,
   RepositoryName,
   requiredMachineFor,
   readyToBegin,
@@ -48,7 +49,7 @@ import { scheduleAccess } from "./schedule-access.js";
 import type { AccessVerifier, OwnerProof } from "./access.js";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
-import { type ChosenRun, type DefaultsStatement, TicketError, type TicketService, type TicketWork, type WaitToSet } from "./tickets.js";
+import { type ChosenRun, type DefaultsStatement, TicketError, type MachineSettings, type TicketService, type TicketWork, type WaitToSet } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 
 export interface ChainSpec {
@@ -71,7 +72,7 @@ export interface IssueDifficulty {
   readonly difficulty: Difficulty;
 }
 
-export interface DefaultsSpec {
+export interface DefaultsSpec extends MachineSettings {
   readonly phone?: boolean | undefined;
   readonly ticket: number;
   readonly kind: TicketKind;
@@ -79,8 +80,6 @@ export interface DefaultsSpec {
   readonly difficulty?: Difficulty | undefined;
   readonly reason: GeneratedText;
   readonly platform: Platform;
-  readonly machine?: string | undefined;
-  readonly ownerEngine?: ProgramId | undefined;
 }
 
 export type StateOutcome = { readonly ok: true; readonly tickets: readonly Ticket[] } | { readonly ok: false; readonly reason: string };
@@ -156,6 +155,7 @@ export interface ChainsOptions {
   readonly work?: TicketWork;
   readonly tell?: Tell;
   readonly defaults: ChainDefaults;
+  readonly freeSlots?: (machine: string) => number;
   readonly contributor?: ContributorStarts;
 }
 
@@ -177,6 +177,7 @@ export function chainFingerprint(tickets: readonly Ticket[]): string {
     ticket.requiredMachine,
     ...(ticket.deploymentTargets === undefined ? [] : [ticket.deploymentTargets]),
     ...(ticket.phone ? ["phone"] : []),
+    ...(ticket.brainMachine ? [ticket.brainMachine] : []),
     ticket.machinePinned,
     ticket.enginePin,
     ticket.commitRef,
@@ -213,17 +214,17 @@ function antigravityForCode(ticket: Ticket, owner: OwnerChoice): boolean {
   return ticket.form === "code" && owner.engine === "antigravity";
 }
 
-function phoneBlock(ticket: Ticket): string {
-  const machine = ticket.ownerChoice.machine ?? ticket.requiredMachine;
-  return JSON.stringify({
+function phoneBlock(ticket: Ticket): NonNullable<Ticket["startBlock"]> {
+  const machine = ticket.ownerChoice.machine ?? requiredMachineFor(ticket);
+  return {
     en: machine === null ? noPhoneReason : detachedReason(machine),
     zh: machine === null ? text("ticket.usbMissing") : text("ticket.usbDetached", { machine }),
     pinned: true,
-  });
+  };
 }
 
-function pinnedBlock(ticket: Ticket, choice: StartChoice): string {
-  const where = ticket.machinePinned === true ? choice.machine : ticket.directDelivery !== undefined ? ticket.requiredMachine : null;
+function pinnedBlock(ticket: Ticket, choice: StartChoice): NonNullable<Ticket["startBlock"]> {
+  const where = ticket.machinePinned === true || ticket.brainMachine ? choice.machine : ticket.directDelivery !== undefined ? ticket.requiredMachine : null;
   const engine = ticket.enginePin === undefined ? null : choice.engine;
   const en = where === null ? [] : [`machine ${where}`];
   const zh = where === null ? [] : [`指定机器 ${where}`];
@@ -236,11 +237,20 @@ function pinnedBlock(ticket: Ticket, choice: StartChoice): string {
       : part === "machine" && where !== null ? text("chains.missing.pinnedMachine")
         : text(`chains.missing.${part}`),
   );
-  return JSON.stringify({
+  return {
     en: `Waiting for ${en.join(" and ")} (${choice.missing.join(", ")}).`,
     zh: `等待${zh.join("和")}（${reasons.join("、")}）`,
     pinned: true,
-  });
+  };
+}
+
+function machineReview(ticket: Ticket, choice: StartChoice, now: number) {
+  if (choice.by.machine !== "brain" || !choice.machine || ticket.brainMachine?.constraint !== "soft" || waitsForProvider(choice)) return;
+  const previous = ticket.startBlock?.review;
+  const episode = previous?.machine === choice.machine ? previous : undefined;
+  const since = episode?.since ?? now;
+  const notified = episode?.notified || !choice.missing.includes("slot") || now - since >= 60_000;
+  return { status: { machine: choice.machine, since, notified }, notify: notified && !episode?.notified };
 }
 
 function reasonOf(error: unknown): string {
@@ -371,6 +381,8 @@ export function createChains(options: ChainsOptions): Chains {
         if (ready.length === 0) {
           continue;
         }
+        const reserved = new Map<string, number>();
+        const free = (name: string) => (options.freeSlots?.(name) ?? Infinity) - (reserved.get(name) ?? 0);
         const notices: { ticket: Ticket; choice: StartChoice; reason: string; machines: MachineChoice[] }[] = [];
         const began = tickets.change((writes) =>
           ready.filter((id) => {
@@ -380,11 +392,23 @@ export function createChains(options: ChainsOptions): Chains {
             }
             if (ticket.chosenAt === null && (ticket.lane || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
               const choice = defaults.resolve(ticket);
+              if (choice.by.machine === "brain" && choice.machine && isComplete(choice) && free(choice.machine) <= 0) {
+                choice.missing.push("slot");
+              }
               const run = chosenRun(choice);
               if (run === undefined) {
                 const missingPhone = needsPhone(ticket) && choice.missing.includes("machine");
                 if (missingPhone || hasStartPins(ticket) || (ticket.directDelivery !== undefined && ticket.requiredMachine !== null)) {
-                  const block = missingPhone ? phoneBlock(ticket) : pinnedBlock(ticket, choice);
+                  const waiting = missingPhone ? phoneBlock(ticket) : pinnedBlock(ticket, choice);
+                  const review = machineReview(ticket, choice, clock.now());
+                  if (review) waiting.review = review.status;
+                  if (review?.notify) {
+                    const machines = ticketMachines(ticket, defaults.machinesFor(ticket)).filter((item) => item.free > 0 && free(item.name) > 0 && item.name !== choice.machine);
+                    const suggestion = choice.engine === null ? null : defaultMachine(ticket.platform ?? "any", choice.engine, machines, choice.model, choice.effort);
+                    const reason = `your machine ${choice.machine} is unavailable (missing ${choice.missing.join(", ")}). Suggested alternative: ${suggestion ?? "none available"}`;
+                    notices.push({ ticket, choice, reason, machines });
+                  }
+                  const block = JSON.stringify(waiting);
                   const key = `start_block:${id}`;
                   if (selectBlock.get(key)?.["value"] !== block) {
                     saveBlock.run(key, block, clock.now());
@@ -410,6 +434,7 @@ export function createChains(options: ChainsOptions): Chains {
                 if (!provider && old?.signature !== signature) notices.push({ ticket, choice, reason: en, machines: defaults.machinesFor(ticket) });
                 return false;
               }
+              reserved.set(run.machine, (reserved.get(run.machine) ?? 0) + 1);
               writes.choose(id, run);
             }
             if (ticket.startBlock != null) deleteBlock.run(`start_block:${id}`);
@@ -424,7 +449,10 @@ export function createChains(options: ChainsOptions): Chains {
             return `${machine.name}: ${engine === undefined ? "engine not offered" : engine.models.map((model) => `${model.id} (${model.efforts.join(", ")})`).join(", ") || "no models"}`;
           });
           tell(notice.ticket.id, text("notice.ticketBeginFailed", { ticket: notice.ticket.code }),
-            [`[hub] Started ${described(notice.ticket)} cannot begin: ${notice.reason}.`, ...offers, "Decide what to do and tell the owner."].join("\n"));
+            [`[hub] Started ${described(notice.ticket)} cannot begin: ${notice.reason}.`, ...offers,
+              notice.choice.by.machine === "brain"
+                ? "Recheck read_ticket and read_allowance. Use choose_defaults with the same kind, difficulty and platform and a new machine and machineReason, or keep waiting. Respect required access and owner pins."
+                : "Decide what to do and tell the owner."].join("\n"));
         }
         begin(began);
       } while (again);
@@ -567,7 +595,7 @@ export function createChains(options: ChainsOptions): Chains {
           }
           const run = chosenRun(choices.get(id));
           if (hasStartPins(ticket) || run === undefined) {
-            if (!hasStartPins(ticket)) saveBlock.run(`start_block:${id}`, needsPhone(ticket) && choices.get(id)?.missing.includes("machine") ? phoneBlock(ticket) : providerBlock, clock.now());
+            if (!hasStartPins(ticket)) saveBlock.run(`start_block:${id}`, needsPhone(ticket) && choices.get(id)?.missing.includes("machine") ? JSON.stringify(phoneBlock(ticket)) : providerBlock, clock.now());
             writes.move(id, "waiting");
             continue;
           }
@@ -708,7 +736,10 @@ export function createChains(options: ChainsOptions): Chains {
         return refuse("a scheduled run can choose defaults only for work it opened.");
       }
       const reference = ticketReference(ticket);
-      if (ticket.state !== "pending") {
+      const reviewing = ticket.state === "waiting" && ticket.chosenAt === null && ticket.startBlock?.review?.notified
+        && ticket.brainMachine?.constraint === "soft" && !ticket.machinePinned && ticket.ownerChoice.machine === null
+        && spec.machine !== undefined;
+      if (ticket.state !== "pending" && !reviewing) {
         return refuse(`ticket ${reference} is ${ticket.state}; defaults are stated for chains that have not started`);
       }
       if (!fitsForm(ticket.form, spec.kind)) {
@@ -738,6 +769,10 @@ export function createChains(options: ChainsOptions): Chains {
       if (difficulty === null) {
         return refuse(`ticket ${reference} needs a difficulty`);
       }
+      if (reviewing && (spec.kind !== ticket.kind || spec.platform !== ticket.platform || difficulty !== ticket.difficulty
+        || (spec.ownerEngine !== undefined && spec.ownerEngine !== ticket.enginePin) || (spec.phone && !ticket.phone))) {
+        return refuse(`only the machine choice may change for waiting ticket ${reference}`);
+      }
       statements.set(spec.ticket, {
         spec,
         statement: {
@@ -751,6 +786,10 @@ export function createChains(options: ChainsOptions): Chains {
     try {
       tickets.change((writes) => {
         for (const [id, { statement, spec }] of statements) {
+          if (writes.get(id)?.state === "waiting") {
+            writes.pins(id, spec);
+            continue;
+          }
           if (writes.get(id)?.state !== "pending") {
             throw new TicketError(`Ticket ${tickets.reference(id) ?? "(unavailable)"} is no longer pending`);
           }

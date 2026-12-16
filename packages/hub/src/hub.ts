@@ -702,6 +702,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       defaults,
       tell: told.tell,
       work: ticketWork,
+      freeSlots: (name) => {
+        const slots = runners.report(name)?.slots;
+        return slots ? Math.min(slots.free, slots.total - (work?.activeOn(name) ?? 0)) : 0;
+      },
       contributor: {
         occupant: (ticket) => ticket.repository !== null && contributor(ticket.repository) ? contributorOccupant(database, ticket) : undefined,
         starting: (ticket) => verification?.contributorStarting(ticket),

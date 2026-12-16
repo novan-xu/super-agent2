@@ -427,6 +427,8 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
   const phase = ticketPhase(ticket);
   const problem = ticketProblem(ticket, known);
   const by = ticket.chosenBy;
+  const ownerMachine = ticket.ownerChoice.machine ?? (ticket.machinePinned ? ticket.requiredMachine : null);
+  const brain = (by?.machine === "brain" || (!by && ownerMachine === null)) ? ticket.brainMachine : undefined;
   const work = ticket.work;
   const machine = work?.machine ?? ticket.machine;
   const engine = work?.engine ?? ticket.engine;
@@ -567,8 +569,9 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
           <dl className="kv">
             <dt>{text("ticket.machine")}</dt>
             <dd className="mono">
-              {ticket.machine ?? "—"}
-              <OwnerMark owner={by?.machine === "owner"} />
+              {ticket.machine ?? ownerMachine ?? brain?.name ?? "—"}
+              <OwnerMark owner={by?.machine === "owner" || (!by && ownerMachine !== null)} />
+              {brain ? <div>{text("chains.brainMachine", { reason: chineseOf(brain.reason) })}</div> : null}
             </dd>
             <dt>{text("ticket.engine")}</dt>
             <dd>

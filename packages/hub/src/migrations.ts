@@ -2071,6 +2071,10 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX machine_conversations ON conversations(machine_name) WHERE machine_name IS NOT NULL;
     `,
   },
+  {
+    version: 114,
+    sql: "ALTER TABLE tickets ADD COLUMN brain_machine TEXT;",
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
