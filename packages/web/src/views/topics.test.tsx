@@ -2,6 +2,7 @@ import type { Conversation, OwnerEntry, StreamEntry } from "@super-agent2/protoc
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, workbenchScope } from "../live/topic-scope.js";
+import { moveSidebarEntry, sidebarEntries } from "./sidebar-order.js";
 import { repositoryOptions } from "./RepositoryFilter.js";
 import { ConversationView } from "./ConversationView.js";
 import { TopicActionDialog } from "./TopicActions.js";
@@ -100,6 +101,24 @@ describe("the conversation page", () => {
       { repository: "org/free", label: "A free project" },
       { repository: "org/new", label: "org/new" },
     ]);
+  });
+
+  it("orders mixed sidebar entries, omits missing pins and appends new entries", () => {
+    const machine: Conversation = { ...daily, id: "pc", machine: { name: "PC", online: false, engines: [], engine: null, pinned: false } };
+    const projects = [
+      { id: "org/new", pinned: true, label: "New" },
+      { id: "org/closed", pinned: false, label: "Hidden" },
+      { id: "org/one", pinned: true, label: "One" },
+      { id: "local:garden", pinned: true, label: "Garden", local: true },
+    ];
+    const order = ["local:garden", "ORG/ONE", "org/closed", "machine:pc", "machine:gone"];
+    const ids = sidebarEntries(projects, [...list, machine], order).map((entry) => entry.id);
+    expect(moveSidebarEntry(ids, 0, 2)).toEqual(["org/one", "machine:pc", "local:garden", "org/new"]);
+    expect(moveSidebarEntry(ids, 2, 0)).toEqual(["machine:pc", "local:garden", "org/one", "org/new"]);
+    expect(moveSidebarEntry(ids, 0, -1)).toBeUndefined();
+    expect(moveSidebarEntry(ids, 2, 2)).toBeUndefined();
+    expect(moveSidebarEntry(ids, 1, 4)).toBeUndefined();
+    expect(ids).toEqual(["local:garden", "org/one", "machine:pc", "org/new"]);
   });
 
   it("derives topic scope for direct links", () => {

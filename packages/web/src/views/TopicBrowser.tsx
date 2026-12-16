@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import type { Conversation, TopicScope } from "@super-agent2/protocol";
-import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityOf, isWaiting, type RepositorySummary } from "../live/repository-summary.js";
 import type { Project } from "../live/workspace-links.js";
 import { Icon } from "../parts/icons.js";
@@ -14,6 +14,8 @@ import { type ProjectCreation, ProjectAddMenu, type ProjectItem, projectKey, tra
 import { sameRepository } from "./ProjectSelect.js";
 import { shortRepositoryName } from "./RepositoryFilter.js";
 import { TopicActionButton, type TopicEdit, titleOf } from "./TopicActions.js";
+import type { SidebarEntry } from "./sidebar-order.js";
+import { useSidebarDrag } from "./useSidebarDrag.js";
 
 export { isWaiting };
 
@@ -123,6 +125,7 @@ function RepositoryFilterMenu({ show, setShow, counts, order, setOrder }: {
 }
 
 interface Row {
+  readonly entry?: SidebarEntry;
   readonly project: Project;
   readonly label: string;
   readonly local: boolean;
@@ -136,34 +139,17 @@ interface RepositoryRowProps {
   readonly select: () => void;
   readonly now: number;
   readonly unpin: (project: string) => void;
-  readonly reorder: (target: string, offset: number) => void;
-  readonly drag: RefObject<string | null>;
 }
 
-function RepositoryRow({ row, selected, href, select, now, unpin, reorder, drag }: RepositoryRowProps) {
+function RepositoryRow({ row, selected, href, select, now, unpin }: RepositoryRowProps) {
   const project = row.project;
   const pinned = typeof project === "string" && project !== transferRow;
-  const draggable = pinned && !row.local;
   const { summary } = row;
   const status = statusText(summary.waiting, summary.working, summary.unread);
   const latest = summary.latest;
-  return <li className="sidebar-agent-item repository-row" data-project={projectKey(row.project)} draggable={draggable}
-    onDragStart={(event) => {
-      if (!draggable) return;
-      drag.current = project;
-      event.dataTransfer.setData("text/plain", project);
-      event.dataTransfer.effectAllowed = "move";
-    }}
-    onDragEnd={() => { drag.current = null; }}
-    onDragOver={(event) => { if (draggable && drag.current !== null) event.preventDefault(); }}
-    onDrop={(event) => { if (draggable && drag.current !== null) { event.preventDefault(); reorder(project, 0); drag.current = null; } }}>
+  return <li className="sidebar-agent-item repository-row" data-project={projectKey(row.project)} data-sidebar-id={row.entry?.id}>
     <a className={cx("agent-row repository-row-link", selected && "agent-row-active")} href={href} aria-current={selected ? "page" : undefined}
-      onKeyDown={(event) => {
-        if (draggable && event.altKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
-          event.preventDefault();
-          reorder(project, event.key === "ArrowUp" ? -1 : 1);
-        }
-      }} draggable={false} title={pinned ? project : row.label} onClick={(event) => followLink(event, select)}>
+      draggable={false} title={pinned ? project : row.label} onClick={(event) => followLink(event, select)}>
       <span className="agent-row-avatar topic-avatar">
         <span className="topic-avatar-mark" aria-hidden="true"><Icon name={row.project === transferRow ? "clip" : row.project === null ? "calendar" : row.project === undefined ? "chat" : row.local ? "folder" : "repo"} /></span>
         <RowStatus waiting={summary.waiting} working={summary.working} unread={summary.unread} />
@@ -185,34 +171,35 @@ function RepositoryRow({ row, selected, href, select, now, unpin, reorder, drag 
   </li>;
 }
 
-export function MachineRows({ list, current, hrefOf, open }: Pick<TopicListProps, "list" | "current" | "hrefOf" | "open">) {
-  return list.filter((topic) => topic.machine && !topic.machine.retired).sort((a, b) => a.title.localeCompare(b.title)).map((topic) => {
-    const machine = topic.machine!;
-    const online = text(machine.online ? "machine.online" : "machine.offline");
-    return <li key={topic.id} className="sidebar-agent-item machine-row" data-machine={machine.name}>
-      <a className={cx("agent-row topic-row-link", current === topic.id && "agent-row-active")} href={hrefOf(topic.id)}
-        aria-current={current === topic.id ? "page" : undefined} onClick={(event) => followLink(event, () => open(topic.id))}>
-        <span className="agent-row-avatar topic-avatar">
-          <span className="topic-avatar-mark" aria-hidden="true"><Icon name="machine" /></span>
-          <RowStatus waiting={false} working={topic.state === "working"} unread={topic.preview?.unread ?? 0} />
-        </span>
-        <span className="agent-row-copy">
-          <span className="agent-row-heading">
-            <span className="agent-row-title">
-              <span className="agent-row-name"><strong dir="auto">{machine.name}</strong></span>
-              <span role="img" title={online} aria-label={online} className={cx("dot", machine.online ? "dot--ok" : "dot--mute")} />
-            </span>
-            <span className="agent-row-time">{machine.engine && text(`engine.${machine.engine}`)}</span>
+type MachineLinks = Pick<TopicListProps, "current" | "hrefOf" | "open">;
+
+function MachineRow({ topic, id, current, hrefOf, open }: MachineLinks & { topic: Conversation; id: string }) {
+  const machine = topic.machine!;
+  const online = text(machine.online ? "machine.online" : "machine.offline");
+  return <li data-sidebar-id={id} className="sidebar-agent-item machine-row" data-machine={machine.name}>
+    <a className={cx("agent-row topic-row-link", current === topic.id && "agent-row-active")} href={hrefOf(topic.id)} draggable={false}
+      aria-current={current === topic.id ? "page" : undefined} onClick={(event) => followLink(event, () => open(topic.id))}>
+      <span className="agent-row-avatar topic-avatar">
+        <span className="topic-avatar-mark" aria-hidden="true"><Icon name="machine" /></span>
+        <RowStatus waiting={false} working={topic.state === "working"} unread={topic.preview?.unread ?? 0} />
+      </span>
+      <span className="agent-row-copy">
+        <span className="agent-row-heading">
+          <span className="agent-row-title">
+            <span className="agent-row-name"><strong dir="auto">{machine.name}</strong></span>
+            <span role="img" title={online} aria-label={online} className={cx("dot", machine.online ? "dot--ok" : "dot--mute")} />
           </span>
-          <span className="agent-row-preview" dir="auto">{machine.online ? topic.preview?.text : online}</span>
+          <span className="agent-row-time">{machine.engine && text(`engine.${machine.engine}`)}</span>
         </span>
-      </a>
-    </li>;
-  });
+        <span className="agent-row-preview" dir="auto">{machine.online ? topic.preview?.text : online}</span>
+      </span>
+    </a>
+  </li>;
 }
 
 export interface RepositoryBrowserProps {
-  readonly machines?: ReactNode;
+  readonly sidebar: readonly SidebarEntry[];
+  readonly machines: MachineLinks;
   readonly machineSelected?: boolean;
   readonly id: string;
   readonly shown: boolean;
@@ -230,7 +217,7 @@ export interface RepositoryBrowserProps {
   readonly now: number;
 }
 
-export function RepositoryBrowser({ machines, machineSelected, id, shown, projects, summary, selected, hrefOf, select, pin, unpin, saveOrder, creations, collapse, headerAction, now }: RepositoryBrowserProps) {
+export function RepositoryBrowser({ sidebar, machines, machineSelected, id, shown, projects, summary, selected, hrefOf, select, pin, unpin, saveOrder, creations, collapse, headerAction, now }: RepositoryBrowserProps) {
   const [search, setSearch] = useState("");
   const [reading, setReading] = useState<"all" | "unread">("all");
   const [show, setShow] = useState<Show>("any");
@@ -238,7 +225,8 @@ export function RepositoryBrowser({ machines, machineSelected, id, shown, projec
   const scroll = useRef<HTMLDivElement>(null);
   const top = useRef(0);
   const query = search.trim().toLocaleLowerCase();
-  const drag = useRef<string | null>(null);
+  const editable = shown && query === "" && reading === "all" && show === "any" && order === "pinned";
+  useSidebarDrag(scroll, editable, sidebar.map((entry) => entry.id), saveOrder);
   const rows = useMemo<Row[]>(() => {
     const fixed: Row[] = [
       { project: undefined, label: text("workbench.all"), local: false, summary: summary(undefined) },
@@ -246,35 +234,32 @@ export function RepositoryBrowser({ machines, machineSelected, id, shown, projec
       { project: transferRow, label: text("conversation.transfer"), local: false, summary: { waiting: false, working: false, unread: 0, tickets: 0, latest: undefined } },
     ];
     const latest = (row: Row) => row.summary.latest === undefined ? 0 : activityOf(row.summary.latest);
-    const own = projects.filter((item) => item.pinned).map((item) => ({
-      project: item.id, label: item.label, local: item.local === true, summary: summary(item.id),
-    }));
+    const own = sidebar.map((entry): Row => {
+      const topic = entry.topic;
+      return {
+        entry, project: topic ? undefined : entry.id, label: entry.label, local: entry.local,
+        summary: topic ? {
+          waiting: false, working: topic.state === "working", unread: topic.preview?.unread ?? 0, tickets: 0, latest: topic,
+        } : summary(entry.id),
+      };
+    });
     if (order === "title") own.sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
     if (order === "recent") own.sort((a, b) => latest(b) - latest(a) || a.label.localeCompare(b.label, "zh-CN"));
     return [...fixed, ...own];
-  }, [order, projects, summary]);
+  }, [order, sidebar, summary]);
   const counts: Record<Show, number> = {
     any: rows.length,
     waiting: rows.filter((row) => row.summary.waiting).length,
     working: rows.filter((row) => row.summary.working).length,
   };
   const matching = rows.filter((row) => {
-    if (row.project === transferRow || typeof row.project !== "string") return true;
+    if (!row.entry || row.entry.topic) return true;
     if (reading === "unread" && row.summary.unread === 0) return false;
     if (show === "waiting" && !row.summary.waiting) return false;
     if (show === "working" && !row.summary.working) return false;
     return query === "" || [row.label, typeof row.project === "string" ? row.project : ""].some((value) => value.toLocaleLowerCase().includes(query));
   });
-  const reorder = (target: string, offset: number) => {
-    const names = projects.filter((item) => item.pinned && !item.local).map((item) => item.id);
-    const from = names.indexOf(offset === 0 ? drag.current ?? "" : target);
-    const to = names.indexOf(target) + offset;
-    if (from < 0 || to < 0 || to >= names.length || from === to) return;
-    names.splice(to, 0, names.splice(from, 1)[0]!);
-    setOrder("pinned");
-    saveOrder(names);
-  };
-  const unreadCount = rows.filter((row) => typeof row.project === "string" && row.summary.unread > 0).length;
+  const unreadCount = rows.filter((row) => row.entry && row.summary.unread > 0).length;
   useLayoutEffect(() => {
     if (shown && scroll.current !== null) scroll.current.scrollTop = top.current;
   }, [shown]);
@@ -312,12 +297,10 @@ export function RepositoryBrowser({ machines, machineSelected, id, shown, projec
           if (event.currentTarget.clientHeight > 0) top.current = event.currentTarget.scrollTop;
         }}>
           <ul className="topic-rows repository-rows">
-            {matching.map((row) => <Fragment key={projectKey(row.project)}>
-              <RepositoryRow row={row} selected={!machineSelected && sameRepository(selected, row.project)}
-                href={hrefOf(row.project)} select={() => select(row.project)} now={now} drag={drag}
-                unpin={unpin} reorder={reorder} />
-              {row.project === transferRow && machines}
-            </Fragment>)}
+            {matching.map((row) => row.entry?.topic
+              ? <MachineRow key={row.entry.id} id={row.entry.id} topic={row.entry.topic} {...machines} />
+              : <RepositoryRow key={projectKey(row.project)} row={row} selected={!machineSelected && sameRepository(selected, row.project)}
+                href={hrefOf(row.project)} select={() => select(row.project)} now={now} unpin={unpin} />)}
           </ul>
         </div>
       </SlidingTabs.Content>

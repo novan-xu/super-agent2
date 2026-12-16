@@ -190,6 +190,8 @@ export const AppGatewayStatus = z.object({
 });
 export type AppGatewayStatus = z.infer<typeof AppGatewayStatus>;
 
+export const SidebarOrder = z.array(z.union([ProjectName, z.string().regex(/^machine:[0-9A-Za-z-]{1,64}$/)]));
+
 export const SettingsSnapshot = z.object({
   tickTickSync: TickTickSyncStatus.optional(),
   todoReminders: TodoReminderStatus.optional(),
@@ -200,6 +202,7 @@ export const SettingsSnapshot = z.object({
   canAdd: z.object({ cloudflare: z.boolean(), release: z.boolean() }),
   repositories: z.array(RepositoryAccount),
   localProjects: z.array(LocalProject).optional(),
+  sidebarOrder: SidebarOrder.optional(),
   flowProjects: z.array(ProjectName).optional(),
   accounts: z.array(AccountState),
   brain: BrainSettings,

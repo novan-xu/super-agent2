@@ -35,7 +35,8 @@ import { useComposerRows } from "./composer-rows.js";
 import { appearanceEvent } from "../live/appearance-model.js";
 
 import { HeaderSlot } from "./header-slot.js";
-import { MachineRows, RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
+import type { SidebarEntry } from "./sidebar-order.js";
+import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
 import { TopicPaneDivider } from "./TopicPaneDivider.js";
 import { type ProjectCreation, type ProjectItem, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
@@ -361,7 +362,8 @@ interface ConversationBrowser {
   readonly projectHref: (project: Project) => string;
   readonly choose: (project: Project) => void;
   readonly pin: (project: string, pinned: boolean) => Promise<boolean>;
-  readonly order: (projects: readonly string[]) => Promise<boolean>;
+  readonly sidebar: readonly SidebarEntry[];
+  readonly order: (ids: readonly string[]) => Promise<boolean>;
   readonly creations: readonly ProjectCreation[];
 }
 
@@ -507,7 +509,7 @@ export function ConversationView(props: ConversationViewProps) {
     <div className={browser === undefined ? "conv" : "conv conv--topics"} data-panel={panel} data-list-only={browser?.listOnly || undefined}
       data-phone={browser?.phone || undefined} onKeyDown={(event) => { if (event.key === "Escape" && panel === "open") togglePanel("default"); }}>
       {browser === undefined ? null : <RepositoryBrowser id={browserId} shown={browser.phone ? browser.listOnly : panel !== "closed"}
-        machines={<MachineRows list={list} current={conversation} hrefOf={hrefOf} open={(id) => { setPanel("default"); open(id); }} />}
+        sidebar={browser.sidebar} machines={{ current: conversation, hrefOf, open: (id) => { setPanel("default"); open(id); } }}
         machineSelected={!!machine}
         projects={browser.projects} summary={summary} selected={selectedRow} hrefOf={browser.projectHref} unpin={(id) => void browser.pin(id, false)} saveOrder={browser.order} select={choose}
         pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}

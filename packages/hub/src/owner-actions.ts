@@ -3,7 +3,7 @@ import {
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineEngine, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
-  RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
+  RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId, SidebarOrder,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
   TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
   WorkerMessage, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
@@ -254,8 +254,22 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     if (outcome === "busy") return refusal(409, "conflict", { reason: "A ticket of this repository is working or verifying; contributor mode can change once it has finished." });
     return repositoryChanged(outcome === "changed");
   }, withSettings);
-  add("repository_settings", "order", "POST", "/api/repositories/order", z.strictObject({ repositories: z.array(RepositoryName) }), (_, given) =>
-    repositoryChanged(repositories?.setOrder(given.repositories), () => refusal(409, "pinned_set_changed")), withSettings);
+  add("repository_settings", "order", "POST", "/api/repositories/order", z.union([
+    z.strictObject({ repositories: z.array(RepositoryName) }), z.strictObject({ sidebar: SidebarOrder }),
+  ]), (_, given) => {
+    const stale = () => refusal(409, "pinned_set_changed");
+    if ("repositories" in given) return repositoryChanged(repositories?.setOrder(given.repositories), stale);
+    const { sidebar } = given;
+    if (new Set(sidebar).size !== sidebar.length) return bad();
+    for (const id of sidebar) {
+      if (id.startsWith("local:") && !localProjects?.active(id)) return stale();
+      if (id.startsWith("machine:")) {
+        const machine = conversations?.get(id.slice("machine:".length))?.machine;
+        if (!machine || machine.retired) return stale();
+      }
+    }
+    return repositoryChanged(repositories?.setOrder(sidebar.filter((id) => id.includes("/")), sidebar), stale);
+  }, withSettings);
   add("repository_settings", "account", "PUT", "/api/repositories/account", RepositoryAccountChange.strict(), (_, given) =>
     repositoryChanged(repositories?.set(given.repository, given.account), bad), withSettings);
   add("repository_settings", "refresh", "POST", "/api/repositories/refresh", empty, () => {

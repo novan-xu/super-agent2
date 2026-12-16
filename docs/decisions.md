@@ -5759,3 +5759,12 @@ Assuming a valid account from the installed executable could route a job to a si
   A lane operation must name the batch the owner saw.
   Inferring progress from open and recently completed tickets would lose earlier lanes, and a stale move might otherwise defer a lane twice.
   The existing history search remains available for older tickets.
+
+## 2026-12-16 — Conversation sidebar order (#718)
+
+- **Chosen** Save local project pins and machine positions together with the conversation sidebar order on the hub.
+  Seed the first edit from the editing device’s pins, update repository pin ranks and keep open tabs independent.
+- **Why** A position for a local project would be invisible on devices where the project had never been pinned.
+  Using the pins on the editing device preserves the list the owner just arranged.
+- **Other options** Keep local pins device-specific or combine every device’s pins as each device reconnects.
+  Combining pins could restore projects the owner removed elsewhere.
