@@ -393,6 +393,7 @@ export type BoardBatch = z.infer<typeof BoardBatch>;
 export const BoardUpdate = z.object({
   type: z.literal("board"),
   batches: z.array(BoardBatch),
+  deliveries: z.array(Ticket),
   work: z.array(z.object({ id: TicketId, update: z.string().nullable(), files: z.array(z.string()) })),
 });
 export type BoardUpdate = z.infer<typeof BoardUpdate>;

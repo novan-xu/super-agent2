@@ -20,6 +20,12 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
     (SELECT code FROM ranked WHERE finished = 1 ORDER BY created_at DESC, ordinal DESC LIMIT 12)
   ORDER BY finished, state = 'queued', urgent DESC, created_at DESC, ordinal DESC`);
   const members = db.prepare("SELECT ticket_id FROM batch_lanes WHERE batch = ? ORDER BY ticket_id");
+  const openTasks = db.prepare("SELECT id FROM tickets WHERE form = 'task' AND state NOT IN ('merged','delivered','stopped')");
+  const finishedTasks = db.prepare(`SELECT id FROM tickets WHERE form = 'task' AND state = 'delivered'
+    AND joined_into IS NULL ORDER BY ended_at DESC, id DESC LIMIT 12`);
+  const pending = db.prepare(`SELECT json_extract(e.body, '$.questions[0].prompt') AS prompt FROM light_task_questions q
+    JOIN conversation_entries e ON e.id = q.entry WHERE q.ticket = ? AND q.answered_by IS NULL
+    AND json_extract(e.body, '$.answer') IS NULL ORDER BY e.stream_seq DESC LIMIT 1`);
   const files = db.prepare("SELECT name FROM ticket_files WHERE ticket_id = ? ORDER BY name");
   const latest = db.prepare(`SELECT json_extract(event, '$.block') AS block, json_extract(event, '$.delta') AS delta
     FROM ticket_work_events WHERE ticket_id = ? AND attempt = ? AND json_extract(event, '$.kind') = 'text'
@@ -27,6 +33,10 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
   function update(ticket: Ticket) {
     if (ticket.stuck?.where) return ticket.stuck.where.zh;
     if (ticket.startBlock) return ticket.startBlock.zh;
+    if (ticket.state === "working") {
+      const question = pending.get(ticket.id);
+      if (question) return String(question["prompt"]);
+    }
     if (ticket.work && ticket.state === "working") {
       const chunks = latest.all(ticket.id, ticket.work.attempt);
       const message = chunks.filter((chunk) => chunk["block"] === chunks[0]?.["block"])
@@ -66,10 +76,10 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
         merged: issues.filter((issue) => issue.merged).length, total: issues.length, lanes,
       };
     });
-    const work = [...tickets.list({ open: true, limit: 100000 }), ...tickets.history({ limit: 12 }).tickets]
-      .filter((ticket) => ticket.form === "task")
+    const deliveries = finishedTasks.all().map((row) => tickets.get(Number(row["id"]))!);
+    const work = [...openTasks.all().map((row) => tickets.get(Number(row["id"]))!), ...deliveries]
       .map((ticket) => ({ id: ticket.id, update: update(ticket), files: files.all(ticket.id).map((file) => String(file["name"])) }));
-    return { type: "board", batches, work };
+    return { type: "board", batches, work, deliveries };
   }
   return snapshot;
 }

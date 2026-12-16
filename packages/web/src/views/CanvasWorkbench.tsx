@@ -1,10 +1,12 @@
 import { text } from "@super-agent2/catalog";
-import { isDoneTicket, arrangedAfter, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
-import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
-import { canvasOf, type CanvasChain, type CanvasSection } from "../live/canvas.js";
-import { graphOf, type GraphRow } from "../live/canvas-graph.js";
+import { isDoneTicket, batchArrangement, type BoardUpdate, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { canvasOf } from "../live/canvas.js";
+import { BatchDetail, BatchRow, PastBatch, batchName, laneName } from "./BatchBoard.js";
+import { BoardWork, Files } from "./BoardWork.js";
+import { Menu, MenuItem } from "../ui/Menu.js";
 import { canStartCard } from "../live/choice.js";
-import { kindKey, phaseLooks, queueReason, ticketPhase, whereOf } from "../live/phase.js";
+import { ticketPhase } from "../live/phase.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
@@ -13,12 +15,15 @@ import { HoldCard } from "./HoldCard.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { StartCard } from "./StartCard.js";
 import { StuckCard } from "./StuckCard.js";
-import { engineName, TicketCodeLabel } from "./TicketParts.js";
+import { TicketCodeLabel } from "./TicketParts.js";
 import type { CardActions } from "./WorkbenchView.js";
 import type { ProjectItem } from "./ProjectTabs.js";
-import { ProjectSelect } from "./ProjectSelect.js";
+import { ProjectSelect, projectLabel } from "./ProjectSelect.js";
 
 export interface CanvasWorkbenchProps {
+  readonly board?: BoardUpdate | undefined;
+  readonly streamName?: (project: string, stream: string) => string;
+  readonly history?: () => void;
   readonly tickets: readonly Ticket[];
   readonly recent?: readonly Ticket[] | undefined;
   readonly waiting: WaitingState;
@@ -29,7 +34,7 @@ export interface CanvasWorkbenchProps {
   readonly repository: string | null | undefined;
   readonly projects?: readonly ProjectItem[];
   readonly selectRepository?: (repository: string | null | undefined) => void;
-  readonly openTicket: (ticket: Ticket, detail: boolean) => void;
+  readonly openTicket: (ticket: Pick<Ticket, "id">, detail: boolean) => void;
   readonly selected?: number | undefined;
   readonly openLinked?: (ticket: number) => void;
   readonly ticketHref: (ticket: number) => string;
@@ -58,10 +63,30 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     for (const card of waiting.cards) if (card.kind !== "hold") map.set(card.ticket.id, card.ticket);
     return [...map.values()];
   }, [tickets, waiting.cards]);
-  const canvas = useMemo(() => canvasOf(all.filter((ticket) => !ticket.workstream && !isDoneTicket(ticket.state)), repository, new Set(stuck.keys()), new Map([...starts].map(([id, card]) => [id, card.before.map((before) => before.id)]))), [all, repository, stuck, starts]);
-  const scoped = [...all, ...(props.recent ?? [])].filter((ticket) => belongs(repository, ticketProject(ticket)));
-  const done = scoped.filter((ticket) => !ticket.workstream && isDoneTicket(ticket.state));
-  const streams = Map.groupBy(scoped.filter((ticket) => ticket.workstream), (ticket) => `${ticket.project} · ${ticket.workstream}`);
+  const [wide, setWide] = useState(false);
+  const [chosen, choose] = useState<string>();
+  const [expanded, expand] = useState(false);
+  const [answering, answer] = useState<string | null>(null);
+  const history = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setWide(entry!.contentRect.width >= 620));
+    observer.observe(canvasElement.current!);
+    return () => observer.disconnect();
+  }, []);
+  const projects = props.projects ?? [];
+  const label = (value: string | null) => projectLabel(value, projects).split("/").at(-1)!;
+  const batches = props.board?.batches ?? [];
+  const current = batches.filter((batch) => !batch.finished && belongs(repository, batch.repository));
+  const past = batches.filter((batch) => batch.finished && belongs(repository, batch.repository));
+  const active = current.find((batch) => batch.code === chosen) ?? (wide ? current[0] : undefined);
+  const members = new Set(batches.flatMap((batch) => [batch.closer, batch.deployment, ...batch.lanes.map((lane) => lane.id)]));
+  const standalone = all.filter((ticket) => !members.has(ticket.id) && !ticket.workstream && !isDoneTicket(ticket.state));
+  const canvas = canvasOf(standalone, repository, new Set(stuck.keys()), new Map([...starts].map(([id, card]) => [id, card.before.map((before) => before.id)])));
+  const chains = [...canvas.running, ...canvas.waits, ...canvas.ready, ...canvas.later];
+  const groups = Map.groupBy(chains, (items) => ticketProject(items.find((item) => !item.reference)!.ticket));
+  const scoped = [...new Map([...(props.board?.deliveries ?? []), ...(props.recent ?? []), ...all].map((ticket) => [ticket.id, ticket])).values()].filter((ticket) => belongs(repository, ticketProject(ticket)));
+  const done = scoped.filter((ticket) => !ticket.lane && !ticket.closingBatch && !members.has(ticket.id) && isDoneTicket(ticket.state));
+  const locals = Map.groupBy(scoped.filter((ticket) => ticket.workstream), (ticket) => ticket.project!);
   useEffect(() => {
     if (focus === null || !waiting.known) return;
     const card = waiting.cards.find((entry) => entry.key === focus);
@@ -92,22 +117,20 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   }, [focus, focused, props.topics, repository, tickets, waiting]);
   useEffect(() => {
     if (highlighted === null) return;
+    expand(true);
+    answer(highlighted);
     const element = canvasElement.current?.querySelector(`[data-card="${CSS.escape(highlighted)}"]`);
-    if (element instanceof HTMLElement) centerIn(element, canvasElement.current);
+    if (element instanceof HTMLElement) requestAnimationFrame(() => centerIn(element, canvasElement.current));
     const timer = window.setTimeout(() => setHighlighted(null), 1000);
     return () => window.clearTimeout(timer);
   }, [highlighted, repository]);
   const startable = waiting.cards.filter((card): card is StartData => card.kind === "start" && belongs(repository, ticketProject(card.ticket)) && canStartCard(card));
-  const ownerCards = waiting.cards.filter((card) => card.kind === "hold"
-    ? belongs(repository, card.project)
-    : card.kind === "stuck" && belongs(repository, ticketProject(card.ticket)));
   const questionCards = (props.topics ?? [])
-    .filter((topic) => belongs(repository, topic.repository) && (repository !== null || topic.needsRepository !== true))
     .flatMap((topic) => (topic.pendingQuestions ?? []).flatMap((entry) =>
       entry.answer === null && !submittedQuestions.has(entry.id) ? [{ entry, topic }] : []));
   const start = (cards: readonly StartData[]) => actions.start(cards.map((card) => card.key), Object.fromEntries(cards.map((card) => [card.key, card.fingerprint])));
   const activeStart = popup === null ? undefined : starts.get(popup);
-  const later = activeStart === undefined ? [] : arrangedAfter([activeStart.ticket.id], [...starts.values()].map((card) => card.ticket))
+  const later = activeStart === undefined ? [] : batchArrangement(activeStart.ticket.id, [...starts.values()].map((card) => card.ticket))
     .filter((id) => id !== activeStart.ticket.id)
     .map((id) => starts.get(id)!.ticket);
   const close = () => { dialog.current?.close(); setPopup(null); source.current?.focus(); };
@@ -120,50 +143,123 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     openTicket(card.ticket, false);
     setPopup(card.ticket.id);
   };
-  const row = (items: readonly Ticket[]) => <CanvasGrid
-    chains={items.map((ticket) => [{ ticket, after: [], missing: ticket.waits.filter((wait) => !wait.waived).map((wait) => wait.ticket), reference: false }])}
-    starts={starts} selected={selected} select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />;
-  const section = (name: CanvasSection) => canvas[name].length === 0 ? null : <section className="wb-section">
-    {name === "waits" ? null : <h2>{text(`workbench.section.${name}`)}</h2>}
-    <CanvasGrid chains={repository === null ? canvas[name].flatMap((chain) => chain.map((node) => [node])) : canvas[name]}
-      starts={starts} selected={selected} select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />
-  </section>;
+  const open = (id: number, source: HTMLElement) => {
+    const card = starts.get(id);
+    if (card) openStart(card, source);
+    else openTicket({ id }, true);
+  };
+  const work = (items: typeof chains) => <BoardWork work={props.board?.work} chains={items} starts={starts} selected={selected}
+    select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />;
+  const needs: { key: string; title: string; note: string; action: string; kind: string; form?: ReactNode; execute?: (source: HTMLElement) => void }[] = [];
+  for (const { entry, topic } of questionCards) {
+    needs.push({ key: `question:${entry.id}`, title: topic.title, note: entry.questions[0]!.prompt, kind: "question", action: text("board.answer"),
+      form: <QuestionCard entry={entry} board focused={highlighted === `question:${entry.id}`}
+        topic={<a className="wb-question-topic" href={props.topicHref?.(topic.id)} onClick={(event) => followLink(event, () => props.openTopic?.(topic.id))}>
+          <Icon name="chat" />{topic.title}
+        </a>} onSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))} /> });
+  }
+  for (const card of stuck.values()) {
+    const batch = batches.find((item) => item.code === (card.ticket.lane?.batch ?? card.ticket.closingBatch?.code));
+    const reason = card.ticket.stuck?.where?.zh ?? card.ticket.title.zh;
+    needs.push({ key: card.key, kind: "stuck", action: text("board.resolve"),
+      title: batch ? `${label(batch.repository)} · ${batchName(batch)}` : card.ticket.title.zh,
+      note: batch && card.ticket.lane ? `${laneName(batch, card.ticket.id)} · ${reason}` : reason,
+      form: <StuckCard card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key}
+        href={props.ticketHref(card.ticket.id)} open={() => openTicket(card.ticket, true)} answer={(answer, words) => actions.answerStuck(card.key, answer, words)} /> });
+  }
+  for (const ticket of all) {
+    if (!stuck.has(ticket.id) && (ticket.state === "stuck" || ticketPhase(ticket) === "verifyFailed" || ticketPhase(ticket) === "conflicted")) {
+      needs.push({ key: `check:${ticket.id}`, kind: "stuck", title: ticket.title.zh, note: ticket.stuck?.where?.zh ?? text(`ticket.phase.${ticketPhase(ticket)}`),
+        action: text("board.resolve"), execute: () => openTicket(ticket, true) });
+    }
+  }
+  const pending = new Set<string>();
+  for (const card of [...starts.values()].sort((a, b) => Number(!!b.ticket.lane) - Number(!!a.ticket.lane))) {
+    const code = card.ticket.lane?.batch;
+    if (!card.startable || (code && pending.has(code))) continue;
+    const batch = batches.find((item) => item.code === code);
+    if (code) pending.add(code);
+    needs.push({ key: card.key, kind: "start", title: batch ? `${label(batch.repository)} · ${batchName(batch)}` : card.ticket.title.zh,
+      note: batch?.title ?? label(ticketProject(card.ticket)), action: text("chains.start"), execute: (source) => openStart(card, source) });
+  }
+  for (const card of waiting.cards) {
+    if (card.kind === "hold") needs.push({ key: card.key, kind: "hold", title: card.hold.description, note: card.command.target, action: text("hold.confirm"),
+      form: <HoldCard card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key} answer={(verdict) => actions.answer(card.key, verdict)} /> });
+  }
+  const lead = ["question", "stuck", "start", "hold"].flatMap((kind) => needs.find((need) => need.kind === kind) ?? []);
+  const orderedNeeds = [...lead, ...needs.filter((need) => !lead.includes(need))];
+  const toggleHistory = () => {
+    if (!history.current) return;
+    history.current.open = !history.current.open;
+    if (history.current.open) history.current.scrollIntoView({ block: "start" });
+  };
   return <section className="wb-canvas" ref={canvasElement} data-daily={repository === null}>
-      <div className="wb-toolbar" role="toolbar" aria-label={text("workbench.toolbar")}>
-        {props.selectRepository === undefined ? null : <div className="wb-toolbar-bar wb-toolbar-project canvas-hud">
-          <ProjectSelect className="wb-project" projects={props.projects ?? []} selected={repository} select={props.selectRepository} />
-        </div>}
-        <div className="wb-toolbar-bar wb-toolbar-actions canvas-hud">
-          <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm wb-rearrange" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
-          {startable.length === 0 ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm wb-start-all" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onClick={() => start(startable)}><Icon name="check" />{text("chains.startAll")} {startable.length}</button>}
-        </div>
+    <div className="wb-toolbar" role="toolbar" aria-label={text("workbench.toolbar")}>
+      {props.selectRepository && <div className="wb-toolbar-bar wb-toolbar-project canvas-hud">
+        <ProjectSelect className="wb-project" allLabel={text("board.all")} projects={projects} selected={repository} select={props.selectRepository} />
+      </div>}
+      <div className="wb-toolbar-bar wb-toolbar-actions canvas-hud">
+        <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm" onClick={toggleHistory}><Icon name="history" />{text("navigation.history")}</button>
+        <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm wb-rearrange" title={text("workbench.rearrangeTip")} disabled={props.rearranging} onClick={() => void props.rearrange()}>{text("workbench.rearrange")}</button>
+        <Menu label={text("history.more")} placement="bottom-end" trigger={(trigger) => <button {...trigger} type="button" className="ui-button ui-button-variant-ghost ui-icon-button" aria-label={text("history.more")}><Icon name="more" /></button>}>
+          <MenuItem onSelect={() => props.history?.()}>{text("history.search")}</MenuItem>
+          {startable.length > 0 && <MenuItem className="wb-start-all" disabled={startable.some((card) => useOf(waiting, card.key).step !== "idle")} onSelect={() => start(startable)}>{text("chains.startAll")} {startable.length}</MenuItem>}
+        </Menu>
       </div>
-      {section("running")}
-      {ownerCards.length + questionCards.length + canvas.waits.length === 0 ? null : <section className="wb-owner wb-section">
-        <h2>{text("waiting.title")}</h2>
-        <div className="wb-holds">
-          {ownerCards.map((card) => card.kind === "hold"
-            ? <HoldCard key={card.key} card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key} answer={(verdict) => actions.answer(card.key, verdict)} />
-            : card.kind === "stuck" ? <StuckCard key={card.key} card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key}
-              href={props.ticketHref(card.ticket.id)} open={() => openTicket(card.ticket, true)} answer={(answer, words) => actions.answerStuck(card.key, answer, words)} /> : null)}
-          {questionCards.map(({ entry, topic }) => <QuestionCard key={entry.id} entry={entry} board focused={highlighted === `question:${entry.id}`}
-            topic={<a className="wb-question-topic" href={props.topicHref?.(topic.id)} onClick={(event) => followLink(event, () => props.openTopic?.(topic.id))}>
-              <Icon name="chat" />{topic.title}
-            </a>}
-            onSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))} />)}
-        </div>
-        {section("waits")}
-      </section>}
-      {[...streams].map(([name, group]) => <section key={name} className="wb-section wb-stream">
-        <h2>{name}</h2>
-        {row(group.sort((a, b) => a.id - b.id))}
-      </section>)}
-      {section("ready")}
-      {section("later")}
-      {done.length === 0 ? null : <section className="wb-section">
-        <h2>{text("workbench.done")}</h2>
-        {row(done)}
-      </section>}
+    </div>
+    {needs.length > 0 && <section className="wb-owner board-panel">
+      <div className="batch-line"><Icon name="bell" /><h2>{text("waiting.title")}</h2><b className="board-tag">{needs.length}</b>
+        {needs.length > 3 && <button className="board-toggle" aria-expanded={expanded} type="button" onClick={() => { expand(!expanded); if (expanded) answer(null); }}>{text(expanded ? "board.collapse" : "board.expand")}<Icon name="down" /></button>}
+      </div>
+      <div className="board-needs">
+        {orderedNeeds.slice(0, expanded ? undefined : 3).map((need) => <button key={need.key} type="button" className="board-need" data-kind={need.kind} data-key={need.key}
+          aria-expanded={need.form ? answering === need.key : undefined}
+          onClick={(event) => need.execute ? need.execute(event.currentTarget) : answer(answering === need.key ? null : need.key)}>
+          <strong className="board-cut" title={need.title}>{need.title}</strong>
+          <span className="board-cut" title={need.note}>{need.note}</span><b>{need.action}</b>
+        </button>)}
+      </div>
+      <div className="wb-holds">{needs.map((need) => need.form && <div key={need.key} hidden={answering !== need.key}>{need.form}</div>)}</div>
+    </section>}
+    <div className="board-body" data-wide={wide && !!active}>
+      <div className="board-list">
+        {current.length > 0 && <section className="board-panel batch-list">
+          <h2>{text("board.batches")}</h2>
+          {current.map((batch) => <div key={batch.code}>
+            <BatchRow batch={batch} label={label(batch.repository)} active={active === batch} select={() => choose(!wide && active === batch ? undefined : batch.code)} />
+            {!wide && active === batch && <BatchDetail batch={batch} selected={selected} open={open} />}
+          </div>)}
+        </section>}
+        {[...locals].map(([project, tickets]) => <section className="board-panel local-work" key={project}>
+          <h2 className="batch-line"><Icon name="folder" />{label(project)}<small>{text("board.local")}</small><span className="board-tag">{text("board.noncode")}</span></h2>
+          {[...Map.groupBy(tickets, (ticket) => ticket.workstream!)].map(([name, tasks]) => {
+            const ordered = tasks.toSorted((a, b) => a.id - b.id);
+            const remaining = ordered.filter((ticket) => !isDoneTicket(ticket.state));
+            const now = remaining[0] ?? ordered.at(-1)!;
+            return <div className="wb-stream" key={name}>
+              <strong>{props.streamName?.(project, name) ?? name}</strong>
+              <div>{(remaining.length ? remaining : [now]).map((ticket, i) => <button type="button" key={ticket.id} onClick={(event) => open(ticket.id, event.currentTarget)}>
+                {i > 0 && <Icon name="chev" />}{ticket.title.zh}
+              </button>)}
+                {ordered.map((ticket) => <Files key={ticket.id} ticket={ticket} work={props.board?.work.find((item) => item.id === ticket.id)} />)}
+              </div>
+              <b data-state={now.state}>{now.state === "working" ? text("board.stage.running") : text(`ticket.phase.${ticketPhase(now)}`)}</b>
+            </div>;
+          })}
+        </section>)}
+      </div>
+      {wide && active && <BatchDetail key={active.code} batch={active} selected={selected} open={open} />}
+    </div>
+    {[...groups].map(([project, group]) => <section className="wb-section" key={project ?? ""}>
+      <h2>{label(project)}</h2>{work(group)}
+    </section>)}
+    <details ref={history} className="board-panel board-history">
+      <summary>{text("navigation.history")}</summary>
+      {past.map((batch) => <PastBatch key={batch.code} batch={batch} label={label(batch.repository)} open={open} />)}
+      {done.length > 0 && work(done.map((ticket) => [{ ticket, reference: false, after: [], missing: [] }]))}
+      {!past.length && !done.length && <p>{text("history.empty")}</p>}
+      <button className="board-file" type="button" onClick={props.history}>{text("history.search")}</button>
+    </details>
     <dialog ref={dialog} className="ui-dialog-content ui-confirm-dialog wb-dialog" aria-label={text("chains.start")} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       {activeStart === undefined ? null : <>
         <header className="dlg-head wb-dialog-head">
@@ -185,83 +281,4 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       </>}
     </dialog>
   </section>;
-}
-
-function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, openLinked }: {
-  readonly chains: readonly CanvasChain[]; readonly starts: ReadonlyMap<number, StartData>;
-  readonly selected: number | undefined; readonly select: (ticket: Ticket) => void;
-  readonly openStart: (card: StartData, element: HTMLElement) => void; readonly ticketHref: (id: number) => string; readonly openLinked?: ((id: number) => void) | undefined;
-}) {
-  const related = new Map(chains.flat().map((node) => [node.ticket.id, node.ticket]));
-  return <div className="wb-grid">
-    {chains.map(graphOf).map(({ lanes, rows }) => <div className={`wb-chain${rows.length > 1 ? " wb-chain--linked" : ""}`} key={rows[0]!.node.ticket.id} style={rows.length > 1 ? { "--wb-gutter-ideal": `${gutterWidth(lanes)}px` } as CSSProperties : undefined}>
-    {rows.map((row) => {
-      const { node } = row;
-      const ticket = node.ticket, start = starts.get(ticket.id), phase = ticketPhase(ticket);
-      const where = whereOf(ticket);
-      const usbWait = ticket.phone ? queueReason(ticket.work) : null;
-      const state = ticket.stuck?.from ?? ticket.state;
-      const phaseIndex = state === "pending" || state === "waiting" ? 0
-        : state === "merged" || state === "delivered" || ticket.verification?.waiting === "finishing" || ticket.verification?.waiting === "mergeable" ? 3
-          : state === "verifying" ? 2 : 1;
-      const waits = ticket.waits.filter((wait) => !wait.waived && (node.after.includes(wait.ticket) || node.missing.includes(wait.ticket)));
-      const codeOf = (id: number) => (related.get(id)?.code ?? (id === ticket.repairs ? ticket.repairsReference?.split("-")[0] : id === ticket.repairedBy ? ticket.repairedByReference?.split("-")[0] : undefined) ?? waits.find((wait) => wait.ticket === id)?.reference?.split("-")[0] ?? "?").toUpperCase();
-      return <div className="wb-slot" key={ticket.id} data-ticket={ticket.id}>
-        {rows.length > 1 ? <GraphGutter row={row} lanes={lanes} tone={phaseLooks[phase].tone} /> : null}
-        <button type="button" className={`wb-card${start === undefined ? "" : " wb-card--pending"}${node.reference ? " wb-card--reference" : ""}`} aria-label={`${chineseOf(ticket.title)} ${ticket.code.toUpperCase()}`} data-selected={selected === ticket.id} aria-pressed={selected === ticket.id} onClick={(event) => start !== undefined && !node.reference ? openStart(start, event.currentTarget) : select(ticket)}>
-          <span className="wb-card-id"><TicketCodeLabel code={ticket.code} />{text(kindKey(ticket))}{ticket.scheduleRun === undefined ? null : <span className="z-badge z-badge-variant-secondary schedule-chip">{text("schedule.ticket")}</span>}</span>
-          <span className="wb-card-title">{chineseOf(ticket.title)}</span>
-          <span className="wb-card-meta"><span className={`dot dot--${phaseLooks[phase].tone}`} />{[
-            phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine ?? ticket.ownerChoice.machine ?? ticket.requiredMachine ?? ticket.brainMachine?.name ?? null, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null),
-          ].filter(Boolean).join(" · ")}</span>
-          <span className="wb-phases" data-tone={phaseLooks[phase].tone} role="img" aria-label={text(`workbench.phase.${start === undefined ? phaseIndex : 0}`)}>
-            {[0, 1, 2, 3].map((step) => <i key={step} className={start === undefined && step <= phaseIndex ? "is-active" : ""} />)}
-          </span>
-        </button>
-        {([["ticket.repairs", ticket.repairs], ["ticket.repairedBy", ticket.repairedBy]] as const).map(([label, id]) =>
-          id == null ? null : <a className="wb-after wb-repair" key={label} href={ticketHref(id)}
-            onClick={(event) => { if (openLinked !== undefined) followLink(event, () => openLinked(id)); }}>{text(label, { ticket: codeOf(id) === "?" ? `#${id}` : codeOf(id) })}</a>)}
-        {node.after.length === 0 ? null : <span className="sr-only">{text("workbench.follows", { tickets: node.after.map((id) => `${codeOf(id)} ${(related.get(id)?.title.zh ?? "")}`.trim()).join("、") })}</span>}
-        {ticket.state !== "waiting" || waits.length === 0 ? null : <p className="wb-after">{waits.map((wait) => text(wait.deployment ? "workbench.waitDeployment" : related.get(wait.ticket)?.form === "task" ? "workbench.waitTicket" : "workbench.waitMerge", { ticket: codeOf(wait.ticket) })).join("、")}</p>}
-        {usbWait ? <p className="wb-after">{usbWait}</p> : null}
-        {ticket.startBlock ? <p className="wb-after">{ticket.startBlock.zh}</p> : null}
-        {node.missing.length === 0 ? null : <p className="wb-after">{text("workbench.follows", { tickets: node.missing.map(codeOf).join("、") })}</p>}
-      </div>;
-    })}</div>)}
-  </div>;
-}
-
-const laneX = (lane: number) => 7 + 14 * lane;
-const gutterWidth = (lanes: number) => 10 + 14 * lanes;
-
-function GraphGutter({ row, lanes, tone }: { readonly row: GraphRow; readonly lanes: number; readonly tone: string }) {
-  const width = gutterWidth(lanes);
-  const dot = laneX(row.lane);
-  const percent = (lane: number) => `${laneX(lane) / width * 100}%`;
-  const straight: string[] = [];
-  const turns: string[] = [];
-  for (const edge of row.passing) straight.push(`M ${laneX(edge.lane)} 0 V 36`);
-  for (const edge of row.incoming) {
-    const x = laneX(edge.lane);
-    if (x === dot) straight.push(`M ${x} 0 V 18`);
-    else turns.push(`M ${x} 0 V 4 Q ${x} 18 ${dot} 18`);
-  }
-  for (const edge of row.outgoing) {
-    const x = laneX(edge.lane);
-    if (x === dot) straight.push(`M ${x} 18 V 36`);
-    else turns.push(`M ${dot} 18 Q ${x} 18 ${x} 32 V 36`);
-  }
-  return <div className="wb-gutter" aria-hidden="true">
-    <svg className="wb-lanes">
-      <svg width="100%" height="36" viewBox={`0 0 ${width} 36`} preserveAspectRatio="none">
-        <path d={straight.join(" ")} vectorEffect="non-scaling-stroke" />
-        {turns.length === 0 ? null : <>
-          <path className="wb-lane-clearance" d={turns.join(" ")} vectorEffect="non-scaling-stroke" />
-          <path d={turns.join(" ")} vectorEffect="non-scaling-stroke" />
-        </>}
-      </svg>
-      {[...row.passing, ...row.outgoing].map(({ from, to, lane }) => <line key={`${from}-${to}`} x1={percent(lane)} x2={percent(lane)} y1="36" y2="100%" />)}
-    </svg>
-    <span className={`wb-rail-dot dot dot--${tone}`} style={{ left: percent(row.lane) }} />
-  </div>;
 }

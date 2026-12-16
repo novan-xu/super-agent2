@@ -50,7 +50,7 @@ describe("workbench canvas", () => {
     const recent = [ticket(8, { ...task, state: "delivered" })];
     const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} recent={recent} repository={project} />);
     expect(html.match(/wb-stream/g)).toHaveLength(2);
-    expect(html).toMatch(/local:garden · beds.*工作 8.*工作 9.*工作 10.*local:garden · trees.*工作 11/);
+    expect(html).toMatch(/local:garden.*beds.*工作 9.*工作 10.*trees.*工作 11.*历史.*工作 8/);
   });
 
   it("scopes work to a repository or daily tickets", () => {
@@ -90,12 +90,11 @@ describe("workbench canvas", () => {
     const merge = ticket(4, { repository: "org/one", waits: [...waits(2), ...waits(3)], waitsFor: [2, 3] });
     const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[merge, branch, second, first]} waiting={{ ...initialWaiting, known: true }} />);
     expect(html).toContain('class="wb-chain wb-chain--linked"');
-    expect((html.match(/class="wb-rail-dot /g) ?? [])).toHaveLength(4);
-    expect(html).toContain('class="wb-rail-dot dot dot--ok"');
+    expect(html).not.toContain("wb-gutter");
     expect(html.indexOf('data-ticket="1"')).toBeLessThan(html.indexOf('data-ticket="2"'));
     expect(html.indexOf('data-ticket="2"')).toBeLessThan(html.indexOf('data-ticket="3"'));
     expect(html.indexOf('data-ticket="3"')).toBeLessThan(html.indexOf('data-ticket="4"'));
-    expect((html.match(/class="wb-lane-clearance"/g) ?? [])).toHaveLength(2);
+    expect(html.match(/class="wb-slot"/g)).toHaveLength(4);
     expect(html).toContain('class="sr-only">在 AB 工作 2、AC 工作 3 之后');
     expect(html).not.toContain("wb-branch");
   });
@@ -107,7 +106,7 @@ describe("workbench canvas", () => {
     expect(html).toContain('<span class="mono wb-ticket-code">AA</span>');
   });
 
-  it("shows a held command in the tab of the project that requested it, and on every project", () => {
+  it("keeps all command confirmations available in every project", () => {
     const waiting = { ...initialWaiting, known: true, cards: [holdCard("met", { project: "local:met" }), holdCard("home")] };
     const show = (repository: string | null | undefined) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} repository={repository} waiting={waiting} />);
     const all = show(undefined);
@@ -115,10 +114,10 @@ describe("workbench canvas", () => {
     expect(all).toContain("card-hold:home");
     const project = show("local:met");
     expect(project).toContain("card-hold:met");
-    expect(project).not.toContain("card-hold:home");
-    expect(show("org/one")).not.toContain("card-hold:met");
+    expect(project).toContain("card-hold:home");
+    expect(show("org/one")).toContain("card-hold:met");
     const daily = show(null);
     expect(daily).toContain("card-hold:home");
-    expect(daily).not.toContain("card-hold:met");
+    expect(daily).toContain("card-hold:met");
   });
 });

@@ -248,17 +248,16 @@ export function createBatches(options: BatchOptions) {
       if (closed || !batch || batch.started_at === null) return;
       if (batch.state === "closing" || batch.state === "verifying" || batch.state === "merged" || batch.state === "deployed") return finalize(batch);
       if (batch.state !== "open") return;
-      const github = options.forge(batch.repository);
       const branch = `batch/${code}`;
       if (!batch.ready) {
-        await prepare(batch, github, branch);
+        await prepare(batch, options.forge(batch.repository), branch);
         if (closed) return;
         ready();
         continue;
       }
       const row = pending.get(code) as Submission | undefined;
       if (!row) return;
-      await integrate(batch, github, branch, row);
+      await integrate(batch, options.forge(batch.repository), branch, row);
     } while (!closed);
   }
 
