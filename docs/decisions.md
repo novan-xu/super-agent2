@@ -5687,3 +5687,14 @@ Assuming a valid account from the installed executable could route a job to a si
   A fresh check catches a move after dispatch without consuming a retry.
 - **Other options:** A permanent machine pin would need updating whenever the phone moves.
   Choosing a specific serial per ticket and allowing parallel work on different phones can wait until there is a second device.
+
+## 2026-12-15 — Choose task starts by project (#693)
+
+- **Chosen** — Advertise one task tool and one worker answer tool, accepting the old names for existing callers.
+  Preserve the stored delivery settings and in-flight attempts.
+  Show recent completions on the board and keep the complete record in history.
+  Queue a card reply with its owner message in one transaction and bind it to the active attempt.
+- **Why** — A project association determines authorization even when no checkout is involved.
+  The same card works for daily work and project work, and replaying an answer cannot resume another attempt.
+- **Other options** — Removing old tool names immediately would break existing instructions.
+  Requiring a brain turn for every card reply would delay delivery and could send a reply to the wrong worker in a busy topic.
