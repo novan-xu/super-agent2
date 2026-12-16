@@ -641,6 +641,16 @@ const views = {
       await page.locator(".conversation-hold .card-actions").first().evaluate((actions) => actions.scrollIntoView({ block: "center" }));
     },
   },
+  "machine-chat": {
+    route: { view: "code", conversation: null },
+    ready: ".machine-engine",
+    targets: { ...composer, "engine switch": ".machine-engine", "machine reply": ".msg--brain .msg-text" },
+    prepare: async (page) => {
+      await page.locator('.machine-row[data-machine="mac-mini"] a').first().click();
+      await page.locator(".machine-engine").waitFor();
+      await page.locator(".msg--brain .msg-text").filter({ hasText: "14 GiB" }).first().waitFor();
+    },
+  },
   "repository-list": {
     route: { view: "code", conversation: null },
     ready: '.repository-row[data-project="repo:demo/garden-notes"] .repository-row-link',

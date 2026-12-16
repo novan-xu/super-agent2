@@ -500,9 +500,18 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   hub.runners.setStorage("mac-mini", { projectsDir: "/Users/demo/Projects", artifactsDir: "/Volumes/Workspace/Artifacts" });
   const machine = hub.machines.get("mac-mini");
   if (machine === undefined) throw new Error("Could not seed the layout machine");
-  const link = hub.runners.attach(machine, { send: () => undefined, close: () => undefined });
+  const link = hub.runners.attach(machine, {
+    send: (message) => {
+      if (message.type !== "machine.input") return;
+      const { conversation, turn } = message;
+      link.receive({ type: "machine.event", event: { type: "text", conversation, turn, block: "1", delta: "上次清理释放了 **14 GiB**，可用空间从 24 GiB 增加到 38 GiB。\n\n- npm 缓存释放了 5 GiB\n- 代码签名副本释放了 9 GiB\n- Playwright 最近用过，缓存已保留" } });
+      link.receive({ type: "machine.event", event: { type: "turn.finished", conversation, turn, outcome: "completed", reason: null } });
+    },
+    close: () => undefined,
+  });
   const claude = startingEngineTable.claude.standard;
   const report: MachineReport = {
+    machineChat: true,
     storage: {
       projectsDir: { path: "/Users/demo/Projects" }, artifactsDir: { path: "/Volumes/Workspace/Artifacts" },
       cleanup: { last: {
@@ -524,6 +533,9 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   for (let seconds = 120; seconds >= 0; seconds -= 15) {
     link.receive({ type: "report", machine: { ...report, load: { cpuPercent: 85, ownCpuPercent: 3, gpuPercent: 97, sampledAt: now - seconds * 1_000 } } });
   }
+  const resident = hub.conversations.list().find((topic) => topic.machine?.name === "mac-mini");
+  if (!resident) throw new Error("Could not seed the machine conversation");
+  hub.conversations.send(resident.id, "上次清理磁盘腾出了多少空间？");
   const phone = hub.machines.add({ name: "android-phone", accessClientId: "phone.access", system: "android" }).machine;
   const phoneLink = hub.runners.attach(phone, { send: () => undefined, close: () => undefined });
   phoneLink.receive({ type: "hello", protocol: protocolVersion, works: [], machine: {

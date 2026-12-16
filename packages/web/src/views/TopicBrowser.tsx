@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import type { Conversation, TopicScope } from "@super-agent2/protocol";
-import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { activityOf, isWaiting, type RepositorySummary } from "../live/repository-summary.js";
 import type { Project } from "../live/workspace-links.js";
 import { Icon } from "../parts/icons.js";
@@ -186,7 +186,35 @@ function RepositoryRow({ row, selected, href, select, now, unpin, reorder, drag 
   </li>;
 }
 
+export function MachineRows({ list, current, hrefOf, open, unread }: Pick<TopicListProps, "list" | "current" | "hrefOf" | "open" | "unread">) {
+  return list.filter((topic) => topic.machine && !topic.machine.retired).sort((a, b) => a.title.localeCompare(b.title)).map((topic) => {
+    const machine = topic.machine!;
+    const online = text(machine.online ? "machine.online" : "machine.offline");
+    return <li key={topic.id} className="sidebar-agent-item machine-row" data-machine={machine.name}>
+      <a className={cx("agent-row topic-row-link", current === topic.id && "agent-row-active")} href={hrefOf(topic.id)}
+        aria-current={current === topic.id ? "page" : undefined} onClick={(event) => followLink(event, () => open(topic.id))}>
+        <span className="agent-row-avatar topic-avatar">
+          <span className="topic-avatar-mark" aria-hidden="true"><Icon name="machine" /></span>
+          <RowStatus waiting={false} working={topic.state === "working"} unread={unread(topic)} />
+        </span>
+        <span className="agent-row-copy">
+          <span className="agent-row-heading">
+            <span className="agent-row-title">
+              <span className="agent-row-name"><strong dir="auto">{machine.name}</strong></span>
+              <span role="img" title={online} aria-label={online} className={cx("dot", machine.online ? "dot--ok" : "dot--mute")} />
+            </span>
+            <span className="agent-row-time">{machine.engine && text(`engine.${machine.engine}`)}</span>
+          </span>
+          <span className="agent-row-preview" dir="auto">{machine.online ? topic.preview?.text : online}</span>
+        </span>
+      </a>
+    </li>;
+  });
+}
+
 export interface RepositoryBrowserProps {
+  readonly machines?: ReactNode;
+  readonly machineSelected?: boolean;
   readonly id: string;
   readonly shown: boolean;
   readonly projects: readonly ProjectItem[];
@@ -203,7 +231,7 @@ export interface RepositoryBrowserProps {
   readonly now: number;
 }
 
-export function RepositoryBrowser({ id, shown, projects, summary, selected, hrefOf, select, pin, unpin, saveOrder, creations, collapse, headerAction, now }: RepositoryBrowserProps) {
+export function RepositoryBrowser({ machines, machineSelected, id, shown, projects, summary, selected, hrefOf, select, pin, unpin, saveOrder, creations, collapse, headerAction, now }: RepositoryBrowserProps) {
   const [search, setSearch] = useState("");
   const [reading, setReading] = useState<"all" | "unread">("all");
   const [show, setShow] = useState<Show>("any");
@@ -285,9 +313,12 @@ export function RepositoryBrowser({ id, shown, projects, summary, selected, href
           if (event.currentTarget.clientHeight > 0) top.current = event.currentTarget.scrollTop;
         }}>
           <ul className="topic-rows repository-rows">
-            {matching.map((row) => <RepositoryRow key={projectKey(row.project)} row={row} selected={sameRepository(selected, row.project)}
-              href={hrefOf(row.project)} select={() => select(row.project)} now={now} drag={drag}
-              unpin={unpin} reorder={reorder} />)}
+            {matching.map((row) => <Fragment key={projectKey(row.project)}>
+              <RepositoryRow row={row} selected={!machineSelected && sameRepository(selected, row.project)}
+                href={hrefOf(row.project)} select={() => select(row.project)} now={now} drag={drag}
+                unpin={unpin} reorder={reorder} />
+              {row.project === transferRow && machines}
+            </Fragment>)}
           </ul>
         </div>
       </SlidingTabs.Content>
