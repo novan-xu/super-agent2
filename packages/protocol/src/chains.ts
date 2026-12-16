@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isDoneTicket, TicketId, type TicketState, type TicketWait } from "./tickets.js";
+import { isDoneTicket, TicketId, type Ticket, type TicketState, type TicketWait } from "./tickets.js";
 
 export interface ChainNode {
   readonly id: number;
@@ -96,6 +96,18 @@ export function arrangedAfter(roots: readonly number[], tickets: readonly ChainN
     }
   }
   return inWorkingOrder([...chosen], index);
+}
+
+export function batchArrangement(root: number, list: readonly Ticket[]): number[] {
+  let ids = arrangedAfter([root], list);
+  for (;;) {
+    const chosen = new Set(ids);
+    const selected = new Set(list.filter((ticket) => chosen.has(ticket.id)).map((ticket) => ticket.lane?.batch));
+    const siblings = list.filter((ticket) => ticket.state === "pending" && ticket.lane && selected.has(ticket.lane.batch));
+    const expanded = arrangedAfter([...ids, ...siblings.map((ticket) => ticket.id)], list);
+    if (expanded.length === ids.length) return expanded;
+    ids = expanded;
+  }
 }
 
 export function inWorkingOrder(ids: readonly number[], index: ChainIndex): number[] {

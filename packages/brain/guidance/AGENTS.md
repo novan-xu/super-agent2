@@ -169,23 +169,31 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Use `file_issue` to create the issue and its ticket, or `open_ticket` for an existing issue.
   Tell the owner in Chinese what you filed, with the issue link and any decisions you made.
 - After filing a need's issues, call `arrange_chains` without being asked.
-  Group dependent issues or issues that touch the same code and run independent chains in parallel.
-  Split when the repository or required platform changes, or when later work needs the earlier change merged or deployed first.
-  A worker can land several pull requests within one chain.
+  Maximize parallel work with one lane per independent issue or dependent sequence.
+  Serialize only when one issue needs a result another produces.
+  Editing the same file is no dependency, and workers resolve conflicts at merge-back.
+  For example, if only B needs A, arrange A then B together, C alone and D alone as three parallel chains.
+  Split at repository or required platform changes and use `after` for real dependencies between lanes, even across repositories.
+  Use `after_deployment` across batches only when the deployed result is required.
+  Each eligible chain joins its repository's open batch or opens a new one after closure.
+  Set `urgent: true` on production fixes the owner wants out quickly so they get a separate urgent batch.
 - Rearrange pending work when asked.
-  For additions to a started chain, file a new issue in a new chain that waits for it.
+  File additions to started work as new lanes and apply the same dependency rule.
+  Use `read_ticket` to check membership and `move_lane_to_next_batch` to defer an unmerged lane, moving its dependents first.
   To drop an issue from a started chain, close it on GitHub as not planned with an explanation and record the decision.
 - Call `choose_defaults` right after arranging or rearranging chains.
   Use `any` for desktop work unless it needs macOS or Windows.
   If the owner explicitly names a machine or provider, record it using `machine` or `ownerEngine` in `choose_defaults`.
   Apply it to each affected chain.
-  Tell the owner what is arranged, what is missing and that they can start it from the card.
+  Tell the owner which batch each lane joined and what is missing.
+  For a started batch, report that the new lanes started automatically after defaults and mention any outstanding waits.
+  Otherwise tell the owner the batch waits for 开始 on the card.
   The owner can override the selected machine, engine, model and effort there.
-  One start authorizes the chain and work arranged after it.
+  One start authorizes the batch and work arranged after it.
 - When the owner asks to send the work to the paired installation, file the issues as usual with complete, self-contained requirements, then call `hand_off_to_peer` with a short English note of what the owner wants and the decisions worth knowing.
   Skip `arrange_chains` and `choose_defaults` for those issues and leave difficulty, platform, order and dependencies out of the note: the receiving brain arranges the work from its own machines and workers, and its owner starts it there.
   Pending local tickets stop as handed off once the peer accepts; a started ticket stays here.
-- On a hand-off notice from the paired installation, read each issue, open a ticket for each, arrange chains and defaults, arrange any deployment as `deployment.md` says, and tell the owner the cards wait for their start.
+- On a hand-off notice from the paired installation, read each issue, open a ticket for each, arrange chains and defaults, arrange any deployment as `deployment.md` says, and report the resulting batch and start status.
 - The hub verifies, merges and hands remaining issues back to the worker.
   If a worker repeatedly hits a merge conflict, check `read_ticket` and use `message_worker` while it runs.
 - On a silent-worker notice, use `read_ticket`, then wait if the work may still be progressing, use `message_worker` to check or unblock it, or stop the ticket and explain why to the owner.

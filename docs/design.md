@@ -635,6 +635,12 @@ The issue is what the owner manages; the brain decides how issues are arranged i
 ## Batches
 
 A repository has at most one open ordinary batch and one explicitly requested urgent batch.
+The brain uses one `arrange_chains` entry per independent issue or dependent sequence and sets `urgent: true` for production fixes that need to ship separately.
+It applies `choose_defaults` to each lane, including machine and engine pins.
+The conversation card identifies the batch and shows the lanes a start authorizes.
+Late lanes receive an automatic start notice after defaults instead of a start button.
+The brain checks membership with `list_tickets` or `read_ticket` and defers unmerged work with `move_lane_to_next_batch`.
+When the batch manages deployment, the brain leaves deployment to the hub and uses `after_deployment` for consumers in other batches.
 Each batch has a separate code and takes its initial title from its first lane.
 Each lane keeps its ticket code, topics, issues, session and machine choices.
 The hub groups chains during arrangement or selection of defaults and includes the batch membership in the start fingerprint.
