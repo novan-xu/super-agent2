@@ -17,6 +17,7 @@ Required Notice: For a commercial license, contact licenses@openbot.run.
 | `packages/ui/src/button.tsx`, `packages/ui/src/tooltip.tsx`, `packages/ui/src/badge.tsx`, `packages/ui/src/form.tsx`, `packages/ui/src/confirm-dialog.tsx` | `packages/web/src/ui/Button.tsx`, `packages/web/src/parts/icons.tsx`, and the button, badge, field and dialog markup across `packages/web/src/views` and `packages/web/src/parts` |
 | `packages/ui/src/switch.tsx` | `packages/web/src/ui/Switch.tsx` |
 | `packages/ui/src/styles/action-menu.css` | `packages/web/src/styles/openbot/action-menu.css` |
+| `packages/ui/src/features/conversation/CodeBlock.tsx`, `packages/ui/src/features/conversation/DataTable.tsx` and their `.message-code-*` and `.message-data-table-*` styles | `packages/web/src/parts/MarkdownBlocks.tsx`, `packages/web/src/parts/CopyButton.tsx`, `packages/web/src/styles/page.css` |
 | `packages/ui/src/components/ScrollEdges.tsx`, `packages/ui/src/styles/scroll-edges.css` | `packages/web/src/ui/ScrollEdges.tsx`, `packages/web/src/styles/openbot/scroll-edges.css`, `packages/web/src/styles/views.css` (conversation stream edge fade) |
 | `packages/ui/src/sliding-tabs.tsx`, `packages/ui/src/styles/sliding-tabs.css` | `packages/web/src/ui/SlidingTabs.tsx`, `packages/web/src/styles/openbot/sliding-tabs.css` |
 | `packages/ui/src/features/sidebar/SidebarTabs.tsx`, `packages/ui/src/features/sidebar/sidebar-tabs.css` | `packages/web/src/ui/SlidingTabs.tsx` (`SlidingTabs.Scroller`), `packages/web/src/styles/openbot/sidebar-tabs.css` |

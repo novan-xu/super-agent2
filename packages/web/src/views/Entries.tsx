@@ -1,3 +1,4 @@
+import { CopyButton } from "../parts/CopyButton.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { UiScreenshots } from "./UiScreenshots.js";
 import { useFilePreview } from "../parts/FilePreview.js";
@@ -41,6 +42,7 @@ const OwnerMessage = memo(function OwnerMessage({ entry, topic, action, match, q
         {entry.taken ? null : (
           <span className="dot dot--mute" role="img" aria-label={text("message.waiting")} title={text("message.waiting")} />
         )}
+        {entry.text && <CopyButton source={entry.text} />}
         {action}
         <span className="topic-split-slot">
           {split === undefined ? null : <button className="topic-split" type="button" disabled={splitting} onClick={async () => {
@@ -81,7 +83,7 @@ const BrainText = memo(function BrainText({
     <div className="msg msg--brain chat-message">
       {topic}
       <div className="chat-message-row">
-        <div className="chat-actions">{action}</div>
+        <div className="chat-actions"><CopyButton source={entry.text} />{action}</div>
         <TextBody text={entry.text} live={live} />
       </div>
     </div>
@@ -114,6 +116,7 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
   const preview = useFilePreview();
   const viewFiles = files.map(file => ({ ...file, mime: "", url: ticketFilePath(ticket, file.name) }));
   const message = body ?? report;
+  const actions = <>{message && <CopyButton source={message} />}{action}</>;
   const content = message === null ? null : (
     <div className={light === true || body === null ? "msg-text" : "msg-text delivery-text"}><Markdown text={message} preserveBreaks /></div>
   );
@@ -125,9 +128,9 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
         <span className="num">{clockOf(at)}</span>
         {topic}
         {light === true ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button message-quote" href={ticketAddress(ticket)} aria-label={text("notice.lightTaskLog")} title={text("notice.lightTaskLog")}><Icon name="doc" size={16} /></a> : null}
-        {light === true && content !== null ? null : action}
+        {light === true && content !== null ? null : actions}
       </div>
-      {light === true && content !== null ? <div className="chat-message-row"><div className="chat-actions">{action}</div>{content}</div> : content}
+      {light === true && content !== null ? <div className="chat-message-row"><div className="chat-actions">{actions}</div>{content}</div> : content}
       {files.length === 0 ? null : (
         <div className="msg-files">
           {files.map((file, index) => (
