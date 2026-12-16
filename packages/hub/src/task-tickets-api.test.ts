@@ -571,13 +571,13 @@ describe("opening a task ticket", () => {
     expect(opened.isError, opened.text).toBe(false);
     const first = running.tickets.list()[0]!;
     expect(first).toMatchObject({ project: repository, repository: null, conversation, commit: null });
-    expect(running.conversations.get(conversation)?.repository).toBe(repository);
+    expect(running.conversations.get(conversation)?.repository).toBeNull();
 
     const next = await callBrainTool(running, "open_task_ticket", { ...args, project: repository.toUpperCase() }, conversation);
     expect(next.isError, next.text).toBe(false);
     expect(running.tickets.list()[0]?.conversation).toBe(conversation);
-    expect(running.conversations.get(conversation)?.repository).toBe(repository);
-    expect((await callBrainTool(running, "set_topic_repository", { repository: null }, conversation)).isError).toBe(true);
+    expect(running.conversations.get(conversation)?.repository).toBeNull();
+    expect((await callBrainTool(running, "set_topic_repository", { repository: "owner/other" }, conversation)).isError).toBe(false);
 
     await stated(running, [first]);
     const card = (await cards(running)).find((candidate) => candidate.ticket.id === first.id);

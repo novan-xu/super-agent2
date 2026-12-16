@@ -206,16 +206,21 @@ describe("light tasks", () => {
     expect(entries(topic).map((entry) => entry.kind)).toEqual(["owner"]);
   });
 
-  it("does not treat an unscoped task in a repository topic as daily work", async () => {
+  it("starts daily writing in a repository topic and delivers there without moving it", async () => {
     const { link } = connectBrain();
-    const code = hub.conversations.create().id;
-    const scope = turn(link, code, [owner(code, "在这个仓库部署")]);
-    expect((await scope.call("set_topic_repository", { repository: "owner/repository" })).isError).toBe(false);
-    expect(await scope.call("start_light_task", writing)).toMatchObject({ isError: true, text: expect.stringContaining("daily topic") });
-    scope.finish();
+    const run = connectRunner();
+    const repository = "owner/repository";
+    const topic = hub.conversations.create("Writing", false, { kind: "repository", repository }).id;
+    const ticket = await agreed(link, topic);
+    expect(ticket).toMatchObject({ state: "working", conversation: topic, repository: null });
+    expect(run.sent.filter((message) => message.type === "work.task")).toMatchObject([{ task: { ticket: ticket.id } }]);
+    run.show(ticket.id, 1, { kind: "delivered", text: "A draft.", files: [], report });
+    expect(entries(topic, repository).at(-1)).toMatchObject({ kind: "delivery", text: "A draft." });
+    expect(entries(topic)).toEqual([]);
+    expect(hub.conversations.get(topic)?.repository).toBe(repository);
   });
 
-  it.each([undefined, "owner/repository"])("requires a start even for a legacy request concerning a repository (%s)", async (topicRepository) => {
+  it.each([undefined, "owner/repository", "owner/elsewhere"])("keeps a repository task in its original topic (%s) and waits for Start", async (topicRepository) => {
     const project = "owner/repository";
     const { link } = connectBrain();
     const run = connectRunner();
@@ -226,13 +231,11 @@ describe("light tasks", () => {
       scope.finish();
     }
     const request = turn(link, topic, [owner(topic, "处理仓库配置")]);
-    if (topicRepository !== undefined) {
-      expect((await request.call("start_light_task", { ...operation, project: "owner/elsewhere" })).isError).toBe(true);
-    }
-    expect((await request.call("start_light_task", { ...operation, mode: "transfer", project })).isError).toBe(false);
-    expect((await request.call("start_light_task", { ...operation, mode: "transfer", project })).isError).toBe(false);
+    const tool = topicRepository === "owner/elsewhere" ? "open_task_ticket" : "start_light_task";
+    expect((await request.call(tool, { ...operation, mode: "transfer", project })).isError).toBe(false);
+    expect((await request.call(tool, { ...operation, mode: "transfer", project })).isError).toBe(false);
     request.finish();
-    expect(hub.conversations.get(topic)?.repository?.toLowerCase()).toBe(project);
+    expect(hub.conversations.get(topic)?.repository?.toLowerCase()).toBe(topicRepository);
     expect(run.sent.some((message) => message.type === "work.task")).toBe(false);
     const cards = hub.chains.cards();
     expect(cards).toHaveLength(1);
@@ -252,8 +255,8 @@ describe("light tasks", () => {
     expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
     expect(run.sent.filter((message) => message.type === "work.message")).toMatchObject([{ ticket: started, from: "owner", text: "Search" }]);
     run.show(started, 1, { kind: "delivered", text: "Configuration checked.", files: [], report });
-    expect(entries(topic, project).at(-1)).toMatchObject({ kind: "delivery", text: "Configuration checked." });
-    expect(entries(topic)).toEqual([]);
+    expect(entries(topic, topicRepository).at(-1)).toMatchObject({ kind: "delivery", text: "Configuration checked." });
+    expect(hub.conversations.get(topic)?.repository?.toLowerCase()).toBe(topicRepository);
     expect(await (await get("/api/tickets")).json()).toEqual({ tickets: [] });
     expect(hub.waiting.cards()).toEqual([]);
   });

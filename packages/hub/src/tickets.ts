@@ -214,7 +214,7 @@ export type GiveUpOutcome =
 export interface TicketWrites {
   get(id: number): Ticket | undefined;
   topic(id: number): string;
-  activateTaskTopic(topic: string, project: string | undefined): boolean;
+  activateFlowTopic(topic: string, project: string | undefined): boolean;
   open(request: TicketToOpen): number;
   requirePhone(id: number): void;
   setIssues(id: number, issues: readonly TicketIssue[]): void;
@@ -269,7 +269,6 @@ export interface TicketService {
   rounds(id: number): TicketRound[];
   switches(id: number): TicketSwitch[];
   task(id: number): TicketTask | undefined;
-  taskTopicAllows(topic: string, project: string | undefined): boolean;
   scheduleForTurn: ReturnType<typeof scheduleAccess>["forTurn"];
   repairRecord(id: number): RepairRecord | undefined;
   lineage(id: number): Ticket[];
@@ -651,22 +650,20 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const lastCode = connection.prepare("SELECT code FROM tickets WHERE code_date = ? ORDER BY code DESC LIMIT 1");
   const resolveTopic = createTopicResolver(options.database);
   const noTopicMerge = "NOT EXISTS (SELECT 1 FROM topic_merges WHERE source = conversations.id OR destination = conversations.id)";
-  const noConflictingTickets = "NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND light IS NULL AND coalesce(repository, project) IS NOT ? COLLATE NOCASE)";
+  const noConflictingTickets = "NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND form = 'code' AND repository IS NOT ? COLLATE NOCASE)";
   const claimTopic = connection.prepare(
     `UPDATE conversations SET repository = ?, needs_repository = 0
      WHERE id = ? AND system = 0 AND merged_into IS NULL AND repository IS NULL AND needs_classification = 0
      AND ${noTopicMerge} AND ${noConflictingTickets}`,
   );
-  const taskTopicScope = `id = ? AND system = 0 AND merged_into IS NULL
+  const flowTopicScope = `id = ? AND system = 0 AND merged_into IS NULL
      AND ${noTopicMerge} AND (
        (repository IS NULL AND needs_repository = 0)
        OR repository = ? COLLATE NOCASE
      )`;
-  const taskTopic = connection.prepare(`SELECT 1 FROM conversations WHERE topic_state = 'active' AND ${taskTopicScope}`);
-  const activateTaskTopic = connection.prepare(
-    `UPDATE conversations SET topic_state = 'active', activity_at = max(activity_at, ?), updated_at = ? WHERE ${taskTopicScope}`,
+  const activateFlowTopic = connection.prepare(
+    `UPDATE conversations SET topic_state = 'active', activity_at = max(activity_at, ?), updated_at = ? WHERE ${flowTopicScope}`,
   );
-  const taskTopicAllows = (topic: string, project: string | undefined): boolean => taskTopic.get(topic, project ?? null) !== undefined;
   const changeTopicHistory = connection.prepare("UPDATE topic_history_revision SET revision = revision + 1");
   const insertTaskNotice = connection.prepare(`
     INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, provider, body, prompt, taken, created_at, stream_seq)
@@ -1073,7 +1070,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       if (topic === undefined) {
         return openTopic(request.title.zh.trim(), repository);
       }
-      if (request.directDelivery === undefined && repository !== null && claimTopic.run(repository, topic, repository).changes > 0) {
+      if (formOf(request) === "code" && repository !== null && claimTopic.run(repository, topic, repository).changes > 0) {
         changeTopicHistory.run();
         changedTopics.add(topic);
         worked.add(repository);
@@ -1095,9 +1092,6 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       check(request);
       const run = turn === undefined ? undefined : scheduled.forTurn(turn);
       if (run !== undefined && !run.authorized) throw new TicketWriteRefused("This scheduled run can no longer open work.");
-      if (request.directDelivery !== undefined && (request.conversation === undefined || !taskTopicAllows(request.conversation, request.project))) {
-        throw new TicketError("A task needs an active daily topic or a topic for its project.");
-      }
       const now = clock.now();
       const date = ticketDate(dayFormatter, now);
       const code = codeAfter(TicketCode.optional().parse(lastCode.get(date)?.code));
@@ -1150,9 +1144,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     };
     const writes: TicketWrites = {
       get,
-      activateTaskTopic: (topic, project) => {
+      activateFlowTopic: (topic, project) => {
         const now = clock.now();
-        if (activateTaskTopic.run(now, now, topic, project ?? null).changes === 0) return false;
+        if (activateFlowTopic.run(now, now, topic, project ?? null).changes === 0) return false;
         changedTopics.add(topic);
         return true;
       },
@@ -1739,7 +1733,6 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       return ticket === undefined ? undefined : { ticket, moves: movesOf(id), attempts: selectAttempts.all(id).map(workStatusOf), rounds: selectRounds.all(id).map(roundOf), switches: selectSwitches.all(id).map(switchOf) };
     },
     task: taskOf,
-    taskTopicAllows,
     scheduleForTurn: scheduled.forTurn,
     repairRecord: (id) => {
       const row = selectRepairOf.get(id);

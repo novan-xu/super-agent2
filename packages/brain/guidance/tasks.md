@@ -33,7 +33,8 @@
   Tell the owner where to press 开始 for project work, or which earlier chain authorizes it.
   A confirmed schedule starts its own work at turn end.
   Never open a second deployment for a batch that owns deployment.
-- For work unrelated to a project, omit both fields and start as soon as the owner agrees in a daily topic.
+- For work unrelated to a project, omit both fields and start as soon as the owner agrees in the current topic.
+  Every topic can host any task, including a task for another project.
   Clarify missing scope first.
   Acknowledge in one Chinese line that the result comes back here and mention any wait for the requested machine or provider.
 - For a local project, set `workstream` to the workstream the work belongs to.

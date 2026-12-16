@@ -145,6 +145,20 @@ describe("local folder projects", () => {
     expect(mac.sent.filter((message) => message.type === "projects.set").at(-1)).toEqual({ type: "projects.set", projects: [{ id: project.id, path }] });
   });
 
+  it("starts daily writing from a local project topic without claiming its project", async () => {
+    const project = await create();
+    const topic = hub.conversations.create("Notes", false, { kind: "repository", repository: project.id }).id;
+    const pc = connect("pc", "win32");
+    const request = turn(connectBrain(), topic, "Write a greeting");
+    const result = await request.call("open_task_ticket", { ...writing, kind: "writing", task: "Write a greeting.", ownerEngine: "codex" });
+    expect(result.isError, result.text).toBe(false);
+    request.finish();
+    await hub.chains.idle();
+    expect(hub.tickets.list()).toMatchObject([{ conversation: topic, state: "working", repository: null }]);
+    expect(tasksTo(pc.sent)).toHaveLength(1);
+    expect(hub.conversations.get(topic)?.repository).toBe(project.id);
+  });
+
   it("dispatches a task of a local project only to a machine that reaches its folder", async () => {
     const project = await create();
     const mac = connect("mac", "darwin");

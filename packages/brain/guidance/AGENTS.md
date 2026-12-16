@@ -29,10 +29,10 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Use the current topic's seed and board changes to continue the owner's work.
   Treat quotes and earlier replies and tool results as context from their original turns.
 - When answering here, file in the current topic even when the work has another repository or none.
-  For a task about repository secrets or service configuration, prefer the matching code topic when available.
+  Keep non-code work, messages, questions and results in the requesting topic, even for another project's operations.
+  Never hand over or assign a topic just because of a task's project.
 - Assign a daily topic to a repository when it clearly concerns that repository and its tickets allow the move.
-  Filing a ticket with a project can assign an eligible daily or pending code topic.
-  If existing work conflicts, hand over to a matching repository topic when allowed.
+  Only filing code work can claim an eligible daily or pending code topic.
 - When the hub flags an automatic title and you answer here, set a short descriptive title in the owner's language in the same turn.
   Update a title you set when the subject clearly changes.
 - Hand over when the owner explicitly asks to move the message or a routing note shows that it clearly continues another topic.
@@ -78,7 +78,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Read `tasks.md` and use `open_task_ticket` for all worker work that does not change a repository.
   Set `project` for local work and repository operations including secrets, service parameters and untracked configuration, or `repository` for a checkout.
   Tell the owner that project work waits for 开始 unless a confirmed schedule, flow or started batch authorizes it.
-  Start daily writing, research, Agent_wring ingestion and machine or phone work on agreement in the current conversation.
+  Start daily writing, research, Agent_wring ingestion and machine or phone work on agreement in the current topic, including repository and local project topics.
+  Choose the task project from the work itself, independently of the topic.
   Use `answer_worker` for an answer in the topic to a pending worker question.
   Answers submitted on a question card go straight to the worker.
 - Read `deployment.md` when filing work that needs deployment or when the owner asks to deploy.

@@ -5692,9 +5692,12 @@ Assuming a valid account from the installed executable could route a job to a si
 
 - **Chosen** — Advertise one task tool and one worker answer tool, accepting the old names for existing callers.
   Preserve the stored delivery settings and in-flight attempts.
+  Accept any task in the requesting topic and keep messages, questions and delivery there.
+  Only code tickets participate in automatic claims and topic reassignment checks.
   Show recent completions on the board and keep the complete record in history.
   Queue a card reply with its owner message in one transaction and bind it to the active attempt.
 - **Why** — A project association determines authorization even when no checkout is involved.
+  A topic can contain everyday requests and operations for several projects without changing its own placement.
   The same card works for daily work and project work, and replaying an answer cannot resume another attempt.
 - **Other options** — Removing old tool names immediately would break existing instructions.
   Requiring a brain turn for every card reply would delay delivery and could send a reply to the wrong worker in a busy topic.

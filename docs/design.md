@@ -187,14 +187,14 @@ A worker does the same, decided by the hub.
   Each topic belongs to one project or to 日常.
   A new topic from 代码 may temporarily have no repository while it waits for the owner to name one.
   It stays in 代码 while it waits.
-  Operations for a single repository belong to its topics in 代码, including secrets, service parameters and configuration.
+  A topic can host non-code work for any project, including tasks without a project.
   Confirmed memory, tickets and the topic board are shared across projects.
 - A new ticket stays in its filing topic, following any completed topic merge to its destination.
-  Filing repository work in a daily topic moves the topic into that repository when all linked tickets belong to it and the topic passes the claim checks.
-  Both a checkout repository and a related project count toward these checks.
+  Filing code work in a daily topic moves the topic into that repository when all linked code tickets belong to it and the topic passes the claim checks.
+  Non-code work never claims a topic or blocks reassignment, including when the task needs a checkout.
   Otherwise the topic keeps its repository or stays in 日常.
-  The brain may assign a repository to a daily or pending topic, including another topic at the owner's request; System, merged topics, pending merges and conflicting tickets are refused.
-  A repository topic without repository tickets can move to 日常.
+  The brain may assign a repository to a daily or pending topic, including another topic at the owner's request; System, merged topics, pending merges and conflicting code tickets are refused.
+  A repository topic without code tickets can move to 日常.
   Each move updates the page live.
 - Every worker task has a card in 工单 and a detail view with its worker log.
   The board groups work by its checkout repository or related project and puts unassociated work under 日常.
@@ -485,7 +485,9 @@ In a local project each workstream has its own row and runs one task at a time, 
 A batch owns its deployment when configured, and the brain skips a separate deployment in that case.
 An independent deployment such as a peer update requires its own start.
 
-Daily work without a project starts on agreement in the conversation.
+Daily work without a project starts on agreement in the current topic, including repository and local project topics.
+The task's project determines its start rule and board grouping independently of the topic.
+Messages, questions and results stay in the requesting topic.
 Examples include writing, research, Agent_wring ingestion and routine machine or phone operations.
 The hub requires an owner message in the active turn for immediate work and deduplicates identical requests in that turn.
 The worker waits for a compatible machine and provider, honoring explicit owner pins.

@@ -77,6 +77,14 @@ function openTicket(running: Hub, conversation?: string, repository: string | nu
   });
 }
 
+function openCodeTicket(running: Hub, conversation: string, repository: string) {
+  const title = { en: "Update the service", zh: "更新服务" };
+  return running.tickets.open({
+    conversation, repository, kind: "feature", title, summary: title,
+    issues: [{ repository, number: 1, url: `https://github.com/${repository}/issues/1`, title, summary: title }],
+  });
+}
+
 function brainToken(): string {
   return readFileSync(join(dataDir, "brain.token"), "utf8").trim();
 }
@@ -619,7 +627,7 @@ describe("the topic stream", () => {
     const first = StreamEntry.parse(await firstResponse.json());
     expect(first.topic).toMatchObject({ title: "First", repository: null });
     const second = running.conversations.create();
-    expect(openTicket(running, second.id, "owner/project").conversation).toBe(second.id);
+    expect(openCodeTicket(running, second.id, "owner/project").conversation).toBe(second.id);
     const secondEntry = StreamEntry.parse(await (await streamRequest(running, "", { text: "Second", topic: second.id })).json());
     expect(secondEntry.topic).toEqual({ id: second.id, title: "Second", repository: "owner/project" });
     clock.advance(-10);
@@ -687,7 +695,7 @@ describe("the topic stream", () => {
     expect(running.conversations.stream(undefined, undefined, null).entries.map(({ topic }) => topic.id)).not.toContain(pending?.topic.id);
     expect(openTicket(running, pending?.topic.id).conversation).toBe(pending?.topic.id);
     expect(openTicket(running, daily, "owner/project").conversation).toBe(daily);
-    expect(running.conversations.get(daily)?.repository).toBe("owner/project");
+    expect(running.conversations.get(daily)?.repository).toBeNull();
   });
 
   it.each(["automatic", "reviewed"] as const)("reopens a topic archived an hour earlier through an %s send", async (send) => {
@@ -1041,7 +1049,7 @@ describe("the topic stream", () => {
 
   it("persists topic ownership for old tickets and repairs, and routes new-model notices into one System topic", async () => {
     const running = await start();
-    const topic = running.conversations.create();
+    const topic = running.conversations.create("Project", false, { kind: "repository", repository: "owner/project" });
     const original = openTicket(running, topic.id, "owner/project");
     const unrelated = running.conversations.create();
     const conflicting = openTicket(running, topic.id, "owner/other");
@@ -1444,7 +1452,7 @@ describe("topic corrections and archive policy", () => {
     expect(hub.conversations.entries(project)).toEqual([]);
   });
 
-  it("claims daily conversations for repository tickets unless existing tickets conflict", async () => {
+  it("only lets code tickets claim daily conversations, even with existing tasks", async () => {
     const hub = await start();
     const service = hub.conversations;
     const topic = service.create().id;
@@ -1454,8 +1462,9 @@ describe("topic corrections and archive policy", () => {
     openTicket(hub, conflict);
     const { socket, received } = await pageSocket(hub);
     const revision = service.historyRevision();
-    const ticket = openTicket(hub, topic, "owner/project");
     const other = openTicket(hub, conflict, "owner/project");
+    expect(service.historyRevision()).toBe(revision);
+    const ticket = openCodeTicket(hub, topic, "owner/project");
     expect(ticket.conversation).toBe(topic);
     expect(other.conversation).toBe(conflict);
     expect(service.get(conflict)?.repository).toBeNull();
@@ -1476,7 +1485,8 @@ describe("topic corrections and archive policy", () => {
     const entry = service.send(topic, "Project discussion")!;
     const conflict = service.create().id;
     openTicket(hub, conflict);
-    const repositoryTopic = openTicket(hub, undefined, "owner/project").conversation!;
+    const repositoryTopic = service.create().id;
+    openCodeTicket(hub, repositoryTopic, "owner/project");
     const merged = service.create().id;
     hub.database.connection.prepare("UPDATE conversations SET merged_into = ? WHERE id = ?").run(topic, merged);
     const system = service.tell(null, "System notice", "System prompt");
@@ -1493,7 +1503,7 @@ describe("topic corrections and archive policy", () => {
     expect(service.get(topic)?.repository).toBe("owner/project");
     expect(service.stream(undefined, undefined, { kind: "repository", repository: "owner/project" }).entries).toContainEqual(expect.objectContaining({ entry: expect.objectContaining({ id: entry.id }) }));
     await until(() => received.some((message) => message.type === "conversation" && message.conversation.id === topic && message.conversation.repository === "owner/project"), socket);
-    expect((await call(conflict, "owner/project")).content[0]?.text).toContain("tickets");
+    expect(await call(conflict, "owner/project")).toMatchObject({ isError: false });
     expect((await call(merged, "owner/project")).content[0]?.text).toContain("Merged");
     expect((await call(system, "owner/project")).content[0]?.text).toContain("System");
     expect((await call(repositoryTopic, null)).content[0]?.text).toContain("tickets");

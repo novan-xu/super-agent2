@@ -239,9 +239,6 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     if (turn !== undefined) {
       tickets.versions.requireActive(turn);
       if (daily && schedule === undefined && !owner.turnAfter(turn, 0)) return refuse("daily work requires an owner message in this turn.");
-      if (repository === null && !tickets.taskTopicAllows(turn.conversation, request.project)) {
-        return refuse("use an active daily topic or a topic matching the project.");
-      }
     }
     const key = turn === undefined ? undefined : createHash("sha256").update(JSON.stringify([turn.conversation, turn.id, request])).digest("hex");
     const previous = key === undefined ? undefined : openedByTurn.get(key);

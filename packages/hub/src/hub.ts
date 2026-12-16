@@ -306,9 +306,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   });
   adoptions = createLocalProjectAdoptions({
     database, clock, tickets, localProjects,
-    topicFor: (project, name, turn) => turn !== undefined && tickets.taskTopicAllows(turn.conversation, project)
-      ? turn.conversation
-      : conversations.create(`接管 ${name}`, false, { kind: "repository", repository: project }).id,
+    topicFor: (project, name, turn) => turn?.conversation
+      ?? conversations.create(`接管 ${name}`, false, { kind: "repository", repository: project }).id,
     message: (ticket, body, from) => work?.message(ticket, body, from) ?? { ok: false },
   });
   const adoptionService = adoptions;

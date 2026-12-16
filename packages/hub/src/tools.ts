@@ -711,7 +711,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
     {
       name: "open_task_ticket",
       title: "Open a task ticket",
-      description: "Open non-code work. Daily work starts immediately on owner agreement. Set project for repository operations including secrets or configuration and for local projects, or repository for a checkout. Project work waits for 开始. Confirmed schedules start at turn end.",
+      description: "Open non-code work in this topic regardless of its project. Never move the topic for a task. Daily work starts immediately on owner agreement. Set project for repository operations including secrets or configuration and for local projects, or repository for a checkout. Project work waits for 开始. Confirmed schedules start at turn end.",
       inputSchema: {
         type: "object",
         properties: {

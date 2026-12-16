@@ -201,7 +201,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       for (const node of definition.graph.nodes) {
         if (previous === undefined && node.kind === "input" && node.source.type === "flow-history") inputs[node.id] = history?.(flow) ?? "{}";
       }
-      const topic = flows.topicOf(flow, (candidate) => writes.activateTaskTopic(candidate, detail.project ?? undefined));
+      const topic = flows.topicOf(flow, (candidate) => writes.activateFlowTopic(candidate, detail.project ?? undefined));
       const bundles = modules?.(definition) ?? [];
       const id = writes.open({
         form: "task", directDelivery: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }),
