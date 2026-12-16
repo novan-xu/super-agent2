@@ -111,8 +111,8 @@ export function createMailIntake(options: MailIntakeOptions) {
   const stall = db.prepare("UPDATE mail_cursors SET stalled = 1 WHERE mailbox = ? AND stalled = 0 RETURNING mailbox");
   const advance = db.prepare(`UPDATE mail_cursors SET cursor = ?, floor = ?, width = ?, progress_at = ?,
     failed = 0, timeouts = 0, stalled = 0 WHERE mailbox = ?`);
-  const insert = db.prepare(`INSERT INTO mail_messages (mailbox, message, received_at, sender, subject, snippet)
-    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(mailbox, message) DO NOTHING`);
+  const insert = db.prepare(`INSERT INTO mail_messages (mailbox, message, received_at, sender, subject, snippet, provider_link)
+    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(mailbox, message) DO NOTHING`);
   const running = new Map<string, Promise<void>>();
   let stopped = false;
   let cancel: (() => void) | undefined;
@@ -131,7 +131,7 @@ export function createMailIntake(options: MailIntakeOptions) {
       mailTransaction(db, () => {
         for (const raw of page) {
           const mail = incoming(raw, own, from, until);
-          if (mail !== undefined) insert.run(mailbox.id, mail.id, mail.timestamp, mail.sender, mail.subject, mail.snippet);
+          if (mail !== undefined) insert.run(mailbox.id, mail.id, mail.timestamp, mail.sender, mail.subject, mail.snippet, mail.link);
         }
       });
     }

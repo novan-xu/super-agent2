@@ -77,12 +77,13 @@ export const FlowInputSource = z.discriminatedUnion("type", [
 ]);
 export type FlowInputSource = z.infer<typeof FlowInputSource>;
 
+export const LarkSettings = z.strictObject({ title: z.string().trim().min(1).max(200).optional(), channel: z.enum(["mail", "briefing", "automation"]).optional() });
 export const FlowOutputDestination = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("source-write-back"), name: LocalSourceName }),
   z.strictObject({ type: z.literal("project-path"), path: FlowWorkPath }),
   z.strictObject({ type: z.literal("transfer") }),
   z.strictObject({ type: z.literal("topic") }),
-  z.strictObject({ type: z.literal("lark"), title: z.string().trim().min(1).max(200).optional() }),
+  LarkSettings.extend({ type: z.literal("lark") }),
   z.strictObject({ type: z.literal("mail-draft"), to: z.string().trim().min(1).max(320).optional(), subject: z.string().trim().min(1).max(200).optional() }),
   z.strictObject({ type: z.literal("issue"), repository: RepositoryName.optional(), title: z.string().trim().min(1).max(200).optional() }),
   z.strictObject({ type: z.literal("proposals") }),
@@ -320,10 +321,13 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
   if (brain !== undefined) {
     const agents = graph.nodes.filter((node) => node.kind === "agent");
     const triggers = graph.nodes.filter((node) => node.kind === "trigger");
-    const others = graph.nodes.filter((node) => node.kind === "input" || node.kind === "script" || node.kind === "check" || node.kind === "approval" || node.kind === "module" || (node.kind === "output" && node.destination.type !== "topic"));
+    const lark = graph.nodes.filter((node) => node.kind === "output" && node.destination.type === "lark");
+    const wired = lark.every((output) => graph.edges.some((edge) => edge.to.node === output.id && edge.from.node === brain.id &&
+      flowOutputs(brain).some((port) => port.name === edge.from.port && port.kind === "text")));
+    const others = graph.nodes.filter((node) => node.kind === "input" || node.kind === "script" || node.kind === "check" || node.kind === "approval" || node.kind === "module" || (node.kind === "output" && node.destination.type !== "topic" && node.destination.type !== "lark"));
     const timed = triggers.length === 1 && triggers[0]!.kind === "trigger" && ["cron", "once", "service"].includes(triggers[0]!.trigger.type);
-    if (agents.length !== 1 || others.length > 0 || (options.runnable === true && !timed) || triggers.length > 1) {
-      problems.push({ rule: "brain-flow", node: brain.id, message: "A step the brain runs makes a scheduled flow: one cron, one-time or service trigger, that one agent step and outputs to the flow's topic only." });
+    if (agents.length !== 1 || lark.length > 1 || !wired || others.length > 0 || (options.runnable === true && !timed) || triggers.length > 1) {
+      problems.push({ rule: "brain-flow", node: brain.id, message: "A step the brain runs makes a scheduled flow: one cron, one-time or service trigger, that one agent step and topic outputs and at most one Lark output connected to the brain's text." });
     }
   }
   return problems;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LarkSettings } from "./flows.js";
 import { ConversationId, MessageId } from "./conversations.js";
 import { ProjectName, RepositoryName } from "./repositories.js";
 import { TicketId, TicketState } from "./tickets.js";
@@ -19,6 +20,7 @@ export const ScheduleFields = z.strictObject({
   instruction: z.string().trim().min(1).max(12_000),
   repository: RepositoryName.optional(),
   machine: z.string().trim().min(1).max(100).optional(),
+  lark: LarkSettings.optional(),
   recurrence: ScheduleRecurrence,
 });
 export type ScheduleFields = z.infer<typeof ScheduleFields>;

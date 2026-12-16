@@ -19,7 +19,7 @@ export function recurrenceOfTrigger(trigger: FlowTrigger): ScheduleRecurrence | 
 
 export function scheduleDefinition(fields: ScheduleFields): FlowDefinition {
   const trigger = triggerOfRecurrence(fields.recurrence);
-  return {
+  const definition: FlowDefinition = {
     title: fields.title,
     graph: {
       nodes: [
@@ -33,6 +33,11 @@ export function scheduleDefinition(fields: ScheduleFields): FlowDefinition {
       edges: [{ from: { node: scheduleNodes.step, port: "answer" }, to: { node: scheduleNodes.output, port: "answer" } }],
     },
   };
+  if (fields.lark) {
+    definition.graph.nodes.push({ id: "lark", kind: "output", title: "发到 Lark", destination: { type: "lark", ...fields.lark }, inputs: [{ name: "answer", kind: "text" }] });
+    definition.graph.edges.push({ from: { node: scheduleNodes.step, port: "answer" }, to: { node: "lark", port: "answer" } });
+  }
+  return definition;
 }
 
 export function scheduleOfDefinition(definition: FlowDefinition, project: string | null): ScheduleFields | undefined {
@@ -41,9 +46,11 @@ export function scheduleOfDefinition(definition: FlowDefinition, project: string
   const trigger = definition.graph.nodes.find((node): node is Extract<FlowNode, { kind: "trigger" }> => node.kind === "trigger");
   const recurrence = trigger === undefined ? undefined : recurrenceOfTrigger(trigger.trigger);
   if (step === undefined || recurrence === undefined) return undefined;
+  const output = definition.graph.nodes.find((node) => node.kind === "output" && node.destination.type === "lark");
   const repository = project !== null && RepositoryName.safeParse(project).success ? project : undefined;
   return {
     title: definition.title,
+    ...(output?.kind === "output" && output.destination.type === "lark" ? { lark: { title: output.destination.title, channel: output.destination.channel } } : {}),
     instruction: step.prompt.slice(0, 12_000),
     ...(repository === undefined ? {} : { repository }),
     ...(step.machine === undefined ? {} : { machine: step.machine }),
