@@ -2417,6 +2417,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (!options.includes("指定 mac-mini") || !options.includes("指定 Claude Code")) {
         issues.push("Start card is missing the pinned machine or engine label");
       }
+      if (!(await dialog.textContent())?.includes("大脑选择 · 巡检记录保存在这台 Mac 上。")) {
+        issues.push("Start card is missing the brain's machine choice and reason");
+      }
       if (!(await dialog.locator(".wb-start-plan").textContent())?.includes("发布复核后的巡检记录")) {
         issues.push("Start card is missing a later dependent ticket");
       }

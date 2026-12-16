@@ -35,6 +35,7 @@ function Choice({ card, busy, choose }: { readonly card: Card; readonly busy: bo
   const options = choiceOptions(card);
   const { choice } = card;
   const id = `choice-${card.ticket.id}`;
+  const pinnedMachine = card.ticket.machinePinned || (choice.by.machine === "brain" && card.ticket.brainMachine?.constraint === "hard");
   const owned = (field: "machine" | "engine" | "model" | "effort") => (choice.by[field] === "owner" ? "ui-native-select start-owned" : "ui-native-select");
   return (
     <div className="wcard-where">
@@ -51,7 +52,7 @@ function Choice({ card, busy, choose }: { readonly card: Card; readonly busy: bo
           {choice.machine === null ? <option value="" /> : null}
           {options.machines.map((name) => (
             <option key={name} value={name}>
-              {card.ticket.machinePinned === true && name === choice.machine ? text("chains.pinned", { value: name }) : name}
+              {pinnedMachine && name === choice.machine ? text("chains.pinned", { value: name }) : name}
             </option>
           ))}
         </select>
