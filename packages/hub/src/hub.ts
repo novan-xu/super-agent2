@@ -871,7 +871,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         : createPushService({ database, clock, settings: config.vapid, fetch: options.pushFetch ?? fetch, waiting, allowed: (category) => current.pushCategories()[category] });
     if (appGateway !== undefined && mailEnabled) {
       const report = options.report ?? ((line: string) => process.stderr.write(`${line}\n`));
-      mailTriage = createMailTriage({ database, clock, conversations, push, filter: options.mailFilter ?? codexMailFilter(process.cwd(), environment), memory: () => memories.list().map(({ text }) => text).join("\n"), ticker: options.mailTriageTicker, report });
+      mailTriage = createMailTriage({ inbox: environment.HUB_LARK_INBOX, database, clock, conversations, push, filter: options.mailFilter ?? codexMailFilter(process.cwd(), environment), memory: () => memories.list().map(({ text }) => text).join("\n"), ticker: options.mailTriageTicker, report });
       mailIntake = createMailIntake({
         database, clock, gateway: appGateway, ownerEmail, ticker: options.mailPollTicker, report,
         writeNotice: mailTriage.writeNotice, changed: () => { settingsChanged(); mailTriage?.pump(); },

@@ -1077,7 +1077,7 @@ Each mailbox advances independently, so a slow connector can leave other mailbox
 
 A timeout narrows that mailbox's next time slice down to one minute.
 After three timeouts on the same minute, the hub checks the following minute before it skips anything.
-When the following minute reads successfully, the hub moves past the bad minute and posts the mailbox and skipped time range in 邮件.
+When the following minute reads successfully, the hub moves past the bad minute and reports the mailbox and skipped time range through the mail reminder channel.
 A mailbox without progress for one hour gets one stalled notice during that incident.
 设置 → 连接 shows each mailbox's intake status.
 
@@ -1090,7 +1090,7 @@ Kept messages with the same sender address and kind in one batch are merged dete
 Merged envelopes are marked checked and cleared like ignored mail, and the representative retains its group information through review retries.
 Ignored envelopes are marked checked and their sender, subject and snippet are cleared.
 A failed or invalid filter answer leaves the batch queued with exponential backoff capped at one hour, and never sends it unfiltered to the brain.
-After three failures the hub posts one notice in 邮件 without a push, followed by one recovery notice when filtering succeeds.
+After three failures the hub sends one mail alert, followed by one recovery notice when filtering succeeds.
 
 The historical dry run uses the same filter against connected mailboxes without a hub database, cursor changes, notices or brain turns.
 It reports each decision, its representative when merged, group counts and per-mailbox merge totals for owner review before deployment.
@@ -1103,12 +1103,17 @@ Their hub tools are limited to reading messages in the current batch and reporti
 The brain reads bodies only for mail that may need attention.
 The hub keeps unfinished mail queued for retry and clears the private prompt when that review attempt ends.
 
-An actionable result goes to the 日常 topic 邮件 with the sender, subject, requested action, any deadline and whether a reply is worthwhile.
+The brain writes one short Simplified Chinese paragraph per actionable message or group, starting with who and what happened and giving conditional advice, deadlines and reply guidance.
+Grouped reminders include the count and New York time range.
+The hub removes model links and addresses and only appends credential-free HTTPS message links supplied by the provider on known Gmail and Outlook hosts.
+Sender authentication is unavailable, so the hub excludes third-party links.
+The hub delivers a single Lark inbox file on channel `mail` per summary, keyed by the ordered message row IDs, with a short title for one item or a count for several.
+Intake and filter notices use the same channel.
 Routine mail produces no notice.
 The hub batches ordinary summaries at most once every 30 minutes, with a separate immediate path for mail the brain marks time-critical.
-Each published summary sends one generic push with the number of actionable messages and a link to 邮件.
+Only a missing or failed inbox handoff routes the notice to the 日常 topic 邮件 with a generic push.
 The lock-screen push contains no sender, subject or message content.
-When the owner follows up on a summary, the brain can locate the message by its mailbox, sender and subject.
+For follow-up in any topic, `mail_reminders` returns the retained mailbox, message ID, sender, subject, group count and timestamps to an active private app turn without storing mail bodies.
 
 ## Tests
 

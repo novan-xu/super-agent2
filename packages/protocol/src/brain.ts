@@ -43,7 +43,7 @@ export function isPrivateAppTool(name: string): name is (typeof privateAppTools)
 
 export function isPrivateAppToolEvent(name: string): boolean {
   const tool = name.replace(/^(?:mcp__hub__|hub\.)/, "");
-  return tool === "report_mail_triage" || isPrivateAppTool(tool) || isTodoTool(tool);
+  return tool === "mail_reminders" || tool === "report_mail_triage" || isPrivateAppTool(tool) || isTodoTool(tool);
 }
 
 const BrainQuote = z.object({

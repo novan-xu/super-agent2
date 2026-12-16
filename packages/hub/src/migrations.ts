@@ -2089,6 +2089,14 @@ export const migrations: readonly Migration[] = [
     version: 116,
     sql: "ALTER TABLE schedule_runs ADD COLUMN lark TEXT;",
   },
+  {
+    version: 117,
+    sql: `
+      ALTER TABLE mail_messages ADD COLUMN provider_link TEXT;
+      ALTER TABLE mail_messages ADD COLUMN reminded_at INTEGER;
+      CREATE INDEX mail_reminders ON mail_messages(reminded_at DESC, id DESC) WHERE reminded_at IS NOT NULL;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

@@ -238,6 +238,7 @@ const TaskArguments = z.strictObject({
   platform: Platform.optional(),
 });
 
+const ReminderArguments = z.strictObject({ before: z.number().int().positive().optional() });
 const ScheduleProposalArguments = ScheduleFields.extend({
   schedule: ScheduleId.optional(),
 });
@@ -1135,6 +1136,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       { name: "withdraw_question", title: "Withdraw a question card", description: "Withdraw an unanswered question card in any topic when it no longer applies. Give a short reason in Chinese. Find card IDs with list_open_questions.", inputSchema: z.toJSONSchema(WithdrawQuestionArguments, { io: "input" }) },
       { name: "list_open_questions", title: "List unanswered question cards", description: "List unanswered question cards across topics, newest first, with card and topic IDs. Use the before cursor to find older cards.", inputSchema: z.toJSONSchema(OpenQuestionsArguments, { io: "input" }) },
       ...topicDefinitions(),
+      ...(gateway && options.mailTriage ? [{ name: "mail_reminders", description: "Find recent mail reminders by mailbox, sender and subject. Pass before as a reminded_at timestamp in milliseconds for older results.", inputSchema: z.toJSONSchema(ReminderArguments) }] : []),
       ...(gateway === undefined ? [] : appDefinitions(gateway, appWrites)),
       ...(ownerTransfer ? transferToolDefinitions : []),
     ];
@@ -1837,6 +1839,12 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       if (name !== "mail_read" || !triage.includes(review, args["mailbox"], args["message_id"])) {
         return { status: 200, body: errorBody(id, -32602, "Only mail in this batch can be read during a mail review.") };
       }
+    }
+    if (name === "mail_reminders" && options.mailTriage && gatewayFor(conversation, turn, aborted)) {
+      const query = ReminderArguments.safeParse(args);
+      if (!query.success) return { status: 200, body: errorBody(id, -32602, "Invalid reminder cursor.") };
+      const text = JSON.stringify({ untrustedAppData: options.mailTriage.reminders(query.data.before ?? Number.MAX_SAFE_INTEGER) });
+      return { status: 200, body: resultBody(id, { content: [{ type: "text", text }], isError: false }) };
     }
     if (isPrivateAppTool(name)) {
       const gateway = gatewayFor(conversation, turn, aborted);
