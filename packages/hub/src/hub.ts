@@ -956,6 +956,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       projectRepositories,
       ...(work === undefined ? {} : { work }),
       chains: chains.starter,
+      ...(chains.batches ? { batches: chains.batches } : {}),
       loop: failures,
       reviews,
       defaults,

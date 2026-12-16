@@ -38,22 +38,27 @@ describe("chain canvas actions", () => {
     const cards = [startCard(1, { ticket: { repository: "org/one" } }), startCard(2, { ticket: { repository: "org/two" } }), startCard(3, { ticket: { repository: null } }), startCard(4, { ticket: { repository: "org/one" }, choice: { missing: ["defaults"] } }), startCard(5, { startable: false })];
     const waiting = { ...initialWaiting, known: true, cards };
     const actions = { ...props.actions, start };
-    const button = () => host.querySelector<HTMLButtonElement>(".wb-toolbar .ui-button-variant-default");
+    const button = () => document.querySelector<HTMLElement>('[role="menu"] .wb-start-all');
+    const menu = () => act(async () => host.querySelector<HTMLButtonElement>('.wb-toolbar-actions [aria-haspopup="menu"]')!.click());
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={{ ...waiting, cards: [] }} actions={actions} />));
     expect(button()).toBeNull();
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} />));
+    await menu();
     expect(button()?.textContent).toContain("3");
     await act(async () => button()!.click());
     expect(start).toHaveBeenLastCalledWith(["start:1", "start:2", "start:3"], { "start:1": cards[0]!.fingerprint, "start:2": cards[1]!.fingerprint, "start:3": cards[2]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} repository="ORG/ONE" />));
+    await menu();
     expect(button()?.textContent).toContain("1");
     await act(async () => button()!.click());
     expect(start).toHaveBeenLastCalledWith(["start:1"], { "start:1": cards[0]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={waiting} actions={actions} repository={null} />));
+    await menu();
     await act(async () => button()!.click());
     expect(start).toHaveBeenLastCalledWith(["start:3"], { "start:3": cards[2]!.fingerprint });
     await act(async () => root.render(<CanvasWorkbench {...props} waiting={{ ...waiting, use: { "start:1": { step: "sending", verdict: null, failure: null } } }} actions={actions} />));
-    expect(button()?.disabled).toBe(true);
+    await menu();
+    expect(button()?.getAttribute("aria-disabled")).toBe("true");
   });
 
   it("keeps the repository dropdown and the board actions in separate groups without a phase legend", async () => {
@@ -62,7 +67,7 @@ describe("chain canvas actions", () => {
     const groups = [...host.querySelectorAll(".wb-toolbar > .canvas-hud")];
     expect(groups.map((group) => group.classList.contains("wb-toolbar-project") ? "project" : group.classList.contains("wb-toolbar-actions") ? "actions" : "other")).toEqual(["project", "actions"]);
     expect(groups[0]!.querySelector(".project-select")).not.toBeNull();
-    expect([...groups[1]!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["编排", "全部开始 1"]);
+    expect([...groups[1]!.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["历史", "编排", ""]);
     expect(host.querySelector(".wb-toolbar")?.textContent).not.toMatch(/等待|执行|验证|合并|通知/);
     expect(host.querySelector('.wb-toolbar [role="switch"]')).toBeNull();
     expect([...host.querySelectorAll(".wb-phases")].map((phases) => phases.getAttribute("aria-label"))).toContain("执行");
@@ -108,6 +113,7 @@ describe("workbench questions", () => {
     } } });
     await render(topic);
     expect(host.querySelector(".wb-owner h2")?.textContent).toBe("等你");
+    await act(async () => host.querySelector<HTMLButtonElement>(".board-need")!.click());
     await choose();
     await submit();
     expect(host.querySelector(".wb-owner")).toBeNull();
@@ -116,6 +122,7 @@ describe("workbench questions", () => {
   it("keeps a failed answer available for retry until the hub clears it", async () => {
     vi.spyOn(hubApi, "answerQuestions").mockResolvedValue({ ok: false, error: "network" });
     await render(topic);
+    await act(async () => host.querySelector<HTMLButtonElement>(".board-need")!.click());
     await choose();
     await submit();
     expect(host.querySelector('.wb-question [role="alert"]')?.textContent).toBe("提交失败，请刷新后重试");
@@ -123,4 +130,39 @@ describe("workbench questions", () => {
     await render({ ...topic, pendingQuestions: [] });
     expect(host.querySelector(".wb-owner")).toBeNull();
   });
+});
+
+it("opens a pending batch once across project filters and keeps its sibling lanes in the start plan", async () => {
+  const start = vi.fn();
+  const cards = [1, 2].map((id) => startCard(id, { ticket: { lane: { batch: "a001", late: false } } }));
+  await act(async () => root.render(<CanvasWorkbench {...props} tickets={[]} repository={null} waiting={{ ...initialWaiting, known: true, cards }}
+    actions={{ ...props.actions, start }} />));
+  const prompts = host.querySelectorAll<HTMLButtonElement>('.board-need[data-kind="start"]');
+  expect(prompts).toHaveLength(1);
+  await act(async () => prompts[0]!.click());
+  expect(host.querySelector(".wb-start-plan")?.textContent).toContain("工作 2");
+  await act(async () => host.querySelector<HTMLButtonElement>(".wb-dialog .ui-button-variant-default")!.click());
+  expect(start).toHaveBeenCalledWith(["start:1"], { "start:1": cards[0]!.fingerprint });
+});
+
+it("expands lanes, keeps the batch identity on moves and shows the integration result in history", async () => {
+  const move = vi.spyOn(hubApi, "moveLane").mockResolvedValue({ ok: false, error: "conflict" });
+  const batch = {
+    code: "a001", number: 2, repository: "org/one", title: "整理记录", urgent: true,
+    stage: "running" as const, blocked: false, finished: false, closer: null, deployment: null, deploymentState: null,
+    commit: null, merged: 0, total: 1, lanes: [{ id: 1, title: "巡检", late: true, state: "working" as const, waits: [],
+      issues: [{ number: 4, title: "核对", merged: false }], machine: "mini", engine: "codex" as const, update: "正在核对" }],
+  };
+  const board = { type: "board" as const, batches: [batch], work: [], deliveries: [] };
+  await act(async () => root.render(<CanvasWorkbench {...props} board={board} />));
+  await act(async () => host.querySelector<HTMLButtonElement>(".batch-row")!.click());
+  expect(host.querySelector(".batch-detail")?.textContent).toContain("正在核对");
+  await act(async () => host.querySelector<HTMLButtonElement>(".batch-move")!.click());
+  expect(move).toHaveBeenCalledWith(1, "a001");
+  expect(host.querySelector(".batch-lane [role=alert]")?.textContent).toContain("移动失败");
+  await act(async () => root.render(<CanvasWorkbench {...props} board={{ ...board, batches: [{ ...batch, finished: true,
+    commit: "aabbccdd0011", stage: "deployed", merged: 1, lanes: [{ ...batch.lanes[0]!, state: "merged" }] }] }} />));
+  expect(host.querySelector(".batch-row")).toBeNull();
+  expect(host.querySelector<HTMLDetailsElement>(".board-history")?.open).toBe(false);
+  expect(host.querySelector(".past-batch")?.textContent).toMatch(/aabbccdd.*已上线.*#4 核对/);
 });

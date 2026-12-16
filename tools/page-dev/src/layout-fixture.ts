@@ -595,7 +595,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     ["Make seed labels", "制作种子标签", 0],
     ["Improve seed search", "调整种子检索", 0],
   ]);
-  const forkThenMerge = graph(repositories[0], [
+  const forkThenMerge = graph(repositories[3], [
     ["Update the garden maintenance process", "更新花园维护流程"],
     ["Prepare the greenhouse checklist", "整理温室巡检表", 0],
     ["Complete the irrigation records", "补充灌溉记录", 0],
@@ -612,7 +612,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   pin(startCard, number);
   const publish = open(repositories[0], { en: "Publish the verified records", zh: "发布复核后的巡检记录" }, [startCard], true);
   pin(publish, number);
-  const inspection = open(repositories[0], { en: "Compare the inspection records", zh: "比对温室巡检记录" }, [], true);
+  const inspection = open(repositories[3], { en: "Compare the inspection records", zh: "比对温室巡检记录" }, [], true);
   hub.tickets.move(inspection, "working");
   seedOwnerActions(hub, detail, inspection, code);
   seedResolvedHold(hub, daily, now);
@@ -641,6 +641,48 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     seedFlows(hub, greenhouse.project.id, hub.tickets.topic(inspection)!);
   }
 
+  const db = hub.database.connection;
+  const seedBatch = (code: string, repository: string, zh: string, lanes: number[], urgent = false) => {
+    db.prepare("INSERT INTO batches(code, repository, title, urgent, state, created_at, started_at, ready) VALUES (?, ?, ?, ?, 'open', ?, ?, 1)")
+      .run(code, repository, JSON.stringify({ en: "Greenhouse maintenance", zh }), Number(urgent), now, now);
+    for (const id of lanes) {
+      db.prepare("INSERT OR REPLACE INTO batch_lanes(ticket_id, batch, late) VALUES (?, ?, ?)").run(id, code, Number(id === inspection));
+    }
+  };
+  const [integrated, running, waiting] = forkThenMerge as [number, number, number, number];
+  db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(detail);
+  db.prepare("UPDATE tickets SET state = 'merged', ended_at = ? WHERE id = ?").run(now, integrated);
+  db.prepare("UPDATE tickets SET state = 'working' WHERE id = ?").run(running);
+  db.prepare("UPDATE tickets SET state = 'waiting' WHERE id = ?").run(waiting);
+  db.prepare("UPDATE ticket_waits SET waits_for = ? WHERE ticket_id = ?").run(running, waiting);
+  for (const [id, title, report] of [[integrated, "同步维护计划", "已更新维护计划。"], [running, "核对设备清单", "正在检查温室设备记录。"], [waiting, "汇总用水量", "等待巡检表合回。"]] as const) {
+    db.prepare(`INSERT INTO ticket_issues(ticket_id,position,repository,number,url,title_en,title_zh,summary_en,summary_zh)
+      SELECT ticket_id,position+1,repository,?,url,title_en,?,summary_en,summary_zh FROM ticket_issues WHERE ticket_id=?`).run(++number, title, id);
+    db.prepare("UPDATE tickets SET machine='mac-mini', engine='claude', report_en='Maintenance update', report_zh=? WHERE id=?").run(report, id);
+  }
+  seedBatch("a001", repositories[1], "灌溉记录", merge);
+  seedBatch("a002", repositories[2], "种子检索", fork);
+  seedBatch("a003", repositories[3], "温室巡检与维护", [integrated, running, waiting, inspection], true);
+  db.prepare("UPDATE batch_lanes SET merged_sha = ? WHERE ticket_id = ?").run("a".repeat(40), integrated);
+  if (greenhouse.ok) {
+    for (const [workstream, zh, status] of [["sensors", "核对读数", "working"], ["sensors", "汇总读数", "waiting"], ["maps", "标注尺寸", "delivered"]] as const) {
+      const title = { en: "Review greenhouse data", zh };
+      const task = hub.tickets.open({ form: "task", repository: null, project: greenhouse.project.id, workstream, title, summary: title,
+        kind: "operation", issues: [], task: { task: title.en, materials: [] } });
+      db.prepare("UPDATE tickets SET state = ?, ended_at = ? WHERE id = ?").run(status, status === "delivered" ? now : null, task.id);
+      if (status === "delivered") db.prepare("INSERT INTO ticket_files (ticket_id, name, size, media_type, data) VALUES (?, ?, ?, ?, ?)").run(task.id, "尺寸图.png", icon.length, "image/png", icon);
+    }
+  }
+  const archive = { en: "Archive irrigation records", zh: "归档灌溉记录" };
+  const lane = open(repositories[1], archive);
+  const closer = open(repositories[1], { en: "Merge the archive", zh: "合并归档批次" });
+  db.prepare("UPDATE tickets SET state='merged', ended_at=?, deployed_at=? WHERE id IN (?, ?)").run(now, now, lane, closer);
+  db.prepare(`INSERT INTO batches(code, repository, title, urgent, state, created_at, started_at, ready, last_lane, closing_ticket)
+    VALUES ('a000', ?, ?, 0, 'deployed', ?, ?, 1, ?, ?)`).run(repositories[1], JSON.stringify(archive), now - 60000, now - 60000, lane, closer);
+  db.prepare("INSERT INTO batch_lanes(ticket_id, batch, late, merged_sha) VALUES (?, 'a000', 0, ?)").run(lane, "b".repeat(40));
+  db.prepare(`INSERT INTO ticket_pull_requests(ticket_id, seq, number, url, branch, state, closes, merge_commit, deployment, handed_at, merged_at)
+    VALUES (?, 1, 42, ?, 'batch/a000', 'merged', ?, ?, 1, ?, ?)`).run(closer, `https://github.com/${repositories[1]}/pull/42`, JSON.stringify([number - 1]), "ba12cde9".repeat(5), now, now);
+  hub.waiting.refresh();
   const adoption = seedAdoption(hub, daily, now);
   if (deviceTransfer) await seedTransfer(url, icon);
   return { ticket: detail, adoption, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };

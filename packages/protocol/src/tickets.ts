@@ -360,3 +360,46 @@ export const TicketUpdate = z.object({
   ticket: Ticket,
 });
 export type TicketUpdate = z.infer<typeof TicketUpdate>;
+
+export const BoardBatch = z.object({
+  code: z.string(),
+  number: z.number().int().positive(),
+  repository: RepositoryName,
+  title: z.string(),
+  urgent: z.boolean(),
+  stage: z.enum(["queued", "pending", "running", "closing", "verifying", "merged", "deployed", "stopped"]),
+  blocked: z.boolean(),
+  finished: z.boolean(),
+  closer: TicketId.nullable(),
+  deployment: TicketId.nullable(),
+  deploymentState: TicketState.nullable(),
+  commit: z.string().nullable(),
+  merged: z.number().int().nonnegative(),
+  total: z.number().int().nonnegative(),
+  lanes: z.array(z.object({
+    id: TicketId,
+    title: z.string(),
+    late: z.boolean(),
+    state: TicketState,
+    waits: z.array(TicketId),
+    issues: z.array(z.object({ number: IssueNumber, title: z.string(), merged: z.boolean() })),
+    machine: z.string().nullable(),
+    engine: ProgramId.nullable(),
+    update: z.string().nullable(),
+  })),
+});
+export type BoardBatch = z.infer<typeof BoardBatch>;
+
+export const BoardUpdate = z.object({
+  type: z.literal("board"),
+  batches: z.array(BoardBatch),
+  deliveries: z.array(Ticket),
+  work: z.array(z.object({ id: TicketId, update: z.string().nullable(), files: z.array(z.string()) })),
+});
+export type BoardUpdate = z.infer<typeof BoardUpdate>;
+
+export const BoardActivity = z.object({
+  type: z.literal("board.activity"),
+  changes: z.array(z.object({ id: TicketId, update: z.string().nullable() })),
+});
+export type BoardActivity = z.infer<typeof BoardActivity>;

@@ -56,6 +56,7 @@ export function createBatches(options: BatchOptions) {
   ) SELECT conversation_id, MIN(id) AS recipient FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL GROUP BY conversation_id`);
   const pending = db.prepare(`SELECT l.ticket_id, l.submitted, l.attempt FROM batch_lanes l JOIN tickets t ON t.id = l.ticket_id
     WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid LIMIT 1`);
+  const listeners = new Set<() => void>();
   const running = new Map<string, Promise<void>>();
   const dirty = new Set<string>();
   const publishing = db.prepare("SELECT 1 FROM batch_lanes WHERE ticket_id = ? AND publishing = 1");
@@ -247,17 +248,16 @@ export function createBatches(options: BatchOptions) {
       if (closed || !batch || batch.started_at === null) return;
       if (batch.state === "closing" || batch.state === "verifying" || batch.state === "merged" || batch.state === "deployed") return finalize(batch);
       if (batch.state !== "open") return;
-      const github = options.forge(batch.repository);
       const branch = `batch/${code}`;
       if (!batch.ready) {
-        await prepare(batch, github, branch);
+        await prepare(batch, options.forge(batch.repository), branch);
         if (closed) return;
         ready();
         continue;
       }
       const row = pending.get(code) as Submission | undefined;
       if (!row) return;
-      await integrate(batch, github, branch, row);
+      await integrate(batch, options.forge(batch.repository), branch, row);
     } while (!closed);
   }
 
@@ -268,6 +268,7 @@ export function createBatches(options: BatchOptions) {
       dirty.add(code);
       return;
     }
+    const before = get(code);
     const task = Promise.resolve().then(() => drain(code)).then(() => {
       db.prepare("UPDATE batches SET error = NULL WHERE code = ? AND error IS NOT NULL").run(code);
     }).catch((error: unknown) => {
@@ -276,6 +277,8 @@ export function createBatches(options: BatchOptions) {
       options.report(`Batch ${code} will retry: ${String(error)}`);
     }).finally(() => {
       running.delete(code);
+      const after = get(code);
+      if (before?.error !== after?.error || before?.state !== after?.state) for (const listener of listeners) listener();
       if (dirty.delete(code)) wake(code);
     });
     running.set(code, task);
@@ -305,6 +308,10 @@ export function createBatches(options: BatchOptions) {
 
   return {
     attach, start, resume, moveToNext, get, members,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     integrated,
     recipients: (code: string) => sourceTopics.all(code).map((row) => Number(row["recipient"])),
     topics: (code: string) => sourceTopics.all(code).map((row) => String(row["conversation_id"])),

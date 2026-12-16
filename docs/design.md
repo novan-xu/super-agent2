@@ -1610,8 +1610,9 @@ The phone conversation header shows the current stream destination in a pill bes
 Each file waiting in a composer is an OpenBot attachment bubble: a thumbnail for an image, an icon and the name for any other file, and a remove button at its corner.
 Consecutive bubbles in a stream keep the stream's gap, including consecutive answers from the brain.
 A conversation or transfer stream fades over 24 px at an edge only while more of it lies beyond that edge.
-Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and 编排 and 全部开始 at the top right.
-The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部, 日常 and the pinned repositories first, and adds a search field when the list is long.
+Below the tabs, two floating OpenBot HUDs sit a small gap below the top of the ticket canvas: the repository dropdown at the top left, and 历史, 编排 and the more menu at the top right.
+The menu offers full history search and 全部开始 for the selected project.
+The repository dropdown uses the menu primitive with its motion and keyboard navigation, lists 全部项目, 日常 and the pinned repositories first, and adds a search field when the list is long.
 In a narrow pane the action group wraps below the repository dropdown and stays at the right, rather than overlapping it or leaving the pane.
 Ticket cards use OpenBot's workflow card ring, selection outline, arrival and press motion, and question cards use OpenBot's question prompt with lettered options and pill actions on the board and in conversations.
 The ticket dialog uses OpenBot's dialog ring, overlay and open and close motion, and its timeline uses OpenBot's marker type and colours.
@@ -1735,15 +1736,18 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   On phones Back returns from a topic to its stream and from a stream to the repository list.
   The picker creates a blank topic in the current scope without starting a brain turn.
   Topics can be renamed, merged or archived from the picker or the topic view.
-- 工单 shows chains, waiting cards and tasks with a filter for all projects, daily work or a repository.
-  Task tickets appear with the repository they concern, including operations in scratch.
-  Selecting a ticket highlights its card without changing the desktop conversation or shared project.
-  Its detail opens in the ticket dialog.
-  A pending ticket opens its start controls in a dialog.
-  The canvas groups connected tickets by their dependencies and recomputes a snake layout and arrows on resize.
-  The phase bar maps waiting to 等待, working to 执行, verifying to 验证, and merged to 合并.
-  Started tickets waiting for predecessors remain in their chain and show their queue; cross-repository predecessors are references in a repository view and full cards in 全部.
-  Daily tickets are listed in one column.
+- 工单 follows the [desktop](ui/batch-board/concept-E-desktop.png) and [phone](ui/batch-board/concept-E-phone.png) designs for the global overview.
+  等你 counts questions, stuck work, failed checks, starts and command confirmations across every project even when the work below is filtered.
+  Each pending batch has one start prompt with the existing choice dialog and its included lanes.
+  当前批次 lists repository batches with their number, urgency, stage, lane counts and one progress segment per issue integrated into the batch branch.
+  A wide board shows the selected batch on the right, while a phone or narrow pane expands its lanes under the tapped row.
+  The detail shows progress through deployment, waits by lane number, late additions, issue states, worker updates and execution locations.
+  Moving a lane to the next batch uses the hub's dependency and publication checks.
+  Local projects group current and subsequent tasks and delivered files by workstream.
+  Non-code cards show the latest question or worker update under the related project or 日常.
+  Independent tickets keep their queue information and links to related tickets.
+  Selecting a ticket opens its existing dialog and preserves the shared desktop project, with explicit topic links opening the conversation.
+  The collapsed 历史 section shows recent completed work and batches with included issues, merge commit and deployment outcome.
 - The owner can quote a message when replying, as in Teams.
   The composer shows the quoted message.
   Picking a destination under 移到… moves an owner message immediately.

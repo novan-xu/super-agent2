@@ -396,41 +396,27 @@ async function checkFlowPanes(page: Page, width: Width): Promise<void> {
   if (problem !== "") throw new Error(problem);
 }
 
-async function checkCanvasColumns(page: Page, width: Width): Promise<void> {
-  const problem = await page.evaluate((phone) => {
-    const grids = [...document.querySelectorAll<HTMLElement>(".wb-grid")];
-    const single = grids.find((grid) => grid.children.length === 1);
-    const multiple = grids.find((grid) => grid.children.length > 1);
-    if (single === undefined || multiple === undefined) return "Canvas fixture needs single and multiple chain sections";
-    const one = single.firstElementChild!.getBoundingClientRect();
-    const first = multiple.children[0]!.getBoundingClientRect();
-    const second = multiple.children[1]!.getBoundingClientRect();
-    if (Math.abs(one.width - first.width) > 1 || Math.abs(one.left - first.left) > 1) return "Canvas columns are not aligned across sections";
-    if (phone ? Math.abs(first.left - second.left) > 1 : second.left <= first.right) return "Canvas chains do not flow in the expected columns";
-    return "";
-  }, width === "phone");
-  if (problem !== "") throw new Error(problem);
-}
-
-async function checkCanvasGraphs(page: Page, graphs: LayoutFixture["graphs"]): Promise<void> {
-  const problem = await page.evaluate((chains) => {
-    const close = (a: number, b: number) => Math.abs(a - b) < 1;
-    for (const [index, ids] of chains.entries()) {
-      const chain = document.querySelector(`.wb-slot[data-ticket="${ids[0]}"]`)?.closest(".wb-chain");
-      const slots = Array.from(chain?.querySelectorAll<HTMLElement>(".wb-slot") ?? []);
-      if (slots.map((slot) => Number(slot.dataset.ticket)).join() !== ids.join()) return "Graph rows do not share one chain in dependency order";
-      const cards = slots.map((slot) => slot.querySelector(".wb-card")!.getBoundingClientRect());
-      const gutters = slots.map((slot) => slot.querySelector(".wb-gutter")?.getBoundingClientRect());
-      const dots = slots.map((slot) => slot.querySelector(".wb-rail-dot")?.getBoundingClientRect().left);
-      if (cards.some((card) => !close(card.left, cards[0]!.left) || !close(card.right, cards[0]!.right))) return "Graph cards are not aligned";
-      if (gutters.some((gutter, row) => gutter === undefined || !close(gutter.right, cards[row]!.left)
-        || (row < slots.length - 1 && !close(gutter.bottom, cards[row + 1]!.top)))) return "Graph gutters do not reach the next row or align with the cards";
-      if (dots.includes(undefined) || new Set(dots).size !== 2) return "Graph dots do not occupy two lanes";
-      if (chain?.querySelectorAll(".wb-lane-clearance").length !== (index === 0 ? 2 : 1)) return "Graph is missing a fork or merge arc";
-    }
-    return "";
-  }, graphs);
-  if (problem !== "") throw new Error(problem);
+async function checkBatches(page: Page, width: Width): Promise<void> {
+  const row = page.locator(".batch-row").first();
+  const detail = page.locator(".batch-detail");
+  if (await row.locator(".batch-meter i").count() !== 7 || await row.locator('[data-filled="true"]').count() !== 2 || !(await row.innerText()).includes("2 / 7")) throw new Error("Expected two of seven issues integrated");
+  if (width === "phone") {
+    if (await detail.count()) throw new Error("Phone lanes must start collapsed");
+    await row.click();
+  }
+  await detail.waitFor();
+  const box = (await detail.boundingBox())!;
+  const header = (await row.boundingBox())!;
+  if (width === "phone" ? box.y < header.y + header.height - 1 : box.x < header.x + header.width) throw new Error("Batch detail does not follow the selected row");
+  if (await detail.locator(".batch-lane").count() !== 4 || await detail.locator(".batch-chip[data-state]").count() !== 7) throw new Error("Missing lanes or issues");
+  for (const label of ["等第 2 线", "后加", "卡住", "移至下一批"]) if (!(await detail.innerText()).includes(label)) throw new Error(`Missing batch state ${label}`);
+  if (await detail.locator(".batch-lane[data-state=merged] .batch-move").count()) throw new Error("Integrated lanes cannot move");
+  await page.locator(".batch-row").nth(1).click();
+  if (await detail.locator(".batch-lane").count() === 4) throw new Error("Batch selection did not change");
+  if (width === "phone") {
+    await page.locator(".batch-row").nth(1).click();
+    await detail.waitFor({ state: "detached" });
+  }
 }
 
 function projectTitle(repository: string | null | undefined): string {
@@ -503,6 +489,13 @@ async function showLinkedWorkbench(page: Page): Promise<void> {
 
 async function showBoardCard(page: Page, selector: string): Promise<void> {
   const card = page.locator(selector).first();
+  await card.waitFor({ state: "attached" });
+  const key = await card.getAttribute("data-card");
+  if (key && !await card.isVisible()) {
+    const trigger = page.locator(`.board-need[data-key="${key}"]`);
+    if (!await trigger.count()) await page.locator(".board-toggle").click();
+    await trigger.click();
+  }
   await card.waitFor();
   await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
 }
@@ -695,7 +688,31 @@ const views = {
   "workbench-canvas": {
     route: { view: "tickets" },
     ready: ".wb-card",
-    targets: { ...canvas, "project dropdown": ".wb-project", "board actions": ".wb-toolbar-actions", "graph gutters": ".wb-gutter" },
+    targets: { ...canvas, "project dropdown": ".wb-project", "board actions": ".wb-toolbar-actions", "batch rows": ".batch-row", "owner strip": ".board-need", "local work": ".wb-stream" },
+  },
+  "workbench-batch": {
+    route: { view: "tickets" },
+    ready: ".batch-detail",
+    targets: { "batch header": ".batch-heading", "lanes": ".batch-lane", "issues": ".batch-chip", "progress": ".batch-meter" },
+    prepare: async (page, width) => {
+      const row = page.locator(".batch-row").first();
+      if (width === "phone") await row.click();
+      await page.locator(".batch-detail").waitFor();
+      await row.evaluate((element) => element.scrollIntoView({ block: "start" }));
+    },
+  },
+  "workbench-history": {
+    route: { view: "tickets" },
+    ready: ".board-history[open] .past-batch",
+    targets: { "merged batch": ".past-batch", "finished work": ".board-history .wb-card" },
+    prepare: async (page) => {
+      const history = page.locator(".board-history");
+      await history.locator(".past-batch").waitFor({ state: "attached" });
+      if (await history.getAttribute("open") !== null) throw new Error("History must start collapsed");
+      await page.locator(".wb-toolbar-actions").getByRole("button", { name: "历史" }).click();
+      const result = await history.locator(".past-batch").first().innerText();
+      if (!/ba12cde9.*已上线[\s\S]*#\d+ 归档灌溉记录/.test(result)) throw new Error(`Incomplete batch history: ${result}`);
+    },
   },
   "workbench-portrait": {
     route: { view: "home" },
@@ -719,7 +736,10 @@ const views = {
     ready: ".wb-dialog[open] .wcard-where",
     targets: { "start dialog": ".wb-dialog[open]", "start options": ".wb-dialog select", "start actions": ".wb-dialog .card-actions button" },
     prepare: async (page, _width, fixture) => {
-      await page.locator(`.wb-slot[data-ticket="${fixture.startCard}"] .wb-card--pending`).click();
+      const button = page.locator(`.board-need[data-key="start:${fixture.startCard}"]`);
+      await page.locator(".board-need").first().waitFor();
+      if (!await button.count()) await page.locator(".board-toggle").click();
+      await button.click();
     },
   },
   "workbench-hold": {
@@ -736,9 +756,9 @@ const views = {
   },
   "workbench-question": {
     route: { view: "tickets", repository: "demo/garden-notes" },
-    ready: ".wb-question .question-card",
+    ready: ".wb-question:visible .question-card",
     targets: { "waiting question": ".wb-question .question-card", "question options": ".wb-question .question-prompt-option" },
-    prepare: (page) => showBoardCard(page, ".wb-question"),
+    prepare: (page) => showBoardCard(page, ".wb-question:has(input[type=radio])"),
   },
   "withdrawn-question": {
     route: (fixture) => ({ view: "conversations", conversation: fixture.codeTopic }),
@@ -2224,7 +2244,17 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (checkDiagnostics) await page.addInitScript(() => Object.defineProperty(navigator, "standalone", { configurable: true, value: true }));
     const response = await page.goto(url + pagePath(route) + (checkDiagnostics ? "?debug=keyboard" : ""), { waitUntil: "domcontentloaded" });
     if (response?.ok() !== true) throw new Error(`Could not load ${pagePath(route)} (HTTP ${response?.status() ?? "unknown"})`);
-    if (linkedWorkbench) await showLinkedWorkbench(page);
+    if (linkedWorkbench) {
+      await pickProject(page, undefined);
+      await page.locator('.repository-browser button[aria-label="收起仓库列表"]').click();
+      const divider = page.getByRole("separator", { name: "调整分栏大小", exact: true });
+      const box = (await divider.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + 100);
+      await page.mouse.down();
+      await page.mouse.move(440, box.y + 100, { steps: 4 });
+      await page.mouse.up();
+      await page.mouse.move(0, 0);
+    }
     await view.prepare?.(page, width, fixture);
     const ready = typeof view.ready === "function" ? view.ready(width) : view.ready;
     const readyElement = page.locator(ready).first().waitFor();
@@ -2299,8 +2329,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && (name === "code" || name === "transfer" && phone)) await checkComposerKeyboard(page, phone);
     if (mode.kind === "check" && name === "workbench-canvas") {
-      await checkCanvasColumns(page, width);
-      await checkCanvasGraphs(page, fixture.graphs);
+      await checkBatches(page, width);
       await checkTicketFilter(page, fixture);
       await checkBoardProjects(page);
     }
@@ -2435,6 +2464,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       }
     }
     if (mode.kind === "check" && name === "workbench-question" && issues.length === 0) {
+      await showBoardCard(page, ".wb-question:has(.question-prompt-custom-input:only-child)");
       const reply = page.locator(".wb-question .question-prompt-custom-input:only-child");
       if (await reply.evaluate((input) => input.clientWidth < input.parentElement!.clientWidth / 2)) {
         issues.push("Worker reply is clipped to the option letter column");
@@ -2445,10 +2475,11 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       await workerQuestion.getByRole("textbox").fill("养护小组");
       await workerQuestion.getByRole("button", { name: "提交" }).click();
       await workerQuestion.waitFor({ state: "detached" });
-      const question = page.locator(".wb-question");
+      await showBoardCard(page, ".wb-question");
+      const question = page.locator(".wb-question:visible");
       await question.getByRole("radio", { name: "归档记录" }).check();
       await question.getByRole("button", { name: "提交" }).click();
-      await page.locator(".wb-owner .question-card").waitFor({ state: "detached" });
+      await page.locator(".wb-owner .question-card:visible").waitFor({ state: "detached" });
     }
     if (mode.kind === "check" && name === "remote-conversation" && issues.length === 0) {
       const attachment = page.locator(".stream .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.html }).first();

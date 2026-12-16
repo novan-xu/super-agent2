@@ -5745,3 +5745,17 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** Keeping a child process running between messages would consume resources on idle machines.
   Restricting writes to the conversation folder would also prevent requested system changes.
   A ticket for each question would require a free ticket slot and an extra brain turn.
+
+## 2026-12-16 — Global ticket board (#694)
+
+- **Chosen** Use the owner's concept E with a global action strip above the project filter results.
+  Show one example of each action type before repeating a type, with three prompts visible initially and a control for the rest.
+  This keeps the batch list in reach on a phone even when several projects need attention.
+  Showing all forms at once would push the first batch below the fold.
+- **Chosen** Number batches by creation order within each repository and lanes by the hub's membership order.
+  Include simultaneous urgent and regular batches and mark deferred batches so their lanes remain reachable.
+  The stored branch codes are opaque and a single row per repository would hide concurrent work.
+- **Chosen** Publish board data on the owner WebSocket, including integrated lanes and the latest twelve finished batches and twelve deliveries.
+  A lane operation must name the batch the owner saw.
+  Inferring progress from open and recently completed tickets would lose earlier lanes, and a stale move might otherwise defer a lane twice.
+  The existing history search remains available for older tickets.

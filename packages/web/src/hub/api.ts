@@ -153,6 +153,7 @@ export const switchMachineEngine = (id: string, engine: import("@super-agent2/pr
   call(`${conversationPath(id)}/engine`, ConversationResponse, { engine });
 
 export const hubApi = {
+  moveLane: (ticket: number, batch: string) => call(`/api/tickets/${ticket}/next-batch`, z.object({ batch: z.string() }), { batch }),
   rearrange: (repository: string | null | undefined) => call("/api/workbench/rearrange", ConversationResponse, { repository }),
   conversations: () => call("/api/conversations?all=1", ConversationList),
   createTopic: (title: string, scope: TopicScope) => call("/api/conversations", ConversationResponse, { title, scope }),

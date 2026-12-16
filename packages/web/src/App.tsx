@@ -1,6 +1,6 @@
 import { AnnotationHost, useAnnotationDestination } from "./parts/annotations/AnnotationHost.js";
 import { text } from "@super-agent2/catalog";
-import { isLocalProjectId, remotePeerRoute, ticketProject, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
+import { knownWorkstreams, isLocalProjectId, remotePeerRoute, ticketProject, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, flowApi, hubApi } from "./hub/api.js";
@@ -668,7 +668,13 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       ) : inWorkbench ? (
         <>
           <CanvasWorkbench
-            tickets={page.tickets.open} recent={page.tickets.recent}
+            history={() => navigate({ view: "settings", section: "history" })}
+            streamName={(project, stream) => {
+              const declared = page.settings?.machines.flatMap((machine) => machine.report?.localProjects ?? [])
+                .find((item) => item.id === project && item.declared)?.declared;
+              return declared && knownWorkstreams(declared).find((item) => item.id === stream)?.name || stream;
+            }}
+            board={page.board} tickets={page.tickets.open} recent={page.tickets.recent}
             waiting={page.waiting}
             actions={cardActions}
             repository={workRepository}

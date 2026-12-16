@@ -20,24 +20,25 @@ export function projectLabel(project: Project, projects: readonly ProjectItem[])
   return projects.find((row) => sameRepository(row.id, project))?.label ?? shortRepositoryName(project);
 }
 
-export function ProjectSelect({ projects, selected, select, daily = true, className }: {
+export function ProjectSelect({ projects, selected, select, daily = true, allLabel = text("workbench.all"), className }: {
   readonly projects: readonly ProjectItem[];
   readonly selected: Project;
   readonly select: (project: Project) => void;
   readonly daily?: boolean;
+  readonly allLabel?: string;
   readonly className?: string;
 }) {
   const [query, setQuery] = useState("");
   const needle = query.trim().toLocaleLowerCase();
   const ordered = [...projects.filter((row) => row.pinned), ...projects.filter((row) => !row.pinned)];
   const matching = ordered.filter((row) => needle === "" || `${row.label} ${row.id}`.toLocaleLowerCase().includes(needle));
-  const fixed = ([[undefined, text("workbench.all")], ...(daily ? [[null, text("conversation.daily")]] as const : [])] as const)
+  const fixed = ([[undefined, allLabel], ...(daily ? [[null, text("conversation.daily")]] as const : [])] as const)
     .filter(([, label]) => needle === "" || label.toLocaleLowerCase().includes(needle));
-  const label = projectLabel(selected, projects);
+  const label = selected === undefined ? allLabel : projectLabel(selected, projects);
   const choose = (project: Project) => { setQuery(""); select(project); };
   return <Menu label={text("projects.select")} className="project-select-menu"
     trigger={(props) => <button {...props} type="button" className={buttonClass("ghost", "sm", cx("project-select", className))}
-      aria-label={text("projects.current", { project: label })} title={typeof selected === "string" ? selected : label}>
+      aria-label={text("projects.current", { project: label })} title={typeof selected === "string" ? selected : projectLabel(selected, projects)}>
       <Icon name={selected === null ? "calendar" : "repo"} />
       <span className="project-select-label">{label}</span>
       <svg className="project-select-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 9.5l6 6 6-6" /></svg>

@@ -603,7 +603,7 @@ describe("switching conversation streams", () => {
     expect(boardPane?.querySelector(".wb-canvas .wb-toolbar .project-select")).not.toBeNull();
     expect(boardPane?.querySelector(".conv")).toBeNull();
     const current = () => boardPane!.querySelector(".project-select")!.getAttribute("aria-label");
-    expect(current()).toBe(text("projects.current", { project: text("workbench.all") }));
+    expect(current()).toBe(text("projects.current", { project: text("board.all") }));
     await act(async () => boardPane!.querySelector<HTMLButtonElement>(".project-select")!.click());
     await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][data-value="owner/one"]')!.click());
     expect(location.pathname + location.search).toBe("/tickets?repository=owner%2Fone");
@@ -614,7 +614,7 @@ describe("switching conversation streams", () => {
     expect(location.pathname + location.search).toBe("/daily");
     expect(current()).toBe(text("projects.current", { project: text("conversation.daily") }));
     await selectRepository("");
-    expect(current()).toBe(text("projects.current", { project: text("workbench.all") }));
+    expect(current()).toBe(text("projects.current", { project: text("board.all") }));
   });
 });
 

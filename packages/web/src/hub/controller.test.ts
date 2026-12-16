@@ -23,6 +23,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
   };
   return {
     calls,
+    moveLane: () => answer("moveLane", { batch: "next" }),
     rearrange: () => answer("rearrange", { conversation }),
     conversations: () => answer("conversations", { brain: { linked: true, model: null }, conversations: [] }),
     createTopic: (title) => answer(`create topic ${title}`, { conversation }),
