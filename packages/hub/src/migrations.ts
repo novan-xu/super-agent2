@@ -2017,6 +2017,36 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX active_phone ON ticket_attempts(phone_serial) WHERE phone_serial IS NOT NULL AND state IN ('preparing', 'running');
     `,
   },
+  {
+    version: 111,
+    sql: `
+      CREATE TABLE batches (
+        code TEXT PRIMARY KEY,
+        repository TEXT NOT NULL COLLATE NOCASE,
+        title TEXT NOT NULL,
+        urgent INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('queued','open','closing','verifying','merged','deployed','stopped')),
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        base_sha TEXT,
+        ready INTEGER NOT NULL DEFAULT 0,
+        error TEXT
+      ) STRICT;
+      CREATE UNIQUE INDEX batch_open ON batches(repository, urgent, state) WHERE state IN ('open','queued');
+      CREATE TABLE batch_lanes (
+        ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id),
+        batch TEXT NOT NULL REFERENCES batches(code),
+        late INTEGER NOT NULL,
+        previous_base TEXT,
+        submitted TEXT,
+        publishing INTEGER NOT NULL DEFAULT 0,
+        attempt INTEGER,
+        merged_sha TEXT
+      ) STRICT;
+      CREATE INDEX lanes_by_batch ON batch_lanes(batch);
+      ${ticketVersionTriggers("batch_lanes")}
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

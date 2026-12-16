@@ -20,6 +20,7 @@ import {
   toolTargets,
 } from "@super-agent2/programs";
 import {
+  LaneHandback,
   adoptionCounts,
   AdoptionInventory,
   adoptionInventoryFile,
@@ -643,6 +644,26 @@ export function createWorks(options: WorksOptions): Works {
   const checkCode = async (work: Work, task: WorkTask, closedOutside?: readonly number[]): Promise<Checked> => {
     const context = issueContext(work, task);
     try {
+      if (task.integrationBranch) {
+        if (closedOutside && context.outstanding.every((number) => closedOutside.includes(number))) return { ok: true, event: { kind: "settled" } };
+        let raw: unknown;
+        try {
+          raw = JSON.parse(readFileSync(work.paths.handback, "utf8").replace(/^\uFEFF/, ""));
+        } catch {
+          return { ok: false, problem: `Write the lane hand-back as valid JSON at ${work.paths.handback}.` };
+        }
+        const result = LaneHandback.safeParse(raw);
+        if (!result.success) return { ok: false, problem: `Give a checked lane head, fullCheck: true and a bilingual summary. ${result.error.message}` };
+        const lane = result.data;
+        if (lane.outcome === "failed") return { ok: true, event: { kind: "failed", failure: "no-pull-request", reason: lane.report.en, report: lane.report } };
+        const git = gitFor(task, work.paths.shared);
+        const cwd = work.paths.worktree;
+        if ((await git.must(["branch", "--show-current"], cwd)).trim() !== task.branch ||
+          (await git.must(["rev-parse", "HEAD"], cwd)).trim() !== lane.head) {
+          return { ok: false, problem: `Hand back the exact checked HEAD on ${task.branch}.` };
+        }
+        return { ok: true, event: { kind: "lane", head: lane.head, report: lane.summary, decisions: lane.decisions } };
+      }
       const branch = await workingBranch(work, task);
       const outcome = await checkHandback({
         ...context,
@@ -1153,7 +1174,8 @@ export function createWorks(options: WorksOptions): Works {
     const credentialed = "repository" in task ? task : credentialedOf(task);
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
     if (task.phoneSerial) setPhoneEnvironment(environment, task.phoneSerial);
-    if ("repository" in task && task.hubVerifies && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
+    if ("repository" in task && task.hubVerifies && !task.integrationBranch && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
+    if ("repository" in task && task.integrationBranch) delete environment.SUPERAGENT2_HUB_VERIFIES;
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
     const boundary = work.record.kind === "task" ? work.boundary : undefined;
@@ -1288,7 +1310,7 @@ export function createWorks(options: WorksOptions): Works {
     const git = gitFor(task, work.paths.shared);
     let prepared;
     try {
-      prepared = await preparing(work, () => prepareWorktree(git, remote, task.repository, task.branch, work.paths));
+      prepared = await preparing(work, () => prepareWorktree(git, remote, task.repository, task.branch, work.paths, task.integrationBranch));
     } catch (error) {
       await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
       return;

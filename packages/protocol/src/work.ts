@@ -11,7 +11,7 @@ import { AdoptedEvent, AdoptionPlanEvent, AdoptionTarget } from "./local-project
 import { LocalProjectTarget } from "./local-projects.js";
 import { StoredWorkstream } from "./local-workstreams.js";
 import { TicketReference } from "./ticket-reference.js";
-import { HandbackScreenshot, screenshotLimit, ScreenshotSet, ScreenshotView } from "./ui-screenshots.js";
+import { HeadCommit, HandbackScreenshot, screenshotLimit, ScreenshotSet, ScreenshotView } from "./ui-screenshots.js";
 
 export const workEngines = ["codex", "claude", "dsh", "antigravity"] as const;
 export const WorkEngine = z.enum(workEngines);
@@ -99,6 +99,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
     decisions: z.array(Decision).optional(),
     run: LocalRunSummary.optional(),
   }),
+  z.object({ kind: z.literal("lane"), head: HeadCommit, report: GeneratedText, decisions: z.array(Decision) }),
   z.object({ kind: z.literal("settled") }),
   z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional() }),
   z.object({ kind: z.literal("stopped"), saved: z.boolean(), detail: z.string() }),
@@ -112,7 +113,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
 ]);
 export type WorkEvent = z.infer<typeof WorkEvent>;
 
-export const endingWorkEvents: readonly WorkEvent["kind"][] = ["finished", "delivered", "failed", "stopped", "unavailable", "settled"];
+export const endingWorkEvents: readonly WorkEvent["kind"][] = ["lane", "finished", "delivered", "failed", "stopped", "unavailable", "settled"];
 
 export function endsWork(event: WorkEvent): boolean {
   return endingWorkEvents.includes(event.kind);
@@ -178,6 +179,7 @@ export const WorkTask = z.object({
   }).optional(),
   environment: z.record(z.string(), z.string()),
   extraMcp: z.array(ExtraMcpServer).optional(),
+  integrationBranch: z.string().regex(/^batch\/[a-z0-9-]+$/).optional(),
   hubVerifies: z.literal(true).optional(),
   contributor: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
 });
@@ -375,6 +377,11 @@ export const WorkerMessageResponse = z.object({
   id: z.string().min(1),
 });
 export type WorkerMessageResponse = z.infer<typeof WorkerMessageResponse>;
+
+export const LaneHandback = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("lane"), head: HeadCommit, fullCheck: z.literal(true), summary: GeneratedText, decisions: z.array(Decision).default([]) }),
+  z.object({ outcome: z.literal("failed"), report: GeneratedText }),
+]);
 
 export const Handback = z.discriminatedUnion("outcome", [
   z.object({

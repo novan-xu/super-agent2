@@ -1,0 +1,251 @@
+import { randomBytes } from "node:crypto";
+import type { Ticket } from "@super-agent2/protocol";
+import type { Clock } from "./clock.js";
+import type { HubDatabase } from "./database.js";
+import type { GitHubApi } from "./github-api.js";
+import { TicketError, type TicketService, type TicketWrites } from "./tickets.js";
+
+export type BatchForge = Pick<GitHubApi, "repository" | "commit" | "compare" | "createBranch" | "fastForward">;
+
+interface Batch {
+  code: string;
+  repository: string;
+  title: string;
+  urgent: number;
+  state: "queued" | "open" | "closing" | "verifying" | "merged" | "deployed" | "stopped";
+  started_at: number | null;
+  base_sha: string | null;
+  ready: number;
+  error: string | null;
+}
+
+interface Submission {
+  ticket_id: number;
+  submitted: string;
+  attempt: number;
+}
+
+export interface BatchOptions {
+  database: HubDatabase;
+  tickets: TicketService;
+  clock: Clock;
+  contributor(repository: string): boolean;
+  forge(repository: string): BatchForge;
+  retry(ticket: number, note: string): boolean;
+  report(message: string): void;
+}
+
+export type Batches = ReturnType<typeof createBatches>;
+
+export function createBatches(options: BatchOptions) {
+  const { tickets, database: { connection: db }, clock } = options;
+  const byCode = db.prepare("SELECT * FROM batches WHERE code = ?");
+  const get = (code: string) => byCode.get(code) as Batch | undefined;
+  const find = db.prepare("SELECT * FROM batches WHERE repository = ? AND urgent = ? AND state = ?");
+  const lanes = db.prepare("SELECT ticket_id FROM batch_lanes WHERE batch = ? ORDER BY ticket_id");
+  const members = (code: string) => lanes.all(code).map((row) => Number(row["ticket_id"]));
+  const sourceTopics = db.prepare(`WITH RECURSIVE sources(id) AS (
+    SELECT ticket_id FROM batch_lanes WHERE batch = ?
+    UNION SELECT t.id FROM tickets t JOIN sources s ON t.joined_into = s.id
+  ) SELECT DISTINCT conversation_id FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL`);
+  const pending = db.prepare(`SELECT l.ticket_id, l.submitted, l.attempt FROM batch_lanes l JOIN tickets t ON t.id = l.ticket_id
+    WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid LIMIT 1`);
+  const running = new Map<string, Promise<void>>();
+  const dirty = new Set<string>();
+  const publishing = db.prepare("SELECT 1 FROM batch_lanes WHERE ticket_id = ? AND publishing = 1");
+  const markPublishing = db.prepare("UPDATE batch_lanes SET publishing = ? WHERE ticket_id = ?");
+  let closed = false;
+
+  function batchFor(ticket: Ticket, urgent: number, state: "queued" | "open"): Batch {
+    const existing = find.get(ticket.repository, urgent, state) as Batch | undefined;
+    if (existing) return existing;
+    const code = randomBytes(6).toString("hex");
+    db.prepare("INSERT INTO batches(code, repository, title, urgent, state, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(code, ticket.repository, JSON.stringify(ticket.title), urgent, state, clock.now());
+    return get(code)!;
+  }
+
+  function attach(writes: TicketWrites, id: number, urgent?: boolean) {
+    const ticket = writes.get(id);
+    if (!ticket || ticket.form !== "code" || ticket.state !== "pending" || ticket.repository === null ||
+      ticket.scheduleRun !== undefined || ticket.repairs !== null || ticket.followUpOf !== undefined || options.contributor(ticket.repository)) return;
+    const direct = tickets.waitingFor(id).some((after) => after.commitRef === "merged" ||
+      after.waits.some((wait) => wait.ticket === id && wait.deployment && !wait.waived));
+    if (ticket.lane) {
+      const current = get(ticket.lane.batch);
+      if (!direct && (urgent === undefined || current?.urgent === Number(urgent))) return;
+      db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(id);
+      writes.touched(id);
+      closeIfDone(ticket.lane.batch);
+    }
+    if (direct) return;
+    const batch = batchFor(ticket, Number(urgent === true), "open");
+    db.prepare("INSERT INTO batch_lanes(ticket_id, batch, late) VALUES (?, ?, ?)").run(id, batch.code, Number(batch.started_at !== null));
+    writes.touched(id);
+  }
+
+  function start(writes: TicketWrites, id: number) {
+    attach(writes, id);
+    const code = writes.get(id)?.lane?.batch;
+    if (!code) return false;
+    const batch = get(code);
+    if (batch?.state !== "open") throw new TicketError("This batch is not open");
+    db.prepare("UPDATE batches SET started_at = COALESCE(started_at, ?) WHERE code = ?").run(clock.now(), code);
+    return true;
+  }
+
+  function closeIfDone(code: string) {
+    const batch = get(code);
+    if (batch?.state !== "open") return;
+    const list = members(code).map((id) => tickets.get(id));
+    if (list.some((ticket) => ticket?.state !== "merged" && ticket?.state !== "stopped")) return;
+    const state = list.some((ticket) => ticket?.state === "merged") ? "closing" : "stopped";
+    db.prepare("UPDATE batches SET state = ? WHERE code = ?").run(state, code);
+    db.prepare("UPDATE batches SET state = 'open' WHERE repository = ? AND urgent = ? AND state = 'queued'").run(batch.repository, batch.urgent);
+  }
+
+  function moveToNext(id: number) {
+    const next = tickets.change((writes) => {
+      const ticket = writes.get(id);
+      const batch = ticket?.lane && get(ticket.lane.batch);
+      if (!ticket || batch?.state !== "open" || ticket.state === "merged" || ticket.state === "stopped" || publishing.get(id)) {
+        throw new TicketError("Only an unmerged lane outside a fast-forward can move");
+      }
+      if (tickets.waitingFor(id).some((after) => after.lane?.batch === batch.code && after.waits.some((wait) => wait.ticket === id && !wait.waived))) {
+        throw new TicketError("Move dependent lanes first");
+      }
+      const target = batchFor(ticket, batch.urgent, "queued");
+      db.prepare("UPDATE batch_lanes SET batch = ?, late = 0, previous_base = ? WHERE ticket_id = ?")
+        .run(target.code, ticket.branch ? `batch/${batch.code}` : null, id);
+      if (batch.started_at !== null) db.prepare("UPDATE batches SET started_at = COALESCE(started_at, ?) WHERE code = ?").run(batch.started_at, target.code);
+      writes.touched(id);
+      closeIfDone(batch.code);
+      return target.code;
+    });
+    resume();
+    return next;
+  }
+
+  async function prepare(batch: Batch, github: BatchForge, branch: string) {
+    const { repository, code } = batch;
+    let base = batch.base_sha;
+    if (base === null) {
+      const repo = await github.repository(repository);
+      base = repo && await github.commit(repository, repo.default_branch);
+      if (!base) throw new Error("Missing default branch");
+      db.prepare("UPDATE batches SET base_sha = ? WHERE code = ?").run(base, code);
+    }
+    const existing = await github.commit(repository, branch);
+    if (existing === null) await github.createBranch(repository, branch, base);
+    else if (existing !== base) throw new Error(`Unexpected existing branch ${branch}`);
+    db.prepare("UPDATE batches SET ready = 1, error = NULL WHERE code = ?").run(code);
+  }
+
+  async function integrate(batch: Batch, github: BatchForge, branch: string, row: Submission) {
+    const { ticket_id: id, submitted: head } = row;
+    const { repository } = batch;
+    const ticket = tickets.get(id);
+    if (!ticket?.branch || ticket.lane?.batch !== batch.code) throw new Error("Missing lane branch");
+    const current = () => {
+      const latest = tickets.get(id);
+      return !closed && latest?.state === "working" && latest.lane?.batch === batch.code && latest.work?.attempt === row.attempt;
+    };
+    const retry = (reason: string) => {
+      if (current() && !options.retry(id, `${reason} Resolve conflicts yourself, run the full local check again, push your lane and hand back its new HEAD. Do not open a pull request.`)) {
+        throw new Error("Cannot resume lane worker");
+      }
+    };
+    if (ticket.lane.previousBase) {
+      retry(`This lane moved. Rebase only your lane commits from ${ticket.lane.previousBase} onto ${branch}. Use --force-with-lease only on your own lane branch if needed.`);
+      return;
+    }
+    const base = await github.commit(repository, branch);
+    if (!base) throw new Error(`Missing ${branch}`);
+    if (!publishing.get(id) && await github.commit(repository, ticket.branch) !== head) {
+      return retry("Your pushed branch differs from the submitted commit.");
+    }
+    const status = base === head ? "identical" : await github.compare(repository, base, head);
+    if (status === "unknown") throw new Error("Cannot compare the submitted commit");
+    if (status === "diverged" || (status === "behind" && !publishing.get(id))) return retry(`Merge the latest ${branch} at ${base} into your branch.`);
+    if (status === "ahead") {
+      if (!current()) return;
+      markPublishing.run(1, id);
+      if (!await github.fastForward(repository, branch, head)) {
+        markPublishing.run(0, id);
+        if (await github.commit(repository, branch) === base) throw new Error(`GitHub refused the fast-forward of ${branch}`);
+        return;
+      }
+    }
+    if (!current()) return;
+    tickets.change((writes) => {
+      db.prepare("UPDATE batch_lanes SET publishing = 0, submitted = NULL, merged_sha = ? WHERE ticket_id = ?").run(head, id);
+      writes.move(id, "merged");
+      closeIfDone(batch.code);
+    });
+  }
+
+  async function drain(code: string) {
+    do {
+      dirty.delete(code);
+      const batch = get(code);
+      if (closed || batch?.state !== "open" || batch.started_at === null) return;
+      const github = options.forge(batch.repository);
+      const branch = `batch/${code}`;
+      if (!batch.ready) {
+        await prepare(batch, github, branch);
+        if (closed) return;
+        ready();
+        continue;
+      }
+      const row = pending.get(code) as Submission | undefined;
+      if (!row) return;
+      await integrate(batch, github, branch, row);
+    } while (!closed);
+  }
+
+  let ready: () => void = () => undefined;
+  function wake(code: string) {
+    if (closed) return;
+    if (running.has(code)) {
+      dirty.add(code);
+      return;
+    }
+    const task = Promise.resolve().then(() => drain(code)).then(() => {
+      db.prepare("UPDATE batches SET error = NULL WHERE code = ? AND error IS NOT NULL").run(code);
+    }).catch((error: unknown) => {
+      dirty.delete(code);
+      db.prepare("UPDATE batches SET error = ? WHERE code = ?").run(String(error), code);
+      options.report(`Batch ${code} will retry: ${String(error)}`);
+    }).finally(() => {
+      running.delete(code);
+      if (dirty.delete(code)) wake(code);
+    });
+    running.set(code, task);
+  }
+
+  function resume() {
+    for (const row of db.prepare("SELECT code FROM batches WHERE state = 'open' AND started_at IS NOT NULL").all()) {
+      wake(String(row["code"]));
+    }
+  }
+
+  const unsubscribe = tickets.subscribe((ticket) => {
+    if (!ticket.lane) return;
+    const code = ticket.lane.batch;
+    if (ticket.state === "stopped") {
+      tickets.change(() => closeIfDone(code));
+      resume();
+    } else if (ticket.state === "merged") resume();
+    else if (ticket.state === "waiting" || ticket.work?.state === "finished") wake(code);
+  });
+  const timer = setInterval(resume, 30_000);
+  timer.unref();
+
+  return {
+    attach, start, resume, moveToNext, get, members,
+    topics: (code: string) => sourceTopics.all(code).map((row) => String(row["conversation_id"])),
+    onReady: (callback: () => void) => { ready = callback; },
+    idle: async () => { while (running.size) await Promise.all(running.values()); },
+    close: () => { closed = true; unsubscribe(); clearInterval(timer); },
+  };
+}

@@ -94,6 +94,8 @@ export interface GitHubApi {
   changedOn(repository: string, head: string, base: string): Promise<string[]>;
   contents(repository: string, path: string, ref: string): Promise<Contents | null>;
   fileText(repository: string, path: string, ref: string): Promise<string | null>;
+  createBranch(repository: string, branch: string, sha: string): Promise<void>;
+  fastForward(repository: string, branch: string, sha: string): Promise<boolean>;
   commit(repository: string, ref: string): Promise<string | null>;
   compare(repository: string, base: string, head: string): Promise<Comparison>;
   mergeMethods(repository: string): Promise<MergeMethods>;
@@ -432,6 +434,18 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
       }
       const content = parsed.data.content ?? "";
       return parsed.data.encoding === "base64" ? Buffer.from(content.replace(/\s/g, ""), "base64").toString("utf8") : content;
+    },
+    createBranch: async (repository, branch, sha) => {
+      const path = `${repo(repository)}/git/refs`;
+      const response = await send("POST", path, { ref: `refs/heads/${branch}`, sha });
+      if (!response.ok) throw await failure("POST", path, response);
+    },
+    fastForward: async (repository, branch, sha) => {
+      const path = `${repo(repository)}/git/refs/heads/${pathOf(branch)}`;
+      const response = await send("PATCH", path, { sha, force: false });
+      if (response.status === 422 || response.status === 409) return false;
+      if (!response.ok) throw await failure("PATCH", path, response);
+      return true;
     },
     commit: async (repository, ref) => {
       const address = `${repo(repository)}/commits/${encodeURIComponent(ref)}`;
