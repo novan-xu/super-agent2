@@ -216,8 +216,8 @@ describe("a task worker on the runner", () => {
     expect(parts.find((message) => message.name === "missing.bin")).toMatchObject({ data: null, problem: expect.stringContaining("missing.bin") as unknown as string });
   });
 
-  it("pauses a light worker for a question and resumes it with the owner's answer after a runner restart", async () => {
-    const task = { ...writingTask(24), light: true as const };
+  it("pauses a task worker for a question and resumes it with the owner's answer after a runner restart", async () => {
+    const task = writingTask(24);
     const first = start();
     first.receive({ type: "work.task", task });
     const before = await programs.prompted(1);

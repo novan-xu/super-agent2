@@ -1104,6 +1104,21 @@ export function createWorks(options: WorksOptions): Works {
     if (work.task === undefined && work.assignment === undefined) {
       return;
     }
+    const question = readTaskQuestion(work.paths);
+    const newerHandback = question !== undefined && existsSync(work.paths.handback)
+      && statSync(work.paths.handback).mtimeMs > statSync(taskQuestionPath(work.paths)).mtimeMs
+      && (work.assignment === undefined || checkTaskHandback({ paths: work.paths, agentWringArticle: work.assignment.agentWringArticle }).ok);
+    if (question !== undefined && !newerHandback) {
+      if (work.record.question?.text !== question) {
+        const pending = { id: randomUUID(), text: question };
+        work.record = { ...work.record, question: pending };
+        save(work);
+        rmSync(taskQuestionPath(work.paths), { force: true });
+        emit(work, { kind: "question", ...pending });
+        return;
+      }
+      rmSync(taskQuestionPath(work.paths), { force: true });
+    }
     const adoption = work.assignment?.adoption;
     if (work.assignment !== undefined && adoption !== undefined) {
       await adoptionCheck(work, adoption);
@@ -1120,21 +1135,6 @@ export function createWorks(options: WorksOptions): Works {
       phase: "checking",
       detail: work.assignment === undefined ? "Checking the hand-back and the pull request" : "Checking the hand-back and the files to deliver",
     });
-    const question = work.assignment?.light === true ? readTaskQuestion(work.paths) : undefined;
-    const newerHandback = question !== undefined && existsSync(work.paths.handback)
-      && statSync(work.paths.handback).mtimeMs > statSync(taskQuestionPath(work.paths)).mtimeMs
-      && checkTaskHandback({ paths: work.paths, agentWringArticle: work.assignment?.agentWringArticle }).ok;
-    if (question !== undefined && !newerHandback) {
-      if (work.record.question?.text !== question) {
-        const pending = { id: randomUUID(), text: question };
-        work.record = { ...work.record, question: pending };
-        save(work);
-        rmSync(taskQuestionPath(work.paths), { force: true });
-        emit(work, { kind: "question", ...pending });
-        return;
-      }
-      rmSync(taskQuestionPath(work.paths), { force: true });
-    }
     const outcome = await checked(work);
     if (outcome === undefined || generation !== work.generation || work.record.ended || work.stopping) {
       return;
@@ -1304,6 +1304,19 @@ export function createWorks(options: WorksOptions): Works {
     }
   };
 
+  const resumeQuestion = (work: Work) => {
+    if (work.record.question !== null) {
+      emit(work, { kind: "question", ...work.record.question });
+      const queued = work.queue.splice(0);
+      if (queued.length > 0) {
+        const next = joined(queued);
+        startTurn(work, next.text, next.images);
+      }
+      return true;
+    }
+    return false;
+  };
+
   const begin = async (work: Work, task: WorkTask) => {
     emit(work, { kind: "phase", phase: "preparing", detail: `Preparing ${task.repository} on branch ${task.branch}` });
     await learnIdentity(task).catch(() => undefined);
@@ -1395,6 +1408,7 @@ export function createWorks(options: WorksOptions): Works {
       await end(work, { kind: "failed", failure: "program", reason: messageOf(error) });
       return;
     }
+    if (resumeQuestion(work)) return;
     const where = place(work);
     const waiting = work.queue.splice(0);
     const leftover = prepared.leftover === null ? [] : [leftoverText({ ...prepared.leftover, into: task.branch, base: prepared.base })];
@@ -1557,15 +1571,7 @@ ${output}` },
       await end(work, { kind: "failed", failure: "program", reason: messageOf(error) });
       return;
     }
-    if (work.record.question !== null) {
-      emit(work, { kind: "question", ...work.record.question });
-      const queued = work.queue.splice(0);
-      if (queued.length > 0) {
-        const next = joined(queued);
-        startTurn(work, next.text, next.images);
-      }
-      return;
-    }
+    if (resumeQuestion(work)) return;
     const where = placeOf(work, task);
     const waiting = work.queue.splice(0);
     const credentialedNow = credentialedOf(task);
@@ -1625,6 +1631,7 @@ ${output}` },
         }
       }
       rmSync(paths.handback, { force: true });
+      rmSync(taskQuestionPath(paths), { force: true });
     }
     const record: WorkRecord = {
       kind: "code" in given ? "code" : "task",
@@ -1878,8 +1885,10 @@ ${output}` },
       save(work);
     }
     const answer = messageText(from, text, files);
-    const first = question !== null && work.record.session === null && work.assignment !== undefined
-      ? `${taskBrief(work.assignment, placeOf(work, work.assignment))}\n\nYou asked: ${question.text}\n${answer}` : answer;
+    const context = question === null || work.record.session !== null ? undefined
+      : work.assignment !== undefined ? taskBrief(work.assignment, placeOf(work, work.assignment))
+      : work.task === undefined ? undefined : brief(work.task, place(work));
+    const first = context === undefined ? answer : `${context}\n\nYou asked: ${question?.text}\n${answer}`;
     const prompt: Prompt = {
       text: first,
       images: files

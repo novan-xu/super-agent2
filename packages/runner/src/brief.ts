@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Attachment, attachmentLine, type TaskAssignment, type WorkSender, type WorkTask } from "@super-agent2/protocol";
 import { assignmentText, deploymentInstructions, type TaskPlace } from "./task.js";
@@ -114,6 +114,7 @@ export function taskText(task: WorkTask, place: BriefPlace): string {
     "",
     ...issueLines(task),
     "",
+    `Only for a blocker that requires the owner, write {"question":"..."} in Simplified Chinese to ${join(dirname(place.handback), "question.json")} and end the turn without a hand-back. The runner resumes you with the answer.`,
     ...(task.integrationBranch ? [`Write the lane JSON hand-back at ${place.handback}.`] : [
       `Hand in each pull request by writing the JSON file at: ${place.handback}`,
       failedHandback,

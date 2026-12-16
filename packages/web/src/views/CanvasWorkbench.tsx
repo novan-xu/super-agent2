@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { arrangedAfter, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { isDoneTicket, arrangedAfter, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf, type CanvasChain, type CanvasSection } from "../live/canvas.js";
 import { graphOf, type GraphRow } from "../live/canvas-graph.js";
@@ -20,6 +20,7 @@ import { ProjectSelect } from "./ProjectSelect.js";
 
 export interface CanvasWorkbenchProps {
   readonly tickets: readonly Ticket[];
+  readonly recent?: readonly Ticket[] | undefined;
   readonly waiting: WaitingState;
   readonly topics?: readonly Conversation[];
   readonly topicHref?: (id: string) => string;
@@ -57,8 +58,10 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     for (const card of waiting.cards) if (card.kind !== "hold") map.set(card.ticket.id, card.ticket);
     return [...map.values()];
   }, [tickets, waiting.cards]);
-  const light = all.filter((ticket) => ticket.light !== undefined && ["pending", "waiting", "working"].includes(ticket.state) && belongs(repository, ticketProject(ticket)));
-  const canvas = useMemo(() => canvasOf(all.filter((ticket) => ticket.light === undefined), repository, new Set(stuck.keys()), new Map([...starts].map(([id, card]) => [id, card.before.map((before) => before.id)]))), [all, repository, stuck, starts]);
+  const canvas = useMemo(() => canvasOf(all.filter((ticket) => !ticket.workstream && !isDoneTicket(ticket.state)), repository, new Set(stuck.keys()), new Map([...starts].map(([id, card]) => [id, card.before.map((before) => before.id)]))), [all, repository, stuck, starts]);
+  const scoped = [...all, ...(props.recent ?? [])].filter((ticket) => belongs(repository, ticketProject(ticket)));
+  const done = scoped.filter((ticket) => !ticket.workstream && isDoneTicket(ticket.state));
+  const streams = Map.groupBy(scoped.filter((ticket) => ticket.workstream), (ticket) => `${ticket.project} · ${ticket.workstream}`);
   useEffect(() => {
     if (focus === null || !waiting.known) return;
     const card = waiting.cards.find((entry) => entry.key === focus);
@@ -117,6 +120,9 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     openTicket(card.ticket, false);
     setPopup(card.ticket.id);
   };
+  const row = (items: readonly Ticket[]) => <CanvasGrid
+    chains={items.map((ticket) => [{ ticket, after: [], missing: ticket.waits.filter((wait) => !wait.waived).map((wait) => wait.ticket), reference: false }])}
+    starts={starts} selected={selected} select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />;
   const section = (name: CanvasSection) => canvas[name].length === 0 ? null : <section className="wb-section">
     {name === "waits" ? null : <h2>{text(`workbench.section.${name}`)}</h2>}
     <CanvasGrid chains={repository === null ? canvas[name].flatMap((chain) => chain.map((node) => [node])) : canvas[name]}
@@ -148,9 +154,16 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
         </div>
         {section("waits")}
       </section>}
-      {light.length === 0 ? null : <LightTasks tickets={light} ticketHref={props.ticketHref} selected={selected} open={(ticket) => openTicket(ticket, true)} />}
+      {[...streams].map(([name, group]) => <section key={name} className="wb-section wb-stream">
+        <h2>{name}</h2>
+        {row(group.sort((a, b) => a.id - b.id))}
+      </section>)}
       {section("ready")}
       {section("later")}
+      {done.length === 0 ? null : <section className="wb-section">
+        <h2>{text("workbench.done")}</h2>
+        {row(done)}
+      </section>}
     <dialog ref={dialog} className="ui-dialog-content ui-confirm-dialog wb-dialog" aria-label={text("chains.start")} onCancel={(event) => { event.preventDefault(); close(); }} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       {activeStart === undefined ? null : <>
         <header className="dlg-head wb-dialog-head">
@@ -172,24 +185,6 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       </>}
     </dialog>
   </section>;
-}
-
-function LightTasks({ tickets, ticketHref, selected, open }: { readonly tickets: readonly Ticket[]; readonly ticketHref: (id: number) => string; readonly openLinked?: ((id: number) => void) | undefined; readonly selected: number | undefined; readonly open: (ticket: Ticket) => void }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return <section className="wb-section"><h2>{text("workbench.lightTasks")}</h2><div className="wb-light-tasks">{tickets.map((ticket) => {
-    const phase = ticketPhase(ticket);
-    const where = whereOf(ticket);
-    const minutes = Math.max(0, Math.floor((now - (ticket.work?.startedAt ?? ticket.createdAt)) / 60_000));
-    const duration = minutes < 60 ? text("workbench.lightMinutes", { count: minutes }) : text("workbench.lightHours", { hours: Math.floor(minutes / 60), minutes: minutes % 60 });
-    return <a className="wb-card wb-light-task" data-selected={selected === ticket.id} key={ticket.id} href={ticketHref(ticket.id)} onClick={(event) => followLink(event, () => open(ticket))}>
-      <span className="wb-card-title"><span className={`dot dot--${phaseLooks[phase].tone}`} />{chineseOf(ticket.title)}</span>
-      <span className="wb-card-meta">{[ticketProject(ticket) ?? text("workbench.lightDaily"), where?.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null), text(`ticket.phase.${phase === "pending" || phase === "waiting" ? "queued" : phase}`), ticket.startBlock?.zh ?? (phase === "providerWaiting" ? ticket.work?.reason : queueReason(ticket.work)), duration].filter(Boolean).join(" · ")}</span>
-    </a>;
-  })}</div></section>;
 }
 
 function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, openLinked }: {
@@ -217,7 +212,7 @@ function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, o
           <span className="wb-card-id"><TicketCodeLabel code={ticket.code} />{text(kindKey(ticket))}{ticket.scheduleRun === undefined ? null : <span className="z-badge z-badge-variant-secondary schedule-chip">{text("schedule.ticket")}</span>}</span>
           <span className="wb-card-title">{chineseOf(ticket.title)}</span>
           <span className="wb-card-meta"><span className={`dot dot--${phaseLooks[phase].tone}`} />{[
-            phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine, engineName(where?.engine ?? ticket.engine),
+            phase === "waiting" ? text("workbench.queued") : text(`ticket.phase.${phase}`), where?.machine ?? ticket.machine ?? ticket.requiredMachine, engineName(where?.engine ?? ticket.engine ?? ticket.enginePin ?? null),
           ].filter(Boolean).join(" · ")}</span>
           <span className="wb-phases" data-tone={phaseLooks[phase].tone} role="img" aria-label={text(`workbench.phase.${start === undefined ? phaseIndex : 0}`)}>
             {[0, 1, 2, 3].map((step) => <i key={step} className={start === undefined && step <= phaseIndex ? "is-active" : ""} />)}
@@ -229,7 +224,7 @@ function CanvasGrid({ chains, starts, selected, select, openStart, ticketHref, o
         {node.after.length === 0 ? null : <span className="sr-only">{text("workbench.follows", { tickets: node.after.map((id) => `${codeOf(id)} ${(related.get(id)?.title.zh ?? "")}`.trim()).join("、") })}</span>}
         {ticket.state !== "waiting" || waits.length === 0 ? null : <p className="wb-after">{waits.map((wait) => text(wait.deployment ? "workbench.waitDeployment" : related.get(wait.ticket)?.form === "task" ? "workbench.waitTicket" : "workbench.waitMerge", { ticket: codeOf(wait.ticket) })).join("、")}</p>}
         {usbWait ? <p className="wb-after">{usbWait}</p> : null}
-        {ticket.startBlock?.pinned ? <p className="wb-after">{ticket.startBlock.zh}</p> : null}
+        {ticket.startBlock ? <p className="wb-after">{ticket.startBlock.zh}</p> : null}
         {node.missing.length === 0 ? null : <p className="wb-after">{text("workbench.follows", { tickets: node.missing.map(codeOf).join("、") })}</p>}
       </div>;
     })}</div>)}

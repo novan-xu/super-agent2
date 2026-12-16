@@ -204,8 +204,8 @@ export const CommitRef = z
   .regex(/^[A-Za-z0-9._/-]+$/)
   .refine((ref) => !ref.startsWith("-") && !ref.includes(".."), { message: "is not a commit or a branch" });
 
-export const LightTaskMode = z.enum(["transfer", "agent_wring"]);
-export type LightTaskMode = z.infer<typeof LightTaskMode>;
+export const TaskDeliveryMode = z.enum(["transfer", "agent_wring"]);
+export type TaskDeliveryMode = z.infer<typeof TaskDeliveryMode>;
 
 export const Ticket = z.object({
   closingBatch: z.object({ code: z.string(), lastLane: TicketId }).optional(),
@@ -221,7 +221,7 @@ export const Ticket = z.object({
   code: TicketCode,
   codeDate: TicketCodeDate,
   form: TicketForm.default("code"),
-  light: LightTaskMode.optional(),
+  directDelivery: TaskDeliveryMode.optional(),
   repository: RepositoryName.nullable(),
   project: ProjectName.optional(),
   workstream: StoredWorkstream.optional(),
@@ -338,6 +338,7 @@ export type TicketDetail = z.infer<typeof TicketDetail>;
 
 export const TicketsUpdate = z.object({
   type: z.literal("tickets"),
+  recent: z.array(Ticket).optional(),
   tickets: z.array(Ticket),
   reviews: z.array(TicketReviewCount).default([]),
 });

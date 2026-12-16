@@ -61,7 +61,7 @@ import type { StartDefaults } from "./defaults.js";
 import { accountFor } from "./filing.js";
 import { createFollowUpRecords } from "./follow-ups.js";
 import { createTicketFiles, type TicketFiles } from "./files.js";
-import type { LightTaskQuestions } from "./light-task-questions.js";
+import type { WorkerQuestions } from "./worker-questions.js";
 import type { FailureReport } from "./failure-loop.js";
 import { clip, decisionLine, decisionReport, loopFailureWords, tail } from "./reports.js";
 import type { Runners, WorkMessageToRunner } from "./runners.js";
@@ -94,9 +94,10 @@ export interface WorkServiceOptions {
   readonly adoption?: (ticket: number) => TaskAssignment["adoption"];
   readonly adoptionEvent?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "adoption.plan" | "adoption.adopted" }>) => (() => void) | undefined;
   readonly deliver?: (delivery: Delivery) => void;
-  readonly lightDelivery?: (ticket: Ticket, attempt: number, event: DeliveredEvent) => () => void;
-  readonly lightQuestions?: LightTaskQuestions;
-  readonly lightQuestion?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "question" }>) => (() => void) | undefined;
+  readonly taskDelivery?: (ticket: Ticket, attempt: number, event: DeliveredEvent) => () => void;
+  readonly announceQuestion?: (entry: string) => void;
+  readonly workerQuestions?: WorkerQuestions;
+  readonly workerQuestion?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "question" }>) => (() => void) | undefined;
   readonly flowPlan?: (ticket: number) => TaskAssignment["flow"];
   readonly flowEvent?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "flow.node" | "flow.approval" | "flow.artifacts" | "flow.proposals" }>) => (() => void) | undefined;
   readonly projectEdits?: (ticket: number) => TaskAssignment["edits"];
@@ -158,7 +159,7 @@ export function deliveredText(event: DeliveredEvent, language: "en" | "zh" = "en
 }
 
 function runnerDelivery(ticket: Ticket, event: DeliveredEvent): DeliveredEvent {
-  if (ticket.light !== "agent_wring") return event;
+  if (ticket.directDelivery !== "agent_wring") return event;
   const { textFiles } = event;
   return { ...event, files: textFiles === undefined ? [] : event.files.filter(file => file.name === textFiles.en || file.name === textFiles.zh) };
 }
@@ -196,7 +197,8 @@ export interface WorkService extends TicketWork {
   again(ticket: number, note: string, reason?: GeneratedText, round?: GuidedRound, turn?: TicketTurn): WorkOutcome;
   onward(ticket: number, merged: MergedPiece): WorkOutcome;
   message(ticket: number, text: string, from: WorkSender, attachments?: readonly Attachment[], turn?: TicketTurn): MessageOutcome;
-  answerLightQuestion(ticket: number, turn: TicketTurn): MessageOutcome;
+  queueWorkerAnswer(ticket: number, text: string): (() => void) | undefined;
+  answerWorkerQuestion(ticket: number, turn: TicketTurn): MessageOutcome;
   events(ticket: number, after?: number, limit?: number): StoredWorkEvent[];
   output(ticket: number, limit?: number): string;
   lastActivity(ticket: number): number | null;
@@ -585,7 +587,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     }
     return {
       ticket: ticket.id,
-      ...(ticket.light === undefined ? {} : { light: true as const }),
+      ...(ticket.directDelivery === undefined ? {} : { light: true as const }),
       ...(ticket.pen ? { pen: true as const } : {}),
       ...(attempt.phone_serial === null ? {} : { phoneSerial: attempt.phone_serial }),
       ...(isAgentWringWriting(ticket) ? { agentWringArticle: true as const } : {}),
@@ -761,7 +763,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         }
         continue;
       }
-      if (((report.platform === "android" || (ticket.light !== undefined && ticket.requiredMachine !== null)) && report.slots.free === 0)
+      if (((report.platform === "android" || (ticket.directDelivery !== undefined && ticket.requiredMachine !== null)) && report.slots.free === 0)
         || activeOn(attempt.machine) >= report.slots.total) {
         continue;
       }
@@ -996,6 +998,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       ticket: ticket.id,
       title: ticket.title,
       text,
+      ...(event.textZh === undefined ? {} : { textZh: deliveredText(event, "zh") ?? event.textZh }),
       report: event.report,
       files,
       prompt: [
@@ -1034,7 +1037,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         const ticket = writes.get(id);
         if (ticket !== undefined && ticket.form === "task" && ticket.state === "working") {
           files.keep(id, number, event.files);
-          if (ticket.light !== undefined) publish = options.lightDelivery?.(ticket, number, event);
+          publish = options.taskDelivery?.(ticket, number, event);
           writes.setReport(id, event.report);
           delivered = writes.move(id, "delivered");
         }
@@ -1045,7 +1048,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       return;
     }
     publish?.();
-    if (delivered !== undefined && delivered.light === undefined) {
+    if (delivered !== undefined && delivered.directDelivery === undefined) {
       handIn(delivered, event);
     }
     dispatch();
@@ -1263,7 +1266,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       updateSeq.run(message.seq, attempt.ticket_id, attempt.attempt);
       if (event.kind === "message") {
         messages.delivered(attempt.ticket_id, event.id);
-        if (event.from === "brain") options.lightQuestions?.workerMessaged(attempt.ticket_id, attempt.attempt);
+        if (event.from === "brain") options.workerQuestions?.workerMessaged(attempt.ticket_id, attempt.attempt);
       }
       const live = attempt.state === "preparing" || attempt.state === "running";
       switch (event.kind) {
@@ -1288,7 +1291,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         }
         case "question": {
           const ticket = current && live ? writes.get(attempt.ticket_id) : undefined;
-          if (ticket?.light !== undefined && ticket.state === "working") publish = options.lightQuestion?.(ticket, attempt.attempt, event);
+          if (ticket?.state === "working") publish = options.workerQuestion?.(ticket, attempt.attempt, event);
           return;
         }
         case "phase":
@@ -1385,7 +1388,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
             end(attempt.ticket_id, attempt.attempt, "finished", null, null);
           }
           if (accepted) {
-            if (ticket.light !== undefined) publish = options.lightDelivery?.(ticket, attempt.attempt, runnerHandback ?? event);
+            publish = options.taskDelivery?.(ticket, attempt.attempt, runnerHandback ?? event);
             writes.setReport(ticket.id, event.report);
             delivered = writes.move(ticket.id, "delivered");
           }
@@ -1448,7 +1451,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (options.defaults !== undefined && ((event.kind === "phase" && event.phase === "checking") || event.kind === "finished" || (event.kind === "delivered" && event.outcome !== "failed"))) {
         recoveredMark = options.defaults.recovered(attempt.engine, message.at, attempt.model);
       }
-      if (delivered !== undefined && delivered.light === undefined && event.kind === "delivered") {
+      if (delivered !== undefined && delivered.directDelivery === undefined && event.kind === "delivered") {
         handIn(delivered, event);
       }
       if (event.kind === "delivered" && event.outcome !== "failed") {
@@ -2247,11 +2250,20 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       return now === undefined ? { ok: false, reason: `There is no ticket ${tickets.reference(id) ?? "(unavailable)"}` } : { ok: true, ticket: now };
     },
     message,
-    answerLightQuestion: (id, turn) => {
-      const answer = options.lightQuestions?.answer(id, turn);
-      if (answer === undefined) return { ok: false, reason: "There is no unanswered question for this light task with a newer owner answer in this topic turn." };
+    queueWorkerAnswer: (id, text) => {
+      const latest = latestOf(id);
+      if (latest === undefined || !isActive(latest.state)) return undefined;
+      const reply: WorkMessageToRunner = { type: "work.message", ticket: id, attempt: latest.attempt, id: randomUUID(), from: "owner", text };
+      messages.add(reply);
+      return () => send(latest.machine, reply);
+    },
+    answerWorkerQuestion: (id, turn) => {
+      const answer = options.workerQuestions?.answer(id, turn);
+      if (answer === undefined) return { ok: false, reason: "There is no unanswered question for this ticket with a newer owner answer in this topic turn." };
       tickets.versions.seen(turn, id);
-      return message(id, answer.text, "owner", answer.attachments, turn, answer.record);
+      const result = message(id, answer.text, "owner", answer.attachments, turn, answer.record);
+      if (result.ok) options.announceQuestion?.(answer.entry);
+      return result;
     },
     events: (ticket, after = 0, limit = defaultEventLimit) =>
       selectEvents.all(ticket, after, limit).flatMap((row) => {

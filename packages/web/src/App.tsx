@@ -668,7 +668,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       ) : inWorkbench ? (
         <>
           <CanvasWorkbench
-            tickets={page.tickets.open}
+            tickets={page.tickets.open} recent={page.tickets.recent}
             waiting={page.waiting}
             actions={cardActions}
             repository={workRepository}

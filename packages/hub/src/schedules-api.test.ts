@@ -230,7 +230,7 @@ describe("scheduled work", () => {
     expect(resultWithProject.isError, resultWithProject.text).toBe(false);
     expect(hub.conversations.get(topic)?.repository).toBeNull();
     const ticket = hub.tickets.list()[0]!;
-    expect(ticket).toMatchObject({ scheduleRun: run, light: "transfer", project: repository, state: "pending", requiredMachine: "mac-mini", enginePin: "claude" });
+    expect(ticket).toMatchObject({ scheduleRun: run, directDelivery: "transfer", project: repository, state: "pending", requiredMachine: "mac-mini", enginePin: "claude" });
     expect(hub.chains.startScheduled(run)).toBeUndefined();
     scheduled.finish();
     expect(other.sent.filter((message) => message.type === "work.task")).toEqual([]);
@@ -332,7 +332,7 @@ describe("scheduled work", () => {
     const mac = runner("mac-mini");
     const schedule = await approve(await propose(link, topic, { ...fields, repository }));
     const run = fire(schedule, inputs);
-    expect(inputs.at(-1)?.text).toContain("State defaults for every visible ticket this run opens.");
+    expect(inputs.at(-1)?.text).toContain("use open_task_ticket for non-code work");
     expect(inputs.at(-1)?.text).toContain("Arrange only work opened by this run");
     const scheduled = turn(link, topic, run);
     for (const issue of [1, 2]) expect((await scheduled.call("open_ticket", { ...issueArgs, issue })).isError).toBe(false);

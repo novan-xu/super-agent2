@@ -92,7 +92,7 @@ export interface TicketTask {
 
 export interface TicketToOpen {
   readonly form?: TicketForm | undefined;
-  readonly light?: Ticket["light"];
+  readonly directDelivery?: Ticket["directDelivery"];
   readonly task?: TaskToOpen | undefined;
   readonly requiredMachine?: string | null | undefined;
   readonly deploymentTargets?: readonly string[] | undefined;
@@ -142,7 +142,6 @@ export type MoveError = "not_found" | "refused";
 export type MoveResult = { readonly ok: true; readonly ticket: Ticket } | { readonly ok: false; readonly error: MoveError; readonly ticket?: Ticket };
 
 export interface ListOptions {
-  readonly visible?: boolean;
   readonly open?: boolean;
   readonly limit?: number;
 }
@@ -215,7 +214,7 @@ export type GiveUpOutcome =
 export interface TicketWrites {
   get(id: number): Ticket | undefined;
   topic(id: number): string;
-  activateLightTopic(topic: string, project: string | undefined): boolean;
+  activateFlowTopic(topic: string, project: string | undefined): boolean;
   open(request: TicketToOpen): number;
   requirePhone(id: number): void;
   setIssues(id: number, issues: readonly TicketIssue[]): void;
@@ -270,7 +269,6 @@ export interface TicketService {
   rounds(id: number): TicketRound[];
   switches(id: number): TicketSwitch[];
   task(id: number): TicketTask | undefined;
-  lightTopicAllows(topic: string, project: string | undefined): boolean;
   scheduleForTurn: ReturnType<typeof scheduleAccess>["forTurn"];
   repairRecord(id: number): RepairRecord | undefined;
   lineage(id: number): Ticket[];
@@ -652,22 +650,20 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const lastCode = connection.prepare("SELECT code FROM tickets WHERE code_date = ? ORDER BY code DESC LIMIT 1");
   const resolveTopic = createTopicResolver(options.database);
   const noTopicMerge = "NOT EXISTS (SELECT 1 FROM topic_merges WHERE source = conversations.id OR destination = conversations.id)";
-  const noConflictingTickets = "NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND light IS NULL AND coalesce(repository, project) IS NOT ? COLLATE NOCASE)";
+  const noConflictingTickets = "NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = conversations.id AND form = 'code' AND repository IS NOT ? COLLATE NOCASE)";
   const claimTopic = connection.prepare(
     `UPDATE conversations SET repository = ?, needs_repository = 0
      WHERE id = ? AND system = 0 AND merged_into IS NULL AND repository IS NULL AND needs_classification = 0
      AND ${noTopicMerge} AND ${noConflictingTickets}`,
   );
-  const lightTopicScope = `id = ? AND system = 0 AND merged_into IS NULL
+  const flowTopicScope = `id = ? AND system = 0 AND merged_into IS NULL
      AND ${noTopicMerge} AND (
        (repository IS NULL AND needs_repository = 0)
        OR repository = ? COLLATE NOCASE
      )`;
-  const lightTopic = connection.prepare(`SELECT 1 FROM conversations WHERE topic_state = 'active' AND ${lightTopicScope}`);
-  const activateLightTopic = connection.prepare(
-    `UPDATE conversations SET topic_state = 'active', activity_at = max(activity_at, ?), updated_at = ? WHERE ${lightTopicScope}`,
+  const activateFlowTopic = connection.prepare(
+    `UPDATE conversations SET topic_state = 'active', activity_at = max(activity_at, ?), updated_at = ? WHERE ${flowTopicScope}`,
   );
-  const lightTopicAllows = (topic: string, project: string | undefined): boolean => lightTopic.get(topic, project ?? null) !== undefined;
   const changeTopicHistory = connection.prepare("UPDATE topic_history_revision SET revision = revision + 1");
   const insertTaskNotice = connection.prepare(`
     INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, provider, body, prompt, taken, created_at, stream_seq)
@@ -706,7 +702,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const moveDecisions = connection.prepare("UPDATE ticket_decisions SET ticket_id = ? WHERE ticket_id = ?");
   const updateSent = connection.prepare("UPDATE ticket_decisions SET sent_at = ? WHERE ticket_id = ? AND id = ? AND sent_at IS NULL");
   const selectReviews = connection.prepare(
-    `SELECT d.ticket_id AS ticket_id, COUNT(*) AS count FROM ticket_decisions d JOIN tickets t ON t.id = d.ticket_id WHERE t.light IS NULL AND d.verdict IS NULL AND t.ended_at IS NOT NULL AND t.joined_into IS NULL AND t.state IN (${finishedTicketStates.map(() => "?").join(", ")}) GROUP BY d.ticket_id ORDER BY d.ticket_id`,
+    `SELECT d.ticket_id AS ticket_id, COUNT(*) AS count FROM ticket_decisions d JOIN tickets t ON t.id = d.ticket_id WHERE d.verdict IS NULL AND t.ended_at IS NOT NULL AND t.joined_into IS NULL AND t.state IN (${finishedTicketStates.map(() => "?").join(", ")}) GROUP BY d.ticket_id ORDER BY d.ticket_id`,
   );
   const updateBranch = connection.prepare("UPDATE tickets SET branch = ? WHERE id = ?");
   const updatePullRequest = connection.prepare("UPDATE tickets SET pull_request = ?, report_en = ?, report_zh = ? WHERE id = ?");
@@ -719,9 +715,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const pinCommit = connection.prepare("UPDATE ticket_tasks SET commit_ref = ?, commit_sha = ? WHERE ticket_id = ?");
   const updateCommit = connection.prepare("UPDATE ticket_tasks SET commit_sha = ? WHERE ticket_id = ?");
   const selectLastSeq = connection.prepare("SELECT MAX(seq) AS seq FROM ticket_moves WHERE ticket_id = ?");
-  const selectAll = connection.prepare("SELECT * FROM tickets WHERE (? OR light IS NULL) ORDER BY created_at DESC, id DESC LIMIT ?");
+  const selectAll = connection.prepare("SELECT * FROM tickets ORDER BY created_at DESC, id DESC LIMIT ?");
   const selectOpen = connection.prepare(
-    `SELECT * FROM tickets WHERE state IN (${openTicketStates.map(() => "?").join(", ")}) AND (? OR light IS NULL OR state IN ('pending', 'waiting', 'working')) ORDER BY created_at DESC, id DESC LIMIT ?`,
+    `SELECT * FROM tickets WHERE state IN (${openTicketStates.map(() => "?").join(", ")}) ORDER BY created_at DESC, id DESC LIMIT ?`,
   );
   const selectByIssue = connection.prepare("SELECT DISTINCT ticket_id FROM ticket_issues WHERE repository = ? AND number = ? ORDER BY ticket_id");
   const selectWaitingFor = connection.prepare("SELECT ticket_id FROM ticket_waits WHERE waits_for = ? ORDER BY ticket_id");
@@ -827,7 +823,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       code: value.code,
       codeDate: value.code_date,
       form: value.form,
-      light: value.light ?? undefined,
+      directDelivery: value.light ?? undefined,
       ...(value.platform !== "android" && (task?.phone || issues.some((issue) => issue.phone) || mentionsPhone(value.title_en, value.summary_en, value.title_zh, value.summary_zh)) ? { phone: true } : {}),
       ...(task?.pen || issues.some((issue) => issue.pen) || mentionsPen(value.title_en, value.summary_en) ? { pen: true } : {}),
       repository: value.repository,
@@ -975,9 +971,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     if (!fitsForm(form, request.kind)) {
       throw new TicketError(`A ${form} ticket cannot be of kind ${request.kind}`);
     }
-    if (request.light !== undefined && (form !== "task" || request.task === undefined || request.repository !== null
-      || request.task.deploys === true || request.task.commitRef != null || request.conversation === undefined || (request.waitsFor?.length ?? 0) > 0)) {
-      throw new TicketError("A light task must be a standalone task without a checkout, commit or deployment.");
+    if (request.directDelivery !== undefined && (form !== "task" || request.task === undefined || request.repository !== null
+      || request.task.deploys === true || request.task.commitRef != null || request.conversation === undefined)) {
+      throw new TicketError("Direct delivery needs a task without a checkout, commit or deployment.");
     }
     if (request.project !== undefined && (form !== "task" || request.repository !== null || !ProjectName.safeParse(request.project).success)) {
       throw new TicketError("Use project as owner/name or local:<slug> for a task ticket without a checkout.");
@@ -1082,7 +1078,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       if (topic === undefined) {
         return openTopic(request.title.zh.trim(), repository);
       }
-      if (request.light === undefined && repository !== null && claimTopic.run(repository, topic, repository).changes > 0) {
+      if (formOf(request) === "code" && repository !== null && claimTopic.run(repository, topic, repository).changes > 0) {
         changeTopicHistory.run();
         changedTopics.add(topic);
         worked.add(repository);
@@ -1104,9 +1100,6 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       check(request);
       const run = turn === undefined ? undefined : scheduled.forTurn(turn);
       if (run !== undefined && !run.authorized) throw new TicketWriteRefused("This scheduled run can no longer open work.");
-      if (request.light !== undefined && (request.conversation === undefined || !lightTopicAllows(request.conversation, request.project))) {
-        throw new TicketError("A light task needs an active daily topic or a topic for its project.");
-      }
       const now = clock.now();
       const date = ticketDate(dayFormatter, now);
       const code = codeAfter(TicketCode.optional().parse(lastCode.get(date)?.code));
@@ -1114,7 +1107,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       const topic = inheritedTopic ?? chooseTopic(request);
       const result = insertTicket.run(
         formOf(request),
-        request.light ?? null,
+        request.directDelivery ?? null,
         request.requiredMachine ?? (request.task?.deploys === true ? null : run?.machine ?? null),
         request.deploymentTargets === undefined ? null : JSON.stringify(request.deploymentTargets),
         request.repository,
@@ -1135,11 +1128,11 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         date,
       );
       const id = Number(result.lastInsertRowid);
-      if (request.light === undefined) {
+      if (request.directDelivery === undefined) {
         const project = ticketProject(request);
         if (project !== null) worked.add(project);
       }
-      if (run === undefined && formOf(request) === "task" && ticketProject(request) === null && request.light === undefined) {
+      if (run === undefined && formOf(request) === "task" && ticketProject(request) === null && request.directDelivery === undefined) {
         const card = `task-card-${id}`;
         insertTaskNotice.run(card, topic, topic, JSON.stringify({ text: text("notice.taskPending", { title: request.title.zh.trim() }), ticket: id, start: true }), now);
         changedEntries.push(card);
@@ -1159,9 +1152,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     };
     const writes: TicketWrites = {
       get,
-      activateLightTopic: (topic, project) => {
+      activateFlowTopic: (topic, project) => {
         const now = clock.now();
-        if (activateLightTopic.run(now, now, topic, project ?? null).changes === 0) return false;
+        if (activateFlowTopic.run(now, now, topic, project ?? null).changes === 0) return false;
         changedTopics.add(topic);
         return true;
       },
@@ -1210,14 +1203,14 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         touch(id);
       },
       setWaits: (id, waits) => {
-        if (existing(id).light !== undefined && waits.length > 0) throw new TicketError("A light task cannot have dependencies.");
+        existing(id);
         deleteWaits.run(id);
         const seen = new Set<number>();
         for (const wait of waits) {
           if (wait.ticket === id) {
             throw new TicketError(`Ticket ${references.get(id) ?? "(unavailable)"} cannot wait for itself`);
           }
-          if (existing(wait.ticket).light !== undefined) throw new TicketError("A ticket cannot depend on a light task.");
+          existing(wait.ticket);
           if (!seen.has(wait.ticket)) {
             seen.add(wait.ticket);
             insertWait.run(id, wait.ticket, wait.deployment ? 1 : 0);
@@ -1255,12 +1248,13 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           throw new TicketError(`Wait for open follow-up ticket ${references.get(activeFollowUp) ?? "(unavailable)"} before repairing this follow-up.`);
         }
         const merged = new Set(mergedIssueNumbers(old));
-        if (old.light !== undefined) throw new TicketError("Start a new light task in the conversation to try again.");
         const task = old.form === "task" ? taskOf(id) : undefined;
         const raw = TicketRow.parse(selectTicket.get(id));
         const stuck = raw.stuck_failure === null ? undefined : LoopFailureKind.safeParse(raw.stuck_failure);
         const repair = open({
           form: old.form,
+          directDelivery: old.directDelivery,
+          conversation: old.conversation ?? undefined,
           repository: old.repository,
           project: old.project,
           workstream: old.workstream === projectLevel ? undefined : old.workstream,
@@ -1336,7 +1330,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         if (to === "stopped" && reason !== undefined) {
           updateStopReason.run(reason.en, reason.zh, id);
         }
-        if (to === "stopped" && current.light !== undefined && current.conversation !== null) {
+        if (to === "stopped" && current.directDelivery !== undefined && current.conversation !== null) {
           const entry = `light-ended-${id}`;
           insertTaskNotice.run(entry, current.conversation, current.conversation,
             JSON.stringify({ text: text("notice.lightTaskEnded", { title: current.title.zh, reason: reason?.zh ?? text("notice.lightTaskStopped") }) }), now);
@@ -1719,7 +1713,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     topic: (id) => topicOf(id) ?? change((writes) => writes.topic(id)),
     list: (listing = {}) => {
       const limit = listing.limit ?? defaultLimit;
-      const rows = listing.open === true ? selectOpen.all(...openTicketStates, Number(!listing.visible), limit) : selectAll.all(Number(!listing.visible), limit);
+      const rows = listing.open === true ? selectOpen.all(...openTicketStates, limit) : selectAll.all(limit);
       return rows.map(toTicket);
     },
     history: (listing = {}) => {
@@ -1730,7 +1724,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       const older = before === undefined ? "" : " AND (t.ended_at < ? OR (t.ended_at = ? AND t.id < ?))";
       const matching = terms.map(() => ` AND (${searchedText}) LIKE ? ESCAPE '${escapeCharacter}'`).join("");
       const rows = connection
-        .prepare(`SELECT t.id AS id FROM tickets t WHERE t.light IS NULL AND t.ended_at IS NOT NULL AND t.joined_into IS NULL AND t.state IN (${states})${older}${matching} ORDER BY t.ended_at DESC, t.id DESC LIMIT ?`)
+        .prepare(`SELECT t.id AS id FROM tickets t WHERE t.ended_at IS NOT NULL AND t.joined_into IS NULL AND t.state IN (${states})${older}${matching} ORDER BY t.ended_at DESC, t.id DESC LIMIT ?`)
         .all(...finishedTicketStates, ...(before === undefined ? [] : [before.endedAt, before.endedAt, before.id]), ...terms.map(likePattern), limit + 1);
       const found = rows.flatMap((row) => {
         const ticket = get(FoundRow.parse(row).id);
@@ -1747,7 +1741,6 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       return ticket === undefined ? undefined : { ticket, moves: movesOf(id), attempts: selectAttempts.all(id).map(workStatusOf), rounds: selectRounds.all(id).map(roundOf), switches: selectSwitches.all(id).map(switchOf) };
     },
     task: taskOf,
-    lightTopicAllows,
     scheduleForTurn: scheduled.forTurn,
     repairRecord: (id) => {
       const row = selectRepairOf.get(id);

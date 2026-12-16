@@ -308,7 +308,7 @@ describe("attachments for a ticket's worker", () => {
     const reply = await callBrainTool(running, "open_task_ticket", {
       title: { en: "Summarise the contract", zh: "总结合同" },
       summary: { en: "A summary", zh: "一份总结" },
-      task: "Summarise input/contract.pdf in Chinese.",
+      task: "Summarise input/contract.pdf in Chinese.", project: "owner/contracts",
       kind: "writing",
       material: [{ name: "contract.pdf", source: "attached by the owner in the conversation", attachment: id }],
     }, conversation.id);

@@ -268,7 +268,7 @@ describe("flow runs", () => {
     const run = await startRun(flow);
     expect(run).toMatchObject({ flow, revision: 1, state: "working", nodes: {}, approval: null, resumable: false, resumeOf: null });
     const ticket = hub.tickets.get(run.ticket)!;
-    expect(ticket).toMatchObject({ light: "transfer", project: "local:rhino", repository: null, conversation: topic });
+    expect(ticket).toMatchObject({ directDelivery: "transfer", project: "local:rhino", repository: null, conversation: topic });
     hub.conversations.archiveIdle();
     expect(hub.conversations.get(topic)?.topicState).toBe("active");
     tickWork();
