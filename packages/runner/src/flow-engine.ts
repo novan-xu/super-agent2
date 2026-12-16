@@ -60,6 +60,7 @@ export function placedPath(place: FlowPlace, path: string): string {
 }
 
 export interface FlowNodeChange {
+  readonly larkText?: string;
   readonly node: string;
   readonly state: FlowNodeState;
   readonly note?: string;
@@ -458,6 +459,21 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
     const node = nodes.get(id)!;
     if (node.kind === "output" && node.destination.type === "source-write-back") continue;
     if (node.kind === "output") {
+      if (node.destination.type === "lark") {
+        if (state.done.includes(id) || plan.completed.includes(id)) continue;
+        const source = inputPath(plan, place, node, node.inputs[0]!);
+        try {
+          const file = source && statSync(source);
+          if (!source || !file || !file.isFile()) throw new Error("Lark needs a text file.");
+          if (file.size > 4 * 1024 * 1024) throw new Error("Lark report exceeds 4 MiB.");
+          const larkText = new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(source));
+          changes.push({ node: id, state: "running", larkText });
+        } catch (error) {
+          changes.push({ node: id, state: "failed", note: `Cannot read Lark report: ${String(error)}` });
+        }
+        state = { ...state, done: [...state.done, id] };
+        continue;
+      }
       const problem = deliver(plan, place, node, files, texts, proposals);
       if (problem !== undefined) {
         changes.push({ node: id, state: "failed", note: problem });

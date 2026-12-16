@@ -98,6 +98,7 @@ export interface WorkServiceOptions {
   readonly announceQuestion?: (entry: string) => void;
   readonly workerQuestions?: WorkerQuestions;
   readonly workerQuestion?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "question" }>) => (() => void) | undefined;
+  readonly larkOutput?: (ticket: number, node: string, text: string) => Extract<WorkEvent, { kind: "flow.node" }>;
   readonly flowPlan?: (ticket: number) => TaskAssignment["flow"];
   readonly flowEvent?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "flow.node" | "flow.approval" | "flow.artifacts" | "flow.proposals" }>) => (() => void) | undefined;
   readonly projectEdits?: (ticket: number) => TaskAssignment["edits"];
@@ -1238,9 +1239,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         send(machine, sync);
       };
     }
-    const event = message.event;
     const latest = latestOf(attempt.ticket_id);
     const current = latest?.attempt === attempt.attempt;
+    const incoming = message.event;
+    const event: WorkEvent = incoming.kind === "flow.node" && incoming.larkText !== undefined
+      ? (current && isActive(attempt.state) && incoming.state === "running" && writes.get(message.ticket)?.state === "working"
+        ? options.larkOutput?.(message.ticket, incoming.node, incoming.larkText) : undefined)
+        ?? { kind: "flow.node", node: incoming.node, state: "failed", note: "Lark handoff requires an active flow run." }
+      : incoming;
     let told: { readonly failure: WorkFailure; readonly reason: string; readonly report?: GeneratedText | undefined } | undefined;
     let recoveredMark = false;
     let unavailable: { readonly reason: string; readonly until: number | null; readonly unsent: readonly string[]; readonly category?: "limit" | "problem" | "overload" } | undefined;

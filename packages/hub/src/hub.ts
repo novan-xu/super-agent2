@@ -68,6 +68,7 @@ import { createMachineAdmin, type MachineAdmin } from "./machine-admin.js";
 import { createRepositoryDiscovery } from "./repository-discovery.js";
 import { createFlowProjects, type FlowProjects } from "./flow-projects.js";
 import { createFlows, type Flows } from "./flows.js";
+import { handOffLark } from "./flow-lark.js";
 import { createFlowProposals, type FlowProposals } from "./flow-proposals.js";
 import { createModuleLibrary, type ModuleForge, type ModuleLibrary } from "./module-library.js";
 import { createFlowRuns, type FlowRuns } from "./flow-runs.js";
@@ -611,6 +612,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         deliver: told.deliver,
         workerQuestions,
         announceQuestion: told.announceEntry,
+        larkOutput: (ticket, node, body) => handOffLark(ticket, node, body, flowRuns.plan(ticket), environment.HUB_LARK_INBOX, environment.HUB_PUBLIC_URL),
         flowPlan: (ticket) => flowRuns.plan(ticket),
         projectEdits: (ticket) => proposals.edits(ticket),
         flowEvent: (ticket, attempt, event) => {

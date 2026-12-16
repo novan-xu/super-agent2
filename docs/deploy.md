@@ -570,3 +570,13 @@ The totals include mailbox IDs, which can be passed as `--mailbox <id>` to restr
 The results contain private mail metadata and should be stored accordingly.
 Inside the brain container, run `node /app/packages/hub/dist/mail-filter-dry-run.js --days 30 --out /path/to/results.json` from the brain shell using its Codex login.
 The command reads mail only and does not require a running hub or its database.
+
+## Flow reports in Lark
+
+Deploy the NAS-management Lark bot first so it creates `/share/Container/lark-notify/inbox` with mode 0700 for UID 1000.
+The production deploy script mounts that directory into the hub when present and sets `HUB_LARK_INBOX`.
+Other instances and installations without the directory leave intake disabled.
+Set `HUB_PUBLIC_URL` in the hub environment to the public HTTPS origin to include a link to the run ticket.
+Only an explicit `{"type":"lark"}` output sends its single required text input, with an optional `title` overriding the flow title.
+A successful node records handoff to the bot inbox, which handles private delivery and deduplication.
+A missing or unwritable inbox or a JSON envelope over 4 MiB fails that node while other outputs continue.

@@ -78,6 +78,17 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 describe("the flow engine", () => {
+  it("sends full text to a Lark node without adding a topic message or attachment", async () => {
+    const given = plan({ definition: { title: "Report", graph: {
+      nodes: [...graph.nodes.slice(0, 2), { id: "send", kind: "output", title: "Send", destination: { type: "lark" }, inputs: [{ name: "brief", kind: "text" }] }],
+      edges: [{ from: { node: "brief", port: "brief" }, to: { node: "send", port: "brief" } }],
+    } } });
+    const result = await advance(initialFlowState(given, place), given);
+    expect(result.step).toMatchObject({ kind: "finished", text: null, files: [] });
+    expect(result.changes).toContainEqual({ node: "send", state: "running", larkText: "Three floors." });
+    expect((await advance(result.state, given)).changes).toEqual([]);
+  });
+
   it("passes a relayed value to both destinations and reports the wire preview without creating a relay artifact", async () => {
     const port = { name: "brief", kind: "text" } as const;
     const given = plan({ definition: { title: "Relay", graph: {

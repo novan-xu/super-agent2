@@ -1233,7 +1233,7 @@ Each node has a stable identifier, a title and a kind from a closed list:
 - a script step, with a fixed command and parameters, run without an LLM;
 - a check, with a deterministic command and the exit code that passes;
 - an approval, with a summary and an optional image-set input shown to the owner;
-- an output, to a relative project path, a registered source through owner-approved write-back, 传输, the flow's topic, a mail draft, a filed issue or proposal cards;
+- an output, to a relative project path, a registered source through owner-approved write-back, 传输, the flow's topic, the owner's Lark chat, a mail draft, a filed issue or proposal cards;
 - a relay, whose single port definition supplies an identical input and output kind and schema;
 - a module, a pinned version of a step from the module library with its own ports and parameters.
 
@@ -1356,6 +1356,9 @@ A repository project has no project folder in a run, so its project paths resolv
 In a local project the worker then gets one last turn to update the workstream's `00_rules/status.md` and append to its `00_rules/log.md`.
 When the flow finishes, the runner writes the task hand-back, and for a local project it lists the file outputs with their schemas in `expected.json` in the run folder, so the run check from the local project rules verifies them.
 
+A `lark` output takes one required text input and an optional destination title.
+The hub checks the output against the run revision and hands the full report to the NAS bot through its private inbox.
+The node records success at handoff or a failure with the reason, independently of the other outputs.
 The runner reports `flow.node`, `flow.artifacts` and `flow.approval` work events, from which the hub builds each run's node states and pending approval.
 The hub admits one active run per flow across all revisions and start paths, including the resumption of a stopped run.
 A start or resume request made while the flow has a non-terminal ticket receives a conflict naming the active run.

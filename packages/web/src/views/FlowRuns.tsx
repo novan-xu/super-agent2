@@ -60,6 +60,9 @@ export function FlowRuns({ runs, active, selected, selectedNodes, select, decide
           {run.approval?.decision === "approved" ? <span className="muted">{text("flows.run.decided.approved")}</span> : null}
           {run.approval?.decision === "rejected" ? <span className="muted">{text("flows.run.decided.rejected", { comment: run.approval.comment ?? "" })}</span> : null}
         </button>
+        {run.ticket === selected && selectedNodes?.map((node) =>
+          node.kind === "output" && node.destination.type === "lark" && run.notes[node.id]
+            ? <p key={node.id}>{node.title} · {run.notes[node.id]}</p> : null)}
         {active && run.ticket === selected && run.ticket !== active.ticket && Object.keys(run.nodes).length > 0 ? <ul>
           {Object.entries(run.nodes).map(([id, state]) => <li key={id}>{selectedNodes?.find((node) => node.id === id)?.title ?? id} · {text(`flows.run.node.${state}`)}</li>)}
         </ul> : null}

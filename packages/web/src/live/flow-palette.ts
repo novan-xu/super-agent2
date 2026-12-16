@@ -20,7 +20,7 @@ export function defaultTrigger(type: FlowTrigger["type"], flows: readonly FlowCh
 
 export const triggerTypes = ["manual", "cron", "once", "service", "folder", "flow"] as const;
 export const sourceTypes = ["project-path", "project-source", "parameters", "owner", "live-document", "flow-history"] as const;
-export const destinationTypes = ["project-path", "source-write-back", "transfer", "topic", "mail-draft", "issue", "proposals"] as const;
+export const destinationTypes = ["project-path", "source-write-back", "transfer", "topic", "lark", "mail-draft", "issue", "proposals"] as const;
 
 export function defaultSource(type: FlowInputSource["type"]): FlowInputSource {
   switch (type) {

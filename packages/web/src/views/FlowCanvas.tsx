@@ -385,7 +385,7 @@ export function FlowCanvas({ readOnly, choices, graph, selected, problems, diff,
               <button type="button" className="flow-node-head" disabled={readOnly} aria-pressed={isSelected} aria-label={node.title}
                 onClick={(event) => { if (!readOnly && event.detail === 0) dispatch({ type: "select", selected: { node: node.id } }); }}>
                 <Icon name={flowNodeIcons[node.kind]} />
-                <span className="flow-node-kind">{text(node.kind === "trigger" ? `flows.trigger.type.${node.trigger.type}` : `flows.node.${node.kind}`)}</span>
+                <span className="flow-node-kind">{text(node.kind === "trigger" ? `flows.trigger.type.${node.trigger.type}` : node.kind === "output" && node.destination.type === "lark" ? "flows.destination.lark" : `flows.node.${node.kind}`)}</span>
                 {status && <span className="flow-node-run">{text(`flows.run.node.${status}`)}</span>}
               </button>
               <div className="flow-node-body">
