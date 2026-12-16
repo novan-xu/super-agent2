@@ -164,7 +164,9 @@ describe("flow runs", () => {
     const [file] = readdirSync(inbox);
     expect(file).toMatch(/^[a-f0-9]{64}\.json$/);
     const path = join(inbox, file!);
-    expect(statSync(path).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    }
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
       source: "super-agent2", id: file!.slice(0, -5), title: "Letter", text: report.larkText, link: `https://agent.example.org/tickets/${run.ticket}`,
     });
