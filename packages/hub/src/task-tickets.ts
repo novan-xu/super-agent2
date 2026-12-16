@@ -210,7 +210,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     }
   };
 
-  const open = async (request: TaskTicketRequest, turn?: TicketTurn, pin?: Pick<PeerUpdate, "commit" | "previous" | "record"> & { batch?: string }): Promise<TaskOpenOutcome> => {
+  const open = async (request: TaskTicketRequest, turn?: TicketTurn, pin?: PeerUpdate | { commit: string; batch: string }): Promise<TaskOpenOutcome> => {
     const refuse = (reason: string): TaskOpenOutcome => ({ ok: false, reason: `Nothing was opened: ${reason}` });
     const repository = request.repository ?? null;
     if (repository !== null && !RepositoryName.safeParse(repository).success) {
@@ -278,7 +278,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
         for (const id of after) {
           requirePredecessor(writes.get(id));
         }
-        if (pin?.previous !== undefined) {
+        if (pin && "previous" in pin && pin.previous !== undefined) {
           const existing = writes.get(pin.previous.ticket);
           if (existing?.state === "pending" && existing.waits.length === 0 && existing.commit === pin.previous.commit) {
             writes.pinPendingCommit(existing.id, pin.commit, targets);
@@ -320,7 +320,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
             difficultyReason: { en: "Follow the installation's update procedure.", zh: "按照当前安装的更新流程执行。" },
           });
         }
-        if (pin?.batch !== undefined) {
+        if (pin && "batch" in pin) {
           const bound = connection.prepare("UPDATE batches SET deployment_ticket = ? WHERE code = ? AND deployment_ticket IS NULL AND state = 'merged'").run(id, pin.batch);
           if (!bound.changes) throw new TicketError("This batch no longer needs a deployment.");
           writes.move(id, "waiting");
@@ -329,7 +329,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
         if (opened === undefined) {
           throw new TicketError(`Ticket ${tickets.reference(id) ?? "(unavailable)"} was not stored`);
         }
-        pin?.record(opened);
+        if (pin && "record" in pin) pin.record(opened);
         options.attachments?.grant(id, request.materials.flatMap((piece) => piece.attachment == null ? [] : [piece.attachment]));
         return opened;
       }, turn);
@@ -350,7 +350,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
       task: local ? "Build and activate this batch on the local installation." : "Deploy this batch using the recipe at its merge commit.",
       kind: "operation", repository: ticket.repository, commit, deploy: true, materials: [],
       after: [ticket.id], conversation: ticket.conversation ?? undefined,
-    }, undefined, { batch, commit, record: () => undefined });
+    }, undefined, { batch, commit });
     if (!result.ok) throw new Error(result.reason);
   };
 

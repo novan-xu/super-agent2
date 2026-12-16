@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deploymentFile, ticketReference, type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
+import { deploymentFile, ticketReference, uiConfigFile, type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Hub } from "./hub.js";
 import type { RunnerLink } from "./runners.js";
@@ -245,7 +245,7 @@ async function handIn(id: number, head: string, state: "success" | "failure") {
   const ticket = read(id);
   const pull = forge.repository(repository).pulls.get(50) ?? forge.pull(repository, 50, head, ["src/app.ts"], ticket.branch!);
   pull.head = head;
-  forge.tree(repository, head, [".woodpecker/check.yaml"]);
+  forge.file(repository, head, ".woodpecker/check.yaml", "");
   const pipelines = forge.woodpecker.get(repository)!.pipelines;
   const number = pipelines.length + 1;
   pipelines.push({ number, commit: head, ref: "refs/pull/50/merge", event: "pull_request", status: state,
@@ -293,11 +293,9 @@ it("verifies a combined head once, reports every lane to each topic and deploys 
   expect(read(next).state).toBe("working");
   const head = sha(6);
   const commit = `merge-of-${head}`;
-  forge.beforeMerge = () => {
-    forge.file(repository, head, deploymentFile, JSON.stringify({
-      target: "one", deploy: "deploy {commit}", health: { command: "health" }, rollback: "rollback",
-    }));
-  };
+  forge.file(repository, head, deploymentFile, JSON.stringify({
+    target: "one", deploy: "deploy {commit}", health: { command: "health" }, rollback: "rollback",
+  }));
   await handIn(id, head, "success");
   expect(read(id)).toMatchObject({ state: "merged", verification: { rule: "workflows", mergeCommit: commit } });
   expect(forge.merges).toHaveLength(1);
@@ -372,4 +370,38 @@ it("requires all closing references and a current base without charging a guided
   forge.repository(repository).mainline.push(sha(10));
   await handIn(id, sha(11), "success");
   expect(read(id)).toMatchObject({ state: "merged", round: 0 });
+});
+
+it("returns the combined UI diff for screenshots before verification", async () => {
+  const { id } = await threeLanes();
+  forge.file(repository, sha(6), uiConfigFile, '{"paths":["src/**"]}');
+  await handIn(id, sha(6), "success");
+  expect(starts.at(-1)?.task).toMatchObject({ ticket: id, session: "session-2", batchClose: { pullRequest: 50 } });
+  expect(starts.at(-1)?.task.note).toContain("screenshots");
+  expect(read(id).round).toBe(0);
+  expect(forge.merges).toHaveLength(0);
+  expect(forge.calledWith(/pipelines/)).toHaveLength(0);
+});
+
+it("recovers deployment admission after restart without duplicating a blocked task", async () => {
+  const { id, code } = await threeLanes();
+  const head = sha(6);
+  forge.file(repository, head, deploymentFile, JSON.stringify({
+    target: "four", deploy: "deploy {commit}", health: { command: "health" }, rollback: "rollback",
+  }));
+  await handIn(id, head, "success");
+  hub.chains.batches!.resume();
+  await hub.chains.idle();
+  expect(hub.chains.batches!.get(code)?.error).toContain("four");
+  expect(deployments).toHaveLength(0);
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ? AND prompt LIKE '%automatic deployment could not start%'");
+  expect(notices.all(read(id).conversation!)).toHaveLength(1);
+  hub.machines.add({ name: "four", accessClientId: "four" });
+  await hub.close();
+  await boot();
+  await hub.chains.idle();
+  const batch = hub.chains.batches!.get(code)!;
+  expect(batch.error).toBeNull();
+  expect(read(batch.deployment_ticket!)).toMatchObject({ state: "waiting", requiredMachine: "four", commit: `merge-of-${head}` });
+  expect(hub.tickets.list({ limit: 100 }).filter((ticket) => ticket.deploys)).toHaveLength(1);
 });

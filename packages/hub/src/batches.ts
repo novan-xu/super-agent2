@@ -36,6 +36,7 @@ export interface BatchOptions {
   forge(repository: string): BatchForge;
   retry(ticket: number, note: string): boolean;
   deploy(ticket: Ticket): Promise<void>;
+  deploymentBlocked(ticket: Ticket, reason: string): void;
   report(message: string): void;
 }
 
@@ -220,15 +221,21 @@ export function createBatches(options: BatchOptions) {
     const ticket = tickets.get(batch.closing_ticket)!;
     const state = ticket.state === "merged" ? ticket.deployedAt === null ? "merged" : "deployed"
       : ticket.state === "stopped" ? "stopped" : ticket.state === "verifying" ? "verifying" : "closing";
-    if (batch.state !== state) {
-      db.prepare("UPDATE batches SET state = ? WHERE code = ?").run(state, batch.code);
-    }
-    if (state === "merged" && ticket.verification?.deployment && batch.deployment_ticket === null) {
-      await options.deploy(ticket);
-    }
     if (state === "deployed") {
-      const pending = integrated(batch.code).filter((lane) => lane.deployedAt === null);
-      if (pending.length) tickets.change((writes) => pending.forEach((lane) => writes.deployed(lane.id)));
+      tickets.change((writes) => {
+        db.prepare("UPDATE batches SET state = 'deployed' WHERE code = ?").run(batch.code);
+        for (const lane of integrated(batch.code)) writes.deployed(lane.id);
+      });
+      return;
+    }
+    if (batch.state !== state) db.prepare("UPDATE batches SET state = ? WHERE code = ?").run(state, batch.code);
+    if (state === "merged" && ticket.verification?.deployment && batch.deployment_ticket === null) {
+      try {
+        await options.deploy(ticket);
+      } catch (error) {
+        if (!closed && batch.error !== String(error)) options.deploymentBlocked(ticket, String(error));
+        throw error;
+      }
     }
   }
 

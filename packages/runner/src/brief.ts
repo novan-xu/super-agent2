@@ -123,7 +123,10 @@ export function taskText(task: WorkTask, place: BriefPlace): string {
 }
 
 export function brief(task: WorkTask, place: BriefPlace): string {
-  const parts = [task.integrationBranch ? laneGuidance() : workerGuidance(), ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
+  const instructions = task.batchClose
+    ? guidanceSections().filter((section) => !/^## (Batch lanes|How the chain goes|When you take over)/.test(section)).join("").trim()
+    : task.integrationBranch ? laneGuidance() : workerGuidance();
+  const parts = [instructions, ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
   if (task.note !== null) {
     parts.push(`# A note from the hub\n\n${task.note}`);
   }
@@ -131,7 +134,7 @@ export function brief(task: WorkTask, place: BriefPlace): string {
 }
 
 export function resumeText(task: WorkTask, place: BriefPlace): string {
-  if (task.integrationBranch || task.batchClose) return continueText(task, place, task.note ?? "The runner restarted. Inspect git status and continue the lane.");
+  if (task.integrationBranch || task.batchClose) return continueText(task, place, task.note ?? "The runner restarted. Inspect git status and continue on your assigned branch.");
   return [
     `[hub] Your previous turn was cut off because the machine's runner restarted. Continue ${task.ticketReference === undefined ? "the task" : `ticket ${task.ticketReference}`} from where you left off.`,
     "Check `git status` and `git log` in your working folder first, and look at what is already on the branch and in any open pull request from it.",

@@ -684,6 +684,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
         },
         deploy: (ticket) => taskTickets.deployBatch(ticket),
+        deploymentBlocked: (ticket, reason) => told.tell(ticket.id, text("notice.batchDeploymentBlocked", { ticket: ticket.code }),
+          `[hub] Ticket ${ticketReference(ticket)} merged but its automatic deployment could not start. ${reason} The hub will retry. Report the blocker and do not open a duplicate deployment.`),
         retry: (id, note) => work?.again(id, note).ok ?? false,
         report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
       }) }),

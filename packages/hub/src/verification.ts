@@ -901,6 +901,15 @@ export function createVerification(options: VerificationOptions): VerificationSe
       for (const issue of missing) {
         if ((await gitHub.issue(repository, issue))?.state !== "closed") return returnBatch(`Include Closes #${issue} and every other open batch issue.`);
       }
+      const integrated = tickets.get(ticket.closingBatch.lastLane)?.lane?.merged;
+      if (!integrated) throw new Error("Missing integrated batch commit");
+      if (integrated !== head) {
+        const result = await gitHub.compare(repository, integrated, head);
+        if (result === "unknown") throw new Error("Cannot compare the last integrated commit with the batch head");
+        if (result !== "ahead" && result !== "identical") {
+          return returnBatch(`Restore the integrated changes at ${integrated} and run the full check again.`);
+        }
+      }
       const relation = await gitHub.compare(repository, base, head);
       if (relation === "unknown") throw new Error("Cannot compare the batch head with the default branch");
       if (relation === "behind" || relation === "diverged") {
