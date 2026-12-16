@@ -14,17 +14,18 @@ export const contributorGuidanceFile = fileURLToPath(new URL("../guidance/CONTRI
 let guidance: string | undefined;
 let contributorText: string | undefined;
 
-export function workerGuidance(): string {
+function guidanceSections() {
   guidance ??= readFileSync(workerGuidanceFile, "utf8").trim();
-  return guidance.split("## Batch lanes")[0]!.trim();
+  return guidance.split(/(?=^## )/m);
+}
+
+export function workerGuidance(): string {
+  return guidanceSections().filter((section) => !section.startsWith("## Batch lanes")).join("").trim();
 }
 
 function laneGuidance(): string {
-  const common = workerGuidance();
-  const sections = common.split(/^## /m);
-  const shared = sections.filter((section) => /^(What you know|How to work|Deciding on|Language)/.test(section)).map((section) =>
-    "## " + section.replace(/- Before handing a pull request in,[\s\S]*?(?=- Leave merging)/, ""));
-  return ["# Guidance for a lane worker", ...shared, "## Batch lanes" + guidance!.split("## Batch lanes")[1]].join("\n\n");
+  const shared = guidanceSections().filter((section) => /^## (What you know|How to work|Deciding on|Language|Batch lanes)/.test(section));
+  return "# Guidance for a lane worker\n\n" + shared.join("");
 }
 
 export function contributorGuidance(): string {

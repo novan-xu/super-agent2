@@ -164,6 +164,35 @@ it("starts three independent lanes, serializes concurrent submissions and releas
   expect(requests.some((path) => /pulls|woodpecker|pipelines/.test(path))).toBe(false);
 });
 
+it("leaves a deferred pending dependency out of its predecessor's start", async () => {
+  const a = add(1);
+  const b = add(2, [a]);
+  const next = hub.chains.batches!.moveToNext(b);
+  expect(hub.chains.cards().map((card) => card.ticket.id)).toEqual([a]);
+  await start(a);
+  expect(read(b).state).toBe("pending");
+  submit(a, 1);
+  await hub.chains.idle();
+  expect(hub.chains.batches!.get(next)).toMatchObject({ state: "open", started_at: null });
+  await start(b);
+  expect(starts.at(-1)?.task.integrationBranch).toBe(`batch/${next}`);
+});
+
+it("starts an existing pending chain without changing the protocol of running work", async () => {
+  const issue = { repository, number: 1, title, summary: title, url: `https://github.com/${repository}/issues/1` };
+  const old = hub.tickets.open({ repository, kind: "feature", title, summary: title, issues: [issue] });
+  const pending = hub.tickets.open({ repository, kind: "feature", title, summary: title, issues: [{ ...issue, number: 2, url: `https://github.com/${repository}/issues/2` }] });
+  hub.tickets.change((writes) => {
+    writes.move(old.id, "working");
+    writes.state(pending.id, { kind: "feature", platform: "any", difficulty: "standard", difficultyReason: title });
+  });
+  await hub.close();
+  await boot();
+  await start(pending.id);
+  expect(starts.at(-1)?.task.integrationBranch).toBe(branch(pending.id));
+  expect(read(old.id).lane).toBeUndefined();
+});
+
 it("recovers an accepted fast-forward after a lost response and hub restart", async () => {
   const id = add(1);
   await start(id);
@@ -171,6 +200,7 @@ it("recovers an accepted fast-forward after a lost response and hub restart", as
   submit(id, 1);
   await hub.chains.idle();
   expect(read(id).state).toBe("working");
+  expect(() => hub.chains.batches!.moveToNext(id)).toThrow(/fast-forward/);
   expect(forge.repository(repository).refs.get(branch(id))).toBe(sha(1));
   await hub.close();
   await boot();

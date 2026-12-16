@@ -281,7 +281,9 @@ export function createChains(options: ChainsOptions): Chains {
   const openTickets = (): Ticket[] => tickets.list({ open: true, limit: everyTicket });
 
   const ownerStartList = (list: readonly Ticket[]): Ticket[] =>
-    list.filter((ticket) => ticket.state !== "pending" || ticket.scheduleRun === undefined || !scheduled.pending(ticket.scheduleRun));
+    list.filter((ticket) => ticket.state !== "pending" ||
+      ((!ticket.lane || batches?.get(ticket.lane.batch)?.state === "open") &&
+        (ticket.scheduleRun === undefined || !scheduled.pending(ticket.scheduleRun))));
 
   const withBefore = (list: readonly Ticket[]): Map<number, Ticket> => {
     const index = indexOf(list);
@@ -1055,7 +1057,6 @@ export function createChains(options: ChainsOptions): Chains {
           if (spec.phone) writes.requirePhone(id);
           writes.pins(id, plan);
           writes.describe(id, plan);
-          batches?.attach(writes, id, spec.urgent);
           real.set(spec.name, id);
         }
         const actual = (id: number): number => {
@@ -1070,6 +1071,10 @@ export function createChains(options: ChainsOptions): Chains {
         }
         for (const [id, waits] of outsideWaits) {
           writes.setWaits(id, waits.map((wait) => ({ ticket: actual(wait.ticket), deployment: wait.deployment })));
+        }
+        for (const spec of specs) {
+          const id = real.get(spec.name);
+          if (id !== undefined) batches?.attach(writes, id, spec.urgent);
         }
         const joined: number[] = [];
         for (const source of sources.values()) {

@@ -44,6 +44,10 @@ export function createBatches(options: BatchOptions) {
   const find = db.prepare("SELECT * FROM batches WHERE repository = ? AND urgent = ? AND state = ?");
   const lanes = db.prepare("SELECT ticket_id FROM batch_lanes WHERE batch = ? ORDER BY ticket_id");
   const members = (code: string) => lanes.all(code).map((row) => Number(row["ticket_id"]));
+  const sourceTopics = db.prepare(`WITH RECURSIVE sources(id) AS (
+    SELECT ticket_id FROM batch_lanes WHERE batch = ?
+    UNION SELECT t.id FROM tickets t JOIN sources s ON t.joined_into = s.id
+  ) SELECT DISTINCT conversation_id FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL`);
   const pending = db.prepare(`SELECT l.ticket_id, l.submitted, l.attempt FROM batch_lanes l JOIN tickets t ON t.id = l.ticket_id
     WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid LIMIT 1`);
   const running = new Map<string, Promise<void>>();
@@ -61,23 +65,23 @@ export function createBatches(options: BatchOptions) {
     return get(code)!;
   }
 
-  function attach(writes: TicketWrites, id: number, urgent = false) {
+  function attach(writes: TicketWrites, id: number, urgent?: boolean) {
     const ticket = writes.get(id);
     if (!ticket || ticket.form !== "code" || ticket.state !== "pending" || ticket.repository === null ||
       ticket.scheduleRun !== undefined || ticket.repairs !== null || ticket.followUpOf !== undefined || options.contributor(ticket.repository)) return;
-    if (tickets.waitingFor(id).some((after) => after.commitRef === "merged")) {
-      if (ticket.lane) {
-        db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(id);
-        writes.touched(id);
-        closeIfDone(ticket.lane.batch);
-      }
-      return;
-    }
-    if (!ticket.lane) {
-      const batch = batchFor(ticket, Number(urgent), "open");
-      db.prepare("INSERT INTO batch_lanes(ticket_id, batch, late) VALUES (?, ?, ?)").run(id, batch.code, Number(batch.started_at !== null));
+    const direct = tickets.waitingFor(id).some((after) => after.commitRef === "merged" ||
+      after.waits.some((wait) => wait.ticket === id && wait.deployment && !wait.waived));
+    if (ticket.lane) {
+      const current = get(ticket.lane.batch);
+      if (!direct && (urgent === undefined || current?.urgent === Number(urgent))) return;
+      db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(id);
       writes.touched(id);
+      closeIfDone(ticket.lane.batch);
     }
+    if (direct) return;
+    const batch = batchFor(ticket, Number(urgent === true), "open");
+    db.prepare("INSERT INTO batch_lanes(ticket_id, batch, late) VALUES (?, ?, ?)").run(id, batch.code, Number(batch.started_at !== null));
+    writes.touched(id);
   }
 
   function start(writes: TicketWrites, id: number) {
@@ -239,7 +243,7 @@ export function createBatches(options: BatchOptions) {
 
   return {
     attach, start, resume, moveToNext, get, members,
-    topics: (code: string) => [...new Set(members(code).flatMap((id) => tickets.get(id)?.conversation ?? []))],
+    topics: (code: string) => sourceTopics.all(code).map((row) => String(row["conversation_id"])),
     onReady: (callback: () => void) => { ready = callback; },
     idle: async () => { while (running.size) await Promise.all(running.values()); },
     close: () => { closed = true; unsubscribe(); clearInterval(timer); },

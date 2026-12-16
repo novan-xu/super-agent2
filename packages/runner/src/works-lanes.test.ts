@@ -21,7 +21,7 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
   const cwd = handle.options.workspace;
   const readme = join(cwd, "README.md");
-  expect(readFileSync(readme, "utf8")).toEqual("integration\n");
+  expect(readFileSync(readme, "utf8").replaceAll("\r", "")).toEqual("integration\n");
   writeFileSync(readme, "second lane\n");
   await repo.must(["commit", "-am", "Second lane"], cwd);
   handle.emit({ type: "session", session: "lane-session" });
@@ -56,5 +56,5 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   expect(await ended(6)).toMatchObject({ kind: "lane", head });
   await repo.must(["fetch", "origin", launch.task.branch], seed);
   await repo.must(["merge", "--ff-only", "FETCH_HEAD"], seed);
-  expect(readFileSync(join(seed, "README.md"), "utf8")).toBe("first lane\nsecond lane\n");
+  expect(readFileSync(join(seed, "README.md"), "utf8").replaceAll("\r", "")).toBe("first lane\nsecond lane\n");
 });
