@@ -39,7 +39,7 @@ async function typeAnswer(input: HTMLInputElement, value: string) {
 
 async function submit() {
   await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
-  await act(async () => host.querySelector<HTMLButtonElement>(".question-prompt-footer button")!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".question-prompt-footer button.ui-button-variant-default")!.click());
 }
 
 describe("question cards", () => {
@@ -80,7 +80,7 @@ describe("question cards", () => {
     await typeAnswer(fields[1]!, "分开提交");
     for (const box of host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) await act(async () => box.click());
     expect(host.querySelectorAll(".question-prompt-option[data-checked]")).toHaveLength(5);
-    await act(async () => host.querySelector<HTMLButtonElement>(".question-prompt-footer button")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".question-prompt-footer button.ui-button-variant-default")!.click());
     expect(answer).toHaveBeenCalledWith(card.conversation, card.id, [
       { question: "first", options: ["a"], text: "只改首页" },
       { question: "second", options: ["x", "y"], text: "分开提交" },
@@ -90,7 +90,7 @@ describe("question cards", () => {
   it("can clear a radio selection and submit just the typed answer", async () => {
     const answer = vi.spyOn(hubApi, "answerQuestions").mockResolvedValue({ ok: false, error: "network" });
     await act(async () => root.render(<QuestionCard entry={card} />));
-    const button = host.querySelector<HTMLButtonElement>(".question-prompt-footer button")!;
+    const button = host.querySelector<HTMLButtonElement>(".question-prompt-footer button.ui-button-variant-default")!;
     expect(button.disabled).toBe(true);
     await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
     await typeAnswer(host.querySelector<HTMLInputElement>(".question-prompt-custom-input")!, "自己写");
@@ -121,7 +121,7 @@ describe("question cards", () => {
     await submit();
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("提交失败，请刷新后重试");
     expect(host.querySelector<HTMLInputElement>('input[type="radio"]')?.checked).toBe(true);
-    expect(host.querySelector<HTMLButtonElement>(".question-prompt-footer button")?.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>(".question-prompt-footer button.ui-button-variant-default")?.disabled).toBe(false);
   });
 
   it("replaces a pending question in the stream with a read-only card and its withdrawal reason", async () => {
