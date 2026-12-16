@@ -2421,6 +2421,12 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         issues.push("Start card is missing a later dependent ticket");
       }
     }
+    if (mode.kind === "check" && name === "workbench-question" && issues.length === 0) {
+      const reply = page.locator(".wb-question .question-prompt-custom-input:only-child");
+      if (await reply.evaluate((input) => input.clientWidth < input.parentElement!.clientWidth / 2)) {
+        issues.push("Worker reply is clipped to the option letter column");
+      }
+    }
     if (mode.kind === "check" && name === "workbench-question" && issues.length === 0 && !phone) {
       const workerQuestion = page.locator(".wb-question").filter({ hasText: "花园周报发给谁？" });
       await workerQuestion.getByRole("textbox").fill("养护小组");

@@ -381,6 +381,9 @@ a.back:hover { text-decoration: none; }
 .wb-holds { grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
 .wb-holds .question-prompt { width: 100%; }
 .wb-holds .wcard--focus.question-prompt { border-color: var(--openbot-question-option); }
+.question-prompt-custom:only-child { border: 1px solid var(--openbot-border); }
+.question-prompt-custom-input:only-child { grid-column: 1 / -1; }
+.wb-question { scroll-margin-top: calc(4 * var(--space-4)); }
 .wb-question-topic { display: inline-flex; align-items: center; gap: var(--openbot-space-1-5); width: fit-content; max-width: 100%; margin: 0 var(--openbot-space-2) var(--openbot-space-2); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); transition: color var(--openbot-duration-hover) var(--openbot-ease-out); }
 .wb-question-topic:hover { color: var(--openbot-text-primary); }
 .wb-question-topic .ui-icon { flex: none; }
