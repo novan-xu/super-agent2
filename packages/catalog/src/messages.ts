@@ -306,6 +306,8 @@ export const messages = {
   "flows.run.noWriteBack": "源文件内容未变，无需写回。",
   "flows.destination.project-path": "项目里的文件或文件夹",
   "flows.destination.transfer": "传输",
+  "flows.destination.lark": "发到 Lark",
+  "flows.field.larkTitle": "消息标题（默认用流程标题）",
   "flows.destination.topic": "流程对话",
   "flows.destination.mail-draft": "邮件草稿",
   "flows.destination.issue": "提交问题",

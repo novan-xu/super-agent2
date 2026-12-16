@@ -231,7 +231,7 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
 
   for (const kind of flowPaletteKinds) {
     await click(host.querySelector(".flow-search-hint")!);
-    const choice = kind === "output" ? "output topic" : kind;
+    const choice = kind === "output" ? "output lark" : kind;
     await click(host.querySelector(`[data-choice^='${choice}']`)!);
   }
   expect([...host.querySelectorAll(".flow-node")].map((node) => node.getAttribute("data-node"))).toEqual(
@@ -253,6 +253,7 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   await settle();
   expect(problems()).toBe(text("flows.problems", { count: 1 }));
 
+  expect(host.querySelector(".flow-node[data-node='output-1'] .flow-node-kind")?.textContent).toBe(text("flows.destination.lark"));
   await selectNode("output-1");
   await click(host.querySelector(".flow-node[data-node='output-1'] .flow-port-name")!);
   await choose(host.querySelector<HTMLSelectElement>(".flow-node[data-node='output-1'] select[name='connect-result']")!, "agent-1.result");

@@ -44,6 +44,10 @@ if [ -z "$hub_port" ]; then
 fi
 [[ "$hub_port" =~ ^[0-9]+$ ]] || fail "HUB_PORT $hub_port is not a port"
 
+export SUPERAGENT2_LARK_INBOX=
+if [ "$instance" = superagent2 ] && [ -d /share/Container/lark-notify/inbox ]; then
+  export SUPERAGENT2_LARK_INBOX=/share/Container/lark-notify/inbox
+fi
 export SUPERAGENT2_PROJECT=$project SUPERAGENT2_ROOT=$root SUPERAGENT2_HUB_PORT=$hub_port
 export SUPERAGENT2_SOURCE=$root/src SUPERAGENT2_TAG=current SUPERAGENT2_REVISION=
 

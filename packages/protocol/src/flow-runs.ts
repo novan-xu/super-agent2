@@ -39,6 +39,7 @@ export const FlowNodeEvent = z.object({
   state: FlowNodeState,
   note: z.string().max(4000).optional(),
   outputs: OutputPreviews.optional(),
+  larkText: z.string().max(4 * 1024 * 1024).optional(),
 });
 export type FlowNodeEvent = z.infer<typeof FlowNodeEvent>;
 

@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, Refusal, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storeTopic } from "./conversations.js";
+import { handOffLark } from "./flow-lark.js";
 import type { Hub } from "./hub.js";
 import { createPushDevice, receivePush } from "./push-device.js";
 import { generateVapidKeys } from "./push.js";
@@ -54,6 +55,7 @@ beforeEach(async () => {
   pushes = [];
   reports = [];
   hub = await startTestHub({
+    environment: { HUB_LARK_INBOX: join(dataDir, "lark"), HUB_PUBLIC_URL: "https://agent.example.org" },
     config: { ...testConfig(dataDir), vapid }, keySource: staticKeySource(keySet(key)), clock,
     report: (line) => { reports.push(line); },
     pushFetch: (_input, init) => { pushes.push(Buffer.from(init?.body as Uint8Array)); return Promise.resolve(new Response(null, { status: 201 })); },
@@ -120,6 +122,71 @@ async function startRun(flow: string, inputs: Record<string, string> = { brief: 
 }
 
 describe("flow runs", () => {
+  const larkGraph: FlowGraph = {
+    nodes: [...graph.nodes, { id: "notify", kind: "output", title: "Send", destination: { type: "lark" }, inputs: [{ name: "draft", kind: "text" }] }],
+    edges: [...graph.edges, { from: { node: "review", port: "draft" }, to: { node: "notify", port: "draft" } }],
+  };
+  const report = { kind: "flow.node", state: "running", node: "notify", larkText: "A report.\n**Literal**" } as const;
+
+  it("checks configuration and encoded size before publishing a private report with a custom title", async () => {
+    const run = await startRun(confirmedFlow(larkGraph));
+    const plan = hub.flowRuns.plan(run.ticket)!;
+    const output = plan.definition.graph.nodes.find((node) => node.id === "notify");
+    if (output?.kind !== "output") throw new Error("Missing output");
+    output.destination = { type: "lark", title: "Daily update" };
+    const inbox = join(dataDir, "inbox");
+    mkdirSync(inbox);
+    expect(handOffLark(run.ticket, "notify", "Report", plan)).toMatchObject({ state: "failed", note: expect.stringContaining("not configured") });
+    expect(handOffLark(run.ticket, "notify", "界".repeat(1_400_000), plan, inbox).state).toBe("failed");
+    expect(readdirSync(inbox)).toEqual([]);
+    expect(handOffLark(run.ticket, "notify", "Report", plan, inbox, "http://localhost").state).toBe("done");
+    const [file] = readdirSync(inbox);
+    const message = JSON.parse(readFileSync(join(inbox, file!), "utf8"));
+    expect(message.title).toBe("Daily update");
+    expect(message.link).toBeUndefined();
+    expect(handOffLark(run.ticket, "notify", "Report", plan, inbox).state).toBe("done");
+    expect(readdirSync(inbox)).toEqual([file]);
+  });
+
+  it("hands off only explicit Lark nodes once, even if the bot removes the file before a retry", async () => {
+    const inbox = join(dataDir, "lark");
+    mkdirSync(inbox);
+    const { show } = connectRunner();
+    const ordinary = await startRun(confirmedFlow());
+    tickWork();
+    show(ordinary.ticket, 1, { ...report, node: "tell" });
+    expect(hub.flowRuns.run(ordinary.ticket)?.nodes.tell).toBe("failed");
+    show(ordinary.ticket, 1, { kind: "delivered", text: "Done", files: [], report: { en: "Done", zh: "已完成" } });
+    const run = await startRun(confirmedFlow(larkGraph));
+    tickWork();
+    expect(readdirSync(inbox)).toEqual([]);
+    show(run.ticket, 1, report);
+    const [file] = readdirSync(inbox);
+    expect(file).toMatch(/^[a-f0-9]{64}\.json$/);
+    const path = join(inbox, file!);
+    if (process.platform !== "win32") {
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+    }
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      source: "super-agent2", id: file!.slice(0, -5), title: "Letter", text: report.larkText, link: `https://agent.example.org/tickets/${run.ticket}`,
+    });
+    unlinkSync(path);
+    show(run.ticket, 1, report);
+    expect(readdirSync(inbox)).toEqual([]);
+    expect(hub.flowRuns.run(run.ticket)).toMatchObject({ nodes: { notify: "done" }, notes: { notify: expect.stringContaining("handed") } });
+  });
+
+  it("records an unavailable Lark inbox on the run and keeps other outputs", async () => {
+    const { show } = connectRunner();
+    const run = await startRun(confirmedFlow(larkGraph));
+    tickWork();
+    show(run.ticket, 1, report);
+    show(run.ticket, 1, { kind: "flow.node", node: "tell", state: "done" });
+    show(run.ticket, 1, { kind: "delivered", text: "Topic report", files: [], report: { en: "Done", zh: "已完成" } });
+    expect(hub.flowRuns.run(run.ticket)).toMatchObject({ nodes: { notify: "failed", tell: "done" }, notes: { notify: expect.stringContaining("Cannot write") } });
+    expect(hub.flowRuns.outcome(run.ticket)?.text).toBe("Topic report");
+  });
+
   it("admits one concurrent start and names the active run when another start or resume is refused", async () => {
     const flow = confirmedFlow();
     const previous = await startRun(flow);

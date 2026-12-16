@@ -82,6 +82,7 @@ export const FlowOutputDestination = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("project-path"), path: FlowWorkPath }),
   z.strictObject({ type: z.literal("transfer") }),
   z.strictObject({ type: z.literal("topic") }),
+  z.strictObject({ type: z.literal("lark"), title: z.string().trim().min(1).max(200).optional() }),
   z.strictObject({ type: z.literal("mail-draft"), to: z.string().trim().min(1).max(320).optional(), subject: z.string().trim().min(1).max(200).optional() }),
   z.strictObject({ type: z.literal("issue"), repository: RepositoryName.optional(), title: z.string().trim().min(1).max(200).optional() }),
   z.strictObject({ type: z.literal("proposals") }),
@@ -262,6 +263,10 @@ export function flowProblems(graph: FlowGraph, options: { readonly runnable?: bo
     }
     if (node.kind === "output" && node.destination.type === "source-write-back" && writeBackGate(graph, node) === undefined) {
       problems.push({ rule: "gate-passthrough", node: node.id, message: `Write-back ${node.id} needs one required file or folder connected directly to a matching approval output.` });
+    }
+    if (node.kind === "output" && node.destination.type === "lark" &&
+      (node.inputs.length !== 1 || node.inputs[0]?.kind !== "text" || node.inputs[0].required === false)) {
+      problems.push({ rule: "port-kind", node: node.id, message: `Lark output ${node.id} needs one required text input.` });
     }
     const jsonOnly = node.kind === "input" && node.source.type === "flow-history" ? flowOutputs(node) : node.kind === "output" && node.destination.type === "proposals" ? flowInputs(node) : [];
     for (const port of jsonOnly.filter((item) => item.kind !== "json")) {

@@ -25,6 +25,7 @@ services:
     env_file:
       - ${SUPERAGENT2_ROOT:?run this file through deploy.sh}/secrets/hub.env
     environment:
+      HUB_LARK_INBOX: ${SUPERAGENT2_LARK_INBOX:+/var/lib/lark-notify/inbox}
       HUB_APP_GATEWAY: "1"
       HUB_DEVICE_TRANSFER: "1"
       HUB_CONVERTER_URL: http://converter:3000
@@ -46,6 +47,7 @@ services:
       - 127.0.0.1:${SUPERAGENT2_HUB_PORT:?run this file through deploy.sh}:8080
       - 100.72.209.101:18767:8081
     volumes:
+      - ${SUPERAGENT2_LARK_INBOX:+/share/Container/lark-notify/inbox:}/var/lib/lark-notify/inbox
       - hub-data:/var/lib/superagent2/hub
       - brain-link:/var/lib/superagent2/link
       - hub-home:/home/node

@@ -367,3 +367,16 @@ it("requires the write-back material itself to pass through an approval", () => 
   graph.edges[1]!.from.node = "input";
   expect(flowProblems(graph)).toEqual([expect.objectContaining({ node: "replace", rule: "gate-passthrough" })]);
 });
+
+it("accepts only a single required text input and a short optional title for Lark", () => {
+  const graph = sampleGraph();
+  const output = graph.nodes.find((node) => node.id === "tell");
+  if (output?.kind !== "output") throw new Error("Missing output");
+  output.destination = { type: "lark", title: "Report" };
+  expect(checkFlowDefinition({ title: "Report", graph }, { runnable: true }).ok).toBe(true);
+  for (const destination of [{ type: "lark", title: "x".repeat(201) }, { type: "lark", recipient: "other" }]) {
+    expect(FlowNode.safeParse({ ...output, destination }).success).toBe(false);
+  }
+  output.inputs = [{ name: "report", kind: "file" }];
+  expect(flowProblems(graph)).toContainEqual(expect.objectContaining({ node: "tell", message: expect.stringContaining("required text") }));
+});
