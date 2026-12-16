@@ -1,4 +1,4 @@
-import { GitHubAccount, isLocalProjectId, type RepositoryAccount, RepositoryName } from "@super-agent2/protocol";
+import { GitHubAccount, isLocalProjectId, type RepositoryAccount, RepositoryName, SidebarOrder } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
@@ -14,7 +14,8 @@ export interface RepositoryAccounts {
   setPinned(repository: string, pinned: boolean): boolean;
   pinForWork(repository: string): boolean;
   sweepInactive(): number;
-  setOrder(repositories: readonly string[]): boolean;
+  sidebarOrder(): string[] | undefined;
+  setOrder(repositories: readonly string[], sidebar?: readonly string[]): boolean;
   setAlias(repository: string, alias: string | null): boolean;
   setContributor(repository: string, contributor: boolean): ContributorChange;
   isContributor(repository: string): boolean;
@@ -59,6 +60,22 @@ function sortedNames(names: ReadonlyMap<string, string>): string[] {
 export function createRepositoryAccounts(database: HubDatabase, clock: Clock, source?: string): RepositoryAccounts {
   const { connection } = database;
   const moves = createRepositoryMoves(database, clock);
+  const readSidebar = connection.prepare("SELECT value FROM hub_settings WHERE key = 'sidebar_order'");
+  const writeSidebar = connection.prepare("INSERT INTO hub_settings (key, value, updated_at) VALUES ('sidebar_order', ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at");
+  const sidebarOrder = () => {
+    const row = readSidebar.get();
+    if (!row) return undefined;
+    try {
+      return SidebarOrder.parse(JSON.parse(z.string().parse(row["value"]))).map((id) => id.includes("/") ? moves.canonical(id) : id);
+    } catch { return undefined; }
+  };
+  const saveSidebar = (order: readonly string[]) => writeSidebar.run(JSON.stringify(order), clock.now());
+  const removeFromSidebar = (removed: readonly string[]) => {
+    const order = sidebarOrder();
+    if (!order) return;
+    const keys = new Set(removed.map((id) => id.toLowerCase()));
+    saveSidebar(order.filter((id) => !keys.has(id.toLowerCase())));
+  };
   const selectNames = connection.prepare(
     "SELECT DISTINCT coalesce(repository, project) AS repository FROM tickets WHERE repository IS NOT NULL OR project IS NOT NULL",
   );
@@ -186,6 +203,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       const known = list().find((row) => row.repository.toLowerCase() === key);
       if (known === undefined) return false;
       setPin.run(known.repository, Number(pinned), Number(pinned), pinned ? clock.now() : null);
+      if (!pinned) removeFromSidebar([known.repository]);
       return true;
     },
     pinForWork: (given) => {
@@ -212,6 +230,7 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       const retain = connection.prepare("UPDATE repositories SET retained = 1 WHERE repository = ?");
       connection.exec("BEGIN IMMEDIATE");
       try {
+        if (inactive.length) removeFromSidebar(inactive);
         for (const repository of inactive) {
           retain.run(repository);
           setPin.run(repository, 0, 0, null);
@@ -220,7 +239,8 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
       } catch (error) { connection.exec("ROLLBACK"); throw error; }
       return inactive.length;
     },
-    setOrder: (order) => {
+    sidebarOrder,
+    setOrder: (order, sidebar) => {
       connection.exec("BEGIN IMMEDIATE");
       try {
         const pinned = list().filter((row) => row.pinned);
@@ -232,6 +252,14 @@ export function createRepositoryAccounts(database: HubDatabase, clock: Clock, so
         }
         const update = connection.prepare("UPDATE repositories SET pinned_order = ? WHERE repository = ?");
         keys.forEach((key, index) => update.run(index + 1, names.get(key)!));
+        const previous = sidebarOrder();
+        if (sidebar) saveSidebar(sidebar);
+        else if (previous) {
+          const reordered = keys.map((key) => names.get(key)!);
+          let index = 0;
+          const mixed = previous.flatMap((id) => !id.includes("/") ? [id] : index < reordered.length ? [reordered[index++]!] : []);
+          saveSidebar([...mixed, ...reordered.slice(index)]);
+        }
         connection.exec("COMMIT");
         return true;
       } catch (error) { connection.exec("ROLLBACK"); throw error; }
