@@ -14,9 +14,18 @@ export const contributorGuidanceFile = fileURLToPath(new URL("../guidance/CONTRI
 let guidance: string | undefined;
 let contributorText: string | undefined;
 
-export function workerGuidance(): string {
+function guidanceSections() {
   guidance ??= readFileSync(workerGuidanceFile, "utf8").trim();
-  return guidance;
+  return guidance.split(/(?=^## )/m);
+}
+
+export function workerGuidance(): string {
+  return guidanceSections().filter((section) => !section.startsWith("## Batch lanes")).join("").trim();
+}
+
+function laneGuidance(): string {
+  const shared = guidanceSections().filter((section) => /^## (What you know|How to work|Deciding on|Language|Batch lanes)/.test(section));
+  return "# Guidance for a lane worker\n\n" + shared.join("");
 }
 
 export function contributorGuidance(): string {
@@ -25,6 +34,7 @@ export function contributorGuidance(): string {
 }
 
 function branchLine(task: WorkTask, place: BriefPlace): string {
+  if (task.integrationBranch) return `Lane branch: ${task.branch}. Integration branch: ${task.integrationBranch}.`;
   const wave = task.contributor;
   if (wave === undefined) return `Branch: ${task.branch}, made from ${place.base}, which is the default branch`;
   return wave.pullRequest === null
@@ -96,14 +106,16 @@ export function taskText(task: WorkTask, place: BriefPlace): string {
     ...issueLines(task),
     "",
     `Only for a blocker that requires the owner, write {"question":"..."} in Simplified Chinese to ${join(dirname(place.handback), "question.json")} and end the turn without a hand-back. The runner resumes you with the answer.`,
-    `Hand in each pull request by writing the JSON file at: ${place.handback}`,
-    failedHandback,
-    ...handInLines(task, place),
+    ...(task.integrationBranch ? [`Write the lane JSON hand-back at ${place.handback}.`] : [
+      `Hand in each pull request by writing the JSON file at: ${place.handback}`,
+      failedHandback,
+      ...handInLines(task, place),
+    ]),
   ].join("\n");
 }
 
 export function brief(task: WorkTask, place: BriefPlace): string {
-  const parts = [workerGuidance(), ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
+  const parts = [task.integrationBranch ? laneGuidance() : workerGuidance(), ...(task.contributor === undefined ? [] : [contributorGuidance()]), taskText(task, place)];
   if (task.note !== null) {
     parts.push(`# A note from the hub\n\n${task.note}`);
   }
@@ -111,6 +123,7 @@ export function brief(task: WorkTask, place: BriefPlace): string {
 }
 
 export function resumeText(task: WorkTask, place: BriefPlace): string {
+  if (task.integrationBranch) return continueText(task, place, task.note ?? "The runner restarted. Inspect git status and continue the lane.");
   return [
     `[hub] Your previous turn was cut off because the machine's runner restarted. Continue ${task.ticketReference === undefined ? "the task" : `ticket ${task.ticketReference}`} from where you left off.`,
     "Check `git status` and `git log` in your working folder first, and look at what is already on the branch and in any open pull request from it.",
@@ -127,6 +140,7 @@ export function resumeText(task: WorkTask, place: BriefPlace): string {
 }
 
 export function continueText(task: WorkTask, place: BriefPlace, note: string): string {
+  if (task.integrationBranch) return brief({ ...task, note }, place);
   return [`[hub] ${task.ticketReference === undefined ? "" : `Continue ticket ${task.ticketReference}. `}${note}`, "", ...issueLines(task), "", `Hand in the pull request by writing the JSON file at ${place.handback}, as before.`, failedHandback, ...artifactLines(place.artifacts), ...handInLines(task, place)].join("\n");
 }
 

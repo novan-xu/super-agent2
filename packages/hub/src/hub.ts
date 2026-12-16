@@ -21,6 +21,7 @@ import { createTodoTools } from "./todo-tools.js";
 import { createMailIntake } from "./mail-intake.js";
 import { createMailTriage, type MailTriage } from "./mail-triage.js";
 import { brainTokenCheck, ensureBrainToken } from "./brain-token.js";
+import { createBatches } from "./batches.js";
 import { type Chains, createChains } from "./chains.js";
 import { type Clock, type Sleep, systemClock } from "./clock.js";
 import { allowEverything, type CommandGate, type CommandService, createCommandService } from "./commands.js";
@@ -680,6 +681,18 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       });
     }
     chains = createChains({
+      ...(options.ticketWork ? {} : { batches: createBatches({
+        database, tickets, clock, contributor,
+        forge: (repository) => {
+          const found = credentials(accountOf(repository));
+          if (!found.ok) throw new Error(found.reason);
+          const token = found.credentials["GH_TOKEN"];
+          if (!token) throw new Error(`No GitHub token for ${repository}`);
+          return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
+        },
+        retry: (id, note) => work?.again(id, note).ok ?? false,
+        report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
+      }) }),
       database,
       clock,
       tickets,

@@ -208,6 +208,12 @@ export const TaskDeliveryMode = z.enum(["transfer", "agent_wring"]);
 export type TaskDeliveryMode = z.infer<typeof TaskDeliveryMode>;
 
 export const Ticket = z.object({
+  lane: z.object({
+    batch: z.string(),
+    late: z.boolean(),
+    previousBase: z.string().optional(),
+    merged: z.string().optional(),
+  }).optional(),
   pen: z.literal(true).optional(),
   phone: z.literal(true).optional(),
   id: TicketId,

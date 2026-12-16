@@ -539,7 +539,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       }),
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
-      ...(contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
+      ...(ticket.lane ? { integrationBranch: ticket.lane.previousBase ?? `batch/${ticket.lane.batch}` } : {}),
+      ...(!ticket.lane && contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
       ...(contributor === undefined ? {} : { contributor }),
     };
   };
@@ -710,7 +711,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         || (ticket.localBuild === true && activeLocalBuild.get() !== undefined))) continue;
       let report = runners.report(attempt.machine);
       const usb = needsPhone(ticket);
-      if ((usb && !attachedPhone(report)) || (ticket.pen && !report?.pen) || (ticket.deploymentTargets !== undefined && (report === undefined || report.load?.high === true || activeOn(attempt.machine) >= report.slots.total))) {
+      if ((ticket.lane && (report === undefined || report.load?.high || activeOn(attempt.machine) >= report.slots.total))
+        || (usb && !attachedPhone(report)) || (ticket.pen && !report?.pen) || (ticket.deploymentTargets !== undefined && (report === undefined || report.load?.high === true || activeOn(attempt.machine) >= report.slots.total))) {
         const alternate = alternateForQueuedWork(ticket, attempt);
         const by = ticket.chosenBy;
         if (alternate !== null && by !== null) {
@@ -763,7 +765,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         || activeOn(attempt.machine) >= report.slots.total) {
         continue;
       }
-      if (report.hubAwareChecks && attempt.check_mode_known === 0 && options.verifiesHead
+      if (!ticket.lane && report.hubAwareChecks && attempt.check_mode_known === 0 && options.verifiesHead
         && ticket.form === "code" && ticket.repository !== null && ticket.branch !== null && !options.contributor?.(ticket.repository)) {
         const key = `${ticket.id}:${attempt.attempt}`;
         if (!probingChecks.has(key)) {
@@ -914,6 +916,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       } else if (ticket.branch === null && ticket.form === "code") {
         writes.setBranch(ticket.id, branchFor(ticket, suffix()));
       }
+      if (ticket.lane) connection.prepare("UPDATE batch_lanes SET publishing = 0, submitted = NULL, previous_base = CASE WHEN submitted IS NULL THEN previous_base ELSE NULL END WHERE ticket_id = ?").run(ticket.id);
       insertAttempt.run(ticket.id, number, machine, engine.data, ticket.model, ticket.effort, resume, note, handover ? 1 : 0, passing.takeover ? 1 : 0, clock.now());
       passing.record?.(number);
       writes.touched(ticket.id);
@@ -1295,8 +1298,27 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
             writes.ran(attempt.ticket_id, { machine, engine: attempt.engine, model: event.model, effort: event.effort, at: message.at });
           }
           return;
+        case "lane": {
+          const ticket = writes.get(attempt.ticket_id);
+          if (!live || !current || !ticket?.lane || ticket.state !== "working") return;
+          end(ticket.id, attempt.attempt, "finished", null, null);
+          connection.prepare("UPDATE batch_lanes SET submitted = ?, attempt = ? WHERE ticket_id = ?").run(event.head, attempt.attempt, ticket.id);
+          writes.setReport(ticket.id, event.report);
+          writes.recordDecisions(ticket.id, "worker", event.decisions, { attempt: attempt.attempt });
+          writes.touched(ticket.id);
+          return;
+        }
         case "finished": {
           const ticket = writes.get(attempt.ticket_id);
+          if (ticket?.lane) {
+            if (live && current) {
+              const reason = "A lane needs a checked commit from a batch-aware runner";
+              end(ticket.id, attempt.attempt, "failed", "prepare", reason);
+              told = { failure: "prepare", reason };
+              writes.touched(ticket.id);
+            }
+            return;
+          }
           if (live && current && ticket?.form === "code" && ticket.state === "working" && handbackFiles(event).length > 0) {
             fetchFiles = "runner";
             return;
@@ -1433,13 +1455,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
           failed(ticket, now, told.failure, told.reason, told.report);
         }
       }
-      if (handedOver || event.kind === "finished" || event.kind === "settled" || event.kind === "delivered" || event.kind === "failed" || event.kind === "stopped" || event.kind === "unavailable" || recoveredMark) {
+      if (handedOver || event.kind === "lane" || event.kind === "finished" || event.kind === "settled" || event.kind === "delivered" || event.kind === "failed" || event.kind === "stopped" || event.kind === "unavailable" || recoveredMark) {
         dispatch();
       }
     };
   };
 
   const settles = (event: WorkEvent): boolean =>
+    event.kind === "lane" ||
     event.kind === "finished" ||
     event.kind === "settled" ||
     event.kind === "delivered" ||

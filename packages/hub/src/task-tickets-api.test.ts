@@ -532,12 +532,13 @@ describe("opening a task ticket", () => {
     }, conversation);
     expect(opened.isError, opened.text).toBe(false);
     const task = running.tickets.list().find((ticket) => ticket.form === "task")!;
-    await stated(running, [later, pinned, task]);
-    expect((await ownerPost(running, chainChoicePath, { ticket: pinned.id, machine: "pc" })).status).toBe(202);
+    await stated(running, [task]);
     expect((await ownerPost(running, chainChoicePath, { ticket: task.id, machine: "pc" })).status).toBe(202);
     for (let index = 0; index < 9; index++) sample(97);
-    await startTicket(later);
-    await startTicket(pinned);
+    expect(running.chains.arranger.state([later, pinned].map((ticket) => ({
+      ticket: ticket.id, kind: "feature", issues: ticket.issues.map((issue) => ({ number: issue.number, difficulty: "standard" })),
+      reason: ticket.summary, platform: "any", ownerEngine: "codex", ...(ticket === pinned ? { machine: "pc" } : {}),
+    })))).toMatchObject({ ok: true });
     await startTicket(task);
     expect(mac.sent).toContainEqual(expect.objectContaining({ type: "work.start", task: expect.objectContaining({ ticket: later.id }) }));
     for (const ticket of [pinned, task]) {
