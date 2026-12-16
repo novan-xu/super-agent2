@@ -1946,11 +1946,12 @@ export function createConversationService(options: ConversationServiceOptions): 
       for (const question of parsed.questions) {
         const answer = byId.get(question.id) ?? { question: question.id, options: [], text: "" };
         const typed = answer.text.trim();
-        const selected = typed ? [] : answer.options;
+        const selected = answer.options;
         if (new Set(selected).size !== selected.length || (!question.multiple && selected.length > 1) || selected.some((id) => !question.options.some((option) => option.id === id)) || (question.required && !typed && selected.length === 0)) return undefined;
         normalized.push({ question: question.id, options: selected, text: typed });
-        const labels = selected.map((id) => question.options.find((option) => option.id === id)!.label);
-        lines.push(`${question.prompt}：${typed || labels.join("、") || text("question.skipped")}`);
+        const labels = selected.map((id) => question.options.find((option) => option.id === id)!.label).join("、");
+        const summary = labels && typed ? text("question.withNote", { labels, note: typed }) : labels || typed || text("question.skipped");
+        lines.push(`${question.prompt}：${summary}`);
       }
       const worker = parsed.questions[0]?.options.length === 0;
       const message = worker ? normalized[0]!.text : lines.join("\n");

@@ -62,21 +62,23 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
     {entry.questions.map((question, index) => {
       const answer = answers[index]!;
       const typed = answer.text.trim() !== "";
+      const placeholder = question.options.length ? text("question.noteOrAnswer") : text("question.answer");
       return <fieldset key={question.id} className="question-prompt-question" disabled={busy}>
         <legend className="question-prompt-header"><span className="question-prompt-title">{question.prompt}{question.required ? <span className="question-prompt-required">{` · ${text("question.required")}`}</span> : null}</span></legend>
         <div className="question-prompt-options ui-questionnaire-choices" role={question.multiple || !question.options.length ? "group" : "radiogroup"} aria-label={question.prompt}>{question.options.map((option, place) => {
           const checked = answer.options.includes(option.id);
-          return <label key={option.id} className="question-prompt-option ui-questionnaire-choice" data-checked={checked && !typed ? "" : undefined} data-disabled={typed ? "" : undefined}>
-            <input className="ui-questionnaire-choice-input" type={question.multiple ? "checkbox" : "radio"} name={`${inputGroup}-${question.id}`} disabled={typed} checked={checked} onChange={(event) => update({ ...answer, options: question.multiple ? event.target.checked ? [...answer.options, option.id] : answer.options.filter((id) => id !== option.id) : [option.id] })} />
+          return <label key={option.id} className="question-prompt-option ui-questionnaire-choice" data-checked={checked ? "" : undefined}>
+            <input className="ui-questionnaire-choice-input" type={question.multiple ? "checkbox" : "radio"} name={`${inputGroup}-${question.id}`} checked={checked} onChange={(event) => update({ ...answer, options: question.multiple ? event.target.checked ? [...answer.options, option.id] : answer.options.filter((id) => id !== option.id) : [option.id] })} />
             <kbd className="ui-kbd question-prompt-letter" aria-hidden="true">{letter(place)}</kbd>
             <span className="question-prompt-option-text"><span className="question-prompt-option-label">{option.label}{option.recommended ? ` · ${text("question.recommended")}` : ""}</span>{option.detail ? <small className="question-prompt-option-description">{option.detail}</small> : null}</span>
           </label>;
         })}
           <label className="question-prompt-option question-prompt-custom" data-checked={typed ? "" : undefined}>
             {question.options.length === 0 ? null : <kbd className="ui-kbd question-prompt-letter" aria-hidden="true">{letter(question.options.length)}</kbd>}
-            <input className="ui-input question-prompt-custom-input" value={answer.text} aria-label={`${question.prompt} ${text("question.answer")}`} placeholder={text("question.answer")} onChange={(event) => update({ ...answer, text: event.target.value, options: event.target.value.trim() ? [] : answer.options })} />
+            <input className="ui-input question-prompt-custom-input" value={answer.text} aria-label={`${question.prompt} ${placeholder}`} placeholder={placeholder} onChange={(event) => update({ ...answer, text: event.target.value })} />
           </label>
         </div>
+        {!question.multiple && answer.options.length > 0 ? <button type="button" className="ui-button ui-button-variant-ghost ui-button-size-sm" onClick={() => update({ ...answer, options: [] })}>{text("question.clearSelection")}</button> : null}
       </fieldset>;
     })}
     {failed ? <p role="alert" className="question-prompt-error">{text("question.failed")}</p> : null}

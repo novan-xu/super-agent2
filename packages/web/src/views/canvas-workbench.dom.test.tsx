@@ -100,7 +100,7 @@ describe("workbench questions", () => {
   };
   const render = (conversation: Conversation) => act(async () => root.render(<CanvasWorkbench {...props} tickets={[]} topics={[conversation]} />));
   const choose = () => act(async () => host.querySelector<HTMLInputElement>('.wb-question input[type="radio"]')!.click());
-  const submit = () => act(async () => host.querySelector<HTMLButtonElement>(".wb-question button")!.click());
+  const submit = () => act(async () => host.querySelector<HTMLButtonElement>(".wb-question .question-prompt-footer button.ui-button-variant-default")!.click());
 
   it("removes a dismissed card from the waiting list", async () => {
     vi.spyOn(hubApi, "dismissQuestion").mockResolvedValue({ ok: true, value: { ...question, answer: { kind: "dismissed", at: 2 } } });
@@ -129,7 +129,7 @@ describe("workbench questions", () => {
     await choose();
     await submit();
     expect(host.querySelector('.wb-question [role="alert"]')?.textContent).toBe("提交失败，请刷新后重试");
-    expect(host.querySelector<HTMLButtonElement>(".wb-question button")?.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>(".wb-question .question-prompt-footer button.ui-button-variant-default")?.disabled).toBe(false);
     await render({ ...topic, pendingQuestions: [] });
     expect(host.querySelector(".wb-owner")).toBeNull();
   });
