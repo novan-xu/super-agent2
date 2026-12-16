@@ -500,11 +500,12 @@ async function showBoardCard(page: Page, selector: string): Promise<void> {
   await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
 }
 
-async function dragSelection(page: Page, width: Width, start: { x: number; y: number }, end: { x: number; y: number }) {
+async function dragSelection(page: Page, width: Width, start: { x: number; y: number }, end: { x: number; y: number }, hold?: Locator) {
   if (width === "phone") {
     const touch = await page.context().newCDPSession(page);
     try {
       await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+      await hold?.waitFor();
       await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [end] });
       await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     } finally { await touch.detach(); }
@@ -1679,6 +1680,20 @@ async function checkRepositoryList(page: Page, width: Width): Promise<void> {
   const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-project")));
   const first = await keys();
   if (first.slice(0, 3).join() !== "all,daily,transfer" || !first.includes("repo:demo/garden-notes")) throw new Error("Fixed rows or pinned repository missing");
+  const movable = list.locator("[data-sidebar-id]");
+  const original = await movable.first().getAttribute("data-sidebar-id");
+  const second = await movable.nth(1).getAttribute("data-sidebar-id");
+  const start = (await movable.nth(1).boundingBox())!;
+  const end = (await movable.first().boundingBox())!;
+  const expectFirst = async (id: string | null) => {
+    await page.waitForFunction((key) => document.querySelector("[data-sidebar-id]")?.getAttribute("data-sidebar-id") === key, id);
+  };
+  await dragSelection(page, width, { x: start.x + 32, y: start.y + 30 }, { x: end.x + 32, y: end.y + 10 }, list.locator("[data-dragging]"));
+  await expectFirst(second);
+  await page.reload();
+  await expectFirst(second);
+  await movable.first().locator("a").press("Alt+ArrowDown");
+  await expectFirst(original);
   const field = list.getByRole("searchbox");
   const other = "demo/empty-project-for-pane-links";
   const row = list.locator(`.repository-row[data-project="repo:${other}"]`);
@@ -1709,6 +1724,14 @@ async function checkRepositoryList(page: Page, width: Width): Promise<void> {
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "detached" });
   if ((await keys()).length !== first.length) throw new Error("Clearing the repository filter did not restore every row");
+  if (width === "phone") {
+    const scroll = list.locator(".repository-browser-scroll");
+    await scroll.evaluate((pane) => { pane.scrollTop = 0; });
+    const box = (await movable.nth(1).boundingBox())!;
+    await dragSelection(page, width, { x: box.x + 30, y: box.y + 30 }, { x: box.x + 30, y: box.y - 80 });
+    await page.waitForFunction(() => document.querySelector(".repository-browser-scroll")!.scrollTop > 0);
+    await expectFirst(original);
+  }
 }
 
 async function checkRepositoryListResize(page: Page, width: Width): Promise<void> {
