@@ -5688,6 +5688,18 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options:** A permanent machine pin would need updating whenever the phone moves.
   Choosing a specific serial per ticket and allowing parallel work on different phones can wait until there is a second device.
 
+## 2026-12-15 — Parallel lanes on a repository integration branch
+
+- **Chosen** — Keep a ticket per lane and a separate batch code.
+  Workers resolve conflicts and run the full local check on their lane heads.
+  The hub advances the integration branch through serialized, non-forced GitHub ref updates and records the submitted SHA before publishing.
+  A lane moved out of a started batch retains authorization and rebases when its successor opens.
+- **Why** — The owner wants independent work to run concurrently even when edits overlap, with one verification at the end.
+  One publisher can reconcile a lost response after a restart and retry a race without an owner decision.
+  Reusing ticket identities keeps worktrees, sessions, decisions and dependency waits intact.
+- **Other options** — Give workers temporary push leases, open a pull request per lane, or serialize work by file.
+  Leases need recovery when a worker disappears, separate pull requests duplicate verification and file overlap alone does not establish a dependency.
+
 ## 2026-12-15 — Direct machine conversations (#695)
 
 - **Chosen** Bind the conversation to the runner registration and resume the provider session from a dedicated directory for each turn.

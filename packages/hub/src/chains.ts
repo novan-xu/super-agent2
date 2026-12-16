@@ -1,3 +1,4 @@
+import type { Batches } from "./batches.js";
 import { ticketProject, ticketReference } from "@super-agent2/protocol";
 import { createHash } from "node:crypto";
 import { text } from "@super-agent2/catalog";
@@ -51,6 +52,7 @@ import { type ChosenRun, type DefaultsStatement, TicketError, type TicketService
 import type { TicketTurn } from "./ticket-versions.js";
 
 export interface ChainSpec {
+  readonly urgent?: boolean;
   readonly phone?: boolean | undefined;
   readonly name: string;
   readonly repository: string;
@@ -134,6 +136,7 @@ export interface ChainStarter {
 export type Tell = (ticket: number, notice: string, prompt: string, hidden?: boolean, screenshots?: readonly ScreenshotReport[]) => void;
 
 export interface Chains {
+  readonly batches?: Batches;
   readonly arranger: ChainArranger;
   readonly starter: ChainStarter;
   startScheduled(run: string): number | undefined;
@@ -144,6 +147,7 @@ export interface Chains {
 }
 
 export interface ChainsOptions {
+  readonly batches?: Batches;
   readonly database: HubDatabase;
   readonly clock: Clock;
   readonly tickets: TicketService;
@@ -166,6 +170,7 @@ const providerBlock = JSON.stringify({ en: "Waiting for a worker provider to bec
 export function chainFingerprint(tickets: readonly Ticket[]): string {
   const shape = tickets.map((ticket) => [
     ticket.id,
+    ...(ticket.lane ? [ticket.lane.batch] : []),
     ticket.state,
     ticket.form,
     ticket.repository,
@@ -247,7 +252,7 @@ function described(ticket: Ticket): string {
 }
 
 export function createChains(options: ChainsOptions): Chains {
-  const { tickets, clock } = options;
+  const { tickets, clock, batches } = options;
   const { connection } = options.database;
   const scheduled = scheduleAccess(options.database);
   const owner = options.ownerEmail.toLowerCase();
@@ -276,7 +281,9 @@ export function createChains(options: ChainsOptions): Chains {
   const openTickets = (): Ticket[] => tickets.list({ open: true, limit: everyTicket });
 
   const ownerStartList = (list: readonly Ticket[]): Ticket[] =>
-    list.filter((ticket) => ticket.state !== "pending" || ticket.scheduleRun === undefined || !scheduled.pending(ticket.scheduleRun));
+    list.filter((ticket) => ticket.state !== "pending" ||
+      ((!ticket.lane || batches?.get(ticket.lane.batch)?.state === "open") &&
+        (ticket.scheduleRun === undefined || !scheduled.pending(ticket.scheduleRun))));
 
   const withBefore = (list: readonly Ticket[]): Map<number, Ticket> => {
     const index = indexOf(list);
@@ -293,9 +300,22 @@ export function createChains(options: ChainsOptions): Chains {
     return index;
   };
 
+  const arrangement = (root: number, list: readonly Ticket[]) => {
+    let ids = arrangedAfter([root], list);
+    if (!batches) return ids;
+    for (;;) {
+      const chosen = new Set(ids);
+      const selected = new Set(list.filter((ticket) => chosen.has(ticket.id)).map((ticket) => ticket.lane?.batch));
+      const siblings = list.filter((ticket) => ticket.state === "pending" && ticket.lane && selected.has(ticket.lane.batch));
+      const expanded = arrangedAfter([...ids, ...siblings.map((ticket) => ticket.id)], list);
+      if (expanded.length === ids.length) return expanded;
+      ids = expanded;
+    }
+  };
+
   const fingerprintOf = (root: number, list: readonly Ticket[]): string | undefined => {
     const index = indexOf(list);
-    const closure = arrangedAfter([root], list);
+    const closure = arrangement(root, list);
     if (closure.length === 0) {
       return undefined;
     }
@@ -355,7 +375,12 @@ export function createChains(options: ChainsOptions): Chains {
         again = false;
         const list = openTickets();
         const index = withBefore(list);
-        const ready = list.filter((ticket) => ticket.state === "waiting" && readyToBegin(ticket, index)).map((ticket) => ticket.id);
+        const ready = list.filter((ticket) => {
+          if (ticket.state !== "waiting" || !readyToBegin(ticket, index)) return false;
+          if (!ticket.lane) return true;
+          const batch = batches?.get(ticket.lane.batch);
+          return batch?.state === "open" && batch.ready === 1;
+        }).map((ticket) => ticket.id);
         if (ready.length === 0) {
           continue;
         }
@@ -366,7 +391,7 @@ export function createChains(options: ChainsOptions): Chains {
             if (ticket?.state !== "waiting" || occupied(ticket)) {
               return false;
             }
-            if (ticket.chosenAt === null && (ticket.light !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
+            if (ticket.chosenAt === null && (ticket.lane || ticket.light !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
               const choice = defaults.resolve(ticket);
               const run = chosenRun(choice);
               if (run === undefined) {
@@ -443,7 +468,17 @@ export function createChains(options: ChainsOptions): Chains {
     }
   };
 
+  const startLateLane = (ticket: Ticket) => {
+    if (ticket.lane && ticket.state === "pending" && ticket.difficultyReason !== null && ticket.platform !== null && ticket.difficulty !== null) {
+      const batch = batches?.get(ticket.lane.batch);
+      if (batch && batch.started_at !== null) {
+        tickets.change((writes) => writes.move(ticket.id, "waiting"));
+      }
+    }
+  };
+  batches?.onReady(advance);
   const unsubscribe = tickets.subscribe((ticket) => {
+    startLateLane(ticket);
     if (ticket.state === "stopped") {
       if (ticket.repairedBy === null) {
         tellStopped(ticket);
@@ -513,7 +548,7 @@ export function createChains(options: ChainsOptions): Chains {
       if (fingerprintOf(item.ticket, candidates) !== item.fingerprint) {
         return { ok: false, error: "conflict" };
       }
-      for (const id of arrangedAfter([item.ticket], candidates)) {
+      for (const id of arrangement(item.ticket, candidates)) {
         chosen.add(id);
       }
     }
@@ -538,6 +573,10 @@ export function createChains(options: ChainsOptions): Chains {
           const ticket = writes.get(id);
           if (ticket?.state !== "pending") {
             throw new TicketError(`Ticket ${tickets.reference(id) ?? "(unavailable)"} is no longer pending`);
+          }
+          if (batches?.start(writes, id)) {
+            writes.move(id, "waiting");
+            continue;
           }
           const run = chosenRun(choices.get(id));
           if (hasStartPins(ticket) || run === undefined) {
@@ -731,6 +770,7 @@ export function createChains(options: ChainsOptions): Chains {
           if (spec.phone) writes.requirePhone(id);
           writes.pins(id, spec);
           writes.state(id, statement);
+          batches?.attach(writes, id);
         }
       }, turn);
     } catch (error) {
@@ -1032,6 +1072,10 @@ export function createChains(options: ChainsOptions): Chains {
         for (const [id, waits] of outsideWaits) {
           writes.setWaits(id, waits.map((wait) => ({ ticket: actual(wait.ticket), deployment: wait.deployment })));
         }
+        for (const spec of specs) {
+          const id = real.get(spec.name);
+          if (id !== undefined) batches?.attach(writes, id, spec.urgent);
+        }
         const joined: number[] = [];
         for (const source of sources.values()) {
           if (taken.has(source.id)) {
@@ -1134,21 +1178,26 @@ export function createChains(options: ChainsOptions): Chains {
   };
 
   return {
+    ...(batches ? { batches } : {}),
     arranger: { arrange, state, deployed, proceed },
     starter: { start, choose, reassign },
     startScheduled,
     cards,
     resume: () => {
+      if (batches) openTickets().forEach(startLateLane);
+      batches?.resume();
       begin(selectDue.all().map((row) => BeginRow.parse(row).ticket_id));
       advance();
     },
     idle: async () => {
+      await batches?.idle();
       while (running.size > 0) {
         await Promise.all([...running]);
       }
     },
     close: () => {
       closed = true;
+      batches?.close();
       clearInterval(retry);
       unsubscribe();
       unsubscribeDefaults?.();

@@ -451,14 +451,18 @@ The database, page routes, runner messages and folder paths use the stable inter
    It is a fairly complete plan (background, goal, a suggested approach, what is in and out of scope, open points each with a recommended option, and what done means), written in advising language; firm wording is kept for what the owner explicitly required, marked as such.
 3. **Arrangement.**
    As it files them, the brain arranges the issues into chains and chooses each chain's start defaults.
+   Ordinary code chains become lanes of a repository [batch](#batches).
 4. **Start.**
-   The owner presses 开始 on a chain's card.
+   The owner presses 开始 on a chain's card to start the batch and its arranged dependencies.
    One start starts the whole arrangement.
    A confirmed schedule authorizes the hub to start the work opened by each of its runs.
 5. **Work.**
    The runner creates a git worktree on a new branch and starts a worker in full-access mode.
    Before starting or resuming a code worker, the runner checks the issue state on GitHub and marks any issue already closed as requiring no work.
-   The worker works through the chain's issues in order, runs the tests itself, and resolves conflicts with the default branch itself.
+   A lane worker integrates the latest batch head, resolves conflicts and runs the full local check before handing back its pushed commit.
+   The hub fast-forwards the integration branch and releases dependent lanes.
+   The following pull request steps describe the existing direct path for chains outside batches.
+   On that path the worker works through the chain's issues in order, runs the tests itself, and resolves conflicts with the default branch itself.
    By default it opens one pull request closing all open issues in the chain; it may split the chain for a concrete reason and states that reason in the hand-in summary.
    It hands in each pull request and waits; each must close at least one of the chain's open issues.
 6. **Verification.**
@@ -606,7 +610,7 @@ Changing, pausing or deleting a schedule clears its pending batch and invalidate
 
 The chain is how work is scheduled.
 A ticket is one chain: one or more issues of one repository in working order, handed once to one worker.
-The worker normally opens one pull request for the whole chain, but may split it for a concrete reason, stated in the hand-in summary, and hand in the pull requests one after another.
+Outside a batch, the worker normally opens one pull request for the whole chain, but may split it for a concrete reason, stated in the hand-in summary, and hand in the pull requests one after another.
 The smallest ticket is a single issue.
 The issue is what the owner manages; the brain decides how issues are arranged into chains.
 
@@ -615,17 +619,52 @@ The issue is what the owner manages; the brain decides how issues are arranged i
 - The ticket records its pull requests in order, each with its state and the issues it closed, and which issues are still open.
   A chain that stops keeps what is merged, and the ticket records what remains: the open pull request and the open issues.
 
-- The brain puts on one chain the issues that depend on one another, and the issues that cannot be worked on at the same time because they touch the same code.
+- Order work only when one issue needs a result produced by another.
+  Editing the same file does not impose an order.
 - Independent issues go on separate chains, and those run in parallel.
 - A chain is cut where the next issue is in another repository, needs another platform, or needs the earlier work merged or deployed first.
   The issues after the cut are a ticket of their own that waits for the earlier ticket.
-- Only the owner starts a chain, with 开始 on its card.
+- The owner authorizes a batch or a direct chain with 开始 on its card.
   The brain arranges and proposes; it has no way to start one.
-- Starting starts everything arranged: tickets with nothing before them begin, and each waiting ticket begins by itself when the tickets before it have merged, that is when every issue of them is closed.
+- Starting starts everything arranged: tickets with nothing before them begin, and each waiting ticket begins by itself when the tickets before it have merged, which for lanes means their checked commits reached the integration branch.
 - A started chain is closed.
-  Later work is a new ticket after it.
+  Later work gets its own ticket and joins the open batch when eligible.
   To drop an issue, close it on GitHub as not planned with a comment and record the decision.
   If an externally closed issue reopens while the chain is still active, it becomes work again when the issue state is next checked.
+
+## Batches
+
+A repository has at most one open ordinary batch and one explicitly requested urgent batch.
+Each batch has a separate code and takes its initial title from its first lane.
+Each lane keeps its ticket code, topics, issues, session and machine choices.
+The hub groups chains during arrangement or selection of defaults and includes the batch membership in the start fingerprint.
+An existing pending chain without a batch joins at start.
+Already running chains continue with their existing hand-in protocol.
+Contributor waves, repairs, follow-ups of merged pull requests, scheduled runs and chains supplying a deployment's requested pull request merge commit keep their existing flows.
+
+One owner start authorizes the lanes in that batch.
+The hub records the default branch SHA and creates `batch/<code>` at that commit before dispatch.
+Independent lanes start in parallel subject to the usual machine constraints.
+An `after` wait releases when the preceding lane reaches the integration branch, so the next worktree fetches that result.
+A lane added after start carries a late flag and starts automatically once its defaults and dependencies are ready.
+
+A lane worker pushes its own branch and reports its checked SHA and decisions.
+The runner checks the local branch and HEAD and requires confirmation of a full local check.
+The hub checks the pushed ref and serializes non-forced fast-forwards per batch.
+Divergence sends the same worker back to merge the latest integration head, resolve conflicts and repeat the full check without using a guided round.
+The database preserves branch creation, submissions and outstanding ref updates so a restart can reconcile a lost GitHub response before retrying.
+There is no per-lane pull request or Woodpecker verification.
+A merged lane records integration into the batch only.
+GitHub issues stay open for the final batch pull request.
+
+An unmerged lane can move to a queued successor before publication, with dependent lanes moved first.
+Work already authorized keeps that authorization.
+The next batch opens when the current batch leaves the open state.
+A worker with an existing branch then rebases its own changes onto the new integration branch and checks them again.
+Changes already integrated are fixed forward.
+When every remaining lane has merged, the batch enters `closing` and further work goes to a new batch.
+A batch with no remaining work or merged changes stops.
+The final pull request, verification and deployment are separate stages.
 
 ## Repair tickets
 
