@@ -875,17 +875,21 @@ The level is computed from its changed files, not judged by an LLM.
 | Change | Rule |
 | --- | --- |
 | Text and documentation files only, without a promised head check | Merge directly. |
-| Anything else, with Woodpecker configured | Apply the Woodpecker workflow rule on the pull request's head. |
+| Anything else, with Woodpecker configured | Wait for applicable Woodpecker workflows on the pull request head. |
 | Anything else, with Woodpecker unset | Run the repository's declared check on the pull request's head. Merge after success, or directly when both branches lack a declaration and the hub promised no check. |
 
 The worker's own test run is part of the work, not a verification stage.
 The brain can skip the CI rules when the owner wants that.
 A repository in contributor mode uses its own GitHub checks instead and is never merged by the hub (see [Contributor repositories](#contributor-repositories)).
 
+The hub reads each workflow's top-level `when` on the head and waits if any entry allows the pull request event, base branch and at least one changed path.
+Missing conditions impose no restriction, and unreadable YAML or unsupported conditions keep the workflow in the expected set.
+If every configured workflow is excluded, the hub follows the same repository check rule as when Woodpecker is unset.
+
 Without Woodpecker, the hub reads `.superagent2/check.json` from the exact pull request head and expects a JSON object with a single `command` field containing one line of at most 4096 characters.
 Removing the base declaration fails the repository check.
 When the hub promised verification at dispatch, even a documentation-only head needs a passing workflow or declared check.
-If Woodpecker has no workflow on that head, the hub requires the head declaration to pass.
+If no Woodpecker workflow applies to that pull request, the hub requires the head declaration to pass.
 The runner executes declared checks for the ticket's own branch in the repository, using a clean detached checkout and the same operating-system shell as a local brain.
 It uses a temporary profile and an allowlist of runtime variables for the command.
 Fetching a missing commit can use the runner's own Git sign-in, and the hub sends no GitHub credential with a check request.
@@ -1449,7 +1453,7 @@ Preparation is serialized per repository.
 The runner fetches into Git refs and works in the ticket's own worktree.
 The owner's branch, index, files, and repository config stay intact.
 Git identity and credentials are scoped to the worker session.
-For a code worker that supports check modes, the hub looks for a check declaration or an active Woodpecker workflow on the repository's default branch and records the promised branch with the attempt.
+For a code worker that supports check modes, the hub looks for a check declaration or an active Woodpecker workflow that allows pull requests without requiring a particular branch or path on the repository's default branch and records the promised branch with the attempt.
 Later attempts on the same branch must still satisfy that commitment.
 The runner sets `SUPERAGENT2_HUB_VERIFIES=1` only for a non-contributor code session with that commitment.
 The worker's checks and Git hooks inherit it, while verification commands, contributor work, tasks, deployments and local projects run without it.
