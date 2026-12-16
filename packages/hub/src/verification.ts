@@ -140,7 +140,7 @@ const filter = z.union([
   patterns.transform((include) => ({ include, exclude: [] })),
   z.strictObject({ include: patterns.default([]), exclude: patterns.default([]) }),
 ]);
-const condition = z.strictObject({ event: patterns.optional(), branch: filter.optional(), path: filter.optional() });
+const condition = z.looseObject({ event: patterns.optional(), branch: filter.optional(), path: filter.optional() });
 const workflowConfig = z.object({ when: z.union([condition.transform((value) => [value]), z.array(condition).min(1)]).optional() });
 
 function matchesFilter({ include, exclude }: z.infer<typeof filter>, values: readonly string[]): boolean {
@@ -161,9 +161,9 @@ async function runsOnPull(content: string | null, pull?: PullContext): Promise<b
     if (document.errors.length || document.warnings.length) return true;
     const { when } = workflowConfig.parse(document.toJS());
     if (!when) return true;
-    for (const { event, branch, path } of when) {
+    for (const { event, branch, path, ...other } of when) {
       if (event?.length && !event.includes("pull_request")) continue;
-      if (!branch && !path) return true;
+      if (Object.keys(other).length || (!branch && !path)) return true;
       if (!pull || (branch && !matchesFilter(branch, [pull.base]))) continue;
       if (!path) return true;
       const paths = (await pull.files()).flatMap((file) => file.previous === null ? [file.path] : [file.path, file.previous]);
