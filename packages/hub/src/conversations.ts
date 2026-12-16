@@ -137,7 +137,7 @@ export interface ConversationService {
   deliverMailReview(id: string): void;
   mailReviewOf(conversation: string, turn: string): string | undefined;
   mailReviewReady(): boolean;
-  writeLightQuestion(conversation: string, id: string, message: string): void;
+  writeWorkerQuestion(conversation: string, id: string, message: string): void;
   linked(): boolean;
   brainStatus(): BrainStatus;
   brainReady(): boolean;
@@ -212,7 +212,8 @@ export interface ConversationServiceOptions {
   readonly archiveMilliseconds?: number | undefined;
   readonly order?: () => readonly Provider[] | undefined;
   readonly routing?: RoutingOptions;
-  readonly lightTaskContext?: (topic: string, message: string) => string;
+  readonly queueWorkerAnswer?: (topic: string, card: string, owner: string, text: string) => (() => void) | undefined;
+  readonly workerQuestionContext?: (topic: string, message: string) => string;
   readonly flowFocusNote?: (focus: FlowFocus, topic: Conversation) => string;
   readonly asked?: (topic: Conversation, entry: string, questions: readonly Question[]) => void;
   readonly worked?: (repository: string) => void;
@@ -436,9 +437,8 @@ function titleOf(message: string, attachments: readonly Attachment[] = []): stri
 function deliveryHistory(entry: DeliveryEntry, reference: string | undefined): string {
   const files = entry.files.length === 0 ? "" : ` Files: ${entry.files.map((file) => file.name).join(", ")}.`;
   const report = entry.report === null ? "" : ` The worker's report: ${entry.report.en}`;
-  const task = entry.light === true ? "light task" : "task ticket";
   const code = reference === undefined || (entry.light === true && entry.files.length === 0) ? "" : ` ${reference}`;
-  return `[hub] The result of ${task}${code} (${entry.title.en}) was delivered to the owner here.${report}${files}${entry.text === null ? "" : `\n${entry.text}`}`;
+  return `[hub] The result of task ticket${code} (${entry.title.en}) was delivered to the owner here.${report}${files}${entry.text === null ? "" : `\n${entry.text}`}`;
 }
 
 function historyItem(raw: unknown, reference: (id: number) => string | undefined): HistoryItem {
@@ -925,7 +925,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     const input: BrainInput = {
       id: row.delivery_id ?? row.id, ...(row.delivery_id === null ? {} : { entry: row.id }),
       source: row.kind === "owner" ? "owner" : "hub",
-      text: row.prompt + (row.kind === "owner" ? (options.lightTaskContext?.(row.conversation_id, row.id) ?? "") : ""),
+      text: row.prompt + (row.kind === "owner" ? (options.workerQuestionContext?.(row.conversation_id, row.id) ?? "") : ""),
       attachments: forBrain(attached),
       ...(typeof scheduleRun === "string" ? { scheduleRun } : {}),
       ...(mailReview ? { mailReview: true } : {}),
@@ -1454,11 +1454,11 @@ export function createConversationService(options: ConversationServiceOptions): 
   };
 
   function tell(ticket: number | null, notice: string, prompt: string, hidden = false, screenshots?: readonly ScreenshotReport[]): string {
-    const light = ticket !== null && tickets.get(ticket)?.light !== undefined;
-    const privateNotice = hidden || light;
+    const direct = ticket !== null && tickets.get(ticket)?.directDelivery !== undefined;
+    const privateNotice = hidden || direct;
     return postHubEntry({
       conversation: noticeTarget(ticket), kind: "notice", turn: null, body: { text: privateNotice ? "" : notice, ...(screenshots === undefined ? {} : { screenshots }) },
-      prompt: light ? `${prompt}\nHandle this light task internally. The conversation shows the final result or failure automatically. Do not send a progress reply, expose a ticket code or ask the owner to use a ticket card.` : prompt,
+      prompt: direct ? `${prompt}\nHandle this task internally. The conversation shows the final result or failure automatically. Do not send a progress reply, expose a ticket code or ask the owner to use a ticket card.` : prompt,
       ...(privateNotice ? { hidden: true as const } : {}),
     });
   }
@@ -1471,7 +1471,7 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const taskProgress = (work: StoredWorkEvent) => {
     const ticket = tickets.get(work.ticket);
-    if (ticket?.form !== "task" || ticket.light !== undefined || ticketProject(ticket) !== null || ticket.conversation === null) return;
+    if (ticket?.form !== "task" || ticket.directDelivery !== undefined || ticketProject(ticket) !== null || ticket.conversation === null) return;
     const event = work.event;
     if (event.kind !== "text" && !(event.kind === "phase" && (event.phase === "started" || event.phase === "resumed"))) return;
     const key = event.kind === "text" ? `text-${event.block}` : `phase-${work.seq}`;
@@ -1495,7 +1495,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     return item;
   };
 
-  const pendingQuestions = connection.prepare("SELECT * FROM conversation_entries WHERE conversation_id = ? AND kind = 'question' AND json_extract(body, '$.answer') IS NULL ORDER BY seq DESC LIMIT 1");
+  const pendingQuestions = connection.prepare("SELECT * FROM conversation_entries WHERE conversation_id = ? AND kind = 'question' AND json_extract(body, '$.answer') IS NULL AND id NOT IN (SELECT entry FROM light_task_questions) ORDER BY seq DESC LIMIT 1");
   const answerByMessage = (conversation: string, message: string) => {
     for (const raw of pendingQuestions.all(conversation)) {
       const row = EntryRow.parse(raw);
@@ -1519,7 +1519,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       prompt: message + (delegated === true
         ? "\n[hub] The brain relayed this message on the owner's behalf. It carries no new owner confirmation."
         : "") + (flowFocus === undefined ? "" : `\n${options.flowFocusNote?.(flowFocus, conversation) ?? flowFocusNote(flowFocus)}`)
-        + (origin === "todo" ? "\n[hub] This message was handed off from a to-do. Discuss the requirements and a plan with the owner before filing issues or opening any code ticket, visible task ticket, or light task; proceed only after the owner agrees in this topic." : ""),
+        + (origin === "todo" ? "\n[hub] This message was handed off from a to-do. Discuss the requirements and a plan with the owner before filing issues or opening any code ticket, or task ticket; proceed only after the owner agrees in this topic." : ""),
     });
   };
 
@@ -1726,8 +1726,10 @@ export function createConversationService(options: ConversationServiceOptions): 
       emitEntry(id);
       deliver(row);
     },
-    writeLightQuestion: (conversation, id, message) => {
-      writeEntry({ id, conversation, kind: "notice", turn: null, body: { text: message, worker: true } });
+    writeWorkerQuestion: (conversation, id, message) => {
+      writeEntry({ id, conversation, kind: "question", turn: id, body: {
+        questions: [{ id: "worker", prompt: message, required: true, multiple: false, options: [] }], answer: null,
+      } });
     },
     get,
     announce,
@@ -1827,19 +1829,29 @@ export function createConversationService(options: ConversationServiceOptions): 
         const labels = selected.map((id) => question.options.find((option) => option.id === id)!.label);
         lines.push(`${question.prompt}：${typed || labels.join("、") || text("question.skipped")}`);
       }
-      const message = lines.join("\n");
+      const worker = parsed.questions[0]?.options.length === 0;
+      const message = worker ? normalized[0]!.text : lines.join("\n");
+      let dispatch: (() => void) | undefined;
       let owner: string;
       connection.exec("BEGIN IMMEDIATE");
       try {
         updateBody.run(JSON.stringify({ questions: parsed.questions, answer: { kind: "card", answers: normalized } }), id);
         owner = writeOwner(topic, message, [], { ...source, markQuestions: false });
-        connection.prepare("UPDATE conversation_entries SET prompt = ?, body = json_set(body, '$.questionResponse', json(?)) WHERE id = ?").run(`${message}\n[hub] Structured question answers: ${JSON.stringify({ card: id, answers: normalized })}`, JSON.stringify({ card: id, answers: normalized }), owner);
+        if (worker) {
+          dispatch = options.queueWorkerAnswer?.(conversation, id, owner, message);
+          if (dispatch === undefined) {
+            connection.exec("ROLLBACK");
+            return undefined;
+          }
+        }
+        connection.prepare("UPDATE conversation_entries SET prompt = ?, body = json_set(body, '$.questionResponse', json(?)) WHERE id = ?").run(worker ? `${message}\n[hub] This answer has already been sent to the worker. Do not relay it again.` : `${message}\n[hub] Structured question answers: ${JSON.stringify({ card: id, answers: normalized })}`, JSON.stringify({ card: id, answers: normalized }), owner);
         connection.exec("COMMIT");
       } catch (error) {
         connection.exec("ROLLBACK");
         throw error;
       }
       emitEntry(id);
+      dispatch?.();
       const item = publishOwner(owner);
       return item.entry.kind === "owner" ? item.entry : undefined;
     },

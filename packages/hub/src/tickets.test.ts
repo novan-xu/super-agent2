@@ -122,7 +122,7 @@ describe("tickets", () => {
     const conversation = storeTopic(database, clock.now(), "Filing topic");
     const tickets = createTicketService({ database, clock });
     const task = { task: "Translate.", materials: [] };
-    tickets.open(request(1, { ...writing, form: "task", conversation, task, light: "transfer", project: "owner/other" }));
+    tickets.open(request(1, { ...writing, form: "task", conversation, task, directDelivery: "transfer", project: "owner/other" }));
 
     tickets.open(request(2, { ...(form === "task" ? { ...writing, task, project: repository } : {}), form, conversation }));
 

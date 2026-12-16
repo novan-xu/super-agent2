@@ -2,7 +2,7 @@ import {
   Questions,
   QuestionWithdrawalReason,
   CodeEngineChoice,
-  LightTaskMode,
+  TaskDeliveryMode,
   type HubFeature,
   ProgramId,
   AntigravityRow,
@@ -67,7 +67,6 @@ import { topicCall, topicDefinitions } from "./topic-tools.js";
 import { allowanceReport, chainProgress, choiceText, clip, commandReport, commandSummary, decisionLine, pinText, decisionReport, programsProbeNote, repairReport, repairLines, ticketLine, ticketReport, waitedLine } from "./reports.js";
 import { TicketError, type TicketService } from "./tickets.js";
 import { type TicketTurn, TicketWriteRefused } from "./ticket-versions.js";
-import { LightTaskRequest, type LightTasks } from "./light-tasks.js";
 import type { LocalProjects } from "./local-projects.js";
 import { applyFlowPatch, FlowDefinition, FlowId, FlowPatch, type FlowProblem, type FlowTriggerAction, pagePath, ScheduleFields, ScheduleId, scheduleDefinition } from "@super-agent2/protocol";
 import { FlowRefused, type Flows } from "./flows.js";
@@ -212,7 +211,12 @@ const MaterialArgument = z.object({
   attachment: AttachmentId.optional(),
 });
 
-const TaskArguments = z.object({
+const TaskArguments = z.strictObject({
+  mode: TaskDeliveryMode.optional(),
+  machine: MachineName.optional(),
+  ownerEngine: ProgramId.optional(),
+  reason: GeneratedText.optional(),
+  engine: CodeEngineChoice.optional(),
   phone: z.boolean().optional(),
   pen: z.boolean().optional(),
   title: GeneratedText,
@@ -229,11 +233,6 @@ const TaskArguments = z.object({
   difficulty: Difficulty.optional(),
   platform: Platform.optional(),
 });
-
-const ScheduledLightArguments = LightTaskRequest.omit({ materials: true }).extend({
-  material: z.array(MaterialArgument).optional(),
-});
-const LegacyLightEngine = { engine: CodeEngineChoice.optional() };
 
 const ScheduleProposalArguments = ScheduleFields.extend({
   schedule: ScheduleId.optional(),
@@ -377,7 +376,6 @@ export interface TicketTools {
   readonly filer: IssueFiler;
   readonly followUp?: ReturnType<typeof createFollowUps>;
   readonly tasks?: TaskTickets;
-  readonly light?: LightTasks;
   readonly schedules?: Schedules;
   readonly flows?: Flows;
   readonly flowAction?: (flow: string, action: FlowTriggerAction) => boolean;
@@ -713,7 +711,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
     {
       name: "open_task_ticket",
       title: "Open a task ticket",
-      description: "Open a visible worker task in scratch, optionally with a checkout or deployment.",
+      description: "Open non-code work. Daily work starts immediately on owner agreement. Set project for repository operations including secrets or configuration and for local projects, or repository for a checkout. Project work waits for 开始. Confirmed schedules start at turn end.",
       inputSchema: {
         type: "object",
         properties: {
@@ -727,6 +725,9 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
           repository: { type: "string", description: "The repository as owner/name, when the task needs a checkout of it" },
           project: { type: "string", description: "The related repository as owner/name, or a local project as local:<slug>, when the task needs no checkout" },
           workstream: { type: "string", description: workstreamDescription },
+          mode: { type: "string", enum: agentWring ? TaskDeliveryMode.options : ["transfer"], description: "Defaults to transfer" },
+          reason: generatedSchema("one-line reason for the difficulty"),
+          ...pinArguments,
           commit: { type: "string", description: `SHA, branch, or "${mergedCommit}" for the preceding chain's final merge commit. If omitted, use the default branch at start, or "${mergedCommit}" for a deployment after its code chain.` },
           deploy: { type: "boolean", description: `Deploy the repository by its ${deploymentFile}, or build the local installation when this is its own repository` },
           after: { type: "array", items: ticketCodeSchema("Ticket to wait for until merged or done. A dependency already started does not authorize this task.") },
@@ -738,35 +739,10 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       },
     },
     {
-      name: "start_light_task",
-      title: "Start an everyday task",
-      description: "Start a light worker task in this topic using the available programs and the configured worker order.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          phone: phoneRequirement,
-          pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
-          title: generatedSchema("task title"),
-          summary: generatedSchema("short task summary"),
-          task: { type: "string", description: "Full standalone work instructions in English for the worker, including what to deliver" },
-          kind: { type: "string", enum: [...taskKinds] },
-          project: { type: "string", description: "The related repository as owner/name, or a local project as local:<slug>; a local project runs only on a machine that reaches its folder" },
-          mode: { type: "string", enum: agentWring ? LightTaskMode.options : ["transfer"], description: "Defaults to transfer" },
-          material: materialSchema,
-          difficulty: startChoices.difficulty,
-          platform: startChoices.platform,
-          reason: generatedSchema("one-line reason for the difficulty"),
-          ...pinArguments,
-        },
-        required: ["title", "summary", "task", "kind", "reason"],
-        additionalProperties: false,
-      },
-    },
-    {
-      name: "answer_light_task",
-      title: "Relay the owner's answer to a light-task worker",
-      description: "Relay the owner's original answer and attachments to the waiting light-task worker.",
-      inputSchema: { type: "object", properties: { ticket: ticketCodeSchema("The internal light task reference") }, required: ["ticket"], additionalProperties: false },
+      name: "answer_worker",
+      title: "Relay the owner's answer to a worker",
+      description: "Relay the owner's original answer and attachments to the waiting worker.",
+      inputSchema: { type: "object", properties: { ticket: ticketCodeSchema("The ticket reference") }, required: ["ticket"], additionalProperties: false },
     },
     {
       name: "list_tickets",
@@ -871,7 +847,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
   ];
 }
 
-function scheduleDefinitions(agentWring: boolean) {
+function scheduleDefinitions() {
   return [
     {
       name: "propose_schedule",
@@ -894,11 +870,6 @@ function scheduleDefinitions(agentWring: boolean) {
       description: `${action} a schedule when the owner asks in the current turn.`,
       inputSchema: z.toJSONSchema(ScheduleIdArguments, { io: "input" }),
     })),
-    {
-      name: "run_scheduled_light_task",
-      description: "Stage a light task in the current scheduled run with the same task inputs as start_light_task.",
-      inputSchema: z.toJSONSchema(agentWring ? ScheduledLightArguments : ScheduledLightArguments.extend({ mode: z.literal("transfer").optional() }), { io: "input" }),
-    },
   ];
 }
 
@@ -1089,7 +1060,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       {
         name: "set_topic_repository",
         title: "Set the repository for this topic",
-        description: "Assign a compatible daily or pending code topic to a repository. Pass null for daily. Light tasks do not constrain the move. Supply another topic ID only at the owner's request.",
+        description: "Assign a compatible daily or pending code topic to a repository. Pass null for daily. Supply another topic ID only at the owner's request.",
         inputSchema: z.toJSONSchema(AssignRepositoryArguments, { io: "input" }),
       },
       {
@@ -1117,7 +1088,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         inputSchema: z.toJSONSchema(HandoverArguments, { io: "input" }),
       },
       ...(options.tickets === undefined ? [] : ticketDefinitions(agentWring, options.tickets.files !== undefined && options.attachments !== undefined)),
-      ...(options.tickets?.schedules === undefined ? [] : scheduleDefinitions(agentWring)),
+      ...(options.tickets?.schedules === undefined ? [] : scheduleDefinitions()),
       ...(options.tickets?.flows === undefined ? [] : flowDefinitions()),
       ...(options.tickets?.chains === undefined ? [] : chainDefinitions()),
       ...(options.tickets?.chains === undefined || options.tickets.defaults === undefined ? [] : defaultsDefinitions()),
@@ -1174,7 +1145,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     const target = parsed.data.target ?? hubTargetName;
     if (target !== hubTargetName) {
       return {
-        text: `Nothing was run: ${target} is not where your commands run. run_command runs only in ${options.commandLocation ?? "the hub's container"} (target hub). Work on a machine is done by a worker. Use start_light_task for everyday work in 日常 or open_task_ticket for a visible ticket.`,
+        text: `Nothing was run: ${target} is not where your commands run. run_command runs only in ${options.commandLocation ?? "the hub's container"} (target hub). Work on a machine is done by a worker. Use open_task_ticket for worker tasks.`,
         isError: true,
       };
     }
@@ -1304,6 +1275,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const turn = writeTurn();
         return filingText(await tools.filer.open({ ...rest, number: issue, titleZh: title_zh, conversation: turn.conversation }, turn));
       }
+      case "start_light_task":
+      case "run_scheduled_light_task":
       case "open_task_ticket": {
         if (tools.tasks === undefined) {
           return undefined;
@@ -1321,7 +1294,15 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const material = materialsOf(parsed.data.material ?? []);
         if (!material.ok) return material.result;
         const turn = writeTurn();
+        if (name === "run_scheduled_light_task" && !tools.tickets.scheduleForTurn(turn)?.authorized) {
+          return { text: "An active scheduled run is required.", isError: true };
+        }
+        if (parsed.data.mode === "agent_wring" && !agentWring) return { text: "Agent_wring is unavailable on this installation.", isError: true };
         const opened = await tools.tasks.open({
+          mode: parsed.data.mode,
+          machine: parsed.data.machine,
+          ownerEngine: parsed.data.ownerEngine,
+          reason: parsed.data.reason,
           phone: parsed.data.phone,
           pen: parsed.data.pen,
           title: parsed.data.title,
@@ -1343,6 +1324,10 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           return { text: opened.reason, isError: true };
         }
         const ticket = opened.ticket;
+        if (ticket.state !== "pending") {
+          const reason = ticket.work?.state === "queued" ? ticket.work.reason : ticket.startBlock?.en;
+          return { text: `Task ${ticketReference(ticket)} is ${ticket.work?.state === "queued" ? "queued" : ticket.state}. ${pinText(ticket)}${reason ?? ""} Acknowledge in one short Chinese line that the result comes back here.` };
+        }
         tools.tickets.versions.trackStart(turn, [ticket.id]);
         const pendingBefore = ticket.waits.some((wait) => tools.tickets.get(wait.ticket)?.state === "pending");
         return {
@@ -1350,7 +1335,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
             `Opened task ticket ${ticketReference(ticket)}.`,
             ticketReport(ticket),
             ...opened.notes,
-            `Now state its defaults with choose_defaults (kind ${ticket.kind}, its difficulty and platform, and a one-line reason).`,
+            pinText(ticket),
             ticket.scheduleRun !== undefined
               ? "This work starts after this scheduled turn with its defaults."
               : pendingBefore
@@ -1457,42 +1442,12 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (tools.flowAction?.(parsed.data.schedule, action) !== true) return { text: `There is no schedule or flow ${parsed.data.schedule}.`, isError: true };
         return { text: `Schedule ${parsed.data.schedule}: ${action} applied.` };
       }
-      case "run_scheduled_light_task": {
-        if (tools.schedules === undefined || tools.light === undefined) return undefined;
-        const parsed = ScheduledLightArguments.extend(LegacyLightEngine).safeParse(raw);
-        if (!parsed.success) return invalid(parsed.error);
-        const { material, engine: _engine, ...request } = parsed.data;
-        if (request.mode === "agent_wring" && !agentWring) return { text: "Agent_wring is unavailable on this installation.", isError: true };
-        const unknownProject = unknownLocalProject(request.project);
-        if (unknownProject !== undefined) return unknownProject;
-        const stream = chosenWorkstream(request.project, request.workstream);
-        if (!stream.ok) return stream.result;
-        const chosen = materialsOf(material ?? []);
-        if (!chosen.ok) return chosen.result;
-        const ticket = tools.light.scheduled({ ...request, ...(stream.workstream === undefined ? {} : { workstream: stream.workstream }), materials: chosen.materials }, writeTurn());
-        return { text: `The light task is ready for this run. ${pinText(ticket)}Its result arrives in the topic after the turn.` };
-      }
-      case "start_light_task": {
-        if (tools.light === undefined) return undefined;
-        const parsed = ScheduledLightArguments.extend(LegacyLightEngine).safeParse(raw);
-        if (!parsed.success) return invalid(parsed.error);
-        const { material, engine: _engine, ...request } = parsed.data;
-        if (request.mode === "agent_wring" && !agentWring) return { text: "Agent_wring is unavailable on this installation.", isError: true };
-        const unknownProject = unknownLocalProject(request.project);
-        if (unknownProject !== undefined) return unknownProject;
-        const stream = chosenWorkstream(request.project, request.workstream);
-        if (!stream.ok) return stream.result;
-        const chosen = materialsOf(material ?? []);
-        if (!chosen.ok) return chosen.result;
-        const ticket = tools.light.start({ ...request, ...(stream.workstream === undefined ? {} : { workstream: stream.workstream }), materials: chosen.materials }, writeTurn());
-        const reason = ticket.work?.state === "queued" ? ticket.work.reason : ticket.startBlock?.pinned ? ticket.startBlock.en : null;
-        return { text: `Light task ${ticketReference(ticket)} (internal only) is ${ticket.work?.state === "queued" ? "queued" : ticket.state}. ${pinText(ticket)}${reason ? `${reason} ` : ""}Acknowledge in one short Chinese line that the result comes back here. ${ticket.state === "waiting" ? "Say it starts automatically when the required machine and provider are available." : ""}` };
-      }
+      case "answer_worker":
       case "answer_light_task": {
         if (tools.work === undefined) return undefined;
         const parsed = TicketArgument.safeParse(raw);
         if (!parsed.success) return invalid(parsed.error);
-        const result = tools.work.answerLightQuestion(resolve(parsed.data.ticket), writeTurn());
+        const result = tools.work.answerWorkerQuestion(resolve(parsed.data.ticket), writeTurn());
         return result.ok ? { text: "The owner's answer was forwarded to the worker. The result comes back here." } : { text: result.reason, isError: true };
       }
       case "list_tickets": {
@@ -1589,7 +1544,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const id = resolve(parsed.data.ticket);
         const turn = writeTurn();
         const ticket = tools.tickets.get(id);
-        if (ticket?.light !== undefined && ticket.conversation !== turn.conversation) return { text: "A light task can only be messaged from its own topic.", isError: true };
+        if (ticket?.directDelivery !== undefined && ticket.conversation !== turn.conversation) return { text: "A task can only be messaged from its own topic.", isError: true };
         const sent = tools.work.message(id, parsed.data.text, "brain", chosen.attachments, turn);
         if (!sent.ok) {
           return { text: sent.reason, isError: true };
@@ -1608,13 +1563,13 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const id = resolve(parsed.data.ticket);
         const turn = writeTurn();
         const ticket = tools.tickets.get(id);
-        if (ticket?.light !== undefined && ticket.conversation !== turn.conversation) return { text: "A light task can only be stopped from its own topic.", isError: true };
+        if (ticket?.directDelivery !== undefined && ticket.conversation !== turn.conversation) return { text: "A task can only be stopped from its own topic.", isError: true };
         if (ticket?.state === "stuck") {
           return { text: `Ticket ${parsed.data.ticket} is stopped for the owner at the retry cap; only the owner decides now, on its card in 等你, whether to resume it or give it up. Tell the owner.`, isError: true };
         }
         const result = tools.tickets.stop(id, parsed.data.reason, turn);
         if (result.ok) {
-          if (result.ticket.light !== undefined) return { text: "Stopped the light task. A short stop message is already visible in chat." };
+          if (result.ticket.directDelivery !== undefined) return { text: "Stopped the task. A short stop message is already visible in chat." };
           return { text: [`Stopped ticket ${ticketReference(result.ticket)}.`, ticketLine(result.ticket), ...chainProgress(result.ticket), ...decisionReport(result.ticket)].join("\n") };
         }
         return result.error === "not_found"

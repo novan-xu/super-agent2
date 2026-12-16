@@ -24,23 +24,33 @@ describe("workbench canvas", () => {
     expect(html).toContain("手机未通过数据线连接到 mini");
   });
 
-  it("shows active light tasks separately in the matching scope", () => {
-    const daily = ticket(8, { light: "transfer", repository: null, state: "waiting", startBlock: { en: "Waiting for a machine", zh: "等待机器" } });
-    const project = ticket(9, { light: "agent_wring", repository: null, project: "Org/One", state: "working", work: workStatus() });
-    const finished = ticket(10, { light: "transfer", state: "delivered" });
+  it("shows active and completed tasks as regular cards in the matching scope", () => {
+    const daily = ticket(8, { directDelivery: "transfer", repository: null, state: "waiting", startBlock: { en: "Waiting for a machine", zh: "等待机器" } });
+    const project = ticket(9, { directDelivery: "agent_wring", repository: null, project: "Org/One", state: "working", work: workStatus() });
+    const finished = ticket(10, { directDelivery: "transfer", state: "delivered" });
     const tickets = [daily, project, finished];
     const all = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} waiting={{ ...initialWaiting, known: true }} />);
-    expect(all).toContain("正在跑的轻任务");
+    expect(all).toContain("进行中");
     expect(all).toContain("等待机器");
-    expect(all).toContain('href="/tickets/9"');
-    expect(all).not.toContain("工作 10");
-    expect(all).not.toContain("wb-chain");
+    expect(all).toContain('data-ticket="9"');
+    expect(all).toContain("工作 10");
+    expect(all).toContain("wb-chain");
     const scoped = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} repository="org/one" waiting={{ ...initialWaiting, known: true }} />);
     expect(scoped).toContain("工作 9");
     expect(scoped).not.toContain("工作 8");
     const dailyView = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} repository={null} waiting={{ ...initialWaiting, known: true }} />);
     expect(dailyView).toContain("工作 8");
     expect(dailyView).not.toContain("工作 9");
+  });
+
+  it("keeps all stages of one local workstream in a single row", () => {
+    const project = "local:garden";
+    const task = { form: "task", kind: "operation", repository: null, project, workstream: "beds" } as const;
+    const tickets = [ticket(9, { ...task, state: "working" }), ticket(10, task), ticket(11, { ...task, workstream: "trees" })];
+    const recent = [ticket(8, { ...task, state: "delivered" })];
+    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} recent={recent} repository={project} />);
+    expect(html.match(/wb-stream/g)).toHaveLength(2);
+    expect(html).toMatch(/local:garden · beds.*工作 8.*工作 9.*工作 10.*local:garden · trees.*工作 11/);
   });
 
   it("scopes work to a repository or daily tickets", () => {

@@ -466,7 +466,7 @@ describe("only the owner starts a chain", () => {
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
     });
     const names = ((await listed.json()) as { result: { tools: { name: string }[] } }).result.tools.map((tool) => tool.name);
-    expect(names.filter((name) => /start|begin/.test(name))).toEqual(["start_light_task"]);
+    expect(names.filter((name) => /start|begin/.test(name))).toEqual([]);
     expect((await callBrainTool(running, "start_light_task", { proposal: "aa" })).isError).toBe(true);
     expect((await callBrainTool(running, "start_chain", { ticket: "aa" })).text).toBe("Unknown tool: start_chain");
     expect((await callBrainTool(running, "proceed_ticket", { ticket: "aa" })).isError).toBe(true);
@@ -567,6 +567,7 @@ function reading(program: "codex" | "claude", state: "available" | "exhausted", 
 
 describe("start defaults", () => {
   const task = {
+    project: sandbox,
     title: { en: "Check disk space", zh: "检查磁盘空间" },
     summary: { en: "Read the free space on a Mac.", zh: "读取 Mac 的可用磁盘空间。" },
     task: "Read the free disk space.",
@@ -840,13 +841,13 @@ describe("start defaults", () => {
     const opened = await callBrainTool(running, "open_task_ticket", {
       title: { en: "Translate a notice", zh: "翻译一则通知" },
       summary: { en: "Translate the notice into English", zh: "把通知译成英文" },
-      task: "Translate the notice into English.",
+      task: "Translate the notice into English.", project: sandbox,
       kind: "writing",
       material: [{ name: "notice.txt", source: "pasted by the owner in the conversation", text: "你好，世界。" }],
     });
     expect(opened.isError, opened.text).toBe(false);
     const before = await cardOf(running, 1);
-    expect(before.choice.missing).toEqual(["defaults"]);
+    expect(before.choice.missing).toEqual([]);
     const stated = await callBrainTool(running, "choose_defaults", {
       chains: [{ ticket: "aa", kind: "writing", reason: { en: "A short translation", zh: "一段很短的翻译" }, platform: "any" }],
     });

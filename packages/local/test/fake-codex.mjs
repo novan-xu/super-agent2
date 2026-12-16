@@ -46,10 +46,10 @@ if (command === "--version") {
           body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
         });
         const listed = await (await request("tools/list", {})).json();
-        const light = listed.result?.tools.find(({ name }) => name === "start_light_task");
+        const light = listed.result?.tools.find(({ name }) => name === "open_task_ticket");
         if (listed.result?.tools.some(({ name }) => name === "transfer_lookup" || name === "transfer_read")) throw new Error("Optional transfer tools were offered");
         if (JSON.stringify(light?.inputSchema).includes("agent_wring")) throw new Error("Agent_wring was offered without configuration");
-        const response = await request("tools/call", { name: "start_light_task", arguments: {
+        const response = await request("tools/call", { name: "open_task_ticket", arguments: {
             title: { en: "Local smoke task", zh: "\u672c\u5730\u4efb\u52a1" },
             summary: { en: "Exercise the local runner", zh: "\u6d4b\u8bd5\u672c\u5730\u8fd0\u884c\u5668" },
             task: "Return a short result.", kind: "writing", ownerEngine: "codex",

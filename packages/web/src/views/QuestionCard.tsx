@@ -60,7 +60,7 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
           </label>;
         })}
           <label className="question-prompt-option question-prompt-custom" data-checked={typed ? "" : undefined}>
-            <kbd className="ui-kbd question-prompt-letter" aria-hidden="true">{letter(question.options.length)}</kbd>
+            {question.options.length === 0 ? null : <kbd className="ui-kbd question-prompt-letter" aria-hidden="true">{letter(question.options.length)}</kbd>}
             <input className="ui-input question-prompt-custom-input" value={answer.text} aria-label={`${question.prompt} ${text("question.answer")}`} placeholder={text("question.answer")} onChange={(event) => update({ ...answer, text: event.target.value, options: event.target.value.trim() ? [] : answer.options })} />
           </label>
         </div>

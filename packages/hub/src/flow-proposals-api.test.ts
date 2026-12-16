@@ -189,7 +189,7 @@ describe("consolidation proposals", () => {
     const card = ((await accepted.json()) as { proposal: FlowProposalCard }).proposal;
     expect(card).toMatchObject({ state: "accepted", result: { flow: null, revision: null } });
     const applied = hub.tickets.get(card.result!.ticket!)!;
-    expect(applied).toMatchObject({ light: "transfer", project: "local:rhino", conversation: topic });
+    expect(applied).toMatchObject({ directDelivery: "transfer", project: "local:rhino", conversation: topic });
     expect(hub.flowProposals.edits(applied.id)).toEqual(projectEditsOf(proposals[1]!));
     expect(hub.flowRuns.run(applied.id)).toBeUndefined();
     show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });

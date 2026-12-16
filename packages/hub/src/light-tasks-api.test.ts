@@ -132,10 +132,10 @@ function owner(topic: string, message: string): string {
 
 async function agreed(brain: BrainLink, topic: string, args: Record<string, unknown> = writing) {
   const request = turn(brain, topic, [owner(topic, "帮我处理这件事")]);
-  const result = await request.call("start_light_task", args);
+  const result = await request.call("open_task_ticket", args);
   expect(result.isError, result.text).toBe(false);
   request.finish();
-  const ticket = hub.tickets.list().find((candidate) => candidate.conversation === topic && candidate.light !== undefined);
+  const ticket = hub.tickets.list().find((candidate) => candidate.conversation === topic && candidate.directDelivery !== undefined);
   if (ticket === undefined) throw new Error("The light task was not opened");
   return ticket;
 }
@@ -184,7 +184,7 @@ describe("light tasks", () => {
     const result = await request.call("start_light_task", { ...writing, machine: "mac" });
     expect(result).toMatchObject({ isError: false, text: expect.stringContaining("mac is under high load") });
     request.finish();
-    const ticket = hub.tickets.list().find((candidate) => candidate.light !== undefined)!;
+    const ticket = hub.tickets.list().find((candidate) => candidate.directDelivery !== undefined)!;
     expect(ticket).toMatchObject({ machinePinned: true, work: { machine: "mac", state: "queued", attempt: 1 } });
     expect(sent.filter((message) => message.type === "work.task")).toEqual([]);
     for (let index = 0; index < 11; index++) sample(12);
@@ -206,18 +206,8 @@ describe("light tasks", () => {
     expect(entries(topic).map((entry) => entry.kind)).toEqual(["owner"]);
   });
 
-  it("rejects checkout and deployment inputs and leaves the ordinary task flow available", async () => {
+  it("does not treat an unscoped task in a repository topic as daily work", async () => {
     const { link } = connectBrain();
-    const topic = hub.conversations.create().id;
-    const request = turn(link, topic, [owner(topic, "处理仓库")]);
-    expect((await request.call("start_light_task", { ...writing, repository: "owner/repository" })).isError).toBe(true);
-    expect((await request.call("start_light_task", { ...operation, project: "owner/repository", deploy: true })).isError).toBe(true);
-    const normal = await request.call("open_task_ticket", { title: writing.title, summary: writing.summary, task: writing.task, kind: "writing" });
-    expect(normal.isError, normal.text).toBe(false);
-    expect(hub.waiting.cards()).toMatchObject([{ kind: "start" }]);
-    expect(entries(topic)).toContainEqual(expect.objectContaining({ kind: "notice", start: true }));
-    request.finish();
-
     const code = hub.conversations.create().id;
     const scope = turn(link, code, [owner(code, "在这个仓库部署")]);
     expect((await scope.call("set_topic_repository", { repository: "owner/repository" })).isError).toBe(false);
@@ -225,7 +215,7 @@ describe("light tasks", () => {
     scope.finish();
   });
 
-  it.each([undefined, "owner/repository"])("quietly delivers a project operation without changing the topic repository (%s)", async (topicRepository) => {
+  it.each([undefined, "owner/repository"])("requires a start even for a legacy request concerning a repository (%s)", async (topicRepository) => {
     const project = "owner/repository";
     const { link } = connectBrain();
     const run = connectRunner();
@@ -242,14 +232,28 @@ describe("light tasks", () => {
     expect((await request.call("start_light_task", { ...operation, mode: "transfer", project })).isError).toBe(false);
     expect((await request.call("start_light_task", { ...operation, mode: "transfer", project })).isError).toBe(false);
     request.finish();
-    expect(hub.conversations.get(topic)?.repository).toBe(topicRepository?.toUpperCase() ?? null);
+    expect(hub.conversations.get(topic)?.repository?.toLowerCase()).toBe(project);
+    expect(run.sent.some((message) => message.type === "work.task")).toBe(false);
+    const cards = hub.chains.cards();
+    expect(cards).toHaveLength(1);
+    const chains = cards.map(({ ticket, fingerprint }) => ({ ticket: ticket.id, fingerprint }));
+    expect(await hub.chains.starter.start({ assertion: await assertion({ key, clock }), chains })).toMatchObject({ ok: true });
+    await hub.chains.idle();
     const sends = run.sent.filter((message) => message.type === "work.task");
-    expect(sends).toMatchObject([{ task: { light: true, checkout: null, deploys: false, engine: "codex", environment: {} } }]);
+    expect(sends).toMatchObject([{ task: { checkout: null, deploys: false, engine: "codex", environment: {} } }]);
     const started = sends[0]!.task.ticket;
     expect(hub.tickets.get(started)).toMatchObject({ project, repository: null, conversation: topic });
+    run.show(started, 1, { kind: "question", id: randomUUID(), text: "Which service?" });
+    const card = hub.conversations.get(topic)?.pendingQuestions?.[0];
+    expect(card?.questions).toMatchObject([{ prompt: "Which service?", options: [] }]);
+    const answers = [{ question: "worker", options: [], text: "Search" }];
+    expect(hub.conversations.answerQuestions(topic, card!.id, answers)).toMatchObject({ text: "Search" });
+    expect(hub.conversations.answerQuestions(topic, card!.id, answers)).toBeUndefined();
+    expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
+    expect(run.sent.filter((message) => message.type === "work.message")).toMatchObject([{ ticket: started, from: "owner", text: "Search" }]);
     run.show(started, 1, { kind: "delivered", text: "Configuration checked.", files: [], report });
-    expect(entries(topic, topicRepository).at(-1)).toMatchObject({ kind: "delivery", light: true, text: "Configuration checked." });
-    expect(entries(topic, topicRepository === undefined ? project : undefined)).toEqual([]);
+    expect(entries(topic, project).at(-1)).toMatchObject({ kind: "delivery", text: "Configuration checked." });
+    expect(entries(topic)).toEqual([]);
     expect(await (await get("/api/tickets")).json()).toEqual({ tickets: [] });
     expect(hub.waiting.cards()).toEqual([]);
   });
@@ -367,14 +371,14 @@ describe("light tasks", () => {
     request.finish();
   });
 
-  it("waits offline, starts once when a runner returns, and delivers text only in the topic", async () => {
+  it("waits offline, starts once when a runner returns, and delivers text to the topic and transfer", async () => {
     const { link } = connectBrain();
     const topic = hub.conversations.create().id;
     const answer = turn(link, topic, [owner(topic, "帮我写邮件")]);
     expect(await answer.call("start_light_task", writing)).toMatchObject({ isError: false, text: expect.stringContaining("is waiting") });
     expect((await answer.call("start_light_task", writing)).isError).toBe(false);
     answer.finish();
-    expect(hub.tickets.list()).toMatchObject([{ light: "transfer", state: "waiting" }]);
+    expect(hub.tickets.list()).toMatchObject([{ directDelivery: "transfer", state: "waiting" }]);
     const run = connectRunner();
     await hub.chains.idle();
     const calls = run.sent.filter((message) => message.type === "work.task");
@@ -383,7 +387,7 @@ describe("light tasks", () => {
     const started = calls[0];
     if (started === undefined) throw new Error("The worker was not started");
     const ticket = started.task.ticket;
-    expect(await (await get("/api/tickets?scope=open")).json()).toMatchObject({ tickets: [{ id: ticket, light: "transfer", state: "working" }] });
+    expect(await (await get("/api/tickets?scope=open")).json()).toMatchObject({ tickets: [{ id: ticket, directDelivery: "transfer", state: "working" }] });
     expect(hub.waiting.cards()).toEqual([]);
     run.show(ticket, 1, { kind: "phase", phase: "started", detail: "The worker started" });
     run.show(ticket, 1, { kind: "text", block: "progress", delta: "Internal worker output" });
@@ -392,8 +396,8 @@ describe("light tasks", () => {
     expect(entries(topic).at(-1)).toMatchObject({ kind: "delivery", light: true, text: "Thank you for your help." });
     expect(hub.waiting.cards()).toEqual([]);
     expect(await (await get("/api/tickets")).json()).toEqual({ tickets: [] });
-    expect(hub.tickets.history().tickets).toEqual([]);
-    expect(await (await get(transferPath)).json()).toMatchObject({ items: [] });
+    expect(hub.tickets.history().tickets).toMatchObject([{ id: ticket, state: "delivered" }]);
+    expect(await (await get(transferPath)).json()).toMatchObject({ items: [{ title: writing.title.zh, text: "Thank you for your help." }] });
   });
 
   it("starts on Hydrogen, continues on Flash, and falls back to code only after both hit quota", async () => {
@@ -463,7 +467,7 @@ describe("light tasks", () => {
     const delivery = entries(topic).at(-1)!;
     const followUp = hub.conversations.send(topic, "检查这个设计。", [], delivery.id)!;
     const review = turn(link, topic, [followUp.id]);
-    expect(hub.conversations.readQuote(topic, delivery.id, 0)?.text).toContain(`light task ${reference}`);
+    expect(hub.conversations.readQuote(topic, delivery.id, 0)?.text).toContain(`task ticket ${reference}`);
     expect(JSON.parse((await review.call("list_ticket_files", list)).text)).toEqual({ files: [{ ...file, attempt: 1 }, { ...small, attempt: 1 }], total: 2, nextOffset: null });
     const thumbnail = await requestBrainToolContent(hub, "read_ticket_file", { ...list, name: small.name }, review.scope);
     expect(thumbnail).toMatchObject({ isError: false, content: [expect.anything(), { type: "image", mimeType: "image/png", data: smallPng.toString("base64") }] });
@@ -618,7 +622,7 @@ describe("light tasks", () => {
     run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
     run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "收件人是谁？" });
     run.show(ticket.id, 1, { kind: "delivered", text: "Thank you.", textZh: "感谢你的帮助。", files: [], report });
-    const [question, delivery] = entries(topic).filter((entry) => entry.kind === "notice" || entry.kind === "delivery");
+    const [question, delivery] = entries(topic).filter((entry) => entry.kind === "question" || entry.kind === "delivery");
     expect(await received()).toEqual([
       { title: "写一封邮件", body: "感谢你的帮助。", url: `/conversations/${topic}?scope=daily&entry=${delivery?.id}`, tag: `light:${ticket.id}` },
       { title: "有问题等你回答", body: "收件人是谁？", url: `/conversations/${topic}?scope=daily&entry=${question?.id}`, tag: `question:${question?.id}` },
@@ -849,7 +853,7 @@ describe("light tasks", () => {
     expect(await (await get(`/api/tickets/${ticket.id}/files/${product}.html`)).text()).toBe(savedHtml);
   });
 
-  it("shows a worker question as a message and forwards the owner's answer once", async () => {
+  it("shows a worker question in the topic and on the board and forwards the owner's answer once", async () => {
     const { link, inputs } = connectBrain();
     const run = connectRunner();
     const topic = hub.conversations.create().id;
@@ -858,7 +862,7 @@ describe("light tasks", () => {
     const question = "邮件收件人是谁？";
     run.show(ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
     run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: question });
-    expect(entries(topic).at(-1)).toMatchObject({ kind: "notice", text: question });
+    expect(entries(topic).at(-1)).toMatchObject({ kind: "question", questions: [{ prompt: question }] });
     const silenceInputs = () => inputs.filter(({ text }) => text.includes("has been silent"));
     clock.advance(6 * 60_000);
     tickWork();
@@ -866,18 +870,21 @@ describe("light tasks", () => {
     const empty = turn(link, topic);
     expect((await empty.call("answer_light_task", internal)).isError).toBe(true);
     empty.finish();
-    const answer = turn(link, topic, [owner(topic, "给 Maya")]);
+    const attachment = await hub.attachments.copy({ name: "note.txt", size: 4, mediaType: "text/plain" }, Buffer.from("note"));
+    const reply = hub.conversations.send(topic, "给 Maya", [attachment]);
+    const answer = turn(link, topic, [reply!.id]);
     expect(inputs.at(-1)?.text).toContain(question);
-    const response = await answer.call("answer_light_task", internal);
+    const response = await answer.call("answer_worker", internal);
     expect(response.isError, response.text).toBe(false);
     expect((await answer.call("answer_light_task", internal)).isError).toBe(true);
     answer.finish();
-    expect(run.sent.filter((message) => message.type === "work.message")).toMatchObject([{ from: "owner", text: "给 Maya" }]);
+    expect(run.sent.filter((message) => message.type === "work.message")).toMatchObject([{ from: "owner", text: "给 Maya", attachments: [attachment] }]);
+    expect(hub.attachments.granted(ticket.id, attachment.id)).toBe(true);
     run.show(ticket.id, 1, { kind: "phase", phase: "turn", detail: "Writing the email" });
     clock.advance(3 * 60_000);
     tickWork();
     expect(silenceInputs()).toMatchObject([{ conversation: topic, text: expect.stringContaining("has been silent for 3 minutes") }]);
-    expect(entries(topic).filter((entry) => entry.kind === "notice").map((entry) => entry.text)).toEqual([question]);
+    expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
   });
 
   it("clears a pending light question when a brain message reaches the worker", async () => {

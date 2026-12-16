@@ -116,7 +116,7 @@ function seedPreviewDelivery(hub: Hub, ticket: number, topics: readonly string[]
 function seedAdoption(hub: Hub, topic: string, now: number): number {
   const title = { en: "Adopt Peony garden as a local project", zh: "接管文件夹为本地项目：牡丹园" };
   const ticket = hub.tickets.open({
-    form: "task", light: "transfer", kind: "operation", repository: null, project: "local:peony-garden", issues: [], title,
+    form: "task", directDelivery: "transfer", kind: "operation", repository: null, project: "local:peony-garden", issues: [], title,
     summary: { en: "Inventory, migration plan, owner approval and verified move of V:\Garden\Peony", zh: "清点、迁移计划、主人批准并校验移动：V:\Garden\Peony" },
     conversation: topic, task: { task: title.en, materials: [] },
   });
@@ -396,7 +396,7 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
   hub.conversations.writeConfirmation(topic, completed, `[inspection]: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, "巡检资料已到达。", undefined, "资料收件箱");
-  hub.conversations.writeLightQuestion(topic, randomUUID(), "正在核对巡检记录。");
+  hub.conversations.writePromptNotice(randomUUID(), topic, "正在核对巡检记录。");
   const delivery = {
     ticket, title: { en: "Inspection results", zh: "巡检结果" }, text: "本周记录已整理。", prompt: "",
     files: [{ name: `inspection_${recordId}.pdf`, size: 82130 }],
@@ -590,7 +590,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   hub.tickets.move(forkThenMerge[0]!, "verifying");
   hub.tickets.move(forkThenMerge[1]!, "waiting");
   const lightTitle = { en: "Review the daily garden notes", zh: "整理每日花园记录" };
-  const light = hub.tickets.open({ form: "task", light: "transfer", kind: "writing", repository: null, project: repositories[0], issues: [], title: lightTitle, summary: lightTitle, conversation: daily, task: { task: lightTitle.en, materials: [] } });
+  const light = hub.tickets.open({ form: "task", directDelivery: "transfer", kind: "writing", repository: null, project: repositories[0], issues: [], title: lightTitle, summary: lightTitle, conversation: daily, task: { task: lightTitle.en, materials: [] } });
   hub.tickets.move(light.id, "waiting");
   const startCard = open(repositories[0], { en: "Review the greenhouse checklist", zh: "复核温室巡检表" }, [], true);
   pin(startCard, number);

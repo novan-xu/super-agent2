@@ -91,7 +91,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
   const rowOf = (ticket: number): RunRow | undefined => RunRow.optional().parse(selectRun.get(ticket));
   const knownStates = new Map<number, Ticket["state"]>();
   tickets.subscribe((ticket) => {
-    if (ticket.light !== "transfer" || knownStates.get(ticket.id) === ticket.state) return;
+    if (ticket.directDelivery !== "transfer" || knownStates.get(ticket.id) === ticket.state) return;
     const row = rowOf(ticket.id);
     if (row === undefined) return;
     if (isOpenTicket(ticket.state)) knownStates.set(ticket.id, ticket.state);
@@ -201,10 +201,10 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       for (const node of definition.graph.nodes) {
         if (previous === undefined && node.kind === "input" && node.source.type === "flow-history") inputs[node.id] = history?.(flow) ?? "{}";
       }
-      const topic = flows.topicOf(flow, (candidate) => writes.activateLightTopic(candidate, detail.project ?? undefined));
+      const topic = flows.topicOf(flow, (candidate) => writes.activateTaskTopic(candidate, detail.project ?? undefined));
       const bundles = modules?.(definition) ?? [];
       const id = writes.open({
-        form: "task", light: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }),
+        form: "task", directDelivery: "transfer", repository: null, ...(detail.project === null ? {} : { project: detail.project }),
         ...(detail.project !== null && isLocalProjectId(detail.project) && definition.workstream !== undefined ? { workstream: definition.workstream } : {}), issues: [],
         title: { en: `Run of the flow ${definition.title}`, zh: `运行流程：${definition.title}` },
         summary: { en: `Revision ${revision} of the flow ${definition.title}`, zh: `流程 ${definition.title} 的修订 ${revision}` },
