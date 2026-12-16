@@ -103,7 +103,7 @@ function itemsOf(state: Pick<ConversationState, "entries" | "turns">, now: numbe
   const lastEntry = state.entries.at(-1);
   for (const entry of state.entries) {
     pushLoose(entry.at);
-    const hiddenQuestion = entry.kind === "question" && entry.answer?.kind !== "withdrawn"
+    const hiddenQuestion = entry.kind === "question" && entry.answer?.kind !== "withdrawn" && entry.answer?.kind !== "dismissed"
       && (entry.answer !== null || submittedQuestions?.has(entry.id));
     if (entry.kind !== "tool" && !hiddenQuestion) {
       pushDay(entry.at, entry.id);

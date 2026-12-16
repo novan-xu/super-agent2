@@ -543,6 +543,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       },
       extraMcp: extraMcp.brain,
       mailReviewEnabled: mailEnabled,
+      dismissWorkerQuestion: (card) => {
+        const ticket = workerQuestions.dismiss(card);
+        return ticket === undefined ? undefined : work?.queueWorkerAnswer(ticket,
+          "The owner dismissed this question without answering. Continue with your best judgment and record the choice as a decision.");
+      },
       queueWorkerAnswer: (topic, card, owner, text) => {
         const ticket = workerQuestions.forCard(topic, card, owner);
         return ticket === undefined ? undefined : work?.queueWorkerAnswer(ticket, text);

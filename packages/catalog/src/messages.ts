@@ -714,6 +714,8 @@ export const messages = {
   "question.required": "必答",
   "question.skipped": "未作答",
   "question.workerFinished": "执行者已不再等待答复",
+  "question.dismiss": "跳过这个问题",
+  "question.dismissed": "你已跳过这个问题",
   "question.withdrawn": "已撤回：{reason}",
   "question.failed": "提交失败，请刷新后重试",
   "conversation.code": "代码",

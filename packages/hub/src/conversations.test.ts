@@ -2005,6 +2005,36 @@ describe("question cards", () => {
     { id: "scope", prompt: "选择范围", required: true, multiple: false, options: [{ id: "a", label: "甲", recommended: true }, { id: "b", label: "乙" }] },
     { id: "extras", prompt: "选择附加项", required: false, multiple: true, options: [{ id: "x", label: "一" }, { id: "y", label: "二" }] },
   ];
+  it("dismisses silently and preserves settled answers on repeated requests", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const topic = service.create().id;
+    const sent: HubToBrain[] = [];
+    const brain = service.attach({ send: (message) => sent.push(message), close: () => undefined });
+    brain.receive({ type: "hello", protocol: protocolVersion, running: [] });
+    const scope = startToolTurn(brain, topic);
+    const old = service.askOwner(topic, scope.turn, questions)!;
+    service.withdrawQuestion(old, "Resolved");
+    const card = service.askOwner(topic, scope.turn, questions)!;
+    brain.receive({ type: "turn.finished", ...scope, outcome: "completed", reason: null });
+    const headers = { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" };
+    const dismiss = (id: string, conversation = topic) => fetch(`${base(running)}/api/conversations/${conversation}/questions/dismiss`, {
+      method: "POST", headers, body: JSON.stringify({ id }),
+    });
+    expect((await dismiss(card, service.create().id)).status).toBe(404);
+    sent.length = 0;
+    const answer = { kind: "dismissed", at: clock.now() };
+    expect(await (await dismiss(card)).json()).toMatchObject({ answer });
+    clock.advance(100);
+    expect(await (await dismiss(card)).json()).toMatchObject({ answer });
+    expect(await (await dismiss(old)).json()).toMatchObject({ answer: { kind: "withdrawn" } });
+    expect(service.entries(topic).some((entry) => entry.kind === "owner")).toBe(false);
+    expect(service.get(topic)?.pendingQuestions).toBeUndefined();
+    expect(service.get(topic)?.preview?.awaitingAnswer).toBe(false);
+    expect(service.listOpenQuestions(Number.MAX_SAFE_INTEGER, 10).questions).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
   it("sends structured answers in the same topic, with text overriding options, and rejects a second submission", async () => {
     const running = await start();
     const topic = running.conversations.create();

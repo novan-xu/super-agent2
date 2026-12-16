@@ -914,6 +914,25 @@ describe("light tasks", () => {
     expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
   });
 
+  it("delivers one instruction to the worker when the owner dismisses its question", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "Continue?" });
+    const id = hub.conversations.get(topic)?.pendingQuestions?.[0]?.id;
+    const headers = { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json" };
+    const dismiss = () => fetch(`http://127.0.0.1:${hub.address.port}/api/conversations/${topic}/questions/dismiss`, {
+      method: "POST", headers, body: JSON.stringify({ id }),
+    });
+    expect(await (await dismiss()).json()).toMatchObject({ answer: { kind: "dismissed" } });
+    expect((await dismiss()).ok).toBe(true);
+    expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
+    expect(run.sent.filter((message) => message.type === "work.message")).toMatchObject([{
+      ticket: ticket.id, from: "owner", text: expect.stringContaining("Continue with your best judgment and record the choice as a decision"),
+    }]);
+  });
+
   it("retires a stopped worker question and rejects a late board answer", async () => {
     const { link } = connectBrain();
     const run = connectRunner();

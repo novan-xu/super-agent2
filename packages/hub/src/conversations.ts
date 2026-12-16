@@ -33,6 +33,7 @@ import {
   type MemoryBrief,
   OwnerEntry,
   type Question,
+  type QuestionEntry,
   type QuestionAnswer,
   QuestionAnswers,
   Provider,
@@ -97,6 +98,7 @@ export interface ConversationService {
   streamAfter(after: number, scope?: TopicScope): StreamPage;
   send(id: string, message: string, attachments?: readonly Attachment[], quotedMessage?: string): OwnerEntry | undefined;
   askOwner(conversation: string, turn: string, questions: readonly Question[]): string | undefined;
+  dismissQuestion(conversation: string, id: string): QuestionEntry | undefined;
   answerQuestions(conversation: string, id: string, answers: readonly QuestionAnswer[], source?: OwnerMessageSource): OwnerEntry | undefined;
   withdrawQuestion(id: string, reason: string): "withdrawn" | "settled" | "not_found" | "worker";
   listOpenQuestions(before: number, limit: number): { questions: OpenQuestion[]; before: number | null };
@@ -218,6 +220,7 @@ export interface ConversationServiceOptions {
   readonly archiveMilliseconds?: number | undefined;
   readonly order?: () => readonly Provider[] | undefined;
   readonly routing?: RoutingOptions;
+  readonly dismissWorkerQuestion?: (card: string) => (() => void) | undefined;
   readonly queueWorkerAnswer?: (topic: string, card: string, owner: string, text: string) => (() => void) | undefined;
   readonly workerQuestionContext?: (topic: string, message: string) => string;
   readonly flowFocusNote?: (focus: FlowFocus, topic: Conversation) => string;
@@ -531,6 +534,10 @@ export function createConversationService(options: ConversationServiceOptions): 
     ORDER BY e.stream_seq DESC LIMIT ?
   `);
   const pendingWorker = connection.prepare("SELECT 1 FROM light_task_questions WHERE entry = ? AND answered_by IS NULL");
+  const dismissQuestion = connection.prepare(`
+    UPDATE conversation_entries SET body = json_set(body, '$.answer', json_object('kind', 'dismissed', 'at', ?))
+    WHERE conversation_id = ? AND id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL
+  `);
   const withdrawQuestion = connection.prepare(`
     UPDATE conversation_entries SET body = json_set(body, '$.answer', json_object('kind', 'withdrawn', 'reason', ?, 'at', ?))
     WHERE id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL
@@ -1906,6 +1913,25 @@ export function createConversationService(options: ConversationServiceOptions): 
       const rows = selectOpenQuestions.all(before, limit + 1);
       const questions = rows.slice(0, limit).map((row) => OpenQuestion.parse(row));
       return { questions, before: rows.length > limit ? questions.at(-1)?.position ?? null : null };
+    },
+    dismissQuestion: (conversation, id) => {
+      let dispatch: (() => void) | undefined;
+      let changed: boolean;
+      connection.exec("BEGIN IMMEDIATE");
+      try {
+        changed = dismissQuestion.run(clock.now(), conversation, id).changes !== 0;
+        if (changed) dispatch = options.dismissWorkerQuestion?.(id);
+        connection.exec("COMMIT");
+      } catch (error) {
+        connection.exec("ROLLBACK");
+        throw error;
+      }
+      if (changed) emitEntry(id);
+      dispatch?.();
+      const row = selectEntry.get(id);
+      if (!row || row["hidden"] !== 0) return undefined;
+      const entry = toEntry(EntryRow.parse(row));
+      return entry.kind === "question" && entry.conversation === conversation ? entry : undefined;
     },
     answerQuestions: (conversation, id, answers, source) => {
       const row = selectEntry.get(id);

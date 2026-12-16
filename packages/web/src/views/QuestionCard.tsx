@@ -2,6 +2,7 @@ import { text } from "@super-agent2/catalog";
 import type { QuestionAnswer, QuestionEntry } from "@super-agent2/protocol";
 import { useId, useState, type ReactNode } from "react";
 import { hubApi } from "../hub/api.js";
+import { Icon } from "../parts/icons.js";
 import { cardAddress } from "../parts/app-path.js";
 
 const letter = (index: number) => String.fromCharCode(65 + index);
@@ -18,13 +19,14 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [submitted, setSubmitted] = useState(false);
-  const reply = entry.answer;
-  if (reply?.kind === "withdrawn") {
+  const [closed, setClosed] = useState<QuestionEntry["answer"]>(null);
+  const reply = entry.answer ?? closed;
+  if (reply?.kind === "withdrawn" || reply?.kind === "dismissed") {
     return <div>
       {topic}
-      <article className="question-card question-card--withdrawn conversation-interaction-card question-prompt">
+      <article className={`question-card question-card--${reply.kind} conversation-interaction-card question-prompt`}>
         {entry.questions.map((question) => <p key={question.id} className="question-prompt-header question-prompt-title">{question.prompt}</p>)}
-        <p role="status" className="question-prompt-closed">{text("question.withdrawn", { reason: reply.reason })}</p>
+        <p role="status" className="question-prompt-closed">{reply.kind === "dismissed" ? text("question.dismissed") : text("question.withdrawn", { reason: reply.reason })}</p>
       </article>
     </div>;
   }
@@ -32,6 +34,17 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
   const answers = entry.questions.map((question) => draft[question.id] ?? { question: question.id, options: [], text: "" });
   const ready = entry.questions.every((question, index) => !question.required || !!answers[index]?.text.trim() || (answers[index]?.options.length ?? 0) > 0);
   const update = (answer: QuestionAnswer) => setDraft((current) => ({ ...current, [answer.question]: answer }));
+  const dismiss = async () => {
+    if (busy) return;
+    setBusy(true);
+    const result = await hubApi.dismissQuestion(entry.conversation, entry.id);
+    setBusy(false);
+    setFailed(!result.ok);
+    if (result.ok) {
+      setClosed(result.value.answer);
+      if (board) onSubmitted?.(entry.id);
+    }
+  };
   const submit = async () => {
     if (!ready || busy) return;
     setBusy(true);
@@ -73,5 +86,6 @@ export function QuestionCard({ entry, topic, onSubmitted, board = false, focused
         {board ? null : <a className="ui-button ui-button-variant-secondary ui-button-size-sm question-prompt-pill" href={cardAddress(`question:${entry.id}`)}>{text("conversation.chains.workbench")}</a>}
       </span>
     </footer>
+    <button type="button" className="ui-button ui-button-variant-ghost ui-icon-button question-dismiss" aria-label={text("question.dismiss")} disabled={busy} onClick={() => void dismiss()}><Icon name="x" size={16} /></button>
   </article></div>;
 }

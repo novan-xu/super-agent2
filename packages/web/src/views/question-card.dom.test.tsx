@@ -61,6 +61,16 @@ describe("question cards", () => {
     expect(host.querySelector(".question-prompt-footer .question-prompt-pill")?.textContent).toBe("提交");
   });
 
+  it("dismisses without answering and keeps the prompts visible", async () => {
+    const dismiss = vi.spyOn(hubApi, "dismissQuestion").mockResolvedValue({ ok: true, value: { ...card, answer: { kind: "dismissed", at: 2 } } });
+    await act(async () => root.render(<QuestionCard entry={card} />));
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="跳过这个问题"]')!.click());
+    expect(dismiss).toHaveBeenCalledWith(card.conversation, card.id);
+    expect(host.textContent).toContain("选择范围");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("你已跳过这个问题");
+    expect(host.querySelector("input, button")).toBeNull();
+  });
+
   it("removes the question and its topic label as soon as the submit succeeds", async () => {
     const answer = vi.spyOn(hubApi, "answerQuestions").mockResolvedValue({ ok: true, value: { entry: {
       id: "answer", conversation: card.conversation, seq: 2, at: card.at, kind: "owner", text: "选择范围：甲", attachments: [], taken: false,
@@ -92,6 +102,8 @@ describe("question cards", () => {
     };
     await act(async () => render(card));
     expect(host.querySelector("[data-entry=card] fieldset")).not.toBeNull();
+    await act(async () => render({ ...card, answer: { kind: "dismissed", at: 2 } }));
+    expect(host.querySelector("[data-entry=card] [role=status]")?.textContent).toBe("你已跳过这个问题");
     await act(async () => render({ ...card, answer: { kind: "withdrawn", reason: "范围已经确定", at: 2 } }));
     const withdrawn = host.querySelector("[data-entry=card] .question-card--withdrawn");
     expect(withdrawn?.textContent).toContain("选择范围");

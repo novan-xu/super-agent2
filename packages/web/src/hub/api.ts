@@ -27,6 +27,7 @@ import {
   type StreamPreviewRequest,
   type TopicMove,
   type TopicScope,
+  QuestionEntry,
   type QuestionAnswer,
   TicketDetail,
   TicketHistory,
@@ -160,6 +161,7 @@ export const hubApi = {
   detail: (id: string) => call(conversationPath(id), ConversationDetail),
   send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal, flowFocus }: SendAttempt = {}) =>
     call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage, flowFocus }, "POST", signal),
+  dismissQuestion: (conversation: string, id: string) => call(`${conversationPath(conversation)}/questions/dismiss`, QuestionEntry, { id }),
   answerQuestions: (conversation: string, id: string, answers: readonly QuestionAnswer[]) => call(`${conversationPath(conversation)}/questions`, EntryResponse, { id, answers }),
   previewStream: (request: StreamPreviewRequest, signal?: AbortSignal) => call(streamPreviewPath, StreamPreview, request, "POST", signal),
   sendToStream: (text: string, attachments: readonly string[], quotedMessage?: string, scope?: TopicScope, destination?: ReviewedStreamDestination, { id, signal }: SendAttempt = {}) =>

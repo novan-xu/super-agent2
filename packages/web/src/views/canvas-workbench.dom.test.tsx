@@ -102,6 +102,14 @@ describe("workbench questions", () => {
   const choose = () => act(async () => host.querySelector<HTMLInputElement>('.wb-question input[type="radio"]')!.click());
   const submit = () => act(async () => host.querySelector<HTMLButtonElement>(".wb-question button")!.click());
 
+  it("removes a dismissed card from the waiting list", async () => {
+    vi.spyOn(hubApi, "dismissQuestion").mockResolvedValue({ ok: true, value: { ...question, answer: { kind: "dismissed", at: 2 } } });
+    await render(topic);
+    await act(async () => host.querySelector<HTMLButtonElement>(".board-need")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".wb-question .question-dismiss")!.click());
+    expect(host.querySelector(".wb-owner")).toBeNull();
+  });
+
   it("removes the last waiting card on success before the pending list updates", async () => {
     vi.spyOn(hubApi, "answerQuestions").mockResolvedValue({ ok: true, value: { entry: {
       id: "answer", conversation: topic.id, seq: 2, at: 2, kind: "owner", text: "选择记录：归档记录", attachments: [], taken: false,
