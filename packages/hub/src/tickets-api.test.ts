@@ -92,6 +92,7 @@ const fileArguments = {
 };
 
 const writingArguments = {
+  project: sandbox,
   title: { en: "Translate a notice", zh: "翻译一则通知" },
   summary: { en: "Translate the notice into English", zh: "把通知译成英文" },
   task: "Translate the notice into English.",
@@ -161,8 +162,7 @@ describe("the brain's ticket tools", () => {
       "file_issue",
       "open_ticket",
       "open_task_ticket",
-      "start_light_task",
-      "answer_light_task",
+      "answer_worker",
       "list_tickets",
       "read_ticket",
       "list_ticket_files",
@@ -177,7 +177,6 @@ describe("the brain's ticket tools", () => {
       "pause_schedule",
       "resume_schedule",
       "delete_schedule",
-      "run_scheduled_light_task",
       "read_flow",
       "propose_flow_revision",
       "arrange_chains",
@@ -208,7 +207,7 @@ describe("the brain's ticket tools", () => {
     const running = await start();
     const conversation = running.conversations.create();
     const page = await pageSocket(running);
-    expect(page.find((message) => message.type === "tickets")).toEqual({ type: "tickets", tickets: [], reviews: [] });
+    expect(page.find((message) => message.type === "tickets")).toEqual({ type: "tickets", tickets: [], recent: [], reviews: [] });
 
     const filed = await callBrainTool(running, "file_issue", fileArguments, conversation.id);
     expect(filed.isError).toBe(false);
@@ -281,7 +280,7 @@ describe("the brain's tool for task tickets", () => {
     expect(read.text).toContain("Task: Translate the notice into English.");
     expect(read.text).toContain("Material notice.txt, from pasted by the owner in the conversation (6 characters given)");
     expect(read.text).toContain("Material terms, from https://example.com/terms (by its source only)");
-    expect((await callBrainTool(running, "list_tickets", {})).text).toBe("Ticket AA-2026-11-17 [pending] writing task in no repository: Translate a notice");
+    expect((await callBrainTool(running, "list_tickets", {})).text).toBe(`Ticket AA-2026-11-17 [pending] writing task in ${sandbox}: Translate a notice`);
   });
 
   it("refuses a missing Chinese copy, an unsafe material name and repeated names, opening nothing", async () => {
@@ -308,15 +307,16 @@ describe("the brain's tool for task tickets", () => {
 });
 
 describe("tickets for the page", () => {
-  it("lists active light tasks and sends their changes without exposing them in history", async () => {
+  it("lists all tasks and includes stopped work in history", async () => {
     const running = await start();
     const page = await pageSocket(running);
     const title = { en: "Draft a note", zh: "起草便条" };
-    const light = running.tickets.open({ form: "task", light: "transfer", kind: "writing", repository: null, issues: [], title, summary: title, conversation: running.conversations.create().id, task: { task: title.en, materials: [] } });
+    const light = running.tickets.open({ form: "task", directDelivery: "transfer", kind: "writing", repository: null, issues: [], title, summary: title, conversation: running.conversations.create().id, task: { task: title.en, materials: [] } });
     await until(page.socket, () => page.some((message) => message.type === "ticket" && message.ticket.id === light.id));
     expect(TicketList.parse(await (await owner(running, "/api/tickets")).json()).tickets.map((ticket) => ticket.id)).toContain(light.id);
-    expect(TicketList.parse(await (await owner(running, "/api/tickets?scope=all")).json()).tickets).toEqual([]);
+    expect(TicketList.parse(await (await owner(running, "/api/tickets?scope=all")).json()).tickets).toMatchObject([{ id: light.id }]);
     running.tickets.stop(light.id, { en: "Stopped", zh: "已停止" });
+    expect(running.tickets.history().tickets).toMatchObject([{ id: light.id }]);
     await until(page.socket, () => page.some((message) => message.type === "ticket" && message.ticket.id === light.id && message.ticket.state === "stopped"));
     expect(TicketList.parse(await (await owner(running, "/api/tickets")).json()).tickets).toEqual([]);
   });

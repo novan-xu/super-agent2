@@ -129,7 +129,7 @@ The hub derives integration availability from configuration and publishes it in 
 The page uses this snapshot for navigation, settings, previews and allowance rows, and the hub uses the same configuration to enable optional services and brain tools.
 The app gateway lists mailboxes, Teams and TickTick when it discovers the corresponding tools.
 Inbox and OAuth MCP use separate Access audiences, and either can make the transfer history available even with device sending disabled.
-Conversation and ticket attachments, including light-task results, can still be opened from their original messages.
+Conversation and ticket attachments, including task results, can still be opened from their original messages.
 The local brain checks provider sign-in at launch, and runners check it during program discovery and on refresh.
 Older runner reports keep their reported offers until a runner reports sign-in status.
 Woodpecker remains optional and uses the repository's runner verification rules when its credentials are absent.
@@ -187,19 +187,18 @@ A worker does the same, decided by the hub.
   Each topic belongs to one project or to 日常.
   A new topic from 代码 may temporarily have no repository while it waits for the owner to name one.
   It stays in 代码 while it waits.
-  Operations for a single repository belong to its topics in 代码, including secrets, service parameters and configuration.
+  A topic can host non-code work for any project, including tasks without a project.
   Confirmed memory, tickets and the topic board are shared across projects.
 - A new ticket stays in its filing topic, following any completed topic merge to its destination.
-  Filing repository work in a daily topic moves the topic into that repository when all linked tickets belong to it and the topic passes the claim checks.
-  Both a checkout repository and a related project count toward these checks.
+  Filing code work in a daily topic moves the topic into that repository when all linked code tickets belong to it and the topic passes the claim checks.
+  Non-code work never claims a topic or blocks reassignment, including when the task needs a checkout.
   Otherwise the topic keeps its repository or stays in 日常.
-  The brain may assign a repository to a daily or pending topic, including another topic at the owner's request; System, merged topics, pending merges and conflicting tickets are refused.
-  A repository topic without repository tickets can move to 日常.
+  The brain may assign a repository to a daily or pending topic, including another topic at the owner's request; System, merged topics, pending merges and conflicting code tickets are refused.
+  A repository topic without code tickets can move to 日常.
   Each move updates the page live.
-- A regular repository-less task ticket shows its start card, worker updates, failure notices and delivered text and files in its filing topic.
-  工作台 lists regular tickets by their checkout repository or related project and puts unassociated tickets under 日常.
-  A light task appears through its messages and result in its project topic or in 日常.
-  The result can open the complete worker log.
+- Every worker task has a card in 工单 and a detail view with its worker log.
+  The board groups work by its checkout repository or related project and puts unassociated work under 日常.
+  Results return to the filing topic.
 - The owner sees each topic's work as it happens.
   The owner can send more input while a topic is answering and can interrupt that topic.
   Codex and Claude Code take both natively.
@@ -480,30 +479,31 @@ A failed task goes through the failure loop.
 Nothing is verified.
 A task ticket can be arranged after a code chain and take that chain's final merge commit as its commit, filled in when it begins.
 
-### Light tasks
+### Starting and delivering tasks
 
-Light tasks cover everyday prose, routine machine operations and Agent_wring work in 日常, along with operations for a repository that can be done in scratch in 代码.
-Use `project` in `start_light_task` for operations concerning a repository's secrets, service parameters or configuration.
-The active topic must already belong to the project or be eligible to move there when the work starts.
-The brain calls `start_light_task` as soon as it understands the request and acknowledges the work in one short line.
-If the scope or material is unclear, it asks an ordinary question first.
-The hub requires an owner message from the same topic in the active turn and permits multiple distinct tasks in that turn.
-A repeated identical call in the same turn returns the same task.
-Light tasks are standalone and use the existing task ticket, daily code, runner, scratch folder, work events and provider fallback internally.
-The hub chooses the machine, model and effort from the usual defaults and starts the task when a suitable machine is available.
-An owner can request an engine or stop the worker in the conversation.
-Code changes always use issue chains.
-Deployments, operations that need a checkout and explicit requests for a ticket use visible tickets.
+The brain uses `open_task_ticket` for writing and operations.
+Work on a repository or a local folder waits for the owner's 开始.
+Use `project` even for changes to secrets, service parameters and configuration outside the repository.
+Changes to tracked files follow the code issue path.
+In a local project each workstream has its own row and runs one task at a time, independently of other workstreams.
+A batch owns its deployment when configured, and the brain skips a separate deployment in that case.
+An independent deployment such as a peer update requires its own start.
 
-The conversation shows any worker question and the final result, failure or stop.
-The workbench, waiting list and ticket history omit light tasks.
-A worker can write a question to its runner and pause until the brain relays the owner's original later message and attachments from the same topic.
-The brain can guide retries privately within the existing retry limit.
-A final failure stops the task and posts a single message.
-The delivered result offers a link to its worker log.
+Daily work without a project starts on agreement in the current topic, including repository and local project topics.
+The task's project determines its start rule and board grouping independently of the topic.
+Messages, questions and results stay in the requesting topic.
+Examples include writing, research, Agent_wring ingestion and routine machine or phone operations.
+The hub requires an owner message in the active turn for immediate work and deduplicates identical requests in that turn.
+The worker waits for a compatible machine and provider, honoring explicit owner pins.
+Confirmed schedules and flow steps already have permission to start.
 
-If the result contains files, the hub adds one titled entry to 传输 with the result text and the files.
-The conversation also offers the files.
+All work appears on the board and in ticket history when it ends.
+The board shows pending work, active work and recent completions.
+Worker questions appear in 等你 and the topic.
+A card answer goes directly to the waiting attempt and the brain uses `answer_worker` to forward a free-form topic answer with its original attachments.
+A question closes when answered or when the attempt ends.
+
+The hub delivers text and files in the topic and creates one titled entry in 传输 for a result.
 Agent_wring workers save in Agent_wring and report the saved item and summary in the conversation.
 Agent_wring article writing uses the Antigravity model order and code fallback, and standalone ingestion, polling and saving without writing use code engines.
 
@@ -527,8 +527,8 @@ The owner can also create and edit scheduled flows directly on 流程 by choosin
 At a due time or on a service trigger the hub records a run and posts its instruction into its topic as a scheduled input.
 The brain takes this input in a dedicated turn and decides what the work needs at that time.
 Its reply to the topic is a step output and follows the step's output language, which defaults to English.
-It can answer directly, call `run_scheduled_light_task`, open a visible task ticket, or file issues and arrange chains and deployments.
-It states defaults for any visible work in that turn.
+It can answer directly, call `open_task_ticket`, or file issues and arrange chains and deployments.
+It states defaults for work in that turn.
 New tickets carry the run ID, including chains assembled from tickets of that run.
 The hub starts those tickets after a successful turn if the recorded schedule revision still authorizes the run.
 Work with missing defaults or a pending predecessor outside the run stays available for review.
@@ -701,7 +701,7 @@ Changed pairs must be offered by an online machine, as for page edits.
 For each chain the brain states its kind, difficulty, difficulty reason and platform.
 The hub resolves the machine, engine, model and effort.
 The owner can change these values on the card before the start, and the owner's choice wins.
-The brain records any machine or provider the owner explicitly requests with `choose_defaults` or the light-task tools.
+The brain records any machine or provider the owner explicitly requests with `choose_defaults` or `open_task_ticket`.
 The card marks pinned values, and an approved start waits for the pinned machine or provider and resumes when available.
 Pins apply to all issues of a ticket and carry over to repairs, follow-ups and regrouped issues.
 Tickets with conflicting pins must remain in separate chains.
@@ -800,7 +800,7 @@ The hub and the brain restart underneath the ticket; the worker goes on, its han
 The hub tells the brain privately in the ticket's topic when a running worker on a connected machine goes quiet for `HUB_WORKER_SILENCE_MINUTES`, which defaults to 20 minutes.
 The notice includes the last work event and the end of the worker's text, and repeats at each doubling of the threshold until another work event arrives.
 The hub measures from the later of the last event's receipt and the machine's latest connection, so time spent disconnected or restarting the hub does not produce an immediate notice.
-The same check covers code tickets, task tickets and light tasks, and skips workers waiting for an answer to a question.
+The same check covers code and task tickets, and skips workers waiting for an answer to a question.
 The notice leaves the ticket and the worker running, and the brain can use `read_ticket` to see when the hub last received an event.
 
 ## Follow-ups after merge
@@ -1082,7 +1082,7 @@ A message may be attachments alone.
 
 ### Worker deliverables
 
-`list_ticket_files` gives the brain the kept files for a code ticket, task ticket or light task by bare or dated ticket code.
+`list_ticket_files` gives the brain the kept files for a code or task ticket by bare or dated ticket code.
 It returns a page of names, sizes, media types and delivery attempts, plus the total and the next file index.
 The attempt is absent from legacy storage and reported as `null`.
 The brain's history and quotes for a delivery with files include the ticket reference.
@@ -1109,13 +1109,13 @@ Each successful send creates one entry labelled with its source name and stores 
 The hub records each send by source and idempotency key and limits each source to 60 new sends per minute and two pending multipart uploads.
 Incomplete MCP uploads expire after 24 hours without progress and are cleaned up when a send starts.
 Completing an MCP transfer sends a push that names the source and files and opens the transfer tab, without writing a topic message, entering routing or starting a brain turn.
-File results from light tasks use the same transfer store and the runner's existing part-by-part delivery limits.
+File results from tasks use the same transfer store and the runner's existing part-by-part delivery limits.
 The transfer file and the conversation download share the stored bytes.
 Deleting the transfer entry removes the transfer downloads and leaves the conversation download available.
 Incomplete device uploads remain on disk until they are finished.
 Entries are paged and changes refresh open pages over the owner WebSocket.
 When the owner mentions a specific transferred file in the current message, the brain can use `transfer_lookup` to find file metadata and `transfer_read` to copy the requested file into its shared attachment area.
-Both tools require an active owner turn and `owner_requested: true`, and a lookup can include device uploads as well as inbox and light-task results.
+Both tools require an active owner turn and `owner_requested: true`, and a lookup can include device uploads as well as inbox and task results.
 
 ## Limits
 
@@ -1152,7 +1152,7 @@ The runner checks each path on its own platform for existence, a folder, reading
 It checks again every 30 seconds and when the owner refreshes the machine.
 A path such as `V:\...` can resolve differently on each machine, so reachability is reported per machine and counts only for the path currently registered.
 
-A topic can belong to a local project, and a light task or task ticket names one in `project`.
+A topic can belong to a local project, and a task ticket names one in `project`.
 Such work runs only on an online machine in the allowed list, when one is set, that reports the path reachable.
 When no such machine is online, the work waits as it does for a pinned machine and starts when one reports the path.
 Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`, `arrange_chains`) and task checkouts refuse local projects with a message naming the tools that accept them.
@@ -1285,7 +1285,7 @@ It records a pending revision with the brain as its origin and links to the targ
 ### Flow runs
 
 The owner runs the confirmed revision of a flow with 运行 on the canvas, giving the text of any input that asks the owner at run time.
-A run is a light task in the flow's project, recorded in `flow_runs` with the flow, the revision and the inputs, and it starts without a separate 开始.
+A run is a task in the flow's project, recorded in `flow_runs` with the flow, the revision and the inputs, and it starts without a separate 开始.
 If a worker agent, script or module step names a machine, the run ticket requires that machine for every worker step and retry.
 Worker steps in a flow can name at most one machine, and the hub refuses to save or run a revision with conflicting names.
 The ticket on 工单 shows the required machine and why it waits if the named runner is offline or has no free slot.
@@ -1370,7 +1370,7 @@ Logs, run records, archive summaries, decision records and Markdown files in an 
 The proposals arrive as cards on 流程 once the run is delivered, and each one is a status, a standing rule, a check with its script, command and rule, a script for a repeated procedure, or a patch of one of the project's flows.
 Declining a card changes nothing.
 Accepting a flow patch records a pending revision of that flow with the consolidation as its origin, which the owner confirms as usual.
-Accepting a document proposal starts a light task in the project with the approved edits.
+Accepting a document proposal starts a task in the project with the approved edits.
 The runner updates read-only files such as `00_rules/method.md`, `00_rules/checks/checks.json` and the delivery scripts before it records the baseline.
 It applies writable edits during the run and checks the results at hand-back.
 Each run executes its own workstream's delivery checks from the workstream folder and records `deliver:<name>` results alongside the project verification results.
@@ -1466,7 +1466,7 @@ Proper nouns and technical terms may stay as they are.
 - Text an LLM generates for the owner to see is kept twice: the English original, which goes to GitHub and to other LLMs, and a Chinese copy written at the same time by whoever generated it.
   That covers a ticket's title and summary, a worker's report, the brain's guidance, the reason a ticket stopped, and notices.
   The page shows the Chinese copy.
-- Light-task workers write both copies of a text result in the same turn and hand them back as separate UTF-8 files.
+- Daily workers write both copies of a text result in the same turn and hand them back as separate UTF-8 files.
   The conversation, transfer note and push use the Simplified Chinese copy, and the brain reads the English original.
   If the two copies exceed one message, the conversation shows the Chinese report and delivers both text files as downloads.
   Existing entries with a single text result can still display it.
@@ -1507,10 +1507,10 @@ The kinds are one installation-wide hub setting at `/api/settings/push-categorie
 The hub checks the kind before it sends and takes every push from the event that posts its notice, never from message text.
 - 等你处理 covers held operations, start cards, stuck tickets and flow approvals.
   Turning it back on does not send what arrived while it was off.
-- 问题卡片 covers the brain's question cards and a light task's worker questions.
+- 问题卡片 covers the brain's question cards and all worker questions.
 - 工单完成 covers a ticket that merges, delivers, deploys, or stops after it started, unless the owner stopped it.
-- 定时任务完成 covers the result of each light task a schedule run started, the end of a run that started no work or failed, and a flow run that finishes or fails.
-- 轻任务完成 covers a light task delivered outside schedules and flows.
+- 定时任务完成 covers the result of each task a schedule run started, the end of a run that started no work or failed, and a flow run that finishes or fails.
+- 日常任务完成 covers a daily task delivered outside schedules and flows.
 - 系统消息 covers machine and provider problems and their recoveries.
 - 收件和传输 covers inbox messages and inbox file sends.
 - 待办提醒 keeps its own switch and the daily summary time.
@@ -1625,7 +1625,7 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   On phones 对话 opens this list, and choosing a row opens its stream or the transfer page.
   A selected repository shows one continuous stream of its topics, and the composer routes each message to a topic in the background.
   日常 shows daily topics, including System.
-  传输 is a private store for device transfers, desktop-agent file sends and light-task file results.
+  传输 is a private store for device transfers, desktop-agent file sends and task file results.
   Its recent files sit in a rail beside the stream in a wide pane, and otherwise the 最近文件 button in the header row opens them, or in a bar above the stream on phones.
   Each inbox source has a 日常 topic created on first use and restored when a message arrives after archival.
   Its messages are labelled with the source, available in topic history, and never start a brain turn or enter routing.
@@ -1675,8 +1675,8 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   On phones Back returns from a topic to its stream and from a stream to the repository list.
   The picker creates a blank topic in the current scope without starting a brain turn.
   Topics can be renamed, merged or archived from the picker or the topic view.
-- 工单 shows chains, waiting cards and light tasks with a filter for all projects, daily work or a repository.
-  Visible task tickets appear with the repository they concern, including operations in scratch.
+- 工单 shows chains, waiting cards and tasks with a filter for all projects, daily work or a repository.
+  Task tickets appear with the repository they concern, including operations in scratch.
   Selecting a ticket highlights its card without changing the desktop conversation or shared project.
   Its detail opens in the ticket dialog.
   A pending ticket opens its start controls in a dialog.
@@ -1857,7 +1857,7 @@ The hub records the selected serial on the attempt and shows the ticket holding 
 Before accepting the assignment the runner probes again and returns it to the queue if the serial is gone.
 The worker receives the selected serial in `ANDROID_SERIAL`.
 
-For pen.dev work, the hub accepts `pen: true` when filing or importing issues and opening visible, light or scheduled light tasks.
+For pen.dev work, the hub accepts `pen: true` when filing or importing issues and opening tasks.
 It also detects `pen.dev`, `Pen.app`, `.pen` and the pencil MCP server in issue and task text and materials.
 The requirement follows the issue through chain changes and repairs.
 The runner checks open issue bodies again at launch in case the instructions changed after filing.
@@ -1907,7 +1907,7 @@ Brain, classification, and mail sessions receive only their configured hub and e
 Pinned workbench repositories are automatically unpinned after seven days without an open ticket, a ticket state change or merge, a topic message, or an owner pin.
 Existing pins keep their activity dates, and automatically unpinned repositories remain available in the catalog and topic routing.
 A repository that receives new work is pinned automatically: when a ticket opens for it, a topic is created in it or a topic is assigned to it, the hub pins it at the end of the order with the pin date set to now and tells connected pages as for a manual pin.
-A pinned repository keeps its place, archived GitHub repositories and local projects are never pinned this way, light tasks do not pin, and a repository the owner unpins stays unpinned until the next new ticket or topic assignment.
+A pinned repository keeps its place, archived GitHub repositories and local projects are never pinned this way, and a repository the owner unpins stays unpinned until the next new ticket or topic assignment.
 
 A repository transferred or renamed on GitHub is followed under its new name.
 Each repository refresh asks GitHub directly about every stored repository name that no account's listing contains, and an answer with another `full_name` records a move; a 404 is not a move, and a name answered with 404 or unchanged is asked again after a day.
@@ -1921,7 +1921,7 @@ The System topic gets one notice per move, naming both names and what moved.
 ### Android phone workers
 
 A runner in Termux reports its system as `android` and defaults to one concurrent task.
-Only task tickets and light tasks with the Android platform enter the phone pool.
+Only task tickets with the Android platform enter the phone pool.
 Machine pins, retries and provider changes stay within that pool, and a task waits while its phone is unavailable.
 The same worker order, model table and owner engine pins apply on phones.
 Code, repository checks, deployments, local projects and modules use the existing desktop platforms.

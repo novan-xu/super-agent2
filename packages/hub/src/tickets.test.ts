@@ -102,7 +102,7 @@ describe("tickets", () => {
   it.each([
     { name: "its repository topic", topicRepository: repository, finalRepository: repository },
     { name: "a claimable daily topic", topicRepository: null, finalRepository: repository },
-    { name: "a daily topic with repository-free work", topicRepository: null, finalRepository: null, existingTask: true },
+    { name: "a daily topic with repository-free work", topicRepository: null, finalRepository: repository, existingTask: true },
     { name: "a topic for another repository", topicRepository: "owner/other", finalRepository: "owner/other" },
     { name: "a code topic filing repository-free work", topicRepository: repository, finalRepository: repository, repositoryFree: true },
   ])("keeps a new ticket in $name", ({ topicRepository, finalRepository, existingTask, repositoryFree }) => {
@@ -117,16 +117,16 @@ describe("tickets", () => {
     expect(database.connection.prepare("SELECT id, repository FROM conversations").all()).toEqual([{ id: conversation, repository: finalRepository }]);
   });
 
-  it.each(["code", "task"] as const)("lets a %s ticket claim a daily topic with a light task for another project", (form) => {
+  it.each(["code", "task"] as const)("only claims a daily topic for code when filing %s alongside another project", (form) => {
     const database = open();
     const conversation = storeTopic(database, clock.now(), "Filing topic");
     const tickets = createTicketService({ database, clock });
     const task = { task: "Translate.", materials: [] };
-    tickets.open(request(1, { ...writing, form: "task", conversation, task, light: "transfer", project: "owner/other" }));
+    tickets.open(request(1, { ...writing, form: "task", conversation, task, directDelivery: "transfer", project: "owner/other" }));
 
     tickets.open(request(2, { ...(form === "task" ? { ...writing, task, project: repository } : {}), form, conversation }));
 
-    expect(database.connection.prepare("SELECT repository FROM conversations WHERE id = ?").get(conversation)).toEqual({ repository });
+    expect(database.connection.prepare("SELECT repository FROM conversations WHERE id = ?").get(conversation)).toEqual({ repository: form === "code" ? repository : null });
   });
 
   it("follows a merged filing topic to the final destination", () => {

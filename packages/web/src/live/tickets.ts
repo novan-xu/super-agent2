@@ -1,7 +1,8 @@
-import { isInHistory, isOpenTicket, type Ticket, type TicketReviewCount, unsettledDecisions } from "@super-agent2/protocol";
+import { isInHistory, isDoneTicket, isOpenTicket, type Ticket, type TicketReviewCount, unsettledDecisions } from "@super-agent2/protocol";
 
 export interface TicketsState {
   readonly known: boolean;
+  readonly recent?: readonly Ticket[];
   readonly open: readonly Ticket[];
   readonly reviews: readonly TicketReviewCount[];
 }
@@ -20,7 +21,7 @@ function ordered(tickets: readonly Ticket[]): Ticket[] {
 }
 
 export function toReview(ticket: Ticket): number {
-  return ticket.light === undefined && isInHistory(ticket) ? unsettledDecisions(ticket.decisions).length : 0;
+  return isInHistory(ticket) ? unsettledDecisions(ticket.decisions).length : 0;
 }
 
 function withReview(reviews: readonly TicketReviewCount[], ticket: Ticket): readonly TicketReviewCount[] {
@@ -33,14 +34,23 @@ function withReview(reviews: readonly TicketReviewCount[], ticket: Ticket): read
   return count === 0 ? rest : [...rest, { ticket: ticket.id, count }].sort((a, b) => a.ticket - b.ticket);
 }
 
-export function receiveTickets(tickets: readonly Ticket[], reviews: readonly TicketReviewCount[] = []): TicketsState {
-  return { known: true, open: ordered(tickets), reviews };
+export function receiveTickets(tickets: readonly Ticket[], reviews: readonly TicketReviewCount[] = [], recent: readonly Ticket[] = []): TicketsState {
+  return { known: true, open: ordered(tickets), reviews, recent: recent.filter((ticket) => isDoneTicket(ticket.state)) };
 }
 
 export function receiveTicket(state: TicketsState, ticket: Ticket): TicketsState {
   const reviews = withReview(state.reviews, ticket);
   const before = state.open.find((entry) => entry.id === ticket.id);
-  if ((before !== undefined && before.updatedAt > ticket.updatedAt) || (before === undefined && !isOpenTicket(ticket.state))) {
+  if (before !== undefined && before.updatedAt > ticket.updatedAt) return state;
+  if (isDoneTicket(ticket.state) && isInHistory(ticket)) {
+    const previous = state.recent?.find((entry) => entry.id === ticket.id);
+    if (previous === undefined && before === undefined) return reviews === state.reviews ? state : { ...state, reviews };
+    if (previous !== undefined && previous.updatedAt >= ticket.updatedAt && reviews === state.reviews) return state;
+    const recent = [ticket, ...(state.recent ?? []).filter((entry) => entry.id !== ticket.id)]
+      .sort((a, b) => (b.endedAt ?? 0) - (a.endedAt ?? 0) || b.id - a.id).slice(0, 12);
+    return { known: true, open: state.open.filter((entry) => entry.id !== ticket.id), reviews, recent };
+  }
+  if (before === undefined && !isOpenTicket(ticket.state)) {
     return reviews === state.reviews ? state : { ...state, reviews };
   }
   return { ...state, reviews, open: ordered([...state.open.filter((entry) => entry.id !== ticket.id), ticket]) };

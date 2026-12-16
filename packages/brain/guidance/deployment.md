@@ -1,5 +1,7 @@
 # Deployment
 
+- Skip separate deployment arrangements when a batch owns deployment.
+  Standalone updates such as peer deployments need their own 开始.
 - Arrange no deployment or local build for a repository in contributor mode; its owner's pipelines deploy it.
 - Arrange a deployment task ticket only when the recipe names a machine registered with this installation, even if that machine is offline.
   Use `recheck_machines` to identify this installation's machines when needed.

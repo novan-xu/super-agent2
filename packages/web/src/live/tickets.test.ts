@@ -24,6 +24,15 @@ describe("the open tickets", () => {
     expect(state.open.find((entry) => entry.id === 1)?.state).toBe("working");
   });
 
+  it("moves daily work to recent completions and restores it on reconnect", () => {
+    const daily = ticket(1, { form: "task", repository: null, directDelivery: "transfer", state: "working" });
+    const done = { ...daily, state: "delivered" as const, endedAt: 5000, updatedAt: 5000 };
+    const state = receiveTicket(receiveTickets([daily]), done);
+    expect(state.open).toEqual([]);
+    expect(state.recent).toEqual([done]);
+    expect(receiveTickets([], [], [done]).recent).toEqual([done]);
+  });
+
   it("drop a ticket that finishes", () => {
     const state = receiveTicket(receiveTickets([ticket(1), ticket(2)]), ticket(1, { state: "stopped", updatedAt: 9000 }));
     expect(ids(state)).toEqual([2]);

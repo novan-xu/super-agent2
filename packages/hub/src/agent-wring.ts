@@ -2,8 +2,8 @@ import { DeliveryFileName, type DeliveredFile, type ExtraMcpServer, type Ticket 
 import { setTimeout } from "node:timers/promises";
 import { transferFileBytes } from "./transfer.js";
 
-export function isAgentWringWriting(ticket: Pick<Ticket, "light" | "kind">): boolean {
-  return ticket.light === "agent_wring" && ticket.kind === "writing";
+export function isAgentWringWriting(ticket: Pick<Ticket, "directDelivery" | "kind">): boolean {
+  return ticket.directDelivery === "agent_wring" && ticket.kind === "writing";
 }
 
 type WriteArticle = (offset: number, bytes: Buffer) => void;

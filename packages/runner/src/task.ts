@@ -244,7 +244,7 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
   if (!parsed.success) {
     const fields = check.agentWringArticle === true
       ? 'and may name "products" (the unique 16-character lowercase hexadecimal product IDs returned by save_article, required when done)'
-      : 'and may name "text" (a file name, or {"en":"...","zh":"..."} with two file names for a bilingual light-task result), "files" (a list of file names in the output folder)';
+      : 'and may name "text" (a file name, or {"en":"...","zh":"..."} with two file names for a bilingual result), "files" (a list of file names in the output folder)';
     return {
       ok: false,
       problem: `The hand-back file ${handback} does not have the expected shape: ${parsed.error.issues.map((issue) => `${issue.path.join(".") || "(file)"}: ${issue.message}`).join("; ")}. It needs "outcome" ("done" or "failed"), "report" with "en" in English and "zh" in Simplified Chinese, ${fields} and "decisions" (each with "chosen", "why" and "otherOptions", every one of them with "en" and "zh").`,
@@ -489,7 +489,7 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
     ...(task.light === true && task.flow === undefined && task.agentWringArticle !== true ? [
       'If you have a text result, write the English and Simplified Chinese copies in separate UTF-8 files and set "text" to an object naming both files: {"en":"result.en.md","zh":"result.zh.md"}.',
     ] : []),
-    ...(task.light === true && place.question !== undefined && place.adoption === undefined ? [
+    ...(place.question !== undefined && place.adoption === undefined ? [
       `If only the owner can resolve a blocker, ask one short question in Simplified Chinese by writing {"question":"..."} to ${place.question}, then end your turn without a hand-back. The runner sends it to the conversation and resumes you when the owner replies.`,
     ] : []),
     "",

@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import { text } from "@super-agent2/catalog";
 import { ticketReference } from "@super-agent2/protocol";
 import type { GitHubAccount } from "@super-agent2/protocol";
 import {
   CommitRef,
   type Difficulty,
+  type ProgramId,
+  type TaskDeliveryMode,
   type GeneratedText,
   deploymentFile,
   mergedCommit,
@@ -15,6 +18,7 @@ import {
   type Ticket,
 } from "@super-agent2/protocol";
 import { z } from "zod";
+import { ownerConfirmation } from "./owner-confirmation.js";
 import type { CredentialSource } from "./credentials.js";
 import type { HubDatabase } from "./database.js";
 import { accountFor } from "./filing.js";
@@ -26,6 +30,10 @@ import type { TicketTurn } from "./ticket-versions.js";
 import type { AttachmentStore } from "./attachments.js";
 
 export interface TaskTicketRequest {
+  readonly mode?: TaskDeliveryMode | undefined;
+  readonly machine?: string | undefined;
+  readonly ownerEngine?: ProgramId | undefined;
+  readonly reason?: GeneratedText | undefined;
   readonly pen?: boolean;
   readonly phone?: boolean;
   readonly title: GeneratedText;
@@ -98,7 +106,6 @@ function requirePredecessor(ticket: Ticket | undefined): Ticket {
   if (ticket === undefined) {
     throw new TicketError(`the predecessor ticket could not be found.`);
   }
-  if (ticket.light !== undefined) throw new TicketError("A ticket cannot depend on a light task.");
   if (ticket.state === "stopped") {
     throw new TicketError(ticket.repairedBy === null ? `ticket ${ticketReference(ticket)} has stopped, so nothing can come after it.` : `ticket ${ticketReference(ticket)} has stopped; ticket ${ticket.repairedByReference ?? "(unavailable)"} repairs it, so come after that.`);
   }
@@ -140,6 +147,8 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
   const { tickets } = options;
   const { connection } = options.database;
   const doFetch = options.fetch ?? fetch;
+  const owner = ownerConfirmation(options.database);
+  const openedByTurn = new Map<string, number>();
   const marking = new Set<number>();
   const running = new Set<Promise<void>>();
   let closed = false;
@@ -224,6 +233,17 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     if (request.deploy === true && request.kind !== "operation") {
       return refuse("a deployment is an operation; give kind operation.");
     }
+    const schedule = turn === undefined ? undefined : tickets.scheduleForTurn(turn);
+    const daily = repository === null && request.project === undefined;
+    if (request.mode === "agent_wring" && repository !== null) return refuse("Agent_wring work needs no checkout.");
+    if (turn !== undefined) {
+      tickets.versions.requireActive(turn);
+      if (daily && schedule === undefined && !owner.turnAfter(turn, 0)) return refuse("daily work requires an owner message in this turn.");
+    }
+    const key = turn === undefined ? undefined : createHash("sha256").update(JSON.stringify([turn.conversation, turn.id, request])).digest("hex");
+    const previous = key === undefined ? undefined : openedByTurn.get(key);
+    const existing = previous === undefined ? undefined : tickets.get(previous);
+    if (existing !== undefined) return { ok: true, ticket: existing, notes: [] };
     const after = [...new Set(request.after ?? [])];
     let before: Ticket[];
     try {
@@ -297,6 +317,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
         }
         const id = writes.open({
           form: "task",
+          directDelivery: repository === null && (daily || schedule !== undefined || request.mode === "agent_wring") ? request.mode ?? "transfer" : undefined,
           repository,
           project: request.project,
           ...(request.workstream === undefined ? {} : { workstream: request.workstream }),
@@ -312,7 +333,12 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
           waitsFor: after,
           task: { phone: request.phone, pen: request.pen, task: request.task, materials: request.materials, commitRef, deploys: request.deploy === true, localBuild: localBuild ? true : undefined },
         });
-        if (peer !== undefined) {
+        if (peer === undefined) {
+          const platform = request.platform ?? "any";
+          writes.state(id, { kind: request.kind, platform, difficulty: request.difficulty ?? "standard", difficultyReason: request.reason ?? request.summary });
+          writes.pins(id, { ...request, platform });
+          if (daily && schedule === undefined) writes.move(id, "waiting");
+        } else {
           writes.pinPendingCommit(id, peer.commit);
           writes.state(id, {
             kind: "operation", difficulty: "mechanical", platform: "any",
@@ -327,7 +353,11 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
         options.attachments?.grant(id, request.materials.flatMap((piece) => piece.attachment == null ? [] : [piece.attachment]));
         return opened;
       }, turn);
-      return { ok: true, ticket, notes };
+      if (key !== undefined) {
+        openedByTurn.set(key, ticket.id);
+        if (openedByTurn.size > 1000) openedByTurn.delete(openedByTurn.keys().next().value!);
+      }
+      return { ok: true, ticket: tickets.get(ticket.id) ?? ticket, notes };
     } catch (error) {
       return refuse(reasonOf(error));
     }

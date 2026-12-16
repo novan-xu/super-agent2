@@ -223,7 +223,7 @@ function phoneBlock(ticket: Ticket): string {
 }
 
 function pinnedBlock(ticket: Ticket, choice: StartChoice): string {
-  const where = ticket.machinePinned === true ? choice.machine : ticket.light !== undefined ? ticket.requiredMachine : null;
+  const where = ticket.machinePinned === true ? choice.machine : ticket.directDelivery !== undefined ? ticket.requiredMachine : null;
   const engine = ticket.enginePin === undefined ? null : choice.engine;
   const en = where === null ? [] : [`machine ${where}`];
   const zh = where === null ? [] : [`指定机器 ${where}`];
@@ -391,12 +391,12 @@ export function createChains(options: ChainsOptions): Chains {
             if (ticket?.state !== "waiting" || occupied(ticket)) {
               return false;
             }
-            if (ticket.chosenAt === null && (ticket.lane || ticket.light !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
+            if (ticket.chosenAt === null && (ticket.lane || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
               const choice = defaults.resolve(ticket);
               const run = chosenRun(choice);
               if (run === undefined) {
                 const missingPhone = needsPhone(ticket) && choice.missing.includes("machine");
-                if (missingPhone || hasStartPins(ticket) || (ticket.light !== undefined && ticket.requiredMachine !== null)) {
+                if (missingPhone || hasStartPins(ticket) || (ticket.directDelivery !== undefined && ticket.requiredMachine !== null)) {
                   const block = missingPhone ? phoneBlock(ticket) : pinnedBlock(ticket, choice);
                   const key = `start_block:${id}`;
                   if (selectBlock.get(key)?.["value"] !== block) {
@@ -542,7 +542,7 @@ export function createChains(options: ChainsOptions): Chains {
     const chosen = new Set<number>();
     for (const item of given.chains) {
       const root = index.get(item.ticket);
-      if (root === undefined || root.light !== undefined || root.state !== "pending") {
+      if (root === undefined || root.state !== "pending") {
         return { ok: false, error: "conflict" };
       }
       if (fingerprintOf(item.ticket, candidates) !== item.fingerprint) {
@@ -1152,7 +1152,7 @@ export function createChains(options: ChainsOptions): Chains {
     const index = withBefore(list);
     const listIndex = indexOf(list);
     return candidates
-      .filter((ticket) => ticket.state === "pending" && ticket.light === undefined)
+      .filter((ticket) => ticket.state === "pending")
       .flatMap((ticket): StartCard[] => {
         const fingerprint = fingerprintOf(ticket.id, candidates);
         if (fingerprint === undefined) {

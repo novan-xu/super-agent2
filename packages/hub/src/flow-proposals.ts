@@ -182,7 +182,7 @@ export function createFlowProposals({ database, clock, flows, runs, tickets }: F
         tickets.change((writes) => {
           const workstream = tickets.get(ticket)?.workstream;
           const id = writes.open({
-            form: "task", light: "transfer", repository: null, project, ...(workstream === undefined ? {} : { workstream }), issues: [],
+            form: "task", directDelivery: "transfer", repository: null, project, ...(workstream === undefined ? {} : { workstream }), issues: [],
             title: { en: `Apply the consolidation proposal: ${proposal.title}`.slice(0, 200), zh: `应用整理提案：${proposal.title}`.slice(0, 200) },
             summary: { en: `A proposal of ${run.reference} that the owner accepted`, zh: `主人接受的 ${run.reference} 的提案` },
             kind: "operation", conversation: topic,
