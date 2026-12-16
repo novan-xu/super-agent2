@@ -175,7 +175,8 @@ A worker does the same, decided by the hub.
 
 ## Machine conversations
 
-The hub binds one permanent conversation to each desktop runner registration, including a local runner when present.
+The hub binds one permanent conversation to each desktop runner registration except the local installation's built-in runner.
+The local installation keeps any existing conversation and history for that runner but omits it from the sidebar.
 It excludes those conversations from the topic router, aggregate streams, brain board, automatic archival and tidy jobs.
 Revocation hides the row, and registering the same name again creates an independent conversation.
 The hub sends messages over the authenticated runner connection without opening a ticket or starting a brain turn.

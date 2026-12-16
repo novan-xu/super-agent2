@@ -41,8 +41,9 @@ afterEach(async () => {
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-async function start(topicArchiveMilliseconds?: number): Promise<Hub> {
+async function start(topicArchiveMilliseconds?: number, builtInRunner?: string): Promise<Hub> {
   hub = await startTestHub({
+    ...(builtInRunner === undefined ? {} : { builtInRunner }),
     config: { ...testConfig(dataDir), ...(topicArchiveMilliseconds === undefined ? {} : { topicArchiveMilliseconds }) },
     keySource: staticKeySource(keySet(key)),
     clock,
@@ -2109,6 +2110,33 @@ describe("question cards", () => {
     expect(service.entries(stale).find((entry) => entry.id === card)).toMatchObject({ answer });
     expect(await call("withdraw_question", { card, reason: "其他原因" })).toMatchObject({ isError: true, text: expect.stringContaining("was withdrawn") });
   });
+});
+
+it("hides only the built-in runner after restart and reconnect while NAS lists both machines", async () => {
+  const nas = await start();
+  const { machine } = nas.machines.add({ name: "local", accessClientId: "local.access" });
+  nas.machines.add({ name: "pc", accessClientId: "pc.access" });
+  const listed = (running: Hub) => running.conversations.list().filter((topic) => topic.machine);
+  const original = listed(nas);
+  expect(original.map((topic) => topic.machine?.name).sort()).toEqual(["local", "pc"]);
+  const id = original.find((topic) => topic.machine?.name === "local")!.id;
+  await nas.close();
+
+  const local = await start(undefined, "local");
+  const names = () => listed(local).map((topic) => topic.machine?.name);
+  expect(names()).toEqual(["pc"]);
+  expect(local.conversations.get(id)?.machine?.name).toBe("local");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const link = local.runners.attach(machine, { send: () => undefined, close: () => undefined });
+    link.receive({ type: "hello", protocol: protocolVersion, works: [], machine: MachineReport.parse({
+      hostname: "local", platform: "win32", release: "11", arch: "x64", user: "owner",
+      slots: { total: 1, free: 1 }, machineChat: true, programs: [],
+    }) });
+    expect(local.runners.statuses().find((runner) => runner.name === "local")?.online).toBe(true);
+    expect(names()).toEqual(["pc"]);
+    link.closed();
+    expect(names()).toEqual(["pc"]);
+  }
 });
 
 it("keeps machine topics outside brain routing, preserves sessions and hands repository edits to the brain", async () => {
