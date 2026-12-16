@@ -2063,6 +2063,17 @@ export const migrations: readonly Migration[] = [
   {
     version: 113,
     sql: `
+      ALTER TABLE conversations ADD COLUMN machine_name TEXT;
+      ALTER TABLE conversations ADD COLUMN machine_pin TEXT;
+      ALTER TABLE conversations ADD COLUMN machine_engine TEXT;
+      ALTER TABLE conversations ADD COLUMN machine_session TEXT;
+      ALTER TABLE machines ADD COLUMN chat_topic TEXT REFERENCES conversations(id);
+      CREATE INDEX machine_conversations ON conversations(machine_name) WHERE machine_name IS NOT NULL;
+    `,
+  },
+  {
+    version: 114,
+    sql: `
       ALTER TABLE batches ADD COLUMN last_lane INTEGER REFERENCES tickets(id);
       ALTER TABLE batches ADD COLUMN closing_ticket INTEGER REFERENCES tickets(id);
       ALTER TABLE batches ADD COLUMN deployment_ticket INTEGER REFERENCES tickets(id);

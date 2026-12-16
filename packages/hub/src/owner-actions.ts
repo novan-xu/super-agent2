@@ -1,7 +1,7 @@
 import {
   AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
-  type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
+  type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineEngine, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
@@ -523,6 +523,10 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     topicReply(topic, conversations?.undoMerge(topic, input.destination)), topicAccess);
   add("topic_action", "move_message", "POST", "/api/conversations/:topic/move", TopicMove, ({ topic }, input) =>
     topicReply(topic, conversations?.move(input.message, input.destination, topic)), topicAccess);
+  add("topic_action", "machine_engine", "POST", "/api/conversations/:topic/engine", z.strictObject({ engine: MachineEngine.nullable() }), ({ topic }, input, ctx) => {
+    const conversation = ctx.source === "page" && conversations?.switchMachine(topic, input.engine);
+    return conversation ? ok({ conversation }) : conflict();
+  }, topicAccess);
   add("topic_action", "interrupt", "POST", "/api/conversations/:topic/interrupt", empty, ({ topic }) => {
     const conversation = conversations?.interrupt(topic);
     return conversation === undefined ? missing() : ok({ conversation }, 202);

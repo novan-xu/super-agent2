@@ -1,3 +1,5 @@
+import { switchMachineEngine } from "../hub/api.js";
+import type { MachineChat, MachineEngine } from "@super-agent2/protocol";
 import { AnnotationTray } from "../parts/annotations/AnnotationTray.js";
 import { annotationMessage, useTray, readTray, writeTray } from "../live/annotations.js";
 import { annotatedAttachments } from "../live/annotation-image.js";
@@ -33,7 +35,7 @@ import { useComposerRows } from "./composer-rows.js";
 import { appearanceEvent } from "../live/appearance-model.js";
 
 import { HeaderSlot } from "./header-slot.js";
-import { RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
+import { MachineRows, RepositoryBrowser, TopicPicker } from "./TopicBrowser.js";
 import { TopicPaneDivider } from "./TopicPaneDivider.js";
 import { type ProjectCreation, type ProjectItem, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
@@ -411,6 +413,7 @@ export function ConversationView(props: ConversationViewProps) {
   const [destinationSlot, setDestinationSlot] = useState<HTMLElement | null>(null);
   const draftKey = conversation === null ? `scope:${topicScopeKey(scope)}` : `topic:${conversation}`;
   const selected = list.find((topic) => topic.id === conversation && topic.mergedInto === undefined) ?? state?.conversation;
+  const machine = selected?.machine;
   const waiting = props.waiting ?? initialWaiting;
   const awaiting = useMemo(() => awaitingTopics(waiting), [waiting]);
   const filtered = useMemo(() => list.filter((topic) => topic.mergedInto === undefined && topicInScope(topic, scope))
@@ -464,6 +467,9 @@ export function ConversationView(props: ConversationViewProps) {
   );
 
   const online = props.status === "open";
+  const blocked = machine && (!online || !machine.online ? text("machine.chatOffline")
+    : !machine.engine || !machine.engines.includes(machine.engine) ? text("machine.chatUnavailable") : null);
+  const engine = machine && conversation && <EnginePicker key={conversation} id={conversation} machine={machine} disabled={working || !online} />;
   const listRows = { current: conversation, hrefOf, open: openTopic, now, scope, edit: openEdit, awaiting, repositoryLabel: browser?.repositoryLabel };
   const togglePanel = (next: typeof panel) => {
     movePanelFocus.current = true;
@@ -501,6 +507,8 @@ export function ConversationView(props: ConversationViewProps) {
     <div className={browser === undefined ? "conv" : "conv conv--topics"} data-panel={panel} data-list-only={browser?.listOnly || undefined}
       data-phone={browser?.phone || undefined} onKeyDown={(event) => { if (event.key === "Escape" && panel === "open") togglePanel("default"); }}>
       {browser === undefined ? null : <RepositoryBrowser id={browserId} shown={browser.phone ? browser.listOnly : panel !== "closed"}
+        machines={<MachineRows list={list} current={conversation} hrefOf={hrefOf} open={(id) => { setPanel("default"); open(id); }} />}
+        machineSelected={!!machine}
         projects={browser.projects} summary={summary} selected={selectedRow} hrefOf={browser.projectHref} unpin={(id) => void browser.pin(id, false)} saveOrder={browser.order} select={choose}
         pin={(project) => void browser.pin(project, true).then((pinned) => { if (pinned) browser.choose(project); })}
         creations={browser.creations} collapse={browser.phone ? undefined : () => togglePanel("closed")}
@@ -514,30 +522,32 @@ export function ConversationView(props: ConversationViewProps) {
               aria-expanded={panel === "open"} aria-controls={browserId} onClick={() => togglePanel(panel === "open" ? "default" : "open")}>
               <Icon name="panel" />
             </button>
-            <RepositoryTabs projects={browser.projects} creations={browser.creations} summary={summary} selected={selectedRow}
-              select={choose} pin={browser.pin} />
+            {machine ? <h2 className="conv-title ui-text-truncate">{machine.name}</h2> : <RepositoryTabs projects={browser.projects} creations={browser.creations} summary={summary} selected={selectedRow}
+              select={choose} pin={browser.pin} />}
           </div>
           <div className="conversation-header-actions">
             {merging}
-            {props.transferContent === undefined ? topicButton : <span className="conversation-header-slot" ref={setHeaderSlot} />}
-            {conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
-            {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
+            {machine ? engine : props.transferContent === undefined ? topicButton : <span className="conversation-header-slot" ref={setHeaderSlot} />}
+            {machine || conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
+            {!machine && props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
           </div>
           <PaneTabShape />
         </header> : props.transferContent !== undefined ? null : <header className="conv-bar">
           <div className="conv-toolbar">
             {browser?.phone === true ? <PhoneMenuButton /> : null}
             {browser?.phone === true && conversation === null ? <span className="phone-destination-slot" ref={setDestinationSlot} /> : null}
-            {conversation !== null ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-list-back" aria-label={text("conversation.backToStream")} title={text("conversation.backToStream")}
+            {machine && browser ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-list-back" aria-label={text("projects.list")}
+              href={browser.listHref} onClick={(event) => followLink(event, browser.backToList)}><Icon name="back" size={16} /></a>
+              : conversation !== null ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-list-back" aria-label={text("conversation.backToStream")} title={text("conversation.backToStream")}
               href={props.streamHref} onClick={(event) => followLink(event, props.openStream)}><Icon name="back" size={16} /></a>
               : browser?.phone === true ? <a className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button topic-icon topic-list-back" aria-label={text("projects.list")} title={text("projects.list")} href={browser.listHref}
                 onClick={(event) => followLink(event, browser.backToList)}><Icon name="back" size={16} /></a> : null}
             <h2 className="conv-title ui-text-truncate">{conversation === null ? scopeName : titleOf(selected)}</h2>
-            {conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
+            {machine || conversation === null || selected === undefined ? null : <TopicActionButton topic={selected} edit={openEdit} />}
             {merging}
             <span className="spacer" />
-            {conversation === null ? topicButton : null}
-            {props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
+            {machine ? engine : conversation === null ? topicButton : null}
+            {!machine && props.showBrainStatus !== false && <BrainChip online={online} linked={props.linked} model={props.model} />}
             {browser?.phone === true ? props.phoneHeaderAction : null}
           </div>
         </header>}
@@ -545,11 +555,11 @@ export function ConversationView(props: ConversationViewProps) {
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry} quoteTopic={conversation}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} />
-        <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
+        {blocked ? <div className="machine-blocked" role="status">{blocked}</div> : <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
           quote={quotes[draftKey]} clearQuote={clearQuote} phone={browser?.phone ?? props.phone ?? false} destinationSlot={destinationSlot}
           routing={conversation === null && props.previewStream !== undefined ? {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
-          } : undefined} />
+          } : undefined} />}
         </> : <HeaderSlot.Provider value={browser?.phone === false ? headerSlot : null}>{props.transferContent}</HeaderSlot.Provider>}
       </div>
       <TopicPicker {...listRows} dialog={picker} topics={filtered} heading={browser === undefined ? text("conversation.picker") : text("conversation.pickerIn", { project: scopeName })}
@@ -558,6 +568,31 @@ export function ConversationView(props: ConversationViewProps) {
       {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)} />}
     </div>
   );
+}
+
+function EnginePicker({ id, machine, disabled }: { id: string; machine: MachineChat; disabled: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const choose = async (engine: MachineEngine | null) => {
+    if (engine === (machine.pinned ? machine.engine : null)) return;
+    setBusy(true);
+    const result = await switchMachineEngine(id, engine);
+    setFailed(!result.ok);
+    setBusy(false);
+  };
+  return <>
+    {failed && <span role="alert">{text("machine.switchFailed")}</span>}
+    <Menu label={text("ticket.engine")} placement="bottom-end" trigger={(props) =>
+      <button {...props} type="button" className={buttonClass("ghost", "sm", "machine-engine")} disabled={disabled || busy || !machine.online}
+        aria-label={text("ticket.engine")}>
+        <span className={machine.online ? "dot dot--ok" : "dot dot--mute"} />
+        {machine.engine ? text(`engine.${machine.engine}`) : text("machine.automatic")}<Icon name="down" size={16} />
+      </button>}>
+      <MenuRadio checked={!machine.pinned} closeOnSelect onSelect={() => void choose(null)}>{text("machine.automatic")}</MenuRadio>
+      {machine.engines.map((item) => <MenuRadio key={item} checked={machine.pinned && machine.engine === item}
+        closeOnSelect onSelect={() => void choose(item)}>{text(`engine.${item}`)}</MenuRadio>)}
+    </Menu>
+  </>;
 }
 
 function BrainChip({ online, linked, model }: { readonly online: boolean; readonly linked: boolean; readonly model: string | null }) {
@@ -789,7 +824,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
             onQuestionSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))}
             quote={entry === undefined || (quoteTopic != null && quoteTopic !== entry.conversation) || entry.kind === "question" || entry.kind === "chains" || entry.kind === "hold"
               ? undefined : () => selectQuote(entry)}
-            move={entry?.kind !== "owner" ? undefined : () => openEdit({ source: entry.conversation, message: entry.id })}
+            move={entry?.kind !== "owner" || current?.machine ? undefined : () => openEdit({ source: entry.conversation, message: entry.id })}
             split={canSplit ? () => move(entry.conversation, entry.id, null) : undefined}
             quoted={entry?.kind === "owner" && entry.quotedMessage !== undefined ? (
               <div className="sent-quote ui-text-truncate">{source === undefined ? text("conversation.quote") : previewOf(source)}</div>

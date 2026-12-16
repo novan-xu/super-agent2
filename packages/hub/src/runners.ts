@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   defaultMachineLoadSettings,
+  type MachineReply, type MachineRequest,
   type CancelCheck,
   type CheckReply,
   type HubToRunner,
@@ -54,6 +55,8 @@ export interface WorkLink {
 }
 
 export interface Runners {
+  bindChat?(receive: (machine: string, message: MachineReply) => void): void;
+  sendChat?(machine: string, message: MachineRequest): boolean;
   bindChecks(receive: (machine: string, message: CheckReply) => void): () => void;
   sendCheck(machine: string, message: RunCheck | CancelCheck): boolean;
   bindWork(link: WorkLink): void;
@@ -175,6 +178,7 @@ export function createRunners(options: RunnersOptions): Runners {
     if (primary(link)) readerSeenAt.set(link.machine.name, now());
     updateAllowanceMode();
   };
+  let chat: ((machine: string, message: MachineReply) => void) | undefined;
   const listeners = new Set<() => void>();
   const announce = () => {
     for (const listener of listeners) {
@@ -209,6 +213,7 @@ export function createRunners(options: RunnersOptions): Runners {
     try {
       if (machines.changed()) {
         sweep();
+        announce();
       }
     } catch {
       return;
@@ -257,6 +262,13 @@ export function createRunners(options: RunnersOptions): Runners {
   };
 
   return {
+    bindChat: (receive) => { chat = receive; },
+    sendChat: (name, message) => {
+      const link = links.get(name);
+      if (!link?.report?.machineChat || machines.active(name)?.tokenHash !== link.machine.tokenHash) return false;
+      link.connection.send(message);
+      return true;
+    },
     bindChecks: (receive) => {
       checks = receive;
       return () => { if (checks === receive) checks = undefined; };
@@ -442,6 +454,7 @@ export function createRunners(options: RunnersOptions): Runners {
             announce();
             return;
           }
+          if (message.type === "machine.event") { chat?.(machine.name, message); return; }
           if (message.type === "phone.disconnect") {
             if (!onBattery(link.report)) return;
             disconnecting = true;
@@ -497,6 +510,7 @@ export function createRunners(options: RunnersOptions): Runners {
     revoke: (name) => {
       const machine = machines.revoke(name);
       sweep();
+      announce();
       return machine;
     },
     statuses,
