@@ -189,6 +189,12 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     return ok({ tickets: outcome.tickets }, 202);
   };
 
+  add("ticket_action", "move_lane", "POST", "/api/tickets/:ticket/next-batch", z.strictObject({ batch: z.string().min(1) }), ({ ticket }, { batch }, ctx) => {
+    if (!options.batches || tickets?.get(ticket)?.lane?.batch !== batch) return conflict();
+    const next = options.batches.moveToNext(ticket, turn(ctx));
+    waiting?.refresh();
+    return ok({ batch: next });
+  });
   add("ticket_action", "choose", "POST", "/api/chains/choice", ChainChoice.strict(), async (_, { ticket, ...change }, ctx) =>
     chains === undefined ? missing() : ticketOutcome(await chains.choose({ assertion: proof(ctx), ticket, change }, turn(ctx))));
   add("ticket_action", "reassign", "POST", "/api/tickets/:ticket/reassign", ChoiceChange.strict(), async ({ ticket }, change, ctx) =>

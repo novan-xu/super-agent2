@@ -56,6 +56,8 @@ import { z } from "zod";
 import { type AccessVerifier, type Admission, type OwnerProof, assertionHeader } from "./access.js";
 import { admitsLoopback, loopbackHost, loopbackOwnerProof } from "./loopback.js";
 import type { BrainTokenCheck } from "./brain-token.js";
+import { createBoard } from "./board.js";
+import type { Batches } from "./batches.js";
 import type { ChainStarter } from "./chains.js";
 import type { StartDefaults } from "./defaults.js";
 import type { CommandService } from "./commands.js";
@@ -187,6 +189,7 @@ export interface HubServerOptions {
   readonly files?: TicketFiles;
   readonly attachments?: AttachmentStore;
   readonly work?: WorkService;
+  readonly batches?: Batches;
   readonly chains?: ChainStarter;
   readonly loop?: FailureLoop;
   readonly reviews?: DecisionReviews;
@@ -343,6 +346,22 @@ export function createHubServer(options: HubServerOptions): HubServer {
   const previews = options.converterUrl === undefined ? undefined : new Previews(join(options.database.dataDir, "previews"), options.converterUrl);
   const sockets = new WebSocketServer({ noServer: true });
   const ownerSockets = new Set<WebSocket>();
+  const board = options.tickets && createBoard(options.database, options.tickets);
+  let boardTimer: NodeJS.Timeout | undefined;
+  const refreshBoard = () => {
+    if (!board || boardTimer || !ownerSockets.size) return;
+    boardTimer = setTimeout(() => {
+      boardTimer = undefined;
+      if (!ownerSockets.size) return;
+      const message = JSON.stringify(board());
+      for (const client of ownerSockets) if (client.readyState === client.OPEN) client.send(message);
+    }, 350);
+  };
+  const stopBoard = options.tickets?.subscribe(refreshBoard);
+  const stopBatch = options.batches?.subscribe(refreshBoard);
+  const stopText = options.work?.subscribe(({ event }) => {
+    if (event.kind === "text") refreshBoard();
+  });
   let sharingMemories = options.memories?.sharing();
   const peerRelay = options.peer === undefined ? undefined : new PeerRelay(options.peer, (peers) => {
     const message = JSON.stringify({ type: "peers", peers });
@@ -1502,6 +1521,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       send({ type: "waiting", cards: options.waiting.cards() });
     }
     if (options.tickets !== undefined) {
+      if (board) send(board());
       send({ type: "tickets", recent: options.tickets.history({ limit: 12 }).tickets, tickets: options.tickets.list({ open: true, limit: maximumListLimit }), reviews: options.tickets.reviews() });
     }
     if (options.memories !== undefined) {
@@ -1605,6 +1625,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
       }),
     close: () =>
       new Promise((resolve, reject) => {
+        clearTimeout(boardTimer);
+        stopBoard?.();
+        stopBatch?.();
+        stopText?.();
         peerRelay?.close();
         for (const client of sockets.clients) {
           client.terminate();

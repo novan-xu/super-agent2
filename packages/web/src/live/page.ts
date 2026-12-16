@@ -1,4 +1,4 @@
-import type { FlowsUpdate, AllowanceReport, BrainStatus, Conversation, ConversationDetail, ConversationEntry, ConversationList, PeerStatus, SchedulesUpdate, ServerMessage, SettingsSnapshot, StoredWorkEvent, TicketDetail, TicketHistory, TodoChanged } from "@super-agent2/protocol";
+import type { BoardUpdate, FlowsUpdate, AllowanceReport, BrainStatus, Conversation, ConversationDetail, ConversationEntry, ConversationList, PeerStatus, SchedulesUpdate, ServerMessage, SettingsSnapshot, StoredWorkEvent, TicketDetail, TicketHistory, TodoChanged } from "@super-agent2/protocol";
 import type { SocketStatus } from "../hub/socket.js";
 import { type ConversationState, emptyConversation, receive, receiveDetail, receiveOwn } from "./conversation.js";
 import { type HistoryState, initialHistory, moreFailed, moreStarted, pageFailed, receiveEnded, receiveMore, receivePage, startLoading, typeQuery } from "./history.js";
@@ -28,6 +28,7 @@ export interface PageState {
   readonly allowance: AllowanceReport | null;
   readonly schedules: SchedulesUpdate | null;
   readonly todosChanged?: TodoChanged;
+  readonly board?: BoardUpdate;
   readonly flowsChanged?: FlowsUpdate;
   readonly peers?: readonly PeerStatus[];
 }
@@ -166,6 +167,7 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
         const waiting = waitingReducer(state.waiting, { type: "snapshot", cards: message.cards });
         return waiting === state.waiting ? state : { ...state, waiting };
       }
+      if (message.type === "board") return { ...state, board: message };
       if (message.type === "tickets") {
         const detail = state.detail;
         const changed = detail === null ? undefined : message.tickets.find((ticket) => ticket.id === detail.id);
