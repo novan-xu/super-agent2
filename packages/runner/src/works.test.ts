@@ -6,6 +6,21 @@ import { workPaths } from "./workplace.js";
 import { repository, token, scratch, home, programs, sent, ghCalls, opened, carried, git, start, task, events, kinds, ended, handBack } from "./testing/works.js";
 
 describe("a worker on the runner", () => {
+  it("pauses a code worker for a blocker and resumes with the owner's answer", async () => {
+    const works = start();
+    works.receive({ type: "work.start", task: task(5) });
+    const handle = await programs.prompted(1);
+    const question = join(workPaths(home, repository, 5).folder, "question.json");
+    expect(handle.prompts[0]).toContain(question);
+    writeFileSync(question, JSON.stringify({ question: "Which project?" }));
+    handle.emit({ type: "turn.finished", outcome: "completed" });
+    await works.idle();
+    expect(events(5).at(-1)?.event).toMatchObject({ kind: "question", text: "Which project?" });
+    works.receive({ type: "work.message", ticket: 5, attempt: 1, id: "answer", from: "owner", text: "Search" });
+    await works.idle();
+    expect(handle.prompts.at(-1)).toContain("Search");
+  });
+
   it("prepares a worktree on a new branch, briefs the program, and hands back the pull request", async () => {
     const works = start();
     works.receive({ type: "work.start", task: task(5) });

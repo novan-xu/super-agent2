@@ -217,7 +217,7 @@ describe("phone task defaults", () => {
   async function phoneTask(running: Hub, conversation: string) {
     const opened = await callBrainTool(running, "open_task_ticket", {
       title: { en: "Capture a post", zh: "截取帖子" }, summary: { en: "Capture a post in the app", zh: "在应用内截取帖子" },
-      task: "Capture the requested post.", kind: "operation", platform: "android",
+      task: "Capture the requested post.", project: repository, kind: "operation", platform: "android",
     }, conversation);
     expect(opened.isError, opened.text).toBe(false);
     const ticket = running.tickets.list()[0]!;
@@ -528,7 +528,7 @@ describe("opening a task ticket", () => {
     const later = chain(running, conversation, 11);
     const pinned = chain(running, conversation, 12);
     const opened = await callBrainTool(running, "open_task_ticket", {
-      title: { en: "Check the PC", zh: "检查 PC" }, summary: { en: "Check settings", zh: "核对设置" }, task: "Read the configuration.", kind: "operation",
+      title: { en: "Check the PC", zh: "检查 PC" }, summary: { en: "Check settings", zh: "核对设置" }, task: "Read the configuration.", project: repository, kind: "operation",
     }, conversation);
     expect(opened.isError, opened.text).toBe(false);
     const task = running.tickets.list().find((ticket) => ticket.form === "task")!;
@@ -572,13 +572,13 @@ describe("opening a task ticket", () => {
     expect(opened.isError, opened.text).toBe(false);
     const first = running.tickets.list()[0]!;
     expect(first).toMatchObject({ project: repository, repository: null, conversation, commit: null });
-    expect(running.conversations.get(conversation)?.repository).toBe(repository);
+    expect(running.conversations.get(conversation)?.repository).toBeNull();
 
     const next = await callBrainTool(running, "open_task_ticket", { ...args, project: repository.toUpperCase() }, conversation);
     expect(next.isError, next.text).toBe(false);
     expect(running.tickets.list()[0]?.conversation).toBe(conversation);
-    expect(running.conversations.get(conversation)?.repository).toBe(repository);
-    expect((await callBrainTool(running, "set_topic_repository", { repository: null }, conversation)).isError).toBe(true);
+    expect(running.conversations.get(conversation)?.repository).toBeNull();
+    expect((await callBrainTool(running, "set_topic_repository", { repository: "owner/other" }, conversation)).isError).toBe(false);
 
     await stated(running, [first]);
     const card = (await cards(running)).find((candidate) => candidate.ticket.id === first.id);

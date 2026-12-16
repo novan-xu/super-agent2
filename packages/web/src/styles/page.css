@@ -323,9 +323,7 @@ a.back:hover { text-decoration: none; }
 }
 .wb-section + .wb-section { margin-top: var(--space-6); }
 .wb-owner > .wb-section { margin-top: var(--space-3); }
-.wb-light-tasks { display: grid; gap: 8px; }
-.wb-card.wb-light-task { min-height: 0; gap: var(--space-1); text-decoration: none; }
-.wb-light-task .wb-card-title { display: inline-flex; align-items: center; gap: var(--space-2); }
+.wb-stream h2 { overflow-wrap: anywhere; }
 .wb-section h2 { font-size: var(--text-lg); font-weight: 500; margin: 0 0 var(--space-3); }
 .wb-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-5) var(--space-4); align-items: start; }
 .wb-canvas[data-daily="true"] .wb-grid { grid-template-columns: minmax(0, 1fr); }
@@ -346,10 +344,10 @@ a.back:hover { text-decoration: none; }
 .wb-card:focus-visible { outline-color: color-mix(in srgb, var(--openbot-text-primary) 40%, transparent); }
 .wb-card[data-selected="true"] { outline-color: color-mix(in srgb, var(--openbot-text-primary) 40%, transparent); }
 .wb-card--pending:not([data-selected="true"]) { box-shadow: none; outline: 1px dashed var(--wb-ring-strong); outline-offset: -1px; }
-.wb-slot, .wb-light-task, .wb-holds > * { animation: wb-arrive var(--openbot-duration-slow) var(--openbot-ease-out); }
+.wb-slot, .wb-holds > * { animation: wb-arrive var(--openbot-duration-slow) var(--openbot-ease-out); }
 @keyframes wb-arrive { from { opacity: 0; scale: .94; } }
 @media (prefers-reduced-motion: reduce) {
-  .wb-slot, .wb-light-task, .wb-holds > * { animation: none; }
+  .wb-slot, .wb-holds > * { animation: none; }
   .wb-card { transition: none; }
   .wb-card:active { scale: none; }
 }
@@ -383,6 +381,9 @@ a.back:hover { text-decoration: none; }
 .wb-holds { grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr)); align-items: start; }
 .wb-holds .question-prompt { width: 100%; }
 .wb-holds .wcard--focus.question-prompt { border-color: var(--openbot-question-option); }
+.question-prompt-custom:only-child { border: 1px solid var(--openbot-border); }
+.question-prompt-custom-input:only-child { grid-column: 1 / -1; }
+.wb-question { scroll-margin-top: calc(4 * var(--space-4)); }
 .wb-question-topic { display: inline-flex; align-items: center; gap: var(--openbot-space-1-5); width: fit-content; max-width: 100%; margin: 0 var(--openbot-space-2) var(--openbot-space-2); color: var(--openbot-text-muted); font-size: var(--openbot-text-sm); line-height: var(--openbot-leading-sm); transition: color var(--openbot-duration-hover) var(--openbot-ease-out); }
 .wb-question-topic:hover { color: var(--openbot-text-primary); }
 .wb-question-topic .ui-icon { flex: none; }

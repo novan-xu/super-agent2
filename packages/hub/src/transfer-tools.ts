@@ -10,7 +10,7 @@ const OwnerRequested = z.literal(true).describe("Set only when the owner refers 
 const Lookup = z.strictObject({
   owner_requested: OwnerRequested,
   name: z.string().trim().min(1).max(255).optional().describe("A substring of the file name."),
-  source: z.string().trim().min(1).max(64).optional().describe("An inbox source name, phone, desktop or light task."),
+  source: z.string().trim().min(1).max(64).optional().describe("An inbox source name, phone, desktop or task."),
   since: z.number().int().nonnegative().optional().describe("Earliest transfer time in Unix milliseconds."),
   limit: z.number().int().min(1).max(10).optional().describe("Number of recent matching entries, default 5."),
 });
@@ -34,7 +34,7 @@ export const transferToolDefinitions = Object.entries(definitions).map(([name, {
 export function createTransferTools(database: HubDatabase, attachments: AttachmentStore) {
   const db = database.connection;
   const store = transferStore(database);
-  const entries = db.prepare(`SELECT e.seq, e.created_at, CASE WHEN e.ticket IS NULL THEN COALESCE(e.title, e.device) ELSE 'light task' END AS source
+  const entries = db.prepare(`SELECT e.seq, e.created_at, CASE WHEN e.ticket IS NULL THEN COALESCE(e.title, e.device) ELSE 'task' END AS source
     FROM transfer_entries e
     WHERE e.created_at >= ? AND (? IS NULL OR lower(source) = lower(?))
       AND EXISTS (SELECT 1 FROM transfer_entry_files ef JOIN transfer_files f ON f.id = ef.file

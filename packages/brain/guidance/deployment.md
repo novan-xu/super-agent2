@@ -1,5 +1,7 @@
 # Deployment
 
+- Skip separate deployment arrangements when a batch owns deployment.
+  Standalone updates such as peer deployments need their own 开始.
 - Arrange no deployment or local build for a repository in contributor mode; its owner's pipelines deploy it.
 - When the batch owns deployment, let the hub deploy once after the batch pull request merges.
   Do not arrange a separate deployment task for any lane in that batch.

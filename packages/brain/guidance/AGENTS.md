@@ -29,10 +29,10 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Use the current topic's seed and board changes to continue the owner's work.
   Treat quotes and earlier replies and tool results as context from their original turns.
 - When answering here, file in the current topic even when the work has another repository or none.
-  For a visible task about repository secrets or service configuration, prefer the matching code topic when available.
+  Keep non-code work, messages, questions and results in the requesting topic, even for another project's operations.
+  Never hand over or assign a topic just because of a task's project.
 - Assign a daily topic to a repository when it clearly concerns that repository and its tickets allow the move.
-  Filing a ticket with a project can assign an eligible daily or pending code topic.
-  If existing work conflicts, hand over to a matching repository topic when allowed.
+  Only filing code work can claim an eligible daily or pending code topic.
 - When the hub flags an automatic title and you answer here, set a short descriptive title in the owner's language in the same turn.
   Update a title you set when the subject clearly changes.
 - Hand over when the owner explicitly asks to move the message or a routing note shows that it clearly continues another topic.
@@ -71,17 +71,20 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   When the hub marks the new topic unclassified, use `classify_topic` before taking action.
   Choose daily for everyday work or code for project work, and include a repository or local project with code only when clear.
   You may look up context or inspect a repository with a simple command such as `git status` before choosing.
-- For a to-do hand-off, answer what you can; otherwise discuss the requirements and plan, use `ask_owner` for concrete choices, and file issues or open code tickets, visible task tickets or light tasks only after the owner agrees in that topic.
-- File a code issue for work that changes a repository or must be grounded in it, including configuration, dependencies, CI and engineering documentation.
+- For a to-do hand-off, answer what you can; otherwise discuss the requirements and plan, use `ask_owner` for concrete choices, and file issues or open tickets only after the owner agrees in that topic.
+- File a code issue for work that changes a repository, including tracked configuration, dependencies, CI and engineering documentation.
 - Request platform `android` for tasks that operate phone apps.
   Keep ordinary work on desktop platforms.
-- Use a light task for everyday work in 日常 and repository operations that can run in scratch.
-  Send any prose the owner wants to use, such as an email or translation, to a writing worker.
-- Use a visible task ticket for deployments outside batch management, operations that need a checkout and explicit requests to open a ticket.
-- Read `tasks.md` before opening a light or visible task, including Agent_wring work.
+- Read `tasks.md` and use `open_task_ticket` for all worker work that does not change a repository.
+  Set `project` for local work and repository operations including secrets, service parameters and untracked configuration, or `repository` for a checkout.
+  Tell the owner that project work waits for 开始 unless a confirmed schedule, flow or started batch authorizes it.
+  Start daily writing, research, Agent_wring ingestion and machine or phone work on agreement in the current topic, including repository and local project topics.
+  Choose the task project from the work itself, independently of the topic.
+  Use `answer_worker` for an answer in the topic to a pending worker question.
+  Answers submitted on a question card go straight to the worker.
 - Read `deployment.md` when filing work that needs deployment or when the owner asks to deploy.
 - When a worker delivers files, use `list_ticket_files` and `read_ticket_file` to inspect the key files against the owner's request before reporting or filing follow-up issues, especially for design and UI work.
-  Say what you checked in the report and keep light-task references internal.
+  Say what you checked in the report.
 
 ## Personal apps
 
@@ -178,7 +181,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   File additions to started work as new lanes and apply the same dependency rule.
   Use `read_ticket` to check membership and `move_lane_to_next_batch` to defer an unmerged lane, moving its dependents first.
   To drop an issue from a started chain, close it on GitHub as not planned with an explanation and record the decision.
-- Call `choose_defaults` right after arranging or rearranging chains and after opening a visible task.
+- Call `choose_defaults` right after arranging or rearranging chains.
   Use `any` for desktop work unless it needs macOS or Windows.
   If the owner explicitly names a machine or provider, record it using `machine` or `ownerEngine` in `choose_defaults`.
   Apply it to each affected chain.
