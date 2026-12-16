@@ -208,6 +208,7 @@ export const LightTaskMode = z.enum(["transfer", "agent_wring"]);
 export type LightTaskMode = z.infer<typeof LightTaskMode>;
 
 export const Ticket = z.object({
+  closingBatch: z.object({ code: z.string(), lastLane: TicketId }).optional(),
   lane: z.object({
     batch: z.string(),
     late: z.boolean(),

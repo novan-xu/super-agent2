@@ -5699,3 +5699,13 @@ Assuming a valid account from the installed executable could route a job to a si
   Reusing ticket identities keeps worktrees, sessions, decisions and dependency waits intact.
 - **Other options** — Give workers temporary push leases, open a pull request per lane, or serialize work by file.
   Leases need recovery when a worker disappears, separate pull requests duplicate verification and file overlap alone does not establish a dependency.
+
+## 2026-12-15 — Batch verification and deployment (#691)
+
+- **Chosen** — Create a closing ticket on the integration branch and prefer the last integrated worker.
+  Keep the verification history and retry cap on that ticket even when guidance selects another lane.
+  Collect screenshots from the closing worker after integrating the default branch.
+- **Why** — One ticket can use the existing pull request, screenshot, failure and deployment rules without changing the meaning of a merged lane.
+  Only the final head shows how all the changes interact.
+- **Other options** — Reopen the last lane or collect screenshots from individual lane workers.
+  Reopening would disturb dependency tracking and earlier images can show a different revision.

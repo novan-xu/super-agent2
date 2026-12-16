@@ -111,6 +111,7 @@ export interface HandbackCheck extends GitHubContext {
   readonly readClosedIssues: ClosedIssueReader;
   readonly read: PullRequestReader;
   readonly readBranchPull: BranchPullReader;
+  readonly batchClose?: { pullRequest: number | null };
   readonly contributor?: ContributorHandback | undefined;
 }
 
@@ -210,11 +211,14 @@ async function checkPullHandback(check: HandbackCheck, open: readonly number[], 
       problem: `Pull request #${handback.pullRequest} closes none of the open issues of the chain (${listed(open)}). Edit its body so that it has a line "Closes #<number>" for each open issue it resolves (gh pr edit ${handback.pullRequest} --body-file <file>), then write the hand-back file again.`,
     };
   }
-  const unresolved = contributor === undefined ? [] : open.filter((issue) => !state.closes.includes(issue));
+  if (check.batchClose?.pullRequest != null && check.batchClose.pullRequest !== state.number) {
+    return { ok: false, problem: `Update and hand back batch pull request #${check.batchClose.pullRequest}.` };
+  }
+  const unresolved = contributor === undefined && !check.batchClose ? [] : open.filter((issue) => !state.closes.includes(issue));
   if (unresolved.length > 0) {
     return {
       ok: false,
-      problem: `This repository works in one wave with one pull request, so #${handback.pullRequest} must close every open issue of your chain; it does not close ${listed(unresolved)}. Finish them, add a line "Closes #<number>" for each (gh pr edit ${handback.pullRequest} --body-file <file>), then write the hand-back file again.`,
+      problem: `${check.batchClose ? "This batch has one pull request" : "This repository works in one wave with one pull request"}, so #${handback.pullRequest} must close every open issue of your chain; it does not close ${listed(unresolved)}. Finish them, add a line "Closes #<number>" for each (gh pr edit ${handback.pullRequest} --body-file <file>), then write the hand-back file again.`,
     };
   }
   const images = handback.screenshots ?? [];

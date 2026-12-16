@@ -55,6 +55,7 @@ export interface PeerUpdate {
 
 export interface TaskTickets {
   open(request: TaskTicketRequest, turn?: TicketTurn): Promise<TaskOpenOutcome>;
+  deployBatch(ticket: Ticket): Promise<void>;
   peerUpdate(update: PeerUpdate): Promise<"applied" | "ignored" | "retry">;
   ready(): void;
   refreshLocal(): void;
@@ -209,7 +210,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     }
   };
 
-  const open = async (request: TaskTicketRequest, turn?: TicketTurn, peer?: PeerUpdate): Promise<TaskOpenOutcome> => {
+  const open = async (request: TaskTicketRequest, turn?: TicketTurn, pin?: Pick<PeerUpdate, "commit" | "previous" | "record"> & { batch?: string }): Promise<TaskOpenOutcome> => {
     const refuse = (reason: string): TaskOpenOutcome => ({ ok: false, reason: `Nothing was opened: ${reason}` });
     const repository = request.repository ?? null;
     if (repository !== null && !RepositoryName.safeParse(repository).success) {
@@ -255,12 +256,12 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     if (localBuild) {
       notes.push(`This build updates the local edition on local. Its checkout is ${installation.checkout}, and it currently runs ${installation.commit}.`);
     } else if (request.deploy === true && repository !== null) {
-      const read = await readTargets(repository, peer?.commit);
+      const read = await readTargets(repository, pin?.commit);
       if ("refused" in read) {
         return refuse(read.refused);
       }
       targets = read.targets;
-      if (peer !== undefined && targets.length === 0) return refuse("The requested commit has no readable deployment recipe.");
+      if (pin !== undefined && targets.length === 0) return refuse("The requested commit has no readable deployment recipe.");
       notes.push(...read.notes);
     }
     if (closed) {
@@ -277,12 +278,12 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
         for (const id of after) {
           requirePredecessor(writes.get(id));
         }
-        if (peer?.previous !== undefined) {
-          const existing = writes.get(peer.previous.ticket);
-          if (existing?.state === "pending" && existing.waits.length === 0 && existing.commit === peer.previous.commit) {
-            writes.pinPendingCommit(existing.id, peer.commit, targets);
+        if (pin?.previous !== undefined) {
+          const existing = writes.get(pin.previous.ticket);
+          if (existing?.state === "pending" && existing.waits.length === 0 && existing.commit === pin.previous.commit) {
+            writes.pinPendingCommit(existing.id, pin.commit, targets);
             const updated = writes.get(existing.id)!;
-            peer.record(updated);
+            pin.record(updated);
             return updated;
           }
         }
@@ -312,18 +313,23 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
           waitsFor: after,
           task: { phone: request.phone, pen: request.pen, task: request.task, materials: request.materials, commitRef, deploys: request.deploy === true, localBuild: localBuild ? true : undefined },
         });
-        if (peer !== undefined) {
-          writes.pinPendingCommit(id, peer.commit);
+        if (pin !== undefined) {
+          writes.pinPendingCommit(id, pin.commit);
           writes.state(id, {
             kind: "operation", difficulty: "mechanical", platform: "any",
             difficultyReason: { en: "Follow the installation's update procedure.", zh: "按照当前安装的更新流程执行。" },
           });
         }
+        if (pin?.batch !== undefined) {
+          const bound = connection.prepare("UPDATE batches SET deployment_ticket = ? WHERE code = ? AND deployment_ticket IS NULL AND state = 'merged'").run(id, pin.batch);
+          if (!bound.changes) throw new TicketError("This batch no longer needs a deployment.");
+          writes.move(id, "waiting");
+        }
         const opened = writes.get(id);
         if (opened === undefined) {
           throw new TicketError(`Ticket ${tickets.reference(id) ?? "(unavailable)"} was not stored`);
         }
-        peer?.record(opened);
+        pin?.record(opened);
         options.attachments?.grant(id, request.materials.flatMap((piece) => piece.attachment == null ? [] : [piece.attachment]));
         return opened;
       }, turn);
@@ -331,6 +337,21 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     } catch (error) {
       return refuse(reasonOf(error));
     }
+  };
+
+  const deployBatch = async (ticket: Ticket) => {
+    const commit = ticket.verification?.mergeCommit;
+    const batch = ticket.closingBatch?.code;
+    if (!batch || !commit || !ticket.repository) throw new Error("Missing batch merge commit");
+    const local = sameRepository(installation?.repository ?? null, ticket.repository);
+    const result = await open({
+      title: local ? { en: `Build batch ${batch}`, zh: `构建批次 ${batch}` } : { en: `Deploy batch ${batch}`, zh: `部署批次 ${batch}` },
+      summary: { en: `Apply merge commit ${commit}.`, zh: `应用合并提交 ${commit}。` },
+      task: local ? "Build and activate this batch on the local installation." : "Deploy this batch using the recipe at its merge commit.",
+      kind: "operation", repository: ticket.repository, commit, deploy: true, materials: [],
+      after: [ticket.id], conversation: ticket.conversation ?? undefined,
+    }, undefined, { batch, commit, record: () => undefined });
+    if (!result.ok) throw new Error(result.reason);
   };
 
   const peerUpdate = async (update: PeerUpdate): Promise<"applied" | "ignored" | "retry"> => {
@@ -496,6 +517,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
   return {
     open,
     peerUpdate,
+    deployBatch,
     ready: () => {
       localReady = true;
       refreshLocal();

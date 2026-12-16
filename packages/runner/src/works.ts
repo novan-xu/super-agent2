@@ -669,6 +669,7 @@ export function createWorks(options: WorksOptions): Works {
         ...context,
         path: work.paths.handback,
         branch,
+        batchClose: task.batchClose,
         contributor: task.contributor === undefined ? undefined : { pullRequest: task.contributor.pullRequest, provisional: task.branch },
         closedOutside,
         readClosedIssues,
@@ -1174,8 +1175,8 @@ export function createWorks(options: WorksOptions): Works {
     const credentialed = "repository" in task ? task : credentialedOf(task);
     const environment = credentialed === undefined ? mergeEnvironment(clean, {}) : environmentOf(credentialed, work.paths.shared, "repository" in task);
     if (task.phoneSerial) setPhoneEnvironment(environment, task.phoneSerial);
-    if ("repository" in task && task.hubVerifies && !task.integrationBranch && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
-    if ("repository" in task && task.integrationBranch) delete environment.SUPERAGENT2_HUB_VERIFIES;
+    if ("repository" in task && task.hubVerifies && !task.integrationBranch && !task.batchClose && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
+    if ("repository" in task && (task.integrationBranch || task.batchClose)) delete environment.SUPERAGENT2_HUB_VERIFIES;
     if (work.paths.shared) environment.GH_REPO = work.record.repository;
     if (work.paths.artifacts !== undefined) environment[artifactsVariable] = work.paths.artifacts.path;
     const boundary = work.record.kind === "task" ? work.boundary : undefined;
@@ -1282,7 +1283,7 @@ export function createWorks(options: WorksOptions): Works {
                 const followUp = task.followUp;
                 if (followUp !== undefined) emit(work, { kind: "follow-up", outcome: "takeover", lostSession: true });
                 openProgram(work, task, null);
-                const note = [lostSessionNote(), followUp?.takeoverNote].filter(Boolean).join("\n\n");
+                const note = [lostSessionNote(), followUp?.takeoverNote, task.batchClose && task.note].filter(Boolean).join("\n\n");
                 const base = work.record.base;
                 const state = followUp === undefined || base === null ? "" : takeoverText(
                   await folderState(gitFor(task, work.paths.shared), work.paths.worktree, base, trackingRemote(work.paths)), task.branch, base,

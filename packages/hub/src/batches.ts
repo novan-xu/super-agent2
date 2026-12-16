@@ -16,6 +16,9 @@ interface Batch {
   started_at: number | null;
   base_sha: string | null;
   ready: number;
+  last_lane: number | null;
+  closing_ticket: number | null;
+  deployment_ticket: number | null;
   error: string | null;
 }
 
@@ -32,6 +35,7 @@ export interface BatchOptions {
   contributor(repository: string): boolean;
   forge(repository: string): BatchForge;
   retry(ticket: number, note: string): boolean;
+  deploy(ticket: Ticket): Promise<void>;
   report(message: string): void;
 }
 
@@ -47,7 +51,7 @@ export function createBatches(options: BatchOptions) {
   const sourceTopics = db.prepare(`WITH RECURSIVE sources(id) AS (
     SELECT ticket_id FROM batch_lanes WHERE batch = ?
     UNION SELECT t.id FROM tickets t JOIN sources s ON t.joined_into = s.id
-  ) SELECT DISTINCT conversation_id FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL`);
+  ) SELECT conversation_id, MIN(id) AS recipient FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL GROUP BY conversation_id`);
   const pending = db.prepare(`SELECT l.ticket_id, l.submitted, l.attempt FROM batch_lanes l JOIN tickets t ON t.id = l.ticket_id
     WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid LIMIT 1`);
   const running = new Map<string, Promise<void>>();
@@ -179,16 +183,62 @@ export function createBatches(options: BatchOptions) {
     if (!current()) return;
     tickets.change((writes) => {
       db.prepare("UPDATE batch_lanes SET publishing = 0, submitted = NULL, merged_sha = ? WHERE ticket_id = ?").run(head, id);
+      db.prepare("UPDATE batches SET last_lane = ? WHERE code = ?").run(id, batch.code);
       writes.move(id, "merged");
       closeIfDone(batch.code);
     });
+  }
+
+  function integrated(code: string) {
+    return members(code).map((id) => tickets.get(id)!).filter((lane) => lane.lane?.merged);
+  }
+
+  function openCloser(batch: Batch) {
+    const { code, repository } = batch;
+    const lanes = integrated(code);
+    const last = lanes.find((lane) => lane.id === batch.last_lane) ?? lanes.at(-1);
+    if (!last) throw new Error("No integrated lanes");
+    const issues = lanes.flatMap((lane) => lane.issues);
+    const title = { en: `Close batch ${code}`, zh: `合并批次 ${code}` };
+    const summary = {
+      en: `Integrate the default branch and verify all ${lanes.length} lanes together.`,
+      zh: `合入默认分支并统一验证 ${lanes.length} 条开发线。`,
+    };
+    tickets.change((writes) => {
+      const id = writes.open({
+        repository, title, summary, issues, kind: last.kind, conversation: writes.topic(last.id),
+      });
+      db.prepare("UPDATE batches SET closing_ticket = ?, last_lane = ? WHERE code = ?").run(id, last.id, code);
+      writes.state(id, { kind: last.kind, difficulty: last.difficulty ?? "standard", difficultyReason: summary, platform: last.platform ?? "any" });
+      writes.setBranch(id, `batch/${code}`);
+      writes.move(id, "waiting");
+    });
+  }
+
+  async function finalize(batch: Batch) {
+    if (batch.closing_ticket === null) return openCloser(batch);
+    const ticket = tickets.get(batch.closing_ticket)!;
+    const state = ticket.state === "merged" ? ticket.deployedAt === null ? "merged" : "deployed"
+      : ticket.state === "stopped" ? "stopped" : ticket.state === "verifying" ? "verifying" : "closing";
+    if (batch.state !== state) {
+      db.prepare("UPDATE batches SET state = ? WHERE code = ?").run(state, batch.code);
+    }
+    if (state === "merged" && ticket.verification?.deployment && batch.deployment_ticket === null) {
+      await options.deploy(ticket);
+    }
+    if (state === "deployed") {
+      const pending = integrated(batch.code).filter((lane) => lane.deployedAt === null);
+      if (pending.length) tickets.change((writes) => pending.forEach((lane) => writes.deployed(lane.id)));
+    }
   }
 
   async function drain(code: string) {
     do {
       dirty.delete(code);
       const batch = get(code);
-      if (closed || batch?.state !== "open" || batch.started_at === null) return;
+      if (closed || !batch || batch.started_at === null) return;
+      if (batch.state === "closing" || batch.state === "verifying" || batch.state === "merged" || batch.state === "deployed") return finalize(batch);
+      if (batch.state !== "open") return;
       const github = options.forge(batch.repository);
       const branch = `batch/${code}`;
       if (!batch.ready) {
@@ -224,12 +274,16 @@ export function createBatches(options: BatchOptions) {
   }
 
   function resume() {
-    for (const row of db.prepare("SELECT code FROM batches WHERE state = 'open' AND started_at IS NOT NULL").all()) {
+    for (const row of db.prepare(`SELECT b.code FROM batches b LEFT JOIN tickets t ON t.id = b.closing_ticket
+      LEFT JOIN ticket_verifications v ON v.ticket_id = t.id
+      WHERE b.started_at IS NOT NULL AND (b.state IN ('open','closing','verifying')
+        OR (b.state = 'merged' AND (t.deployed_at IS NOT NULL OR (v.deployment = 1 AND b.deployment_ticket IS NULL))))`).all()) {
       wake(String(row["code"]));
     }
   }
 
   const unsubscribe = tickets.subscribe((ticket) => {
+    if (ticket.closingBatch) wake(ticket.closingBatch.code);
     if (!ticket.lane) return;
     const code = ticket.lane.batch;
     if (ticket.state === "stopped") {
@@ -243,6 +297,8 @@ export function createBatches(options: BatchOptions) {
 
   return {
     attach, start, resume, moveToNext, get, members,
+    integrated,
+    recipients: (code: string) => sourceTopics.all(code).map((row) => Number(row["recipient"])),
     topics: (code: string) => sourceTopics.all(code).map((row) => String(row["conversation_id"])),
     onReady: (callback: () => void) => { ready = callback; },
     idle: async () => { while (running.size) await Promise.all(running.values()); },

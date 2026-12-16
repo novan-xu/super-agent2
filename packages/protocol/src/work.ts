@@ -179,6 +179,7 @@ export const WorkTask = z.object({
   }).optional(),
   environment: z.record(z.string(), z.string()),
   extraMcp: z.array(ExtraMcpServer).optional(),
+  batchClose: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
   integrationBranch: z.string().regex(/^batch\/[a-z0-9-]+$/).optional(),
   hubVerifies: z.literal(true).optional(),
   contributor: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),

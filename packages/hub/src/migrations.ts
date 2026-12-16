@@ -2047,6 +2047,16 @@ export const migrations: readonly Migration[] = [
       ${ticketVersionTriggers("batch_lanes")}
     `,
   },
+  {
+    version: 112,
+    sql: `
+      ALTER TABLE batches ADD COLUMN last_lane INTEGER REFERENCES tickets(id);
+      ALTER TABLE batches ADD COLUMN closing_ticket INTEGER REFERENCES tickets(id);
+      ALTER TABLE batches ADD COLUMN deployment_ticket INTEGER REFERENCES tickets(id);
+      CREATE UNIQUE INDEX batch_closer ON batches(closing_ticket);
+      CREATE UNIQUE INDEX batch_deployment ON batches(deployment_ticket);
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

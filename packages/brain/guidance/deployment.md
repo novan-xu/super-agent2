@@ -4,6 +4,9 @@
 - Arrange a deployment task ticket only when the recipe names a machine registered with this installation, even if that machine is offline.
   Use `recheck_machines` to identify this installation's machines when needed.
   If the recipe belongs to another installation, tell the owner and leave the deployment to that installation's brain.
+- For a repository batch, the hub automatically arranges one deployment or local build at the batch merge commit.
+  Do not open a separate deployment for a lane or the closing ticket.
+  Use the following arrangement instructions for direct chains outside batches.
 - On the local edition, arrange one build ticket after the last chain for Super Agent work, using `open_task_ticket` with `kind: "operation"`, its `repository`, `deploy: true` and `after` set to that chain.
   Give it a title and summary that say it builds and updates the local edition.
   The hub pins it to `local` and uses the last chain's final merge commit.
@@ -23,7 +26,7 @@
   The runner checks the manifest at the deployed commit.
 - A Super Agent merge sends a pending update to paired installations through the hub.
   Each receiving installation shows where the request came from and waits for its own owner start.
-  Arrange this installation’s update after the code chain and let the hub send the peer request.
+  For direct chains, arrange this installation’s update after the code chain and let the hub send the peer request.
   Never treat approval on another installation as approval here.
   If a peer update card is already waiting, use that card for the received update.
 - If the owner wants a deployment and the repository has no manifest, read the repository and file a code issue to add it.

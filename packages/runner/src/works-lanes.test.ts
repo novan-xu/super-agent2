@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { workPaths } from "./workplace.js";
-import { repository, scratch, home, programs, git, start, task, ended, finishTurn } from "./testing/works.js";
+import { repository, scratch, home, programs, git, start, task, ended, finishTurn, handBack } from "./testing/works.js";
 
 it("checks out the batch head, resumes after restart and resolves overlapping edits before handing back a checked lane", async () => {
   const seed = join(scratch, "seed");
@@ -57,4 +57,33 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   await repo.must(["fetch", "origin", launch.task.branch], seed);
   await repo.must(["merge", "--ff-only", "FETCH_HEAD"], seed);
   expect(readFileSync(join(seed, "README.md"), "utf8").replaceAll("\r", "")).toBe("first lane\nsecond lane\n");
+});
+
+it("resumes a lane session with a full closing brief and requires the same combined PR", async () => {
+  const branch = "batch/close";
+  const seed = join(scratch, "seed");
+  const repo = git(seed);
+  await repo.must(["push", "origin", `HEAD:refs/heads/${branch}`], seed);
+  const runner = start();
+  runner.receive({ type: "work.start", task: task(7, {
+    branch, batchClose: { pullRequest: 55 }, session: "lane-session", hubVerifies: true, note: "Fix the parser",
+  }) });
+  const handle = await programs.prompted(1);
+  const prompt = handle.prompts[0];
+  expect(prompt).toContain("merge the latest default branch main");
+  expect(prompt).toContain("same pull request #55");
+  expect(prompt).toContain("full local check");
+  expect(prompt).toContain("Fix the parser");
+  expect(prompt).toContain("390 × 844");
+  expect(prompt).toContain(handle.options.workspace);
+  expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
+  handBack(7, 56, [11, 12], branch);
+  await finishTurn(runner, handle);
+  expect(handle.prompts.at(-1)).toContain("batch pull request #55");
+  handBack(7, 55, [11], branch);
+  await finishTurn(runner, handle);
+  expect(handle.prompts.at(-1)).toContain("does not close #12");
+  handBack(7, 55, [11, 12], branch);
+  await finishTurn(runner, handle);
+  expect(await ended(7)).toMatchObject({ kind: "finished", pullRequest: 55, closes: [11, 12] });
 });

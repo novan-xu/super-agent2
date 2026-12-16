@@ -1,13 +1,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
+import { deploymentFile, ticketReference, type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { Hub } from "./hub.js";
 import type { RunnerLink } from "./runners.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
-import { testCredentials } from "./testing/commands.js";
-import { type FakeForge, fakeForge, fakeGitHubBase } from "./testing/forge.js";
+import { callBrainTool } from "./testing/brain-tools.js";
+import { type FakeForge, fakeForge, fakeGitHubBase, fakeWoodpeckerServer } from "./testing/forge.js";
 import { startTestHub } from "./testing/http.js";
 
 const repository = "novan-xu/super-agent-sandbox";
@@ -19,6 +19,7 @@ let hub: Hub;
 let forge: FakeForge;
 let links: Map<string, RunnerLink>;
 let starts: Extract<HubToRunner, { type: "work.start" }>[];
+let deployments: Extract<HubToRunner, { type: "work.task" }>[];
 let requests: string[];
 let loseResponse: boolean;
 let race: boolean;
@@ -28,7 +29,8 @@ const sha = (n: number) => n.toString(16).padStart(40, "0");
 
 async function boot() {
   hub = await startTestHub({
-    config: testConfig(dir), keySource: staticKeySource(keySet(key)), clock, credentials: testCredentials,
+    config: testConfig(dir), keySource: staticKeySource(keySet(key)), clock,
+    credentials: () => ({ ok: true, credentials: { GH_TOKEN: "test", WOODPECKER_SERVER: fakeWoodpeckerServer, WOODPECKER_TOKEN: "test" } }),
     gitHubBase: fakeGitHubBase,
     forgeFetch: async (input, init) => {
       const path = decodeURIComponent(new URL(input instanceof Request ? input.url : String(input)).pathname);
@@ -59,15 +61,17 @@ async function boot() {
   });
   links = new Map();
   starts = [];
+  deployments = [];
   for (const name of ["one", "two", "three"]) {
     const machine = hub.machines.get(name) ?? hub.machines.add({ name, accessClientId: name }).machine;
     const link = hub.runners.attach(machine, { send: (message) => {
+      if (message.type === "work.task") deployments.push(message);
       if (message.type === "work.start") starts.push(message);
     }, close: () => undefined });
     const codex = startingEngineTable.codex.standard;
     link.receive({ type: "hello", protocol: protocolVersion, works: [], machine: {
       hostname: name, platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 1, free: 1 }, allowances: [],
-      programs: [{ id: "codex", installed: true, path: null, version: null, source: "configuration", problem: null, models: [{ id: codex.model, efforts: [codex.effort] }] }],
+      programs: [{ id: "codex", installed: true, path: null, version: null, source: "configuration", problem: null, models: [codex, startingEngineTable.codex.mechanical].map(({ model, effort }) => ({ id: model, efforts: [effort] })) }],
     } });
     links.set(name, link);
   }
@@ -112,13 +116,16 @@ async function start(id: number) {
   await hub.chains.idle();
 }
 
-function submit(id: number, commit: number) {
+function submit(id: number, commit: number, session?: string) {
   const ticket = read(id);
   expect(ticket.work?.state).toBe("preparing");
   forge.repository(repository).refs.set(ticket.branch!, sha(commit));
-  links.get(ticket.work!.machine)!.receive({
-    type: "work.event", ticket: id, attempt: ticket.work!.attempt, seq: 1, at: clock.now(),
-    event: { kind: "lane", report: title, head: sha(commit), decisions: [] },
+  const link = links.get(ticket.work!.machine)!;
+  const event = { type: "work.event", ticket: id, attempt: ticket.work!.attempt, at: clock.now() } as const;
+  if (session) link.receive({ ...event, seq: 1, event: { kind: "session", session } });
+  link.receive({
+    ...event, seq: session ? 2 : 1,
+    event: { kind: "lane", report: title, head: sha(commit), decisions: session ? [{ chosen: title, why: title, otherOptions: title }] : [] },
   });
 }
 
@@ -207,7 +214,7 @@ it("recovers an accepted fast-forward after a lost response and hub restart", as
   await hub.chains.idle();
   expect(read(id).state).toBe("merged");
   expect(requests.filter((path) => path.includes("/git/refs/heads/"))).toHaveLength(1);
-  expect(starts).toHaveLength(0);
+  expect(starts.map(({ task }) => task.branch)).toEqual([branch(id)]);
 });
 
 it("retries a rejected push and defers an active lane until the next integration branch", async () => {
@@ -232,4 +239,137 @@ it("retries a rejected push and defers an active lane until the next integration
   submit(b, 10);
   await hub.chains.idle();
   expect(forge.repository(repository).refs.get(branch(b))).toBe(sha(10));
+});
+
+async function handIn(id: number, head: string, state: "success" | "failure") {
+  const ticket = read(id);
+  const pull = forge.repository(repository).pulls.get(50) ?? forge.pull(repository, 50, head, ["src/app.ts"], ticket.branch!);
+  pull.head = head;
+  forge.tree(repository, head, [".woodpecker/check.yaml"]);
+  const pipelines = forge.woodpecker.get(repository)!.pipelines;
+  const number = pipelines.length + 1;
+  pipelines.push({ number, commit: head, ref: "refs/pull/50/merge", event: "pull_request", status: state,
+    workflows: [{ name: "check", state, steps: [{ id: number, name: "test", state, exitCode: state === "failure" ? 1 : 0 }] }],
+    config: ["check"],
+  });
+  forge.logs.set(number, ["parser test broke"]);
+  const work = ticket.work!;
+  links.get(work.machine)!.receive({
+    type: "work.event", ticket: id, attempt: work.attempt, seq: 1, at: clock.now(),
+    event: { kind: "finished", pullRequest: 50, url: `https://github.com/${repository}/pull/50`, report: title, closes: pull.closes },
+  });
+  await hub.verification.idle();
+  await hub.chains.idle();
+}
+
+async function threeLanes() {
+  const ids = [add(1), add(2), add(3)];
+  const first = ids[0]!;
+  await start(first);
+  ids.forEach((id, i) => {
+    forge.repository(repository).issues.set(i + 1, "open");
+    submit(id, i + 3, `session-${i}`);
+  });
+  await hub.chains.idle();
+  const code = batch(first);
+  const id = hub.chains.batches!.get(code)!.closing_ticket!;
+  expect(starts).toHaveLength(4);
+  expect(starts.at(-1)?.task).toMatchObject({
+    ticket: id, branch: branch(first), batchClose: { pullRequest: null }, session: "session-2",
+    issues: [{ number: 1 }, { number: 2 }, { number: 3 }],
+  });
+  expect(starts.at(-1)?.task.hubVerifies).toBeUndefined();
+  expect(starts.at(-1)?.task.integrationBranch).toBeUndefined();
+  forge.woodpecker.set(repository, { id: 6, active: true, configFile: "", pipelines: [] });
+  return { id, ids, code };
+}
+
+it("verifies a combined head once, reports every lane to each topic and deploys the merge once", async () => {
+  const { id, ids, code } = await threeLanes();
+  const batches = hub.chains.batches!;
+  const next = add(4);
+  expect(batch(next)).not.toBe(code);
+  await start(next);
+  expect(read(next).state).toBe("working");
+  const head = sha(6);
+  const commit = `merge-of-${head}`;
+  forge.beforeMerge = () => {
+    forge.file(repository, head, deploymentFile, JSON.stringify({
+      target: "one", deploy: "deploy {commit}", health: { command: "health" }, rollback: "rollback",
+    }));
+  };
+  await handIn(id, head, "success");
+  expect(read(id)).toMatchObject({ state: "merged", verification: { rule: "workflows", mergeCommit: commit } });
+  expect(forge.merges).toHaveLength(1);
+  expect(forge.calledWith(/pipelines\/1$/)).toHaveLength(1);
+  expect([...forge.repository(repository).issues.values()]).toEqual(["closed", "closed", "closed"]);
+  batches.resume();
+  await hub.verification.poll();
+  await hub.chains.idle();
+  expect(deployments).toHaveLength(1);
+  expect(deployments[0]?.task).toMatchObject({ deploys: true, checkout: { commit } });
+  const deploy = deployments[0]!.task.ticket;
+  expect(batches.get(code)).toMatchObject({ state: "merged", deployment_ticket: deploy });
+  for (const lane of ids) {
+    const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ? AND kind = 'notice'").all(read(lane).conversation!);
+    expect(notices).toHaveLength(1);
+    const report = String(notices[0]!["prompt"]);
+    expect(report).toContain(commit);
+    expect(report).toContain("#50");
+    expect(report).toContain(title.zh);
+    for (const other of ids) expect(report).toContain(ticketReference(read(other)));
+  }
+  links.get("one")!.receive({ type: "work.event", ticket: deploy, attempt: 1, seq: 1, at: clock.now(),
+    event: { kind: "delivered", outcome: "done", commit, text: null, files: [], report: title } });
+  await hub.taskTickets.idle();
+  await hub.chains.idle();
+  expect(batches.get(code)?.state).toBe("deployed");
+  for (const lane of ids) expect(read(lane).deployedAt).not.toBeNull();
+  await hub.close();
+  await boot();
+  await hub.chains.idle();
+  expect(deployments).toHaveLength(0);
+  expect(hub.tickets.list({ limit: 100 }).filter((ticket) => ticket.deploys)).toHaveLength(1);
+});
+
+it("routes a failed pipeline to the named session or a fresh worker and rechecks the same batch PR", async () => {
+  const { id, ids, code } = await threeLanes();
+  await handIn(id, sha(10), "failure");
+  const ticket = read(id);
+  expect(ticket.verification?.state).toBe("failed");
+  expect(hub.chains.batches!.get(code)?.state).toBe("verifying");
+  const prompt = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ? AND kind = 'notice'").get(ticket.conversation!);
+  expect(prompt?.["prompt"]).toContain("parser test broke");
+  const lane = read(ids[0]!);
+  expect(prompt?.["prompt"]).toContain(ticketReference(lane));
+  const guide = (lane?: string) => callBrainTool(hub, "guide_ticket", { ticket: ticket.code, guidance: title, lane }, ticket.conversation!);
+  expect((await guide(read(add(4)).code)).isError).toBe(true);
+  const result = await guide(lane.code);
+  expect(result.isError, result.text).toBe(false);
+  expect(read(id).machine).toBe(lane.machine);
+  expect(starts.at(-1)?.task).toMatchObject({ ticket: id, session: "session-0", branch: `batch/${code}`, batchClose: { pullRequest: 50 } });
+  await handIn(id, sha(11), "failure");
+  expect((await guide()).isError).toBe(false);
+  expect(starts.at(-1)?.task.session).toBeNull();
+  await handIn(id, sha(12), "success");
+  expect(read(id)).toMatchObject({ state: "merged", round: 2 });
+  expect(read(lane.id).round).toBe(0);
+  expect(forge.merges).toEqual([{ repository, number: 50, sha: sha(12), method: "squash" }]);
+  expect(deployments).toHaveLength(0);
+});
+
+it("requires all closing references and a current base without charging a guided round", async () => {
+  const { id, code } = await threeLanes();
+  const pull = forge.pull(repository, 50, sha(8), ["src/app.ts"], `batch/${code}`, [1, 2]);
+  await handIn(id, sha(8), "success");
+  expect(starts.at(-1)?.task.note).toContain("Closes #3");
+  pull.closes.push(3);
+  forge.repository(repository).mainline.push(sha(7));
+  await handIn(id, sha(9), "success");
+  expect(starts.at(-1)?.task.note).toContain(sha(7));
+  expect(starts.at(-1)?.task.session).toBe("session-2");
+  expect(forge.merges).toHaveLength(0);
+  forge.repository(repository).mainline.push(sha(10));
+  await handIn(id, sha(11), "success");
+  expect(read(id)).toMatchObject({ state: "merged", round: 0 });
 });

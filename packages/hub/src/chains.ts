@@ -391,8 +391,10 @@ export function createChains(options: ChainsOptions): Chains {
             if (ticket?.state !== "waiting" || occupied(ticket)) {
               return false;
             }
-            if (ticket.chosenAt === null && (ticket.lane || ticket.light !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
-              const choice = defaults.resolve(ticket);
+            if (ticket.chosenAt === null && (ticket.lane || ticket.closingBatch || ticket.deploys || ticket.light !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
+              const last = ticket.closingBatch && writes.get(ticket.closingBatch.lastLane)?.work;
+              const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
+              const choice = preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
               const run = chosenRun(choice);
               if (run === undefined) {
                 const missingPhone = needsPhone(ticket) && choice.missing.includes("machine");

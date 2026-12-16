@@ -273,7 +273,7 @@ const ArrangeArguments = z.object({ chains: z.array(ChainArgument).min(1) });
 const TicketArgument = z.object({ ticket: TicketReference });
 const FollowUpArguments = TicketArgument.extend({ issue: z.number().int().positive(), comment: z.string().trim().min(1).max(60_000) });
 
-const GuideArguments = z.object({ ticket: TicketReference, guidance: GeneratedText });
+const GuideArguments = z.object({ ticket: TicketReference, lane: TicketReference.optional(), guidance: GeneratedText });
 
 const StuckArguments = z.object({ ticket: TicketReference, where: GeneratedText });
 
@@ -399,6 +399,7 @@ function loopDefinitions() {
         type: "object",
         properties: {
           ticket: ticketCodeSchema("The failed ticket"),
+          lane: ticketCodeSchema("Only for a closing batch. Resume this integrated lane worker, or omit for a fresh worker."),
           guidance: generatedSchema("guidance to the worker"),
         },
         required: ["ticket", "guidance"],
@@ -1716,7 +1717,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (!parsed.success) {
           return invalid(parsed.error);
         }
-        const outcome = tools.loop.guide(resolve(parsed.data.ticket), parsed.data.guidance, writeTurn());
+        const outcome = tools.loop.guide(resolve(parsed.data.ticket), parsed.data.guidance, writeTurn(), parsed.data.lane === undefined ? undefined : resolve(parsed.data.lane));
         if (!outcome.ok) {
           return { text: `No round was started: ${outcome.reason}`, isError: true };
         }

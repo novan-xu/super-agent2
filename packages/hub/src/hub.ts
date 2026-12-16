@@ -683,6 +683,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           if (!token) throw new Error(`No GitHub token for ${repository}`);
           return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
         },
+        deploy: (ticket) => taskTickets.deployBatch(ticket),
         retry: (id, note) => work?.again(id, note).ok ?? false,
         report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
       }) }),
@@ -709,6 +710,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     const worker = work;
     verification = createVerification({
+      batches: chains.batches,
       mergedCommit: (repository, commit) => peerUpdates?.merged(repository, commit),
       database,
       clock,
@@ -747,6 +749,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     const listed = chains;
     const checked = verification;
     const failures = createFailureLoop({
+      batches: chains.batches,
       tickets,
       work: () => worker,
       verification: () => checked,
