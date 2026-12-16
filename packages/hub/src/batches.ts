@@ -1,3 +1,4 @@
+import type { TicketTurn } from "./ticket-versions.js";
 import { randomBytes } from "node:crypto";
 import type { Ticket } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
@@ -75,7 +76,7 @@ export function createBatches(options: BatchOptions) {
     if (!ticket || ticket.form !== "code" || ticket.state !== "pending" || ticket.repository === null ||
       ticket.scheduleRun !== undefined || ticket.repairs !== null || ticket.followUpOf !== undefined || options.contributor(ticket.repository)) return;
     const direct = tickets.waitingFor(id).some((after) => after.commitRef === "merged" ||
-      after.waits.some((wait) => wait.ticket === id && wait.deployment && !wait.waived));
+      (after.repository === ticket.repository && after.waits.some((wait) => wait.ticket === id && wait.deployment && !wait.waived)));
     if (ticket.lane) {
       const current = get(ticket.lane.batch);
       if (!direct && (urgent === undefined || current?.urgent === Number(urgent))) return;
@@ -109,7 +110,7 @@ export function createBatches(options: BatchOptions) {
     db.prepare("UPDATE batches SET state = 'open' WHERE repository = ? AND urgent = ? AND state = 'queued'").run(batch.repository, batch.urgent);
   }
 
-  function moveToNext(id: number) {
+  function moveToNext(id: number, turn?: TicketTurn) {
     const next = tickets.change((writes) => {
       const ticket = writes.get(id);
       const batch = ticket?.lane && get(ticket.lane.batch);
@@ -126,7 +127,7 @@ export function createBatches(options: BatchOptions) {
       writes.touched(id);
       closeIfDone(batch.code);
       return target.code;
-    });
+    }, turn);
     resume();
     return next;
   }

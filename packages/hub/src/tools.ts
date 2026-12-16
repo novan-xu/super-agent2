@@ -1,9 +1,11 @@
+import type { Batches } from "./batches.js";
 import {
   Questions,
   QuestionWithdrawalReason,
   CodeEngineChoice,
   TaskDeliveryMode,
   type HubFeature,
+  type Ticket,
   ProgramId,
   AntigravityRow,
   DifficultyRow,
@@ -254,6 +256,7 @@ const DecisionArguments = z.object({ ticket: TicketReference, chosen: GeneratedT
 const MessageWorkerArguments = z.object({ ticket: TicketReference, text: z.string().trim().min(1), attachments: z.array(AttachmentId).optional() });
 
 const ChainArgument = z.object({
+  urgent: z.boolean().optional(),
   phone: z.boolean().optional(),
   name: z.string().trim().min(1).max(100),
   repository: RepositoryName,
@@ -380,6 +383,7 @@ export interface TicketTools {
   readonly flows?: Flows;
   readonly flowAction?: (flow: string, action: FlowTriggerAction) => boolean;
   readonly chains?: ChainArranger;
+  readonly batches?: Batches;
   readonly defaults?: StartDefaults;
   readonly runners?: Runners;
   readonly work?: WorkService;
@@ -561,21 +565,42 @@ function defaultsDefinitions() {
   ];
 }
 
+function laneStatus(ticket: Ticket): string {
+  if (!ticket.lane) return "";
+  const status = ticket.lane.late
+    ? ticket.state === "pending" ? "starts automatically after choose_defaults" : "started automatically"
+    : "waits for the owner to press 开始";
+  return ` Lane of batch/${ticket.lane.batch} — ${status}.`;
+}
+
 function statedText(outcome: StateOutcome, defaults: StartDefaults, scheduled: boolean): ToolResult {
   if (!outcome.ok) {
     return { text: outcome.reason, isError: true };
   }
-  const lines = outcome.tickets.map((ticket) => `Ticket ${ticketReference(ticket)}: ${ticket.kind}, ${ticket.difficulty ?? "?"}, ${ticket.platform ?? "?"}. ${pinText(ticket)}${choiceText(defaults.resolve(ticket))}`);
-  lines.push(scheduled ? "The hub will use these defaults when it starts the scheduled work after this turn." : "The owner sees these on the cards in 工作台 and can change them before the start.");
+  const lines = outcome.tickets.map((ticket) => `Ticket ${ticketReference(ticket)}: ${ticket.kind}, ${ticket.difficulty ?? "?"}, ${ticket.platform ?? "?"}. ${pinText(ticket)}${choiceText(defaults.resolve(ticket))}${laneStatus(ticket)}`);
+  if (outcome.tickets.some((ticket) => !ticket.lane)) lines.push(scheduled ? "The hub will use these defaults when it starts the scheduled work after this turn." : "The owner sees these on the cards in 工作台 and can change them before the start.");
   return { text: lines.join("\n") };
 }
 
-function chainDefinitions() {
+function chainDefinitions(batches?: Batches) {
   return [
+    ...(batches ? [{
+      name: "move_lane_to_next_batch",
+      title: "Move an unmerged lane to the next batch",
+      description: "Read the ticket first. Move dependent lanes first. A started batch retains authorization.",
+      inputSchema: {
+        type: "object",
+        properties: { ticket: ticketCodeSchema("The unmerged lane") },
+        required: ["ticket"],
+        additionalProperties: false,
+      },
+    }] : []),
     {
       name: "arrange_chains",
       title: "Arrange pending tickets into chains",
       description: [
+        "Use one lane per independent issue or dependent sequence. Only real dependencies justify ordering, even for edits to the same file.",
+        "Eligible lanes join the open repository batch or open a new one. Call choose_defaults immediately, including for automatically starting lanes.",
         "Include every issue of each pending ticket you rearrange.",
         "Give a multi-issue chain a bilingual title and summary. A chain keeping one ticket's issues can keep its title and summary.",
         "Fix refused arrangements before retrying.",
@@ -597,6 +622,7 @@ function chainDefinitions() {
                   items: { type: "string" },
                   description: "Chain names in this call or existing ticket codes, including started tickets. Use a dated code to avoid a name collision.",
                 },
+                urgent: { type: "boolean", description: "Use the separate urgent batch for a time-sensitive production fix" },
                 after_deployment: { type: "boolean", description: "Also wait for the earlier work to be deployed" },
                 title: generatedSchema("chain title"),
                 summary: generatedSchema("one or two sentence chain summary"),
@@ -648,14 +674,15 @@ function arrangedText(outcome: ArrangeOutcome, reference: TicketService["referen
       ticket.waits.length === 0
         ? "nothing before it"
         : `after ${ticket.waits.map((wait) => `ticket ${wait.reference ?? "(unavailable)"}${wait.deployment ? " (merged and deployed)" : ""}`).join(", ")}`;
-    return `Chain ${name} is ticket ${ticketReference(ticket)} in ${ticket.repository ?? ""}: ${issues}; ${after}.`;
+    return `Chain ${name} is ticket ${ticketReference(ticket)} in ${ticket.repository ?? ""}: ${issues}; ${after}.${laneStatus(ticket)}`;
   });
   if (outcome.joined.length > 0) {
     lines.push(`Closed as joined into other chains: ${outcome.joined.map((id) => `ticket ${reference(id) ?? "(unavailable)"}`).join(", ")}.`);
   }
-  lines.push(scheduled
+  if (outcome.chains.some(({ ticket }) => ticket.lane)) lines.push("Tell the owner in Chinese which batch each lane joined and report its start status.");
+  if (outcome.chains.some(({ ticket }) => !ticket.lane)) lines.push(scheduled
     ? "State the defaults for each chain and arrange any deployment in this turn. The hub will start scheduled work when the turn completes."
-    : "They wait for the owner to start them with 开始 on their cards in 工作台. Tell the owner, in Chinese, how the work is arranged.");
+    : "Chains outside batches wait for the owner to start them with 开始 on their cards in 工作台. Tell the owner, in Chinese, how the work is arranged.");
   return { text: lines.join("\n") };
 }
 
@@ -1091,7 +1118,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       ...(options.tickets === undefined ? [] : ticketDefinitions(agentWring, options.tickets.files !== undefined && options.attachments !== undefined)),
       ...(options.tickets?.schedules === undefined ? [] : scheduleDefinitions()),
       ...(options.tickets?.flows === undefined ? [] : flowDefinitions()),
-      ...(options.tickets?.chains === undefined ? [] : chainDefinitions()),
+      ...(options.tickets?.chains === undefined ? [] : chainDefinitions(options.tickets.batches)),
       ...(options.tickets?.chains === undefined || options.tickets.defaults === undefined ? [] : defaultsDefinitions()),
       ...(options.tickets?.verification === undefined ? [] : verificationDefinitions()),
       ...(options.tickets?.loop === undefined ? [] : loopDefinitions()),
@@ -1706,11 +1733,21 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     }
   };
 
-  const chainCall = ({ chains, tickets }: TicketTools, name: string, raw: unknown, writeTurn: () => TicketTurn, resolve: (reference: string) => number): ToolResult | undefined => {
+  const chainCall = ({ chains, tickets, batches }: TicketTools, name: string, raw: unknown, writeTurn: () => TicketTurn, resolve: (reference: string) => number): ToolResult | undefined => {
     if (chains === undefined) {
       return undefined;
     }
     switch (name) {
+      case "move_lane_to_next_batch": {
+        if (!batches) return undefined;
+        const parsed = TicketArgument.safeParse(raw);
+        if (!parsed.success) return invalid(parsed.error);
+        const id = resolve(parsed.data.ticket);
+        const turn = writeTurn();
+        const code = batches.moveToNext(id, turn);
+        tickets.versions.trackStart(turn, [id]);
+        return { text: `Moved ticket ${tickets.reference(id)} to batch/${code} (${batches.get(code)?.state}).` };
+      }
       case "arrange_chains": {
         const chainsGiven = z.object({ chains: z.array(z.unknown()) }).safeParse(raw);
         for (const chain of chainsGiven.success ? chainsGiven.data.chains : []) {
@@ -1725,6 +1762,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const turn = writeTurn();
         const outcome = chains.arrange(
             parsed.data.chains.map((chain) => ({
+              ...(chain.urgent === undefined ? {} : { urgent: chain.urgent }),
               phone: chain.phone,
               name: chain.name,
               repository: chain.repository,

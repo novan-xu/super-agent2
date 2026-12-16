@@ -41,6 +41,16 @@ describe("the brain's workspace", () => {
     expect(source("deployment.md")).toContain("contributor mode");
   });
 
+  it("orders lanes by dependencies and leaves batch deployment to the hub", () => {
+    const guide = source("AGENTS.md");
+    expect(guide).toContain("one lane per independent issue or dependent sequence");
+    expect(guide).toContain("Editing the same file is no dependency");
+    expect(guide).toContain("urgent: true");
+    expect(guide).toContain("move_lane_to_next_batch");
+    expect(guide).toContain("started automatically");
+    expect(source("deployment.md")).toContain("Do not arrange a separate deployment task");
+  });
+
   it("puts the guidance back when it is prepared again", () => {
     prepareWorkspace(directory);
     writeFileSync(join(directory, "AGENTS.md"), "Old startup guide");

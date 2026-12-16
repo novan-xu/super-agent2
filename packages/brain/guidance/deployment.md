@@ -1,13 +1,15 @@
 # Deployment
 
-- For a repository batch, the hub automatically arranges one deployment or local build at the batch merge commit.
-  Do not open a separate deployment for a lane or the closing ticket.
+- Skip separate deployment arrangements when a batch owns deployment.
   Standalone updates such as peer deployments need their own 开始.
 - Arrange no deployment or local build for a repository in contributor mode; its owner's pipelines deploy it.
+- The batch start authorizes one automatic deployment or local build at the batch merge commit.
+  Do not arrange a separate deployment task for any lane in that batch.
+  Use `after_deployment` for work in another batch that requires the deployed result.
+  Apply the manual task instructions below only to work without batch-managed deployment.
 - Arrange a deployment task ticket only when the recipe names a machine registered with this installation, even if that machine is offline.
   Use `recheck_machines` to identify this installation's machines when needed.
   If the recipe belongs to another installation, tell the owner and leave the deployment to that installation's brain.
-- Use the following arrangement instructions for direct chains outside batches.
 - On the local edition, arrange one build ticket after the last chain for Super Agent work, using `open_task_ticket` with `kind: "operation"`, its `repository`, `deploy: true` and `after` set to that chain.
   Give it a title and summary that say it builds and updates the local edition.
   The hub pins it to `local` and uses the last chain's final merge commit.
