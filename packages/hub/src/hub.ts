@@ -460,7 +460,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     tokens: options.serviceTokens,
     version: config.version !== undefined && config.sourceRepository !== undefined ? config.version : undefined,
     report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
-    changed: () => { defaults.changed(); settingsChanged(); },
+    changed: () => { conversations.refreshMachines(); settingsChanged(); },
     tell: (notice, prompt) => tellOwner(notice, prompt),
   });
   const files = createTicketFiles(database);
@@ -815,7 +815,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         return { ...status, mailboxes: mailIntake?.status() ?? status.mailboxes };
       } }),
     });
-    defaults.changed();
+    conversations.refreshMachines();
     const current = settings;
     settingsChanged = () => current.changed();
     localProjects.subscribe(() => {

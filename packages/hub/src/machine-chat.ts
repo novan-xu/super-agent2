@@ -23,7 +23,7 @@ interface Hooks {
   summary(id: string): string;
   start(id: string, turn: string, engine: MachineEngine, model: string, input: string): void;
   receive(event: BrainMessage): void;
-  next(id: string): void;
+  next(id: string, turn: string, available: boolean): void;
   cancel(id: string, turn: string): void;
   handoff(id: string, turn: string, text: string, repository: string | null, attachments: Attachment[]): void;
 }
@@ -49,7 +49,7 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
   const { runners, defaults } = options;
   const current = connection.prepare("SELECT chat_topic FROM machines WHERE name = ? AND revoked_at IS NULL");
   const assign = connection.prepare("UPDATE machines SET chat_topic = ? WHERE name = ?");
-  const read = connection.prepare("SELECT machine_name, machine_engine, machine_pin, machine_session FROM conversations WHERE id = ?");
+  const read = connection.prepare("SELECT machine_engine, machine_pin, machine_session FROM conversations WHERE id = ?");
   const active = new Map<string, MachineChat>();
   const files = new Map<string, Map<string, Attachment>>();
   const retired = (name: string): MachineChat => ({ name, online: false, retired: true, engines: [], engine: null, pinned: false });
@@ -122,7 +122,8 @@ export function machineChats({ connection }: HubDatabase, options: ChatOptions, 
     hooks.receive(event);
     if (event.type === "turn.finished") {
       refresh();
-      hooks.next(id);
+      const chat = active.get(id);
+      hooks.next(id, turn, !!chat?.online && !!chat.engine && chat.engines.includes(chat.engine));
     }
   };
   runners.bindChat?.(receive);

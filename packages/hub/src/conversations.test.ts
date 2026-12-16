@@ -2114,6 +2114,11 @@ it("keeps machine topics outside brain routing, preserves sessions and hands rep
   expect(conversations.get(id)?.topicState).toBe("active");
   expect(conversations.archive(id).ok).toBe(false);
   expect(conversations.rename(id, "other").ok).toBe(false);
+  const ordinary = conversations.create("Ordinary");
+  expect(conversations.merge(id, ordinary.id).ok).toBe(false);
+  expect(conversations.merge(ordinary.id, id).ok).toBe(false);
+  expect(conversations.topics.search("Windows", null, Number.MAX_SAFE_INTEGER, 10).messages).toEqual([]);
+  expect(conversations.topics.board().some((topic) => topic.id === id)).toBe(false);
   expect(conversations.stream().entries).toEqual([]);
   conversations.send(id, "edition?");
   expect(inputs.at(-1)?.session).toBe("persistent");

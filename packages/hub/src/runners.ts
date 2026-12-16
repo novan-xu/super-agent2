@@ -213,6 +213,7 @@ export function createRunners(options: RunnersOptions): Runners {
     try {
       if (machines.changed()) {
         sweep();
+        announce();
       }
     } catch {
       return;
@@ -264,7 +265,7 @@ export function createRunners(options: RunnersOptions): Runners {
     bindChat: (receive) => { chat = receive; },
     sendChat: (name, message) => {
       const link = links.get(name);
-      if (!link?.report?.machineChat) return false;
+      if (!link?.report?.machineChat || machines.active(name)?.tokenHash !== link.machine.tokenHash) return false;
       link.connection.send(message);
       return true;
     },

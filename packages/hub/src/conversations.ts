@@ -108,6 +108,7 @@ export interface ConversationService {
   needsClassification(conversation: string): boolean;
   classifyTopic(conversation: string, turn: string, scope: TopicScope): string | undefined;
   assignRepository(conversation: string, turn: string, repository: string | null, topic?: string): string | undefined;
+  refreshMachines(): void;
   switchMachine(id: string, engine: MachineEngine | null): Conversation | undefined;
   interrupt(id: string): Conversation | undefined;
   rename(id: string, title: string): TopicEdit<string>;
@@ -338,7 +339,7 @@ function toConversation(row: unknown): Conversation {
     topicState: value.topic_state,
     repository: value.repository,
     ...(value.needs_repository === 1 ? { needsRepository: true } : {}),
-    ...(value.system === 1 || value.code_system === 1 || value.machine_name !== null ? { system: true } : {}),
+    ...(value.system === 1 || value.code_system === 1 ? { system: true } : {}),
     ...(value.merged_into === null ? {} : { mergedInto: value.merged_into }),
     provider: value.provider,
     createdAt: value.created_at,
@@ -1548,7 +1549,9 @@ export function createConversationService(options: ConversationServiceOptions): 
     }
     const conversation = explicit ?? (quote === undefined ? undefined : get(quote.conversation));
     if (conversation?.machine) {
-      const chat = conversation.machine;
+      chats?.refresh();
+      const chat = chats?.get(conversation.id, conversation.machine.name);
+      if (!chat) return undefined;
       if (source.delegated || !chat.online || !chat.engine || !chat.engines.includes(chat.engine)) return undefined;
     }
     return conversation === undefined ? undefined : publishOwner(writeOwner(conversation, message, attachments, { ...source, quotedMessage, ...(id === undefined ? {} : { id }) }));
@@ -1677,6 +1680,14 @@ export function createConversationService(options: ConversationServiceOptions): 
     return item === undefined ? notFound : { ok: true, item };
   };
 
+  const cancelWaiting = (id: string, turn: string) => {
+    for (const value of selectTopicWaiting.all(id)) {
+      const row = EntryRow.parse(value);
+      markTaken.get(turn, row.id, id);
+      emitEntry(row.id);
+    }
+  };
+
   if (options.chat) {
     chats = machineChats(options.database, options.chat, {
       create: (name) => {
@@ -1684,8 +1695,9 @@ export function createConversationService(options: ConversationServiceOptions): 
         connection.prepare("UPDATE conversations SET machine_name = ? WHERE id = ?").run(name, id);
         return id;
       },
-      announce, running: runningTurnOf, receive,
-      summary: (id) => topics.summary(id),
+      announce: (id) => updateConversation(id, {}),
+      running: runningTurnOf, receive,
+      summary: topics.machineSummary,
       start: (id, turn, engine, model, input) => {
         const provider = engine === "codex" ? "gpt" : engine === "dsh" ? "deepseek" : engine;
         insertTurn.run(turn, id, provider, model, clock.now());
@@ -1695,22 +1707,21 @@ export function createConversationService(options: ConversationServiceOptions): 
         emitTurn(turn);
         updateConversation(id, { state: "working", provider: provider === "antigravity" ? null : provider });
       },
-      next: (id) => {
+      next: (id, turn, available) => {
         const first = selectTopicWaiting.get(id);
-        if (first) deliver(EntryRow.parse(first));
-      },
-      cancel: (id, turn) => {
-        for (const value of selectTopicWaiting.all(id)) {
-          const row = EntryRow.parse(value);
-          markTaken.get(turn, row.id, id);
-          emitEntry(row.id);
+        if (!first) return;
+        if (available) deliver(EntryRow.parse(first));
+        else {
+          cancelWaiting(id, turn);
+          addEntry({ conversation: id, kind: "notice", turn, body: { text: text("machine.chatUnavailable") } });
         }
       },
+      cancel: cancelWaiting,
       handoff: (id, turn, message, repository, attachments) => {
         const destination = create(titleOf(message), false, repository ? { kind: "repository", repository } : { kind: "code" });
         const name = get(id)?.title ?? "";
         sendDirect(destination.id, `[${name}] ${message}`, attachments, undefined, undefined, { delegated: true });
-        addEntry({ conversation: id, kind: "notice", turn, body: { text: text("machine.handoff", { title: destination.title }), destination: destination.id } });
+        addEntry({ conversation: id, kind: "notice", turn, body: { text: text("machine.handoff", { title: destination.title }), destination: destination.id, ...(repository ? { destinationRepository: repository } : {}) } });
       },
     });
   }
@@ -1793,6 +1804,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       chats?.refresh();
       return [...(chats?.list() ?? []).map((id) => rawGet(id)!), ...selectConversations.all(limit).map(withMerge)];
     },
+    refreshMachines: () => chats?.refresh(),
     switchMachine: (id, engine) => chats?.switch(id, engine) ? get(id) : undefined,
     move: corrections.move,
     handover: corrections.handover,
@@ -1953,7 +1965,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       const topic = rawGet(target);
       if (topic === undefined) return "Topic not found.";
       if (needsClassification(target)) return "Use classify_topic in the unclassified to-do topic first.";
-      if (topic.system === true) return "System topics cannot be moved.";
+      if (topic.system || topic.machine) return "System topics cannot be moved.";
       if (topic.mergedInto !== undefined) return "Merged topics cannot be moved.";
       if (corrections.pending(target)) return "Topics with a pending merge cannot be moved.";
       if (topic.repository !== null && repository !== null && topic.repository.toLowerCase() !== repository.toLowerCase()) {

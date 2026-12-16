@@ -285,7 +285,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
   const mergeGuard = (id: string, topic: Conversation | undefined): string | undefined => {
     if (topic === undefined) return "not found";
     if (topic.mergedInto !== undefined) return "already merged";
-    if (topic.system === true) return "system topic";
+    if (topic.system || topic.machine) return "system topic";
     if (topic.needsRepository === true) return "repository unresolved";
     if (pending(id)) return "merge pending";
     if (running.get(id) !== undefined) return "turn running";
@@ -479,7 +479,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       const topic = options.topic(id);
       if (topic === undefined) return "not found";
       if (topic.mergedInto !== undefined) return "merged";
-      if (topic.system === true) return "system topic";
+      if (topic.system || topic.machine) return "system topic";
       if (id === current) return "current topic";
       if (topic.topicState === "archived") return "already archived";
       if (pending(id)) return "merge pending";
@@ -497,7 +497,7 @@ export function createTopicCorrections(options: TopicCorrectionsOptions) {
       if (source === destination) {
         return sourceId === source ? conflict : success(destination);
       }
-      if (options.topic(source)?.system === true || pending(source) || pending(destination)) {
+      if (options.topic(source)?.system || options.topic(source)?.machine || options.topic(destination)?.machine || pending(source) || pending(destination)) {
         return conflict;
       }
       queueMerge([source], destination, "merge");

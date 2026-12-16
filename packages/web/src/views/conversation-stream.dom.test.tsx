@@ -1108,3 +1108,27 @@ it("sends from a repository's stream without choosing a topic", async () => {
   expect(sent?.body).toMatchObject({ text: "Check the greenhouse", scope: { kind: "repository", repository: "owner/one" }, topic: topics[1]!.id });
   expect(location.pathname + location.search).toBe("/code?repository=owner%2Fone");
 });
+
+it("opens a permanent machine row and blocks input while its runner is offline", async () => {
+  await open("/code");
+  const machine: Conversation = {
+    ...topics[0]!, id: "resident", title: "pc", system: true,
+    machine: { name: "pc", online: false, engine: "codex", engines: ["codex", "claude"], pinned: false },
+  };
+  const publish = async (conversation: Conversation) => act(async () => {
+    for (const socket of TestSocket.active) socket.deliver({ type: "conversation", conversation });
+  });
+  await publish(machine);
+  const row = host.querySelector<HTMLAnchorElement>('.machine-row[data-machine="pc"] a')!;
+  expect(row.textContent).toContain(text("machine.offline"));
+  expect(row.closest("li")?.previousElementSibling?.getAttribute("data-project")).toBe("transfer");
+  await act(async () => row.click());
+  expect(host.querySelector(".machine-blocked")?.textContent).toBe(text("machine.chatOffline"));
+  expect(host.querySelector(".conv-main .composer")).toBeNull();
+  await publish({ ...machine, machine: { ...machine.machine!, online: true } });
+  expect(host.querySelector(".machine-engine")?.textContent).toContain("Codex");
+  expect(host.querySelector(".conv-main .composer textarea")).not.toBeNull();
+  expect(host.querySelector(".conv-main .topic-actions-button")).toBeNull();
+  await publish({ ...machine, machine: { ...machine.machine!, retired: true } });
+  expect(host.querySelector(".machine-row")).toBeNull();
+});
