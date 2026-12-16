@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { text } from "@super-agent2/catalog";
 import { ticketReference } from "@super-agent2/protocol";
 import type { GitHubAccount } from "@super-agent2/protocol";
@@ -242,7 +243,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
         return refuse("use an active daily topic or a topic matching the project.");
       }
     }
-    const key = turn === undefined ? undefined : JSON.stringify([turn.conversation, turn.id, request]);
+    const key = turn === undefined ? undefined : createHash("sha256").update(JSON.stringify([turn.conversation, turn.id, request])).digest("hex");
     const previous = key === undefined ? undefined : openedByTurn.get(key);
     const existing = previous === undefined ? undefined : tickets.get(previous);
     if (existing !== undefined) return { ok: true, ticket: existing, notes: [] };

@@ -17,7 +17,8 @@ export function createWorkerQuestions({ connection }: HubDatabase) {
     JOIN conversation_entries e ON e.id = q.entry
     JOIN ticket_attempts a ON a.ticket_id = t.id AND a.attempt = q.attempt
     JOIN conversation_entries owner ON owner.conversation_id = e.conversation_id
-    WHERE e.conversation_id = ? AND owner.kind = 'owner' AND owner.stream_seq > e.stream_seq AND json_extract(owner.body, '$.questionResponse') IS NULL
+    WHERE e.conversation_id = ? AND owner.kind = 'owner' AND owner.stream_seq > e.stream_seq
+      AND json_extract(owner.body, '$.questionResponse') IS NULL AND json_extract(owner.body, '$.delegated') IS NOT 1
       AND q.answered_by IS NULL AND t.state = 'working' AND a.state IN ('preparing', 'running')
       AND q.attempt = (SELECT MAX(attempt) FROM ticket_attempts WHERE ticket_id = t.id)`;
   const forMessage = connection.prepare(`${questions} ${available} AND owner.id = ? ORDER BY e.stream_seq`);

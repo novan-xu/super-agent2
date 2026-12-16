@@ -95,7 +95,7 @@ export interface ConversationService {
   send(id: string, message: string, attachments?: readonly Attachment[], quotedMessage?: string): OwnerEntry | undefined;
   askOwner(conversation: string, turn: string, questions: readonly Question[]): string | undefined;
   answerQuestions(conversation: string, id: string, answers: readonly QuestionAnswer[], source?: OwnerMessageSource): OwnerEntry | undefined;
-  withdrawQuestion(id: string, reason: string): "withdrawn" | "settled" | "not_found";
+  withdrawQuestion(id: string, reason: string): "withdrawn" | "settled" | "not_found" | "worker";
   listOpenQuestions(before: number, limit: number): { questions: OpenQuestion[]; before: number | null };
   readonly topics: TopicContext;
   previewStream(request: StreamPreviewRequest, signal?: AbortSignal): Promise<StreamPreview>;
@@ -523,6 +523,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     WHERE e.stream_seq < ? AND e.hidden = 0 AND e.kind = 'question' AND json_extract(e.body, '$.answer') IS NULL
     ORDER BY e.stream_seq DESC LIMIT ?
   `);
+  const pendingWorker = connection.prepare("SELECT 1 FROM light_task_questions WHERE entry = ? AND answered_by IS NULL");
   const withdrawQuestion = connection.prepare(`
     UPDATE conversation_entries SET body = json_set(body, '$.answer', json_object('kind', 'withdrawn', 'reason', ?, 'at', ?))
     WHERE id = ? AND hidden = 0 AND kind = 'question' AND json_extract(body, '$.answer') IS NULL
@@ -1519,7 +1520,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       prompt: message + (delegated === true
         ? "\n[hub] The brain relayed this message on the owner's behalf. It carries no new owner confirmation."
         : "") + (flowFocus === undefined ? "" : `\n${options.flowFocusNote?.(flowFocus, conversation) ?? flowFocusNote(flowFocus)}`)
-        + (origin === "todo" ? "\n[hub] This message was handed off from a to-do. Discuss the requirements and a plan with the owner before filing issues or opening any code ticket, or task ticket; proceed only after the owner agrees in this topic." : ""),
+        + (origin === "todo" ? "\n[hub] This message was handed off from a to-do. Discuss the requirements and a plan with the owner before filing issues or opening any ticket; proceed only after the owner agrees in this topic." : ""),
     });
   };
 
@@ -1798,6 +1799,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       return entry;
     },
     withdrawQuestion: (id, reason) => {
+      if (pendingWorker.get(id) !== undefined) return "worker";
       if (withdrawQuestion.run(reason, clock.now(), id).changes === 0) {
         const row = selectStreamEntry.get(id);
         return row?.["kind"] === "question" ? "settled" : "not_found";

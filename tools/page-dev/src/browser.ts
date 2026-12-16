@@ -2422,6 +2422,10 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       }
     }
     if (mode.kind === "check" && name === "workbench-question" && issues.length === 0 && !phone) {
+      const workerQuestion = page.locator(".wb-question").filter({ hasText: "花园周报发给谁？" });
+      await workerQuestion.getByRole("textbox").fill("养护小组");
+      await workerQuestion.getByRole("button", { name: "提交" }).click();
+      await workerQuestion.waitFor({ state: "detached" });
       const question = page.locator(".wb-question");
       await question.getByRole("radio", { name: "归档记录" }).check();
       await question.getByRole("button", { name: "提交" }).click();

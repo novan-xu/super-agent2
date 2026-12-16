@@ -1899,7 +1899,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           break;
         }
         const outcome = conversations.withdrawQuestion(given.data.card, given.data.reason);
-        result = outcome === "withdrawn" ? { text: `Question card ${given.data.card} withdrawn.` }
+        result = outcome === "worker" ? { text: "The worker is still waiting. Relay the owner's reply with answer_worker or message the worker to continue.", isError: true }
+          : outcome === "withdrawn" ? { text: `Question card ${given.data.card} withdrawn.` }
           : { text: outcome === "settled" ? "This question card already has an answer or was withdrawn." : "No such question card.", isError: true };
         break;
       }

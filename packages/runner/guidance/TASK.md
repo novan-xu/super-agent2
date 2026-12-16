@@ -52,7 +52,6 @@ Your task may start with a note from the hub that says you hold a repair ticket:
 
 When something is unclear or you reach a choice, decide what you can, carry on, and record what you decided.
 A task may use its question file when only the owner can resolve a blocker.
-For other tasks, make the best decision within the assignment and hand back a clear report.
 
 - A useful test for what to record: would the owner want to have been asked?
   Usually worth recording: an assumption about something the task left open (a name, a date, a tone, a length), a departure from what the task suggested, a trade-off you made, something on this machine you changed beyond the task, something you chose not to do.

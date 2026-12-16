@@ -887,7 +887,22 @@ describe("light tasks", () => {
     expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
   });
 
-  it("clears a pending light question when a brain message reaches the worker", async () => {
+  it("retires a stopped worker question and rejects a late board answer", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic);
+    run.show(ticket.id, 1, { kind: "question", id: randomUUID(), text: "Continue?" });
+    const card = hub.conversations.get(topic)?.pendingQuestions?.[0];
+    expect(card?.questions[0]?.prompt).toBe("Continue?");
+    expect(hub.conversations.withdrawQuestion(card!.id, "Dismiss")).toBe("worker");
+    hub.tickets.stop(ticket.id, report);
+    expect(hub.conversations.get(topic)?.pendingQuestions).toBeUndefined();
+    expect(hub.conversations.answerQuestions(topic, card!.id, [{ question: "worker", options: [], text: "Yes" }])).toBeUndefined();
+    expect(run.sent.some((message) => message.type === "work.message")).toBe(false);
+  });
+
+  it("clears a pending worker question when a brain message reaches the worker", async () => {
     const { link, inputs } = connectBrain();
     const run = connectRunner();
     const topic = hub.conversations.create().id;
