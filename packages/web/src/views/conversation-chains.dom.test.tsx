@@ -74,3 +74,18 @@ it("confirms abandoning the pending conversation card", async () => {
   host.remove();
   vi.unstubAllGlobals();
 });
+
+it("shows all pending lanes of a batch with one start action", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const cards = [1, 2, 3].map((id) => startCard(id, { ticket: { lane: { batch: "abc123", late: false } } }));
+  const entry = { kind: "chains" as const, id: "e", conversation: "c", seq: 1, at: 1, turn: "t",
+    chains: cards.slice(0, 2).map(({ ticket, fingerprint }) => ({ ticket: ticket.id, fingerprint })) };
+  await act(async () => root.render(<ConversationChains entry={entry} tickets={[]} waiting={{ ...initialWaiting, known: true, cards }} start={() => undefined} />));
+  expect(host.textContent).toContain("批次 abc123");
+  expect(host.querySelectorAll(".conversation-chain-title")).toHaveLength(3);
+  expect(host.querySelectorAll("button")).toHaveLength(1);
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});

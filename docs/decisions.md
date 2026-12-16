@@ -5713,3 +5713,11 @@ Assuming a valid account from the installed executable could route a job to a si
   The same card works for daily work and project work, and replaying an answer cannot resume another attempt.
 - **Other options** — Removing old tool names immediately would break existing instructions.
   Requiring a brain turn for every card reply would delay delivery and could send a reply to the wrong worker in a busy topic.
+
+## 2026-12-15 — Arrange lanes by real dependencies
+
+- **Chosen** — Keep `arrange_chains` as the brain's entry point and use a chain for each independent issue or dependent sequence.
+  Report automatic starts in the conversation and show the full batch on a pending start card.
+- **Why** — Shared files alone do not require an earlier result, and workers resolve conflicts when integrating.
+  The owner needs to see which lanes one start authorizes.
+- **Other options** — Add a second arrangement tool or order work by file overlap.

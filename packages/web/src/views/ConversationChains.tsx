@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { hubApi } from "../hub/api.js";
 import { text } from "@super-agent2/catalog";
-import { arrangedAfter, chineseOf, type ChainsEntry, type Ticket } from "@super-agent2/protocol";
+import { batchArrangement, chineseOf, type ChainsEntry, type Ticket } from "@super-agent2/protocol";
 import { cardAddress } from "../parts/app-path.js";
 import { startCards } from "../live/chains.js";
 import { canStartCard } from "../live/choice.js";
@@ -21,12 +21,19 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
     });
     return () => { active = false; };
   }, [missing, waiting.known]);
+  const shown = new Set<string>();
   const rows = entry.chains.map((snapshot) => {
     const card = cards.find((item) => item.ticket.id === snapshot.ticket);
     const ticket = card?.ticket ?? tickets.find((item) => item.id === snapshot.ticket) ?? loaded[snapshot.ticket];
     const use = card === undefined ? undefined : useOf(waiting, card.key);
     const valid = card !== undefined && canStartCard(card) && use?.step === "idle";
     return { snapshot, card, ticket, valid, failure: use?.failure ?? null };
+  }).filter(({ card }) => {
+    const batch = card?.ticket.lane?.batch;
+    if (!batch) return true;
+    if (shown.has(batch)) return false;
+    shown.add(batch);
+    return true;
   });
   const ready = rows.flatMap(({ valid, card }) => valid && card !== undefined ? [card] : []);
   const begin = (items: typeof ready) => start(items.map((card) => card.key), Object.fromEntries(items.map((card) => [card.key, card.fingerprint])));
@@ -41,6 +48,7 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
   </div>;
   return <section className="wcard conversation-chains" aria-label={text("conversation.chains.title")}>
     {rows.map(({ snapshot, card, ticket, valid, failure }) => <div key={snapshot.ticket} className="chain-block">
+      {ticket?.lane ? <strong>{text("conversation.chains.batch", { batch: ticket.lane.batch })}</strong> : null}
       <div className="conversation-chain-row">
         {ticket === undefined ? <span>{text("conversation.chains.unavailable")}</span> : identity(ticket, card?.choice)}
         {card === undefined ? <span className="conversation-chain-state">{ticket?.joinedInto != null ? text("conversation.chains.joined") : ticket?.state === "stopped" ? text("conversation.chains.stopped") : ticket === undefined ? null : text("conversation.chains.started")}</span>
@@ -54,7 +62,7 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
           {details(card)}
           {failure === null ? null : <p role="alert">{failure === "conflict" ? text("conversation.chains.conflict") : failureText(failure)}</p>}
         </div>
-        {arrangedAfter([card.ticket.id], cards.map((item) => item.ticket)).filter((id) => id !== card.ticket.id).map((id) => {
+        {batchArrangement(card.ticket.id, cards.map((item) => item.ticket)).filter((id) => id !== card.ticket.id).map((id) => {
           const follower = cards.find((item) => item.ticket.id === id);
           return follower === undefined ? null : <div key={id} className="conversation-chain-follower" aria-label={text("conversation.chains.with", { title: chineseOf(follower.ticket.title) })}>
             <div className="conversation-chain-row">{identity(follower.ticket, follower.choice)}</div>

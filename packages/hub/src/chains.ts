@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { text } from "@super-agent2/catalog";
 import {
   applyChange,
-  arrangedAfter,
+  batchArrangement,
   canStartAlone,
   canQueueStart,
   detachedReason,
@@ -282,7 +282,7 @@ export function createChains(options: ChainsOptions): Chains {
 
   const ownerStartList = (list: readonly Ticket[]): Ticket[] =>
     list.filter((ticket) => ticket.state !== "pending" ||
-      ((!ticket.lane || batches?.get(ticket.lane.batch)?.state === "open") &&
+      ((!ticket.lane || (!ticket.lane.late && batches?.get(ticket.lane.batch)?.state === "open")) &&
         (ticket.scheduleRun === undefined || !scheduled.pending(ticket.scheduleRun))));
 
   const withBefore = (list: readonly Ticket[]): Map<number, Ticket> => {
@@ -300,22 +300,9 @@ export function createChains(options: ChainsOptions): Chains {
     return index;
   };
 
-  const arrangement = (root: number, list: readonly Ticket[]) => {
-    let ids = arrangedAfter([root], list);
-    if (!batches) return ids;
-    for (;;) {
-      const chosen = new Set(ids);
-      const selected = new Set(list.filter((ticket) => chosen.has(ticket.id)).map((ticket) => ticket.lane?.batch));
-      const siblings = list.filter((ticket) => ticket.state === "pending" && ticket.lane && selected.has(ticket.lane.batch));
-      const expanded = arrangedAfter([...ids, ...siblings.map((ticket) => ticket.id)], list);
-      if (expanded.length === ids.length) return expanded;
-      ids = expanded;
-    }
-  };
-
   const fingerprintOf = (root: number, list: readonly Ticket[]): string | undefined => {
     const index = indexOf(list);
-    const closure = arrangement(root, list);
+    const closure = batchArrangement(root, list);
     if (closure.length === 0) {
       return undefined;
     }
@@ -548,7 +535,7 @@ export function createChains(options: ChainsOptions): Chains {
       if (fingerprintOf(item.ticket, candidates) !== item.fingerprint) {
         return { ok: false, error: "conflict" };
       }
-      for (const id of arrangement(item.ticket, candidates)) {
+      for (const id of batchArrangement(item.ticket, candidates)) {
         chosen.add(id);
       }
     }
@@ -1075,6 +1062,12 @@ export function createChains(options: ChainsOptions): Chains {
         for (const spec of specs) {
           const id = real.get(spec.name);
           if (id !== undefined) batches?.attach(writes, id, spec.urgent);
+        }
+        for (const id of real.values()) {
+          const lane = writes.get(id);
+          if (lane?.lane && lane.waits.some((wait) => wait.deployment && !wait.waived && writes.get(wait.ticket)?.lane?.batch === lane.lane?.batch)) {
+            throw new TicketError("A lane cannot wait for its own batch to deploy. Arrange it in a later batch.");
+          }
         }
         const joined: number[] = [];
         for (const source of sources.values()) {
