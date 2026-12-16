@@ -116,7 +116,7 @@ function seedPreviewDelivery(hub: Hub, ticket: number, topics: readonly string[]
 function seedAdoption(hub: Hub, topic: string, now: number): number {
   const title = { en: "Adopt Peony garden as a local project", zh: "接管文件夹为本地项目：牡丹园" };
   const ticket = hub.tickets.open({
-    form: "task", light: "transfer", kind: "operation", repository: null, project: "local:peony-garden", issues: [], title,
+    form: "task", directDelivery: "transfer", kind: "operation", repository: null, project: "local:peony-garden", issues: [], title,
     summary: { en: "Inventory, migration plan, owner approval and verified move of V:\Garden\Peony", zh: "清点、迁移计划、主人批准并校验移动：V:\Garden\Peony" },
     conversation: topic, task: { task: title.en, materials: [] },
   });
@@ -396,7 +396,7 @@ function seedStreamDetails(hub: Hub, topic: string, ticket: number, now: number,
   hub.conversations.writeConfirmation(topic, completed, `[inspection]: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, `Archive: ${recordUrl}`);
   hub.conversations.writePromptNotice(randomUUID(), topic, "巡检资料已到达。", undefined, "资料收件箱");
-  hub.conversations.writeLightQuestion(topic, randomUUID(), "正在核对巡检记录。");
+  hub.conversations.writePromptNotice(randomUUID(), topic, "正在核对巡检记录。");
   const delivery = {
     ticket, title: { en: "Inspection results", zh: "巡检结果" }, text: "本周记录已整理。", prompt: "",
     files: [{ name: `inspection_${recordId}.pdf`, size: 82130 }],
@@ -601,9 +601,11 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   ]);
   hub.tickets.move(forkThenMerge[0]!, "verifying");
   hub.tickets.move(forkThenMerge[1]!, "waiting");
-  const lightTitle = { en: "Review the daily garden notes", zh: "整理每日花园记录" };
-  const light = hub.tickets.open({ form: "task", light: "transfer", kind: "writing", repository: null, project: repositories[0], issues: [], title: lightTitle, summary: lightTitle, conversation: daily, task: { task: lightTitle.en, materials: [] } });
-  hub.tickets.move(light.id, "waiting");
+  const reviewTitle = { en: "Review the daily garden notes", zh: "整理每日花园记录" };
+  const review = hub.tickets.open({ form: "task", kind: "writing", repository: null, project: repositories[0], issues: [], title: reviewTitle, summary: reviewTitle, conversation: code, task: { task: reviewTitle.en, materials: [] } });
+  hub.tickets.move(review.id, "working");
+  hub.database.connection.prepare("INSERT INTO ticket_attempts (ticket_id, attempt, machine, engine, model, effort, state, created_at, started_at, last_seq) VALUES (?, 1, 'mac-mini', 'claude', ?, ?, 'running', ?, ?, 0)")
+    .run(review.id, claude.model, claude.effort, now, now);
   const startCard = open(repositories[0], { en: "Review the greenhouse checklist", zh: "复核温室巡检表" }, [], true);
   pin(startCard, number);
   const publish = open(repositories[0], { en: "Publish the verified records", zh: "发布复核后的巡检记录" }, [startCard], true);
@@ -620,6 +622,8 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       VALUES (?, ?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM conversation_entries WHERE conversation_id = ?), 'chains', ?, ?, ?, (SELECT COALESCE(MAX(stream_seq), 0) + 1 FROM conversation_entries))`)
       .run(randomUUID(), topic, topic, randomUUID(), JSON.stringify({ chains: [{ ticket: startCard, fingerprint: card.fingerprint }] }), now);
   }
+  link.receive({ type: "work.event", ticket: review.id, attempt: 1, seq: 1, at: now,
+    event: { kind: "question", id: randomUUID(), text: "花园周报发给谁？" } });
   for (const repository of repositories) hub.repositories.setPinned(repository, true);
   hub.repositories.setAlias(repositories[0], "花园笔记");
   if (hub.repositories.setContributor(repositories[4], true) !== "changed") throw new Error("Could not seed a contributor repository");

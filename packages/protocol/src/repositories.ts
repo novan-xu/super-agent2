@@ -35,6 +35,6 @@ export function projectOf(name: string): Project | undefined {
 
 export function localProjectRefusal(name: string, tool: string): string | undefined {
   return isLocalProjectId(name)
-    ? `${name} is a local folder project, which has no GitHub issues or pull requests, so ${tool} cannot use it. Use start_light_task or open_task_ticket with project ${name} for work in it.`
+    ? `${name} is a local folder project, which has no GitHub issues or pull requests, so ${tool} cannot use it. Use open_task_ticket with project ${name} for work in it.`
     : undefined;
 }

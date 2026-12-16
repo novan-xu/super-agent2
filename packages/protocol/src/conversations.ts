@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ScreenshotReport } from "./ui-screenshots.js";
 import { Attachment, AttachmentId } from "./attachments.js";
-import { Questions, QuestionAnswers, QuestionWithdrawalReason } from "./questions.js";
+import { WorkerQuestions, Questions, QuestionAnswers, QuestionWithdrawalReason } from "./questions.js";
 import { GeneratedText } from "./generated.js";
 import { ProjectName } from "./repositories.js";
 import { GitHubAccount, TargetName } from "./commands.js";
@@ -46,7 +46,7 @@ const entryBase = {
 };
 
 export const QuestionEntry = z.object({
-  ...entryBase, kind: z.literal("question"), turn: z.string(), questions: Questions,
+  ...entryBase, kind: z.literal("question"), turn: z.string(), questions: z.union([Questions, WorkerQuestions]),
   answer: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("card"), answers: QuestionAnswers }),
     z.object({ kind: z.literal("message"), text: z.string() }),

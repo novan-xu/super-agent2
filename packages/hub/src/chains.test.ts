@@ -524,7 +524,7 @@ describe("an incomplete automatic start", () => {
     const first = setup(undefined, true, machines);
     const title = { en: "Light task", zh: "\u8f7b\u4efb\u52a1" };
     const topic = storeTopic(opened[0]!, clock.now(), "Test");
-    const ticket = first.tickets.open({ form: "task", light: "transfer", task: { task: "Do it", materials: [] }, repository: null, issues: [], title, summary: title, kind: "operation", conversation: topic });
+    const ticket = first.tickets.open({ form: "task", directDelivery: "transfer", task: { task: "Do it", materials: [] }, repository: null, issues: [], title, summary: title, kind: "operation", conversation: topic });
     first.tickets.change((writes) => {
       writes.state(ticket.id, { kind: "operation", difficulty: "standard", difficultyReason: title, platform: "macos" });
       writes.ownerChoice(ticket.id, { machine: null, engine: "dsh", model: null, effort: null });

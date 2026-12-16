@@ -122,7 +122,7 @@ export function createLocalProjectAdoptions(options: AdoptionOptions): LocalProj
     const now = options.clock.now();
     const ticket = options.tickets.change((writes) => {
       const id = writes.open({
-        form: "task", light: "transfer", repository: null, project: chosen.id, issues: [], title,
+        form: "task", directDelivery: "transfer", repository: null, project: chosen.id, issues: [], title,
         summary: { en: `Inventory, migration plan, owner approval and verified move of ${input.path}`.slice(0, 200), zh: `清点、迁移计划、主人批准并校验移动：${input.path}`.slice(0, 200) },
         kind: "operation", conversation: topic,
         task: { task: adoptionTaskText(input.name, input.path, (input.workstreams ?? []).map((workstream) => workstream.name)), materials: [] },

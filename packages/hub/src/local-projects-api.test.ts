@@ -82,6 +82,14 @@ function settled(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
+async function startPending() {
+  const cards = hub.chains.cards();
+  expect(cards.length).toBeGreaterThan(0);
+  const chains = cards.map(({ ticket, fingerprint }) => ({ ticket: ticket.id, fingerprint }));
+  expect(await hub.chains.starter.start({ assertion: await assertion({ key, clock }), chains })).toMatchObject({ ok: true });
+  await hub.chains.idle();
+}
+
 function connectBrain(): BrainLink {
   const link = hub.conversations.attach({ send: () => undefined, close: () => undefined });
   link.receive({ type: "hello", protocol: protocolVersion, running: [] });
@@ -137,7 +145,21 @@ describe("local folder projects", () => {
     expect(mac.sent.filter((message) => message.type === "projects.set").at(-1)).toEqual({ type: "projects.set", projects: [{ id: project.id, path }] });
   });
 
-  it("dispatches a light task of a local project only to a machine that reaches its folder", async () => {
+  it("starts daily writing from a local project topic without claiming its project", async () => {
+    const project = await create();
+    const topic = hub.conversations.create("Notes", false, { kind: "repository", repository: project.id }).id;
+    const pc = connect("pc", "win32");
+    const request = turn(connectBrain(), topic, "Write a greeting");
+    const result = await request.call("open_task_ticket", { ...writing, kind: "writing", task: "Write a greeting.", ownerEngine: "codex" });
+    expect(result.isError, result.text).toBe(false);
+    request.finish();
+    await hub.chains.idle();
+    expect(hub.tickets.list()).toMatchObject([{ conversation: topic, state: "working", repository: null }]);
+    expect(tasksTo(pc.sent)).toHaveLength(1);
+    expect(hub.conversations.get(topic)?.repository).toBe(project.id);
+  });
+
+  it("dispatches a task of a local project only to a machine that reaches its folder", async () => {
     const project = await create();
     const mac = connect("mac", "darwin");
     const pc = connect("pc", "win32");
@@ -149,15 +171,17 @@ describe("local folder projects", () => {
     assign.finish();
     expect(hub.conversations.get(topic)?.repository).toBe(project.id);
     const start = turn(brain, topic, "导出最新图纸");
-    const started = await start.call("start_light_task", { ...writing, project: project.id });
+    const started = await start.call("open_task_ticket", { ...writing, project: project.id });
     expect(started.isError, started.text).toBe(false);
     start.finish();
-    const ticket = hub.tickets.list().find((candidate) => candidate.light !== undefined);
-    expect(ticket).toMatchObject({ project: project.id, state: "waiting" });
+    const ticket = hub.tickets.list().find((candidate) => candidate.form === "task");
+    expect(ticket).toMatchObject({ project: project.id, state: "pending" });
     expect(tasksTo(mac.sent)).toEqual([]);
     expect(tasksTo(pc.sent)).toEqual([]);
     await reach(pc.link, "pc", "win32", [{ id: project.id, path, reachable: true }]);
-    expect(tasksTo(pc.sent)).toMatchObject([{ task: { ticket: ticket!.id, light: true, localProject: { id: project.id, path } } }]);
+    expect(tasksTo(pc.sent)).toEqual([]);
+    await startPending();
+    expect(tasksTo(pc.sent)).toMatchObject([{ task: { ticket: ticket!.id, localProject: { id: project.id, path } } }]);
     expect(tasksTo(mac.sent)).toEqual([]);
     expect(hub.tickets.get(ticket!.id)).toMatchObject({ state: "working", machine: "pc" });
     const refused = await request(`/${project.id}/deactivate`, "POST", {});
@@ -175,11 +199,12 @@ describe("local folder projects", () => {
     assign.finish();
     for (const words of ["导出最新图纸", "再导出一次"]) {
       const start = turn(brain, topic, words);
-      const started = await start.call("start_light_task", { ...writing, project: project.id });
+      const started = await start.call("open_task_ticket", { ...writing, project: project.id });
       expect(started.isError, started.text).toBe(false);
       start.finish();
     }
-    const [first, second] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
+    await startPending();
+    const [first, second] = hub.tickets.list().filter((candidate) => candidate.form === "task").sort((a, b) => a.id - b.id);
     expect(tasksTo(pc.sent).map((message) => message.task.ticket)).toEqual([first!.id]);
     expect(hub.tickets.get(second!.id)?.work).toMatchObject({ state: "queued", reason: expect.stringContaining("only one task runs in a workstream at a time") });
     const run = {
@@ -208,11 +233,11 @@ describe("local folder projects", () => {
     await assign.call("set_topic_repository", { repository: project.id });
     assign.finish();
     const refusals = turn(brain, topic, "画立面");
-    const unnamed = await refusals.call("start_light_task", { ...writing, project: project.id });
+    const unnamed = await refusals.call("open_task_ticket", { ...writing, project: project.id });
     expect(unnamed).toMatchObject({ isError: true, text: expect.stringContaining("has the workstreams eps (01_EPS), stn (02_STN)") });
-    const unknown = await refusals.call("start_light_task", { ...writing, project: project.id, workstream: "embeds" });
+    const unknown = await refusals.call("open_task_ticket", { ...writing, project: project.id, workstream: "embeds" });
     expect(unknown).toMatchObject({ isError: true, text: expect.stringContaining("has no workstream embeds") });
-    const level = await refusals.call("start_light_task", { ...writing, project: project.id, workstream: "project" });
+    const level = await refusals.call("open_task_ticket", { ...writing, project: project.id, workstream: "project" });
     expect(level).toMatchObject({ isError: true, text: expect.stringContaining("there is no project-level task") });
     expect(level.text).toContain("the workstreams of local:rhino-flows are eps (01_EPS), stn (02_STN)");
     const ticket = await refusals.call("open_task_ticket", { title: { en: "Docs", zh: "文档" }, summary: { en: "Docs", zh: "文档" }, task: "Edit the docs.", kind: "operation", project: project.id, workstream: "project" });
@@ -220,11 +245,12 @@ describe("local folder projects", () => {
     refusals.finish();
     for (const [words, workstream] of [["画立面", "eps"], ["查石材", "stn"], ["再画一次", "eps"], ["石材再查", "stn"]] as const) {
       const start = turn(brain, topic, words);
-      const started = await start.call("start_light_task", { ...writing, project: project.id, workstream });
+      const started = await start.call("open_task_ticket", { ...writing, project: project.id, workstream });
       expect(started.isError, started.text).toBe(false);
       start.finish();
     }
-    const [eps, stn, again, later] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
+    await startPending();
+    const [eps, stn, again, later] = hub.tickets.list().filter((candidate) => candidate.form === "task").sort((a, b) => a.id - b.id);
     expect([eps, stn, again, later].map((ticket) => ticket?.workstream)).toEqual(["eps", "stn", "eps", "stn"]);
     expect(tasksTo(pc.sent).map((message) => [message.task.ticket, message.task.localProject?.workstream])).toEqual([[eps!.id, "eps"], [stn!.id, "stn"]]);
     expect(hub.tickets.get(again!.id)?.work?.reason).toContain(`is running in the workstream eps of the local project ${project.id}`);
@@ -256,15 +282,16 @@ describe("local folder projects", () => {
     await assign.call("set_topic_repository", { repository: project.id });
     assign.finish();
     const refusals = turn(brain, topic, "放门");
-    const unnamed = await refusals.call("start_light_task", { ...writing, project: project.id });
+    const unnamed = await refusals.call("open_task_ticket", { ...writing, project: project.id });
     expect(unnamed).toMatchObject({ isError: true, text: expect.stringContaining("eps (01_EPS), door-location (04_door location, a folder not declared yet)") });
     refusals.finish();
     for (const [words, workstream] of [["画立面", "eps"], ["放门", "door-location"]] as const) {
       const start = turn(brain, topic, words);
-      const started = await start.call("start_light_task", { ...writing, project: project.id, workstream });
+      const started = await start.call("open_task_ticket", { ...writing, project: project.id, workstream });
       expect(started.isError, started.text).toBe(false);
       start.finish();
     }
+    await startPending();
     expect(tasksTo(pc.sent).map((message) => message.task.localProject?.workstream)).toEqual(["eps", "door-location"]);
   });
 
@@ -279,10 +306,11 @@ describe("local folder projects", () => {
     assign.finish();
     for (const words of ["导出最新图纸", "再导出一次"]) {
       const start = turn(brain, topic, words);
-      expect((await start.call("start_light_task", { ...writing, project: project.id })).isError).toBe(false);
+      expect((await start.call("open_task_ticket", { ...writing, project: project.id })).isError).toBe(false);
       start.finish();
     }
-    const [first, second] = hub.tickets.list().filter((candidate) => candidate.light !== undefined).sort((a, b) => a.id - b.id);
+    await startPending();
+    const [first, second] = hub.tickets.list().filter((candidate) => candidate.form === "task").sort((a, b) => a.id - b.id);
     const reason = "The run check of W/02_outputs/runs/20261129-0905_export-the-drawings failed.\nwritable-paths failed:\n  AGENTS.md: changed, but it is read-only (AGENTS.md)";
     pc.link.receive({ type: "work.event", ticket: first!.id, attempt: 1, seq: 1, at: clock.now(), event: { kind: "failed", failure: "run-check", reason } });
     await settled();
@@ -298,11 +326,11 @@ describe("local folder projects", () => {
     const brain = connectBrain();
     const topic = hub.conversations.create().id;
     const start = turn(brain, topic, "导出图纸");
-    expect((await start.call("start_light_task", { ...writing, project: project.id })).isError).toBe(false);
+    expect((await start.call("open_task_ticket", { ...writing, project: project.id })).isError).toBe(false);
     start.finish();
     await settled();
     expect(tasksTo(pc.sent)).toEqual([]);
-    expect(hub.tickets.list().find((candidate) => candidate.light !== undefined)?.state).toBe("waiting");
+    expect(hub.tickets.list().find((candidate) => candidate.form === "task")?.state).toBe("pending");
   });
 
   it("ignores a reach reported for a path the project no longer has", async () => {
@@ -313,11 +341,12 @@ describe("local folder projects", () => {
     const brain = connectBrain();
     const topic = hub.conversations.create().id;
     const start = turn(brain, topic, "导出图纸");
-    expect((await start.call("start_light_task", { ...writing, project: project.id })).isError).toBe(false);
+    expect((await start.call("open_task_ticket", { ...writing, project: project.id })).isError).toBe(false);
     start.finish();
     await settled();
     expect(tasksTo(pc.sent)).toEqual([]);
     await reach(pc.link, "pc", "win32", [{ id: project.id, path: "W:\\Moved", reachable: true }]);
+    await startPending();
     expect(tasksTo(pc.sent)).toHaveLength(1);
   });
 
@@ -336,7 +365,7 @@ describe("local folder projects", () => {
     expect(arranged).toMatchObject({ isError: true, text: expect.stringContaining("arrange_chains cannot use it") });
     const checkout = await call.call("open_task_ticket", { ...writing, repository: project.id });
     expect(checkout).toMatchObject({ isError: true, text: expect.stringContaining("local folder project") });
-    expect(await call.call("start_light_task", { ...writing, project: "local:missing" })).toMatchObject({ isError: true, text: expect.stringContaining("no active local project local:missing") });
+    expect(await call.call("open_task_ticket", { ...writing, project: "local:missing" })).toMatchObject({ isError: true, text: expect.stringContaining("no active local project local:missing") });
     expect(await call.call("set_topic_repository", { repository: "local:missing" })).toMatchObject({ isError: true, text: expect.stringContaining("no active local project") });
     call.finish();
     expect(hub.tickets.list()).toEqual([]);

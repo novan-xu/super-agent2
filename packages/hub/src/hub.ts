@@ -52,11 +52,10 @@ import { createTicketService, type TicketEnd, type TicketService, type TicketWor
 import { createStartDefaults, type StartDefaults, type SubscriptionAdjustment } from "./defaults.js";
 import { createWorkService, deliveredText, type WorkService } from "./work.js";
 import { createTicketFiles } from "./files.js";
-import { createLightTransfer } from "./transfer.js";
+import { createTaskTransfer } from "./transfer.js";
 import { isAgentWringWriting } from "./agent-wring.js";
 import { createTaskTickets, type LocalInstallation, type TaskTickets } from "./task-tickets.js";
-import { createLightTaskQuestions } from "./light-task-questions.js";
-import { createLightTasks } from "./light-tasks.js";
+import { createWorkerQuestions } from "./worker-questions.js";
 import { createSchedules, type Schedules } from "./schedules.js";
 import { type AttachmentStore, attachmentsFolder, createAttachmentStore } from "./attachments.js";
 import { createGitHubApi, type Fetch } from "./github-api.js";
@@ -290,7 +289,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   };
   const ticketEnded = (ticket: Ticket, end: TicketEnd) => {
     if (push === undefined || ticket.joinedInto !== null || end === "stopped" && ticket.stopReason?.en === ownerStopReason.en) return;
-    if (ticket.light === undefined) {
+    if (ticket.directDelivery === undefined) {
       push.notify("tickets", ticketPayload(ticket, end));
       return;
     }
@@ -308,9 +307,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   });
   adoptions = createLocalProjectAdoptions({
     database, clock, tickets, localProjects,
-    topicFor: (project, name, turn) => turn !== undefined && tickets.lightTopicAllows(turn.conversation, project)
-      ? turn.conversation
-      : conversations.create(`接管 ${name}`, false, { kind: "repository", repository: project }).id,
+    topicFor: (project, name, turn) => turn?.conversation
+      ?? conversations.create(`接管 ${name}`, false, { kind: "repository", repository: project }).id,
     message: (ticket, body, from) => work?.message(ticket, body, from) ?? { ok: false },
   });
   const adoptionService = adoptions;
@@ -465,12 +463,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     tell: (notice, prompt) => tellOwner(notice, prompt),
   });
   const files = createTicketFiles(database);
-  const storeLightTransfer = createLightTransfer(database);
-  const lightQuestions = createLightTaskQuestions(database);
+  const storeTaskTransfer = createTaskTransfer(database);
+  const workerQuestions = createWorkerQuestions(database);
   const attachments = createAttachmentStore(database, clock, config.attachmentsDir ?? attachmentsFolder(config.dataDir));
-  const lightTasks = createLightTasks(database, tickets, (id, materials) => {
-    attachments.grant(id, materials.flatMap((piece) => piece.attachment == null ? [] : [piece.attachment]));
-  });
   const credentials = options.credentials ?? environmentCredentials(environment);
   const projectRepositories = createProjectRepositories({ repositories, credentials, fetch: options.forgeFetch ?? fetch, base: options.gitHubBase });
   moduleLibrary = createModuleLibrary({
@@ -542,7 +537,11 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       chat: { runners, defaults, attachments, memory: () => memories.list().map(({ text }) => text).join("\n"), repositories: () => repositories.conversationNames() },
       extraMcp: extraMcp.brain,
       mailReviewEnabled: mailEnabled,
-      lightTaskContext: (topic, message) => lightQuestions.context(topic, message),
+      queueWorkerAnswer: (topic, card, owner, text) => {
+        const ticket = workerQuestions.forCard(topic, card, owner);
+        return ticket === undefined ? undefined : work?.queueWorkerAnswer(ticket, text);
+      },
+      workerQuestionContext: (topic, message) => workerQuestions.context(topic, message),
       flowFocusNote: (focus) => {
         const found = focus.flow === null ? undefined : flows.get(focus.flow);
         if (found === undefined) return flowFocusNote({ flow: null });
@@ -610,7 +609,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         log: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
         tell: told.tell,
         deliver: told.deliver,
-        lightQuestions,
+        workerQuestions,
+        announceQuestion: told.announceEntry,
         flowPlan: (ticket) => flowRuns.plan(ticket),
         projectEdits: (ticket) => proposals.edits(ticket),
         flowEvent: (ticket, attempt, event) => {
@@ -633,38 +633,40 @@ export async function startHub(options: HubOptions): Promise<Hub> {
             flows.announce(flow);
           };
         },
-        lightQuestion: (ticket, attempt, event) => {
+        workerQuestion: (ticket, attempt, event) => {
           const topic = ticket.conversation;
           if (topic === null) return undefined;
-          const entry = lightQuestions.ask(ticket.id, attempt, event.id, (id) => told.writeLightQuestion(topic, id, event.text));
+          const entry = workerQuestions.ask(ticket.id, attempt, event.id, (id) => told.writeWorkerQuestion(topic, id, event.text));
           return entry === undefined ? undefined : () => {
             told.announceEntry(entry);
             const conversation = told.get(topic);
             if (conversation !== undefined) push?.notify("questions", questionPayload(event.text, conversation, entry));
           };
         },
-        lightDelivery: (ticket, attempt, event) => {
-          if (ticket.conversation === null) throw new Error("A light task must have a conversation.");
+        taskDelivery: (ticket, attempt, event) => {
+          if (ticket.conversation === null) throw new Error("A task must have a conversation.");
           const article = isAgentWringWriting(ticket);
           const flow = flowRuns.flowOf(ticket.id);
           const delivered = event.files;
-          const ownerText = !article && (flow === undefined || event.textZh !== undefined) ? deliveredText(event, "zh") : null;
-          if (delivered.length > 0) {
-            storeLightTransfer(ticket.id, attempt, ticket.title.zh, article ? "" : ownerText ?? (flow === undefined ? null : event.text) ?? event.report.zh, delivered,
+          const ownerText = article ? null : deliveredText(event, event.textZh === undefined ? "en" : "zh");
+          const transfer = delivered.length > 0 || ticket.directDelivery !== "agent_wring" && ownerText !== null && ownerText.trim() !== "";
+          if (transfer) {
+            storeTaskTransfer(ticket.id, attempt, ticket.title.zh, article ? "" : ownerText ?? event.report.zh, delivered,
               (part) => files.stagedPath(ticket.id, attempt, part), clock.now());
           }
+          if (ticket.directDelivery === undefined) return () => { if (transfer) server?.transferChanged(); };
           const entry = told.writeDelivery(ticket.conversation, {
             ticket: ticket.id, title: ticket.title, report: article ? undefined : event.report,
             text: article ? null : deliveredText(event),
-            ...(ownerText === null ? {} : { textZh: ownerText }),
+            ...(ownerText === null || event.textZh === undefined ? {} : { textZh: ownerText }),
             files: delivered.map(({ name, size }) => ({ name, size })), light: true, prompt: "",
           });
           return () => {
             told.announceEntry(entry);
-            if (delivered.length > 0) server?.transferChanged();
+            if (transfer) server?.transferChanged();
             const topic = ticket.conversation === null ? undefined : told.get(ticket.conversation);
             if (flow !== undefined) push?.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, text("push.run.delivered"), flow, ticket.id));
-            else if (topic !== undefined) push?.notify(ticket.scheduleRun === undefined ? "lightTasks" : "schedules", lightPayload(ticket, ownerText ?? event.report.zh, topicAddress(topic, entry)));
+            else if (topic !== undefined) push?.notify(ticket.scheduleRun === undefined ? "lightTasks" : "schedules", lightPayload(ticket, event.textZh === undefined ? event.report.zh : ownerText ?? event.report.zh, topicAddress(topic, entry)));
           };
         },
         report: (report) => loop?.failed(report),
@@ -672,7 +674,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         contributor,
         waves,
       });
-      work.subscribe(told.taskProgress);
+      const settleQuestions = (id: number) => workerQuestions.settle(id, clock.now(), told.announceEntry);
+      tickets.subscribe((ticket) => settleQuestions(ticket.id));
+      work.subscribe((event) => {
+        if (event.event.kind === "message" || event.event.kind === "failed") settleQuestions(event.ticket);
+        told.taskProgress(event);
+      });
     }
     chains = createChains({
       ...(options.ticketWork ? {} : { batches: createBatches({
@@ -899,7 +906,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           tickets,
           files,
           tasks: taskTickets,
-          light: lightTasks,
           schedules,
           flows,
           flowAction: (flow, action) => flowAction(flow, action),

@@ -158,8 +158,8 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
       return;
     }
     if (capReached(ticket.round, report.failure.kind, ticket.freeRetry)) {
-      if (ticket.light !== undefined) {
-        tickets.stop(ticket.id, { en: `Light task failed after its guided rounds: ${report.failure.detail}`, zh: text("notice.lightTaskFailed") });
+      if (ticket.directDelivery !== undefined) {
+        tickets.stop(ticket.id, { en: `Task failed after its guided rounds: ${report.failure.detail}`, zh: text("notice.lightTaskFailed") });
       } else {
         stick(ticket, report);
       }
@@ -182,9 +182,9 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
         counting,
         ...providerBlock,
         ...retryAdvice,
-        ticket.light === undefined
+        ticket.directDelivery === undefined
           ? "Use stop_ticket only if the work cannot be done. Tell the owner briefly in Chinese what failed and what you told the worker."
-          : "Handle this light-task retry internally. The hub reports terminal failure in the conversation.",
+          : "Handle this task retry internally. The hub reports terminal failure in the conversation.",
       ].join("\n"),
     );
   };
@@ -293,7 +293,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
 
   const ownerStopped = (ticket: Ticket) => {
     const merged = ticket.repository !== null && ticket.pullRequests.some((pull) => pull.state === "merged");
-    if (closed || ticket.light !== undefined || (!merged && ticket.decisions.length === 0)) {
+    if (closed || ticket.directDelivery !== undefined || (!merged && ticket.decisions.length === 0)) {
       return;
     }
     tell(
@@ -305,7 +305,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
           : `[hub] The owner stopped ${described(ticket)}. Its worker's folder is removed, and nothing more of it is done.`,
         ...chainProgress(ticket),
         merged
-          ? "Tell the owner in Chinese, in a line or two, what is merged and what is not. If what is merged needs deploying and no deployment ticket is arranged, read deployment.md. If a registered machine of this installation can run the deployment and the owner has not deferred, grouped or declined it, open a task ticket at the last merge commit with open_task_ticket. The owner starts it."
+          ? "Tell the owner in Chinese, in a line or two, what is merged and what is not. If what is merged needs deploying and no batch or deployment ticket covers it, read deployment.md. If a registered machine of this installation can run the deployment and the owner has not deferred, grouped or declined it, open a task ticket at the last merge commit with open_task_ticket. The owner starts it."
           : "Acknowledge it to the owner in Chinese in a line.",
         ...decisionReport(ticket),
       ].join("\n"),
@@ -316,7 +316,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     tickets
       .list({ open: true, limit: everyTicket })
       .flatMap((ticket) => {
-        if (ticket.light !== undefined || ticket.state !== "stuck" || ticket.stuck === null) {
+        if (ticket.directDelivery !== undefined || ticket.state !== "stuck" || ticket.stuck === null) {
           return [];
         }
         const last = tickets.rounds(ticket.id).at(-1);

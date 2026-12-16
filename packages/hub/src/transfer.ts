@@ -100,7 +100,7 @@ export function removeTransfer(database: HubDatabase, seq: number, changed: () =
   return { status: 200, body: { ok: true } };
 }
 
-export function createLightTransfer(database: HubDatabase) {
+export function createTaskTransfer(database: HubDatabase) {
   const store = transferStore(database);
   const insertEntry = database.connection.prepare("INSERT INTO transfer_entries (title, text, device, created_at, ticket) VALUES (?, ?, 'desktop', ?, ?)");
   const insertFile = database.connection.prepare("INSERT INTO transfer_files (id, name, size, media_type, created_at) VALUES (?, ?, ?, ?, ?)");

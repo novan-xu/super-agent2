@@ -1219,7 +1219,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       if (limit === undefined || (scope !== "open" && scope !== "all")) {
         return false;
       }
-      sendJson(response, 200, { tickets: tickets.list({ open: scope === "open", limit, visible: true }) });
+      sendJson(response, 200, { tickets: tickets.list({ open: scope === "open", limit }) });
       return true;
     }
     const fileRoute = ticketFileRoute.exec(path);
@@ -1498,7 +1498,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
       send({ type: "waiting", cards: options.waiting.cards() });
     }
     if (options.tickets !== undefined) {
-      send({ type: "tickets", tickets: options.tickets.list({ open: true, limit: maximumListLimit, visible: true }), reviews: options.tickets.reviews() });
+      send({ type: "tickets", recent: options.tickets.history({ limit: 12 }).tickets, tickets: options.tickets.list({ open: true, limit: maximumListLimit }), reviews: options.tickets.reviews() });
     }
     if (options.memories !== undefined) {
       send({ type: "memories", ...options.memories.snapshot() });

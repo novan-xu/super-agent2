@@ -437,7 +437,7 @@ describe("a writing ticket's delivery", () => {
       {
         title: { en: "Translate a notice", zh: "翻译一则通知" },
         summary: { en: "Translate the notice into English", zh: "把通知译成英文" },
-        task: "Translate input/notice.txt into English. Keep the tone.",
+        task: "Translate input/notice.txt into English. Keep the tone.", project: sandbox,
         kind: "writing",
         material: [{ name: "notice.txt", source: "pasted by the owner in the conversation", text: "你好，世界。" }],
       },
@@ -445,12 +445,12 @@ describe("a writing ticket's delivery", () => {
     );
     expect(opened.isError).toBe(false);
     expect(opened.text).toContain("Opened task ticket AA-2026-11-17");
-    expect(opened.text).toContain("choose_defaults");
+    expect(opened.text).toContain("开始");
     const ticket = running.tickets.get(1);
     expect(ticket).toMatchObject({ kind: "writing", repository: null, issues: [], state: "pending", conversation: conversation.id });
     const stream = async (repository: string) => (await (await owner(running, `/api/stream?repository=${encodeURIComponent(repository)}`)).json()) as { entries: { topic: { id: string }; entry: { id: string; kind: string; text?: string | null; ticket?: number; start?: boolean } }[] };
     const filingTopic = expect.objectContaining({ id: conversation.id });
-    expect((await stream(sandbox)).entries).toContainEqual(expect.objectContaining({ topic: filingTopic, entry: expect.objectContaining({ id: "task-card-1", ticket: 1, start: true }) }));
+    expect(running.chains.cards()).toMatchObject([{ ticket: { id: 1, project: sandbox } }]);
     expect((await stream("")).entries).toEqual([]);
     expect(running.tickets.task(1)).toEqual({
       task: "Translate input/notice.txt into English. Keep the tone.",
@@ -474,13 +474,7 @@ describe("a writing ticket's delivery", () => {
     event(runner, 1, 1, { kind: "phase", phase: "started", detail: "Started" });
     event(runner, 1, 2, { kind: "text", block: "question", delta: "Which " });
     event(runner, 1, 3, { kind: "text", block: "question", delta: "format?" });
-    const progress = (await stream(sandbox)).entries;
-    expect(progress).toContainEqual(expect.objectContaining({ topic: filingTopic, entry: expect.objectContaining({ text: "工单 AA 已开始" }) }));
-    expect(progress).toContainEqual(expect.objectContaining({ topic: filingTopic, entry: expect.objectContaining({ text: "工单 AA：Which format?", ticket: 1 }) }));
-    expect(updates).toContain("task-card-1");
-    const question = progress.find(({ entry }) => entry.text === "工单 AA：Which format?");
-    expect(updates).toContain(question?.entry.id);
-    expect(updates.filter((id) => id === question?.entry.id)).toHaveLength(2);
+    expect(updates).not.toContain("task-card-1");
     event(runner, 1, 4, {
       kind: "delivered",
       text: "Hello, world.\n",
@@ -505,7 +499,7 @@ describe("a writing ticket's delivery", () => {
     const events = WorkEventList.parse(await (await owner(running, "/api/tickets/1/work")).json());
     expect(JSON.stringify(events)).not.toContain(Buffer.from([1, 2, 3, 4]).toString("base64"));
     const failed = await callBrainTool(running, "open_task_ticket", {
-      title: { en: "Prepare a draft", zh: "准备草稿" }, summary: { en: "Prepare a draft", zh: "准备草稿" }, task: "Prepare a draft.", kind: "writing",
+      title: { en: "Prepare a draft", zh: "准备草稿" }, summary: { en: "Prepare a draft", zh: "准备草稿" }, task: "Prepare a draft.", kind: "writing", project: sandbox,
     }, conversation.id);
     expect(failed.isError).toBe(false);
     expect(running.tickets.get(2)?.conversation).toBe(conversation.id);
