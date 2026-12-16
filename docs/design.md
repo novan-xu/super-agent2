@@ -670,7 +670,16 @@ A worker with an existing branch then rebases its own changes onto the new integ
 Changes already integrated are fixed forward.
 When every remaining lane has merged, the batch enters `closing` and further work goes to a new batch.
 A batch with no remaining work or merged changes stops.
-The final pull request, verification and deployment are separate stages.
+The hub opens one closing ticket on the existing integration branch with the issues of every integrated lane.
+It prefers the last integrated lane's session and starts a fresh worker when that session or machine is unavailable.
+The worker brings in the latest default branch, resolves conflicts, runs the full local check and opens or updates a single pull request.
+The next batch can already run from the current default branch.
+
+The closing ticket owns the verification and guided round count.
+The brain sees the failure evidence and lane list in the closing topic.
+It can name an integrated lane in `guide_ticket` to resume that worker on the integration branch or omit the lane for a fresh worker.
+The worker updates the same pull request and the hub verifies the new head.
+After merge, each contributing topic receives one report covering the pull request, merge commit, issues by lane and recorded decisions.
 
 ## Repair tickets
 
@@ -816,7 +825,11 @@ When the hub can read the recipe, at least one target must be registered with th
 Offline registrations count, and revoked registrations are excluded.
 For a multi-machine recipe the hub prefers normal load and can move the first queued attempt before dispatch when the machine was chosen automatically and another listed machine is available.
 
-When the brain files work that will need deploying, it arranges the deployment's task ticket after the chain at filing time, so the owner's one 开始 starts both; the deployment begins by itself when the chain has merged, at the chain's final merge commit.
+For a batch, the original start also authorizes one deployment if the merged revision declares a recipe, or one local build for the installation's own repository.
+The hub pins that task to the batch merge commit and records its identity before dispatch so a restart cannot schedule it twice.
+Successful deployment marks the batch and its integrated lanes deployed.
+
+When the brain files a direct chain that will need deploying, it arranges the deployment's task ticket after the chain at filing time, so the owner's one 开始 starts both; the deployment begins by itself when the chain has merged, at the chain's final merge commit.
 The worker deploys, checks health, rolls back when the new version does not come up, and reports.
 Done, the merged tickets it contains are marked deployed and what waits for that deployment begins; failed, it is a failed ticket like any other.
 
@@ -849,6 +862,12 @@ Each follow-up uses the normal verification and merge rules, and the merge repor
 Only one follow-up to the same original work can be open at a time because follow-ups reuse a worktree path.
 
 ## Verification rules
+
+For a batch the hub verifies one pull request from the integration branch to the default branch.
+The closing worker supplies screenshots for the combined diff at that head using the usual UI rules.
+Before merging, the hub checks the branch pair, coverage of all open batch issues and inclusion of the current default branch.
+A conflict or stale base goes back to the closing worker without consuming a guided round.
+The hub serializes final merge attempts for batches in the same repository so the next merge sees any new base.
 
 Each pull request a worker hands in is verified on its own.
 The level is computed from its changed files, not judged by an LLM.

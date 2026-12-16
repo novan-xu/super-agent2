@@ -1,3 +1,4 @@
+import type { Batches } from "./batches.js";
 import { ticketReference } from "@super-agent2/protocol";
 import type { GitHubAccount } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
@@ -56,6 +57,7 @@ export interface MergedPart {
 export type Onward = (ticket: number, merged: MergedPart) => AgainOutcome;
 
 export interface VerificationOptions {
+  readonly batches?: Batches;
   readonly localInstallation?: LocalInstallation;
   readonly mergedCommit?: (repository: string, commit: string) => void;
   readonly accountOf?: (repository: string) => GitHubAccount;
@@ -604,7 +606,13 @@ export function createVerification(options: VerificationOptions): VerificationSe
       `The last, #${ticket.pullRequest ?? 0}, was merged${row.head === null ? "" : ` at ${row.head}`}${row.merge_commit === null ? "" : ` as commit ${row.merge_commit}`}${rule === null ? "" : `, because ${ruleWords[rule]}${rule === "skipped" && row.skip_reason !== null ? ` (${row.skip_reason})` : ""}`}. That is the final merge commit; it contains every earlier one.`,
       `Issues closed: ${issues === "" ? "none" : issues}. Its worktree is removed, and the tickets that waited for it begin by themselves.`,
       ...closureLines(ticket),
-      localBuild
+      ...(ticket.closingBatch && options.batches ? options.batches.integrated(ticket.closingBatch.code).flatMap((lane) => [
+        `Lane ticket ${ticketReference(lane)}: ${lane.issues.map((issue) => `#${issue.number}`).join(", ")}.`,
+        ...decisionReport(lane),
+      ]) : []),
+      ticket.closingBatch && deployed
+        ? "The batch start authorized one automatic deployment at the merge commit. Do not arrange another deployment."
+        : localBuild
         ? deploying.length > 0
           ? `Local edition: the build ${deploying.map((after) => `ticket ${ticketReference(after)}`).join(", ")} starts after this chain. The hub reports the result after restarting on the new commit.`
           : `Local edition: skip a batch-owned deployment. Otherwise read deployment.md and arrange one build ticket after the last chain for this update. If this is the last chain and the owner has not deferred the update, use open_task_ticket (deploy true, after ["${ticketReference(ticket)}"], commit ${row.merge_commit ?? "merged"}). State its defaults. The owner starts it.`
@@ -623,11 +631,14 @@ export function createVerification(options: VerificationOptions): VerificationSe
     const notice = text(localBuild ? "notice.localBuildMerged" : deployed ? (deploying.length > 0 ? "notice.ticketMergedDeploying" : "notice.ticketMergedDeploy") : "notice.ticketMerged", { ticket: ticket.code });
     const screenshots = [...tickets.lineage(id), ticket].flatMap((piece) => piece.pullRequests.flatMap((pull) =>
       pull.state === "merged" && pull.screenshots !== undefined ? [{ ticket: piece.id, pullRequest: pull.number, images: pull.screenshots.images }] : []));
-    if (screenshots.length === 0) tell(id, notice, lines.join("\n"));
-    else {
+    if (screenshots.length > 0) {
       const references = new Set(screenshots.map(({ ticket }) => tickets.reference(ticket)));
       lines.push(`Review the worker's screenshots with list_ticket_files and read_ticket_file for ${[...references].join(", ")} before reporting.`);
-      tell(id, notice, lines.join("\n"), false, screenshots);
+    }
+    const recipients = ticket.closingBatch && options.batches ? options.batches.recipients(ticket.closingBatch.code) : [id];
+    for (const recipient of recipients) {
+      if (screenshots.length === 0) tell(recipient, notice, lines.join("\n"));
+      else tell(recipient, notice, lines.join("\n"), false, screenshots);
     }
   };
 
@@ -687,6 +698,10 @@ export function createVerification(options: VerificationOptions): VerificationSe
     const repository = ticket.repository ?? "";
     const before = rowOf(ticket.id);
     const commit = pull.mergeCommit ?? before?.merge_commit ?? null;
+    if (ticket.closingBatch && !commit) {
+      wait(ticket.id, "finishing", "Waiting for GitHub to return the batch merge commit");
+      return;
+    }
     save(ticket.id, { rule, state: "merging", waiting: null, reason: null, merge_commit: commit, merged_at: before?.merged_at ?? clock.now(), head: pull.head });
     let closing: number[];
     let closures: ClosedChainIssue[];
@@ -819,7 +834,20 @@ export function createVerification(options: VerificationOptions): VerificationSe
     );
   };
 
+  const mergingBatches = new Set<string>();
   const merge = async (ticket: Ticket, gitHub: GitHubApi, pull: PullRequestState, rule: VerificationRule): Promise<void> => {
+    if (!ticket.closingBatch) return mergeHead(ticket, gitHub, pull, rule);
+    const key = ticket.repository!.toLowerCase();
+    if (mergingBatches.has(key)) return;
+    mergingBatches.add(key);
+    try {
+      await mergeHead(ticket, gitHub, pull, rule);
+    } finally {
+      mergingBatches.delete(key);
+    }
+  };
+
+  const mergeHead = async (ticket: Ticket, gitHub: GitHubApi, pull: PullRequestState, rule: VerificationRule): Promise<void> => {
     const repository = ticket.repository ?? "";
     const number = ticket.pullRequest ?? 0;
     const { head } = pull;
@@ -855,6 +883,40 @@ export function createVerification(options: VerificationOptions): VerificationSe
     }
     const method = methodOf(await gitHub.mergeMethods(repository));
     const references = await gitHub.closingIssues(repository, number);
+    if (ticket.closingBatch) {
+      const repo = await gitHub.repository(repository);
+      if (!repo) throw new Error("Missing batch repository");
+      const base = await gitHub.commit(repository, repo.default_branch);
+      if (!base) throw new Error("Missing default branch");
+      const returnBatch = (note: string) => {
+        const result = options.sendBack?.(ticket.id, `${note} Update and hand back the same batch pull request #${number}.`, {
+          en: note, zh: "请在同一合并请求中更新批次。",
+        });
+        if (!result?.ok) wait(ticket.id, "github", note);
+      };
+      if (fresh.headRef !== ticket.branch || !inRepository(fresh.headRepository, repository, fresh) || fresh.base !== repo.default_branch) {
+        return returnBatch(`The batch must merge ${ticket.branch} into ${repo.default_branch} in ${repository}.`);
+      }
+      const missing = outstanding(ticket).filter((issue) => !references.includes(issue));
+      for (const issue of missing) {
+        if ((await gitHub.issue(repository, issue))?.state !== "closed") return returnBatch(`Include Closes #${issue} and every other open batch issue.`);
+      }
+      const integrated = tickets.get(ticket.closingBatch.lastLane)?.lane?.merged;
+      if (!integrated) throw new Error("Missing integrated batch commit");
+      if (integrated !== head) {
+        const result = await gitHub.compare(repository, integrated, head);
+        if (result === "unknown") throw new Error("Cannot compare the last integrated commit with the batch head");
+        if (result !== "ahead" && result !== "identical") {
+          return returnBatch(`Restore the integrated changes at ${integrated} and run the full check again.`);
+        }
+      }
+      const relation = await gitHub.compare(repository, base, head);
+      if (relation === "unknown") throw new Error("Cannot compare the batch head with the default branch");
+      if (relation === "behind" || relation === "diverged") {
+        return returnBatch(`Merge the latest ${fresh.base} at ${base}, resolve conflicts and run the full check again.`);
+      }
+      if (closed || tickets.get(ticket.id)?.state !== "verifying") return;
+    }
     const candidates = outstanding(ticket).filter((issue) => references.includes(issue));
     const closes = (await Promise.all(candidates.map(async (number) => {
       const issue = await gitHub.issue(repository, number).catch(() => null);

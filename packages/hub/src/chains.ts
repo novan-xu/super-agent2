@@ -390,8 +390,10 @@ export function createChains(options: ChainsOptions): Chains {
             if (ticket?.state !== "waiting" || occupied(ticket)) {
               return false;
             }
-            if (ticket.chosenAt === null && (ticket.lane || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
-              const choice = defaults.resolve(ticket);
+            if (ticket.chosenAt === null && (ticket.lane || ticket.closingBatch || ticket.deploys || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
+              const last = ticket.closingBatch && writes.get(ticket.closingBatch.lastLane)?.work;
+              const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
+              const choice = preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
               if (choice.by.machine === "brain" && choice.machine && isComplete(choice) && free(choice.machine) <= 0) {
                 choice.missing.push("slot");
               }
