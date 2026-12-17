@@ -7,6 +7,7 @@ export const viewFile = z.object({
   size: z.number().int().nonnegative(),
   mime: z.string(),
   url: z.string(),
+  inlineImage: z.literal(true).optional(),
 });
 export type ViewFile = z.infer<typeof viewFile>;
 export const viewFiles = z.array(viewFile);
@@ -48,20 +49,23 @@ export function previewFiles(file: ViewFile, candidate: unknown): readonly ViewF
 }
 
 export function isMedia(file: ViewFile): boolean {
-  return ["image", "vector", "video"].includes(kindOf(file));
+  return file.inlineImage || ["image", "vector", "video"].includes(kindOf(file));
 }
 
 export interface MediaView {
   readonly files: readonly ViewFile[];
   readonly index: number;
+  readonly delivery?: true;
 }
 
 export function mediaView(candidate: unknown): MediaView | undefined {
-  const parsed = z.object({ files: viewFiles, index: z.number().int().nonnegative() }).safeParse(candidate);
+  const parsed = z.object({ files: viewFiles, index: z.number().int().nonnegative(), delivery: z.literal(true).optional() }).safeParse(candidate);
   if (!parsed.success) return undefined;
   const file = parsed.data.files[parsed.data.index];
-  if (file === undefined || !isMedia(file)) return undefined;
-  const files = previewFiles(file, parsed.data.files).filter(isMedia);
+  if (file === undefined) return undefined;
+  const group = previewFiles(file, parsed.data.files);
+  const delivery = parsed.data.delivery && group.some(isMedia);
+  const files = delivery ? group : group.filter(isMedia);
   const index = files.findIndex((item) => item.url === file.url);
-  return index < 0 ? undefined : { files, index };
+  return index < 0 ? undefined : { files, index, ...(delivery ? { delivery: true } : {}) };
 }

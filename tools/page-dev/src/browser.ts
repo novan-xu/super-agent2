@@ -954,7 +954,7 @@ const views = {
     ready: ".stream .msg-files .z-badge:visible",
     targets: {},
     prepare: openAggregateOnPhone,
-    after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.image }), "image"),
+    after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ has: page.getByAltText(deliveredPreview.image, { exact: true }) }), "image"),
   },
   "ticket-preview": {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
@@ -1983,7 +1983,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await launcher.waitFor();
   }
   if (name === "daily-preview") {
-    await checkMediaPopup(page, width, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.image }));
+    await checkMediaPopup(page, width, page.locator(".stream .msg-files a[download]:visible").filter({ has: page.getByAltText(fixture.deliveredPreview.image, { exact: true }) }));
     await showFile(page, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.html }), "html");
     await checkHtmlInteractions(page, width);
     return;
@@ -2035,7 +2035,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await viewer.locator(".fv-text").waitFor();
     await page.goBack();
     const ticket = page.locator(".ticket-popup[open]:not(.media-popup)");
-    await ticket.locator(".timeline .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.image }).first().click();
+    await ticket.locator(".timeline .msg-files a[download]").filter({ has: page.getByAltText(fixture.deliveredPreview.image, { exact: true }) }).first().click();
     await page.locator("dialog.media-popup .fv-image").waitFor();
     if (await savedPreviews(page) !== 1) throw new Error("Opening an image from a ticket created a tab");
     await page.keyboard.press("Escape");
@@ -2058,7 +2058,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await viewer.locator(".fv-prev").click();
     await page.frameLocator(".workspace-pane .fv-html").locator("h1").waitFor();
     if (await savedPreviews(page) !== 2) throw new Error("Preview paging did not keep one tab per file");
-    const image = panes.first().locator(source).locator(".msg-files a[download]").filter({ hasText: fixture.deliveredPreview.image });
+    const image = panes.first().locator(source).locator(".msg-files a[download]").filter({ has: page.getByAltText(fixture.deliveredPreview.image, { exact: true }) });
     await image.click();
     await page.locator("dialog.media-popup .fv-image").waitFor();
     if (await savedPreviews(page) !== 2) throw new Error("Opening an image beside file tabs created a tab");

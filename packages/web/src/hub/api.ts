@@ -1,6 +1,7 @@
 import {
   AttachmentUpload,
   attachmentsPath,
+  ticketFileResource,
   type ChainStartItem,
   type ChoiceChange,
   CommandResponse,
@@ -311,5 +312,5 @@ async function uploadPart(id: string, offset: number, part: Blob): Promise<Answe
 }
 
 export function ticketFilePath(ticket: number, name: string): string {
-  return appPath(`/api/tickets/${ticket}/files/${encodeURIComponent(name)}`);
+  return appPath(ticketFileResource(ticket, name));
 }
