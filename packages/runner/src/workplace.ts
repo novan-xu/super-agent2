@@ -50,7 +50,8 @@ export const leftoverSuffix = "-unfinished";
 const locks = new Locks();
 
 export function withClone<T>(clone: string, body: () => Promise<T>): Promise<T> {
-  return locks.with(`checkout:${existsSync(clone) ? realpathSync(clone) : clone}`, body);
+  const key = process.platform === "win32" ? windowsPath(clone) : existsSync(clone) ? realpathSync(clone) : clone;
+  return locks.with(`checkout:${key}`, body);
 }
 
 export function withRepository<T>(repository: string, body: () => Promise<T>): Promise<T> {
@@ -118,7 +119,8 @@ export async function pathsInProjects(
   const name = repository.split("/").at(-1)!;
   const url = remote(repository);
   const root = realpathSync(projects);
-  return locks.with(`projects:${join(root, name.toLowerCase())}`, async () => {
+  const key = process.platform === "win32" ? windowsPath(root) : root;
+  return locks.with(`projects:${join(key, name.toLowerCase())}`, async () => {
     const agent = join(root, "_agent");
     ownedDirectory(agent);
     if (override !== undefined) return sharedPaths(agent, override, ticket, { ...paths, overridden: true });

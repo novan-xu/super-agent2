@@ -1,10 +1,24 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { artifactsVariable, MachineStorage } from "./storage.js";
+import { withClone } from "./workplace.js";
 import { token, scratch, remote, programs, git, start, task, events, repository, home, writingTask } from "./testing/works.js";
 
 describe("a worker on the runner", () => {
+  it("serializes operations through alternate spellings of the same checkout", async () => {
+    const checkout = join(scratch, "seed");
+    const canonical = realpathSync.native(checkout);
+    const alias = process.platform === "win32" ? canonical.toUpperCase() : canonical;
+    const order: string[] = [];
+    await Promise.all([checkout, alias].map((path, index) => withClone(path, async () => {
+      order.push(`start ${index}`);
+      await git(path).must(["rev-parse", "HEAD"], path);
+      order.push(`end ${index}`);
+    })));
+    expect(order).toEqual(["start 0", "end 0", "start 1", "end 1"]);
+  });
+
   it.each([false, true])("shares the owner's checkout and retains NAS outputs after restart and cleanup (override: %s)", async (override) => {
     const root = realpathSync(scratch);
     const projects = join(root, "Code Projects");
@@ -98,7 +112,8 @@ describe("a worker on the runner", () => {
     expect(await repo.must(["worktree", "list"], old)).toBe(original);
     for (const ticket of [62, 63]) {
       const tree = join(projectsDir, "_agent", "sandbox", `t${ticket}`);
-      expect(readFileSync(join(tree, ".git"), "utf8").replaceAll("\\", "/")).toContain(path.replaceAll("\\", "/"));
+      const common = (await repo.must(["rev-parse", "--path-format=absolute", "--git-common-dir"], tree)).trim();
+      expect(relative(realpathSync.native(common), realpathSync.native(join(path, ".git")))).toBe("");
       expect(events(ticket).some(({ event }) => event.kind === "phase" && event.detail.includes(path) && event.detail.includes(tree))).toBe(true);
     }
     expect(await repo.must(["worktree", "list"], other)).toContain(task(64).branch);
