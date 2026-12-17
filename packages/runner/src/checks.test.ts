@@ -9,10 +9,10 @@ import { expect, it } from "vitest";
 import { createChecks } from "./checks.js";
 import { createHeavyJobs } from "./heavy-jobs.js";
 
-it("checks the committed head in its own detached checkout, saves the full output and strips secrets", async () => {
+it.each([false, true])("checks the committed head in its own detached checkout, saves the full output and strips secrets (override: %s)", async (override) => {
   const root = mkdtempSync(join(tmpdir(), "runner-check-test-"));
   const projects = join(root, "projects");
-  const source = join(projects, "repo");
+  const source = join(override ? root : projects, "repo");
   const home = join(root, "runner");
   mkdirSync(source, { recursive: true });
   const repository = "owner/repo";
@@ -21,7 +21,7 @@ it("checks the committed head in its own detached checkout, saves the full outpu
   const received = Promise.withResolvers<CheckReply>();
   const checks = createChecks({
     home, environment: { ...process.env, GH_TOKEN: "secret", HUB_PRIVATE: "secret", SUPERAGENT2_HUB_VERIFIES: "1", NODE_OPTIONS: "--invalid-environment-option" },
-    storage: () => ({ projectsDir: projects }), available: () => true, changed: () => undefined,
+    storage: () => ({ projectsDir: projects, repositoryLocations: override ? [{ repository, path: source }] : [] }), available: () => true, changed: () => undefined,
     send: (reply) => {
       replies.push(reply);
       if (reply.result.state !== "busy") received.resolve(reply);

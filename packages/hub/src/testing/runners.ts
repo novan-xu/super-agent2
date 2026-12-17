@@ -21,6 +21,7 @@ export class FakeRunners implements WorkRunners {
   }
 
   onBattery(): boolean { return false; }
+  unsupportedLocation(): boolean { return false; }
 
   report(machine: string): MachineReport | undefined {
     const total = this.online.get(machine);

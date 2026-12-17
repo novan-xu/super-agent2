@@ -1,17 +1,18 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FolderPath, storageFolders, type StorageProblem, type StorageReport, StorageSettings } from "@super-agent2/protocol";
+import { FolderPath, type LocationProblem, type RepositoryLocation, storageFolders, type StorageProblem, type StorageReport, StorageSettings } from "@super-agent2/protocol";
+import { createGit, type Git, runProcess } from "./git.js";
+import { withoutCredentials } from "./identity.js";
+import { mergeEnvironment } from "./shell.js";
+import { gitHubRemote, isCheckoutRoot, matchesOrigin } from "./workplace.js";
 import { replaceFile } from "./replace-file.js";
 
 export const artifactsVariable = "SUPERAGENT2_ARTIFACTS_DIR";
 
-export interface StorageSelection {
-  readonly projectsDir?: string | undefined;
-  readonly artifactsDir?: string | undefined;
-}
+export type StorageSelection = Pick<StorageSettings, "projectsDir" | "artifactsDir" | "repositoryLocations">;
 
 export interface ArtifactFolder {
   readonly path: string;
@@ -20,6 +21,31 @@ export interface ArtifactFolder {
 
 export function absoluteOn(platform: NodeJS.Platform, path: string): boolean {
   return platform === "win32" ? /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(path) : path.startsWith("/");
+}
+
+async function inspectLocation(git: Git, { repository, path }: RepositoryLocation, platform: NodeJS.Platform): Promise<{ problem: LocationProblem } | { clone: string }> {
+  if (!absoluteOn(platform, path)) return { problem: "not-absolute" };
+  let clone: string;
+  try {
+    clone = realpathSync(path);
+  } catch {
+    return { problem: "not-found" };
+  }
+  if (!await isCheckoutRoot(git, clone)) return { problem: "not-checkout" };
+  if (!await matchesOrigin(git, clone, gitHubRemote(repository), repository.toLowerCase())) return { problem: "wrong-origin" };
+  return { clone };
+}
+
+export async function requiredCheckout(git: Git, location: RepositoryLocation): Promise<string> {
+  const result = await inspectLocation(git, location, process.platform);
+  if ("clone" in result) return result.clone;
+  const reason = {
+    "not-absolute": "the path must be absolute",
+    "not-found": "the folder was not found",
+    "not-checkout": "the folder is not a Git checkout",
+    "wrong-origin": "origin does not name this repository",
+  }[result.problem];
+  throw new Error(`Cannot use ${location.path} for ${location.repository}: ${reason}`);
 }
 
 function isDirectory(path: string): boolean {
@@ -73,6 +99,7 @@ export class MachineStorage {
     private readonly platform = process.platform,
     private readonly log: (line: string) => void = () => undefined,
     private readonly probeTimeout = defaultProbeTimeout,
+    private readonly environment: Readonly<Record<string, string | undefined>> = process.env,
   ) {
     this.file = join(home, "storage.json");
     try {
@@ -94,10 +121,10 @@ export class MachineStorage {
   }
 
   private select(): { selection: StorageSettings; problems: Partial<Record<keyof StorageSettings, StorageProblem>> } {
-    const selection: StorageSettings = {};
+    const { cleanupEnabled, cleanupGiB, repositoryLocations } = this.requested;
+    const selection: StorageSettings = { repositoryLocations };
     const problems: Partial<Record<keyof StorageSettings, StorageProblem>> = {};
-    const { cleanupEnabled, cleanupGiB } = this.requested;
-    const accepted: StorageSettings = { cleanupEnabled, cleanupGiB };
+    const accepted: StorageSettings = { cleanupEnabled, cleanupGiB, repositoryLocations };
     for (const folder of storageFolders) {
       const asked = this.requested[folder];
       const local = this.env[folder];
@@ -114,7 +141,7 @@ export class MachineStorage {
       const reported = problem ?? (asked === undefined ? fallbackProblem : undefined);
       if (reported !== undefined) problems[folder] = reported;
     }
-    if (this.accepted.cleanupEnabled !== cleanupEnabled || this.accepted.cleanupGiB !== cleanupGiB || this.accepted.projectsDir !== accepted.projectsDir || this.accepted.artifactsDir !== accepted.artifactsDir) {
+    if (this.accepted.repositoryLocations !== repositoryLocations || this.accepted.cleanupEnabled !== cleanupEnabled || this.accepted.cleanupGiB !== cleanupGiB || this.accepted.projectsDir !== accepted.projectsDir || this.accepted.artifactsDir !== accepted.artifactsDir) {
       this.accepted = accepted;
       try {
         mkdirSync(this.home, { recursive: true });
@@ -135,6 +162,7 @@ export class MachineStorage {
   initialReport(): StorageReport {
     const { selection, problems } = this.select();
     return {
+      repositoryLocations: [],
       projectsDir: { path: selection.projectsDir ?? join(this.home, "repos"), problem: problems.projectsDir },
       artifactsDir: { path: join(this.home, "artifacts"), problem: problems.artifactsDir },
     };
@@ -143,8 +171,15 @@ export class MachineStorage {
   async report(): Promise<StorageReport> {
     const { selection, problems } = this.select();
     const shared = selection.artifactsDir;
+    const repositoryLocations: StorageReport["repositoryLocations"] = [];
+    const git = createGit(runProcess, mergeEnvironment(withoutCredentials(this.environment), {}));
+    for (const location of selection.repositoryLocations ?? []) {
+      const result = await inspectLocation(git, location, this.platform);
+      repositoryLocations.push("problem" in result ? { ...location, problem: result.problem } : location);
+    }
     const reachable = shared === undefined ? undefined : await sharedPath(shared, [], this.probeTimeout);
     return {
+      repositoryLocations,
       projectsDir: { path: selection.projectsDir ?? join(this.home, "repos"), problem: problems.projectsDir },
       artifactsDir: { path: reachable && shared !== undefined ? shared : join(this.home, "artifacts"), reachable, problem: problems.artifactsDir ?? (reachable === false ? "unreachable" : undefined) },
     };

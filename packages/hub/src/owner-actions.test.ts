@@ -159,6 +159,11 @@ it("changes ticket choices, repository and local project settings, and direct me
   expect(await call(scope, "hub_settings", "machine_load", { input: load })).toMatchObject({ machineLoad: load });
   expect(hub.settings.snapshot().machineLoad).toEqual(load);
   hub.machines.add({ name: "air", accessClientId: "air.access" });
+  const storage = { projectsDir: "/Projects", repositoryLocations: [{ repository, path: "/dev/parity" }] };
+  await call(scope, "hub_settings", "machine_storage", { machine: "air", input: storage });
+  expect(hub.machines.active("air")?.storage).toEqual(storage);
+  await call(scope, "hub_settings", "machine_storage", { machine: "air", input: { projectsDir: "/Projects" } });
+  expect(hub.machines.active("air")?.storage).toEqual({ projectsDir: "/Projects" });
   await call(scope, "hub_settings", "machine_allowance", { machine: "air", input: { mode: "off" } });
   expect(hub.settings.snapshot().machines).toContainEqual(expect.objectContaining({ name: "air", allowanceMode: "off" }));
   await refuse(scope, "hub_settings", "machine_allowance", { machine: "air", input: { mode: "always" } }, "bad_request");

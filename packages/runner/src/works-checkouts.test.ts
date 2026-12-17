@@ -1,28 +1,37 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { artifactsVariable } from "./storage.js";
-import { token, scratch, remote, programs, git, start, task, events } from "./testing/works.js";
+import { artifactsVariable, MachineStorage } from "./storage.js";
+import { token, scratch, remote, programs, git, start, task, events, repository, home, writingTask } from "./testing/works.js";
 
 describe("a worker on the runner", () => {
-  it("shares the owner's checkout between tickets and retains NAS outputs after restart and cleanup", async () => {
+  it.each([false, true])("shares the owner's checkout and retains NAS outputs after restart and cleanup (override: %s)", async (override) => {
     const root = realpathSync(scratch);
     const projects = join(root, "Code Projects");
     const nas = join(root, "NAS");
-    const owner = join(projects, "Sandbox in use");
+    const owner = join(override ? root : projects, "Sandbox in use");
     mkdirSync(projects);
     mkdirSync(nas);
     const repo = git(projects);
     await repo.must(["clone", remote, owner], projects);
     await repo.must(["remote", "set-url", "origin", "git@GitHub.com:Novan-Xu/Super-Agent-Sandbox.git"], owner);
     await repo.must(["switch", "-c", "owners-branch"], owner);
+    await repo.must(["config", "core.hooksPath", ".githooks"], owner);
+    writeFileSync(join(owner, ".env"), "local");
+    mkdirSync(join(owner, ".venv-ingest"));
+    writeFileSync(join(owner, ".venv-ingest", "keep"), "venv");
+    writeFileSync(join(owner, "README.md"), "staged");
+    await repo.must(["add", "README.md"], owner);
     writeFileSync(join(owner, "README.md"), "owner's edit");
     writeFileSync(join(owner, "notes.txt"), "owner's notes");
     const config = readFileSync(join(owner, ".git", "config"), "utf8");
     const status = await repo.must(["status", "--porcelain"], owner);
     const seed = await repo.must(["rev-parse", "HEAD"], owner);
 
-    const works = start({ storage: () => ({ projectsDir: projects, artifactsDir: nas }) });
+    const storage = new MachineStorage(home, {});
+    storage.apply({ projectsDir: projects, artifactsDir: nas, repositoryLocations: override ? [{ repository: repository.toUpperCase(), path: owner }] : [] });
+    expect((await storage.report()).repositoryLocations).toEqual(storage.selection().repositoryLocations);
+    const works = start({ storage: () => storage.selection() });
     for (const ticket of [51, 52]) works.receive({ type: "work.start", task: task(ticket) });
     await works.idle();
     expect(programs.handles).toHaveLength(2);
@@ -57,6 +66,72 @@ describe("a worker on the runner", () => {
     expect(readFileSync(join(owner, ".git", "config"), "utf8")).toBe(config);
     expect(readFileSync(join(owner, "README.md"), "utf8")).toBe("owner's edit");
     expect(readFileSync(join(owner, "notes.txt"), "utf8")).toBe("owner's notes");
+    expect(readFileSync(join(owner, ".env"), "utf8")).toBe("local");
+    expect(readFileSync(join(owner, ".venv-ingest", "keep"), "utf8")).toBe("venv");
+    expect(await repo.must(["show", ":README.md"], owner)).toBe("staged");
+  });
+
+  it("uses a location only for new work on that repository and resumes discovery when cleared", async () => {
+    const root = realpathSync(scratch);
+    const projectsDir = join(root, "Projects");
+    const old = join(projectsDir, "sandbox");
+    const path = join(root, "dev", "sandbox");
+    mkdirSync(projectsDir);
+    const repo = git(root);
+    const other = join(projectsDir, "other");
+    await repo.must(["clone", remote, other], root);
+    await repo.must(["remote", "set-url", "origin", "https://github.com/owner/other.git"], other);
+    for (const clone of [old, path]) {
+      await repo.must(["clone", remote, clone], root);
+      await repo.must(["remote", "set-url", "origin", `https://github.com/${repository}.git`], clone);
+    }
+    const storage = new MachineStorage(home, { projectsDir });
+    const works = start({ storage: () => storage.selection() });
+    works.receive({ type: "work.start", task: task(61) });
+    await works.idle();
+    const original = await repo.must(["worktree", "list"], old);
+    storage.apply({ repositoryLocations: [{ repository, path }] });
+    works.receive({ type: "work.start", task: task(62) });
+    works.receive({ type: "work.task", task: writingTask(63, { checkout: { repository, account: "novan-xu", commit: null, ref: "main" } }) });
+    works.receive({ type: "work.start", task: task(64, { repository: "owner/other" }) });
+    await works.idle();
+    expect(await repo.must(["worktree", "list"], old)).toBe(original);
+    for (const ticket of [62, 63]) {
+      const tree = join(projectsDir, "_agent", "sandbox", `t${ticket}`);
+      expect(readFileSync(join(tree, ".git"), "utf8").replaceAll("\\", "/")).toContain(path.replaceAll("\\", "/"));
+      expect(events(ticket).some(({ event }) => event.kind === "phase" && event.detail.includes(path) && event.detail.includes(tree))).toBe(true);
+    }
+    expect(await repo.must(["worktree", "list"], other)).toContain(task(64).branch);
+    storage.apply({});
+    works.receive({ type: "work.start", task: task(65) });
+    await works.idle();
+    expect(await repo.must(["worktree", "list"], old)).toContain(task(65).branch);
+    expect(await repo.must(["worktree", "list"], path)).toContain(task(62).branch);
+  });
+
+  it("reports invalid paths and refuses preparation even with a usable projects copy", async () => {
+    const root = realpathSync(scratch);
+    const projectsDir = join(root, "Projects");
+    const old = join(projectsDir, "super-agent-sandbox");
+    await git(root).must(["clone", remote, old], root);
+    const storage = new MachineStorage(home, { projectsDir });
+    const works = start({ storage: () => new MachineStorage(home, { projectsDir }).selection() });
+    let ticket = 70;
+    for (const [path, problem, reason] of [
+      ["relative", "not-absolute", "absolute"],
+      [join(root, "missing"), "not-found", "not found"],
+      [projectsDir, "not-checkout", "not a Git checkout"],
+      [join(root, "seed"), "wrong-origin", "origin"],
+    ] as const) {
+      const location = { repository, path };
+      storage.apply({ repositoryLocations: [location] });
+      expect((await storage.report()).repositoryLocations).toEqual([{ ...location, problem }]);
+      works.receive({ type: "work.start", task: task(++ticket) });
+      await works.idle();
+      expect(events(ticket).at(-1)?.event).toMatchObject({ kind: "failed", failure: "prepare", reason: expect.stringContaining(reason) });
+    }
+    expect(programs.handles).toHaveLength(0);
+    expect(existsSync(join(projectsDir, "_agent"))).toBe(false);
   });
 
   it.each(["missing", "different"])("reuses a same-name checkout with %s origin without changing owner state", async (origin) => {

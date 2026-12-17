@@ -98,7 +98,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     return undefined;
   }
   const { config } = loaded;
-  const storage = new MachineStorage(files.home, config.storage ?? {}, platform, log, options.probeTimeout);
+  const storage = new MachineStorage(files.home, config.storage ?? {}, platform, log, options.probeTimeout, options.environment);
   let storageReport = storage.initialReport();
   let storageReading = 0;
   const refreshStorage = () => {

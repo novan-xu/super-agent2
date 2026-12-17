@@ -2097,6 +2097,17 @@ export const migrations: readonly Migration[] = [
       CREATE INDEX mail_reminders ON mail_messages(reminded_at DESC, id DESC) WHERE reminded_at IS NOT NULL;
     `,
   },
+  {
+    version: 118,
+    sql: String.raw`
+      UPDATE machines SET storage = json_insert(
+        coalesce(storage, json_object('projectsDir', 'C:\01_Projects', 'artifactsDir', 'M:\Zdir\Super-agent')),
+        '$.repositoryLocations', json_array(json_object(
+          'repository', 'Island-Exterior-Fabricators/island-currents', 'path', 'C:\dev\island-currents'
+        ))
+      ) WHERE name = 'pc' AND revoked_at IS NULL;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

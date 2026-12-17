@@ -12,6 +12,7 @@ import {
   type MachineStatus,
   onBattery,
   protocolVersion,
+  repositoryLocation,
   runnerCloseCodes,
   type RunnerToHub,
   type WorkDeferred,
@@ -61,6 +62,7 @@ export interface Runners {
   sendCheck(machine: string, message: RunCheck | CancelCheck): boolean;
   bindWork(link: WorkLink): void;
   sendWork(machine: string, message: WorkMessageToRunner): boolean;
+  unsupportedLocation(machine: string, repository: string): boolean;
   refreshAllowance(): number;
   refreshPrograms(machine?: string): Promise<{ name: string; report?: MachineReport; status: "refreshed" | "not reached" | "timed out" }[]>;
   recheckPrograms(machine?: string): void;
@@ -128,9 +130,15 @@ export function createRunners(options: RunnersOptions): Runners {
   const sendStorage = (link: Link, settings: StorageSettings) => {
     const storage = link.report?.storage;
     if (!storage) return;
-    const { cleanupEnabled, cleanupGiB, ...folders } = settings;
-    link.connection.send({ type: "storage.set", settings: storage.cleanup ? settings : folders });
+    const { cleanupEnabled, cleanupGiB, repositoryLocations, ...folders } = settings;
+    const supported: StorageSettings = folders;
+    if (storage.cleanup) Object.assign(supported, { cleanupEnabled, cleanupGiB });
+    if (storage.repositoryLocations && repositoryLocations) supported.repositoryLocations = repositoryLocations;
+    link.connection.send({ type: "storage.set", settings: supported });
   };
+  const unsupportedLocation = (name: string, repository: string) =>
+    links.get(name)?.report?.storage?.repositoryLocations === undefined &&
+    repositoryLocation(machines.active(name)?.storage ?? {}, repository) !== undefined;
   const sendProjects = (link: Link) => {
     if (localProjects !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "projects.set", projects: localProjects(link.machine.name) });
     if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
@@ -276,12 +284,14 @@ export function createRunners(options: RunnersOptions): Runners {
     sendCheck: (name, message) => {
       const link = links.get(name);
       if (link?.report?.repositoryChecks !== true || link.report.platform === "android") return false;
+      if (message.type === "check.run" && unsupportedLocation(name, message.repository)) return false;
       link.connection.send(message);
       return true;
     },
     bindWork: (link) => {
       work = link;
     },
+    unsupportedLocation,
     sendWork: (name, message) => {
       const link = links.get(name);
       if (link?.report === undefined) {

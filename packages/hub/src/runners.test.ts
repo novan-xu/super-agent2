@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { text } from "@super-agent2/catalog";
 import {
   defaultMachineLoadSettings,
-  type HubToRunner,
+  HubToRunner,
+  RunnerToHub,
   type MachineReport,
   protocolVersion,
   releaseVersionHeader,
@@ -113,6 +114,27 @@ class FakeRunner {
 }
 
 describe("a runner's link", () => {
+  it("round trips repository locations and validation on connect, report and live edits", async () => {
+    const running = await start();
+    running.machines.add({ name: "pc", accessClientId: clientId });
+    const location = { repository: "Owner/Repo", path: "C:\\dev\\repo" };
+    const storage = { projectsDir: { path: "D:\\Projects" }, artifactsDir: { path: "N:\\Artifacts" } };
+    const settings = { projectsDir: storage.projectsDir.path, repositoryLocations: [location] };
+    running.runners.setStorage("pc", settings);
+    const legacy = new FakeRunner().connect(running, "pc", { ...report, storage });
+    expect(legacy.sent[1]).toEqual({ type: "storage.set", settings: { projectsDir: settings.projectsDir } });
+    expect(running.runners.unsupportedLocation("pc", "owner/repo")).toBe(true);
+    expect(running.runners.unsupportedLocation("pc", "owner/other")).toBe(false);
+    const runner = new FakeRunner().connect(running, "pc", { ...report, storage: { ...storage, repositoryLocations: [] } });
+    expect(HubToRunner.parse(runner.sent[1])).toEqual({ type: "storage.set", settings });
+    expect(running.runners.unsupportedLocation("pc", "owner/repo")).toBe(false);
+    const repositoryLocations = [{ ...location, problem: "wrong-origin" }];
+    runner.link!.receive(RunnerToHub.parse({ type: "report", machine: { ...report, storage: { ...storage, repositoryLocations } } }));
+    expect(running.settings.snapshot().machines[0]?.report?.storage?.repositoryLocations).toEqual(repositoryLocations);
+    running.runners.setStorage("pc", {});
+    expect(HubToRunner.parse(runner.sent.at(-1))).toEqual({ type: "storage.set", settings: {} });
+  });
+
   it("sends saved storage on connect and live changes only to runners that report storage support", async () => {
     const running = await start();
     running.machines.add({ name: "pc", accessClientId: clientId });
