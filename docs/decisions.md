@@ -5772,8 +5772,10 @@ Assuming a valid account from the installed executable could route a job to a si
 ## 2026-12-17 — Repository locations on existing machines (#730)
 
 - **Chosen** On upgrade, add `C:\dev\island-currents` for `Island-Exterior-Fabricators/island-currents` to the existing active `pc` registration once.
-  Keep its saved storage preferences and use its usual folder defaults when it has none.
+  Include the local edition's active `local` runner when it last reported Windows and a projects folder of `C:\Projects` or `C:\01_Projects`.
+  Keep saved storage preferences and each runner's usual folder defaults.
 - **Why** The owner's Windows machine needs this checkout even if its storage settings have already been saved.
+  The NAS and local editions register the same computer under different names and keep separate databases.
   A one-time change lets the owner remove the location permanently and leaves other machines alone.
 - **Other options** A default for new machines named `pc` would miss saved settings and affect unrelated installations.
   Manual setup after deployment would leave a window for new work to use the old copy.

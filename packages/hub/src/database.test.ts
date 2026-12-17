@@ -40,6 +40,33 @@ describe("openDatabase", () => {
     reopened.close();
   });
 
+  it.each([
+    ["win32", "C:\\Projects", true],
+    ["win32", "c:/01_Projects/", true],
+    ["win32", "D:\\Other", false],
+    ["darwin", "/Users/demo/Projects", false],
+  ] as const)("uses the local edition's reported projects folder on %s at %s", (platform, projects, expected) => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 118) });
+    const machines = createMachineStore(prior, clock);
+    machines.add({ name: "local", accessClientId: "local" });
+    machines.seen("local", {
+      platform, hostname: "local", release: "1", arch: "x64", user: "owner",
+      slots: { total: 1, free: 1 }, programs: [], allowances: [],
+      storage: { projectsDir: { path: projects }, artifactsDir: { path: "artifacts" } },
+    });
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      const storage = createMachineStore(upgraded, clock).active("local")!.storage;
+      expect(storage).toEqual(expected ? {
+        repositoryLocations: [{ repository: "Island-Exterior-Fabricators/island-currents", path: "C:\\dev\\island-currents" }],
+      } : {});
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it("seeds read marks at the last visible incoming entry on upgrade", () => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 112) });
