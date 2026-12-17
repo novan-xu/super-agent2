@@ -56,6 +56,9 @@ export const finalReply = "灌溉系统的检查安排在明天上午。温室�
 const markdown = [
   "## 本周维护计划",
   paragraph.repeat(3),
+  ['```mermaid', 'flowchart LR', 'A[Collect] --> B[Review] --> C[Publish] --> D[Archive]', 'click A "javascript:document.body.dataset.unsafe=1"', '```'].join("\n"),
+  ['```svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 40" onload="document.body.dataset.unsafe=1"><script>document.body.dataset.unsafe=1</script><circle cx="150" cy="20" r="18" fill="green"/></svg>', '```'].join("\n"),
+  ["```mermaid", "invalid diagram", "```"].join("\n"),
   `- **Record:** \`${recordId}\`\n- **Link:** ${recordUrl}`,
   ["```text", `garden schedule --section ${"greenhouse-north-".repeat(9)}`, "```"].join("\n"),
   [

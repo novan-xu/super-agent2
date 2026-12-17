@@ -835,6 +835,8 @@ export const messages = {
   "markdown.copyMessage": "复制消息",
   "markdown.copyMarkdown": "复制 Markdown",
   "markdown.copyCsv": "复制 CSV",
+  "markdown.diagram": "图表",
+  "markdown.failed": "无法渲染图表",
   "markdown.plain": "文本",
   "conversation.quote": "引用回复",
   "conversation.removeQuote": "移除引用",

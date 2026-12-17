@@ -2,6 +2,8 @@ import { text } from "@super-agent2/catalog";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Components } from "react-markdown";
 import { ScrollEdges } from "../ui/ScrollEdges.js";
+import { Button } from "../ui/Button.js";
+import { Diagram, diagramLanguage, useDiagram } from "./Diagram.js";
 import { CopyButton } from "./CopyButton.js";
 
 export const MarkdownSource = createContext("");
@@ -12,6 +14,12 @@ export const CodeBlock: Components["pre"] = ({ node }) => {
   const code = content?.type === "text" ? content.value.replace(/\n$/, "") : "";
   const classes = element?.type === "element" ? element.properties.className : undefined;
   const language = Array.isArray(classes) ? String(classes[0]).replace(/^language-/, "") : "";
+  const source = useContext(MarkdownSource);
+  const kind = diagramLanguage(language, source.slice(node?.position?.start.offset, node?.position?.end.offset));
+  const url = useDiagram(kind, code);
+  const [failed, setFailed] = useState<string>();
+  const [showCode, setShowCode] = useState(false);
+  const error = url === null || (url && failed === url);
   const [tokens, setTokens] = useState<{ code: string; language: string; body: ReactNode }>();
   useEffect(() => {
     if (!language || !code) return;
@@ -24,9 +32,13 @@ export const CodeBlock: Components["pre"] = ({ node }) => {
   }, [code, language]);
   return <div className="markdown-block markdown-code">
     <div className="markdown-header"><span className="ui-text-truncate">{language || text("markdown.plain")}</span>
+      {error ? <span>{text("markdown.failed")}</span> : url ? <Button size="xs" variant="ghost" onClick={() => setShowCode(!showCode)}>
+        {text(showCode ? "markdown.diagram" : "viewer.source")}
+      </Button> : null}
       <CopyButton source={code} label={text("transfer.copy")} />
     </div>
-    <ScrollEdges axis="x"><pre><code>{tokens?.code === code && tokens.language === language ? tokens.body : code}</code></pre></ScrollEdges>
+    {url && !error && !showCode ? <Diagram url={url} fail={() => setFailed(url)} /> :
+      <ScrollEdges axis="x"><pre><code>{tokens?.code === code && tokens.language === language ? tokens.body : code}</code></pre></ScrollEdges>}
   </div>;
 };
 
