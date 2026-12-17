@@ -38,7 +38,7 @@ export function remotePageAsset(path: string): boolean {
 
 export function safePeerMediaType(header: string | string[] | undefined): string {
   return typeof header === "string"
-    && /^(?:application\/(?:json|octet-stream|pdf)|text\/(?:html|plain)|image\/(?:png|jpe?g|gif|webp|avif|bmp)|(?:audio|video)\/[a-z0-9.+-]+)(?:;|$)/i.test(header)
+    && /^(?:application\/(?:json|octet-stream|pdf)|text\/(?:html|plain)|image\/(?:png|jpe?g|gif|webp|avif|bmp|svg\+xml)|(?:audio|video)\/[a-z0-9.+-]+)(?:;|$)/i.test(header)
     ? header : "application/octet-stream";
 }
 
