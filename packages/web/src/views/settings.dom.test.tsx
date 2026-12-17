@@ -146,13 +146,13 @@ it("adds, validates, edits and clears a checkout without changing other machine 
   const report = {
     hostname: "mac", platform: "darwin" as const, release: "1", arch: "arm64", user: "owner",
     slots: { total: 1, free: 1 }, programs: [], allowances: [],
-    storage: { projectsDir: { path: "/Projects" }, artifactsDir: { path: "/nas" }, repositoryLocations: [{ ...location, problem: "wrong-origin" as const }] },
+    storage: { projectsDir: { path: "/Projects" }, artifactsDir: { path: "/nas" }, repositoryLocations: [{ ...location, problem: "wrong-origin" as const, origin: "owner/other" }] },
   };
   await show(route, settingsSnapshot({ repositories, machines: [{ ...machine, report, storage: { ...storage, repositoryLocations: [location] } }] }), actions);
   expect(path().getAttribute("aria-invalid")).toBe("true");
-  expect(host.textContent).toContain(`origin ≠ ${location.repository}`);
+  expect(host.textContent).toContain(`owner/other ≠ ${location.repository}`);
   await type(path(), "/fixed");
-  expect(host.textContent).not.toContain(`origin ≠ ${location.repository}`);
+  expect(host.textContent).not.toContain(`owner/other ≠ ${location.repository}`);
   await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("flows.setting.remove", { label: location.repository })}"]`)!.click());
   await frame();
   await act(async () => barButton(text("settings.save")).click());

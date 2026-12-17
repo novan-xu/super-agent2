@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { FolderPath, type LocationProblem, type RepositoryLocation, storageFolders, type StorageProblem, type StorageReport, StorageSettings } from "@super-agent2/protocol";
+import { FolderPath, type LocationProblem, type RepositoryLocation, RepositoryName, storageFolders, type StorageProblem, type StorageReport, StorageSettings } from "@super-agent2/protocol";
 import { createGit, type Git, runProcess } from "./git.js";
 import { withoutCredentials } from "./identity.js";
 import { mergeEnvironment } from "./shell.js";
-import { gitHubRemote, isCheckoutRoot, matchesOrigin } from "./workplace.js";
+import { githubRepository, gitHubRemote, isCheckoutRoot, matchesOrigin } from "./workplace.js";
 import { replaceFile } from "./replace-file.js";
 
 export const artifactsVariable = "SUPERAGENT2_ARTIFACTS_DIR";
@@ -23,7 +23,7 @@ export function absoluteOn(platform: NodeJS.Platform, path: string): boolean {
   return platform === "win32" ? /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(path) : path.startsWith("/");
 }
 
-async function inspectLocation(git: Git, { repository, path }: RepositoryLocation, platform: NodeJS.Platform): Promise<{ problem: LocationProblem } | { clone: string }> {
+async function inspectLocation(git: Git, { repository, path }: RepositoryLocation, platform: NodeJS.Platform): Promise<{ problem: LocationProblem; origin?: string } | { clone: string }> {
   if (!absoluteOn(platform, path)) return { problem: "not-absolute" };
   let clone: string;
   try {
@@ -32,7 +32,11 @@ async function inspectLocation(git: Git, { repository, path }: RepositoryLocatio
     return { problem: "not-found" };
   }
   if (!await isCheckoutRoot(git, clone)) return { problem: "not-checkout" };
-  if (!await matchesOrigin(git, clone, gitHubRemote(repository), repository.toLowerCase())) return { problem: "wrong-origin" };
+  if (!await matchesOrigin(git, clone, gitHubRemote(repository), repository.toLowerCase())) {
+    const result = await git.run(["config", "--local", "--get", "remote.origin.url"], clone);
+    const origin = RepositoryName.safeParse(githubRepository(result.stdout.trim()));
+    return origin.success ? { problem: "wrong-origin", origin: origin.data } : { problem: "wrong-origin" };
+  }
   return { clone };
 }
 
@@ -175,7 +179,7 @@ export class MachineStorage {
     const git = createGit(runProcess, mergeEnvironment(withoutCredentials(this.environment), {}));
     for (const location of selection.repositoryLocations ?? []) {
       const result = await inspectLocation(git, location, this.platform);
-      repositoryLocations.push("problem" in result ? { ...location, problem: result.problem } : location);
+      repositoryLocations.push("problem" in result ? { ...location, ...result } : location);
     }
     const reachable = shared === undefined ? undefined : await sharedPath(shared, [], this.probeTimeout);
     return {

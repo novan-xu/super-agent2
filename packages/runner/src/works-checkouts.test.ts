@@ -131,16 +131,19 @@ describe("a worker on the runner", () => {
     await git(root).must(["clone", remote, old], root);
     const storage = new MachineStorage(home, { projectsDir });
     const works = start({ storage: () => new MachineStorage(home, { projectsDir }).selection() });
+    const wrong = join(root, "seed");
+    await git(root).must(["remote", "set-url", "origin", "https://user:secret@github.com/Owner/Other.git"], wrong);
     let ticket = 70;
     for (const [path, problem, reason] of [
       ["relative", "not-absolute", "absolute"],
       [join(root, "missing"), "not-found", "not found"],
       [projectsDir, "not-checkout", "not a Git checkout"],
-      [join(root, "seed"), "wrong-origin", "origin"],
+      [wrong, "wrong-origin", "origin"],
     ] as const) {
       const location = { repository, path };
       storage.apply({ repositoryLocations: [location] });
-      expect((await storage.report()).repositoryLocations).toEqual([{ ...location, problem }]);
+      const expected = problem === "wrong-origin" ? { ...location, problem, origin: "owner/other" } : { ...location, problem };
+      expect((await storage.report()).repositoryLocations).toEqual([expected]);
       works.receive({ type: "work.start", task: task(++ticket) });
       await works.idle();
       expect(events(ticket).at(-1)?.event).toMatchObject({ kind: "failed", failure: "prepare", reason: expect.stringContaining(reason) });

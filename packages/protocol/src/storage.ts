@@ -70,7 +70,7 @@ export type StorageProblem = z.infer<typeof StorageProblem>;
 const FolderReport = z.object({ path: FolderPath, problem: StorageProblem.optional() });
 
 export const StorageReport = z.object({
-  repositoryLocations: z.array(RepositoryLocation.extend({ problem: LocationProblem.optional() })).max(100).optional(),
+  repositoryLocations: z.array(RepositoryLocation.extend({ problem: LocationProblem.optional(), origin: RepositoryName.optional() })).max(100).optional(),
   cleanup: CleanupStatus.optional(),
   projectsDir: FolderReport,
   artifactsDir: FolderReport.extend({ reachable: z.boolean().optional() }),

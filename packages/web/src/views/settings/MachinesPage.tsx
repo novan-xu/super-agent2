@@ -202,8 +202,8 @@ function RepositoryLocations({ machine, repositories, locations, change, saving 
       const problem = report?.problem;
       const unsupported = machine.online && reports === undefined;
       const status = unsupported ? text("flows.sync.unsupported", { peer: machine.name })
-        : problem === "wrong-origin" ? `origin ≠ ${repository}`
-        : problem === "not-checkout" ? `Git ${text("loop.failure.check")}`
+        : problem === "wrong-origin" ? report?.origin ? `${report.origin} ≠ ${repository}` : text("projects.none")
+        : problem === "not-checkout" ? text("loop.failure.check")
         : problem ? text(`flows.problem.${problem}`)
         : report ? text("flows.valid") : text("verification.wait.check");
       return <SettingsRow key={repository} title={<span className="settings-row-id">{repository}</span>} labelFor={field} className="settings-field-row"
