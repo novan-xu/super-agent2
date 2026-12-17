@@ -74,7 +74,7 @@ import type { TicketTurn } from "./ticket-versions.js";
 import { intervalTicker, type Ticker } from "./verification.js";
 import type { ContributorWaves } from "./contributor.js";
 
-export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "onBattery" | "subscribe">;
+export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "onBattery" | "subscribe" | "unsupportedLocation">;
 
 export interface WorkServiceOptions {
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
@@ -630,6 +630,9 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     if (needsPhone(ticket) && (attempt.phone_serial === null || attachedPhone(report)?.serial !== attempt.phone_serial)) return detachedReason(attempt.machine);
     if (ticket.pen && !report?.pen) return "The runner does not report Pen installed.";
     if (report !== undefined && !acceptsTicket(ticket, report.platform)) return "The runner platform does not accept this ticket.";
+    if (ticket.repository !== null && runners.unsupportedLocation(attempt.machine, ticket.repository)) {
+      return `Update the runner on ${attempt.machine} to use the configured checkout of ${ticket.repository}.`;
+    }
     if (ticket.form === "task") {
       const task = assignmentOf(ticket, attempt);
       return typeof task === "string" ? task : { type: "work.task", task };

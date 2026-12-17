@@ -125,6 +125,40 @@ it("saves cleanup switches immediately and validates the threshold with the desk
   expect(host.querySelector(".cleanup-threshold")).toBeNull();
 });
 
+it("adds, validates, edits and clears a checkout without changing other machine folders", async () => {
+  const route = { view: "settings", section: "machines", detail: "mac" } as const;
+  const location = { repository: "owner/project", path: "/dev/project" };
+  const repositories = [{ repository: location.repository, account: "novan-xu" as const, chosen: true, pinned: false }];
+  const storage = { projectsDir: "/Projects", artifactsDir: "/nas" };
+  const actions = await show(route, settingsSnapshot({ repositories, machines: [{ ...machine, storage }] }));
+  const picker = host.querySelector<HTMLSelectElement>("select.settings-wide-input")!;
+  await act(async () => {
+    picker.value = location.repository;
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await frame();
+  expect(picker.disabled).toBe(true);
+  expect(barButton(text("settings.save")).disabled).toBe(true);
+  const path = () => host.querySelector<HTMLInputElement>("input.settings-wide-input[required]")!;
+  await type(path(), ` ${location.path} `);
+  await act(async () => barButton(text("settings.save")).click());
+  expect(actions.setMachineStorage).toHaveBeenCalledWith("mac", { ...storage, repositoryLocations: [location] });
+  const report = {
+    hostname: "mac", platform: "darwin" as const, release: "1", arch: "arm64", user: "owner",
+    slots: { total: 1, free: 1 }, programs: [], allowances: [],
+    storage: { projectsDir: { path: "/Projects" }, artifactsDir: { path: "/nas" }, repositoryLocations: [{ ...location, problem: "wrong-origin" as const, origin: "owner/other" }] },
+  };
+  await show(route, settingsSnapshot({ repositories, machines: [{ ...machine, report, storage: { ...storage, repositoryLocations: [location] } }] }), actions);
+  expect(path().getAttribute("aria-invalid")).toBe("true");
+  expect(host.textContent).toContain(`owner/other ≠ ${location.repository}`);
+  await type(path(), "/fixed");
+  expect(host.textContent).not.toContain(`owner/other ≠ ${location.repository}`);
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("flows.setting.remove", { label: location.repository })}"]`)!.click());
+  await frame();
+  await act(async () => barButton(text("settings.save")).click());
+  expect(actions.setMachineStorage).toHaveBeenLastCalledWith("mac", { ...storage, repositoryLocations: [] });
+});
+
 it("opens a machine as a sub-page and returns to the list from the crumb", async () => {
   await show({ view: "settings", section: "machines" }, settingsSnapshot({ machines: [machine] }));
   expect(host.querySelector(".settings-page-path")).toBeNull();

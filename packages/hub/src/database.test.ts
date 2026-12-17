@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyMigrations, openDatabase } from "./database.js";
 import { migrations } from "./migrations.js";
+import { createMachineStore } from "./machines.js";
 import { TestClock } from "./testing/access.js";
 
 let dataDir: string;
@@ -18,6 +19,27 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
+  it.each([true, false])("seeds the existing pc checkout once, preserving saved folders (%s)", (saved) => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 118) });
+    const machines = createMachineStore(prior, clock);
+    for (const name of ["pc", "other"]) machines.add({ name, accessClientId: name });
+    if (saved) machines.setStorage("pc", { projectsDir: "C:\\Projects", cleanupEnabled: false });
+    const folders = machines.active("pc")!.storage;
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    const store = createMachineStore(upgraded, clock);
+    expect(store.active("pc")?.storage).toEqual({
+      ...folders, repositoryLocations: [{ repository: "Island-Exterior-Fabricators/island-currents", path: "C:\\dev\\island-currents" }],
+    });
+    expect(store.active("other")?.storage).toEqual({});
+    store.setStorage("pc", folders);
+    upgraded.close();
+    const reopened = openDatabase({ dataDir, clock });
+    expect(createMachineStore(reopened, clock).active("pc")?.storage).toEqual(folders);
+    reopened.close();
+  });
+
   it("seeds read marks at the last visible incoming entry on upgrade", () => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 112) });

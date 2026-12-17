@@ -863,6 +863,7 @@ The notice leaves the ticket and the worker running, and the brain can use `read
 For an owner's adjustment to merged code, the brain uses `follow_up_ticket` to comment on an original issue, reopen it if needed, and file a pending ticket in the current topic.
 The owner starts the ticket on its card, which prefers the most recent worker's machine and engine when available.
 The runner recreates the original worktree path on that machine, prepares the new branch from the current default branch, and gives the resumed session the new comment and the default branch's recent commits.
+If a repository location was set, changed or cleared after cleanup, the runner recreates the worktree using the current checkout selection.
 When the session is unavailable, a new worker receives the comment, the original issue, the earlier pull requests and the recorded work it needs to take over.
 Each follow-up uses the normal verification and merge rules, and the merge report says whether the session was resumed or a worker took over.
 Only one follow-up to the same original work can be open at a time because follow-ups reuse a worktree path.
@@ -1456,10 +1457,19 @@ The hub saves the owner's paths and sends them before dispatching work on each n
 The runner checks paths on its own platform and reports the folders in use and the availability of shared storage.
 Cleared settings let the corresponding `runner.env` values take effect.
 
+Under the projects folder, Repository locations can point a GitHub repository to an existing checkout on this machine.
+The brain can edit the same list through `hub_settings` with `machine_storage`, preserving the other storage settings.
+The runner checks each absolute path on its own platform and reports whether it exists, is a Git checkout root and has an `origin` for the specified repository.
+For new code tickets, tasks and deployments with a checkout, and verification, a matching location takes precedence over project discovery and cached copies.
+The runner checks the location again before use and reports a preparation error if it is invalid, without cloning or selecting another copy.
+Removing a location restores normal discovery.
+Changing a location leaves every existing checkout in place and preserves the source and worktree recorded for each active ticket.
+Local projects keep their own paths.
+
 Within a projects folder, the runner reuses a first-level checkout whose `origin` names the repository, regardless of the checkout's folder name or remote URL form.
 When no origin matches, it reuses a Git checkout whose first-level folder name matches the repository name without regard to case.
 It makes one checkout under the repository name when neither match is present.
-Code tickets get separate branches and worktrees at `_agent/<checkout folder>/t<ticket>`.
+Code tickets get separate branches and worktrees at `<projects folder>/_agent/<checkout folder>/t<ticket>`, even when the source checkout is elsewhere.
 Tasks with a repository get a detached worktree, and tasks without one get `_agent/_tasks/t<ticket>`.
 Preparation is serialized per repository.
 The runner fetches into Git refs and works in the ticket's own worktree.
