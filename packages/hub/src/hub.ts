@@ -797,7 +797,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         localInstallation: options.localInstallation,
         localIdle: () => {
           const slots = runners.report("local")?.slots;
-          return slots !== undefined && slots.free === slots.total && (work?.activeOn("local") ?? 0) === 0;
+          if (slots === undefined || slots.free !== slots.total || (work?.activeOn("local") ?? 0) > 0) return "busy";
+          return commands.hasRunning() ? "commands" : "idle";
         },
       }),
       tell: told.tell,
@@ -816,7 +817,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         }
       },
     });
-    if (options.localInstallation !== undefined) runners.subscribe(taskTickets.refreshLocal);
+    if (options.localInstallation !== undefined) {
+      runners.subscribe(taskTickets.refreshLocal);
+      commands.subscribe((event) => {
+        if (event.type === "command" && event.command.endedAt !== null) taskTickets.refreshLocal();
+      });
+    }
     const issueHost = options.issueHost ?? commandIssueHost({ commands });
     if (peerQueue !== undefined) {
       peerHandoffs = createPeerHandoffs({
@@ -1100,6 +1106,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       server: server.server,
       ...(workRequestAddress === undefined ? {} : { workRequestAddress }),
       close: async () => {
+        peerHandoffs?.close();
+        taskTickets.close();
+        const pendingCommands = commands.close();
         const pendingSync = tickTickSync?.close();
         const pendingReminders = todoReminders?.close();
         topicTidy?.close();
@@ -1122,9 +1131,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           await Promise.all([server.close(), closeWorkRequests?.()]);
         } finally {
           peerUpdates?.close();
-          peerHandoffs?.close();
+          await pendingCommands;
           await peerHandoffs?.idle();
-          taskTickets.close();
           await taskTickets.idle();
           failures.close();
           verification.close();
@@ -1136,12 +1144,14 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           await pendingReminders;
           await push?.close();
           conversations.close();
-          await commands.close();
           database.close();
         }
       },
     };
   } catch (error) {
+    peerHandoffs?.close();
+    taskTickets.close();
+    const pendingCommands = commands.close();
     const pendingSync = tickTickSync?.close();
     const pendingReminders = todoReminders?.close();
     closePeer?.();
@@ -1156,9 +1166,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     await mailIntake?.idle();
     await Promise.allSettled([address === undefined ? undefined : server.close(), closeWorkRequests?.()]);
     peerUpdates?.close();
-    peerHandoffs?.close();
+    await pendingCommands;
     await peerHandoffs?.idle();
-    taskTickets.close();
     await taskTickets.idle();
     verification.close();
     await verification.idle();
@@ -1168,7 +1177,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     await pendingReminders;
     await push?.close();
     conversations.close();
-    await commands.close();
     database.close();
     throw error;
   }

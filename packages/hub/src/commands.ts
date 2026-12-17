@@ -37,6 +37,7 @@ export interface CommandService {
   start(request: CommandRequest): CommandRecord;
   get(id: string): CommandRecord | undefined;
   list(limit?: number): CommandRecord[];
+  hasRunning(): boolean;
   output(id: string, after?: number): OutputChunk[];
   subscribe(listener: CommandListener): () => void;
   finished(id: string): Promise<CommandRecord | undefined>;
@@ -190,7 +191,7 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     try {
       decision = await gate(initial, {
         hold: (reason) => {
-          if (!isFinished(entry.id)) {
+          if (!entry.detached && !isFinished(entry.id)) {
             update(entry.id, { state: "held", reason });
           }
         },
@@ -223,23 +224,27 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     try {
       const execution = target.run(
         { command: initial.command, cwd: initial.cwd ?? undefined, credentials: credentials.credentials },
-        (stream, data) => record(entry, stream, entry.decoders[stream].write(data)),
+        (stream, data) => {
+          if (!entry.detached) record(entry, stream, entry.decoders[stream].write(data));
+        },
       );
       entry.execution = execution;
       update(entry.id, { state: "running", reason: null, started_at: clock.now() });
       end = await execution.ended;
     } catch (error) {
-      finish(entry.id, "failed", { reason: messageOf(error) });
+      if (!entry.detached) finish(entry.id, "failed", { reason: messageOf(error) });
       return;
     }
+    if (entry.detached) return;
     for (const stream of ["stdout", "stderr"] as const) {
       record(entry, stream, entry.decoders[stream].end());
     }
     const lost = entry.ending === undefined ? end.lost : undefined;
+    const note = end.outputTruncated ? "Output after process exit may be incomplete." : null;
     finish(entry.id, entry.ending ?? (lost === undefined ? "exited" : "interrupted"), {
       exit_code: end.exitCode,
       signal: end.signal,
-      reason: entry.ending === "interrupted" ? interruptedReason : (lost ?? null),
+      reason: entry.ending === "interrupted" ? interruptedReason : (lost ?? note),
     });
   };
 
@@ -286,6 +291,12 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
       });
   };
 
+  const detach = (entry: Active) => {
+    entry.detached = true;
+    active.delete(entry.id);
+    entry.settle();
+  };
+
   for (const row of selectHeld.all()) {
     launch(toRecord(row));
   }
@@ -308,6 +319,7 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     },
     get,
     list: (limit = 50) => selectCommands.all(limit).map(toRecord),
+    hasRunning: () => [...active.values()].some((entry) => entry.execution !== undefined),
     output: (id, after = 0) =>
       selectOutput.all(id, after).map((row) => {
         const value = OutputRow.parse(row);
@@ -332,19 +344,29 @@ export function createCommandService(options: CommandServiceOptions): CommandSer
     },
     close: async () => {
       closing = true;
-      const ending: Active[] = [];
+      const ending: Promise<void>[] = [];
       for (const entry of [...active.values()]) {
-        if (entry.execution === undefined && get(entry.id)?.state === "held") {
-          entry.detached = true;
-          active.delete(entry.id);
-          entry.settle();
+        if (entry.execution === undefined) {
+          if (get(entry.id)?.state !== "held") halt(entry, "interrupted");
+          detach(entry);
           continue;
         }
         halt(entry, "interrupted");
-        ending.push(entry);
+        ending.push(entry.done);
       }
-      await Promise.all(ending.map((entry) => entry.done));
-      listeners.clear();
+      const deadline = setTimeout(() => {
+        for (const entry of active.values()) {
+          detach(entry);
+          entry.execution?.release?.();
+          finish(entry.id, "interrupted", { reason: interruptedReason });
+        }
+      }, 10_000);
+      try {
+        await Promise.all(ending);
+      } finally {
+        clearTimeout(deadline);
+        listeners.clear();
+      }
     },
   };
 }

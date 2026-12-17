@@ -3,11 +3,13 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "@super-agent2/catalog";
+import { windowsPowerShell } from "@super-agent2/programs";
 import type { CommandRecord } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CommandGate, type CommandService, createCommandService, interruptedReason } from "./commands.js";
 import { environmentCredentials } from "./credentials.js";
 import { type HubDatabase, openDatabase } from "./database.js";
+import { type ExecutionEnd, localTarget, type OutputSink } from "./targets.js";
 import { TestClock } from "./testing/access.js";
 import {
   nodeScript,
@@ -76,6 +78,29 @@ console.log(JSON.stringify({
 `;
 
 describe("running a command", () => {
+  it("finishes and shuts down while a background process still holds the shell's pipes", async () => {
+    const environment = testEnvironment();
+    const windows = process.platform === "win32";
+    const target = localTarget({ environment, ...(windows ? { powerShell: windowsPowerShell(environment) } : {}) });
+    service = createCommandService({ database, clock, targets: [target], credentials: testCredentials });
+    scriptFile(workDir, "setInterval(() => {}, 1000);", "background.mjs");
+    const command = windows
+      ? "(Start-Process node -ArgumentList 'background.mjs' -RedirectStandardOutput out.txt -WindowStyle Hidden -PassThru).Id"
+      : "node background.mjs & echo $!";
+    const { id } = service.start({ target: "hub", cwd: workDir, command });
+    const result = await finished(service, id);
+    const pid = Number(textOf(service.output(id), "stdout").trim());
+    expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+    try {
+      expect(result).toMatchObject({ state: "exited", exitCode: 0, reason: expect.stringContaining("incomplete") });
+      await service.close();
+      service = undefined;
+      expect(process.kill(pid, 0)).toBe(true);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
+  });
+
   it("runs a program the code has never heard of and returns its output and exit code", async () => {
     const { service: running } = create();
     const marker = randomUUID();
@@ -311,6 +336,39 @@ describe("the gate", () => {
 });
 
 describe("the end of the hub", () => {
+  it("releases a stuck execution at the shutdown deadline and ignores late output and completion", async () => {
+    const end = Promise.withResolvers<ExecutionEnd>();
+    const stop = vi.fn(() => new Promise<void>(() => undefined));
+    const release = vi.fn();
+    let output: OutputSink | undefined;
+    service = createCommandService({
+      database, clock, credentials: testCredentials,
+      targets: [{ name: "hub", run: (_job, sink) => {
+        output = sink;
+        return { ended: end.promise, stop, release };
+      } }],
+    });
+    const { id } = service.start({ target: "hub", command: "stuck" });
+    await waitForState(service, id, "running");
+    const result = service.finished(id);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const closed = service.close();
+      expect(stop).toHaveBeenCalledOnce();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await closed;
+      expect(release).toHaveBeenCalledOnce();
+      expect(await result).toMatchObject({ state: "interrupted", reason: interruptedReason });
+      output?.("stdout", Buffer.from("late"));
+      end.resolve({ exitCode: 0, signal: null });
+      await end.promise;
+      expect(service.output(id)).toEqual([]);
+      expect(service.get(id)?.state).toBe("interrupted");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops running commands when it closes and records them as interrupted", async () => {
     const { service: running } = create();
     const command = nodeScript(workDir, `console.log("ready"); setInterval(() => undefined, 1000);`);
@@ -361,6 +419,7 @@ describe("the end of the hub", () => {
     });
     const { id } = running.start({ target: "hub", command: "anything" });
     await waitForState(running, id, "held");
+    expect(running.hasRunning()).toBe(false);
     await running.close();
     service = undefined;
     expect(running.get(id)).toMatchObject({ state: "held", reason: "waiting for the owner", endedAt: null });

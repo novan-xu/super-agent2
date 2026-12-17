@@ -82,7 +82,7 @@ export interface TaskTicketsOptions {
   readonly tickets: TicketService;
   readonly machines: MachineStore;
   readonly localInstallation?: LocalInstallation;
-  readonly localIdle?: () => boolean;
+  readonly localIdle?: () => "busy" | "commands" | "idle";
   readonly tell?: import("./chains.js").Tell;
   readonly attachments?: AttachmentStore;
   readonly credentials: CredentialSource;
@@ -153,6 +153,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
   let localReady = false;
   let restartIssued = false;
   let checkingLocal: NodeJS.Immediate | undefined;
+  let commandWait: { ticket: number; timer: NodeJS.Timeout; expired: boolean } | undefined;
 
   const selectUndeployed = connection.prepare(
     "SELECT t.id AS id, v.merge_commit AS merge_commit FROM tickets t JOIN ticket_verifications v ON v.ticket_id = t.id WHERE t.form = 'code' AND t.state = 'merged' AND t.deployed_at IS NULL AND v.merge_commit IS NOT NULL AND t.repository = ? COLLATE NOCASE ORDER BY t.id",
@@ -511,7 +512,17 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
           failure(commit === null ? "The build reported no commit." : "The restart did not start the requested build.");
           continue;
         }
-        if (options.localIdle?.() !== true) {
+        const activity = options.localIdle?.() ?? "busy";
+        if (activity === "commands" && commandWait?.ticket !== ticket.id) {
+          clearTimeout(commandWait?.timer);
+          const timer = setTimeout(() => {
+            if (commandWait?.ticket !== ticket.id) return;
+            commandWait.expired = true;
+            refreshLocal();
+          }, 120_000);
+          commandWait = { ticket: ticket.id, timer, expired: false };
+        }
+        if (activity === "busy" || (activity === "commands" && !commandWait?.expired)) {
           if (build.local_restart === null) {
             setRestart.run("waiting", ticket.id);
             options.tell?.(ticket.id, text("notice.localBuildWaiting", { ticket: ticket.code }),
@@ -519,6 +530,8 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
           }
           return;
         }
+        clearTimeout(commandWait?.timer);
+        commandWait = undefined;
         try {
           setRestart.run("requested", ticket.id);
           options.tell?.(ticket.id, text("notice.localBuildRestart", { ticket: ticket.code, commit: short(commit) }),
@@ -564,6 +577,7 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     close: () => {
       closed = true;
       clearImmediate(checkingLocal);
+      clearTimeout(commandWait?.timer);
       unsubscribe();
     },
   };
