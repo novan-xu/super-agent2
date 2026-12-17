@@ -13,12 +13,14 @@ import {
   type MachineSystem,
   onBattery,
   programIsConfigured,
+  type RepositoryLocation,
+  repositoryLocation,
   type SettingsSnapshot,
   storageFolders,
   type StorageSettings,
   type Ticket,
 } from "@super-agent2/protocol";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, Fragment, useEffect, useId, useState } from "react";
 import { nameProblem, slotsOf, ticketsRunningOn } from "../../live/settings.js";
 import { sizeOf } from "../../live/size.js";
 import { Icon } from "../../parts/icons.js";
@@ -173,7 +175,50 @@ function CleanupDetails({ status, now }: { readonly status?: CleanupStatus; read
   </details>;
 }
 
-function MachineStorage({ machine, actions, now }: { readonly machine: MachineStatus; readonly now: number; readonly actions: SettingsActions }) {
+type Repositories = SettingsSnapshot["repositories"];
+
+function RepositoryLocations({ machine, repositories, locations, change, saving }: {
+  readonly machine: MachineStatus;
+  readonly repositories: Repositories;
+  readonly locations: RepositoryLocation[];
+  readonly change: (next: RepositoryLocation[]) => void;
+  readonly saving: boolean;
+}) {
+  const id = useId();
+  const available = repositories.filter(({ repository }) => !repositoryLocation({ repositoryLocations: locations }, repository));
+  const reports = machine.report?.storage?.repositoryLocations;
+  return <>
+    <SettingsRow title={text("machine.locations")} labelFor={id} className="settings-field-row">
+      <select id={id} className="ui-native-select settings-modal-select settings-wide-input" data-size="sm" value=""
+        disabled={saving || !available.length || locations.length >= 100}
+        onChange={(event) => change([...locations, { repository: event.currentTarget.value, path: "" }])}>
+        <option disabled value="">{text("projects.select")}</option>
+        {available.map(({ repository }) => <option key={repository} value={repository}>{repository}</option>)}
+      </select>
+    </SettingsRow>
+    {locations.map(({ repository, path }, index) => {
+      const field = `${id}-${index}`;
+      const report = reports?.find((item) => item.repository === repository && item.path === path.trim());
+      const problem = report?.problem;
+      const unsupported = machine.online && reports === undefined;
+      const status = unsupported ? text("machine.locations.unsupported")
+        : problem === "not-absolute" ? text("machine.storage.not-absolute")
+        : problem ? text(`machine.locations.${problem}`)
+        : report ? text("machine.locations.valid") : text("machine.locations.pending");
+      return <SettingsRow key={repository} title={repository} labelFor={field} className="settings-field-row"
+        description={path && <span id={`${field}-status`} className={problem || unsupported ? "ui-field-error" : undefined}>{status}</span>}>
+        <input id={field} className="ui-input mono settings-wide-input" data-size="sm" value={path} required
+          onChange={(event) => change(locations.map((item, position) => position === index ? { repository, path: event.currentTarget.value } : item))}
+          maxLength={4096} spellCheck={false} autoComplete="off" disabled={saving}
+          aria-describedby={path ? `${field}-status` : undefined} aria-invalid={problem ? true : undefined} />
+        <IconButton label={text("machine.locations.remove", { repository })} disabled={saving}
+          onClick={() => change(locations.filter((item) => item.repository !== repository))}><Icon name="x" /></IconButton>
+      </SettingsRow>;
+    })}
+  </>;
+}
+
+function MachineStorage({ machine, repositories, actions, now }: { readonly machine: MachineStatus; readonly repositories: Repositories; readonly now: number; readonly actions: SettingsActions }) {
   const id = useId();
   const [draft, setDraft] = useState<StorageSettings>({});
   const [saving, setSaving] = useState(false);
@@ -182,10 +227,15 @@ function MachineStorage({ machine, actions, now }: { readonly machine: MachineSt
   const [threshold, setThreshold] = useState<string>();
   const saved = configured.cleanupGiB ?? defaultCleanupGiB;
   const parsed = CleanupGiB.safeParse(Number(threshold ?? saved));
-  const changed = (threshold !== undefined && Number(threshold) !== saved) || storageFolders.some((folder) => draft[folder] !== undefined && draft[folder]?.trim() !== (configured[folder] ?? ""));
+  const locations = draft.repositoryLocations ?? configured.repositoryLocations ?? [];
+  const normalized = locations.map(({ repository, path }) => ({ repository, path: path.trim() }));
+  const valid = parsed.success && normalized.every(({ path }) => path.length > 0);
+  const changed = JSON.stringify(normalized) !== JSON.stringify(configured.repositoryLocations ?? []) ||
+    (threshold !== undefined && Number(threshold) !== saved) || storageFolders.some((folder) => draft[folder] !== undefined && draft[folder]?.trim() !== (configured[folder] ?? ""));
   const save = async () => {
-    if (!changed || saving || !parsed.success) return;
+    if (!changed || saving || !valid) return;
     const storage = { ...configured };
+    if (draft.repositoryLocations) storage.repositoryLocations = normalized;
     if (threshold !== undefined) storage.cleanupGiB = parsed.data;
     for (const folder of storageFolders) {
       const value = (draft[folder] ?? configured[folder] ?? "").trim();
@@ -228,7 +278,7 @@ function MachineStorage({ machine, actions, now }: { readonly machine: MachineSt
         {storageFolders.map((folder) => {
           const reported = machine.report?.storage?.[folder];
           const field = `${id}-${folder}`;
-          return <SettingsRow key={folder} title={text(`machine.storage.${folder}`)} labelFor={field} className="settings-field-row"
+          return <Fragment key={folder}><SettingsRow title={text(`machine.storage.${folder}`)} labelFor={field} className="settings-field-row"
             description={reported?.problem === undefined ? undefined : <span className="ui-field-error" id={`${field}-problem`}>{text(`machine.storage.${reported.problem}`)}</span>}>
             <input className="ui-input mono settings-wide-input" data-size="sm" id={field}
               value={draft[folder] ?? configured[folder] ?? ""} placeholder={reported?.path}
@@ -236,15 +286,18 @@ function MachineStorage({ machine, actions, now }: { readonly machine: MachineSt
               maxLength={4096} spellCheck={false} autoComplete="off" disabled={saving}
               aria-describedby={reported?.problem === undefined ? undefined : `${field}-problem`}
               aria-invalid={reported?.problem === undefined ? undefined : true} />
-          </SettingsRow>;
+          </SettingsRow>
+          {folder === "projectsDir" && <RepositoryLocations machine={machine} repositories={repositories} locations={locations}
+            saving={saving} change={(repositoryLocations) => setDraft({ ...draft, repositoryLocations })} />}
+          </Fragment>;
         })}
       </ItemGroup>
     </form>
-    <PendingChanges dirty={changed} busy={saving} disabled={!parsed.success} reset={() => { setDraft({}); setThreshold(undefined); }} save={() => void save()} />
+    <PendingChanges dirty={changed} busy={saving} disabled={!valid} reset={() => { setDraft({}); setThreshold(undefined); }} save={() => void save()} />
   </SettingsSection>;
 }
 
-function MachineDetail({ machine, tickets, actions, page, now }: { readonly machine: MachineStatus; readonly tickets: readonly Ticket[]; readonly actions: SettingsActions; readonly page: PageContext; readonly now: number }) {
+function MachineDetail({ machine, repositories, tickets, actions, page, now }: { readonly machine: MachineStatus; readonly repositories: Repositories; readonly tickets: readonly Ticket[]; readonly actions: SettingsActions; readonly page: PageContext; readonly now: number }) {
   useDetailTitle(machine.name);
   const [step, setStep] = useState<"idle" | "armed" | "sending">("idle");
   const slots = slotsOf(machine);
@@ -327,7 +380,7 @@ function MachineDetail({ machine, tickets, actions, page, now }: { readonly mach
         )}
       </ItemGroup>
     </SettingsSection>
-    <MachineStorage key={machine.name} machine={machine} actions={actions} now={now} />
+    <MachineStorage key={machine.name} machine={machine} repositories={repositories} actions={actions} now={now} />
     <SettingsSection>
       <ItemGroup>
         <SettingsRow title={text("machine.revokeTitle")} description={step !== "idle" && running > 0 ? <span className="ui-field-error" role="alert">{text("machine.runningTickets", { count: running, name: machine.name })}</span> : text("machine.revokeHelp")}>
@@ -435,7 +488,7 @@ export function MachinesPage({ settings, tickets, actions, page, detail, now }: 
 }) {
   if (detail === newMachine) return <AddMachine machines={settings.machines} actions={actions} />;
   const machine = detail === undefined ? undefined : settings.machines.find((item) => item.name === detail);
-  if (machine !== undefined) return <MachineDetail key={machine.name} machine={machine} tickets={tickets} actions={actions} page={page} now={now} />;
+  if (machine !== undefined) return <MachineDetail key={machine.name} machine={machine} repositories={settings.repositories} tickets={tickets} actions={actions} page={page} now={now} />;
   return <>
     <MachineList settings={settings} page={page} now={now} />
     <MachineLoadFields limits={settings.machineLoad ?? defaultMachineLoadSettings} actions={actions} />

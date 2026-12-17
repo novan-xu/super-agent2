@@ -500,7 +500,8 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     }).id;
   };
   hub.machines.add({ name: "mac-mini", accessClientId: "layout.access", system: "macos" });
-  hub.runners.setStorage("mac-mini", { projectsDir: "/Users/demo/Projects", artifactsDir: "/Volumes/Workspace/Artifacts" });
+  const repositoryLocations = [{ repository: repositories[0], path: "/Users/demo/dev/garden-notes" }];
+  hub.runners.setStorage("mac-mini", { projectsDir: "/Users/demo/Projects", artifactsDir: "/Volumes/Workspace/Artifacts", repositoryLocations });
   const machine = hub.machines.get("mac-mini");
   if (machine === undefined) throw new Error("Could not seed the layout machine");
   const link = hub.runners.attach(machine, {
@@ -517,6 +518,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     machineChat: true,
     storage: {
       projectsDir: { path: "/Users/demo/Projects" }, artifactsDir: { path: "/Volumes/Workspace/Artifacts" },
+      repositoryLocations,
       cleanup: { last: {
         at: now - 3600000, trigger: "low", thresholdGiB: 30, before: 24 * 2 ** 30, after: 38 * 2 ** 30,
         targets: [

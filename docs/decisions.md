@@ -5768,3 +5768,12 @@ Assuming a valid account from the installed executable could route a job to a si
   Using the pins on the editing device preserves the list the owner just arranged.
 - **Other options** Keep local pins device-specific or combine every device’s pins as each device reconnects.
   Combining pins could restore projects the owner removed elsewhere.
+
+## 2026-12-17 — Repository locations on existing machines (#730)
+
+- **Chosen** On upgrade, add `C:\dev\island-currents` for `Island-Exterior-Fabricators/island-currents` to the existing active `pc` registration once.
+  Keep its saved storage preferences and use its usual folder defaults when it has none.
+- **Why** The owner's Windows machine needs this checkout even if its storage settings have already been saved.
+  A one-time change lets the owner remove the location permanently and leaves other machines alone.
+- **Other options** A default for new machines named `pc` would miss saved settings and affect unrelated installations.
+  Manual setup after deployment would leave a window for new work to use the old copy.
