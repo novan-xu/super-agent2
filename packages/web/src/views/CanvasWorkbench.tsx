@@ -7,6 +7,7 @@ import { BoardWork, Files } from "./BoardWork.js";
 import { Menu, MenuItem } from "../ui/Menu.js";
 import { canStartCard } from "../live/choice.js";
 import { ticketPhase } from "../live/phase.js";
+import { isWorkbenchHistoryTicket } from "../live/tickets.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
@@ -85,8 +86,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   const chains = [...canvas.running, ...canvas.waits, ...canvas.ready, ...canvas.later];
   const groups = Map.groupBy(chains, (items) => ticketProject(items.find((item) => !item.reference)!.ticket));
   const scoped = [...new Map([...(props.board?.deliveries ?? []), ...(props.recent ?? []), ...all].map((ticket) => [ticket.id, ticket])).values()].filter((ticket) => belongs(repository, ticketProject(ticket)));
-  const done = scoped.filter((ticket) => !ticket.lane && !ticket.closingBatch && !members.has(ticket.id)
-    && (ticket.workstream ? !isOpenTicket(ticket.state) : isDoneTicket(ticket.state)));
+  const done = scoped.filter((ticket) => !ticket.lane && !ticket.closingBatch && !members.has(ticket.id) && isWorkbenchHistoryTicket(ticket));
   const locals = Map.groupBy(scoped.filter((ticket) => ticket.workstream && isOpenTicket(ticket.state)), (ticket) => ticket.project!);
   useEffect(() => {
     if (focus === null || !waiting.known) return;

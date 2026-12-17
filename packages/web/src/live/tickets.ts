@@ -34,15 +34,19 @@ function withReview(reviews: readonly TicketReviewCount[], ticket: Ticket): read
   return count === 0 ? rest : [...rest, { ticket: ticket.id, count }].sort((a, b) => a.ticket - b.ticket);
 }
 
+export function isWorkbenchHistoryTicket(ticket: Ticket): boolean {
+  return isDoneTicket(ticket.state) || (!!ticket.workstream && ticket.state === "stopped");
+}
+
 export function receiveTickets(tickets: readonly Ticket[], reviews: readonly TicketReviewCount[] = [], recent: readonly Ticket[] = []): TicketsState {
-  return { known: true, open: ordered(tickets), reviews, recent: recent.filter((ticket) => isDoneTicket(ticket.state)) };
+  return { known: true, open: ordered(tickets), reviews, recent: recent.filter(isWorkbenchHistoryTicket) };
 }
 
 export function receiveTicket(state: TicketsState, ticket: Ticket): TicketsState {
   const reviews = withReview(state.reviews, ticket);
   const before = state.open.find((entry) => entry.id === ticket.id);
   if (before !== undefined && before.updatedAt > ticket.updatedAt) return state;
-  if (isDoneTicket(ticket.state) && isInHistory(ticket)) {
+  if (isWorkbenchHistoryTicket(ticket) && isInHistory(ticket)) {
     const previous = state.recent?.find((entry) => entry.id === ticket.id);
     if (previous === undefined && before === undefined) return reviews === state.reviews ? state : { ...state, reviews };
     if (previous !== undefined && previous.updatedAt >= ticket.updatedAt && reviews === state.reviews) return state;

@@ -33,6 +33,15 @@ describe("the open tickets", () => {
     expect(receiveTickets([], [], [done]).recent).toEqual([done]);
   });
 
+  it("keeps stopped local work in history on updates and reconnects", () => {
+    const local = ticket(1, { form: "task", repository: null, project: "local:garden", workstream: "beds", state: "working" });
+    const stopped = { ...local, state: "stopped" as const, endedAt: 5000, updatedAt: 5000 };
+    const state = receiveTicket(receiveTickets([local]), stopped);
+    expect(state.open).toEqual([]);
+    expect(state.recent).toEqual([stopped]);
+    expect(receiveTickets([], [], [stopped, ticket(2, { state: "stopped" })]).recent).toEqual([stopped]);
+  });
+
   it("drop a ticket that finishes", () => {
     const state = receiveTicket(receiveTickets([ticket(1), ticket(2)]), ticket(1, { state: "stopped", updatedAt: 9000 }));
     expect(ids(state)).toEqual([2]);
