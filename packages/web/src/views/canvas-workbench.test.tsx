@@ -43,14 +43,30 @@ describe("workbench canvas", () => {
     expect(dailyView).not.toContain("工作 9");
   });
 
-  it("keeps all stages of one local workstream in a single row", () => {
+  it("keeps only open stages and their files in each local workstream row", () => {
     const project = "local:garden";
     const task = { form: "task", kind: "operation", repository: null, project, workstream: "beds" } as const;
     const tickets = [ticket(9, { ...task, state: "working" }), ticket(10, task), ticket(11, { ...task, workstream: "trees" })];
     const recent = [ticket(8, { ...task, state: "delivered" })];
-    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} recent={recent} repository={project} />);
+    const work = [{ id: 8, update: null, files: ["old.pdf"] }, { id: 9, update: null, files: ["draft.pdf"] }];
+    const board = { type: "board" as const, batches: [], deliveries: [], work };
+    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={tickets} recent={recent} board={board} repository={project} />);
     expect(html.match(/wb-stream/g)).toHaveLength(2);
-    expect(html).toMatch(/local:garden.*beds.*工作 9.*工作 10.*trees.*工作 11.*历史.*工作 8/);
+    const [active, history] = html.split("<details");
+    expect(active).toMatch(/local:garden.*beds.*工作 9.*工作 10.*draft.pdf.*data-state="working".*trees.*工作 11/);
+    expect(active).not.toMatch(/工作 8|old.pdf/);
+    expect(history).toMatch(/历史.*工作 8.*download="old.pdf"/);
+  });
+
+  it("hides the local project panel when every task is delivered or stopped", () => {
+    const project = "local:garden";
+    const task = { form: "task", kind: "operation", repository: null, project, workstream: "beds" } as const;
+    const deliveries = [ticket(8, { ...task, state: "delivered" })];
+    const board = { type: "board" as const, batches: [], deliveries, work: [] };
+    const recent = [ticket(9, { ...task, state: "stopped" })];
+    const html = renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} recent={recent} board={board} repository={project} />);
+    expect(html).not.toMatch(/local-work|wb-stream/);
+    expect(html).toMatch(/<details class="board-panel board-history">.*历史.*工作 8.*工作 9/);
   });
 
   it("scopes work to a repository or daily tickets", () => {
