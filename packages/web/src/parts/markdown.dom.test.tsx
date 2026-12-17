@@ -79,3 +79,52 @@ it("selects a temporary field without the Clipboard API and restores focus", asy
     Reflect.deleteProperty(document, "execCommand");
   }
 });
+
+it("keeps open fences as code and displays a closed SVG only as an image", async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script></svg>';
+  const render = async (value: string) => act(async () => root.render(<Markdown text={value} />));
+  await render("~~~~mermaid\nflowchart LR\nA-->B\n~~~");
+  expect(host.querySelector("code")?.textContent).toContain("A-->B");
+  expect(host.querySelector("img")).toBeNull();
+  await render("~~~svg\n" + svg + "\n~~~\n\nAfter");
+  expect(host.querySelector(".diagram-preview img")?.getAttribute("src")).toContain("data:image/svg+xml");
+  expect(host.querySelector("script,svg[onload]")).toBeNull();
+  await click(text("transfer.copy"));
+  expect(writeText).toHaveBeenCalledWith(svg);
+  const toggle = host.querySelector<HTMLButtonElement>(".markdown-header button")!;
+  await act(async () => toggle.click());
+  expect(host.querySelector("code")?.textContent).toBe(svg);
+  await act(async () => toggle.click());
+  expect(host.querySelector(".diagram-preview")).toBeTruthy();
+  await render("~~~svg\n" + "字".repeat(70000) + "\n~~~\n\nAfter");
+  expect(host.textContent).toContain(text("markdown.failed"));
+  expect(host.querySelector("p")?.textContent).toBe("After");
+});
+
+it("loads Mermaid only after the fence closes and keeps the diagram across later chunks", async () => {
+  const initialize = vi.fn();
+  const render = vi.fn(async () => ({ svg: '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
+  const load = vi.fn(() => ({ default: { initialize, render } }));
+  vi.doMock("mermaid", load);
+  try {
+    const code = "flowchart LR\nA-->B";
+    const update = async (suffix: string) => act(async () => {
+      root.render(<Markdown text={"~~~mermaid\n" + code + suffix} />);
+    });
+    await update("");
+    expect(host.querySelector("code")?.textContent).toBe(code);
+    expect(load).not.toHaveBeenCalled();
+    await update("\n~~~");
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+      expect(host.querySelector(".diagram-preview")).toBeTruthy();
+    });
+    expect(initialize).toHaveBeenCalledWith(expect.objectContaining({ securityLevel: "strict", startOnLoad: false, htmlLabels: false }));
+    await update("\n~~~\n\nLater");
+    expect(render).toHaveBeenCalledTimes(1);
+    await click(text("transfer.copy"));
+    expect(writeText).toHaveBeenCalledWith(code);
+  } finally {
+    vi.doUnmock("mermaid");
+  }
+});

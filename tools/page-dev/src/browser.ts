@@ -1201,6 +1201,32 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
   });
 }
 
+async function checkDiagrams(page: Page) {
+  const message = page.locator(".msg-text").filter({ has: page.locator("table") }).first();
+  const images = message.locator(".diagram-preview img");
+  await images.nth(1).waitFor();
+  await message.locator(".markdown-code").filter({ hasText: "invalid diagram" }).getByText("无法渲染图表").waitFor();
+  await images.evaluateAll(async elements => {
+    for (const image of elements as HTMLImageElement[]) {
+      await image.decode();
+      if (image.width > image.closest(".msg-text")!.clientWidth) throw new Error("Diagram overflows its message");
+    }
+    if (document.body.dataset["unsafe"] || document.querySelector('.msg-text a[href^="javascript:"]')) throw new Error("Active diagram content");
+  });
+  const original = await images.first().getAttribute("src");
+  const theme = await page.evaluate(() => document.documentElement.dataset["theme"]);
+  await page.evaluate(() => { document.documentElement.dataset["theme"] = document.documentElement.dataset["theme"] === "light" ? "dark" : "light"; });
+  await page.waitForFunction(src => document.querySelector<HTMLImageElement>(".diagram-preview img")?.src !== src, original);
+  await images.first().evaluate(image => (image as HTMLImageElement).decode());
+  await page.evaluate(value => { document.documentElement.dataset["theme"] = value; }, theme);
+  await images.first().click();
+  const dialog = page.locator(".diagram-dialog[open]");
+  await dialog.getByText("放大").click();
+  if (!await dialog.locator(".fv-body").evaluate(body => body.scrollWidth > body.clientWidth)) throw new Error("Diagram cannot scroll");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+}
+
 async function checkStreamFade(page: Page): Promise<string[]> {
   return page.locator(".conv-main > .stream").first().evaluate(async (stream) => {
     const frame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -2518,6 +2544,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       })());
     }
     if (mode.kind === "check" && name === "code") {
+      await previewStep("Diagram check failed", checkDiagrams(page));
       const chain = page.locator(".conversation-chains").first();
       await chain.scrollIntoViewIfNeeded();
       await checkStartActions(page, ".conversation-chains .conversation-chain-row .start-actions");
