@@ -5768,3 +5768,17 @@ Assuming a valid account from the installed executable could route a job to a si
   Using the pins on the editing device preserves the list the owner just arranged.
 - **Other options** Keep local pins device-specific or combine every device’s pins as each device reconnects.
   Combining pins could restore projects the owner removed elsewhere.
+
+## 2026-12-17 — Command completion and local update deadlines (#731)
+
+- **Chosen** Keep the shell's exit status and drain its output until the pipes close or two seconds pass after exit.
+  Report possible missing output when the drain expires and leave background programs running.
+  During shutdown, stop command trees immediately and mark unresponsive executions interrupted after ten seconds.
+  Once local workers are idle, allow running commands up to two minutes to finish before requesting a restart.
+  Held commands survive the restart.
+  If the hub still runs 45 seconds after requesting the staged update, the launcher stops its process tree and waits for exit before starting the pending build.
+- **Why** A background server can inherit pipe handles and outlive the shell that launched it.
+  The deadlines preserve trailing output and give ordinary work time to finish while keeping a stuck command from blocking an update.
+- **Other options** Closing pipes on exit can lose buffered output.
+  Killing every descendant on normal exit can stop a server the command was asked to start.
+  Waiting indefinitely for running commands can prevent a restart even when all workers are idle.

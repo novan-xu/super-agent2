@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { shellInvocation } from "@super-agent2/programs";
+import { killProcessTree, shellInvocation } from "@super-agent2/programs";
 import type { OutputStream } from "@super-agent2/protocol";
 import { accountTokenVariable, isAdminKeyVariable } from "./credentials.js";
 
@@ -96,13 +96,6 @@ function watch(child: ChildProcess, sink: OutputSink): Promise<ExecutionEnd> {
   });
 }
 
-function exited(child: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    child.once("close", () => resolve());
-    child.once("error", () => resolve());
-  });
-}
-
 function stopTree(child: ChildProcess, platform: NodeJS.Platform): Promise<void> {
   const pid = child.pid;
   if (pid === undefined) {
@@ -110,8 +103,7 @@ function stopTree(child: ChildProcess, platform: NodeJS.Platform): Promise<void>
   }
   if (platform === "win32") {
     if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-    const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5_000 });
-    return exited(killer);
+    return killProcessTree(pid, platform);
   }
   try {
     process.kill(-pid, "SIGKILL");

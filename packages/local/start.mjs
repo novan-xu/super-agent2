@@ -5,10 +5,11 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const checkout = resolve(fileURLToPath(new URL("../../", import.meta.url)));
-const built = ["local/dist/main.js", "local/dist/runner-process.js", "brain/dist/index.js", "hub/dist/index.js", "runner/dist/index.js", "programs/dist/index.js", "web/dist/index.html"];
+const built = ["local/dist/main.js", "local/dist/runner-process.js", "brain/dist/index.js", "hub/dist/index.js", "runner/dist/index.js", "programs/dist/index.js", "programs/dist/tree.js", "web/dist/index.html"];
 const missing = built.filter((path) => !existsSync(join(checkout, "packages", path)));
 
 async function launch() {
+  const { killProcessTree } = await import("../programs/dist/tree.js");
   const { stateFolder } = await import("./dist/settings.js");
   const home = stateFolder(process.env);
   const { holdPresence } = await import("./dist/presence.js");
@@ -43,19 +44,32 @@ async function launch() {
       const entry = join(runtime, "packages", "local", "dist", "main.js");
       let ready = false;
       let problem;
-      child = fork(entry, next === undefined ? [checkout] : [checkout, next], { stdio: ["inherit", "inherit", "inherit", "ipc"], windowsHide: true, execArgv: [] });
-      child.on("message", (message) => {
-        if (next === undefined || message?.localBuildReady !== next || ready) return;
+      const current = fork(entry, next === undefined ? [checkout] : [checkout, next], { stdio: ["inherit", "inherit", "inherit", "ipc"], windowsHide: true, execArgv: [] });
+      child = current;
+      let deadline;
+      current.on("message", (message) => {
+        if (current !== child) return;
         try {
+          if (typeof message?.localRestart === "string" && deadline === undefined && (next === undefined || ready)) {
+            if (message.localRestart !== readCommit(pending)) return;
+            deadline = setTimeout(async () => {
+              if (current.exitCode !== null || current.signalCode !== null) return;
+              process.stderr.write("The local edition did not exit for its update. Stopping its process tree.\n");
+              await killProcessTree(current.pid);
+              if (current.exitCode === null && current.signalCode === null) current.kill("SIGKILL");
+            }, 45_000);
+            return;
+          }
+          if (next === undefined || message?.localBuildReady !== next || ready) return;
           renameSync(pending, active);
           ready = true;
-          if (child.connected) child.send({ localBuildConfirmed: next, previous }, (error) => { if (error && child.connected) child.disconnect(); });
+          if (current.connected) current.send({ localBuildConfirmed: next, previous }, (error) => { if (error && current.connected) current.disconnect(); });
         } catch (error) {
           problem = error;
-          if (child.connected) child.disconnect();
+          if (current.connected) current.disconnect();
         }
       });
-      const [code] = await once(child, "exit");
+      const [code] = await once(current, "exit").finally(() => clearTimeout(deadline));
       child = undefined;
       if (stopping) return;
       if (next !== undefined && !ready) {
