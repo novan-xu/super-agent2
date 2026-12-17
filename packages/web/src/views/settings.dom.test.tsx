@@ -150,10 +150,10 @@ it("adds, validates, edits and clears a checkout without changing other machine 
   };
   await show(route, settingsSnapshot({ repositories, machines: [{ ...machine, report, storage: { ...storage, repositoryLocations: [location] } }] }), actions);
   expect(path().getAttribute("aria-invalid")).toBe("true");
-  expect(host.textContent).toContain(text("machine.locations.wrong-origin"));
+  expect(host.textContent).toContain(`origin ≠ ${location.repository}`);
   await type(path(), "/fixed");
-  expect(host.textContent).not.toContain(text("machine.locations.wrong-origin"));
-  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("machine.locations.remove", location)}"]`)!.click());
+  expect(host.textContent).not.toContain(`origin ≠ ${location.repository}`);
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${text("flows.setting.remove", { label: location.repository })}"]`)!.click());
   await frame();
   await act(async () => barButton(text("settings.save")).click());
   expect(actions.setMachineStorage).toHaveBeenLastCalledWith("mac", { ...storage, repositoryLocations: [] });

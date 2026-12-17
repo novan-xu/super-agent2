@@ -188,7 +188,7 @@ function RepositoryLocations({ machine, repositories, locations, change, saving 
   const available = repositories.filter(({ repository }) => !repositoryLocation({ repositoryLocations: locations }, repository));
   const reports = machine.report?.storage?.repositoryLocations;
   return <>
-    <SettingsRow title={text("machine.locations")} labelFor={id} className="settings-field-row">
+    <SettingsRow title={text("settings.section.repositories") + text("flows.folder")} labelFor={id} className="settings-field-row">
       <select id={id} className="ui-native-select settings-modal-select settings-wide-input" data-size="sm" value=""
         disabled={saving || !available.length || locations.length >= 100}
         onChange={(event) => change([...locations, { repository: event.currentTarget.value, path: "" }])}>
@@ -201,17 +201,18 @@ function RepositoryLocations({ machine, repositories, locations, change, saving 
       const report = reports?.find((item) => item.repository === repository && item.path === path.trim());
       const problem = report?.problem;
       const unsupported = machine.online && reports === undefined;
-      const status = unsupported ? text("machine.locations.unsupported")
-        : problem === "not-absolute" ? text("machine.storage.not-absolute")
-        : problem ? text(`machine.locations.${problem}`)
-        : report ? text("machine.locations.valid") : text("machine.locations.pending");
-      return <SettingsRow key={repository} title={repository} labelFor={field} className="settings-field-row"
+      const status = unsupported ? text("flows.sync.unsupported", { peer: machine.name })
+        : problem === "wrong-origin" ? `origin ≠ ${repository}`
+        : problem === "not-checkout" ? `Git ${text("loop.failure.check")}`
+        : problem ? text(`flows.problem.${problem}`)
+        : report ? text("flows.valid") : text("verification.wait.check");
+      return <SettingsRow key={repository} title={<span className="settings-row-id">{repository}</span>} labelFor={field} className="settings-field-row"
         description={path && <span id={`${field}-status`} className={problem || unsupported ? "ui-field-error" : undefined}>{status}</span>}>
         <input id={field} className="ui-input mono settings-wide-input" data-size="sm" value={path} required
           onChange={(event) => change(locations.map((item, position) => position === index ? { repository, path: event.currentTarget.value } : item))}
           maxLength={4096} spellCheck={false} autoComplete="off" disabled={saving}
           aria-describedby={path ? `${field}-status` : undefined} aria-invalid={problem ? true : undefined} />
-        <IconButton label={text("machine.locations.remove", { repository })} disabled={saving}
+        <IconButton label={text("flows.setting.remove", { label: repository })} disabled={saving}
           onClick={() => change(locations.filter((item) => item.repository !== repository))}><Icon name="x" /></IconButton>
       </SettingsRow>;
     })}
