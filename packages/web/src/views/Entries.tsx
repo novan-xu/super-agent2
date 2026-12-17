@@ -2,7 +2,7 @@ import { CopyButton } from "../parts/CopyButton.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { UiScreenshots } from "./UiScreenshots.js";
 import { useFilePreview } from "../parts/FilePreview.js";
-import { text } from "@super-agent2/catalog";
+import { kindOf, text } from "@super-agent2/catalog";
 import { type ConversationEntry, type DeliveryEntry, type NoticeEntry, type OwnerEntry, type TextEntry, type Turn } from "@super-agent2/protocol";
 import { cardAddress, pagePath, ticketAddress } from "../parts/app-path.js";
 import { memo, useState, type ReactNode } from "react";
@@ -115,6 +115,16 @@ export interface DeliveryBodyProps {
 export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, at, text: body, report = null, files, topic, action }: DeliveryBodyProps) {
   const preview = useFilePreview();
   const viewFiles = files.map(file => ({ ...file, mime: "", url: ticketFilePath(ticket, file.name) }));
+  const images = viewFiles.filter(file => ["image", "vector"].includes(kindOf(file)));
+  const others = viewFiles.filter(file => !images.includes(file));
+  const link = (file: typeof viewFiles[number]) => ({
+    href: file.url, download: file.name, title: file.name,
+    onClick: (event: React.MouseEvent) => {
+      if (preview === undefined) return;
+      event.preventDefault();
+      preview(viewFiles, viewFiles.indexOf(file));
+    },
+  });
   const message = body ?? report;
   const actions = <>{action}{message && <CopyButton source={message} />}</>;
   const content = message === null ? null : (
@@ -131,10 +141,18 @@ export const DeliveryBody = memo(function DeliveryBody({ ticket, light, title, a
         {light === true && content !== null ? null : actions}
       </div>
       {light === true && content !== null ? <div className="chat-message-row"><div className="chat-actions">{actions}</div>{content}</div> : content}
-      {files.length === 0 ? null : (
+      {images.length > 0 && <div className="msg-files delivery-images">
+        {images.slice(0, 4).map(file => (
+          <a key={file.name} className="att-image" {...link(file)}>
+            <img loading="lazy" src={file.url} alt={file.name} />
+          </a>
+        ))}
+        {images[4] && <a className="att-image delivery-more" {...link(images[4])}>{`+${images.length - 4}`}</a>}
+      </div>}
+      {others.length === 0 ? null : (
         <div className="msg-files">
-          {files.map((file, index) => (
-            <a onClick={event => { if (preview === undefined) return; event.preventDefault(); preview(viewFiles, index); }} key={file.name} className="z-badge z-badge-variant-secondary" href={ticketFilePath(ticket, file.name)} download={file.name}>
+          {others.map(file => (
+            <a key={file.name} className="z-badge z-badge-variant-secondary" {...link(file)}>
               <Icon name="clip" />
               {file.name}
               <span className="num">{sizeOf(file.size)}</span>

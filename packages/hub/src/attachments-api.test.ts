@@ -189,6 +189,11 @@ describe("attachments for the owner", () => {
     expect(served.headers.get("x-content-type-options")).toBe("nosniff");
     expect(served.headers.get("content-security-policy")).toBe("sandbox");
     expect(await served.text()).toBe("<script>alert(1)</script>");
+    const svg = await uploaded(running, "diagram.svg", Buffer.from("<svg/>"), "application/octet-stream");
+    const vector = await owner(running, `/api/attachments/${svg}`);
+    expect(vector.headers.get("content-type")).toBe("image/svg+xml");
+    expect(vector.headers.get("content-disposition")).toContain("attachment;");
+    expect(vector.headers.get("content-security-policy")).toBe("sandbox");
     const image = await uploaded(running, "照片.png", new Uint8Array([137, 80, 78, 71]), "image/png");
     const shown = await owner(running, `/api/attachments/${image}`);
     expect(shown.headers.get("content-type")).toBe("image/png");

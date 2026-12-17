@@ -106,7 +106,6 @@
   --icon-md: var(--openbot-icon-md);
   --icon-lg: var(--openbot-icon-lg);
   --rail-w: 300px;
-  --stream-max: var(--openbot-chat-marker-width);
   --ctl-h: var(--openbot-control-lg);
   --chat-font-scale: 1;
 }

@@ -149,6 +149,36 @@ async function showAttachments(attachments: readonly (typeof media)[keyof typeof
 const popup = () => host.querySelector<HTMLDialogElement>("dialog.media-popup");
 const attachment = (name: string) => [...host.querySelectorAll<HTMLAnchorElement>(".msg-files a[download], .att-image")].find((link) => link.title === name || link.textContent?.includes(name))!;
 
+it("opens delivery images in file order, including the first hidden image and mixed files", async () => {
+  const conversation = topics[1]!;
+  const files = ["one.png", "notes.txt", "two.svg", "three.jpg", "four.gif", "five.webp", "six.png"].map(name => ({ name, size: 42 }));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("Notes")));
+  await open(`/code/${conversation.id}`);
+  await act(async () => TestSocket.current.deliver({ type: "topic.detail", requested: conversation.id, conversation, turns: [], entries: [
+    { id: "delivery", kind: "delivery", conversation: conversation.id, seq: 1, at, turn: null, ticket: 42, files,
+      title: { en: "Plan", zh: "计划" }, report: null, text: `![diagram](/api/attachments/${media.image.id})` },
+  ] }));
+  const row = host.querySelector(".delivery-images")!;
+  expect([...row.querySelectorAll("img")].map(img => img.alt)).toEqual(["one.png", "two.svg", "three.jpg", "four.gif"]);
+  expect(row.querySelector("svg")).toBeNull();
+  expect(row.querySelector("img")?.getAttribute("loading")).toBe("lazy");
+  expect(attachment("notes.txt").classList.contains("z-badge")).toBe(true);
+  expect(attachment("five.webp").textContent).toBe("+2");
+  await act(async () => attachment("five.webp").click());
+  expect(popup()?.getAttribute("aria-label")).toBe("five.webp");
+  await act(async () => history.back());
+  await act(async () => attachment("one.png").click());
+  const body = popup()!.querySelector(".fv-body")!;
+  await act(async () => {
+    body.dispatchEvent(Object.assign(new Event("touchstart", { bubbles: true }), { touches: [{ clientX: 180, clientY: 100 }] }));
+    body.dispatchEvent(Object.assign(new Event("touchend", { bubbles: true }), { changedTouches: [{ clientX: 70, clientY: 105 }] }));
+  });
+  expect(popup()?.getAttribute("aria-label")).toBe("notes.txt");
+  await act(async () => history.back());
+  await act(async () => host.querySelector<HTMLImageElement>(".markdown-image")!.click());
+  expect(popup()?.querySelector(".fv-image")?.getAttribute("src")).toBe(`/api/attachments/${media.image.id}`);
+});
+
 async function resizableMediaStream() {
   let resizeStream: ((entries: { readonly target: Element }[]) => void) | undefined;
   vi.stubGlobal("ResizeObserver", class {

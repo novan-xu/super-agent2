@@ -308,7 +308,7 @@ export function App() {
       </FilePreviewProvider>
     </TicketPopup>}
     {standalone ? previewPage : null}
-    {media === undefined ? null : <MediaPopup view={media} select={(index) => showMedia({ files: media.files, index })} close={closeMedia} />}
+    {media === undefined ? null : <MediaPopup view={media} select={(index) => showMedia({ ...media, index })} close={closeMedia} />}
   </AnnotationHost></FeatureContext.Provider>;
 }
 

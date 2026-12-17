@@ -90,6 +90,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Answers submitted on a question card go straight to the worker.
 - Read `deployment.md` when filing work that needs deployment or when the owner asks to deploy.
 - When a worker delivers files, use `list_ticket_files` and `read_ticket_file` to inspect the key files against the owner's request before reporting or filing follow-up issues, especially for design and UI work.
+- When reporting delivered images, embed key ones with `![name](path)` using the exact `path` from `list_ticket_files`, or use `![name](/api/attachments/<id>)` for an owner's image.
   Say what you checked in the report.
 
 ## Personal apps
