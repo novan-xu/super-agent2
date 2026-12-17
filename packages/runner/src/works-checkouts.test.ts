@@ -102,11 +102,26 @@ describe("a worker on the runner", () => {
       expect(events(ticket).some(({ event }) => event.kind === "phase" && event.detail.includes(path) && event.detail.includes(tree))).toBe(true);
     }
     expect(await repo.must(["worktree", "list"], other)).toContain(task(64).branch);
+    works.receive({ type: "work.start", task: task(61, { attempt: 2 }) });
+    await works.idle();
+    expect(events(61, 2).some(({ event }) => event.kind === "phase" && event.detail.includes("Reusing the worktree"))).toBe(true);
+    const followUp = async (folder: number, ticket: number) => {
+      works.receive({ type: "work.stop", ticket: folder, save: false, remove: true });
+      await works.idle();
+      works.receive({ type: "work.start", task: task(ticket, {
+        folder, followUp: { workspaceOf: folder, fromCommit: null, resumeOriginal: false, takeoverNote: "Continue the work" },
+      }) });
+      await works.idle();
+    };
+    await followUp(61, 66);
+    expect(await repo.must(["worktree", "list"], path)).toContain(task(66).branch);
     storage.apply({});
     works.receive({ type: "work.start", task: task(65) });
     await works.idle();
     expect(await repo.must(["worktree", "list"], old)).toContain(task(65).branch);
     expect(await repo.must(["worktree", "list"], path)).toContain(task(62).branch);
+    await followUp(62, 67);
+    expect(await repo.must(["worktree", "list"], old)).toContain(task(67).branch);
   });
 
   it("reports invalid paths and refuses preparation even with a usable projects copy", async () => {

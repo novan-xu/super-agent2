@@ -11,6 +11,7 @@ export interface WorkPaths {
   readonly handback: string;
   readonly scratch?: string;
   readonly shared?: true;
+  readonly overridden?: true;
   readonly matchedByName?: { readonly origin: string | null };
   readonly artifacts?: ArtifactFolder;
 }
@@ -120,7 +121,7 @@ export async function pathsInProjects(
   return locks.with(`projects:${join(root, name.toLowerCase())}`, async () => {
     const agent = join(root, "_agent");
     ownedDirectory(agent);
-    if (override !== undefined) return sharedPaths(agent, override, ticket, paths);
+    if (override !== undefined) return sharedPaths(agent, override, ticket, { ...paths, overridden: true });
     const names = readdirSync(root, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.toLowerCase() !== "_agent")
       .map((entry) => entry.name)
