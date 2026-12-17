@@ -21,7 +21,7 @@ async function draw(code: string, light: boolean) {
     secure: ["secure", "securityLevel", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "htmlLabels", "theme", "dompurifyConfig"],
   });
   const container = document.createElement("div");
-  container.style.cssText = "position:fixed;visibility:hidden;pointer-events:none";
+  container.className = "diagram-measure";
   document.body.append(container);
   try {
     return (await mermaid.render("diagram" + ++serial, code, container)).svg;

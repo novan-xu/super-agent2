@@ -1213,6 +1213,16 @@ async function checkDiagrams(page: Page) {
     }
     if (document.body.dataset["unsafe"] || document.querySelector('.msg-text a[href^="javascript:"]')) throw new Error("Active diagram content");
   });
+  await images.first().evaluate((image: HTMLImageElement) => {
+    const svg = new DOMParser().parseFromString(decodeURIComponent(image.src.slice(image.src.indexOf(",") + 1)), "image/svg+xml");
+    const bounds = svg.querySelector("svg")!.viewBox.baseVal;
+    const last = Array.from(svg.querySelectorAll<SVGGElement>(".node")).find(node => node.textContent?.trim() === "Archive")!;
+    const position = last.transform.baseVal.consolidate()!.matrix;
+    const box = last.querySelector("rect")!;
+    const right = position.e + box.x.baseVal.value + box.width.baseVal.value;
+    const bottom = position.f + box.y.baseVal.value + box.height.baseVal.value;
+    if (right > bounds.x + bounds.width || bottom > bounds.y + bounds.height) throw new Error("Mermaid cropped the last flowchart node");
+  });
   const original = await images.first().getAttribute("src");
   const theme = await page.evaluate(() => document.documentElement.dataset["theme"]);
   await page.evaluate(() => { document.documentElement.dataset["theme"] = document.documentElement.dataset["theme"] === "light" ? "dark" : "light"; });
