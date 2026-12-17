@@ -467,7 +467,7 @@ describe("light tasks", () => {
     const data = await sharp({ create: { width: 2400, height: 600, channels: 4, background: "#6410ad50" } }).png().toBuffer();
     const file = { name, size: data.length, mediaType: "image/png" };
     const smallPng = await sharp({ create: { width: 24, height: 6, channels: 3, background: "#6410ad" } }).png().toBuffer();
-    const small = { name: "thumbnail.png", size: smallPng.length, mediaType: "image/png" };
+    const small = { name: "thumbnail (1).png", size: smallPng.length, mediaType: "image/png" };
     run.show(ticket.id, 1, { kind: "delivered", text: "Design ready.", files: [file, small], report });
     const early = turn(link, topic);
     const list = { ticket: reference };
@@ -482,7 +482,7 @@ describe("light tasks", () => {
     const followUp = hub.conversations.send(topic, "检查这个设计。", [], delivery.id)!;
     const review = turn(link, topic, [followUp.id]);
     expect(hub.conversations.readQuote(topic, delivery.id, 0)?.text).toContain(`task ticket ${reference}`);
-    expect(JSON.parse((await review.call("list_ticket_files", list)).text)).toEqual({ files: [{ ...file, attempt: 1 }, { ...small, attempt: 1 }], total: 2, nextOffset: null });
+    expect(JSON.parse((await review.call("list_ticket_files", list)).text)).toEqual({ files: [{ ...file, attempt: 1, path: `/api/tickets/${ticket.id}/files/design.png` }, { ...small, attempt: 1, path: `/api/tickets/${ticket.id}/files/thumbnail%20%281%29.png` }], total: 2, nextOffset: null });
     const thumbnail = await requestBrainToolContent(hub, "read_ticket_file", { ...list, name: small.name }, review.scope);
     expect(thumbnail).toMatchObject({ isError: false, content: [expect.anything(), { type: "image", mimeType: "image/png", data: smallPng.toString("base64") }] });
     const result = await requestBrainToolContent(hub, "read_ticket_file", read, review.scope);

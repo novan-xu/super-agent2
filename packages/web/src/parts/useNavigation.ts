@@ -227,6 +227,10 @@ export function useNavigation() {
     const file = files[index];
     if (file === undefined) return;
     if (!standalone && isMedia(file)) {
+      if (file.url.includes("/api/tickets/") && files.length > 1) {
+        showMedia({ files, index, delivery: true });
+        return;
+      }
       const gallery = files.filter(isMedia);
       showMedia({ files: gallery, index: gallery.indexOf(file) });
       return;

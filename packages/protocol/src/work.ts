@@ -33,6 +33,10 @@ export const filePartBytes = 8 * 1024 * 1024;
 
 const TextFiles = z.object({ en: z.string().min(1), zh: z.string().min(1) });
 
+export function ticketFileResource(ticket: number, name: string): string {
+  return `/api/tickets/${ticket}/files/${encodeURIComponent(name).replaceAll("(", "%28").replaceAll(")", "%29")}`;
+}
+
 export const DeliveryFileName = z
   .string()
   .regex(/^[^/\\:*?"<>|\u0000-\u001f]{1,120}$/u)
