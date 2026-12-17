@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { RepositoryName } from "./repositories.js";
 
 export const FolderPath = z.string().trim().min(1).max(4096).refine((path) => !/[\0\r\n]/.test(path));
 
@@ -40,13 +41,25 @@ export const RetiredFolders = z.object({
 });
 export type RetiredFolders = z.infer<typeof RetiredFolders>;
 
+const RepositoryLocation = z.strictObject({ repository: RepositoryName, path: FolderPath });
+export type RepositoryLocation = z.infer<typeof RepositoryLocation>;
+export const LocationProblem = z.enum(["not-absolute", "not-found", "not-checkout", "wrong-origin"]);
+export type LocationProblem = z.infer<typeof LocationProblem>;
+
 export const StorageSettings = z.strictObject({
+  repositoryLocations: z.array(RepositoryLocation).max(100).refine((locations) =>
+    new Set(locations.map(({ repository }) => repository.toLowerCase())).size === locations.length,
+    "Choose only one location per repository").optional(),
   cleanupEnabled: z.boolean().optional(),
   cleanupGiB: CleanupGiB.optional(),
   projectsDir: FolderPath.optional(),
   artifactsDir: FolderPath.optional(),
 });
 export type StorageSettings = z.infer<typeof StorageSettings>;
+
+export function repositoryLocation(settings: StorageSettings, repository: string) {
+  return settings.repositoryLocations?.find((location) => location.repository.toLowerCase() === repository.toLowerCase());
+}
 
 export const storageFolders = ["projectsDir", "artifactsDir"] as const;
 export type StorageFolder = (typeof storageFolders)[number];
@@ -57,6 +70,7 @@ export type StorageProblem = z.infer<typeof StorageProblem>;
 const FolderReport = z.object({ path: FolderPath, problem: StorageProblem.optional() });
 
 export const StorageReport = z.object({
+  repositoryLocations: z.array(RepositoryLocation.extend({ problem: LocationProblem.optional(), origin: RepositoryName.optional() })).max(100).optional(),
   cleanup: CleanupStatus.optional(),
   projectsDir: FolderReport,
   artifactsDir: FolderReport.extend({ reachable: z.boolean().optional() }),

@@ -12,11 +12,12 @@ import {
   WaitingList,
   type WorkEvent,
 } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { waitForState } from "./testing/commands.js";
 import { callBrainTool } from "./testing/brain-tools.js";
 import { z } from "zod";
 import type { CredentialSource } from "./credentials.js";
-import type { Hub } from "./hub.js";
+import type { Hub, HubOptions } from "./hub.js";
 import type { LocalInstallation } from "./task-tickets.js";
 import type { RunnerLink } from "./runners.js";
 import { chainChoicePath, chainStartPath } from "./server.js";
@@ -103,7 +104,7 @@ function connect(running: Hub, report: MachineReport): { readonly link: RunnerLi
   return { link, sent };
 }
 
-async function start(reports = [machine("pc"), machine("mac")], localInstallation?: LocalInstallation): Promise<Started> {
+async function start(reports = [machine("pc"), machine("mac")], localInstallation?: LocalInstallation, commands?: Pick<HubOptions, "targets" | "gate">): Promise<Started> {
   const running = await startTestHub({
     config: testConfig(dataDir),
     keySource: staticKeySource(keySet(key)),
@@ -112,6 +113,7 @@ async function start(reports = [machine("pc"), machine("mac")], localInstallatio
     forgeFetch: forge.fetch,
     gitHubBase: fakeGitHubBase,
     ...(localInstallation === undefined ? {} : { localInstallation }),
+    ...commands,
   });
   hub = running;
   const runners = new Map<string, { readonly link: RunnerLink; readonly sent: HubToRunner[] }>();
@@ -712,6 +714,48 @@ describe("building the local installation", () => {
   function notices(running: Hub, conversation: string): string {
     return JSON.stringify(running.database.connection.prepare("SELECT body FROM conversation_entries WHERE conversation_id = ? AND kind = 'notice' ORDER BY seq").all(conversation));
   }
+
+  it.each(["finishes", "keeps running", "is held"])("handles a hub command that %s during a local update", async (scenario) => {
+    const restarted: string[] = [];
+    const end = Promise.withResolvers<{ exitCode: number; signal: null }>();
+    const finish = () => end.resolve({ exitCode: 0, signal: null });
+    const { running, runners, conversation } = await start([machine("local")], installation(previous, (commit) => restarted.push(commit)), {
+      targets: [{ name: "hub", run: () => ({ ended: end.promise, stop: async () => finish() }) }],
+      gate: (_, control) => {
+        if (scenario !== "is held") return { kind: "allow" };
+        control.hold("Waiting for approval");
+        return new Promise(() => undefined);
+      },
+    });
+    running.taskTickets.ready();
+    const opened = await callBrainTool(running, "open_task_ticket", deploymentRequest, conversation);
+    expect(opened.isError, opened.text).toBe(false);
+    const build = running.tickets.list()[0]!;
+    await stated(running, [build]);
+    const card = (await cards(running))[0]!;
+    expect((await ownerPost(running, chainStartPath, { chains: [{ ticket: build.id, fingerprint: card.fingerprint }] })).status).toBe(202);
+    const { id } = running.commands.start({ target: "hub", command: "check" });
+    await waitForState(running.commands, id, scenario === "is held" ? "held" : "running");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const local = runners.get("local")!;
+      event(local.link, build.id, 1, { kind: "delivered", commit: target, text: null, files: [], report: build.summary });
+      await localTick(running);
+      if (scenario !== "is held") {
+        expect(restarted).toEqual([]);
+        if (scenario === "finishes") {
+          finish();
+          await running.commands.finished(id);
+        } else {
+          await vi.advanceTimersByTimeAsync(120_000);
+        }
+        await localTick(running);
+      }
+      expect(restarted).toEqual([target]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it.each(["target", "previous"])("requests one restart after active work drains and checks the %s commit after boot", async (boot) => {
     const restarted: string[] = [];

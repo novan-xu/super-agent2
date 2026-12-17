@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 
 function waitFor(command: string, args: readonly string[]): Promise<void> {
   return new Promise((resolve) => {
-    const child = spawn(command, [...args], { stdio: "ignore", windowsHide: true });
+    const child = spawn(command, [...args], { stdio: "ignore", windowsHide: true, timeout: 5_000 });
     child.once("close", () => resolve());
     child.once("error", () => resolve());
   });
@@ -42,7 +42,7 @@ export function descendantsOf(root: number, table: string): number[] {
 
 function processTable(): Promise<string> {
   return new Promise((resolve) => {
-    execFile("ps", ["-A", "-o", "pid=", "-o", "ppid="], { windowsHide: true }, (error, stdout) => resolve(error === null ? stdout : ""));
+    execFile("ps", ["-A", "-o", "pid=", "-o", "ppid="], { windowsHide: true, timeout: 5_000 }, (error, stdout) => resolve(error === null ? stdout : ""));
   });
 }
 

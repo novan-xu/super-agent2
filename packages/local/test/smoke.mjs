@@ -209,8 +209,13 @@ test("the pnpm local entry starts all parts, runs a worker and reopens the same 
   }
 });
 
-for (const successful of [true, false]) {
-  test(successful ? "the launcher relaunches and remembers a confirmed build" : "the launcher brings back its previous build when a staged build fails to start", async () => {
+for (const [scenario, name] of [
+  ["success", "the launcher relaunches and remembers a confirmed build"],
+  ["stuck", "the launcher stops a stuck hub after an update request and starts the pending build"],
+  ["failure", "the launcher brings back its previous build when a staged build fails to start"],
+]) {
+  test(name, async () => {
+    const successful = scenario !== "failure";
     const root = mkdtempSync(join(tmpdir(), "super-agent2-relaunch-"));
     const home = join(root, "state");
     const commit = "b".repeat(40);
@@ -222,11 +227,15 @@ for (const successful of [true, false]) {
       writeFileSync(file, code);
     };
     write(root, "package.json", '{"type":"module"}');
-    write(root, "packages/local/dist/settings.js", "export const stateFolder = (env) => env.SUPERAGENT2_HOME;");
+    write(root, "packages/local/dist/settings.js", `
+      export const stateFolder = (env) => env.SUPERAGENT2_HOME;
+      ${scenario === "stuck" ? "globalThis.setTimeout = (callback) => setImmediate(callback);" : ""}
+    `);
     write(root, "packages/local/dist/presence.js", "export const holdPresence = async () => async () => {};");
     for (const name of ["local/dist/runner-process.js", "brain/dist/index.js", "hub/dist/index.js", "runner/dist/index.js", "programs/dist/index.js", "web/dist/index.html"]) {
       write(root, `packages/${name}`, "");
     }
+    copyFileSync(new URL("../../programs/dist/tree.js", import.meta.url), join(root, "packages/programs/dist/tree.js"));
     write(root, "packages/local/dist/main.js", `
       import { existsSync, writeFileSync } from "node:fs";
       import { join } from "node:path";
@@ -238,6 +247,8 @@ for (const successful of [true, false]) {
         writeFileSync(checkpoint, "");
         writeFileSync(join(process.env.SUPERAGENT2_HOME, "local-build-pending.json"), JSON.stringify({ checkout: process.argv[2], commit: "${commit}" }));
         process.exitCode = 75;
+        process.send({ localRestart: "${commit}" });
+        if (${scenario === "stuck"}) setInterval(() => {}, 1000);
         process.disconnect();
       }
     `);
@@ -261,6 +272,7 @@ for (const successful of [true, false]) {
       running = launch(environment, launcher);
       if (successful) {
         assert.equal(await running.address(/^Running confirmed build (.*)$/), commit);
+        if (scenario === "stuck") assert.match(running.output, /Stopping its process tree/);
         assert.equal(JSON.parse(readFileSync(join(home, "local-build-active.json"), "utf8")).commit, commit);
         await running.close();
         running = launch(environment, launcher);

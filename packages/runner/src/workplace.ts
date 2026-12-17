@@ -11,6 +11,7 @@ export interface WorkPaths {
   readonly handback: string;
   readonly scratch?: string;
   readonly shared?: true;
+  readonly overridden?: true;
   readonly matchedByName?: { readonly origin: string | null };
   readonly artifacts?: ArtifactFolder;
 }
@@ -49,7 +50,8 @@ export const leftoverSuffix = "-unfinished";
 const locks = new Locks();
 
 export function withClone<T>(clone: string, body: () => Promise<T>): Promise<T> {
-  return locks.with(`checkout:${existsSync(clone) ? realpathSync(clone) : clone}`, body);
+  const key = process.platform === "win32" ? windowsPath(clone) : existsSync(clone) ? realpathSync(clone) : clone;
+  return locks.with(`checkout:${key}`, body);
 }
 
 export function withRepository<T>(repository: string, body: () => Promise<T>): Promise<T> {
@@ -93,6 +95,18 @@ export function taskFolderInProjects(projects: string, ticket: number): string {
   return folder;
 }
 
+function sharedPaths(agent: string, clone: string, ticket: number, paths: WorkPaths): WorkPaths {
+  const worktrees = join(agent, basename(clone));
+  ownedDirectory(worktrees);
+  return { ...paths, clone, worktree: join(worktrees, `t${ticket}`), shared: true };
+}
+
+export async function isCheckoutRoot(git: Git, candidate: string): Promise<boolean> {
+  if (!existsSync(join(candidate, ".git"))) return false;
+  const check = await git.run(["rev-parse", "--show-toplevel"], candidate);
+  return check.code === 0 && samePath(check.stdout.trim(), candidate);
+}
+
 export async function pathsInProjects(
   git: Git,
   remote: RemoteUrl,
@@ -100,13 +114,16 @@ export async function pathsInProjects(
   repository: string,
   ticket: number,
   paths: WorkPaths,
+  override?: string,
 ): Promise<WorkPaths> {
   const name = repository.split("/").at(-1)!;
   const url = remote(repository);
   const root = realpathSync(projects);
-  return locks.with(`projects:${join(root, name.toLowerCase())}`, async () => {
+  const key = process.platform === "win32" ? windowsPath(root) : root;
+  return locks.with(`projects:${join(key, name.toLowerCase())}`, async () => {
     const agent = join(root, "_agent");
     ownedDirectory(agent);
+    if (override !== undefined) return sharedPaths(agent, override, ticket, { ...paths, overridden: true });
     const names = readdirSync(root, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && entry.name.toLowerCase() !== "_agent")
       .map((entry) => entry.name)
@@ -125,8 +142,7 @@ export async function pathsInProjects(
       const folder = names.find((entry) => entry.toLowerCase() === name.toLowerCase());
       if (folder !== undefined) {
         const candidate = join(root, folder);
-        const check = existsSync(join(candidate, ".git")) ? await git.run(["rev-parse", "--show-toplevel"], candidate) : undefined;
-        if (check?.code !== 0 || !samePath(check.stdout.trim(), candidate)) throw new Error(`The projects folder contains ${candidate}, but it is not a Git checkout`);
+        if (!await isCheckoutRoot(git, candidate)) throw new Error(`The projects folder contains ${candidate}, but it is not a Git checkout`);
         const origin = await git.run(["config", "--local", "--get", "remote.origin.url"], candidate);
         matchedByName = { origin: origin.code === 0 ? origin.stdout.trim() : null };
         clone = candidate;
@@ -143,13 +159,11 @@ export async function pathsInProjects(
       }
       await git.must(["clone", "--origin", "origin", "--", url, clone], root);
     }
-    const worktrees = join(agent, basename(clone));
-    ownedDirectory(worktrees);
-    return { ...paths, clone, worktree: join(worktrees, `t${ticket}`), shared: true, ...(matchedByName === undefined ? {} : { matchedByName }) };
+    return sharedPaths(agent, clone, ticket, matchedByName === undefined ? paths : { ...paths, matchedByName });
   });
 }
 
-async function matchesOrigin(git: Git, checkout: string, url: string, repository: string | undefined): Promise<boolean> {
+export async function matchesOrigin(git: Git, checkout: string, url: string, repository: string | undefined): Promise<boolean> {
   for (const args of [["config", "--local", "--get", "remote.origin.url"], ["remote", "get-url", "origin"]]) {
     const result = await git.run(args, checkout);
     const origin = result.stdout.trim();

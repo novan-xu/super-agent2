@@ -3,13 +3,13 @@ import { closeSync, existsSync, fstatSync, mkdirSync, mkdtempSync, openSync, rea
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { limitedEnvironment, lowerPriority, shellInvocation, windowsPowerShell } from "@super-agent2/programs";
-import type { CancelCheck, CheckReply, CheckResult, RunCheck } from "@super-agent2/protocol";
+import { type CancelCheck, type CheckReply, type CheckResult, repositoryLocation, type RunCheck } from "@super-agent2/protocol";
 import { createGit, runProcess } from "./git.js";
 import type { HeavyJobs } from "./heavy-jobs.js";
 import type { Ledger } from "./ledger.js";
 import { findExecutable } from "./programs.js";
 import { killTree } from "./shell.js";
-import { ticketArtifacts, type StorageSelection } from "./storage.js";
+import { requiredCheckout, ticketArtifacts, type StorageSelection } from "./storage.js";
 import { existingProjectCheckout, gitHubRemote, type RemoteUrl, workPaths } from "./workplace.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
@@ -96,7 +96,9 @@ async function execute(request: RunCheck, options: ChecksOptions, signal: AbortS
     };
     const git = createGit((file, args, context) => runProcess(file, args, { ...context, signal }), env, gitProgram);
     const cached = workPaths(options.home, request.repository, request.ticket).clone;
-    const source = existsSync(join(cached, ".git")) ? cached : storage.projectsDir === undefined ? undefined
+    const location = repositoryLocation(storage, request.repository);
+    const source = location ? await requiredCheckout(git, location)
+      : existsSync(join(cached, ".git")) ? cached : storage.projectsDir === undefined ? undefined
       : await existingProjectCheckout(git, storage.projectsDir, request.repository);
     if (source === undefined) return { state: "unavailable", reason: "The repository has no checkout on this runner" };
 

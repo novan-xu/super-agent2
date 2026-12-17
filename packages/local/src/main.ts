@@ -38,6 +38,7 @@ async function main(): Promise<void> {
     if (shutdown.signal.aborted || !process.connected) throw new Error("The local launcher is stopping");
     stageRestart(home, checkout, commit);
     process.exitCode = 75;
+    process.send?.({ localRestart: commit }, (error) => { if (error) report(error.message); });
     shutdown.abort();
   };
   const loaded = loadConfig(environment);

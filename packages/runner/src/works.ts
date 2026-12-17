@@ -50,6 +50,7 @@ import {
   type GitHubAccount,
   type HubToRunner,
   type RunnerToHub,
+  repositoryLocation,
   type TaskAssignment,
   WorkEngine,
   type WorkEvent,
@@ -87,7 +88,7 @@ import { findExecutable } from "./programs.js";
 import { mergeEnvironment } from "./shell.js";
 import { replaceFile } from "./replace-file.js";
 import { screenshotTransferFolder, stageScreenshots } from "./screenshots.js";
-import { artifactsVariable, type StorageSelection, ticketArtifacts } from "./storage.js";
+import { artifactsVariable, requiredCheckout, type StorageSelection, ticketArtifacts } from "./storage.js";
 import { boundaryNote, cachedSandboxProbe, localWriteRoots, type SandboxProbe, writeEnforcement } from "./write-boundary.js";
 import { currentBranch, folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
 import { withFlowBuiltins } from "./distillation.js";
@@ -164,15 +165,20 @@ export interface Works {
 }
 
 function checkoutMatchNote(paths: WorkPaths): string {
-  return paths.matchedByName === undefined ? "" : `Matched checkout ${paths.clone} by folder name; origin: ${paths.matchedByName.origin ?? "not configured"}`;
+  if (paths.matchedByName === undefined) return paths.overridden ? `Source checkout: ${paths.clone}` : "";
+  return `Matched checkout ${paths.clone} by folder name; origin: ${paths.matchedByName.origin ?? "not configured"}`;
 }
 
-const WorkspaceLocation = z.object({ clone: z.string().min(1), worktree: z.string().min(1), scratch: z.string().min(1).optional(), shared: z.literal(true).optional(), matchedByName: z.object({ origin: z.string().nullable() }).optional() });
+const WorkspaceLocation = z.object({
+  clone: z.string().min(1), worktree: z.string().min(1), scratch: z.string().min(1).optional(),
+  shared: z.literal(true).optional(), overridden: z.literal(true).optional(),
+  matchedByName: z.object({ origin: z.string().nullable() }).optional(),
+});
 type WorkspaceLocation = z.infer<typeof WorkspaceLocation>;
 
 function locationOf(paths: WorkPaths): WorkspaceLocation {
-  const { clone, worktree, scratch, shared, matchedByName } = paths;
-  return { clone, worktree, scratch, shared, matchedByName };
+  const { clone, worktree, scratch, shared, overridden, matchedByName } = paths;
+  return { clone, worktree, scratch, shared, overridden, matchedByName };
 }
 
 function useLocation(paths: WorkPaths, workspace: WorkspaceLocation | null | undefined): WorkPaths {
@@ -183,6 +189,7 @@ function useLocation(paths: WorkPaths, workspace: WorkspaceLocation | null | und
     worktree: workspace.worktree,
     ...(workspace.scratch === undefined ? {} : { scratch: workspace.scratch }),
     ...(workspace.shared === undefined ? {} : { shared: workspace.shared }),
+    ...(workspace.overridden === undefined ? {} : { overridden: workspace.overridden }),
     ...(workspace.matchedByName === undefined ? {} : { matchedByName: workspace.matchedByName }),
   };
 }
@@ -1619,10 +1626,12 @@ ${output}` },
     const repository = "code" in given ? given.code.repository : (given.assignment.checkout?.repository ?? "");
     const fallback = "code" in given ? workPaths(options.home, repository, task.ticket, folderOf) : taskPaths(options.home, task.ticket, repository, folderOf);
     const workspaceOf = "code" in given ? given.code.followUp?.workspaceOf : undefined;
-    const workspace = knownWorkspace(existing) ?? (workspaceOf === undefined ? null : readWorkspace(workspaceOf))
-      ?? knownWorkspace(works.get(folderOf));
-    const paths = useLocation(fallback, workspace);
     const storage = options.storage?.() ?? {};
+    const location = repositoryLocation(storage, repository);
+    const previous = workspaceOf === undefined ? null : readWorkspace(workspaceOf);
+    const recreate = previous && (location || previous.overridden) && !existsSync(previous.worktree);
+    const workspace = knownWorkspace(existing) ?? (recreate ? null : previous ?? knownWorkspace(works.get(folderOf)));
+    const paths = useLocation(fallback, workspace);
     const sameAttempt = existing !== undefined && existing.record.attempt === task.attempt;
     if (existing !== undefined && !sameAttempt) {
       for (const name of existsSync(paths.folder) ? readdirSync(paths.folder) : []) {
@@ -1679,7 +1688,7 @@ ${output}` },
           return;
         }
       }
-      const projects = storage.projectsDir;
+      const projects = storage.projectsDir ?? (location && join(options.home, "repos"));
       const localProject = "assignment" in given && given.assignment.localProject !== undefined;
       if (workspace === null && projects !== undefined && !localProject && !("assignment" in given && given.assignment.localBuild === true)) {
         await preparing(work, async () => {
@@ -1689,7 +1698,10 @@ ${output}` },
             const scratch = taskFolderInProjects(projects, folderOf);
             work.paths = { ...paths, worktree: scratch, scratch };
           } else {
-            work.paths = await pathsInProjects(gitFor(credentialed, true), remote, projects, repository, folderOf, paths);
+            const git = gitFor(credentialed, true);
+            const clone = location && await requiredCheckout(git, location);
+            if (storage.projectsDir === undefined) mkdirSync(projects, { recursive: true });
+            work.paths = await pathsInProjects(git, remote, projects, repository, folderOf, paths, clone);
           }
           work.record = { ...work.record, workspace: locationOf(work.paths) };
           save(work);

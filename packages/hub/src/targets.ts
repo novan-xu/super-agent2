@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { shellInvocation } from "@super-agent2/programs";
+import { killProcessTree, shellInvocation } from "@super-agent2/programs";
 import type { OutputStream } from "@super-agent2/protocol";
 import { accountTokenVariable, isAdminKeyVariable } from "./credentials.js";
 
@@ -15,11 +15,13 @@ export interface ExecutionEnd {
   readonly exitCode: number | null;
   readonly signal: string | null;
   readonly lost?: string;
+  readonly outputTruncated?: boolean;
 }
 
 export interface Execution {
   readonly ended: Promise<ExecutionEnd>;
   stop(): Promise<void>;
+  release?(): void;
 }
 
 export type OutputSink = (stream: OutputStream, data: Buffer) => void;
@@ -60,6 +62,11 @@ export function isTargetDirectory(value: readonly Target[] | TargetDirectory): v
 
 export const hubTargetName = "hub";
 
+function closePipes(child: ChildProcess): void {
+  child.stdout?.destroy();
+  child.stderr?.destroy();
+}
+
 function watch(child: ChildProcess, sink: OutputSink): Promise<ExecutionEnd> {
   child.stdout?.on("data", (data: Buffer) => sink("stdout", data));
   child.stderr?.on("data", (data: Buffer) => sink("stderr", data));
@@ -73,18 +80,19 @@ function watch(child: ChildProcess, sink: OutputSink): Promise<ExecutionEnd> {
         reject(error);
       }
     });
+    let drain: NodeJS.Timeout | undefined;
+    child.once("exit", (code, signal) => {
+      drain = setTimeout(() => {
+        closePipes(child);
+        resolve({ exitCode: code, signal, outputTruncated: true });
+      }, 2_000);
+    });
     child.once("close", (code, signal) => {
+      clearTimeout(drain);
       if (spawned) {
         resolve({ exitCode: code, signal });
       }
     });
-  });
-}
-
-function exited(child: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    child.once("close", () => resolve());
-    child.once("error", () => resolve());
   });
 }
 
@@ -94,8 +102,8 @@ function stopTree(child: ChildProcess, platform: NodeJS.Platform): Promise<void>
     return Promise.resolve();
   }
   if (platform === "win32") {
-    const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    return exited(killer);
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    return killProcessTree(pid, platform);
   }
   try {
     process.kill(-pid, "SIGKILL");
@@ -150,7 +158,15 @@ export function localTarget(options: LocalTargetOptions): Target {
         stdio: ["ignore", "pipe", "pipe"],
       });
       const ended = watch(child, sink);
-      return { ended, stop: () => stopTree(child, platform) };
+      return {
+        ended,
+        stop: () => stopTree(child, platform),
+        release: () => {
+          closePipes(child);
+          child.unref();
+          child.kill("SIGKILL");
+        },
+      };
     },
   };
 }

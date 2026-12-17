@@ -29,7 +29,7 @@ const groups = {
   repository_settings: "Link, create, pin, rename, order, refresh, select the GitHub account for, or switch contributor mode of a repository. Contributor mode marks a repository owned by someone else, where the owner works under that project's rules; it cannot change while a ticket of the repository is working or verifying.",
   flow_action: "Create or edit a flow, set its layout or pin order, confirm or discard a pending revision, pause or resume triggers, delete a flow, or start, resume or decide a flow run.",
   module_library: "Configure or refresh the flow module library or promote a node into it.",
-  hub_settings: "Change hub preferences, model order or machine settings, manage local projects, or refresh allowance readings.",
+  hub_settings: "Change hub preferences, model order or machine settings, manage local projects, or refresh allowance readings. machine_storage replaces all storage settings on one machine. Preserve unrelated settings and edit repositoryLocations to set or remove an absolute checkout path for a GitHub repository.",
   todo_action: "Create, edit, remove, reorder or hand off a to-do, or create, edit or reorder a to-do list.",
   topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf, answer a question card or open the 流程 page's conversation of a project.",
   transfer_action: "Publish text or an attachment held by the hub to the transfer page, delete a transfer entry, or stage and upload file chunks.",
