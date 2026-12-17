@@ -1764,7 +1764,8 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   A wide board shows the selected batch on the right, while a phone or narrow pane expands its lanes under the tapped row.
   The detail shows progress through deployment, waits by lane number, late additions, issue states, worker updates and execution locations.
   Moving a lane to the next batch uses the hub's dependency and publication checks.
-  Local projects group current and subsequent tasks and delivered files by workstream.
+  Local projects group only open tasks and their files by workstream.
+  Finished and stopped tasks move directly to the collapsed 历史 section, and rows and project panels disappear when no open tasks remain.
   Non-code cards show the latest question or worker update under the related project or 日常.
   Independent tickets keep their queue information and links to related tickets.
   Selecting a ticket opens its existing dialog and preserves the shared desktop project, with explicit topic links opening the conversation.

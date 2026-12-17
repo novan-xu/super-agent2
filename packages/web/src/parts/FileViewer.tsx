@@ -99,7 +99,8 @@ function PreviewContent({ file, files, index, onSelect, close, dismiss, external
     return () => abort.abort();
   }, [file.mime, file.url]);
   const officePreviews = useFeature("officePreviews");
-  const detectedKind = kindOf({ name: file.name, mime });
+  const touch = useRef<{ x: number; y: number } | null>(null);
+  const detectedKind = file.inlineImage ? "image" : kindOf({ name: file.name, mime });
   const kind = (detectedKind === "office" && !officePreviews) || (detectedKind === "html" && file.size > HTML_PREVIEW_BYTES) ? "other" : detectedKind;
   const canShowSource = kind === "html" && canDrawBytes(file.size);
   return <>
@@ -120,7 +121,25 @@ function PreviewContent({ file, files, index, onSelect, close, dismiss, external
         {dismiss === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button fv-dismiss" type="button" onClick={dismiss} aria-label={text("viewer.close")} title={text("viewer.close")}><Icon name="x" size={16} /></button>}
       </div>
     </header>
-    <div className="fv-body">
+    <div className="fv-body"
+      onTouchStart={event => {
+        const finger = event.touches[0];
+        touch.current = dismiss && files.length > 1 && finger && event.touches.length === 1
+          && !(event.target as Element).closest("video, audio, .actual, .fv-table")
+          && event.currentTarget.scrollWidth <= event.currentTarget.clientWidth
+          ? { x: finger.clientX, y: finger.clientY } : null;
+      }}
+      onTouchCancel={() => { touch.current = null; }}
+      onTouchEnd={event => {
+        const start = touch.current;
+        const end = event.changedTouches[0];
+        touch.current = null;
+        if (!start || !end) return;
+        const dx = start.x - end.clientX;
+        if (Math.abs(dx) < 48 || Math.abs(dx) <= Math.abs(start.y - end.clientY)) return;
+        const next = index + Math.sign(dx);
+        if (files[next]) onSelect(next);
+      }}>
       {kind === "html" && !(source && canShowSource) ? <HtmlPreview file={file} /> : !mime && kind === "other" ? null : <Content file={file} kind={kind === "html" ? "text" : kind} />}
     </div>
   </>;

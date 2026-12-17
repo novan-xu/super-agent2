@@ -42,7 +42,7 @@
 }
 @keyframes stream-fade-start { from { --stream-fade-start: 0px; } to { --stream-fade-start: var(--stream-fade-size); } }
 @keyframes stream-fade-end { from { --stream-fade-end: var(--stream-fade-size); } to { --stream-fade-end: 0px; } }
-.stream-inner { box-sizing: content-box; display: flex; flex-direction: column; gap: var(--space-5); max-width: var(--stream-max); margin: 0 auto; padding: var(--space-6) var(--space-8) var(--space-8); }
+.stream-inner { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-6) var(--space-8) var(--space-8); }
 .day { display: flex; align-items: center; gap: var(--space-3); color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .day::before, .day::after { content: ""; flex: 1; height: 1px; background: var(--border-soft); }
 .msg { display: grid; gap: var(--space-1); }
@@ -59,7 +59,6 @@
 .cursor::after { content: "▍"; color: var(--accent); animation: blink 1s infinite; }
 .composer-wrap { padding: 0 var(--space-8) var(--space-5); }
 .conv-main > .composer-wrap { overflow: hidden; scrollbar-gutter: stable; margin-block-start: -2px; padding-block-start: 2px; }
-.composer { max-width: var(--stream-max); }
 .composer-foot { display: flex; align-items: center; gap: var(--space-2); }
 .composer-foot .spacer { color: var(--muted); font-size: var(--text-xs); }
 .rail { display: flex; flex-direction: column; gap: var(--space-6); min-height: 0; overflow-y: auto; padding: var(--space-6) var(--space-5); border-left: 1px solid var(--border-soft); background: var(--sunk); }

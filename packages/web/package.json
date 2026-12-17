@@ -12,6 +12,7 @@
     "@super-agent2/protocol": "workspace:*",
     "highlight.js": "11.11.1",
     "lowlight": "3.3.0",
+    "mermaid": "12.4.1",
     "pdfjs-dist": "5.4.624",
     "react": "19.3.1",
     "react-dom": "19.3.1",

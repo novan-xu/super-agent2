@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { isDoneTicket, batchArrangement, type BoardUpdate, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { isDoneTicket, isOpenTicket, batchArrangement, type BoardUpdate, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf } from "../live/canvas.js";
 import { BatchDetail, BatchRow, PastBatch, batchName, laneName } from "./BatchBoard.js";
@@ -7,6 +7,7 @@ import { BoardWork, Files } from "./BoardWork.js";
 import { Menu, MenuItem } from "../ui/Menu.js";
 import { canStartCard } from "../live/choice.js";
 import { ticketPhase } from "../live/phase.js";
+import { isWorkbenchHistoryTicket } from "../live/tickets.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
@@ -85,8 +86,8 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   const chains = [...canvas.running, ...canvas.waits, ...canvas.ready, ...canvas.later];
   const groups = Map.groupBy(chains, (items) => ticketProject(items.find((item) => !item.reference)!.ticket));
   const scoped = [...new Map([...(props.board?.deliveries ?? []), ...(props.recent ?? []), ...all].map((ticket) => [ticket.id, ticket])).values()].filter((ticket) => belongs(repository, ticketProject(ticket)));
-  const done = scoped.filter((ticket) => !ticket.lane && !ticket.closingBatch && !members.has(ticket.id) && isDoneTicket(ticket.state));
-  const locals = Map.groupBy(scoped.filter((ticket) => ticket.workstream), (ticket) => ticket.project!);
+  const done = scoped.filter((ticket) => !ticket.lane && !ticket.closingBatch && !members.has(ticket.id) && isWorkbenchHistoryTicket(ticket));
+  const locals = Map.groupBy(scoped.filter((ticket) => ticket.workstream && isOpenTicket(ticket.state)), (ticket) => ticket.project!);
   useEffect(() => {
     if (focus === null || !waiting.known) return;
     const card = waiting.cards.find((entry) => entry.key === focus);
@@ -245,11 +246,10 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
           <h2 className="batch-line"><Icon name="folder" />{label(project)}<small>{text("board.local")}</small><span className="board-tag">{text("board.noncode")}</span></h2>
           {[...Map.groupBy(tickets, (ticket) => ticket.workstream!)].map(([name, tasks]) => {
             const ordered = tasks.toSorted((a, b) => a.id - b.id);
-            const remaining = ordered.filter((ticket) => !isDoneTicket(ticket.state));
-            const now = remaining[0] ?? ordered.at(-1)!;
+            const now = ordered[0]!;
             return <div className="wb-stream" key={name}>
               <strong>{props.streamName?.(project, name) ?? name}</strong>
-              <div>{(remaining.length ? remaining : [now]).map((ticket, i) => <button type="button" key={ticket.id} onClick={(event) => open(ticket.id, event.currentTarget)}>
+              <div>{ordered.map((ticket, i) => <button type="button" key={ticket.id} onClick={(event) => open(ticket.id, event.currentTarget)}>
                 {i > 0 && <Icon name="chev" />}{ticket.title.zh}
               </button>)}
                 {ordered.map((ticket) => <Files key={ticket.id} ticket={ticket} work={props.board?.work.find((item) => item.id === ticket.id)} />)}

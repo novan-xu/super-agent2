@@ -33,6 +33,19 @@ afterEach(async () => {
 });
 
 describe("chain canvas actions", () => {
+  it("opens a delivered local ticket from history alongside its file link", async () => {
+    const openTicket = vi.fn();
+    const delivered = ticket(8, { form: "task", kind: "operation", repository: null, project: "local:garden", workstream: "beds", state: "delivered" });
+    const board = { type: "board" as const, batches: [], deliveries: [delivered], work: [{ id: 8, update: null, files: ["plan.pdf"] }] };
+    await act(async () => root.render(<CanvasWorkbench {...props} board={board} openTicket={openTicket} />));
+    const history = host.querySelector<HTMLDetailsElement>(".board-history")!;
+    expect(history.open).toBe(false);
+    history.open = true;
+    expect(history.querySelector('a[download="plan.pdf"]')).not.toBeNull();
+    await act(async () => history.querySelector<HTMLButtonElement>(".wb-card")!.click());
+    expect(openTicket).toHaveBeenCalledWith(delivered, true);
+  });
+
   it("starts only complete cards in the selected scope and disables while sending", async () => {
     const start = vi.fn();
     const cards = [startCard(1, { ticket: { repository: "org/one" } }), startCard(2, { ticket: { repository: "org/two" } }), startCard(3, { ticket: { repository: null } }), startCard(4, { ticket: { repository: "org/one" }, choice: { missing: ["defaults"] } }), startCard(5, { startable: false })];

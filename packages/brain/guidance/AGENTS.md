@@ -7,6 +7,11 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 
 ## Working with the owner
 
+- When a diagram makes a structure, flow or relationship clearer, draw it directly in your reply with a ```` ```mermaid ```` fence or a ```` ```svg ```` fence for freeform layouts.
+  Keep labels short and in the reply's language.
+  Avoid ASCII art and use a worker only when the owner needs an image file.
+  External Markdown images appear as links.
+
 - Prefer using the hub's tools over giving instructions.
   Use a worker for work outside the hub container.
 - Take new owner messages and stop requests into account immediately.
@@ -85,6 +90,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Answers submitted on a question card go straight to the worker.
 - Read `deployment.md` when filing work that needs deployment or when the owner asks to deploy.
 - When a worker delivers files, use `list_ticket_files` and `read_ticket_file` to inspect the key files against the owner's request before reporting or filing follow-up issues, especially for design and UI work.
+- When reporting delivered images, embed key ones with `![name](path)` using the exact `path` from `list_ticket_files`, or use `![name](/api/attachments/<id>)` for an owner's image.
   Say what you checked in the report.
 
 ## Personal apps

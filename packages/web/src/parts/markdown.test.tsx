@@ -30,6 +30,24 @@ describe("Markdown", () => {
     expect(html).toContain('href="https://example.com/a.png"');
   });
 
+  it("embeds only hub images and attachment IDs", () => {
+    const path = "/api/tickets/42/files/plan%20A.svg";
+    const attachment = `/api/attachments/${"a".repeat(32)}`;
+    const html = renderToString(<Markdown text={`![diagram](${path}) ![photo](${attachment})`} />);
+    expect(html.match(/<img /g)).toHaveLength(2);
+    expect(html).toContain(`src="${path}"`);
+    expect(html).toContain(`src="${attachment}"`);
+    expect(html).not.toContain("<svg");
+  });
+
+  it.each(["data:image/png;base64,AAAA", "javascript:alert(1)", "//example.com/a.png", "/api/tickets/42/files/a.html",
+    "/api/tickets/42/files/..%2Fsecret.png", "/api/tickets/42/files/%FF.png", "/api/tickets/42/files/a.png?x", "/api/attachments/bad"])("keeps %s as a link", src => {
+    const html = renderToString(<Markdown text={`![x](${src})`} />);
+    expect(html).not.toContain("<img");
+    expect(html).toContain("<a ");
+    expect(html).not.toMatch(/href="(?:javascript|data):/);
+  });
+
   it("keeps code blocks as they are", () => {
     const html = renderToString(<Markdown text={"```sh\nrm -rf <dir> && echo \"done\"\n```"} />);
     expect(html).toContain("<pre><code");

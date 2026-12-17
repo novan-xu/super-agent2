@@ -954,7 +954,7 @@ const views = {
     ready: ".stream .msg-files .z-badge:visible",
     targets: {},
     prepare: openAggregateOnPhone,
-    after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ hasText: deliveredPreview.image }), "image"),
+    after: (page, width, { deliveredPreview }) => showFile(page, page.locator(".stream .msg-files a[download]").filter({ has: page.getByAltText(deliveredPreview.image, { exact: true }) }), "image"),
   },
   "ticket-preview": {
     route: ({ ticket }) => ({ view: "ticket", ticket }),
@@ -1199,6 +1199,42 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
       route.send(message);
     });
   });
+}
+
+async function checkDiagrams(page: Page) {
+  const message = page.locator(".msg-text").filter({ has: page.locator("table") }).first();
+  const images = message.locator(".diagram-preview img");
+  await images.nth(1).waitFor();
+  await message.locator(".markdown-code").filter({ hasText: "invalid diagram" }).getByText("无法渲染图表").waitFor();
+  await images.evaluateAll(async elements => {
+    for (const image of elements as HTMLImageElement[]) {
+      await image.decode();
+      if (image.width > image.closest(".msg-text")!.clientWidth) throw new Error("Diagram overflows its message");
+    }
+    if (document.body.dataset["unsafe"] || document.querySelector('.msg-text a[href^="javascript:"]')) throw new Error("Active diagram content");
+  });
+  await images.first().evaluate((image: HTMLImageElement) => {
+    const svg = new DOMParser().parseFromString(decodeURIComponent(image.src.slice(image.src.indexOf(",") + 1)), "image/svg+xml");
+    const bounds = svg.querySelector("svg")!.viewBox.baseVal;
+    const last = Array.from(svg.querySelectorAll<SVGGElement>(".node")).find(node => node.textContent?.trim() === "Archive")!;
+    const position = last.transform.baseVal.consolidate()!.matrix;
+    const box = last.querySelector("rect")!;
+    const right = position.e + box.x.baseVal.value + box.width.baseVal.value;
+    const bottom = position.f + box.y.baseVal.value + box.height.baseVal.value;
+    if (right > bounds.x + bounds.width || bottom > bounds.y + bounds.height) throw new Error("Mermaid cropped the last flowchart node");
+  });
+  const original = await images.first().getAttribute("src");
+  const theme = await page.evaluate(() => document.documentElement.dataset["theme"]);
+  await page.evaluate(() => { document.documentElement.dataset["theme"] = document.documentElement.dataset["theme"] === "light" ? "dark" : "light"; });
+  await page.waitForFunction(src => document.querySelector<HTMLImageElement>(".diagram-preview img")?.src !== src, original);
+  await images.first().evaluate(image => (image as HTMLImageElement).decode());
+  await page.evaluate(value => { document.documentElement.dataset["theme"] = value; }, theme);
+  await images.first().click();
+  const dialog = page.locator(".diagram-dialog[open]");
+  await dialog.getByText("放大").click();
+  if (!await dialog.locator(".fv-body").evaluate(body => body.scrollWidth > body.clientWidth)) throw new Error("Diagram cannot scroll");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
 }
 
 async function checkStreamFade(page: Page): Promise<string[]> {
@@ -1983,7 +2019,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await launcher.waitFor();
   }
   if (name === "daily-preview") {
-    await checkMediaPopup(page, width, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.image }));
+    await checkMediaPopup(page, width, page.locator(".stream .msg-files a[download]:visible").filter({ has: page.getByAltText(fixture.deliveredPreview.image, { exact: true }) }));
     await showFile(page, page.locator(".stream .msg-files a[download]:visible").filter({ hasText: fixture.deliveredPreview.html }), "html");
     await checkHtmlInteractions(page, width);
     return;
@@ -2035,7 +2071,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await viewer.locator(".fv-text").waitFor();
     await page.goBack();
     const ticket = page.locator(".ticket-popup[open]:not(.media-popup)");
-    await ticket.locator(".timeline .msg-files a[download]").filter({ hasText: fixture.deliveredPreview.image }).first().click();
+    await ticket.locator(".timeline .msg-files a[download]").filter({ has: page.getByAltText(fixture.deliveredPreview.image, { exact: true }) }).first().click();
     await page.locator("dialog.media-popup .fv-image").waitFor();
     if (await savedPreviews(page) !== 1) throw new Error("Opening an image from a ticket created a tab");
     await page.keyboard.press("Escape");
@@ -2058,7 +2094,7 @@ async function checkFilePreview(page: Page, width: Width, name: FileViewName, fi
     await viewer.locator(".fv-prev").click();
     await page.frameLocator(".workspace-pane .fv-html").locator("h1").waitFor();
     if (await savedPreviews(page) !== 2) throw new Error("Preview paging did not keep one tab per file");
-    const image = panes.first().locator(source).locator(".msg-files a[download]").filter({ hasText: fixture.deliveredPreview.image });
+    const image = panes.first().locator(source).locator(".msg-files a[download]").filter({ has: page.getByAltText(fixture.deliveredPreview.image, { exact: true }) });
     await image.click();
     await page.locator("dialog.media-popup .fv-image").waitFor();
     if (await savedPreviews(page) !== 2) throw new Error("Opening an image beside file tabs created a tab");
@@ -2518,6 +2554,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       })());
     }
     if (mode.kind === "check" && name === "code") {
+      await previewStep("Diagram check failed", checkDiagrams(page));
       const chain = page.locator(".conversation-chains").first();
       await chain.scrollIntoViewIfNeeded();
       await checkStartActions(page, ".conversation-chains .conversation-chain-row .start-actions");
