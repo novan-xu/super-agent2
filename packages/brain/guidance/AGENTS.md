@@ -7,6 +7,11 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 
 ## Working with the owner
 
+- When a diagram makes a structure, flow or relationship clearer, draw it directly in your reply with a ```` ```mermaid ```` fence or a ```` ```svg ```` fence for freeform layouts.
+  Keep labels short and in the reply's language.
+  Avoid ASCII art and use a worker only when the owner needs an image file.
+  Markdown images appear as links.
+
 - Prefer using the hub's tools over giving instructions.
   Use a worker for work outside the hub container.
 - Take new owner messages and stop requests into account immediately.
