@@ -1879,6 +1879,7 @@ Values are copied on the NAS from the old secrets folder into the new deployment
 | `WOODPECKER_SERVER`, `WOODPECKER_TOKEN` | NAS, hub environment | Reading CI results and logs |
 | The ChatGPT login for Codex | NAS, volume `superagent2-brain-codex`, mounted by the brain and hub | The brain on GPT and the personal app gateway |
 | `BRAIN_CLAUDE_OAUTH_TOKEN` | NAS, `secrets/brain.env` | The brain on Claude |
+| `DEEPSEEK_API_KEY` | NAS, optional in `secrets/hub.env` | Reading the DeepSeek balance on the hub |
 | The DeepSeek account login for `dsh` | On the runners; made once in the brain container | The brain on DeepSeek |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | NAS, `secrets/hub.env` | Push notifications |
 | `ACCESS_CLIENT_ID`, `ACCESS_CLIENT_SECRET`, `RUNNER_TOKEN` | Each runner, `~/.superagent2/runner.env`, readable only by its user | A runner passing the front door and proving which machine it is |
@@ -1929,7 +1930,8 @@ The brain's Claude token returned `rate_limits_available: false` for `get_usage`
 In 设置 → 机器, 读取额度 controls subscription quotas and the DeepSeek balance for each machine.
 The brain can use the `machine_allowance` action of `hub_settings` with the machine name and input `{"mode":"auto"}` or `{"mode":"off"}`.
 For each provider the hub cannot read, 自动 selects an online signed-in macOS runner first, then Linux, then Windows, trying another reader on failure or timeout.
-An installed Antigravity or dsh with login still unknown can verify the account during its requested read because its sign-in probe itself reads usage.
+Antigravity verifies an unknown login during its requested read because its sign-in probe itself reads usage.
+The dsh sign-in probe uses the stored account state without querying the balance.
 Android and 关闭 machines receive no allowance requests.
 An installed program that reports it is signed out is distinguished from a missing program.
 Upgrade the hub before the runners so that old desktop runners receive `allowance.mode` with polling disabled and upgraded runners answer individual `allowance.read` requests.

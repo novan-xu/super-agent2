@@ -104,7 +104,7 @@ it("keeps the last quota on stale and idle rings and explains both states in the
   for (const state of ["stale", "paused"] as const) {
     const update = { state, reason: "signedOut" as const, machine: "mini" };
     const report = { subscriptions: [{ ...subscription, update }], unavailable: [] };
-    const rings = renderToStaticMarkup(<AllowanceRings report={report} now={200} />);
+    const rings = renderToStaticMarkup(<FeatureContext.Provider value={emptyFeatures}><AllowanceRings report={report} now={200} /></FeatureContext.Provider>);
     const panel = renderToStaticMarkup(<AllowanceDetails report={report} now={200} refresh={() => undefined} />);
     expect(rings).toContain('stroke-dasharray="65 100"');
     for (const markup of [rings, panel]) {

@@ -1,9 +1,5 @@
 import { CodexLimits, codexLimits } from "@super-agent2/programs";
-import { randomUUID } from "node:crypto";
-import { writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { probeDsh } from "./dsh-probe.js";
 import {
   type AllowanceProgram,
   type AllowanceReading,
@@ -237,14 +233,10 @@ async function readDsh(prober: Prober, programs: readonly ProgramReport[], now: 
 }
 
 export async function readDshAt(prober: Prober, path: string, now: () => number): Promise<AllowanceReading> {
-  const plugin = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./dsh-balance.ts" : "./dsh-balance.js", import.meta.url));
-  const patch = join(tmpdir(), `super-agent2-balance-${randomUUID()}.yml`);
   try {
-    writeFileSync(patch, `- insert:\n    - id: super-agent2-balance\n      name: ${JSON.stringify(plugin.replaceAll("\\", "/"))}\n`);
-    const output = await prober.capture(path, ["--profile", "sdk", "--patch", patch], { input: "", until: (line) => line.includes('"superagent2-balance"'), limitMilliseconds: 12_000 });
+    const output = await probeDsh(prober, path, "balance");
     return dshBalance(output, now());
   } catch { return { program: "dsh", readAt: now(), available: null, wallets: [], problem: "dsh could not read the account balance" }; }
-  finally { rmSync(patch, { force: true }); }
 }
 
 export async function readAllowance(prober: Prober, programs: readonly ProgramReport[], now: () => number, id: AllowanceReading["program"]): Promise<AllowanceReading> {

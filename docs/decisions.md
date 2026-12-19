@@ -5798,9 +5798,9 @@ Assuming a valid account from the installed executable could route a job to a si
 
 - **Chosen** — The hub schedules one request per provider, shares the Codex process with the app gateway and uses the DeepSeek balance API when the hub has a key.
   The NAS brain's Claude login returned `rate_limits_available: false`, so Claude stays on desktop readers.
-  A runner verifies Antigravity and dsh accounts during a requested read when sign-in is unknown.
+  A runner checks dsh sign-in through local account state and verifies an unknown Antigravity login during a requested read.
   The hub stores the last successful values separately from the current routing state.
-- **Why** — The account checks for these two programs also query usage.
+- **Why** — The previous account checks for these two programs also queried usage.
   Running them on ordinary program probes would bypass idle pauses and the machine's 关闭 setting.
   Keeping the last success lets the page explain a failure even after a hub restart.
 - **Other options** — Repeating the account checks on every desktop at page open would also start programs on Windows when another reader already has the answer.

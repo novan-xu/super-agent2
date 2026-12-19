@@ -51,7 +51,7 @@ function Provider({ provider }: { readonly provider: ProviderView }) {
 }
 function useProviders(report: AllowanceReport | null, now: number): ProviderView[] {
   const features = useContext(FeatureContext);
-  return providersOf(report, now).filter((row) => features === undefined || features.workerPrograms.includes(row.id)
+  return providersOf(report, now).filter((row) => features === undefined || row.readAt !== null || row.update?.reason === "signedOut" || features.workerPrograms.includes(row.id)
     || features.brainProviders.some((provider) => programForProvider[provider] === row.id));
 }
 export function AllowanceRings({ report, now }: { readonly report: AllowanceReport | null; readonly now: number }) {

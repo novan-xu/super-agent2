@@ -111,7 +111,7 @@ it("uses the shared page gate for scheduled and manual reads, expiring each visi
   await advance(tenMinutes);
   expect(rateLimits).toHaveBeenCalledTimes(4);
   await advance(tenMinutes);
-  expect(monitor.update("claude")).toEqual({ state: "paused" });
+  expect(monitor.update("claude")).toMatchObject({ state: "paused" });
   expect(monitor.refresh()).toBe(0);
   monitor.presence(other, true, allowanceIdleTime);
   expect(rateLimits).toHaveBeenCalledTimes(4);

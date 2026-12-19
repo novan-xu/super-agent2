@@ -53,7 +53,7 @@ function desktops(statuses: MachineStatus[]) {
 function candidates(machines: MachineStatus[], id: ProgramId) {
   return machines.filter(({ report }) => report?.allowanceRequests && !report.updatingPrograms && report.programs.some((entry) =>
     entry.id === id && entry.installed && entry.path !== null && (entry.signedIn === true ||
-      (entry.signedIn === undefined && (id === "antigravity" || id === "dsh")))));
+      (entry.signedIn === undefined && id === "antigravity"))));
 }
 
 function unavailable(machines: MachineStatus[], id: ProgramId): AllowanceUpdate {
@@ -212,8 +212,8 @@ export function createAllowanceMonitor({ database, clock, runners, readers, chan
     refresh, presence,
     readings: () => [...last.values()],
     update(id: ProgramId): AllowanceUpdate {
-      if (!active()) return { state: "paused" };
       const failure = failures.get(id);
+      if (!active()) return { ...failure, state: "paused" };
       if (failure) return failure;
       const reading = last.get(id)?.reading;
       if (!reading) return { state: "stale", reason: "never" };

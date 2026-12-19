@@ -73,6 +73,7 @@ it("does not check Gemini or DeepSeek usage during startup, background or work-t
     environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: () => undefined,
     sampleLoad: async () => ({ sampledAt: Date.now(), cpuPercent: null, ownCpuPercent: null, gpuPercent: null }),
     prober: { find: (name) => ["agy", "dsh"].includes(name) ? `/${name}` : undefined, capture: async (_path, args) => {
+      if (args.includes("--patch") && readFileSync(args.at(-1)!, "utf8").includes("dsh-sign-in")) return JSON.stringify({ id: "superagent2-sign-in", signedIn: true });
       calls.push([...args]);
       return args[0] === "--version" ? "1.5.13" : "";
     } },

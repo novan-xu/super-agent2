@@ -336,8 +336,8 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let probing = false;
   const checkSignIn = options.checkSignIn
     ? async (id: ProgramReport["id"], path: string, version: string | null) => {
-      if (id === "dsh" || id === "antigravity") {
-        if (phone) return { signedIn: null, reason: "This program requires an allowance query to verify sign-in, which is disabled on Android" };
+      if (phone && (id === "dsh" || id === "antigravity")) return { signedIn: null, reason: "This program's sign-in check is disabled on Android" };
+      if (id === "antigravity") {
         if (programs.some((entry) => entry.id === id && entry.path === path && entry.signedIn)) return { signedIn: true as const };
         return undefined;
       }
@@ -456,7 +456,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     const source = programs.find((entry) => entry.id === program);
     void readAllowance(prober, programs, now, program).then(async (reading) => {
       if (closed) return;
-      if (reading.problem && source?.path && source.signedIn && (program === "codex" || program === "claude") && checkSignIn) {
+      if (reading.problem && source?.path && source.signedIn && program !== "antigravity" && checkSignIn) {
         const account = await checkSignIn(program, source.path, source.version);
         if (account?.signedIn === false) reading.problem = "signed out";
       }
