@@ -310,8 +310,6 @@ a.back:hover { text-decoration: none; }
   border-radius: 50%;
   background: var(--danger-fill);
   color: white;
-  font: 700 10px/13px var(--font-body);
-  text-align: center;
   box-shadow: 0 0 0 1px var(--surface);
 }
 .allowance-icon .allowance-badge { transform: translate(40%, -30%); }

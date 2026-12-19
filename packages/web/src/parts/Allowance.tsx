@@ -31,7 +31,9 @@ function updateLabel({ update, readAt }: ProviderView): string | undefined {
   return readAt === null ? status : `${status} · ${text("allowance.last", { time: resetTime(readAt) })}`;
 }
 function Badge({ provider }: { readonly provider: ProviderView }) {
-  return provider.update?.state === "stale" ? <span className="allowance-badge" aria-hidden="true">{text("allowance.badge")}</span> : null;
+  return provider.update?.state === "stale" ? <svg className="allowance-badge" aria-hidden="true" viewBox="0 0 14 14">
+    <path d="M7 3.5v4M7 10.5h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg> : null;
 }
 function Provider({ provider }: { readonly provider: ProviderView }) {
   const unavailable = unavailableLabel(provider.unavailableUntil);

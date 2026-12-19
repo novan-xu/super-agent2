@@ -41,7 +41,6 @@ export const messages = {
   "allowance.fiveHours": "5 小时",
   "allowance.remaining": "剩余 {percent}%",
   "allowance.reset": "{time} 重置",
-  "allowance.badge": "!",
   "allowance.paused": "空闲，暂停更新",
   "allowance.stale": "未更新，{reason}",
   "allowance.last": "上次成功读取 {time}",
