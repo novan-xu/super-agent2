@@ -326,15 +326,25 @@ export function choiceText(choice: StartChoice): string {
   return `It cannot start yet (missing: ${choice.missing.join(", ")}); so far: ${what}.${unavailable}`;
 }
 
+function updateNote(update: Subscription["update"]): string {
+  if (!update || update.state === "current") return "";
+  if (update.state === "paused") return ", idle, updates paused";
+  const reasons = {
+    signedOut: "signed out", missing: "not installed", noReader: "no eligible online reader", expired: "no successful reading in 30 minutes",
+    never: "no successful reading yet", failed: "read failed", timeout: "no response", noLimits: "login cannot read usage",
+  };
+  return `, not updating (${reasons[update.reason ?? "never"]}${update.machine ? ` on ${update.machine}` : ""})`;
+}
+
 function subscriptionLine(name: string, subscription: Subscription, windows: readonly string[] = []): string {
-  if (subscription.state === "unknown") {
-    return `${name}: unknown (no current reading)`;
+  if (subscription.readAt === null) {
+    return `${name}: unknown (no current reading)${updateNote(subscription.update)}`;
   }
   const left = subscription.remainingPercent === null ? "" : `, ${subscription.remainingPercent}% left`;
   const resets = subscription.resetsAt === null ? "" : `, resets ${new Date(subscription.resetsAt).toISOString()}`;
   const read = subscription.readAt === null ? "" : `, read ${new Date(subscription.readAt).toISOString()} on ${subscription.machine ?? "?"}`;
   const details = windows.length === 0 ? `${left}${resets}` : `, ${windows.join(", ")}`;
-  return `${name}: ${subscription.state === "exhausted" ? "used up" : "available"}${details}${read}`;
+  return `${name}: ${subscription.state === "unknown" ? "unknown, last value" : subscription.state === "exhausted" ? "used up" : "available"}${details}${read}${updateNote(subscription.update)}`;
 }
 
 function geminiWindows(subscription: Subscription): string[] {
@@ -371,7 +381,7 @@ export function allowanceReport(subscriptions: Subscriptions, machines: readonly
   if (balance !== undefined) {
     const amounts = balance.wallets.map((wallet) => `${wallet.currency} ${wallet.total} (granted ${wallet.granted}, topped up ${wallet.toppedUp})`).join(", ");
     const read = balance.machine === null ? "" : `, read ${new Date(balance.readAt).toISOString()} on ${balance.machine}`;
-    lines.push(`DeepSeek balance (dsh): ${balance.state}${amounts ? `, ${amounts}` : ""}${read}${balance.problem ? `, ${balance.problem}` : ""}`);
+    lines.push(`DeepSeek balance (dsh): ${balance.state}${amounts ? `, ${amounts}` : ""}${read}${balance.problem ? `, ${balance.problem}` : ""}${updateNote(balance.update)}`);
   }
   if (unavailable.length === 0) {
     lines.push("No worker program is marked unavailable.");

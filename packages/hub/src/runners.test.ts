@@ -199,19 +199,12 @@ describe("a runner's link", () => {
     expect(running.runners.statuses()).toEqual([expect.objectContaining({ name: "pc", online: true, report })]);
   });
 
-  it("requests allowance readings from Windows runners only while no non-Windows runner is connected", async () => {
+  it("disables autonomous polling on older desktop runners", async () => {
     const running = await start();
     running.machines.add({ name: "pc", accessClientId: clientId });
-    running.machines.add({ name: "mac", accessClientId: clientId });
     const pc = new FakeRunner().connect(running, "pc");
-    expect(pc.sent.at(-1)).toEqual({ type: "allowance.mode", read: true });
-    expect(running.runners.refreshAllowance()).toBe(1);
-    expect(pc.sent.at(-1)).toEqual({ type: "allowance.refresh" });
-    const mac = new FakeRunner().connect(running, "mac", { ...report, platform: "darwin" });
     expect(pc.sent.at(-1)).toEqual({ type: "allowance.mode", read: false });
-    expect(running.runners.refreshAllowance()).toBe(1);
-    expect(mac.sent.at(-1)).toEqual({ type: "allowance.refresh" });
-    expect(pc.sent.filter((message) => message.type === "allowance.refresh")).toHaveLength(1);
+    expect(running.defaults.allowances?.refresh()).toBe(0);
   });
 
   it("waits for the matching refresh report, rather than an unrelated report, and times out older runners", async () => {

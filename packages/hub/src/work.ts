@@ -160,7 +160,7 @@ export function deliveredText(event: DeliveredEvent, language: "en" | "zh" = "en
 }
 
 function runnerDelivery(ticket: Ticket, event: DeliveredEvent): DeliveredEvent {
-  if (ticket.directDelivery !== "agent_wring") return event;
+  if (ticket.directDelivery !== "agent_wring" || isAgentWringWriting(ticket)) return event;
   const { textFiles } = event;
   return { ...event, files: textFiles === undefined ? [] : event.files.filter(file => file.name === textFiles.en || file.name === textFiles.zh) };
 }
@@ -1036,14 +1036,15 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       tickets.change((writes) => {
         const attempt = attemptOf(id, number);
         if (attempt !== undefined && isActive(attempt.state)) {
-          end(id, number, "finished", null, null);
+          if (event.outcome === "failed") end(id, number, "failed", "task-failed", event.report.en);
+          else end(id, number, "finished", null, null);
         }
         const ticket = writes.get(id);
         if (ticket !== undefined && ticket.form === "task" && ticket.state === "working") {
           files.keep(id, number, event.files);
           publish = options.taskDelivery?.(ticket, number, event);
           writes.setReport(id, event.report);
-          delivered = writes.move(id, "delivered");
+          if (event.outcome !== "failed") delivered = writes.move(id, "delivered");
         }
         writes.touched(id);
       });
@@ -1052,6 +1053,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       return;
     }
     publish?.();
+    if (event.outcome === "failed") {
+      const ticket = tickets.get(id);
+      const attempt = attemptOf(id, number);
+      if (ticket && attempt && !isFinal(ticket)) failed(ticket, attempt, "task-failed", event.report.en);
+    }
     if (delivered !== undefined && delivered.directDelivery === undefined) {
       handIn(delivered, event);
     }
@@ -1110,7 +1116,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const completeFiles = (id: number, pending: Fetching) => {
     const { attempt, event } = pending;
     if (event.kind === "delivered") {
-      complete(id, attempt, event);
+      const ticket = tickets.get(id);
+      if (ticket && isAgentWringWriting(ticket) && event.outcome !== "failed" && event.products !== undefined) {
+        fetching.delete(id);
+        fetchArticles(id, attempt, event);
+      } else complete(id, attempt, event);
       return;
     }
     const screenshots = event.screenshots;
@@ -1138,12 +1148,13 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     };
     void (async () => {
       if (!current()) return;
-      const delivered: DeliveredFile[] = [];
-      const names = new Set<string>();
+      const delivered = [...event.files];
+      const names = new Set(delivered.map(file => file.name));
       try {
-        if (event.products === undefined) throw new Error("The worker did not hand back any Agent_wring article product IDs.");
+        if (event.products === undefined) throw new Error("The worker did not hand back any Agent_wring article product IDs or files.");
         if (agentWring === undefined) throw new Error("No worker MCP server named Agent_wring is configured.");
-        for (const [part, product] of event.products.entries()) {
+        for (const product of event.products) {
+          const part = delivered.length;
           const file = await fetchArticle(agentWring, product, signal, (offset, bytes) => files.append(id, attempt, part, offset, bytes));
           delivered.push({ ...file, name: uniqueArticleName(file.name, names) });
         }
@@ -1151,7 +1162,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         if (current()) loseDelivery(id, attempt, error instanceof Error ? error.message : String(error));
         return;
       }
-      if (current()) complete(id, attempt, { ...event, text: null, files: delivered });
+      if (current()) complete(id, attempt, { ...event, files: delivered });
     })().catch((error: unknown) => log(`Agent_wring delivery failed (ticket ID ${id}, attempt ${attempt}): ${problemOf(error)}`));
   };
 
@@ -1367,6 +1378,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
           if (accepted && event.commit !== undefined && ticket.commit === null) {
             writes.setCommit(ticket.id, event.commit);
           }
+          if (accepted && isAgentWringWriting(ticket) && (event.outcome !== "failed" || event.files.length > 0)) {
+            runnerHandback = event;
+            if (live) fetchFiles = event.files.length > 0 ? "runner" : "article";
+            writes.touched(attempt.ticket_id);
+            return;
+          }
           if (event.outcome === "failed") {
             if (accepted) {
               writes.setReport(ticket.id, event.report);
@@ -1377,11 +1394,6 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
                 told = { failure: "task-failed", reason: event.report.en };
               }
             }
-            writes.touched(attempt.ticket_id);
-            return;
-          }
-          if (accepted && isAgentWringWriting(ticket)) {
-            if (live) fetchFiles = "article";
             writes.touched(attempt.ticket_id);
             return;
           }
@@ -1463,7 +1475,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (delivered !== undefined && delivered.directDelivery === undefined && event.kind === "delivered") {
         handIn(delivered, event);
       }
-      if (event.kind === "delivered" && event.outcome !== "failed") {
+      if (event.kind === "delivered") {
         if (fetchFiles === "article") fetchArticles(attempt.ticket_id, attempt.attempt, event);
         if (fetchFiles === "runner" && runnerHandback !== undefined) fetchFrom(attempt.ticket_id, attempt.attempt, machine, runnerHandback);
       }
@@ -1663,9 +1675,9 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     for (const value of selectActiveOn.all(machine)) {
       const row = Attempt.parse(value);
       const ticket = tickets.get(row.ticket_id);
-      if (ticket === undefined || isAgentWringWriting(ticket)) continue;
+      if (ticket === undefined || articleFetches.has(row.ticket_id)) continue;
       const last = selectRecent.all(row.ticket_id, row.attempt, 1).map(storedOf)[0]?.event;
-      const handback = last?.kind === "delivered" && last.outcome !== "failed" ? runnerDelivery(ticket, last) : last?.kind === "finished" ? last : undefined;
+      const handback = last?.kind === "delivered" && (last.outcome !== "failed" || isAgentWringWriting(ticket)) ? runnerDelivery(ticket, last) : last?.kind === "finished" ? last : undefined;
       if (handback !== undefined && handbackFiles(handback).length > 0 && latestOf(row.ticket_id)?.attempt === row.attempt) {
         fetchFrom(row.ticket_id, row.attempt, machine, handback);
       }
@@ -2299,7 +2311,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         if (ticket?.state !== "working" || !isAgentWringWriting(ticket) || latestOf(ticket.id)?.attempt !== attempt.attempt) continue;
         const row = selectHandedBack.get(ticket.id, attempt.attempt);
         const event = row === undefined ? undefined : storedOf(row)?.event;
-        if (event?.kind === "delivered" && event.outcome !== "failed") fetchArticles(ticket.id, attempt.attempt, event);
+        if (event?.kind === "delivered" && event.outcome !== "failed" && event.files.length === 0) fetchArticles(ticket.id, attempt.attempt, event);
       }
       if (stopTicker === undefined) {
         stopTicker = ticker(() => {

@@ -1,9 +1,10 @@
+import { probeDsh } from "./dsh-probe.js";
 import type { ProgramId } from "@super-agent2/protocol";
 import { z } from "zod";
-import { allowanceSources, hasAntigravityAccount, readDshAt, supportsAntigravityUsage } from "./allowance.js";
 import { CaptureError, type Prober, type SignIn } from "./programs.js";
 
 type Environment = Readonly<Record<string, string | undefined>>;
+const DshStatus = z.object({ id: z.literal("superagent2-sign-in"), signedIn: z.boolean() });
 const ClaudeStatus = z.object({ loggedIn: z.boolean() });
 
 function messageOf(error: unknown): string {
@@ -33,7 +34,7 @@ function unknown(reason: string): SignIn {
   return { signedIn: null, reason };
 }
 
-export async function programSignedIn(id: ProgramId, path: string, version: string | null, environment: Environment, prober: Prober): Promise<SignIn> {
+export async function programSignedIn(id: ProgramId, path: string, _version: string | null, environment: Environment, prober: Prober): Promise<SignIn> {
   try {
     if (id === "codex") {
       const answer = await answerOf(prober.capture(path, ["login", "status"], { stderr: true, failureOutput: true, limitMilliseconds: 8_000 }));
@@ -48,13 +49,16 @@ export async function programSignedIn(id: ProgramId, path: string, version: stri
       return loggedIn === undefined ? unknown(answer.failure ?? "claude auth status gave no recognisable answer") : { signedIn: loggedIn };
     }
     if (id === "dsh") {
-      const answer = await readDshAt(prober, path, Date.now);
-      if (answer.program !== "dsh") return unknown("dsh answered with another program's reading");
-      return answer.available === null ? unknown(answer.problem ?? "dsh could not read the account") : { signedIn: answer.available };
+      try {
+        const output = await probeDsh(prober, path, "sign-in");
+        const line = output.split(/\r?\n/).find((entry) => entry.includes('"superagent2-sign-in"'));
+        const status = DshStatus.parse(JSON.parse(line ?? "null"));
+        return { signedIn: status.signedIn };
+      } catch {
+        return unknown("dsh could not confirm the stored account");
+      }
     }
-    const source = allowanceSources.find(({ program }) => program === id);
-    if (source === undefined || !supportsAntigravityUsage(version)) return { signedIn: false };
-    return { signedIn: hasAntigravityAccount(await prober.capture(path, source.args, source.options)) };
+    return unknown("Antigravity verifies sign-in during an allowance read");
   } catch (error) {
     return unknown(messageOf(error));
   }

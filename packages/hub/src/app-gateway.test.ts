@@ -67,6 +67,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (id === undefined) return;
   const result = (result) => console.log(JSON.stringify({ id, result }));
   if (method === "initialize") return result({});
+  if (method === "account/rateLimits/read") return result({ rateLimits: { primary: { usedPercent: 20 } } });
   if (method === "thread/start") return result({ thread: { id: "thread-" + ++threads } });
   if (method === "mcpServerStatus/list") {
     return result(params.cursor === undefined
@@ -155,6 +156,14 @@ afterEach(async () => {
 });
 
 describe("the app gateway", () => {
+  it("reads rate limits on the shared process without opening a thread or forwarding app parameters", async () => {
+    expect(await gateway.rateLimits(new AbortController().signal)).toMatchObject({ rateLimits: { primary: { usedPercent: 20 } } });
+    expect(requests("thread/start")).toHaveLength(0);
+    expect(requests("account/rateLimits/read")[0]?.params).toEqual({});
+    await gateway.refresh();
+    expect(requests("process")).toHaveLength(1);
+  });
+
   it("intersects the live inventory with the exact read allowlist before forwarding a call", async () => {
     appendFileSync(join(directory, "misclassified"), "");
     await gateway.refresh();

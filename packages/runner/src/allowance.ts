@@ -1,8 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { CodexLimits, codexLimits } from "@super-agent2/programs";
+import { probeDsh } from "./dsh-probe.js";
 import {
   type AllowanceProgram,
   type AllowanceReading,
@@ -32,19 +29,7 @@ export const claudeAllowanceInput = [
   .map((message) => JSON.stringify(message))
   .join("\n");
 
-const CodexWindow = z.looseObject({ usedPercent: z.number(), windowDurationMins: z.number().positive().nullable().optional(), resetsAt: z.number().nullable().optional() });
-
-const CodexAnswer = z.looseObject({
-  id: z.literal(allowanceRequestId),
-  result: z.looseObject({
-    ordinaryUsageAllowed: z.boolean().nullable().optional(),
-    rateLimits: z.looseObject({
-      primary: CodexWindow.nullable().optional(),
-      secondary: CodexWindow.nullable().optional(),
-      rateLimitReachedType: z.string().nullable().optional(),
-    }),
-  }),
-});
+const CodexAnswer = z.object({ id: z.literal(allowanceRequestId), result: CodexLimits });
 
 const ClaudeWindow = z.looseObject({
   utilization: z.number().nullable().optional(),
@@ -111,18 +96,7 @@ export function codexAllowance(output: string, readAt: number): SubscriptionRead
   if (answer === undefined) {
     return unknownAllowance("codex", readAt, "Codex did not answer account/rateLimits/read");
   }
-  const limits = answer.result.rateLimits;
-  const windows: AllowanceWindow[] = [];
-  for (const [name, window] of [
-    ["primary", limits.primary],
-    ["secondary", limits.secondary],
-  ] as const) {
-    if (window !== null && window !== undefined) {
-      windows.push({ name, usedPercent: window.usedPercent, ...(window.windowDurationMins == null ? {} : { durationMinutes: window.windowDurationMins }), resetsAt: window.resetsAt === null || window.resetsAt === undefined ? null : window.resetsAt * 1000 });
-    }
-  }
-  const blocked = (limits.rateLimitReachedType ?? null) !== null || answer.result.ordinaryUsageAllowed === false;
-  return allowanceFrom("codex", readAt, windows, blocked);
+  return codexLimits(answer.result, readAt);
 }
 
 export function claudeAllowance(output: string, readAt: number): SubscriptionReading {
@@ -174,14 +148,6 @@ export function supportsAntigravityUsage(version: string | null): boolean {
   return major > 1 || (major === 1 && (minor > 1 || (minor === 1 && patch >= 11)));
 }
 
-export function hasAntigravityAccount(output: string): boolean {
-  try {
-    return AntigravityUsage.safeParse(JSON.parse(output)).success;
-  } catch {
-    return false;
-  }
-}
-
 function antigravityAllowance(output: string, readAt: number): SubscriptionReading {
   const unknown = unknownAllowance("antigravity", readAt, "Antigravity did not report Gemini Models quota");
   try {
@@ -219,7 +185,7 @@ interface AllowanceSource {
 }
 
 function allowanceStream(input: string): CaptureOptions {
-  return { input: `${input}\n`, until: (line) => line.includes(allowanceRequestId) && !line.includes("superagent2-initialize"), failureOutput: true };
+  return { limitMilliseconds: 15_000, input: `${input}\n`, until: (line) => line.includes(allowanceRequestId) && !line.includes("superagent2-initialize"), failureOutput: true };
 }
 
 export const allowanceSources: readonly AllowanceSource[] = [
@@ -262,42 +228,41 @@ export function dshBalance(output: string, readAt: number): AllowanceReading {
 
 async function readDsh(prober: Prober, programs: readonly ProgramReport[], now: () => number): Promise<AllowanceReading> {
   const program = programs.find((entry) => entry.id === "dsh");
-  if (!program?.installed || program.signedIn === false || program.path === null) return { program: "dsh", readAt: now(), available: null, wallets: [], problem: "the program is not configured here" };
+  if (!program?.installed || program.signedIn === false || program.path === null) return { program: "dsh", readAt: now(), available: null, wallets: [], problem: program?.installed && program.signedIn === false ? "signed out" : "not installed" };
   return readDshAt(prober, program.path, now);
 }
 
 export async function readDshAt(prober: Prober, path: string, now: () => number): Promise<AllowanceReading> {
-  const plugin = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./dsh-balance.ts" : "./dsh-balance.js", import.meta.url));
-  const patch = join(tmpdir(), `super-agent2-balance-${randomUUID()}.yml`);
   try {
-    writeFileSync(patch, `- insert:\n    - id: super-agent2-balance\n      name: ${JSON.stringify(plugin.replaceAll("\\", "/"))}\n`);
-    const output = await prober.capture(path, ["--profile", "sdk", "--patch", patch], { input: "", until: (line) => line.includes('"superagent2-balance"'), limitMilliseconds: 12_000 });
+    const output = await probeDsh(prober, path, "balance");
     return dshBalance(output, now());
   } catch { return { program: "dsh", readAt: now(), available: null, wallets: [], problem: "dsh could not read the account balance" }; }
-  finally { rmSync(patch, { force: true }); }
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+export async function readAllowance(prober: Prober, programs: readonly ProgramReport[], now: () => number, id: AllowanceReading["program"]): Promise<AllowanceReading> {
+  if (id === "dsh") return readDsh(prober, programs, now);
+  const source = allowanceSources.find((entry) => entry.program === id)!;
+  const program = programs.find((entry) => entry.id === id);
+  if (!program?.installed || program.path === null) return unknownAllowance(id, now(), "not installed");
+  if (program.signedIn === false) return unknownAllowance(id, now(), "signed out");
+  if (id === "antigravity" && !supportsAntigravityUsage(program.version)) {
+    return unknownAllowance(id, now(), "the CLI version has no verified read-only /usage command");
+  }
+  try {
+    const output = await prober.capture(program.path, source.args, source.options);
+    const reading = source.parse(output, now());
+    if (reading.problem && /\b(?:not (?:signed|logged) in|signed out|login required|please (?:log|sign) in)\b/i.test(output)) {
+      return unknownAllowance(id, now(), "signed out");
+    }
+    return reading;
+  } catch {
+    return unknownAllowance(id, now(), "allowance query failed");
+  }
 }
 
 export async function readAllowances(prober: Prober, programs: readonly ProgramReport[], now: () => number): Promise<AllowanceReading[]> {
   return Promise.all([
-    ...allowanceSources.map(async (source) => {
-      const program = programs.find((entry) => entry.id === source.program);
-      if (program === undefined || !program.installed || program.signedIn === false || program.path === null) {
-        return unknownAllowance(source.program, now(), "the program is not installed here");
-      }
-      if (source.program === "antigravity" && !supportsAntigravityUsage(program.version)) {
-        return unknownAllowance(source.program, now(), "the CLI version has no verified read-only /usage command");
-      }
-      try {
-        const output = await prober.capture(program.path, source.args, source.options);
-        return source.parse(output, now());
-      } catch (error) {
-        return unknownAllowance(source.program, now(), messageOf(error));
-      }
-    }),
+    ...allowanceSources.map(({ program }) => readAllowance(prober, programs, now, program)),
     ...(programs.some((entry) => entry.id === "dsh" && entry.installed && entry.path !== null) ? [readDsh(prober, programs, now)] : []),
   ]);
 }

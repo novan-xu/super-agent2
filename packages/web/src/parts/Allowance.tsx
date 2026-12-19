@@ -20,11 +20,28 @@ function remainingLabel(window: WindowView): string {
 function unavailableLabel(until: ProviderView["unavailableUntil"]): string | undefined {
   return until === undefined ? undefined : until === null ? text("allowance.unavailable") : text("allowance.unavailableUntil", { time: time(until) });
 }
+function updateLabel({ update, readAt }: ProviderView): string | undefined {
+  if (!update || update.state === "current") return undefined;
+  const reason = update.reason ?? "never";
+  const status = update.state === "paused" ? text("allowance.paused") : text("allowance.stale", {
+    reason: reason === "never" || reason === "expired" || reason === "noReader"
+      ? text(`allowance.${reason}`)
+      : text(`allowance.${reason}`, { machine: update.machine ?? "hub" }),
+  });
+  return readAt === null ? status : `${status} · ${text("allowance.last", { time: resetTime(readAt) })}`;
+}
+function Badge({ provider }: { readonly provider: ProviderView }) {
+  return provider.update?.state === "stale" ? <svg className="allowance-badge" aria-hidden="true" viewBox="0 0 14 14">
+    <path d="M7 3.5v4M7 10.5h.01" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+  </svg> : null;
+}
 function Provider({ provider }: { readonly provider: ProviderView }) {
   const unavailable = unavailableLabel(provider.unavailableUntil);
+  const update = updateLabel(provider);
   return <li className="allowance-provider">
-    <ProviderLogo provider={provider.id} className="allowance-provider-logo" />
+    <span className="allowance-icon"><ProviderLogo provider={provider.id} className="allowance-provider-logo" /><Badge provider={provider} /></span>
     <div className="allowance-name"><strong>{provider.name}</strong>{provider.id === "dsh" ? <strong className={`allowance-text--${provider.tone}`}>{text("allowance.balance")} {provider.amount ?? text("allowance.unknown")}</strong> : null}</div>
+    {update === undefined ? null : <div className={`allowance-note allowance-text--${provider.update?.state === "paused" ? "unknown" : "warn"}`}>{update}</div>}
     {unavailable === undefined ? null : <div className="allowance-note allowance-text--bad">{unavailable}</div>}
     {provider.windows.map((window) => <div className="allowance-window" data-tone={window.tone} key={window.name}>
       <span className="allowance-window-label">{text(`allowance.${window.name}`)}</span>
@@ -36,7 +53,7 @@ function Provider({ provider }: { readonly provider: ProviderView }) {
 }
 function useProviders(report: AllowanceReport | null, now: number): ProviderView[] {
   const features = useContext(FeatureContext);
-  return providersOf(report, now).filter((row) => features === undefined || features.workerPrograms.includes(row.id)
+  return providersOf(report, now).filter((row) => features === undefined || row.readAt !== null || row.update?.reason === "signedOut" || features.workerPrograms.includes(row.id)
     || features.brainProviders.some((provider) => programForProvider[provider] === row.id));
 }
 export function AllowanceRings({ report, now }: { readonly report: AllowanceReport | null; readonly now: number }) {
@@ -44,10 +61,11 @@ export function AllowanceRings({ report, now }: { readonly report: AllowanceRepo
   return providers.length === 0 ? null : <div className="allowance-rings">{providers.map((provider) => {
     const windows = provider.windows.filter((window) => window.remaining !== null).reverse();
     const detail = provider.windows.map((window) => `${text(`allowance.${window.name}`)} ${remainingLabel(window)}`).join("，");
-    const label = [provider.name, unavailableLabel(provider.unavailableUntil), detail || provider.amount || text("allowance.unknown")].filter(Boolean).join(" ");
+    const label = [provider.name, unavailableLabel(provider.unavailableUntil), detail || provider.amount || text("allowance.unknown"), updateLabel(provider)].filter(Boolean).join(" ");
     return <RailPopover key={provider.id} label={label} ring trigger={<>
       <UsageRings provider={provider} windows={windows} />
       <ProviderLogo provider={provider.id} className="allowance-ring-logo" />
+      <Badge provider={provider} />
     </>}>
       <div className="allowance-title"><Icon name="hub" />{text("allowance.title")}</div>
       <ul className="allowance-providers"><Provider provider={provider} /></ul>

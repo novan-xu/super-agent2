@@ -95,3 +95,32 @@ it("centres each provider logo and renders dashed tracks for missing readings", 
   expect(rings.match(/stroke-dasharray="4 6"/g)).toHaveLength(4);
   expect(rings).not.toContain('class="allowance-ring-value"');
 });
+
+it("keeps the last quota on stale and idle rings and explains both states in the panel", () => {
+  const subscription = {
+    program: "claude" as const, state: "unknown" as const, remainingPercent: 65, resetsAt: null, machine: "pc", readAt: 100,
+    windows: [{ name: "session", usedPercent: 35, resetsAt: null }],
+  };
+  for (const state of ["stale", "paused"] as const) {
+    const update = { state, reason: "signedOut" as const, machine: "mini" };
+    const report = { subscriptions: [{ ...subscription, update }], unavailable: [] };
+    const rings = renderToStaticMarkup(<FeatureContext.Provider value={emptyFeatures}><AllowanceRings report={report} now={200} /></FeatureContext.Provider>);
+    const panel = renderToStaticMarkup(<AllowanceDetails report={report} now={200} refresh={() => undefined} />);
+    expect(rings).toContain('stroke-dasharray="65 100"');
+    for (const markup of [rings, panel]) {
+      expect(markup).toContain("上次成功读取");
+      expect(markup.includes("allowance-badge")).toBe(state === "stale");
+      expect(markup).toContain(state === "paused" ? "空闲，暂停更新" : "未更新，mini 上未登录");
+    }
+  }
+});
+
+it("adds a badge to a dashed ring before the first success", () => {
+  const report = { subscriptions: [{ program: "codex" as const, state: "unknown" as const, remainingPercent: null, resetsAt: null,
+    machine: null, readAt: null, update: { state: "stale" as const, reason: "never" as const } }], unavailable: [] };
+  const rings = renderToStaticMarkup(<AllowanceRings report={report} now={200} />);
+  expect(rings).toContain("尚无成功读数");
+  expect(rings).toContain("allowance-badge");
+  expect(rings.match(/stroke-dasharray="4 6"/g)).toHaveLength(4);
+  expect(rings).not.toContain("上次成功读取");
+});

@@ -88,6 +88,16 @@ describe("probing each program on its own", () => {
     expect(probes[1]?.report.models).toEqual([{ id: "claude-opus-5-5", efforts: ["high"] }]);
   });
 
+  it("checks dsh account state without querying the balance", async () => {
+    for (const signedIn of [true, false]) {
+      const result = await programSignedIn("dsh", "/bin/dsh", null, environment, prober(async (_path, args) => {
+        expect(readFileSync(args.at(-1)!, "utf8")).toContain("dsh-sign-in");
+        return JSON.stringify({ id: "superagent2-sign-in", signedIn });
+      }));
+      expect(result).toEqual({ signedIn });
+    }
+  });
+
   it("isolates a program whose probe throws unexpectedly", async () => {
     const broken: Prober = { find: (executable) => { if (executable === "codex") throw new Error("PATH unreadable"); return undefined; }, capture: async () => "" };
     const probes = await inspectPrograms(programDefinitions({}), broken);

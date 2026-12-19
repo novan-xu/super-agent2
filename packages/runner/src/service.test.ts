@@ -16,7 +16,7 @@ afterEach(() => {
   if (home !== "") rmSync(home, { recursive: true, force: true });
 });
 
-it.each(["win32", "darwin", "linux", "android"] as const)("schedules allowance reads on %s", async (platform) => {
+it.each(["win32", "darwin", "linux", "android"] as const)("reads only the requested allowance on desktop, platform %s", async (platform) => {
   home = mkdtempSync(join(tmpdir(), "runner-allowance-"));
   const files = runnerFiles(home);
   writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "test", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
@@ -34,23 +34,21 @@ it.each(["win32", "darwin", "linux", "android"] as const)("schedules allowance r
   if (service === undefined || events === undefined) throw new Error("Runner did not start");
   events.open();
   await service.probed;
-  events.message(JSON.stringify({ type: "allowance.mode", read: platform !== "win32" }));
-  await vi.advanceTimersByTimeAsync(0);
-  const reads = platform !== "win32" && platform !== "android";
+  const reads = platform !== "android";
   const allowanceCalls = () => calls.filter((args) => args[0] === "app-server").length;
-  expect(allowanceCalls()).toBe(reads ? 1 : 0);
-  events.message(JSON.stringify({ type: "allowance.refresh" }));
+  expect(allowanceCalls()).toBe(0);
+  events.message(JSON.stringify({ type: "allowance.read", id: "00000000-0000-4000-8000-000000000001", program: "codex" }));
   await vi.advanceTimersByTimeAsync(0);
-  expect(allowanceCalls()).toBe(reads ? 2 : 0);
+  expect(allowanceCalls()).toBe(reads ? 1 : 0);
   events.message(JSON.stringify({ type: "programs.refresh", id: "00000000-0000-4000-8000-000000000000" }));
   await vi.advanceTimersByTimeAsync(0);
-  expect(allowanceCalls()).toBe(reads ? 3 : 0);
+  expect(allowanceCalls()).toBe(reads ? 1 : 0);
   expect(sent).toContainEqual(expect.objectContaining({
     type: "report", refreshId: "00000000-0000-4000-8000-000000000000",
     machine: platform === "android" ? expect.not.objectContaining({ load: expect.anything() }) : expect.objectContaining({ load: expect.objectContaining({ cpuPercent: 25, ownCpuPercent: 8, gpuPercent: platform === "linux" ? null : 10 }) }),
   }));
   await vi.advanceTimersByTimeAsync(600_000);
-  expect(allowanceCalls()).toBe(reads ? 4 : 0);
+  expect(allowanceCalls()).toBe(reads ? 1 : 0);
   const reports = sent.filter((message): message is { machine: { allowances: unknown[] } } => typeof message === "object" && message !== null && "machine" in message);
   if (platform === "android") {
     expect(reports[0]?.machine).toMatchObject({ platform, slots: { total: 1, free: 1 } });
@@ -62,93 +60,37 @@ it.each(["win32", "darwin", "linux", "android"] as const)("schedules allowance r
   await service.close();
 });
 
-async function startOn(platform: NodeJS.Platform) {
+it("does not check Gemini or DeepSeek usage during startup, background or work-triggered probes", async () => {
   home = mkdtempSync(join(tmpdir(), "runner-allowance-"));
   const files = runnerFiles(home);
   writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "test", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
   const calls: string[][] = [];
-  const lines: string[] = [];
   const sent: unknown[] = [];
   let events: LinkSocketEvents | undefined;
   vi.useFakeTimers();
   const service = await startRunnerService({
-    files, platform, environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: (line) => lines.push(line),
+    files, platform: "darwin", checkSignIn: true, reprobeMilliseconds: 5000,
+    environment: { SUPERAGENT2_PROGRAM_AUTO_UPDATE: "0" }, log: () => undefined,
     sampleLoad: async () => ({ sampledAt: Date.now(), cpuPercent: null, ownCpuPercent: null, gpuPercent: null }),
-    prober: { find: (name) => name === "codex" ? "/codex" : undefined, capture: async (_path, args) => { calls.push([...args]); return args[0] === "--version" ? "codex-cli 1.0.0" : ""; } },
+    prober: { find: (name) => ["agy", "dsh"].includes(name) ? `/${name}` : undefined, capture: async (_path, args) => {
+      if (args.includes("--patch") && readFileSync(args.at(-1)!, "utf8").includes("dsh-sign-in")) return JSON.stringify({ id: "superagent2-sign-in", signedIn: true });
+      calls.push([...args]);
+      return args[0] === "--version" ? "1.5.13" : "";
+    } },
     connect: (_url, _headers, handlers) => { events = handlers; return { send: (raw) => sent.push(JSON.parse(raw)), close: () => handlers.close(1000, ""), terminate: () => handlers.close(1000, "") }; },
   });
-  if (service === undefined) throw new Error("Runner did not start");
-  let welcomed: LinkSocketEvents | undefined;
-  const hub = () => {
-    if (events === undefined) throw new Error("Runner did not connect");
-    if (welcomed !== events) {
-      welcomed = events;
-      events.open();
-      events.message(JSON.stringify({ type: "welcome", protocol: 1, name: "test" }));
-    }
-    return events;
-  };
-  hub();
+  if (!service || !events) throw new Error("Runner did not start");
+  events.open();
+  events.message(JSON.stringify({ type: "welcome", protocol: 1, name: "test" }));
   await service.probed;
-  const tell = async (message: unknown) => { hub().message(JSON.stringify(message)); await vi.advanceTimersByTimeAsync(0); };
-  return { service, lines, sent, tell, ping: () => hub().ping(), reads: () => calls.filter((args) => args[0] === "app-server").length };
-}
-
-it("reads allowances on Windows only while the hub says no macOS or Linux runner is online", async () => {
-  const { service, lines, tell, reads } = await startOn("win32");
-  expect(reads()).toBe(0);
-  await tell({ type: "allowance.mode", read: true });
-  expect(reads()).toBe(1);
-  expect(lines).toContain("Hub enabled allowance reading");
-  await tell({ type: "allowance.refresh" });
-  expect(reads()).toBe(2);
-  await vi.advanceTimersByTimeAsync(600_000);
-  expect(reads()).toBe(3);
-  await tell({ type: "allowance.mode", read: true });
-  expect(reads()).toBe(3);
-  await tell({ type: "allowance.mode", read: false });
-  expect(lines).toContain("Hub disabled allowance reading");
-  await tell({ type: "allowance.refresh" });
-  await vi.advanceTimersByTimeAsync(1_800_000);
-  expect(reads()).toBe(3);
-  await tell({ type: "allowance.mode", read: true });
-  expect(reads()).toBe(4);
-  await vi.advanceTimersByTimeAsync(60_000);
-  await tell({ type: "allowance.mode", read: false });
-  await tell({ type: "allowance.mode", read: true });
-  expect(reads()).toBe(4);
-  await vi.advanceTimersByTimeAsync(600_000);
-  expect(reads()).toBe(5);
-  await service.close();
-});
-
-it("keeps macOS quiet until enabled and stops both periodic and requested reads", async () => {
-  const { service, lines, tell, reads, sent, ping } = await startOn("darwin");
-  expect(reads()).toBe(0);
-  await tell({ type: "allowance.mode", read: false });
-  await tell({ type: "programs.refresh", id: "00000000-0000-4000-8000-000000000000" });
-  for (let minute = 0; minute < 30; minute++) {
-    ping();
-    await vi.advanceTimersByTimeAsync(30_000);
-    ping();
-    await vi.advanceTimersByTimeAsync(30_000);
-  }
-  expect(sent).toContainEqual(expect.objectContaining({
-    type: "report", machine: expect.objectContaining({ load: expect.objectContaining({ sampledAt: Date.now() }) }),
-  }));
-  expect(lines.some((line) => line.startsWith("Allowance:"))).toBe(false);
-  expect(reads()).toBe(0);
-  await tell({ type: "allowance.mode", read: true });
-  expect(reads()).toBe(1);
-  await tell({ type: "allowance.mode", read: false });
-  await vi.advanceTimersByTimeAsync(600_000);
-  expect(reads()).toBe(1);
-  await tell({ type: "allowance.mode", read: true });
-  expect(reads()).toBe(2);
-  await tell({ type: "allowance.mode", read: false });
-  await tell({ type: "allowance.refresh" });
-  await vi.advanceTimersByTimeAsync(600_000);
-  expect(reads()).toBe(2);
+  const id = "00000000-0000-4000-8000-000000000000";
+  events.message(JSON.stringify({ type: "programs.refresh", id }));
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(calls.filter((args) => args.includes("/usage") || args.includes("--patch"))).toEqual([]);
+  events.message(JSON.stringify({ type: "allowance.read", id, program: "antigravity" }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls.filter((args) => args.includes("/usage") || args.includes("--patch"))).toHaveLength(1);
+  expect(sent).toContainEqual(expect.objectContaining({ type: "allowance.reply", id, reading: expect.objectContaining({ program: "antigravity" }) }));
   await service.close();
 });
 

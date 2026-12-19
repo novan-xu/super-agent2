@@ -3,6 +3,7 @@ import {
   accessClientSecretHeader,
   type CancelCheck,
   HubToRunner,
+  type ReadAllowance,
   type MachineReport, type MachineRequest,
   protocolVersion,
   runnerCloseCodes,
@@ -57,8 +58,7 @@ export interface RunnerLinkOptions {
   readonly android?: boolean;
   readonly onEvent?: (event: LinkEvent) => void;
   readonly works?: () => Pick<Works, "held" | "receive" | "disconnected"> | undefined;
-  readonly refreshAllowance?: () => void;
-  readonly allowanceMode?: (read: boolean) => void;
+  readonly readAllowance?: (request: ReadAllowance) => void;
   readonly refreshPrograms?: (id: string) => void;
   readonly retiredFolders?: (message: RetiredFolders) => void;
   readonly setStorage?: (settings: StorageSettings) => void;
@@ -238,8 +238,8 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         }
         if (message.type === "machine.input" || message.type === "machine.part" || message.type === "machine.interrupt") { options.chat?.(message); return; }
         if (message.type === "programs.refresh") { options.refreshPrograms?.(message.id); return; }
-        if (message.type === "allowance.refresh") { options.refreshAllowance?.(); return; }
-        if (message.type === "allowance.mode") { options.allowanceMode?.(message.read); return; }
+        if (message.type === "allowance.read") { options.readAllowance?.(message); return; }
+        if (message.type === "allowance.mode") return;
         if (message.type === "limits.set") { options.setLimits?.(message); return; }
         if (message.type === "storage.retired") { options.retiredFolders?.(message); return; }
         if (message.type === "storage.set") { options.setStorage?.(message.settings); return; }

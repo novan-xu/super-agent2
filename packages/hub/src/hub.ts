@@ -1,3 +1,4 @@
+import { createAllowanceMonitor, hubReaders } from "./allowance.js";
 import type { Server } from "node:http";
 import { createPeerQueue, nasPeer, sharedUpdateRepository, type PeerExchange } from "./peer-exchange.js";
 import { createPeerUpdates, type PeerUpdates } from "./peer-updates.js";
@@ -270,7 +271,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     ...(config.version === undefined ? {} : { version: config.version }),
     ...(options.machinePollMilliseconds === undefined ? {} : { pollMilliseconds: options.machinePollMilliseconds }),
   });
+  const allowances = createAllowanceMonitor({
+    database, clock, runners, readers: hubReaders(clock, appGateway, environment.DEEPSEEK_API_KEY),
+    changed: () => defaults.changed(),
+  });
   const defaults = createStartDefaults({
+    allowances,
     database,
     clock,
     statuses: () => runners.statuses(),
@@ -657,7 +663,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         },
         taskDelivery: (ticket, attempt, event) => {
           if (ticket.conversation === null) throw new Error("A task must have a conversation.");
-          const article = isAgentWringWriting(ticket);
+          const article = isAgentWringWriting(ticket) && event.products !== undefined && event.files.length === event.products.length;
           const flow = flowRuns.flowOf(ticket.id);
           const delivered = event.files;
           const ownerText = article ? null : deliveredText(event, event.textZh === undefined ? "en" : "zh");
@@ -1001,6 +1007,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     closePeer?.();
     topicTidy?.close();
     health?.close();
+    allowances.close();
     runners.close();
     database.close();
     throw error;
@@ -1122,6 +1129,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         triggers.close();
         repositoryDiscovery.close();
         settings.close();
+        allowances.close();
         try {
           await appGateway?.close();
           await pendingSync;
@@ -1159,6 +1167,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     mailIntake?.close();
     mailTriage?.close();
     health?.close();
+    allowances.close();
     runners.close();
     schedules?.close();
     await appGateway?.close();

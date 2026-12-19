@@ -243,7 +243,7 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
   const parsed = TaskHandback.safeParse(raw);
   if (!parsed.success) {
     const fields = check.agentWringArticle === true
-      ? 'and may name "products" (the unique 16-character lowercase hexadecimal product IDs returned by save_article, required when done)'
+      ? 'may include "text", and needs "files" or "products" (unique 16-character lowercase hexadecimal IDs from save_article) when done'
       : 'and may name "text" (a file name, or {"en":"...","zh":"..."} with two file names for a bilingual result), "files" (a list of file names in the output folder)';
     return {
       ok: false,
@@ -251,12 +251,9 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
     };
   }
   const given = parsed.data;
-  if (check.agentWringArticle === true) {
-    if (given.outcome === "done" && given.products === undefined) {
-      return { ok: false, problem: `Write the hand-back file ${handback} again with "products" listing the product IDs returned by Agent_wring save_article.` };
-    }
-    return { ok: true, outcome: given.outcome, text: null, files: [], report: given.report, decisions: given.decisions,
-      ...(given.outcome === "done" && given.products !== undefined ? { products: given.products } : {}) };
+  const products = check.agentWringArticle && given.outcome === "done" ? given.products : undefined;
+  if (check.agentWringArticle && given.outcome === "done" && products === undefined && given.files.length === 0) {
+    return { ok: false, problem: `Write the hand-back file ${handback} again with "products" listing the product IDs returned by Agent_wring save_article or "files" listing the unsaved HTML pages.` };
   }
   const source = given.text ?? null;
   const textNames = source === null ? [] : typeof source === "string" ? [source] : [source.en, source.zh];
@@ -305,6 +302,7 @@ export function checkTaskHandback(check: TaskCheck): TaskCheckOutcome {
   const files: DeliveredFile[] = listed.map((name) => ({ name, size: sizes.get(name) ?? 0, mediaType: mediaTypeOf(name) }));
   return {
     ok: true, outcome: given.outcome, text: fits ? en ?? null : null, files, report: given.report, decisions: given.decisions,
+    ...(products === undefined ? {} : { products }),
     ...(fits && zh !== undefined ? { textZh: zh } : {}),
     ...(!fits && source !== null && typeof source !== "string" ? { textFiles: source } : {}),
   };
@@ -507,9 +505,11 @@ export function assignmentText(task: TaskAssignment, place: TaskPlace): string {
       "# Agent_wring article delivery",
       "",
       "Read the relevant passages and the Agent_wring article guide, then author the finished article directly as a complete HTML page.",
-      "Save the page with Agent_wring's save_article tool using its html argument.",
+      "By default, save the page with Agent_wring's save_article tool using its html argument.",
       'In your completed hand-back JSON, put each returned product_id once in "products", for example ["cc992985d3ce4559"].',
-      'Keep "report" to one short line in each language and omit "text" and "files".',
+      'When the task says not to save, skip save_article, write each complete HTML page in the output folder and list its name in "files".',
+      "Embed images as data URIs so each page works on its own without library images/<filename> paths.",
+      'Keep "report" to one short line in each language.',
       "The hub fetches the saved pages and delivers them as HTML files.",
     ] : []),
   ].join("\n");

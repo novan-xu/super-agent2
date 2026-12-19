@@ -552,7 +552,7 @@ Names must be unique and cannot be `hub`; URLs must use HTTP or HTTPS and cannot
 The hub rejects invalid definitions and missing secrets at startup.
 Claude Code, Codex, dsh and Antigravity receive worker-enabled servers.
 The brain and hub containers must reach the endpoint directly through the NAS network and Tailscale.
-For article delivery, configure a worker-enabled server named `Agent_wring` (case-insensitive) with an MCP URL ending in `/mcp`.
+For saved article delivery, configure a worker-enabled server named `Agent_wring` (case-insensitive) with an MCP URL ending in `/mcp`.
 The hub replaces that suffix with `/products/<product_id>/article.html` and uses the same bearer token.
 The Agent_wring service must support HTML input in `save_article` and expose the authenticated article endpoint from novan-xu/Agent_wring#28.
 The hub can deliver each saved HTML page up to 100 MiB, including embedded images.

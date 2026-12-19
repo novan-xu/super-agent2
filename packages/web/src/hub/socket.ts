@@ -16,15 +16,56 @@ export interface SocketLike {
   close(): void;
 }
 
+let lastInteraction = Date.now();
+
+export function trackActivity(send: (message: ClientMessage) => void): () => void {
+  let lastSent = 0;
+  const report = (visible: boolean) => {
+    lastSent = Date.now();
+    send({ type: "page.activity", visible, idleMilliseconds: Math.max(0, lastSent - lastInteraction) });
+  };
+  const hide = () => report(false);
+  const visible = () => {
+    if (document.hidden) return hide();
+    lastInteraction = Date.now();
+    report(true);
+  };
+  const interact = () => {
+    if (document.hidden) return;
+    lastInteraction = Date.now();
+    if (lastInteraction - lastSent >= 1000) report(true);
+  };
+  const events = ["pointerdown", "keydown", "input", "click", "wheel", "touchmove"];
+  for (const event of events) document.addEventListener(event, interact, { capture: true, passive: true });
+  document.addEventListener("visibilitychange", visible);
+  window.addEventListener("focus", visible);
+  window.addEventListener("pagehide", hide);
+  window.addEventListener("pageshow", visible);
+  report(!document.hidden);
+  return () => {
+    for (const event of events) document.removeEventListener(event, interact, true);
+    document.removeEventListener("visibilitychange", visible);
+    window.removeEventListener("focus", visible);
+    window.removeEventListener("pagehide", hide);
+    window.removeEventListener("pageshow", visible);
+  };
+}
+
 export function browserSocket(url: string, events: SocketEvents): SocketLike {
   const socket = new WebSocket(url);
-  socket.onopen = () => events.open();
-  socket.onclose = () => events.close();
+  let stop = () => {};
+  socket.onopen = () => {
+    stop = trackActivity((message) => {
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    });
+    events.open();
+  };
+  socket.onclose = () => { stop(); events.close(); };
   socket.onmessage = (event) => events.message(event.data);
   return {
     isOpen: () => socket.readyState === WebSocket.OPEN,
     send: (data) => socket.send(data),
-    close: () => socket.close(),
+    close: () => { stop(); socket.close(); },
   };
 }
 

@@ -300,6 +300,20 @@ a.back:hover { text-decoration: none; }
 .allowance-provider + .allowance-provider { border-top: 1px solid var(--border-soft); }
 .allowance-name, .allowance-window, .allowance-note { grid-column: 2 / -1; }
 .allowance-name { justify-content: space-between; font-size: var(--text-sm); }
+.allowance-icon { position: relative; display: grid; }
+.allowance-badge {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--danger-fill);
+  color: white;
+  box-shadow: 0 0 0 1px var(--surface);
+}
+.allowance-icon .allowance-badge { transform: translate(40%, -30%); }
+.allowance-note { overflow-wrap: anywhere; }
 .allowance-provider-logo { width: var(--icon-md); height: var(--icon-md); }
 .allowance-provider-logo, .allowance-ring-logo { fill: var(--openbot-provider-current); overflow: visible; }
 :is(.allowance-provider-logo, .allowance-ring-logo)[data-provider="codex"] { --openbot-provider-current: var(--openbot-provider-codex); }

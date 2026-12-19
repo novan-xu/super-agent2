@@ -119,6 +119,10 @@ export class AppGateway {
     this.server = new AppServer(options);
   }
 
+  rateLimits(signal: AbortSignal): Promise<unknown> {
+    return this.server.rateLimits(signal);
+  }
+
   start(changed: () => void): void {
     const revision = () => JSON.stringify([this.status(), [...this.tools.keys()].filter((name) => name.startsWith("ticktick_to_do_list_calendar."))
       .sort().map((name) => [name, this.connectionOf(name)])]);

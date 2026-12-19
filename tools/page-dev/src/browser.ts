@@ -747,7 +747,10 @@ const views = {
     route: { view: "tickets" },
     ready: '[data-card^="hold:"]',
     targets: { "held command": '[data-card^="hold:"]', "hold actions": '[data-card^="hold:"] .card-actions' },
-    prepare: (page) => showBoardCard(page, '[data-card^="hold:"]'),
+    prepare: async (page) => {
+      await page.locator('.board-need[data-kind="question"]').first().waitFor();
+      await showBoardCard(page, '[data-card^="hold:"]');
+    },
   },
   "workbench-stuck": {
     route: { view: "tickets" },
@@ -1179,7 +1182,7 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
         { name: "primary", durationMinutes: 300, usedPercent: 32, resetsAt },
         { name: "secondary", durationMinutes: 10080, usedPercent: 76, resetsAt: weekReset },
       ] },
-      { program: "claude", state: "available", remainingPercent: 8, readAt, resetsAt, machine: "mini", windows: [
+      { program: "claude", state: "available", remainingPercent: 8, readAt, resetsAt, machine: "mini", update: { state: "stale", reason: "signedOut", machine: "mac-mini" }, windows: [
         { name: "session", usedPercent: 92, resetsAt },
         { name: "weekly_all", usedPercent: 36, resetsAt: weekReset },
       ] },
@@ -1712,6 +1715,7 @@ async function checkTopicPicker(page: Page, width: Width, fixture: LayoutFixture
 async function checkRepositoryList(page: Page, width: Width): Promise<void> {
   page.setDefaultTimeout(12_000);
   const list = page.locator(".repository-browser");
+  await list.locator(".machine-row").first().waitFor();
   const rows = list.locator(".repository-row");
   const keys = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-project")));
   const first = await keys();
@@ -1721,15 +1725,18 @@ async function checkRepositoryList(page: Page, width: Width): Promise<void> {
   const second = await movable.nth(1).getAttribute("data-sidebar-id");
   const start = (await movable.nth(1).boundingBox())!;
   const end = (await movable.first().boundingBox())!;
-  const expectFirst = async (id: string | null) => {
-    await page.waitForFunction((key) => document.querySelector("[data-sidebar-id]")?.getAttribute("data-sidebar-id") === key, id);
+  const expectOrder = async (firstId: string | null, secondId: string | null) => {
+    await page.waitForFunction((ids) => {
+      const entries = document.querySelectorAll(".repository-browser [data-sidebar-id]");
+      return ids.every((id, index) => entries[index]?.getAttribute("data-sidebar-id") === id);
+    }, [firstId, secondId]);
   };
   await dragSelection(page, width, { x: start.x + 32, y: start.y + 30 }, { x: end.x + 32, y: end.y + 10 }, list.locator("[data-dragging]"));
-  await expectFirst(second);
+  await expectOrder(second, original);
   await page.reload();
-  await expectFirst(second);
+  await expectOrder(second, original);
   await movable.first().locator("a").press("Alt+ArrowDown");
-  await expectFirst(original);
+  await expectOrder(original, second);
   const field = list.getByRole("searchbox");
   const other = "demo/empty-project-for-pane-links";
   const row = list.locator(`.repository-row[data-project="repo:${other}"]`);
@@ -1767,11 +1774,14 @@ async function checkRepositoryList(page: Page, width: Width): Promise<void> {
       const pane = document.querySelector(".repository-browser-scroll")!;
       return pane.scrollHeight > pane.clientHeight;
     });
-    await scroll.evaluate((pane) => { pane.scrollTop = 0; });
+    await scroll.evaluate(async (pane) => {
+      pane.scrollTop = 0;
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
     const box = (await movable.nth(1).boundingBox())!;
     await dragSelection(page, width, { x: box.x + 30, y: box.y + 30 }, { x: box.x + 30, y: box.y - 80 });
     await page.waitForFunction(() => document.querySelector(".repository-browser-scroll")!.scrollTop > 0);
-    await expectFirst(original);
+    await expectOrder(original, second);
     await page.setViewportSize(viewports.phone);
   }
 }
@@ -2389,6 +2399,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       });
       await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--chat-font-scale") === "1");
       await page.setViewportSize(viewports.phone);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await checkPhoneComposer(page);
       await checkComposerButtonsInside(page);
     }
