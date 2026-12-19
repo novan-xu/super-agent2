@@ -1360,7 +1360,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
 
   const serveSocket = (client: WebSocket, identity: Identity): void => {
     ownerSockets.add(client);
-    client.once("close", () => ownerSockets.delete(client));
+    client.once("close", () => {
+      ownerSockets.delete(client);
+      options.defaults?.allowances?.presence(client, false);
+    });
     const followed = new Set<string>();
     const watched = new Set<string>();
     const topicSnapshots = new Set<string>();
@@ -1441,6 +1444,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
         message = ClientMessage.parse(binary ? undefined : JSON.parse(String(data)));
       } catch {
         client.close(1008, "invalid message");
+        return;
+      }
+      if (message.type === "page.activity") {
+        if (identity.kind === "person") options.defaults?.allowances?.presence(client, message.visible, message.idleMilliseconds);
         return;
       }
       if (message.type === "unfollow") {

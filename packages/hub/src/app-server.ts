@@ -109,6 +109,13 @@ export class AppServer {
     return session.thread;
   }
 
+  async rateLimits(signal: AbortSignal): Promise<unknown> {
+    const session = this.connect();
+    await session.ready;
+    signal.throwIfAborted();
+    return session.rpc.request("account/rateLimits/read", {}, 15_000);
+  }
+
   async request(method: "mcpServerStatus/list" | "mcpServer/tool/call", args: Record<string, unknown>, beforeWrite?: () => boolean): Promise<unknown> {
     for (let attempt = 0; ; attempt += 1) {
       const session = this.connect();

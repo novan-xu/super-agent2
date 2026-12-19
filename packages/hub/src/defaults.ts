@@ -1,5 +1,8 @@
+import type { AllowanceMonitor } from "./allowance.js";
 import {
   activeMarks,
+  allowanceMaxAge,
+  allowancePrograms,
   currentBalance,
   defaultMachine,
   ticketMachines,
@@ -45,6 +48,7 @@ export type DefaultsListener = () => void;
 export type SubscriptionAdjustment = (subscriptions: Subscriptions) => Subscriptions;
 
 export interface StartDefaults {
+  readonly allowances?: AllowanceMonitor;
   table(): EngineTable;
   setTable(table: EngineTable): EngineTable;
   subscriptions(): Subscriptions;
@@ -65,6 +69,7 @@ export interface StartDefaults {
 }
 
 export interface StartDefaultsOptions {
+  readonly allowances?: AllowanceMonitor;
   readonly database: HubDatabase;
   readonly clock: Clock;
   readonly statuses: () => readonly MachineStatus[];
@@ -125,19 +130,37 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
     }
   };
 
+  const { allowances } = options;
+  const readings = () => allowances?.readings() ?? readingsOf(options.statuses());
   const subscriptions = (): Subscriptions => {
-    const read = subscriptionsOf(readingsOf(options.statuses()), clock.now());
+    const entries = readings();
+    const read = subscriptionsOf(entries, clock.now(), allowances ? allowanceMaxAge - 1 : allowanceMaxAge);
+    if (allowances) {
+      for (const program of allowancePrograms) {
+        const current = read[program];
+        const last = entries.find((entry) => entry.reading.program === program);
+        const reading = last?.reading;
+        if (current.state === "unknown" && reading && reading.program !== "dsh") {
+          Object.assign(current, { readAt: reading.readAt, machine: last?.machine, windows: reading.windows, remainingPercent: reading.remainingPercent, resetsAt: reading.resetsAt });
+        }
+        current.update = allowances.update(program);
+      }
+    }
     return options.adjust === undefined ? read : options.adjust(read);
   };
 
-  const balance = (): Balance => currentBalance(readingsOf(options.statuses()), clock.now(), options.lowBalance);
+  const balance = (): Balance => {
+    const value = currentBalance(readings(), clock.now(), options.lowBalance);
+    if (allowances) value.update = allowances.update("dsh");
+    return value;
+  };
   const balanceHold = (): boolean => {
     const row = selectSetting.get("deepseek_balance_hold");
     let saved: { readAt: number; empty: boolean } = { readAt: -1, empty: false };
     try {
       if (row !== undefined) saved = z.object({ readAt: z.number(), empty: z.boolean() }).parse(JSON.parse(ValueRow.parse(row).value));
     } catch { saved = { readAt: -1, empty: false }; }
-    const known = readingsOf(options.statuses()).filter((item) => item.reading.program === "dsh" && item.reading.available !== null);
+    const known = readings().filter((item) => item.reading.program === "dsh" && item.reading.available !== null);
     const latest = currentBalance(known, clock.now(), options.lowBalance, Number.MAX_SAFE_INTEGER);
     if (latest.machine !== null && latest.readAt > saved.readAt) {
       saved = { readAt: latest.readAt, empty: latest.state === "empty" };
@@ -192,6 +215,7 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
   const contextOf = (): EngineContext => ({ out: new Set(out().keys()), order: order(false), antigravityOut: new Set(antigravityOut().keys()) });
 
   const defaults: StartDefaults = {
+    ...(allowances ? { allowances } : {}),
     table,
     setTable: (next) => {
       const parsed = EngineTable.parse(next);

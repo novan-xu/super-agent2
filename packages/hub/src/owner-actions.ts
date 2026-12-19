@@ -386,7 +386,7 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   }
   add("hub_settings", "refresh_allowance", "POST", "/api/allowance", empty, () => {
     if (defaults === undefined) return missing();
-    return ok({ requested: runners?.refreshAllowance() ?? 0 });
+    return ok({ requested: defaults.allowances?.refresh() ?? 0 });
   });
   add("hub_settings", "engine_table", "PUT", "/api/engine-table", EngineTableBody.strict(), (_, given) => {
     if (defaults === undefined) return missing();

@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
+  type AllowanceReading,
+  type ProgramId,
   defaultMachineLoadSettings,
   type MachineReply, type MachineRequest,
   type CancelCheck,
@@ -63,7 +65,7 @@ export interface Runners {
   bindWork(link: WorkLink): void;
   sendWork(machine: string, message: WorkMessageToRunner): boolean;
   unsupportedLocation(machine: string, repository: string): boolean;
-  refreshAllowance(): number;
+  readAllowance(machine: string, program: ProgramId, signal: AbortSignal): Promise<AllowanceReading | undefined>;
   refreshPrograms(machine?: string): Promise<{ name: string; report?: MachineReport; status: "refreshed" | "not reached" | "timed out" }[]>;
   recheckPrograms(machine?: string): void;
   onBattery(machine: string): boolean;
@@ -94,26 +96,20 @@ export interface RunnersOptions {
   readonly pollMilliseconds?: number;
   readonly version?: string;
   readonly now?: () => number;
-  readonly allowanceFallbackMilliseconds?: number;
   readonly scaffoldMilliseconds?: number;
   readonly recheckMilliseconds?: number;
 }
 
 export const programRecheckInterval = 15 * 60 * 1000;
 
-export const allowanceFallbackDelay = 2 * 60 * 1000;
-
 interface Link {
   readonly machine: Machine;
   readonly connection: RunnerConnection;
   report: MachineReport | undefined;
   readonly load: ReturnType<typeof monitorMachineLoad>;
-  allowanceMode: boolean | undefined;
 }
 
 const limitsOf = (settings: MachineLoadSettings): RunnerLimits => ({ type: "limits.set", lowPriority: settings.lowPriority, testWorkerPercent: settings.testWorkerPercent, heavyJobs: settings.heavyJobs });
-
-const readsAllowance = (report: MachineReport | null | undefined): boolean => report !== undefined && report !== null && report.platform !== "win32" && report.platform !== "android";
 
 export function createRunners(options: RunnersOptions): Runners {
   const { machines } = options;
@@ -154,37 +150,9 @@ export function createRunners(options: RunnersOptions): Runners {
     }
   };
   const now = options.now ?? Date.now;
-  const fallbackDelay = options.allowanceFallbackMilliseconds ?? allowanceFallbackDelay;
-  const disabledReaders = new Set<string>();
-  const readerSeenAt = new Map<string, number>();
-  for (const machine of machines.list()) {
-    if (machine.allowanceMode === "off") disabledReaders.add(machine.name);
-    else if (machine.revokedAt === null && readsAllowance(machine.report) && machine.lastSeenAt !== null) readerSeenAt.set(machine.name, machine.lastSeenAt);
-  }
-  let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-  let closing = false;
-  const primary = (link: Link) => !disabledReaders.has(link.machine.name) && readsAllowance(link.report);
-  const updateAllowanceMode = () => {
-    clearTimeout(fallbackTimer);
-    fallbackTimer = undefined;
-    if (closing) return;
-    const online = [...links.values()].some(primary);
-    const remaining = Math.max(...readerSeenAt.values()) + fallbackDelay - now();
-    for (const link of links.values()) {
-      if (link.report === undefined) continue;
-      const read = primary(link) || (link.report.platform === "win32" && !disabledReaders.has(link.machine.name) && !online && remaining <= 0);
-      if (link.allowanceMode === read) continue;
-      link.allowanceMode = read;
-      link.connection.send({ type: "allowance.mode", read });
-    }
-    if (!online && remaining > 0) {
-      fallbackTimer = setTimeout(updateAllowanceMode, Math.max(1000, remaining));
-      fallbackTimer.unref();
-    }
-  };
-  const left = (link: Link) => {
-    if (primary(link)) readerSeenAt.set(link.machine.name, now());
-    updateAllowanceMode();
+  const pendingAllowances = new Map<string, { link: Link; program: ProgramId; finish: (reading?: AllowanceReading) => void }>();
+  const stopAllowances = (name: string) => {
+    for (const request of pendingAllowances.values()) if (request.link.machine.name === name) request.finish();
   };
   let chat: ((machine: string, message: MachineReply) => void) | undefined;
   const listeners = new Set<() => void>();
@@ -202,7 +170,7 @@ export function createRunners(options: RunnersOptions): Runners {
     if (links.get(link.machine.name) === link) {
       links.delete(link.machine.name);
       tellWork((bound) => bound.closed(link.machine.name));
-      left(link);
+      stopAllowances(link.machine.name);
     }
     link.connection.close(code, reason);
     announce();
@@ -300,12 +268,24 @@ export function createRunners(options: RunnersOptions): Runners {
       link.connection.send(message);
       return true;
     },
-    refreshAllowance: () => {
-      let count = 0;
-      for (const link of links.values()) {
-        if (link.allowanceMode === true) { link.connection.send({ type: "allowance.refresh" }); count++; }
-      }
-      return count;
+    readAllowance: async (name, program, signal) => {
+      const link = links.get(name);
+      if (signal.aborted || !link?.report?.allowanceRequests || link.report.platform === "android" || machines.active(name)?.allowanceMode !== "auto") return undefined;
+      const id = randomUUID();
+      return new Promise((resolve) => {
+        const cancel = () => finish();
+        const finish = (reading?: AllowanceReading) => {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", cancel);
+          pendingAllowances.delete(id);
+          resolve(reading);
+        };
+        const timer = setTimeout(cancel, 25_000);
+        timer.unref();
+        pendingAllowances.set(id, { link, program, finish });
+        signal.addEventListener("abort", cancel, { once: true });
+        link.connection.send({ type: "allowance.read", id, program });
+      });
     },
     refreshPrograms,
     recheckPrograms: (name) => {
@@ -377,11 +357,7 @@ export function createRunners(options: RunnersOptions): Runners {
     },
     setAllowanceMode: (name, mode) => {
       if (!machines.setAllowanceMode(name, mode)) return false;
-      if (mode === "off") {
-        disabledReaders.add(name);
-        readerSeenAt.delete(name);
-      } else disabledReaders.delete(name);
-      updateAllowanceMode();
+      if (mode === "off") stopAllowances(name);
       announce();
       return true;
     },
@@ -411,7 +387,7 @@ export function createRunners(options: RunnersOptions): Runners {
         drop(previous, runnerCloseCodes.replaced, "replaced");
       }
       const previousReport = machines.active(machine.name)?.report;
-      const link: Link = { machine, connection, report: undefined, load: monitorMachineLoad(now, previousReport?.load), allowanceMode: undefined };
+      const link: Link = { machine, connection, report: undefined, load: monitorMachineLoad(now, previousReport?.load) };
       links.set(machine.name, link);
       let disconnecting = false;
       const finishDisconnect = () => {
@@ -457,11 +433,16 @@ export function createRunners(options: RunnersOptions): Runners {
                 options.lowSpace?.(machine.name, last.after, last.thresholdGiB);
               }
             }
-            updateAllowanceMode();
+            if (first) connection.send({ type: "allowance.mode", read: false });
             if (message.type === "hello") {
               tellWork((bound) => bound.hello(machine.name, message.works));
             }
             announce();
+            return;
+          }
+          if (message.type === "allowance.reply") {
+            const pending = pendingAllowances.get(message.id);
+            if (pending?.link === link && pending.program === message.reading.program) pending.finish(message.reading);
             return;
           }
           if (message.type === "machine.event") { chat?.(machine.name, message); return; }
@@ -509,7 +490,7 @@ export function createRunners(options: RunnersOptions): Runners {
             links.delete(machine.name);
             machines.seen(machine.name);
             tellWork((bound) => bound.closed(machine.name));
-            left(link);
+            stopAllowances(link.machine.name);
             for (const pending of [...scaffolds.values()]) if (pending.name === machine.name) pending.finish();
             for (const pending of [...changes.values()]) if (pending.name === machine.name) pending.finish();
           }
@@ -532,9 +513,7 @@ export function createRunners(options: RunnersOptions): Runners {
       };
     },
     close: () => {
-      closing = true;
       clearInterval(timer);
-      clearTimeout(fallbackTimer);
       for (const refresh of refreshes.values()) refresh.finish();
       for (const pending of [...scaffolds.values()]) pending.finish();
       for (const pending of [...changes.values()]) pending.finish();

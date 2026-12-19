@@ -30,7 +30,7 @@ describe("machine lines of the allowance report", () => {
       },
     };
     expect(allowanceReport(subscriptionsOf([], at), [machine])).toContain(
-      "Machine local (win32), 8 free slot(s), CPU unknown (own unknown), GPU unknown, normal (load reporting unavailable): no programs (codex not signed in (sign-in check: codex exited with 1); claude not installed) (programs checked at 2026-12-08T15:01:42.000Z, problems: codex: sign-in check: codex exited with 1, checking again at 2026-12-08T15:02:42.000Z)",
+      "Machine local (win32), 8 free slot(s), CPU unknown (own unknown), GPU unknown, normal (load reporting unavailable): no programs (codex signed out (sign-in check: codex exited with 1); claude not installed) (programs checked at 2026-12-08T15:01:42.000Z, problems: codex: sign-in check: codex exited with 1, checking again at 2026-12-08T15:02:42.000Z)",
     );
   });
 });

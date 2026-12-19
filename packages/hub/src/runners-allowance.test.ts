@@ -1,157 +1,208 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type HubToRunner, type MachineReport, protocolVersion } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { allowanceFrom, allowanceIdleTime, allowanceMaxAge, type HubToRunner, type MachineReport, type ProgramId, protocolVersion, type ReadAllowance, unknownAllowance } from "@super-agent2/protocol";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createAllowanceMonitor, deepSeekBalance, hubReaders, type AllowanceMonitor } from "./allowance.js";
 import { type HubDatabase, openDatabase } from "./database.js";
+import { createStartDefaults } from "./defaults.js";
 import { createMachineStore, type MachineStore } from "./machines.js";
-import { allowanceFallbackDelay, createRunners, type RunnerLink, type Runners } from "./runners.js";
+import { allowanceReport } from "./reports.js";
+import { createRunners, type Runners } from "./runners.js";
 import { TestClock } from "./testing/access.js";
-
-const clientId = "0123456789abcdef.access";
-const windows: MachineReport = { hostname: "pc", platform: "win32", release: "10.0", arch: "x64", user: "owner", slots: { total: 2, free: 2 }, programs: [], allowances: [] };
-const mac: MachineReport = { ...windows, hostname: "mini", platform: "darwin", release: "25.0", arch: "arm64" };
 
 let dataDir: string;
 let clock: TestClock;
 let database: HubDatabase;
 let machines: MachineStore;
-let runners: Runners | undefined;
+let runners: Runners;
+let monitor: AllowanceMonitor;
+const page = {};
+const tenMinutes = 600_000;
 
 beforeEach(() => {
   dataDir = mkdtempSync(join(tmpdir(), "hub-allowance-"));
   clock = new TestClock();
   database = openDatabase({ dataDir, clock });
   machines = createMachineStore(database, clock);
-  for (const name of ["pc", "laptop", "mini"]) machines.add({ name, accessClientId: clientId });
   vi.useFakeTimers();
+  runners = createRunners({ machines, now: () => clock.now(), pollMilliseconds: 3_600_000 });
 });
 
 afterEach(() => {
+  monitor?.close();
+  runners.close();
   vi.useRealTimers();
-  runners?.close();
-  runners = undefined;
   database.connection.close();
   rmSync(dataDir, { recursive: true, force: true });
 });
 
-function startRunners(): Runners {
-  runners = createRunners({ machines, now: () => clock.now() });
-  return runners;
+function start(readers: Parameters<typeof createAllowanceMonitor>[0]["readers"] = {}) {
+  monitor = createAllowanceMonitor({ database, clock, runners, readers, changed: () => undefined });
+  return createStartDefaults({ database, clock, statuses: runners.statuses, allowances: monitor });
 }
 
-function connect(name: string, report: MachineReport): { sent: HubToRunner[]; link: RunnerLink; modes: () => boolean[] } {
-  const machine = machines.active(name);
-  if (machine === undefined || runners === undefined) throw new Error(`no machine ${name}`);
+function connect(name: string, platform: MachineReport["platform"], programs: Partial<Record<ProgramId, boolean>>) {
+  machines.add({ name, accessClientId: "0123456789abcdef.access" });
   const sent: HubToRunner[] = [];
-  const link = runners.attach(machine, { send: (message) => sent.push(message), close: () => undefined });
+  const link = runners.attach(machines.active(name)!, { send: (message) => sent.push(message), close: () => undefined });
+  const report: MachineReport = {
+    hostname: name, platform, arch: "arm64", user: "owner", release: "1", slots: { total: 2, free: 2 }, allowanceRequests: true,
+    programs: Object.entries(programs).map(([id, signedIn]) => ({ id: id as ProgramId, installed: true, signedIn, path: id, version: "1", models: [], source: "none", problem: null })),
+    allowances: [],
+  };
   link.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [] });
-  return { sent, link, modes: () => sent.flatMap((message) => message.type === "allowance.mode" ? [message.read] : []) };
+  const requests = () => sent.filter((item): item is ReadAllowance => item.type === "allowance.read");
+  return { link, requests, asked: () => requests().map(({ program }) => program) };
 }
 
-function advance(milliseconds: number): void {
-  clock.advance(milliseconds);
-  vi.advanceTimersByTime(milliseconds);
+async function advance(time = 0) {
+  clock.advance(time);
+  await vi.advanceTimersByTimeAsync(time);
 }
 
-const refreshed = (sent: readonly HubToRunner[]) => sent.filter((message) => message.type === "allowance.refresh").length;
+it("selects a signed-in reader per program, skipping disabled and Android machines and using Windows last", async () => {
+  const defaults = start(hubReaders(clock, { rateLimits: async () => ({ rateLimits: { primary: { usedPercent: 35 } } }) }, undefined));
+  const pc = connect("pc", "win32", { codex: true, claude: true, antigravity: true, dsh: true });
+  const air = connect("air", "darwin", { claude: true, antigravity: true });
+  runners.setAllowanceMode("air", "off");
+  const mini = connect("mini", "darwin", { codex: true, claude: false, antigravity: true });
+  const phone = connect("phone", "android", { claude: true, dsh: true });
+  const linux = connect("linux", "linux", { antigravity: true, dsh: true });
+  monitor.presence(page, true);
+  await advance();
+  expect(defaults.subscriptions().codex).toMatchObject({ remainingPercent: 65, machine: "hub" });
+  expect(pc.asked()).toEqual(["claude"]);
+  expect(air.asked()).toEqual([]);
+  expect(phone.asked()).toEqual([]);
+  expect(mini.asked()).toEqual(["antigravity"]);
+  expect(linux.asked()).toEqual(["dsh"]);
+  const id = mini.requests()[0]!.id;
+  pc.link.receive({ type: "allowance.reply", id, reading: unknownAllowance("antigravity", clock.now(), "wrong machine") });
+  mini.link.receive({ type: "allowance.reply", id, reading: unknownAllowance("claude", clock.now(), "wrong provider") });
+  await advance();
+  expect(linux.asked()).toEqual(["dsh"]);
+  mini.link.receive({ type: "allowance.reply", id, reading: unknownAllowance("antigravity", clock.now(), "failed") });
+  await advance();
+  expect(linux.asked()).toEqual(["dsh", "antigravity"]);
+  linux.link.closed();
+  await advance();
+  expect(pc.asked()).toEqual(["claude", "dsh", "antigravity"]);
+});
 
-describe("allowance readings on Windows runners", () => {
-  it("excludes disabled machines from refreshes and fallback, including after restart", () => {
-    const hub = startRunners();
-    const laptop = connect("laptop", mac);
-    const pc = connect("pc", windows);
-    expect(hub.setAllowanceMode("laptop", "off")).toBe(true);
-    expect(laptop.modes()).toEqual([true, false]);
-    expect(pc.modes()).toEqual([false, true]);
-    expect(hub.refreshAllowance()).toBe(1);
-    expect(refreshed(laptop.sent)).toBe(0);
-    expect(refreshed(pc.sent)).toBe(1);
-    hub.close();
-    const restarted = startRunners();
-    const fallback = connect("pc", windows);
-    expect(fallback.modes()).toEqual([true]);
-    const air = connect("laptop", mac);
-    expect(air.modes()).toEqual([false]);
-    const mini = connect("mini", mac);
-    expect(mini.modes()).toEqual([true]);
-    expect(fallback.modes()).toEqual([true, false]);
-    expect(restarted.refreshAllowance()).toBe(1);
-    expect(refreshed(mini.sent)).toBe(1);
-    restarted.setAllowanceMode("laptop", "auto");
-    expect(air.modes()).toEqual([false, true]);
-    expect(restarted.refreshAllowance()).toBe(2);
-  });
+it("uses the shared page gate for scheduled and manual reads, expiring each visible page independently", async () => {
+  const rateLimits = vi.fn(async () => ({ rateLimits: { primary: { usedPercent: 1 } } }));
+  start(hubReaders(clock, { rateLimits }, undefined));
+  const pc = connect("pc", "win32", { claude: true });
+  const other = {};
+  monitor.presence(page, false);
+  expect(monitor.refresh()).toBe(0);
+  await advance(tenMinutes);
+  expect(rateLimits).not.toHaveBeenCalled();
+  expect(pc.asked()).toEqual([]);
+  monitor.presence(page, true);
+  monitor.presence(other, true);
+  expect(rateLimits).toHaveBeenCalledTimes(1);
+  await advance(tenMinutes);
+  expect(rateLimits).toHaveBeenCalledTimes(2);
+  monitor.presence(other, true);
+  monitor.presence(page, false);
+  await advance(tenMinutes);
+  await advance(tenMinutes);
+  expect(rateLimits).toHaveBeenCalledTimes(4);
+  await advance(tenMinutes);
+  expect(monitor.update("claude")).toEqual({ state: "paused" });
+  expect(monitor.refresh()).toBe(0);
+  monitor.presence(other, true, allowanceIdleTime);
+  expect(rateLimits).toHaveBeenCalledTimes(4);
+  expect(pc.asked()).toHaveLength(4);
+  monitor.presence(other, true);
+  expect(rateLimits).toHaveBeenCalledTimes(5);
+  monitor.presence(other, false);
+  await advance(tenMinutes);
+  expect(rateLimits).toHaveBeenCalledTimes(5);
+  monitor.presence(page, true);
+  expect(rateLimits).toHaveBeenCalledTimes(6);
+});
 
-  it("lets Windows runners read when they are the only runners online", () => {
-    const hub = startRunners();
-    const pc = connect("pc", windows);
-    const laptop = connect("laptop", windows);
-    expect(pc.sent.slice(0, 3)).toEqual([expect.objectContaining({ type: "welcome" }), expect.objectContaining({ type: "limits.set" }), { type: "allowance.mode", read: true }]);
-    expect(laptop.modes()).toEqual([true]);
-    expect(hub.refreshAllowance()).toBe(2);
-    expect(refreshed(pc.sent)).toBe(1);
-    expect(refreshed(laptop.sent)).toBe(1);
-  });
+it("does not start fallback after a pause or accept a late reply from an earlier session", async () => {
+  const defaults = start({ codex: async () => { throw new Error("private"); } });
+  const mini = connect("mini", "darwin", { codex: true, claude: true });
+  const pc = connect("pc", "win32", { codex: true, claude: true });
+  monitor.presence(page, true);
+  monitor.presence(page, false);
+  await advance();
+  expect(mini.asked()).toEqual(["claude"]);
+  monitor.presence(page, true);
+  await advance();
+  mini.link.receive({ type: "allowance.reply", id: mini.requests()[0]!.id, reading: allowanceFrom("claude", clock.now(), [], true) });
+  await advance();
+  expect(defaults.subscriptions().claude.state).toBe("unknown");
+  expect(pc.asked()).toEqual([]);
+  await advance(25_000);
+  expect(pc.asked().sort()).toEqual(["claude", "codex"]);
+});
 
-  it("stops Windows reads while a macOS runner is online and resumes them after it has been gone for a while", () => {
-    const hub = startRunners();
-    const pc = connect("pc", windows);
-    const mini = connect("mini", mac);
-    expect(pc.modes()).toEqual([true, false]);
-    expect(mini.modes()).toEqual([true]);
-    expect(hub.refreshAllowance()).toBe(1);
-    expect(refreshed(pc.sent)).toBe(0);
-    expect(refreshed(mini.sent)).toBe(1);
-    mini.link.closed();
-    expect(pc.modes()).toEqual([true, false]);
-    expect(hub.refreshAllowance()).toBe(0);
-    advance(allowanceFallbackDelay - 1);
-    expect(pc.modes()).toEqual([true, false]);
-    advance(1);
-    expect(pc.modes()).toEqual([true, false, true]);
-    expect(hub.refreshAllowance()).toBe(1);
-    expect(refreshed(pc.sent)).toBe(1);
-  });
+it("keeps the last success through a signed-out report, an idle pause and a restart without routing on expired data", async () => {
+  let defaults = start();
+  const mini = connect("mini", "darwin", { claude: false });
+  monitor.presence(page, true);
+  await advance();
+  expect(monitor.update("claude")).toEqual({ state: "stale", reason: "signedOut", machine: "mini" });
+  const pc = connect("pc", "win32", { claude: true });
+  const readAt = clock.now();
+  const reading = allowanceFrom("claude", readAt, [{ name: "session", usedPercent: 100, resetsAt: null }], false);
+  pc.link.receive({ type: "allowance.reply", id: pc.requests()[0]!.id, reading });
+  await advance();
+  expect(defaults.out().has("claude")).toBe(true);
+  expect(monitor.update("claude")).toEqual({ state: "current" });
+  expect(monitor.refresh()).toBe(1);
+  expect(pc.asked()).toEqual(["claude", "claude"]);
+  pc.link.closed();
+  await advance(tenMinutes);
+  const stale = defaults.subscriptions().claude;
+  expect(stale).toMatchObject({ readAt, machine: "pc", update: { state: "stale", reason: "signedOut", machine: "mini" }, windows: reading.windows });
+  expect(allowanceReport(defaults.subscriptions(), runners.statuses())).toContain("not updating (signed out on mini)");
+  monitor.presence(page, false);
+  expect(allowanceReport(defaults.subscriptions(), [])).toContain("idle, updates paused");
+  monitor.close();
+  clock.advance(allowanceMaxAge + 1);
+  defaults = start();
+  expect(defaults.out().has("claude")).toBe(false);
+  expect(defaults.subscriptions().claude).toMatchObject({ readAt, state: "unknown", windows: reading.windows, update: { state: "paused" } });
+  mini.link.closed();
+  const newReader = connect("new", "darwin", { claude: true });
+  monitor.presence(page, true);
+  expect(monitor.update("claude")).toEqual({ state: "stale", reason: "expired" });
+  newReader.link.receive({ type: "allowance.reply", id: newReader.requests()[0]!.id, reading: unknownAllowance("claude", clock.now(), "private") });
+  await advance();
+  expect(monitor.update("claude")).toEqual({ state: "stale", reason: "failed", machine: "new" });
+  expect(allowanceReport(defaults.subscriptions(), [])).not.toContain("private");
+});
 
-  it("keeps Windows runners quiet when a macOS runner reconnects briefly", () => {
-    startRunners();
-    const pc = connect("pc", windows);
-    connect("mini", mac).link.closed();
-    advance(30_000);
-    connect("mini", mac);
-    advance(allowanceFallbackDelay * 2);
-    expect(pc.modes()).toEqual([true, false]);
+it("validates DeepSeek balances and falls back on errors without sharing the key or response", async () => {
+  const signal = new AbortController().signal;
+  const valid = { is_available: true, balance_infos: [{ currency: "CNY", total_balance: "40", granted_balance: "15", topped_up_balance: "25" }] };
+  const balance = await deepSeekBalance("private", clock, signal, async (_url, options) => {
+    expect(options?.headers).toEqual({ Authorization: "Bearer private" });
+    return Response.json(valid);
   });
-
-  it("waits after a hub restart for a macOS runner that was online before", () => {
-    machines.seen("mini", mac);
-    advance(10_000);
-    startRunners();
-    const pc = connect("pc", windows);
-    expect(pc.modes()).toEqual([false]);
-    advance(allowanceFallbackDelay - 10_000);
-    expect(pc.modes()).toEqual([false, true]);
-  });
-
-  it("does not wait after a hub restart once the macOS runner is long gone or revoked", () => {
-    machines.seen("mini", mac);
-    advance(allowanceFallbackDelay);
-    startRunners();
-    expect(connect("pc", windows).modes()).toEqual([true]);
-    runners?.close();
-    machines.seen("mini", mac);
-    machines.revoke("mini");
-    startRunners();
-    expect(connect("laptop", windows).modes()).toEqual([true]);
-  });
-
-  it("tells a Windows runner the current mode again when it reconnects", () => {
-    startRunners();
-    connect("mini", mac);
-    const first = connect("pc", windows);
-    expect(first.modes()).toEqual([false]);
-    first.link.closed();
-    expect(connect("pc", windows).modes()).toEqual([false]);
-  });
+  expect(balance.wallets).toEqual([{ currency: "CNY", total: 40, granted: 15, toppedUp: 25 }]);
+  await expect(deepSeekBalance("private", clock, signal, async () => Response.json({ ...valid, balance_infos: [] }))).rejects.toThrow();
+  let fails = false;
+  const defaults = start({ dsh: async () => {
+    if (fails) throw new Error("private");
+    return balance;
+  } });
+  const mini = connect("mini", "darwin", { dsh: true });
+  monitor.presence(page, true);
+  await advance();
+  expect(mini.asked()).toEqual([]);
+  expect(defaults.balance()).toMatchObject({ machine: "hub", state: "ok" });
+  fails = true;
+  await advance(tenMinutes);
+  expect(mini.asked()).toEqual(["dsh"]);
+  await advance(25_000);
+  expect(defaults.balance()).toMatchObject({ machine: "hub", wallets: balance.wallets, update: { state: "stale", reason: "timeout" } });
+  expect(JSON.stringify(defaults.balance())).not.toContain("private");
 });
