@@ -747,7 +747,10 @@ const views = {
     route: { view: "tickets" },
     ready: '[data-card^="hold:"]',
     targets: { "held command": '[data-card^="hold:"]', "hold actions": '[data-card^="hold:"] .card-actions' },
-    prepare: (page) => showBoardCard(page, '[data-card^="hold:"]'),
+    prepare: async (page) => {
+      await page.locator('.board-need[data-kind="question"]').first().waitFor();
+      await showBoardCard(page, '[data-card^="hold:"]');
+    },
   },
   "workbench-stuck": {
     route: { view: "tickets" },
@@ -2389,6 +2392,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       });
       await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--chat-font-scale") === "1");
       await page.setViewportSize(viewports.phone);
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await checkPhoneComposer(page);
       await checkComposerButtonsInside(page);
     }
