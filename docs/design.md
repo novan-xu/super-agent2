@@ -1731,7 +1731,12 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   The rail shows separate hub and brain lamps and provider allowance rings below the primary destinations.
   Activating a lamp or ring opens its details beside the rail.
   Provider allowance rings show the remaining share of each reported window around its provider logo, with the longer window on the outside.
-  A provider without a usable reading gets a dashed track, and a known DeepSeek balance gets a solid track coloured by balance status.
+  A provider without a successful reading gets a dashed track, and a known DeepSeek balance gets a solid track coloured by balance status.
+  The hub keeps the latest successful reading per provider across restarts.
+  During active reading, a failed attempt, a missing value or 30 minutes without success adds an exclamation badge while preserving the last value.
+  The card, usage panel and brain's `read_allowance` report give the reason and the last successful reading time when known.
+  While idle, the badge clears and the card says 空闲，暂停更新 with the last reading time.
+  Expired subscription data is for display only and unknown subscriptions remain available for routing.
   The ring card opens beside its lower edge on hover and uses the same provider rows as the allowance panels in 设置 → 用量 and 其他.
   The rows show the remaining percentage and reset time for each window, with a warning below 30% and a critical state below 10%.
   Desktop ticket details open in a dialog over the workspace and can be shared by URL.
@@ -1913,16 +1918,22 @@ The machine report carries the time of the last probe, its problems and the next
 The runner sends its report again as soon as the hub welcomes it, so a probe that finished between the greeting and the welcome is not lost.
 When a start finds the chosen desktop machine missing the engine or model, the hub asks that machine for a recheck, at most once every 15 minutes per machine.
 The brain can call `recheck_machines` for one machine or all registered machines to request a fresh probe without restarting the runner.
-The recheck also refreshes allowances if the hub has enabled reading on that machine.
+A program recheck does not trigger allowance reads.
+The owner page reports its visibility and recent interaction on its authenticated socket.
+The hub reads immediately when a visible page starts or resumes an active session and every ten minutes while at least one connected visible page has had owner activity in the last 30 minutes.
+Hiding or disconnecting the last active page pauses reads immediately.
+A background PWA, a worker, a brain turn and a socket retry on an idle page cannot restart polling.
+Manual refreshes use the same gate.
+The NAS hub reads GPT through the app gateway's shared Codex process and DeepSeek through the balance API when `DEEPSEEK_API_KEY` is set in the hub environment.
+The brain's Claude token returned `rate_limits_available: false` for `get_usage` on the NAS, so Claude Code and Antigravity use desktop readers.
 In 设置 → 机器, 读取额度 controls subscription quotas and the DeepSeek balance for each machine.
 The brain can use the `machine_allowance` action of `hub_settings` with the machine name and input `{"mode":"auto"}` or `{"mode":"off"}`.
-In 自动, macOS and Linux read every ten minutes, Windows takes over after two minutes without an eligible primary reader, and Android never reads.
-With no recent primary reader, Windows can start immediately.
-关闭 excludes the machine from scheduled reads, refreshes and the Windows fallback calculation.
-Program checks including dsh sign-in, load sampling and work eligibility are independent of this setting.
-Upgrade the hub before the runners so that desktop runners receive `allowance.mode` on connection.
+For each provider the hub cannot read, 自动 selects an online signed-in macOS runner first, then Linux, then Windows, trying another reader on failure or timeout.
+An installed Antigravity or dsh with login still unknown can verify the account during its requested read because its sign-in probe itself reads usage.
+Android and 关闭 machines receive no allowance requests.
+An installed program that reports it is signed out is distinguished from a missing program.
+Upgrade the hub before the runners so that old desktop runners receive `allowance.mode` with polling disabled and upgraded runners answer individual `allowance.read` requests.
 The migration sets the registered macbook-air to 关闭 on both battery and external power.
-With only mac-mini reading and dsh unconfigured there, the DeepSeek balance will be unknown, which still permits work.
 
 Runners get Antigravity's Gemini Models weekly and five-hour quota from the CLI's read-only `/usage` command.
 The allowance panel shows the newest current reading after Claude and before DeepSeek.

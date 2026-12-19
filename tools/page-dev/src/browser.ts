@@ -1179,7 +1179,7 @@ async function prepareAllowanceScreenshot(page: Page): Promise<void> {
         { name: "primary", durationMinutes: 300, usedPercent: 32, resetsAt },
         { name: "secondary", durationMinutes: 10080, usedPercent: 76, resetsAt: weekReset },
       ] },
-      { program: "claude", state: "available", remainingPercent: 8, readAt, resetsAt, machine: "mini", windows: [
+      { program: "claude", state: "available", remainingPercent: 8, readAt, resetsAt, machine: "mini", update: { state: "stale", reason: "signedOut", machine: "mac-mini" }, windows: [
         { name: "session", usedPercent: 92, resetsAt },
         { name: "weekly_all", usedPercent: 36, resetsAt: weekReset },
       ] },

@@ -1,4 +1,4 @@
-import { type AllowanceProgram, type AllowanceReport, type AllowanceWindow, allowancePrograms, type Subscription } from "@super-agent2/protocol";
+import { type AllowanceProgram, type AllowanceReport, type AllowanceUpdate, type AllowanceWindow, allowancePrograms, type Subscription } from "@super-agent2/protocol";
 
 export type Tone = "ok" | "warn" | "bad" | "unknown";
 export type WindowName = "week" | "fiveHours";
@@ -6,6 +6,8 @@ export interface WindowView { readonly name: WindowName; readonly remaining: num
 export interface ProviderView {
   readonly id: AllowanceProgram | "dsh";
   readonly name: string;
+  readonly update: AllowanceUpdate | undefined;
+  readonly readAt: number | null;
   readonly windows: readonly WindowView[];
   readonly amount: string | null;
   readonly tone: Tone;
@@ -26,7 +28,7 @@ function weekly(windows: readonly AllowanceWindow[]): AllowanceWindow | undefine
 }
 
 function windowsOf(id: AllowanceProgram, subscription: Subscription | undefined): WindowView[] {
-  const windows = subscription?.state === "unknown" ? [] : subscription?.windows ?? [];
+  const windows = subscription?.windows ?? [];
   if (id === "codex") {
     const week = weekly(windows);
     const fiveHours = windows.find((item) => item.durationMinutes === 300)
@@ -54,10 +56,10 @@ export function providersOf(report: AllowanceReport | null, now = 0): ProviderVi
     const mark = report?.unavailable.find((item) => item.program === id && (item.until === null || item.until > now));
     const tones = windows.map((item) => item.tone);
     const tone: Tone = mark || subscription?.state === "exhausted" || tones.includes("bad") ? "bad" : tones.includes("warn") ? "warn" : tones.includes("ok") ? "ok" : "unknown";
-    return { id, name: providerNames[id], windows, amount: null, tone, unavailableUntil: mark === undefined ? undefined : mark.until };
+    return { id, name: providerNames[id], update: subscription?.update, readAt: subscription?.readAt ?? null, windows, amount: null, tone, unavailableUntil: mark === undefined ? undefined : mark.until };
   });
   const balance = report?.balance;
   const mark = report?.unavailable.find((item) => item.program === "dsh" && (item.until === null || item.until > now));
-  result.push({ id: "dsh", name: "DeepSeek", windows: [], amount: balance?.state === "unknown" || !balance ? null : balance.wallets.map((wallet) => currency(wallet.currency, wallet.total)).join(" · "), tone: mark || balance?.state === "empty" ? "bad" : balance?.state === "low" ? "warn" : balance?.state === "ok" ? "ok" : "unknown", unavailableUntil: mark === undefined ? undefined : mark.until });
+  result.push({ id: "dsh", name: "DeepSeek", update: balance?.update, readAt: balance?.machine ? balance.readAt : null, windows: [], amount: balance?.state === "unknown" || !balance ? null : balance.wallets.map((wallet) => currency(wallet.currency, wallet.total)).join(" · "), tone: mark || balance?.state === "empty" ? "bad" : balance?.state === "low" ? "warn" : balance?.state === "ok" ? "ok" : "unknown", unavailableUntil: mark === undefined ? undefined : mark.until });
   return result;
 }
