@@ -721,6 +721,46 @@ describe("light tasks", () => {
     });
   }
 
+  it.each(["done", "failed"] as const)("delivers unsaved HTML to the topic and transfer for a %s article", async (outcome) => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const topic = hub.conversations.create().id;
+    const ticket = await agreed(link, topic, article);
+    const file = { name: "a.html", size: 5, mediaType: "text/html" };
+    run.show(ticket.id, 1, { kind: "delivered", outcome, text: null, report, files: [file] });
+    expect(run.sent.at(-1)).toMatchObject({ type: "work.file", name: file.name });
+    run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name: file.name, offset: 0, data: Buffer.from("draft").toString("base64"), problem: null });
+    expect(hub.tickets.get(ticket.id)).toMatchObject(outcome === "done" ? { state: "delivered" } : { work: { state: "failed", failure: "task-failed" } });
+    expect(entries(topic).at(-1)).toMatchObject({ kind: "delivery", files: [{ name: file.name }] });
+    const transfer = await (await get(transferPath)).json() as { items: { files: { id: string }[] }[] };
+    expect(transfer.items).toMatchObject([{ files: [{ name: file.name }] }]);
+    expect(await (await get(transferPath + "/files/" + transfer.items[0]?.files[0]?.id)).text()).toBe("draft");
+    expect(await (await get(`/api/tickets/${ticket.id}/files/a.html`)).text()).toBe("draft");
+    expect(articleRequests).toEqual([]);
+  });
+
+  it("rejects completed articles without products or files", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const ticket = await agreed(link, hub.conversations.create().id, article);
+    run.show(ticket.id, 1, { kind: "delivered", text: null, report, files: [] });
+    expect(hub.tickets.get(ticket.id)?.work?.reason).toContain("product IDs or files");
+  });
+
+  it("keeps both pages when a saved product shares a runner file name", async () => {
+    const { link } = connectBrain();
+    const run = connectRunner();
+    const ticket = await agreed(link, hub.conversations.create().id, article);
+    const name = `${product}.html`;
+    replyArticle = (_request, response) => response.writeHead(200, { "content-type": "text/html" }).end(savedHtml);
+    const published = articleDelivery(ticket.id);
+    run.show(ticket.id, 1, { kind: "delivered", products: [product], text: null, report, files: [{ name, size: 5, mediaType: "text/html" }] });
+    run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name, offset: 0, data: Buffer.from("draft").toString("base64"), problem: null });
+    await published;
+    expect(await (await get(`/api/tickets/${ticket.id}/files/${name}`)).text()).toBe("draft");
+    expect(await (await get(`/api/tickets/${ticket.id}/files/${product}%20(2).html`)).text()).toBe(savedHtml);
+  });
+
   it("retries a transient fetch and delivers only the saved HTML in the topic and transfer", async () => {
     const { link } = connectBrain();
     const run = connectRunner();
@@ -731,7 +771,7 @@ describe("light tasks", () => {
       else response.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(savedHtml);
     };
     const published = articleDelivery(ticket.id);
-    run.show(ticket.id, 1, { kind: "delivered", products: [product], text: "Worker summary", report, files: [{ name: "draft.md", size: 5, mediaType: "text/markdown" }] });
+    run.show(ticket.id, 1, { kind: "delivered", products: [product], text: "Worker summary", report, files: [] });
 
     const name = `${product}.html`;
     const size = Buffer.byteLength(savedHtml);
