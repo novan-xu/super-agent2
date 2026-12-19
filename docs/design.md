@@ -532,7 +532,10 @@ A worker question closes when the owner answers or dismisses it or when the atte
 Dismissing it tells the waiting worker to use its best judgment and record its choice as a decision.
 
 The hub delivers text and files in the topic and creates one titled entry in 传输 for a result.
-Agent_wring workers save in Agent_wring and report the saved item and summary in the conversation.
+Agent_wring workers save in Agent_wring by default and report the saved item and summary in the conversation.
+When a writing task asks to skip saving, the worker delivers self-contained HTML files with embedded images.
+A completed article requires at least one saved product ID or one output file and may include both.
+The hub delivers the files alongside any saved pages and keeps files from a failed writing task available in the topic and 传输.
 Agent_wring article writing uses the Antigravity model order and code fallback, and standalone ingestion, polling and saving without writing use code engines.
 
 ### Scheduled work
