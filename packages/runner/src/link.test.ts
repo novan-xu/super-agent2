@@ -102,20 +102,17 @@ describe("the runner's link", () => {
     expect(events.map((event) => event.type)).toEqual(["connecting", "connected"]);
   });
 
-  it("dispatches an allowance refresh request and the allowance mode", async () => {
+  it("dispatches a single correlated allowance request", async () => {
     const hub = fakeHub();
-    let calls = 0;
-    const modes: boolean[] = [];
-    const link = createRunnerLink({ config, report: () => report, connect: hub.connect, refreshAllowance: () => { calls++; }, allowanceMode: (read) => { modes.push(read); } });
+    const calls: unknown[] = [];
+    const link = createRunnerLink({ config, report: () => report, connect: hub.connect, readAllowance: (request) => calls.push(request) });
     link.start();
     const socket = await hub.until(() => hub.sockets[0]);
     socket.events.open();
     socket.events.message(JSON.stringify({ type: "welcome", protocol: protocolVersion, name: "pc" }));
-    socket.events.message(JSON.stringify({ type: "allowance.refresh" }));
-    socket.events.message(JSON.stringify({ type: "allowance.mode", read: true }));
-    socket.events.message(JSON.stringify({ type: "allowance.mode", read: false }));
-    expect(calls).toBe(1);
-    expect(modes).toEqual([true, false]);
+    const request = { type: "allowance.read", id: "00000000-0000-4000-8000-000000000000", program: "claude" };
+    socket.events.message(JSON.stringify(request));
+    expect(calls).toEqual([request]);
     await link.close();
   });
 

@@ -1,10 +1,10 @@
 import { createResident } from "./machine-chat.js";
 import { join } from "node:path";
 import { applyLoadLimits } from "@super-agent2/programs";
-import { accessClientIdHeader, accessClientSecretHeader, type AllowanceReading, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
+import { accessClientIdHeader, accessClientSecretHeader, type ReadAllowance, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
 import type { PhoneAdmissionOptions, startPhoneAdmission } from "./phone-admission.js";
 import { createFolderWatches } from "./folder-watch.js";
-import { readAllowances } from "./allowance.js";
+import { readAllowance } from "./allowance.js";
 import { createChecks } from "./checks.js";
 import { createHeavyJobs } from "./heavy-jobs.js";
 import { programSignedIn } from "./sign-in.js";
@@ -39,7 +39,6 @@ export interface RunnerServiceOptions {
   readonly retryDelay?: (attempt: number) => number;
   readonly reprobeMilliseconds?: number;
   readonly retryProbeMilliseconds?: number;
-  readonly allowanceMilliseconds?: number;
   readonly probePhones?: typeof probePhones;
   readonly sampleLoad?: () => Promise<MachineLoad>;
   readonly now?: () => number;
@@ -123,7 +122,6 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let programs: ProgramReport[] = [];
   let programsProbe: ProgramsProbe | undefined;
   let closed = false;
-  let allowances: AllowanceReading[] = [];
   let bound: RunnerLink | undefined;
   let updater: Updater | undefined;
   let programUpdater: ReturnType<typeof createProgramUpdater> | undefined;
@@ -226,18 +224,18 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     send: (reply) => bound?.send(reply),
     changed,
   });
-  let requestAllowance: () => void = () => undefined;
-  let setAllowanceMode: (read: boolean) => void = () => undefined;
+  let requestAllowance: (request: ReadAllowance) => void = () => undefined;
   let requestPrograms: (id: string) => void = () => undefined;
   const report = () => ({
     ...(phone?.reason() ? { phoneAdmission: phone.reason() } : {}),
-    ...machineReport(config.slots, programs, platform, allowances, (cleaning() || updatingPrograms || phone?.reason() || (phone && closed)) ? config.slots : busy()),
+    ...machineReport(config.slots, programs, platform, [], (cleaning() || updatingPrograms || phone?.reason() || (phone && closed)) ? config.slots : busy()),
     ...(phones === undefined ? {} : { phones }),
     ...(penLocation(platform, options.environment) ? { pen: true as const } : {}),
     ...(programsProbe === undefined ? {} : { programsProbe }),
     updatingPrograms,
     storage: cleanup ? { ...storageReport, cleanup: cleanup.report() } : storageReport,
     ...(platform === "android" ? {} : {
+      allowanceRequests: true as const,
       machineChat: true as const,
       hubAwareChecks: true as const,
       repositoryChecks: true as const,
@@ -289,8 +287,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       bound?.send({ type: "projects.change.reply", id: request.id, result });
       void localProjects.refresh();
     }),
-    refreshAllowance: () => requestAllowance(),
-    allowanceMode: (read) => setAllowanceMode(read),
+    readAllowance: (request) => requestAllowance(request),
     refreshPrograms: (id) => requestPrograms(id),
     report,
     check: (request) => {
@@ -338,9 +335,14 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   const definitions = programDefinitions(config.models);
   let probing = false;
   const checkSignIn = options.checkSignIn
-    ? (id: ProgramReport["id"], path: string, version: string | null) => phone && (id === "dsh" || id === "antigravity")
-      ? Promise.resolve({ signedIn: null, reason: "This program requires an allowance query to verify sign-in, which is disabled on Android" })
-      : programSignedIn(id, path, version, options.environment, prober)
+    ? async (id: ProgramReport["id"], path: string, version: string | null) => {
+      if (id === "dsh" || id === "antigravity") {
+        if (phone) return { signedIn: null, reason: "This program requires an allowance query to verify sign-in, which is disabled on Android" };
+        if (programs.some((entry) => entry.id === id && entry.path === path && entry.signedIn)) return { signedIn: true as const };
+        return undefined;
+      }
+      return programSignedIn(id, path, version, options.environment, prober);
+    }
     : undefined;
   const probeLog = createProbeLog(files.probeLog);
   const doubtedSince = new Map<ProgramId, number>();
@@ -449,27 +451,23 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   };
   const timer = phone ? undefined : setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? 6 * 60 * 60 * 1000);
   timer?.unref();
-  let reading: Promise<void> | undefined;
-  let readsAllowance = false;
-  let lastAllowanceRead: number | undefined;
-  const readAllowance = (): Promise<void> => {
-    if (!readsAllowance) return Promise.resolve();
-    if (reading !== undefined) return reading;
-    reading = (async () => {
-      try {
-        lastAllowanceRead = now();
-        allowances = await readAllowances(prober, programs, now);
-        log(
-          `Allowance: ${allowances
-            .map((entry) => (entry.program === "dsh" ? `dsh ${entry.available === null ? "unknown" : "read"}` : entry.state === "unknown" ? `${entry.program} unknown` : `${entry.program} ${entry.state} with ${entry.remainingPercent ?? "?"}% left`))
-            .join(", ")}`,
-        );
-        link.update();
-      } finally {
-        reading = undefined;
+  requestAllowance = ({ id, program }) => {
+    if (phone || closed || updatingPrograms) return;
+    const source = programs.find((entry) => entry.id === program);
+    void readAllowance(prober, programs, now, program).then(async (reading) => {
+      if (closed) return;
+      if (reading.problem && source?.path && source.signedIn && (program === "codex" || program === "claude") && checkSignIn) {
+        const account = await checkSignIn(program, source.path, source.version);
+        if (account?.signedIn === false) reading.problem = "signed out";
       }
-    })();
-    return reading;
+      if (closed) return;
+      link.send({ type: "allowance.reply", id, reading });
+      const signedIn = reading.problem === null ? true : reading.problem === "signed out" ? false : undefined;
+      if (source && signedIn !== undefined && source.signedIn !== signedIn && programs.includes(source)) {
+        programs = programs.map((entry) => entry === source ? { ...entry, signedIn } : entry);
+        link.update();
+      }
+    }).catch(() => undefined);
   };
   const pendingPrograms: string[] = [];
   let resumeProbe = false;
@@ -485,8 +483,6 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         const reason = resumeProbe ? "external power restored" : "asked by the hub";
         resumeProbe = false;
         await probe(reason);
-        if (reading !== undefined) await reading;
-        await readAllowance();
         if (!phone) await localProjects.refresh();
         for (const id of ids) link.send({ type: "report", machine: report(), refreshId: id });
       } catch (error) {
@@ -522,20 +518,6 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     };
     if (battery) log("On battery, staying offline");
   }
-  requestAllowance = () => { void probed.then(readAllowance).catch(() => undefined); };
-  const allowanceInterval = options.allowanceMilliseconds ?? 10 * 60 * 1000;
-  let allowanceTimer: ReturnType<typeof setInterval> | undefined;
-  setAllowanceMode = (read) => {
-    if (phone || read === readsAllowance || closed) return;
-    readsAllowance = read;
-    log(read ? "Hub enabled allowance reading" : "Hub disabled allowance reading");
-    clearInterval(allowanceTimer);
-    allowanceTimer = undefined;
-    if (!read) return;
-    if (lastAllowanceRead === undefined || now() - lastAllowanceRead >= allowanceInterval) requestAllowance();
-    allowanceTimer = setInterval(requestAllowance, allowanceInterval);
-    allowanceTimer.unref();
-  };
   return {
     link,
     works,
@@ -548,7 +530,6 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       clearInterval(loadTimer);
       clearInterval(timer);
       clearTimeout(retryTimer);
-      clearInterval(allowanceTimer);
       clearInterval(storageTimer);
       folderWatches?.close();
       await cleanup?.settled();

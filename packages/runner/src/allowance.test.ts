@@ -140,10 +140,17 @@ describe("reading every allowance", () => {
     ]);
   });
 
+  it("distinguishes a signed-out program from a missing one without invoking either", async () => {
+    const readings = await readAllowances({ find: () => undefined, capture: async () => { throw new Error("unexpected read"); } },
+      [{ ...programs[0]!, id: "claude", installed: true, signedIn: false, path: "/claude" }], () => now);
+    expect(readings[0]?.problem).toBe("not installed");
+    expect(readings[1]?.problem).toBe("signed out");
+  });
+
   it("reports a program that fails as unknown with the reason", async () => {
     const prober: Prober = { find: () => undefined, capture: () => Promise.reject(new Error("codex exited with 1 before answering")) };
     const [codex] = await readAllowances(prober, programs, () => now);
-    expect(codex).toMatchObject({ state: "unknown", problem: "codex exited with 1 before answering" });
+    expect(codex).toMatchObject({ state: "unknown", problem: "allowance query failed" });
   });
 });
 

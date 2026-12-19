@@ -96,5 +96,6 @@ export const ServerMessage = z.discriminatedUnion("type", [
 
 export type ServerMessage = z.infer<typeof ServerMessage>;
 
-export const ClientMessage = z.discriminatedUnion("type", [FollowCommand, UnfollowCommand, WatchConversation, UnwatchConversation, WatchStream, UnwatchStream, MarkTopicRead, ReadStreamPage, WatchTicket, UnwatchTicket]);
+export const PageActivity = z.object({ type: z.literal("page.activity"), visible: z.boolean(), idleMilliseconds: z.number().int().nonnegative() });
+export const ClientMessage = z.discriminatedUnion("type", [PageActivity, FollowCommand, UnfollowCommand, WatchConversation, UnwatchConversation, WatchStream, UnwatchStream, MarkTopicRead, ReadStreamPage, WatchTicket, UnwatchTicket]);
 export type ClientMessage = z.infer<typeof ClientMessage>;

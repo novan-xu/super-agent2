@@ -66,7 +66,7 @@ export function noProgramsReason(programs: readonly ProgramReport[]): string {
   if (programs.length === 0) return "not checked yet";
   return programs.filter((program) => !programIsConfigured(program)).map((program) => !program.installed
     ? `${program.id} ${program.problem === null ? "not installed" : `failed: ${program.problem}`}`
-    : `${program.id} not signed in${program.problem === null ? "" : ` (${program.problem})`}`).join("; ");
+    : `${program.id} signed out${program.problem === null ? "" : ` (${program.problem})`}`).join("; ");
 }
 
 export const ProgramsProbe = z.object({
@@ -129,6 +129,7 @@ export const MachineReport = z.object({
   phoneAdmission: z.enum(["local", "travel", "battery"]).optional(),
   hubAwareChecks: z.literal(true).optional(),
   repositoryChecks: z.literal(true).optional(),
+  allowanceRequests: z.literal(true).optional(),
   allowances: z.array(AllowanceReading).default([]),
   load: MachineLoad.optional(),
   storage: StorageReport.optional(),
@@ -186,7 +187,8 @@ export type WorkDeferred = z.infer<typeof WorkDeferred>;
 
 const PhoneDisconnect = z.object({ type: z.literal("phone.disconnect") });
 
-export const RunnerToHub = z.discriminatedUnion("type", [MachineReply, RunnerHello, RunnerReport, PhoneDisconnect, RunnerWorkEvent, WorkDeferred, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
+export const AllowanceReply = z.object({ type: z.literal("allowance.reply"), id: z.uuid(), reading: AllowanceReading });
+export const RunnerToHub = z.discriminatedUnion("type", [AllowanceReply, MachineReply, RunnerHello, RunnerReport, PhoneDisconnect, RunnerWorkEvent, WorkDeferred, FilePart, FetchAttachment, CheckReply, ScaffoldReply, ChangeLocalProjectReply, FlowArrival]);
 export type RunnerToHub = z.infer<typeof RunnerToHub>;
 
 export const RunnerWelcome = z.object({
@@ -197,7 +199,8 @@ export const RunnerWelcome = z.object({
 });
 export type RunnerWelcome = z.infer<typeof RunnerWelcome>;
 
-export const RefreshAllowance = z.object({ type: z.literal("allowance.refresh") });
+export const ReadAllowance = z.object({ type: z.literal("allowance.read"), id: z.uuid(), program: ProgramId });
+export type ReadAllowance = z.infer<typeof ReadAllowance>;
 
 export const MachineAllowance = z.object({ mode: z.enum(["auto", "off"]) }).strict();
 export type MachineAllowance = z.infer<typeof MachineAllowance>;
@@ -223,7 +226,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, RefreshAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, ReadAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

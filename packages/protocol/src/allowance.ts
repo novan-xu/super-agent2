@@ -35,7 +35,14 @@ export const BalanceReading = z.object({
 export type BalanceReading = z.infer<typeof BalanceReading>;
 export const AllowanceReading = z.union([SubscriptionReading, BalanceReading]);
 export type AllowanceReading = z.infer<typeof AllowanceReading>;
-export const Balance = BalanceReading.extend({ state: z.enum(["ok", "low", "empty", "unknown"]), machine: z.string().nullable() });
+export const AllowanceUpdate = z.object({
+  state: z.enum(["current", "paused", "stale"]),
+  reason: z.enum(["signedOut", "missing", "failed", "timeout", "noReader", "expired", "never", "noLimits"]).optional(),
+  machine: z.string().optional(),
+});
+export type AllowanceUpdate = z.infer<typeof AllowanceUpdate>;
+
+export const Balance = BalanceReading.extend({ update: AllowanceUpdate.optional(), state: z.enum(["ok", "low", "empty", "unknown"]), machine: z.string().nullable() });
 export type Balance = z.infer<typeof Balance>;
 export const defaultLowBalance = 30;
 
@@ -74,9 +81,11 @@ export function allowanceFrom(program: AllowanceProgram, readAt: number, windows
   };
 }
 
+export const allowanceIdleTime = 30 * 60 * 1000;
 export const allowanceMaxAge = 30 * 60 * 1000;
 
 export const Subscription = z.object({
+  update: AllowanceUpdate.optional(),
   program: AllowanceProgram,
   state: AllowanceState,
   remainingPercent: z.number().min(0).max(100).nullable(),

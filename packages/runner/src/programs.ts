@@ -29,7 +29,7 @@ export interface ProgramDefinition {
 
 export type SignIn = { readonly signedIn: boolean } | { readonly signedIn: null; readonly reason: string };
 
-export type CheckSignIn = (id: ProgramId, path: string, version: string | null) => Promise<SignIn>;
+export type CheckSignIn = (id: ProgramId, path: string, version: string | null) => Promise<SignIn | undefined>;
 
 export interface ProgramProbe {
   readonly report: ProgramReport;
