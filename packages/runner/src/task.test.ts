@@ -78,6 +78,21 @@ describe("a task's hand-back", () => {
     expect(checkTaskHandback({ paths, agentWringArticle: true })).toMatchObject({ ok: false, problem: expect.stringContaining('"products"') });
   });
 
+  it.each(["done", "failed"])("keeps unsaved HTML for a %s Agent_wring task", (outcome) => {
+    const paths = handBack({ "a.html": "draft" }, { outcome, report: summary, files: ["a.html"] });
+    expect(checkTaskHandback({ paths, agentWringArticle: true })).toMatchObject({
+      ok: true, outcome, files: [{ name: "a.html", size: 5, mediaType: "text/html" }],
+    });
+  });
+
+  it("accepts saved products alone and checks any accompanying files", () => {
+    const products = ["cc992985d3ce4559"];
+    const paths = handBack({}, { report: summary, products });
+    expect(checkTaskHandback({ paths, agentWringArticle: true })).toMatchObject({ ok: true, products, files: [] });
+    const missing = handBack({}, { report: summary, products, files: ["missing.html"] });
+    expect(checkTaskHandback({ paths: missing, agentWringArticle: true })).toMatchObject({ ok: false, problem: expect.stringContaining("missing.html") });
+  });
+
   it("accepts a failed Agent_wring article hand-back without product IDs", () => {
     const paths = handBack({}, { outcome: "failed", report: summary });
     expect(checkTaskHandback({ paths, agentWringArticle: true })).toMatchObject({ ok: true, outcome: "failed", text: null, files: [], report: summary });

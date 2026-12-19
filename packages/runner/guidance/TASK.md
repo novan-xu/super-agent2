@@ -91,7 +91,7 @@ Keep any requested artifact in the language the task specifies.
 ## Handing back
 
 When you are done, or know that the task cannot be done, write a JSON file at the hand-back path named in your task.
-For Agent_wring article delivery, follow the instructions in your assignment for naming saved products in the hand-back.
+For Agent_wring article delivery, follow the instructions in your assignment for naming saved products or unsaved HTML files in the hand-back.
 
 - `outcome` is `done` when the task did what it should, or `failed` when it did not.
   A failed outcome goes back to the brain, which may guide you to try again.

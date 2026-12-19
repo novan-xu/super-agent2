@@ -47,8 +47,9 @@
   If a worker finds a code change is needed, file the issue in the matching repository topic when available.
 - For Agent_wring, set `mode: "agent_wring"` and use `writing` for authoring or `operation` for standalone ingestion, polling or saving.
   Give the source and ask the worker to search first, ingest if needed and await the job.
-  For an article, ask the worker to read relevant passages and the article guide, write a complete HTML page and pass it in `save_article.html`.
+  For an article, ask the worker to read relevant passages and the article guide, write a complete HTML page and by default pass it in `save_article.html`.
   Ask for saved product IDs and a short report, or the saved item and result for an operation.
+  For Agent_wring writing that must not be saved, say so in the task and ask for self-contained HTML files instead of product IDs.
   Saved articles arrive under the task title in the topic and 传输, and other Agent_wring material remains in its library.
   Use read-only search and passage tools yourself to answer questions and delegate ingestion, polling and saving.
 - A worker question gives you an internal reference with the owner's next message.

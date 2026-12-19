@@ -657,7 +657,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         },
         taskDelivery: (ticket, attempt, event) => {
           if (ticket.conversation === null) throw new Error("A task must have a conversation.");
-          const article = isAgentWringWriting(ticket);
+          const article = isAgentWringWriting(ticket) && event.products !== undefined && event.files.length === event.products.length;
           const flow = flowRuns.flowOf(ticket.id);
           const delivered = event.files;
           const ownerText = article ? null : deliveredText(event, event.textZh === undefined ? "en" : "zh");
