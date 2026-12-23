@@ -1,6 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import type {
   GitHubAccount,
+  HiddenLevelsChange,
   MachineAdded,
   MachineAllowance,
   MachineLoadSettings,
@@ -29,6 +30,7 @@ export interface SettingsActions {
   readonly setMachineLoad: (limits: MachineLoadSettings) => Promise<boolean>;
   readonly setTodoReminders: (change: TodoReminderChange) => Promise<boolean>;
   readonly setPushCategories: (change: PushCategoryChange) => Promise<boolean>;
+  readonly setHiddenLevels: (change: HiddenLevelsChange) => Promise<boolean>;
   readonly setTickTickSync: (enabled: boolean) => Promise<boolean>;
   readonly setBrainDefault: (choice: import("@super-agent2/protocol").BrainChoice) => Promise<boolean>;
   readonly setOrder: (role: "brain" | "worker", order: readonly Provider[]) => Promise<boolean>;

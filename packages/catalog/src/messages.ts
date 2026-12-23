@@ -1431,6 +1431,7 @@ export const messages = {
   "machine.revoked": "已撤销 {name}",
   "machine.command": "安装命令",
   "models.engines": "各引擎的模型",
+  "models.levels": "{name} 显示的推理强度",
   "models.byDifficulty": "按难度选择模型",
   "models.order": "模型顺序",
   "repositories.archivedCount": "归档（{count}）",

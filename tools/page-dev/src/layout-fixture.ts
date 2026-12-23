@@ -459,17 +459,19 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const now = Date.now();
   const linkBrain = hub.conversations.attach({ send: () => undefined, close: () => undefined });
   linkBrain.receive({ type: "hello", protocol: protocolVersion, running: [] });
-  const levels = ["low", "medium", "high", "xhigh", "ultra", "persistent"];
+  const levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+  const claudeLevels = ["low", "medium", "high", "xhigh", "max"];
   linkBrain.receive({
     type: "providers", order: ["claude", "gpt", "deepseek"], model: "claude-opus-5-5",
     providers: [
       { provider: "claude", model: "claude-opus-5-5", effort: "high", available: true, until: null, models: [
-        { id: "claude-opus-5-5", efforts: ["low", "medium", "high", "max"] },
-        { id: "claude-fable-5-2", efforts: ["medium", "high", "max"] },
-        { id: "claude-haiku-4-5", efforts: [] },
+        { id: "claude-sonnet-5-6", efforts: claudeLevels },
+        { id: "claude-haiku-5-5", efforts: claudeLevels },
+        { id: "claude-opus-5-6", efforts: claudeLevels },
+        { id: "claude-fable-5-2", efforts: claudeLevels },
       ] },
       { provider: "gpt", model: "gpt-6.3-astra", effort: "high", available: true, until: null, models: [
-        { id: "gpt-6.3-astra", efforts: levels }, { id: "gpt-6.2-astra", efforts: levels }, { id: "gpt-6-luna", efforts: levels.slice(0, 4) },
+        { id: "gpt-6.3-astra", efforts: levels }, { id: "gpt-6.2-astra", efforts: levels }, { id: "gpt-6-luna", efforts: levels.slice(0, 5) },
       ] },
       { provider: "deepseek", model: "deepseek-flash", effort: "high", available: true, until: null, models: [
         { id: "deepseek-flash", efforts: ["off", "low", "high", "max"] },

@@ -24,6 +24,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
     setMachineLoad: vi.fn(async () => true),
     setTodoReminders: vi.fn(async () => true),
     setPushCategories: vi.fn(async () => true),
+    setHiddenLevels: vi.fn(async () => true),
     setTickTickSync: vi.fn(async () => true),
     setBrainDefault: vi.fn(async () => true),
     setOrder: vi.fn(async () => true),
@@ -344,4 +345,25 @@ it("changes only the brain default from the provider's advertised choices", asyn
   });
   expect(actions.setBrainDefault).toHaveBeenCalledWith({ provider: "gpt", model: "new", effort: "" });
   expect(actions.setTable).not.toHaveBeenCalled();
+});
+
+it("shows the levels each provider reports and applies a change to the visible ones at once", async () => {
+  const actions = actionsWith();
+  await show({ view: "settings", section: "models" }, settingsSnapshot({
+    brain: { linked: true, order: ["gpt", "claude"], providers: [
+      { provider: "gpt", model: "gpt-6.3-astra", effort: "high", available: true, until: null, models: [{ id: "gpt-6.3-astra", efforts: ["low", "high", "xhigh", "max", "ultra", "persistent"] }] },
+      { provider: "claude", model: "claude-opus-5-6", effort: "high", available: true, until: null, models: [{ id: "claude-opus-5-6", efforts: ["low", "high", "xhigh", "max"] }] },
+    ] },
+    hiddenLevels: { gpt: ["max", "persistent"], claude: [], deepseek: [] },
+  }), actions);
+  const groups = [...host.querySelectorAll(".model-levels")];
+  expect(groups.map((group) => [...group.querySelectorAll(".ui-switch-label")].map((label) => label.textContent))).toEqual([
+    ["Low", "High", "Extra High", "Max", "Ultra", "Persistent"],
+    ["Low", "High", "Extra", "Max"],
+  ]);
+  expect(groups[0]!.querySelectorAll<HTMLInputElement>('input[role="switch"]')[3]!.checked).toBe(false);
+  await act(async () => groups[0]!.querySelectorAll<HTMLInputElement>('input[role="switch"]')[3]!.click());
+  expect(actions.setHiddenLevels).toHaveBeenCalledWith({ provider: "gpt", hidden: ["persistent"] });
+  await act(async () => groups[1]!.querySelectorAll<HTMLInputElement>('input[role="switch"]')[3]!.click());
+  expect(actions.setHiddenLevels).toHaveBeenLastCalledWith({ provider: "claude", hidden: ["max"] });
 });

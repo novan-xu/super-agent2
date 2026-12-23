@@ -6,7 +6,7 @@ import {
   RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId, SidebarOrder,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
   TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
-  WorkerMessage, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
+  WorkerMessage, hiddenLevelsPath, HiddenLevelsChange, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
 } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { Readable } from "node:stream";
@@ -368,6 +368,11 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   add("hub_settings", "push_categories", "PUT", pushCategorySettingsPath, PushCategoryChange, (_, given) => {
     if (settings === undefined || push === undefined) return missing();
     settings.setPushCategories(given);
+    return ok(settings.snapshot());
+  });
+  add("hub_settings", "hidden_levels", "PUT", hiddenLevelsPath, HiddenLevelsChange, (_, given) => {
+    if (settings === undefined) return missing();
+    settings.setHiddenLevels(given);
     return ok(settings.snapshot());
   });
   add("hub_settings", "ticktick_sync", "PUT", tickTickSyncPath, TickTickSyncChange, (_, given) => {

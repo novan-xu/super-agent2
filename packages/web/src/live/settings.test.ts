@@ -99,6 +99,17 @@ describe("the model table", () => {
     expect(pairOptions(machines, "claude", { model: "claude-opus-5-5", effort: "high" })).toEqual([{ model: "claude-opus-5-5", effort: "high", offered: false }]);
   });
 
+  it("hides the levels the owner hides, except the current pair, and orders Claude models by family", () => {
+    const hidden = { gpt: ["xhigh"], claude: [], deepseek: [] };
+    expect(pairOptions(machines, "codex", { model: "gpt-6.1-sol", effort: "high" }, hidden).map(({ model, effort }) => `${model}:${effort}`)).toEqual(["gpt-6.1-sol:high", "gpt-6-luna:medium"]);
+    expect(pairOptions(machines, "codex", { model: "gpt-6.1-sol", effort: "xhigh" }, hidden).map(({ effort }) => effort)).toEqual(["high", "xhigh", "medium"]);
+    const claude: MachineChoice[] = [{ name: "pc", platform: "win32", free: 1, engines: [{ engine: "claude", models: [
+      { id: "claude-sonnet-5-6", efforts: ["high"] }, { id: "claude-opus-5-6", efforts: ["high", "max"] }, { id: "claude-fable-5-2", efforts: ["high"] },
+    ] }] }];
+    expect(pairOptions(claude, "claude", undefined, hidden).map(({ model, effort }) => `${model}:${effort}`))
+      .toEqual(["claude-fable-5-2:high", "claude-opus-5-6:high", "claude-opus-5-6:max", "claude-sonnet-5-6:high"]);
+  });
+
   it("keeps a pair the owner picked even after the machine offering it went away", () => {
     const options = pairOptions([], "codex", { model: "gpt-6-luna", effort: "medium" });
     expect(withChoice(options, { model: "gpt-6-luna", effort: "high" })).toEqual([
