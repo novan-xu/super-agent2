@@ -163,6 +163,11 @@ describe("Claude from its own release feed", () => {
     expect(existsSync(dirname(files[0]!))).toBe(false);
   });
 
+  it("names the installed version when the feed offers nothing newer, however it is written", async () => {
+    const { apps } = machine({ feed: { version: "19.56994.1", url: package64.replace("19.60000.0/", "19.56994.1/") } });
+    expect(await apps.route(await find(apps, "Claude"))!.latest()).toBe("19.56994.1.0");
+  });
+
   it.each([
     { version: "19.60000.0", url: "https://example.com/Claude.msix" },
     { version: "19.60000.0", url: package64.replace("19.60000.0/", "19.1.0/") },

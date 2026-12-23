@@ -166,7 +166,7 @@ export function claudeRoute(tools: WindowsRouteTools, app: DesktopApp): DesktopA
   return {
     latest: async () => {
       found = await release();
-      return found.version;
+      return app.version === null || tools.newer(app.version, found.version) ? found.version : app.version;
     },
     install: async () => {
       const chosen = found ?? await release();
