@@ -103,6 +103,16 @@ export function systemProgramUpdateSteps(prober: Prober): ProgramUpdateSteps {
 }
 
 const engineNames: Record<ProgramId, string> = { codex: "Codex", claude: "Claude Code", dsh: "dsh", antigravity: "Antigravity CLI" };
+const harnessChannel = "DeepSeek Harness Desktop";
+
+async function bundledHarnessPath(apps: readonly DesktopApp[], programs: readonly ProgramReport[]) {
+  const harness = apps.find((app) => app.program === "dsh" && app.source.kind === "mac");
+  const path = programs.find((program) => program.installed && program.id === "dsh")?.path;
+  if (!harness || !path) return undefined;
+  const target = await realpath(path).catch(() => undefined);
+  const bundle = await realpath(harness.location).catch(() => undefined);
+  return bundle && target === join(bundle, "Contents", "Resources", "runtime", "cli", "bin", "dsh") ? path : undefined;
+}
 
 export function shortError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
@@ -142,6 +152,8 @@ export function createProgramUpdater(options: {
   let closed = false;
   let detecting: Promise<void> | undefined;
   let detected: DesktopApp[] = [];
+  let bundledPath: string | undefined;
+  const bundled = (program: ProgramReport) => program.id === "dsh" && program.path === bundledPath;
   let waitingTimer: ReturnType<typeof setTimeout> | undefined;
   const status: { state: ProgramUpdates["state"]; requested: string | null; finished: string | null; at: number | null } = { state: "idle", requested: null, finished: null, at: null };
   const entries = new Map<string, ProgramUpdateEntry>();
@@ -161,7 +173,8 @@ export function createProgramUpdater(options: {
       if (!program.installed) continue;
       const key = keyOf("cli", program.id);
       seen.add(key);
-      const previous = entries.get(key);
+      const existing = entries.get(key);
+      const previous = existing?.route === harnessChannel && !bundled(program) ? undefined : existing;
       const version = program.version;
       const route = program.update?.channel ?? previous?.route ?? null;
       entries.set(key, previous === undefined
@@ -178,6 +191,12 @@ export function createProgramUpdater(options: {
         : { ...previous, ...base, ...(app.unsupported === undefined || previous.state === "queued" || previous.state === "updating" ? {} : { state: "unsupported" as const, reason: app.unsupported }) });
     }
     for (const key of [...entries.keys()]) if (!seen.has(key)) entries.delete(key);
+    const cli = entries.get(keyOf("cli", "dsh"));
+    const desktop = entries.get(keyOf("app", "dsh"));
+    if (cli && desktop && options.report().some(bundled)) {
+      const { state, available, reason, at } = desktop;
+      entries.set(keyOf("cli", "dsh"), { ...cli, route: harnessChannel, state, available, reason, at });
+    }
   };
   const scheduleWaiting = () => {
     clearTimeout(waitingTimer);
@@ -193,6 +212,7 @@ export function createProgramUpdater(options: {
     detecting = (async () => {
       try {
         detected = await options.apps!.detect();
+        bundledPath = await bundledHarnessPath(detected, options.report());
       } catch (error) {
         options.log(`Could not list the desktop apps: ${shortError(error)}`);
       }
@@ -297,7 +317,7 @@ export function createProgramUpdater(options: {
     }
   };
   const targets = (job: Job) => ({
-    cli: job.cli === "none" ? [] : options.report().filter((program) => program.installed).map((program) => program.id),
+    cli: job.cli === "none" ? [] : options.report().filter((program) => program.installed && !bundled(program)).map((program) => program.id),
     apps: options.apps === undefined ? [] : detected.filter((app) => job.apps === "all" || job.apps.includes(app.program)).map((app) => app.program),
   });
   const markQueued = (job: Job) => {
@@ -336,7 +356,7 @@ export function createProgramUpdater(options: {
     status.state = "running";
     options.changed();
     running = (async () => {
-      if (apps === "all" || apps.length > 0) await refreshApps();
+      if (options.apps && (apps === "all" || apps.length > 0 || options.report().some((entry) => entry.id === "dsh" && entry.installed))) await refreshApps();
       else sync();
       markQueued(job);
       const chosen = targets(job);
@@ -404,6 +424,7 @@ export function createProgramUpdater(options: {
 }
 
 export function newerVersion(installed: string, latest: string): boolean {
+  if (valid(installed) && valid(latest)) return newer(installed, latest);
   const parse = (value: string) => /^\d+(?:\.\d+)*$/.test(value.trim()) ? value.trim().split(".").map(Number) : undefined;
   const a = parse(installed);
   const b = parse(latest);

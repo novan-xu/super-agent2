@@ -2003,7 +2003,8 @@ A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `c
 It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
 The vendor updater is checked while idle even when no new version is available.
 Installed programs are updated whether or not they are signed in.
-Installations without a verified safe updater are reported with their path; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
+Installations without a verified safe updater are reported with their path.
+When the resolved dsh executable is the launcher at `Contents/Resources/runtime/cli/bin/dsh` inside the recognised DeepSeek Harness app, its entry follows the desktop update and the runner probes the CLI again afterwards.
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
 The machine report carries `programUpdates`: the state of the last update run, the latest owner request and the last finished one, and one entry per installed CLI or desktop app.
 Each entry names the kind, vendor, installed and available version, route, whether an app is open, and one state: not checked, up to date, queued, updating, updated, failed, not updatable or waiting for the app to close, with a short reason for the last three.
@@ -2023,11 +2024,21 @@ On macOS and Windows the runner also lists the ChatGPT, Claude, Antigravity and 
 It detects them read-only at each program check and during an update, and never installs an app that is missing or updates apps in the background.
 An app is identified by its bundle identifier on macOS and by its package family or uninstall entry and publisher on Windows.
 On macOS, an app that Homebrew installed as a cask is updated with `brew upgrade --cask --greedy` when the cask offers a newer version than the installed bundle; Homebrew verifies the download checksum, the runner keeps a copy of the bundle, and it restores the copy unless the new bundle passes `codesign --verify` with the same team as before.
+The macOS runner also recognises four direct installations by their exact bundle identifier and Apple team.
+ChatGPT (`com.openai.codex`) uses the production Sparkle appcast named by `codexSparkleFeedUrl` in its packaged resources, independently of the older ChatGPT cask.
+Claude (`com.anthropic.claudefordesktop`) uses the current Squirrel release in Anthropic's public `downloads.claude.ai/releases/darwin/<arch>/RELEASES.json`.
+Antigravity (`com.google.antigravity`) uses Google's `latest-<arch>-mac.yml` at the manifest URL in its `app-update.yml`.
+DeepSeek Harness (`com.deepseek.dsh`) must name DeepSeek's stable `download.deepseek.com/dsh-desk/feeds/mac-<arch>/` feed in its own `app-update.yml`.
+Release candidates on that feed compare in semver order.
+The runner fetches only the matching full ZIP from the vendor's release directory without account credentials and verifies the SHA-512 checksum supplied by each Electron manifest.
+It stages the app beside the installation and checks the advertised version, bundle identifier, Apple team, `codesign --verify --deep --strict` and Gatekeeper before replacing anything.
+The runner reports a directory it cannot write, checks again that the installed app is unchanged and closed just before the swap, and keeps the previous bundle until it can read the new version in place.
+If the swap fails it restores the previous bundle or reports the retained backup if restoration fails.
 On Windows, Antigravity installed for the current user is updated with winget `Google.Antigravity`, which checks the installer's hash; the runner keeps a copy of the folder and restores it unless the new executable has a valid Authenticode signature from the same publisher.
 DeepSeek Harness Uncensored by WaterRun is updated only from the GitHub releases feed named in its own `app-update.yml`; the download must match the feed's SHA-512 checksum, an installed signature must be matched by the download, and the previous version is restored if the installer fails.
-Another app with the DeepSeek Harness name is reported as an unrecognised build.
-ChatGPT from the Microsoft Store is updated by the Store, and ChatGPT, Claude and Antigravity installed outside Homebrew on macOS, like the Claude package on Windows, update through their own updater, so the page asks the owner to open them on that machine.
-An app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
+Other DeepSeek Harness builds are reported as unrecognised.
+ChatGPT from the Microsoft Store is updated by the Store, and the Claude package on Windows uses its own updater.
+On Windows an app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
 An open app is left running and shows that its update is waiting for it to close; the runner looks again every five minutes and updates it once it has closed.
 退出并更新 asks for confirmation, asks the app to quit normally, updates it and opens it again; if the app does not quit within a minute it stays running and the page says so.
 

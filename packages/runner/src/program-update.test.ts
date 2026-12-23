@@ -229,6 +229,49 @@ describe("program updates", () => {
     await updater.close();
   });
 
+  it("tracks the bundled dsh through the desktop update and reprobes it after the app closes", async () => {
+    const home = await temp();
+    const location = join(home, "DeepSeek Harness.app");
+    const bin = join(location, "Contents", "Resources", "runtime", "cli", "bin");
+    await mkdir(bin, { recursive: true });
+    const target = join(bin, "dsh");
+    await writeFile(target, "old");
+    const path = process.platform === "win32" ? target : join(home, "dsh");
+    if (path !== target) await symlink(target, path);
+    let program: ProgramReport = { ...report, id: "dsh", path, version: "0.3.0-rc.1", signedIn: false };
+    let app: DesktopApp = {
+      program: "dsh", name: "DeepSeek Harness", version: program.version, open: true, route: "DeepSeek stable",
+      location, executable: location, identity: "com.deepseek.dsh", source: { kind: "mac" },
+    };
+    const events: string[] = [];
+    const updater = createProgramUpdater({
+      busy: () => 0, report: () => [program], changed: () => undefined, lock: () => undefined, log: () => undefined,
+      steps: { check: async () => { events.push("cli"); return undefined; } },
+      apps: {
+        detect: async () => [app], quit: async () => false, start: async () => undefined,
+        route: () => ({ latest: async () => "0.3.0-rc.4", install: async () => {
+          events.push("install");
+          app = { ...app, version: "0.3.0-rc.4" };
+        } }),
+      },
+      reprobe: async () => { events.push("probe"); program = { ...program, version: app.version }; },
+    });
+    updater.request("00000000-0000-4000-8000-000000000006");
+    await updater.settled();
+    expect(events).toEqual([]);
+    const cli = () => updater.report().entries.find((entry) => entry.kind === "cli");
+    expect(cli()).toMatchObject({ state: "waiting", route: "DeepSeek Harness Desktop", available: "0.3.0-rc.4" });
+    app = { ...app, open: false };
+    await updater.detect();
+    await updater.settled();
+    expect(events).toEqual(["install", "probe"]);
+    expect(cli()).toMatchObject({ state: "updated", version: "0.3.0-rc.4", reason: null });
+    program = { ...program, path: join(home, "standalone") };
+    await updater.detect();
+    expect(cli()).toMatchObject({ state: "unchecked", route: null });
+    await updater.close();
+  });
+
   it("answers requests on Android with every program marked not updatable", async () => {
     const updater = createProgramUpdater({
       busy: () => 1, report: () => [report], changed: () => undefined, lock: () => { throw new Error("no lock"); }, log: () => undefined,
@@ -245,6 +288,10 @@ describe("program updates", () => {
     expect(newerVersion("2.41.1", "2.41.1.0")).toBe(false);
     expect(newerVersion("26.1218.5643.0", "26.1215.2850.0")).toBe(false);
     expect(newerVersion("1.0", "beta")).toBe(false);
+    expect(newerVersion("0.2.2-rc.1", "0.3.0-rc.4")).toBe(true);
+    expect(newerVersion("0.3.0-rc.4", "0.3.0-rc.10")).toBe(true);
+    expect(newerVersion("0.3.0", "0.3.0-rc.4")).toBe(false);
+    expect(newerVersion("19.9903.1", "19.56994.1")).toBe(true);
   });
 });
 

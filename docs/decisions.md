@@ -5831,3 +5831,14 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — A single global selection would also change unrelated topics.
   Writing to the previewed topic as soon as the slider moves could change the wrong conversation.
   A startup-only catalog would miss changes to the signed-in account's models.
+
+## 2026-12-23 — Unattended updates for direct macOS installations (#749)
+
+- **Chosen** — Use the production OpenAI Sparkle feed, Anthropic's public Squirrel manifest and the stable Electron feeds for Antigravity and DeepSeek Harness.
+  Match the installed publisher and bundle before choosing a route and verify the staged app before moving the old one.
+  Parse the Electron manifests with the same YAML library as the hub.
+- **Why** — The feeds and full archives work without a session, while the Claude application API can return a browser challenge.
+  DeepSeek uses folded YAML fields, and its stable channel publishes release candidates.
+  The name alone cannot distinguish a DeepSeek release from WaterRun's separate application.
+- **Other options** — Adopting unmanaged installations into Homebrew would change their ownership and could select an unrelated cask.
+  Driving the graphical updaters would require opening applications and interacting with their sessions.
