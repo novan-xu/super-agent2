@@ -2,21 +2,16 @@ import { cp, lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { selfUpdateFor } from "./program-update-self.js";
-import { type ProgramId, programIsConfigured, type ProgramReport } from "@super-agent2/protocol";
+import { gt, valid } from "semver";
+import type { ProgramId, ProgramReport } from "@super-agent2/protocol";
 import type { Prober } from "./programs.js";
 
 const packages: Partial<Record<ProgramId, string>> = { codex: "@openai/codex", claude: "@anthropic-ai/claude-code", dsh: "@deepseek-ai/dsh" };
 
 export function newer(installed: string, latest: string): boolean {
-  const parse = (value: string) => /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(value.trim());
-  const a = parse(installed);
-  const b = parse(latest);
-  if (a === null || b === null || latest.includes("-")) return false;
-  for (let i = 1; i <= 3; i += 1) {
-    const difference = Number(b[i]) - Number(a[i]);
-    if (difference !== 0) return difference > 0;
-  }
-  return installed.includes("-");
+  const a = valid(installed.trim());
+  const b = valid(latest.trim());
+  return a !== null && b !== null && gt(b, a);
 }
 
 export async function npmPackageFor(path: string, root: string, name: string): Promise<string | undefined> {
@@ -125,11 +120,11 @@ export function createProgramUpdater(options: {
     running = (async () => {
       const updates = new Map<ProgramId, { path: string | null; update: NonNullable<ProgramReport["update"]> }>();
       for (const program of options.report()) {
-        if (closed || !programIsConfigured(program)) continue;
+        if (closed || !program.installed) continue;
         try {
           const update = await options.steps.check(program);
           if (update === undefined) {
-            updates.set(program.id, { path: program.path, update: { channel: null, note: program.id === "dsh" ? "Unrecognised installation channel; if bundled with DeepSeek Harness Desktop, update through the desktop application" : "Unrecognised installation channel; no verified safe updater" } });
+            updates.set(program.id, { path: program.path, update: { channel: null, note: program.id === "dsh" ? `Unrecognised installation channel at ${program.path ?? "unknown path"}; if bundled with DeepSeek Harness Desktop, update through the desktop application` : `Unrecognised installation channel at ${program.path ?? "unknown path"}; no verified safe updater` } });
             continue;
           }
           updates.set(program.id, { path: program.path, update: { channel: update.channel ?? "npm", note: null } });

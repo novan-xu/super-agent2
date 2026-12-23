@@ -3,7 +3,23 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ProgramReport } from "@super-agent2/protocol";
 import type { Prober } from "./programs.js";
-import { newer } from "./program-update.js";
+import { lt, valid } from "semver";
+
+async function standaloneCodex(executable: string, localBin: string, home: string, prober: Prober): Promise<boolean> {
+  try {
+    const file = await lstat(executable);
+    const target = file.isSymbolicLink() ? await realpath(executable) : executable;
+    const codexHome = resolve(home, ".codex");
+    if (!/^codex(?:\.exe)?$/i.test(basename(executable)) || (dirname(executable) !== localBin && !target.startsWith(`${await realpath(codexHome)}${sep}`))) return false;
+    if (!(await stat(target)).isFile()) return false;
+    const output = await prober.capture(executable, ["doctor", "--json"]);
+    const doctor: unknown = JSON.parse(output.slice(output.indexOf("{")));
+    const details = (doctor as { checks?: { installation?: { details?: Record<string, unknown> } } }).checks?.installation?.details;
+    if (details === undefined) return false;
+    const managers = Object.entries(details).filter(([key]) => /^managed by /i.test(key));
+    return managers.length > 0 && managers.every(([, value]) => value === "false");
+  } catch { return false; }
+}
 
 export async function selfUpdateFor(program: ProgramReport, prober: Prober, home = homedir()) {
   const path = program.path;
@@ -23,13 +39,16 @@ export async function selfUpdateFor(program: ProgramReport, prober: Prober, home
       } else if (!/\.exe$/i.test(executable) || !file.isFile()) return undefined;
     } catch { return undefined; }
     channel = "Claude Code native";
-    args = ["install", "stable"];
+    args = ["install", "latest"];
   } else if (program.id === "antigravity" && (
     (dirname(executable) === localBin && basename(executable) === "agy") ||
     resolve(executable).toLowerCase() === resolve(home, "AppData", "Local", "agy", "bin", "agy.exe").toLowerCase()
   )) {
     try { if (!(await lstat(executable)).isFile()) return undefined; } catch { return undefined; }
     channel = "Antigravity CLI";
+    args = ["update"];
+  } else if (program.id === "codex" && await standaloneCodex(executable, localBin, home, prober)) {
+    channel = "Codex standalone";
     args = ["update"];
   } else return undefined;
   const installed = program.version;
@@ -45,8 +64,8 @@ export async function selfUpdateFor(program: ProgramReport, prober: Prober, home
           await prober.capture(executable, args);
           const output = await prober.capture(executable, ["--version"]);
           const version = /\b(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/.exec(output)?.[1];
-          if (version === undefined || version.includes("-") || (version !== installed && !newer(installed, version))) {
-            throw new Error(`vendor updater returned an invalid, prerelease, or older version: ${version ?? output}`);
+          if (version === undefined || valid(version) === null || lt(version, installed)) {
+            throw new Error(`vendor updater returned an invalid or older version: ${version ?? output}`);
           }
         } catch (error) {
           const replacement = join(dirname(executable), `.sa2-restore-${process.pid}-${Date.now()}`);

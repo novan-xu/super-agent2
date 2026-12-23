@@ -1985,13 +1985,17 @@ The allowance panel shows the newest current reading after Claude and before Dee
 The Gemini Models reading is informational and the hub uses worker-reported limits for Antigravity routing.
 The tool waits up to 30 seconds for a correlated report and identifies offline machines and timeouts.
 A request during a program update waits for the update lock, and a recheck neither interrupts workers nor starts an update.
-For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with npm's stable `latest` and updates while the machine is idle.
+For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with the version npm's `latest` tag points to, even when that is a release candidate, and updates while the machine is idle.
+Versions compare in full semver order, so `0.3.0-rc.1` is older than `0.3.0-rc.4`, and other tags such as `alpha` and `next` are never installed.
 It reserves the machine during the check and installation, queues assignments that arrive meanwhile, and immediately probes and reports the programs again after an attempted installation.
 A backup of the package and executable is restored if npm fails.
-The runner also recognises custom npm prefixes, Claude Code native installations, and the Antigravity CLI installed in its standard location.
-It invokes the vendor updater for the latter two, verifies that the resulting version is stable and does not downgrade, and restores the launcher on failure.
+The runner also recognises custom npm prefixes, Claude Code native installations, the Codex standalone installation and the Antigravity CLI installed in its standard location.
+Claude Code follows its `latest` channel through `claude install latest`, which also records `autoUpdatesChannel: latest` in Claude's settings.
+A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `codex doctor --json` reports that no package manager manages it, and the runner then runs `codex update`.
+It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
 The vendor updater is checked while idle even when no new version is available.
-Installations without a verified safe updater are reported; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
+Installed programs are updated whether or not they are signed in.
+Installations without a verified safe updater are reported with their path; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
 
 For desktop work that needs an Android phone over USB, set `phone: true` on an issue, task, chain or defaults statement, or include `phone` in a flow agent's requirements.
