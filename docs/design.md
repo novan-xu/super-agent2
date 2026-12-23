@@ -207,7 +207,15 @@ The repository rule is an instruction to the full-access program, not a filesyst
   A topic view shows the messages and work for that topic alone.
 - The composer shows the topic's model and reasoning effort beside Send.
   The owner can open the pill to change the effort, select a model, or reset to 默认.
-  The slider has one stop per reported effort and is hidden when the program reports none.
+  The slider has one stop per visible effort and is hidden when the program reports none.
+  Reasoning levels are specific to the provider and to the owner's account, and no program reports which levels the owner's app shows.
+  The hub therefore keeps a set of hidden levels per provider, and the owner changes it in 设置 → 模型.
+  GPT hides `max` and `persistent` at first; Claude and DeepSeek hide nothing, and a level a program newly reports appears on its own.
+  Hiding is a display rule: a level already saved for a topic, a default or an engine-table row stays valid and shows as the current value until the owner changes it.
+  The composer, the brain defaults, the engine tables, the start card and the ticket reassign form all apply it.
+  Levels carry the vendor's names: `xhigh` reads Extra High for GPT and Extra for Claude.
+  Models share one order: Claude by family (Fable, Opus, Sonnet, Haiku) and then newest version first, with an unknown family last; GPT and DeepSeek keep the program's own order.
+  A configured default the program does not report sits in its sorted place and offers the levels of the nearest reported model of its family.
   The choice stays with the draft until the message is sent to its destination, including when the hub routes the message.
   It then applies to that topic's next turns, including after a restart.
   An input with a different selection waits for a new turn.

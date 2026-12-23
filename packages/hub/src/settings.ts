@@ -9,6 +9,9 @@ import {
   defaultPushCategorySettings,
   defaultTodoReminderSettings,
   type EngineTable,
+  HiddenLevels,
+  type HiddenLevelsChange,
+  hiddenLevelsWith,
   type HubFeatures,
   type MachineStatus,
   fullOrder,
@@ -54,6 +57,8 @@ export interface Settings {
   setTodoReminders(change: TodoReminderChange): void;
   pushCategories(): PushCategorySettings;
   setPushCategories(change: PushCategoryChange): void;
+  hiddenLevels(): HiddenLevels;
+  setHiddenLevels(change: HiddenLevelsChange): void;
   changed(): void;
   subscribe(listener: (snapshot: SettingsSnapshot) => void): () => void;
   close(): void;
@@ -80,8 +85,10 @@ const orderKeys = { brain: "brain_order", worker: "worker_order" };
 const loadKey = "machine_load";
 const reminderKey = "todo_reminders";
 const categoryKey = "push_categories";
+const levelsKey = "hidden_levels";
 
 const ValueRow = z.object({ value: z.string() });
+const HiddenLevelsStored = HiddenLevels.partial();
 const DeviceRow = z.object({ endpoint: z.string(), created_at: z.number().int() });
 
 export function brainSettings(linked: boolean, stored: readonly Provider[] | undefined, reported: { readonly order: readonly Provider[]; readonly providers: BrainSettings["providers"] } | undefined): BrainSettings {
@@ -164,6 +171,17 @@ export function createSettings(options: SettingsOptions): Settings {
     }
   };
 
+  const hiddenLevels = (): HiddenLevels => {
+    const row = selectSetting.get(levelsKey);
+    if (row === undefined) return hiddenLevelsWith(undefined);
+    try {
+      const stored = HiddenLevelsStored.safeParse(JSON.parse(ValueRow.parse(row).value));
+      return hiddenLevelsWith(stored.success ? stored.data : undefined);
+    } catch {
+      return hiddenLevelsWith(undefined);
+    }
+  };
+
   const snapshot = (): SettingsSnapshot => {
     const conversations = options.conversations();
     const subscriptions = options.defaults.subscriptions();
@@ -186,6 +204,7 @@ export function createSettings(options: SettingsOptions): Settings {
       ...(options.flowProjects === undefined ? {} : { flowProjects: options.flowProjects() }),
       accounts: gitHubAccounts.map((account) => ({ account, configured: options.credentials(account).ok })),
       brain,
+      hiddenLevels: hiddenLevels(),
       workerOrder: workerOrder(),
       table: options.defaults.table(),
       subscriptions: [subscriptions.codex, subscriptions.claude],
@@ -274,6 +293,11 @@ export function createSettings(options: SettingsOptions): Settings {
     pushCategories,
     setPushCategories: (change) => {
       upsertSetting.run(categoryKey, JSON.stringify({ ...pushCategories(), ...change }), options.clock.now());
+      changed();
+    },
+    hiddenLevels,
+    setHiddenLevels: (change) => {
+      upsertSetting.run(levelsKey, JSON.stringify({ ...hiddenLevels(), [change.provider]: change.hidden }), options.clock.now());
       changed();
     },
     changed,

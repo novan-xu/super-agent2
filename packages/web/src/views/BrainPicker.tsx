@@ -1,6 +1,7 @@
 import { text } from "@super-agent2/catalog";
-import { brainModels, type BrainChoice, type BrainSettings, type ProgramModel, type ProviderState } from "@super-agent2/protocol";
+import { brainModels, type BrainChoice, type BrainSettings, effortLabel, type HiddenLevels, type ProgramModel, type ProviderState, type Provider, visibleEfforts } from "@super-agent2/protocol";
 import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useHiddenLevels } from "../live/features.js";
 import { Icon } from "../parts/icons.js";
 
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
@@ -12,10 +13,11 @@ export function modelName(id: string): string {
   return id;
 }
 
-export const effortName = (effort: string) => effort === "xhigh" ? "XHigh" : capital(effort);
+export const effortName = (provider: Provider, effort: string) => effortLabel(provider, effort);
 
-function initialChoice(state: ProviderState, model: ProgramModel): BrainChoice {
-  const effort = [state.effort, "high", "medium"].find((level) => model.efforts.includes(level)) ?? model.efforts[0] ?? "";
+function initialChoice(state: ProviderState, model: ProgramModel, hidden: HiddenLevels): BrainChoice {
+  const efforts = visibleEfforts(hidden[state.provider], model.efforts, state.effort);
+  const effort = [state.effort, "high", "medium"].find((level) => efforts.includes(level)) ?? efforts[0] ?? "";
   return { provider: state.provider, model: model.id, effort };
 }
 
@@ -34,7 +36,8 @@ export function BrainPicker({ brain, choice, change, disabled }: {
   const current = choice ?? states.find((item) => item.available) ?? states[0];
   const state = states.find((item) => item.provider === current?.provider);
   const model = state && brainModels(state).find((item) => item.id === current?.model);
-  const efforts = model?.efforts ?? [];
+  const hidden = useHiddenLevels();
+  const efforts = visibleEfforts(hidden[current?.provider ?? "gpt"], model?.efforts ?? [], current?.effort ?? null);
   const position = Math.max(0, efforts.indexOf(current?.effort ?? ""));
   const place = () => {
     const box = trigger.current?.getBoundingClientRect();
@@ -60,7 +63,7 @@ export function BrainPicker({ brain, choice, change, disabled }: {
   }, [list, open]);
   if (!current) return null;
   const label = modelName(current.model);
-  const level = effortName(current.effort);
+  const level = effortName(current.provider, current.effort);
   const choose = (selection: BrainChoice | null) => {
     change(selection);
     setList(false);
@@ -87,7 +90,7 @@ export function BrainPicker({ brain, choice, change, disabled }: {
             {brainModels(provider).map((item) => {
               const selected = choice?.provider === provider.provider && choice.model === item.id;
               return <button type="button" key={item.id} aria-pressed={selected}
-                onClick={() => choose(selected ? choice : initialChoice(provider, item))}>
+                onClick={() => choose(selected ? choice : initialChoice(provider, item, hidden))}>
                 <span>{modelName(item.id)}</span>{selected && <Icon name="check" size={17} />}
               </button>;
             })}

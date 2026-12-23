@@ -3,6 +3,7 @@ import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionRevie
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
+import { useHiddenLevels } from "../live/features.js";
 import { loadComposerDraft, saveComposerDraft } from "../live/drafts.js";
 import { draftOptions, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, type ReassignDraft, reassignChange, reassignMachines } from "../live/reassign.js";
 import type { LogItem } from "../live/work.js";
@@ -272,7 +273,7 @@ function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly
     };
   }, [actions, ticket]);
   const offered = machines ?? [];
-  const options = draftOptions(draft, offered);
+  const options = draftOptions(draft, offered, useHiddenLevels());
   const change = reassignChange(draft);
   const id = `reassign-${ticket.id}`;
   const busy = sending || machines === null;

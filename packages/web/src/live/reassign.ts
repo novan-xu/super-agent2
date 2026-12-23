@@ -1,4 +1,4 @@
-import { type ChoiceChange, ticketMachines, engineOn, type MachineChoice, machinesFor, offers, type ProgramId, type Ticket } from "@super-agent2/protocol";
+import { type ChoiceChange, type HiddenLevels, ticketMachines, engineOn, type MachineChoice, machinesFor, offers, type ProgramId, type Ticket } from "@super-agent2/protocol";
 import { type ChoiceOptions, choiceOptions } from "./choice.js";
 
 export interface ReassignDraft {
@@ -19,8 +19,8 @@ export function reassignMachines(ticket: Ticket, machines: readonly MachineChoic
   }));
 }
 
-export function draftOptions(draft: ReassignDraft, machines: readonly MachineChoice[]): ChoiceOptions {
-  return choiceOptions({ machines, choice: draft });
+export function draftOptions(draft: ReassignDraft, machines: readonly MachineChoice[], hidden?: HiddenLevels): ChoiceOptions {
+  return choiceOptions({ machines, choice: draft }, hidden);
 }
 
 export function draftWithMachine(draft: ReassignDraft, name: string, machines: readonly MachineChoice[]): ReassignDraft {

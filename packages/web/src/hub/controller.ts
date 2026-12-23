@@ -21,6 +21,7 @@ import {
   type StoredWorkEvent,
   type StuckAnswer,
   type TodoReminderChange,
+  type HiddenLevelsChange,
   type PushCategoryChange,
   type TopicMove,
   type TopicScope,
@@ -313,6 +314,10 @@ export class PageController {
 
   setPushCategories(change: PushCategoryChange): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setPushCategories(change));
+  }
+
+  setHiddenLevels(change: HiddenLevelsChange): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setHiddenLevels(change));
   }
 
   setTickTickSync(enabled: boolean): Promise<boolean> {
