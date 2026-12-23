@@ -1,4 +1,4 @@
-import { canQueueStart, type ChoiceChange, engineOn, type MachineChoice, offers, type ProgramId, type StartCard } from "@super-agent2/protocol";
+import { canQueueStart, type ChoiceChange, engineOn, type HiddenLevels, noHiddenLevels, orderModels, programProvider, visibleFor, type MachineChoice, offers, type ProgramId, type StartCard } from "@super-agent2/protocol";
 
 export interface ChoiceOptions {
   readonly machines: readonly string[];
@@ -25,13 +25,15 @@ export function offersModel(machine: MachineChoice | undefined, engine: ProgramI
   return engine !== null && model !== null && (engineOn(machine, engine)?.models.some((offered) => offered.id === model) ?? false);
 }
 
-export function choiceOptions(card: ChoiceSource): ChoiceOptions {
+export function choiceOptions(card: ChoiceSource, hidden: HiddenLevels = noHiddenLevels): ChoiceOptions {
   const { choice } = card;
   const machine = machineOf(card);
   const engines = machine?.engines.map((offer) => offer.engine)
     ?? (card.ticket?.enginePin === undefined ? [] : [...new Set(card.machines.flatMap((entry) => entry.engines.map((offer) => offer.engine)))]);
-  const offered = choice.engine === null ? [] : (engineOn(machine, choice.engine)?.models ?? []);
-  const efforts = offered.find((model) => model.id === choice.model)?.efforts ?? [];
+  const provider = choice.engine === null ? null : programProvider[choice.engine];
+  const listed = choice.engine === null ? [] : (engineOn(machine, choice.engine)?.models ?? []);
+  const offered = provider === null ? listed : orderModels(provider, listed);
+  const efforts = choice.engine === null ? [] : visibleFor(hidden, choice.engine, offered.find((model) => model.id === choice.model)?.efforts ?? [], choice.effort);
   return {
     machines: withCurrent(
       card.machines.map((entry) => entry.name),

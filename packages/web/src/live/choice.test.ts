@@ -72,3 +72,16 @@ describe("the choices on a start card", () => {
     expect(canStartCard(card(1, { choice: { missing: ["defaults"] } }))).toBe(false);
   });
 });
+
+describe("the levels the owner has", () => {
+  const hidden = { gpt: ["xhigh"], claude: [], deepseek: [] };
+
+  it("drops a hidden level from the efforts of a start card", () => {
+    expect(choiceOptions(card(1, { choice: { model: "gpt-6.1-sol", effort: "medium" } }), { gpt: ["high"], claude: [], deepseek: [] }).efforts).toEqual(["medium"]);
+  });
+
+  it("keeps a hidden level that the card holds", () => {
+    expect(choiceOptions(card(1, { choice: { model: "gpt-6.1-sol", effort: "high" } }), { gpt: ["high"], claude: [], deepseek: [] }).efforts).toEqual(["medium", "high"]);
+    expect(choiceOptions(card(1, { choice: { model: "gpt-6.1-sol", effort: "high" } }), hidden).efforts).toEqual(["medium", "high"]);
+  });
+});

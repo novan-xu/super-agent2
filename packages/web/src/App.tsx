@@ -1,6 +1,6 @@
 import { AnnotationHost, useAnnotationDestination } from "./parts/annotations/AnnotationHost.js";
 import { text } from "@super-agent2/catalog";
-import { knownWorkstreams, isLocalProjectId, remotePeerRoute, ticketProject, type BrainChoice, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
+import { defaultHiddenLevels, knownWorkstreams, isLocalProjectId, remotePeerRoute, ticketProject, type BrainChoice, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, flowApi, hubApi } from "./hub/api.js";
@@ -9,7 +9,7 @@ import { browserPush } from "./hub/browser-push.js";
 import { PushController } from "./hub/push.js";
 import { browserSocket } from "./hub/socket.js";
 import { destinationOfMessage } from "./live/address.js";
-import { emptyFeatures, FeatureContext, featureEnabled, transferEnabled } from "./live/features.js";
+import { emptyFeatures, FeatureContext, HiddenLevelsContext, featureEnabled, transferEnabled } from "./live/features.js";
 import { initialPage, type PageState } from "./live/page.js";
 import { codeScope, conversationRepositories, dailyScope, scopeOfTopic, topicScopeKey, workbenchScope } from "./live/topic-scope.js";
 import { initialPushFacts, pushPhase } from "./live/push.js";
@@ -292,7 +292,7 @@ export function App() {
         <RoutedPage {...routed} address={address} origin={phone.origin} fromSettingsIndex={phone.from === pagePath({ view: "settings" })} controller={controller} page={page} />
       </FilePreviewProvider>;
 
-  return <FeatureContext.Provider value={features}><AnnotationHost standaloneDraft={standaloneDraft}>
+  return <FeatureContext.Provider value={features}><HiddenLevelsContext.Provider value={page.settings?.hiddenLevels ?? defaultHiddenLevels}><AnnotationHost standaloneDraft={standaloneDraft}>
     {standalone ? null : <div className="shell-host">
       <Shell phone={!desktop} route={address.route} preset={desktop && workspace.outside === undefined ? workspace.preset : undefined} ticketFrom={phone.origin ?? "tickets"}
         navigate={navigate} destinationOf={routeOf} hrefOf={hrefOf} fill={false}
@@ -309,7 +309,7 @@ export function App() {
     </TicketPopup>}
     {standalone ? previewPage : null}
     {media === undefined ? null : <MediaPopup view={media} select={(index) => showMedia({ ...media, index })} close={closeMedia} />}
-  </AnnotationHost></FeatureContext.Provider>;
+  </AnnotationHost></HiddenLevelsContext.Provider></FeatureContext.Provider>;
 }
 
 function RoutedPage({ address, controller, page, appearance, chooseAppearance, openAddress, openBoardTicket, backOnPhone, shareProject, localPins, visible = true, selectedTicket, pane, tabId, desktop = false, fromSettingsIndex = false, popup = false, back, origin = "tickets", now, pushEnabled, transferAvailable, push, togglePush, showToast, mediaOpen }: RoutedPageProps) {
@@ -588,6 +588,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       setPushCategories: (change) => controller.setPushCategories(change),
       setTickTickSync: (enabled) => controller.setTickTickSync(enabled),
       setBrainDefault: (choice) => controller.setBrainDefault(choice),
+      setHiddenLevels: (change) => controller.setHiddenLevels(change),
       setOrder: (role, order) => controller.setOrder(role, order),
       setAccount: (repository, account) => controller.setAccount(repository, account),
       setPinned: (repository, pinned) => controller.setPinned(repository, pinned),

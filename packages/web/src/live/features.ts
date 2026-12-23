@@ -1,5 +1,8 @@
-import { hasTransfer, type HubFeature, type HubFeatures, type ProgramId, type Provider } from "@super-agent2/protocol";
+import { defaultHiddenLevels, type HiddenLevels, hasTransfer, type HubFeature, type HubFeatures, type ProgramId, type Provider } from "@super-agent2/protocol";
 import { createContext, useContext } from "react";
+
+export const HiddenLevelsContext = createContext<HiddenLevels>(defaultHiddenLevels);
+export const useHiddenLevels = (): HiddenLevels => useContext(HiddenLevelsContext);
 
 export const emptyFeatures: HubFeatures = { enabled: [], workerPrograms: [], brainProviders: [], extraMcp: [] };
 export const FeatureContext = createContext<HubFeatures | undefined>(undefined);

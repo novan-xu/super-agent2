@@ -3,6 +3,7 @@ import { text } from "@super-agent2/catalog";
 import { needsPhone, chineseOf, type ChainBefore, type ChoiceChange, type StartCard as Card, ticketProject } from "@super-agent2/protocol";
 import type { StartView } from "../live/chains.js";
 import { canStartCard, changeOfEffort, changeOfEngine, changeOfMachine, changeOfModel, choiceOptions } from "../live/choice.js";
+import { useHiddenLevels } from "../live/features.js";
 import { kindKey } from "../live/phase.js";
 import { type CardUse, type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
@@ -32,7 +33,7 @@ export interface StartCardProps {
 }
 
 function Choice({ card, busy, choose }: { readonly card: Card; readonly busy: boolean; readonly choose: (change: ChoiceChange) => void }) {
-  const options = choiceOptions(card);
+  const options = choiceOptions(card, useHiddenLevels());
   const { choice } = card;
   const id = `choice-${card.ticket.id}`;
   const pinnedMachine = card.ticket.machinePinned || (choice.by.machine === "brain" && card.ticket.brainMachine?.constraint === "hard");

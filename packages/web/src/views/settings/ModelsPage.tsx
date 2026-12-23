@@ -1,6 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import {
-  type BrainChoice, brainModels, type ProviderState,
+  type BrainChoice, brainModels, effortLabel, type HiddenLevels, levelsOf, type ProviderState, visibleEfforts,
   difficulties,
   type DifficultyRow,
   machineChoices,
@@ -11,14 +11,15 @@ import {
   tableEngines,
   type TableEngine,
   withCell,
+  defaultHiddenLevels,
 } from "@super-agent2/protocol";
 import { useEffect, useState } from "react";
-import { effortName, modelName } from "../BrainPicker.js";
-import { programForProvider } from "../../live/features.js";
+import { modelName } from "../BrainPicker.js";
+import { programForProvider, useHiddenLevels } from "../../live/features.js";
 import { movedEarlier, pairKey, pairOptions, type PairOption, type ProviderRow, providerRows, withChoice } from "../../live/settings.js";
 import { Icon } from "../../parts/icons.js";
 import { IconButton } from "../../ui/Button.js";
-import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia, ItemTitle, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
+import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia, ItemTitle, SettingsLinkRow, SettingsRow, SettingsSection, SwitchField } from "../../ui/Settings.js";
 import { FieldError, type PageContext, PendingChanges, type SettingsActions, useDetailTitle } from "./common.js";
 
 type TableEngineOnly = Exclude<TableEngine, "antigravity">;
@@ -35,8 +36,9 @@ function ModelPairSelect({ choice, options, label, disabled, invalid, change }: 
 }
 
 function BrainDefault({ state, change, disabled }: { readonly state: ProviderState; readonly change: (choice: BrainChoice) => void; readonly disabled: boolean }) {
+  const hidden = useHiddenLevels()[state.provider];
   const pairs = withChoice(brainModels(state).flatMap(({ id, efforts }) =>
-    (efforts.length ? efforts : [""]).map((effort) => ({ model: id, effort, offered: true }))), state);
+    (efforts.length ? visibleEfforts(hidden, efforts, id === state.model ? state.effort : null) : [""]).map((effort) => ({ model: id, effort, offered: true }))), state);
   return <select className="ui-native-select settings-modal-select brain-default" data-size="sm"
     aria-label={text("models.choice", { name: text(`provider.${state.provider}`) })} disabled={disabled || pairs.length < 2}
     value={pairKey(state.model, state.effort)} onChange={(event) => {
@@ -44,7 +46,7 @@ function BrainDefault({ state, change, disabled }: { readonly state: ProviderSta
       if (pair) change({ provider: state.provider, model: pair.model, effort: pair.effort });
     }}>
     {pairs.map(({ model, effort }) => <option key={pairKey(model, effort)} value={pairKey(model, effort)}>
-      {[modelName(model), effortName(effort)].filter(Boolean).join(" · ")}
+      {[modelName(model), effortLabel(state.provider, effort)].filter(Boolean).join(" · ")}
     </option>)}
   </select>;
 }
@@ -64,6 +66,24 @@ function ProviderOrder({ title, rows, moving, move, change }: { readonly change?
           </ItemActions>}
         </Item>
       ))}
+    </ItemGroup>
+  </SettingsSection>;
+}
+
+function LevelSwitches({ settings, actions, provider }: { readonly settings: SettingsSnapshot; readonly actions: SettingsActions; readonly provider: Provider }) {
+  const hidden: HiddenLevels = settings.hiddenLevels ?? defaultHiddenLevels;
+  const [busy, setBusy] = useState(false);
+  const levels = levelsOf(settings.brain.providers.find((state) => state.provider === provider)?.models ?? [], hidden[provider]);
+  if (levels.length === 0) return null;
+  const toggle = (level: string, visible: boolean) => {
+    setBusy(true);
+    const next = visible ? hidden[provider].filter((item) => item !== level) : [...hidden[provider], level];
+    void actions.setHiddenLevels({ provider, hidden: next }).finally(() => setBusy(false));
+  };
+  return <SettingsSection title={text("models.levels", { name: text(`provider.${provider}`) })} className="model-levels">
+    <ItemGroup>
+      {levels.map((level) => <SwitchField key={level} label={effortLabel(provider, level)} checked={!hidden[provider].includes(level)} disabled={busy}
+        onChange={(visible) => toggle(level, visible)} />)}
     </ItemGroup>
   </SettingsSection>;
 }
@@ -97,6 +117,7 @@ function ModelList({ settings, actions, page }: { readonly settings: SettingsSna
       setMoving(true);
       void actions.setBrainDefault(selection).finally(() => setMoving(false));
     }} />}
+    {brain.map(({ provider }) => <LevelSwitches key={provider} settings={settings} actions={actions} provider={provider} />)}
     {engines.length === 0 ? null : <SettingsSection title={text("models.engines")}>
       <ItemGroup>
         {engines.map((engine) => <SettingsLinkRow key={engine} link={page.at(engine)} label={text("settings.open", { name: text(`engine.${engine}`) })}
@@ -110,6 +131,7 @@ function EngineTable({ engine, settings, actions }: { readonly engine: TableEngi
   useDetailTitle(text(`engine.${engine}`));
   const current = settings.table[engine];
   const currentKey = JSON.stringify(current);
+  const hidden = settings.hiddenLevels ?? defaultHiddenLevels;
   const [draft, setDraft] = useState<DifficultyRow>(current);
   const [state, setState] = useState<"idle" | "sending" | "unsupported">("idle");
   useEffect(() => { setDraft(current); setState("idle"); }, [currentKey]);
@@ -131,7 +153,7 @@ function EngineTable({ engine, settings, actions }: { readonly engine: TableEngi
         const title = text(`ticket.difficulty.${difficulty}`);
         return <SettingsRow key={difficulty} title={title}
           description={unoffered ? <span className="ui-field-error" role="alert">{text("models.unoffered", { model: picked.model, effort: picked.effort })}</span> : undefined}>
-          <ModelPairSelect choice={picked} options={withChoice(pairOptions(machines, engine, current[difficulty]), picked)} invalid={unoffered}
+          <ModelPairSelect choice={picked} options={withChoice(pairOptions(machines, engine, current[difficulty], hidden), picked)} invalid={unoffered}
             label={text("models.choice", { name: `${text(`engine.${engine}`)} ${title}` })} disabled={state === "sending"}
             change={(choice) => { setDraft({ ...draft, [difficulty]: choice }); setState("idle"); }} />
         </SettingsRow>;
