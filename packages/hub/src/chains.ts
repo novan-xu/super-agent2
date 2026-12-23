@@ -1,7 +1,7 @@
 import type { Batches } from "./batches.js";
 import { ticketProject, ticketReference } from "@super-agent2/protocol";
 import { createHash } from "node:crypto";
-import { text } from "@super-agent2/catalog";
+import { providerNoteText, text } from "@super-agent2/catalog";
 import {
   applyChange,
   batchArrangement,
@@ -24,12 +24,14 @@ import {
   noOwnerChoice,
   type OwnerChoice,
   ownerGivesUnoffered,
+  type ReassignOptions,
   type StartChoice,
   GeneratedText,
   inWorkingOrder,
   indexOf,
   type Platform,
-  defaultMachine,
+  engineOn,
+  offers,
   ticketMachines,
   RepositoryName,
   requiredMachineFor,
@@ -48,6 +50,7 @@ import { z } from "zod";
 import { scheduleAccess } from "./schedule-access.js";
 import type { AccessVerifier, OwnerProof } from "./access.js";
 import type { Clock } from "./clock.js";
+import { programNames, providerNote, providerResult } from "./reports.js";
 import type { HubDatabase } from "./database.js";
 import { type ChosenRun, type DefaultsStatement, TicketError, type MachineSettings, type TicketService, type TicketWork, type WaitToSet } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
@@ -87,6 +90,7 @@ export type StateOutcome = { readonly ok: true; readonly tickets: readonly Ticke
 export interface ChainDefaults {
   subscribe?(listener: () => void): () => void;
   resolve(ticket: Ticket, owner?: OwnerChoice): StartChoice;
+  suggest(ticket: Ticket, machines: readonly MachineChoice[]): StartChoice;
   machinesFor(ticket: Ticket): MachineChoice[];
   eligible(ticket: Ticket): MachineChoice[];
 }
@@ -130,6 +134,7 @@ export interface ChainStarter {
   start(given: OwnerStart): Promise<StartOutcome>;
   choose(given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome>;
   reassign(given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome>;
+  reassignOptions(ticket: number): ReassignOptions | undefined;
 }
 
 export type Tell = (ticket: number, notice: string, prompt: string, hidden?: boolean, screenshots?: readonly ScreenshotReport[]) => void;
@@ -165,7 +170,31 @@ export interface ContributorStarts {
 }
 
 const everyTicket = 100_000;
-const providerBlock = JSON.stringify({ en: "Waiting for a worker provider to become available.", zh: text("chains.missing.provider"), provider: true });
+
+function withProviderNote(block: NonNullable<Ticket["startBlock"]>, choice: StartChoice | undefined): NonNullable<Ticket["startBlock"]> {
+  if (choice === undefined) return block;
+  const result = providerResult(choice);
+  const zh = providerNoteText(choice.by.skipped, result);
+  return zh === null ? block : { ...block, en: `${block.en} ${providerNote(choice.by.skipped, result)}`, zh: `${block.zh}；${zh}` };
+}
+
+function providerBlock(choice: StartChoice | undefined): string {
+  return JSON.stringify(withProviderNote({ en: "Waiting for a worker provider to become available.", zh: text("chains.missing.provider"), provider: true }, choice));
+}
+
+function offeredBy(machine: MachineChoice, choice: StartChoice): string {
+  const engines = [...new Set([
+    ...(choice.by.skipped ?? []).filter((gap) => gap.missing !== "out" && gap.missing !== "reserved").map((gap) => gap.engine),
+    ...(choice.engine === null ? [] : [choice.engine]),
+  ])];
+  const listed = engines.map((id) => {
+    const offer = engineOn(machine, id);
+    const state = offer === undefined ? machine.signedOut?.includes(id) ? "not signed in" : "engine not offered"
+      : offer.models.map((model) => `${model.id} (${model.efforts.join(", ")})`).join(", ") || "no models";
+    return engines.length === 1 ? state : `${programNames[id]}: ${state}`;
+  });
+  return `${machine.name}: ${listed.join("; ") || "engine not offered"}`;
+}
 
 export function chainFingerprint(tickets: readonly Ticket[]): string {
   const shape = tickets.map((ticket) => [
@@ -237,11 +266,11 @@ function pinnedBlock(ticket: Ticket, choice: StartChoice): NonNullable<Ticket["s
       : part === "machine" && where !== null ? text("chains.missing.pinnedMachine")
         : text(`chains.missing.${part}`),
   );
-  return {
+  return withProviderNote({
     en: `Waiting for ${en.join(" and ")} (${choice.missing.join(", ")}).`,
     zh: `等待${zh.join("和")}（${reasons.join("、")}）`,
     pinned: true,
-  };
+  }, choice);
 }
 
 function machineReview(ticket: Ticket, choice: StartChoice, now: number) {
@@ -281,12 +310,19 @@ export function createChains(options: ChainsOptions): Chains {
   const selectBlock = connection.prepare("SELECT value FROM hub_settings WHERE key = ?");
   const saveBlock = connection.prepare("INSERT INTO hub_settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at");
   const deleteBlock = connection.prepare("DELETE FROM hub_settings WHERE key = ?");
-  const hasUnchosenWaiting = connection.prepare("SELECT 1 FROM tickets WHERE state = 'waiting' AND chosen_at IS NULL LIMIT 1");
+  const hasUnchosenWaiting = connection.prepare("SELECT 1 FROM tickets WHERE state = 'waiting' LIMIT 1");
   const markBegun = connection.prepare("UPDATE ticket_begins SET done_at = ? WHERE ticket_id = ? AND done_at IS NULL AND failed_at IS NULL");
   const markFailed = connection.prepare("UPDATE ticket_begins SET failed_at = ?, failure = ? WHERE ticket_id = ? AND done_at IS NULL AND failed_at IS NULL");
   const selectDue = connection.prepare(
     "SELECT b.ticket_id FROM ticket_begins b JOIN tickets t ON t.id = b.ticket_id WHERE b.done_at IS NULL AND b.failed_at IS NULL AND t.state = 'working' ORDER BY b.ticket_id",
   );
+
+  const lostProvider = (ticket: Ticket): boolean => {
+    if (ticket.chosenAt === null || ticket.work !== null || ticket.kind === "writing" || ticket.chosenBy?.engine !== "default"
+      || ticket.engine === null || ticket.model === null || ticket.effort === null) return false;
+    const machine = defaults.eligible(ticket).find(({ name }) => name === ticket.machine);
+    return machine !== undefined && !offers(machine, ticket.engine, ticket.model, ticket.effort);
+  };
 
   const openTickets = (): Ticket[] => tickets.list({ open: true, limit: everyTicket });
 
@@ -325,6 +361,12 @@ export function createChains(options: ChainsOptions): Chains {
   };
 
   const occupied = (ticket: Ticket): boolean => options.contributor?.occupant(ticket) !== undefined;
+
+  const beginningChoice = (ticket: Ticket, find: (id: number) => Ticket | undefined): StartChoice => {
+    const last = ticket.closingBatch && find(ticket.closingBatch.lastLane)?.work;
+    const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
+    return preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
+  };
 
   const begin = (ids: readonly number[]) => {
     for (const id of ids) {
@@ -384,16 +426,15 @@ export function createChains(options: ChainsOptions): Chains {
         const reserved = new Map<string, number>();
         const free = (name: string) => (options.freeSlots?.(name) ?? Infinity) - (reserved.get(name) ?? 0);
         const notices: { ticket: Ticket; choice: StartChoice; reason: string; machines: MachineChoice[] }[] = [];
+        const moves: { ticket: Ticket; choice: StartChoice }[] = [];
         const began = tickets.change((writes) =>
           ready.filter((id) => {
             const ticket = writes.get(id);
             if (ticket?.state !== "waiting" || occupied(ticket)) {
               return false;
             }
-            if (ticket.chosenAt === null && (ticket.lane || ticket.closingBatch || ticket.deploys || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null)) {
-              const last = ticket.closingBatch && writes.get(ticket.closingBatch.lastLane)?.work;
-              const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
-              const choice = preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
+            if (lostProvider(ticket) || (ticket.chosenAt === null && (ticket.lane || ticket.closingBatch || ticket.deploys || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null))) {
+              const choice = beginningChoice(ticket, (other) => writes.get(other));
               if (choice.by.machine === "brain" && choice.machine && isComplete(choice) && free(choice.machine) <= 0) {
                 choice.missing.push("slot");
               }
@@ -406,8 +447,9 @@ export function createChains(options: ChainsOptions): Chains {
                   if (review) waiting.review = review.status;
                   if (review?.notify) {
                     const machines = ticketMachines(ticket, defaults.machinesFor(ticket)).filter((item) => item.free > 0 && free(item.name) > 0 && item.name !== choice.machine);
-                    const suggestion = choice.engine === null ? null : defaultMachine(ticket.platform ?? "any", choice.engine, machines, choice.model, choice.effort);
-                    const reason = `your machine ${choice.machine} is unavailable (missing ${choice.missing.join(", ")}). Suggested alternative: ${suggestion ?? "none available"}`;
+                    const suggestion = chosenRun(defaults.suggest(ticket, machines));
+                    const note = providerNote(choice.by.skipped, providerResult(choice));
+                    const reason = `your machine ${choice.machine} is unavailable (missing ${choice.missing.join(", ")}). ${note === "" ? "" : `${note} `}Suggested alternative: ${suggestion === undefined ? "none available" : `${suggestion.machine} with ${programNames[suggestion.engine]}, ${suggestion.model} at ${suggestion.effort}`}`;
                     notices.push({ ticket, choice, reason, machines });
                   }
                   const block = JSON.stringify(waiting);
@@ -420,24 +462,27 @@ export function createChains(options: ChainsOptions): Chains {
                 }
                 const wanted = [ticket.platform ?? "any", choice.engine ?? "not set", choice.model ?? "not set", choice.effort ?? "not set"].join(" ");
                 const missing = choice.missing.join(", ");
-                const en = `missing ${missing}; wanted ${wanted}${ticket.requiredMachine === null ? "" : ` on ${ticket.requiredMachine}`}`;
+                const wantedEn = `missing ${missing}; wanted ${wanted}${ticket.requiredMachine === null ? "" : ` on ${ticket.requiredMachine}`}`;
                 const names = { defaults: "\u9ed8\u8ba4\u8bbe\u7f6e", provider: "\u4f9b\u5e94\u5546", machine: "\u673a\u5668", engine: "\u5f15\u64ce", slot: "\u7a7a\u95f2\u69fd\u4f4d", model: "\u6a21\u578b", effort: "\u63a8\u7406\u5f3a\u5ea6" };
-                const zh = `\u65e0\u6cd5\u5f00\u59cb\uff1a\u7f3a\u5c11 ${choice.missing.map((part) => names[part]).join("\u3001")}\uff1b\u9700\u8981 ${wanted}${ticket.requiredMachine === null ? "" : `\uff0c\u6307\u5b9a\u673a\u5668 ${ticket.requiredMachine}`}`;
+                const wantedZh = `\u65e0\u6cd5\u5f00\u59cb\uff1a\u7f3a\u5c11 ${choice.missing.map((part) => names[part]).join("\u3001")}\uff1b\u9700\u8981 ${wanted}${ticket.requiredMachine === null ? "" : `\uff0c\u6307\u5b9a\u673a\u5668 ${ticket.requiredMachine}`}`;
+                const skipped = choice.by.skipped !== undefined;
+                const { en, zh } = withProviderNote({ en: skipped ? `${wantedEn}.` : wantedEn, zh: wantedZh }, choice);
                 const key = `start_block:${id}`;
                 const previous = selectBlock.get(key) as { value: string } | undefined;
                 const signature = JSON.stringify(choice.missing);
                 const old = previous === undefined ? null : JSON.parse(previous.value) as { signature?: string };
                 const provider = waitsForProvider(choice);
-                const block = provider ? providerBlock : JSON.stringify({ en, zh, signature });
+                const block = provider ? providerBlock(choice) : JSON.stringify({ en, zh, signature });
                 if (previous?.value !== block) {
                   saveBlock.run(key, block, clock.now());
                   writes.touched(id);
                 }
-                if (!provider && old?.signature !== signature) notices.push({ ticket, choice, reason: en, machines: defaults.machinesFor(ticket) });
+                if (!provider && old?.signature !== signature) notices.push({ ticket, choice, reason: skipped ? en.replace(/\.$/, "") : en, machines: defaults.machinesFor(ticket) });
                 return false;
               }
               reserved.set(run.machine, (reserved.get(run.machine) ?? 0) + 1);
               writes.choose(id, run);
+              if (run.by.movedFrom !== undefined) moves.push({ ticket, choice });
             }
             if (ticket.startBlock != null) deleteBlock.run(`start_block:${id}`);
             writes.move(id, "working");
@@ -446,15 +491,17 @@ export function createChains(options: ChainsOptions): Chains {
           }),
         );
         for (const notice of notices) {
-          const offers = notice.machines.map((machine) => {
-            const engine = machine.engines.find((entry) => entry.engine === notice.choice.engine);
-            return `${machine.name}: ${engine === undefined ? "engine not offered" : engine.models.map((model) => `${model.id} (${model.efforts.join(", ")})`).join(", ") || "no models"}`;
-          });
+          const offered = notice.machines.map((machine) => offeredBy(machine, notice.choice));
           tell(notice.ticket.id, text("notice.ticketBeginFailed", { ticket: notice.ticket.code }),
-            [`[hub] Started ${described(notice.ticket)} cannot begin: ${notice.reason}.`, ...offers,
+            [`[hub] Started ${described(notice.ticket)} cannot begin: ${notice.reason}.`, ...offered,
               notice.choice.by.machine === "brain"
                 ? "Recheck read_ticket and read_allowance. Use choose_defaults with the same kind, difficulty and platform and a new machine and machineReason, or keep waiting. Respect required access and owner pins."
                 : "Decide what to do and tell the owner."].join("\n"));
+        }
+        for (const { ticket, choice } of moves) {
+          tell(ticket.id, text("notice.ticketMachineMoved", { ticket: ticket.code, machine: choice.machine ?? "" }),
+            [`[hub] ${described(ticket)} starts on ${choice.machine} instead of ${choice.by.movedFrom}, your soft choice. ${providerNote(choice.by.skipped, providerResult(choice))}`,
+              "The hub keeps the owner's preferred provider over a soft machine choice. Nothing is needed if the work can run there. If it depends on the machine you chose, stop it with stop_ticket and arrange it again with machineConstraint hard."].join("\n"));
         }
         begin(began);
       } while (again);
@@ -597,7 +644,7 @@ export function createChains(options: ChainsOptions): Chains {
           }
           const run = chosenRun(choices.get(id));
           if (hasStartPins(ticket) || run === undefined) {
-            if (!hasStartPins(ticket)) saveBlock.run(`start_block:${id}`, needsPhone(ticket) && choices.get(id)?.missing.includes("machine") ? JSON.stringify(phoneBlock(ticket)) : providerBlock, clock.now());
+            if (!hasStartPins(ticket)) saveBlock.run(`start_block:${id}`, needsPhone(ticket) && choices.get(id)?.missing.includes("machine") ? JSON.stringify(phoneBlock(ticket)) : providerBlock(choices.get(id)), clock.now());
             writes.move(id, "waiting");
             continue;
           }
@@ -669,6 +716,18 @@ export function createChains(options: ChainsOptions): Chains {
     return { ok: true, tickets: now === undefined ? [] : [now] };
   };
 
+  const reassignMachinesOf = (ticket: Ticket): MachineChoice[] =>
+    ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.eligible(ticket);
+
+  const reassignOptions = (id: number): ReassignOptions | undefined => {
+    const ticket = tickets.get(id);
+    if (ticket === undefined) {
+      return undefined;
+    }
+    const unchosen = ticket.state === "waiting" && (ticket.chosenAt === null || lostProvider(ticket));
+    return { machines: reassignMachinesOf(ticket), choice: unchosen ? beginningChoice(ticket, (other) => tickets.get(other)) : null };
+  };
+
   const reassign = async (given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome> => {
     if (turn === undefined && !(await isOwner(given.assertion))) {
       return { ok: false, error: "forbidden" };
@@ -682,8 +741,7 @@ export function createChains(options: ChainsOptions): Chains {
     }
     const owner = applyChange(hasStartPins(ticket) ? ticket.ownerChoice : noOwnerChoice, given.change);
     const choice = defaults.resolve(ticket, owner);
-    const machines = ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.eligible(ticket);
-    if (ownerGivesUnoffered(owner, choice, machines, requiredMachineFor(ticket, owner)) || antigravityForCode(ticket, owner)) {
+    if (ownerGivesUnoffered(owner, choice, reassignMachinesOf(ticket), requiredMachineFor(ticket, owner)) || antigravityForCode(ticket, owner)) {
       return { ok: false, error: "unsupported" };
     }
     const run = chosenRun(choice);
@@ -1214,7 +1272,7 @@ export function createChains(options: ChainsOptions): Chains {
   return {
     ...(batches ? { batches } : {}),
     arranger: { arrange, state, deployed, proceed },
-    starter: { start, choose, reassign },
+    starter: { start, choose, reassign, reassignOptions },
     startScheduled,
     cards,
     resume: () => {

@@ -1,7 +1,7 @@
 import {
   accessClientIdHeader,
   accessClientSecretHeader,
-  type MachineReport,
+  defaultProgramAutoUpdate, type MachineReport,
   protocolVersion,
   runnerCloseCodes,
   RunnerToHub,
@@ -126,6 +126,18 @@ describe("the runner's link", () => {
     socket.events.message(JSON.stringify({ type: "welcome", protocol: protocolVersion, name: "pc" }));
     socket.events.message(JSON.stringify({ type: "projects.set", projects: [{ id: "local:rhino", path: "V:\\Rhino" }] }));
     expect(given).toEqual([[{ id: "local:rhino", path: "V:\\Rhino" }]]);
+    await link.close();
+  });
+
+  it("hands the automatic update settings to the runner", async () => {
+    const hub = fakeHub();
+    const given: unknown[] = [];
+    const link = createRunnerLink({ config, report: () => report, connect: hub.connect, setAutoUpdate: (settings) => { given.push(settings); } });
+    link.start();
+    const socket = await hub.until(() => hub.sockets[0]);
+    socket.events.open();
+    socket.events.message(JSON.stringify({ type: "programs.auto", settings: { ...defaultProgramAutoUpdate, later: true } }));
+    expect(given).toEqual([defaultProgramAutoUpdate]);
     await link.close();
   });
 

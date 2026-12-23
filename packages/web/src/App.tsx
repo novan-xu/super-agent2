@@ -560,7 +560,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       message: (ticket, message, attachments) => controller.messageTicket(ticket, message, attachments),
       review: (ticket, decision, review) => controller.reviewDecision(ticket, decision, review),
       decideAdoption: (ticket, plan, decision) => controller.decideAdoption(ticket, plan, decision),
-      machines: () => controller.machines(),
+      reassignOptions: (ticket) => controller.reassignOptions(ticket),
     }),
     [controller],
   );
@@ -582,6 +582,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       addMachine: (name, system) => controller.addMachine(name, system),
       revokeMachine: (name) => controller.revokeMachine(name),
       updatePrograms: (request) => controller.updatePrograms(request),
+      setProgramAutoUpdate: (change) => controller.setProgramAutoUpdate(change),
       setMachineStorage: (name, storage) => controller.setMachineStorage(name, storage),
       setMachineAllowance: (name, change) => controller.setMachineAllowance(name, change),
       setMachineLoad: (limits) => controller.setMachineLoad(limits),

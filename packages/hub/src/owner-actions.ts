@@ -2,7 +2,7 @@ import {
   BrainChoice, brainOffers, AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineEngine, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
-  ModuleLibraryChange, ModulePromote, ProgramUpdateRequest, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
+  ModuleLibraryChange, ModulePromote, programAutoUpdatePath, ProgramAutoUpdateChange, ProgramUpdateRequest, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId, SidebarOrder,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
   TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
@@ -30,7 +30,7 @@ const groups = {
   repository_settings: "Link, create, pin, rename, order, refresh, select the GitHub account for, or switch contributor mode of a repository. Contributor mode marks a repository owned by someone else, where the owner works under that project's rules; it cannot change while a ticket of the repository is working or verifying.",
   flow_action: "Create or edit a flow, set its layout or pin order, confirm or discard a pending revision, pause or resume triggers, delete a flow, or start, resume or decide a flow run.",
   module_library: "Configure or refresh the flow module library or promote a node into it.",
-  hub_settings: "Change hub preferences, model order or machine settings, manage local projects, refresh allowance readings, or update worker CLIs and desktop apps. update_programs updates one machine or all, waits up to 45 s and reports each program; busy machines update after their work ends, and quit lists open desktop apps to quit, update and reopen only when the owner asks for that. read_hub_state settings shows the latest update states. machine_storage replaces all storage settings on one machine. Preserve unrelated settings and edit repositoryLocations to set or remove an absolute checkout path for a GitHub repository.",
+  hub_settings: "Change hub preferences, model order or machine settings, manage local projects, refresh allowance readings, or update worker CLIs and desktop apps. update_programs updates one machine or all, waits up to 45 s and reports each program; busy machines update after their work ends, and quit lists open desktop apps to quit, update and reopen only when the owner asks for that. read_hub_state settings shows the latest update states. auto_update changes the automatic updates of every machine: cli and apps switch them on or off, openApps is idle (quit, update and reopen an open desktop app after idleMinutes without input) or wait (until the app is closed); give only the values to change, and read programAutoUpdate in read_hub_state settings. machine_storage replaces all storage settings on one machine. Preserve unrelated settings and edit repositoryLocations to set or remove an absolute checkout path for a GitHub repository.",
   todo_action: "Create, edit, remove, reorder or hand off a to-do, or create, edit or reorder a to-do list.",
   topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf, answer a question card or open the 流程 page's conversation of a project.",
   transfer_action: "Publish text or an attachment held by the hub to the transfer page, delete a transfer entry, or stage and upload file chunks.",
@@ -382,6 +382,11 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   add("hub_settings", "machine_load", "PUT", "/api/settings/machine-load", MachineLoadSettings, (_, given) => {
     if (settings === undefined) return missing();
     settings.setLoadSettings(given);
+    return ok(settings.snapshot());
+  });
+  add("hub_settings", "auto_update", "PUT", programAutoUpdatePath, ProgramAutoUpdateChange, (_, given) => {
+    if (settings === undefined) return missing();
+    settings.setProgramAutoUpdate(given);
     return ok(settings.snapshot());
   });
   add("hub_settings", "brain_default", "PUT", "/api/brain/default", BrainChoice, (_, given, ctx) => {

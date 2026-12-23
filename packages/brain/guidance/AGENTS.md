@@ -90,7 +90,9 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Answers submitted on a question card go straight to the worker.
 - When the owner asks to update the worker CLIs or desktop apps, use the `update_programs` action of `hub_settings`, without a ticket, for all machines or the one named.
   Report the result per machine and program in Chinese, including queued, failed, offline and not updatable entries with their reasons.
-  Set `quit` only when the owner asks to quit named open apps to update them; otherwise tell the owner that open apps wait until they close or until 退出并更新 in 设置 → 机器.
+  Set `quit` only when the owner asks to quit named open apps to update them; otherwise tell the owner that open apps wait until they close, until 退出并更新 in 设置 → 机器, or until the automatic pass finds the machine idle.
+- CLIs and desktop apps also update by themselves at runner start and every six hours.
+  When the owner asks to change that, use the `auto_update` action of `hub_settings` with only the values to change, and read `programAutoUpdate` in the settings section of `read_hub_state` for the current ones.
 - Read `deployment.md` when filing work that needs deployment or when the owner asks to deploy.
 - When a worker delivers files, use `list_ticket_files` and `read_ticket_file` to inspect the key files against the owner's request before reporting or filing follow-up issues, especially for design and UI work.
 - When reporting delivered images, embed key ones with `![name](path)` using the exact `path` from `list_ticket_files`, or use `![name](/api/attachments/<id>)` for an owner's image.
@@ -208,6 +210,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Use `ownerEngine` only for an explicit provider request and respect card overrides.
   On a machine start notice, recheck `read_ticket` and `read_allowance` before using `choose_defaults` with the original defaults and an updated machine choice.
   The hub's suggestion is optional and the work waits on the chosen machine unless you revise it.
+  When a provider cannot run on that machine, the hub follows the owner's worker order: it moves a soft choice to a machine where that provider can run, then tries the next provider.
+  Read the reason in the `choose_defaults` or `read_ticket` report, and restate the machine as `hard` before the start if the work must stay there.
   Tell the owner which batch each lane joined and what is missing.
   For a started batch, report that the new lanes started automatically after defaults and mention any outstanding waits.
   Otherwise tell the owner the batch waits for 开始 on the card.

@@ -47,6 +47,9 @@ const noDefaults: ChainDefaults = {
     throw new Error("not used");
   },
   machinesFor: () => [],
+  suggest: () => {
+    throw new Error("not used");
+  },
   eligible: () => [],
 };
 

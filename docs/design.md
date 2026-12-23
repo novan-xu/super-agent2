@@ -791,8 +791,9 @@ The brain chooses a machine for each lane and task using access, devices, depend
 It supplies `machine` with a one-line bilingual `machineReason` and an optional `machineConstraint` of `hard` or `soft` (default).
 A bare machine name retains the explicit owner pin semantics.
 Hard choices wait for that machine.
-If a soft choice cannot start, the hub asks the brain once per interruption to reconsider with `choose_defaults`, allowing a minute for load or full slots to clear.
-The hub suggests a compatible alternative and keeps waiting on the selected machine until it recovers or the brain revises the choice.
+If a soft choice is away or full, the hub asks the brain once per interruption to reconsider with `choose_defaults`, allowing a minute for load or full slots to clear.
+The hub suggests a machine with the first provider in the worker order that can run there, and keeps waiting on the selected machine until it recovers or the brain revises the choice.
+If the soft machine is online but lacks the preferred provider, the hub follows [the provider fall-through](#provider-fall-through).
 The hub still selects a machine for unassigned work and resolves the engine, model and effort.
 The owner can change these values on the card before the start, and the owner's choice wins.
 The brain records any machine or provider the owner explicitly requests with `choose_defaults` or `open_task_ticket`.
@@ -808,10 +809,33 @@ The hub uses these inputs to resolve the defaults.
 | Kind | Code tickets: `parameter` (a value, constant or copy change with no logic change), `fix`, `feature`, `refactor`, `maintenance` (dependencies and CI). Task tickets: `writing` (prose), `operation` (anything done on a machine) | Prose goes to Antigravity; everything else to a code engine |
 | Difficulty | Mechanical: a fixed procedure with a known result. Standard: bounded implementation or diagnosis. Complex: reasoning across modules, state or concurrency changes, or an open design decision. A chain takes the highest of its issues. | The model and effort, through the table below |
 | Platform | macOS, Windows, any desktop, or Android for phone-app tasks | The machine |
-| Worker provider order and availability | The order in 设置 → 模型, subscription allowance, the DeepSeek balance and active worker availability marks | The first available engine in the worker order. An unknown allowance counts as available. An empty DeepSeek balance makes dsh unavailable until a later successful reading shows money. |
+| Worker provider order and availability | The order in 设置 → 模型, subscription allowance, the DeepSeek balance and active worker availability marks | The first engine in the worker order that can run the ticket. An unknown allowance counts as available. An empty DeepSeek balance makes dsh unavailable until a later successful reading shows money. |
 
 A code or operation ticket started with every worker provider unavailable waits and resolves its engine again when a provider returns.
 Writing tries Antigravity first and uses the worker order for fallback.
+
+### Provider fall-through
+
+The worker order is a preference list for code and operation tickets.
+A provider can run a ticket when it is not marked unavailable or used up, and an eligible machine has its program installed, signed in and offering the table's model and effort for the difficulty.
+Eligible machines fit the platform, phone, Pen and deployment targets.
+A machine the owner pinned, the ticket requires or the brain marked `hard` is the only eligible one.
+The hub takes the first provider in the order that can run and waits only when none can.
+
+- With a soft machine, the hub tries each provider on that machine, then on the other eligible machines, before it goes to the next provider.
+  When this moves the work, the brain gets one notice as the ticket starts.
+- An engine the owner chose or pinned is never replaced.
+  A model or effort the owner chose is kept exactly, so only a provider that offers it can take the ticket.
+- `dsh` is used only when every provider before it in the order is marked unavailable or used up.
+  A missing sign-in or model on one machine does not send work to it.
+- A follow-up tries the original worker's provider first, then the worker order.
+- The choice is made again at every attempt to start, so a waiting ticket begins when some provider can run it.
+  A ticket that waited behind others after its start chooses again if its machine no longer offers the provider chosen by default.
+  Running work does not move.
+- A full machine is not a missing provider, and the ticket waits for a slot there.
+
+The start card, the ticket page, `choose_defaults` and `read_ticket` name each skipped provider and the reason.
+A ticket that waits because no provider can run lists what each one lacks.
 
 What the brain can do in the hub's container needs no ticket; anything on a work machine is a task ticket.
 A deployment runs on a machine its deployment file names, and the owner can choose among the eligible machines it lists.
@@ -2003,15 +2027,25 @@ A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `c
 It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
 The vendor updater is checked while idle even when no new version is available.
 Installed programs are updated whether or not they are signed in.
-Installations without a verified safe updater are reported with their path; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
-Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
+Installations without a verified safe updater are reported with their path.
+When the resolved dsh executable is the launcher at `Contents/Resources/runtime/cli/bin/dsh` inside the recognised DeepSeek Harness app, its entry follows the desktop update and the runner probes the CLI again afterwards.
+The automatic pass runs at startup and every six hours, covers the CLIs and the desktop apps that have an update route, and starts only while no worker runs.
+On macOS and Windows it waits for external power when the machine runs on battery, looking again every five minutes.
+In 设置 → 机器, 自动更新 has one switch for the CLIs and one for the desktop apps, both on by default, and the choice for open desktop apps.
+The hub stores these settings and sends them to each runner in a `programs.auto` message after the welcome and again when they change, so a change takes effect without restarting a runner.
+A runner holds its first automatic pass until the settings arrive, so that a switch turned off while it was away is respected.
+A runner that reports no `automatic` part in `programUpdates` predates the settings, receives no message and keeps its old behaviour.
+The brain changes the same settings with the `auto_update` action of `hub_settings` and reads them as `programAutoUpdate` in the settings section of `read_hub_state`.
+Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to turn all automatic updates off on a machine regardless of the settings; the page reports the override.
 The machine report carries `programUpdates`: the state of the last update run, the latest owner request and the last finished one, and one entry per installed CLI or desktop app.
 Each entry names the kind, vendor, installed and available version, route, whether an app is open, and one state: not checked, up to date, queued, updating, updated, failed, not updatable or waiting for the app to close, with a short reason for the last three.
-The automatic check records its results there too, so a failed automatic update stays visible.
+The automatic check records its results there too, so a failed automatic update stays visible, and a successful one sends no push notification.
+Each entry keeps its last version change with the time and whether it was automatic or requested, and the report carries the time of the last automatic check and what it changed.
+The runner keeps both in `program-updates.json` in its folder, so they survive a restart.
 
 In 设置 → 机器, 全部更新 asks every online machine to update now, and 更新 on a machine page asks that machine.
 The hub sends `programs.update` to each reachable runner at once and answers per machine with sent, offline or outdated.
-An offline machine is not queued, because the automatic updater covers its CLIs when it is back.
+An offline machine is not queued, because the automatic updater checks its programs when it is back.
 A runner without `programUpdates` in its report predates the request, and the page says its runner must be updated first.
 The runner applies an owner request even when automatic updates are disabled.
 A busy machine shows the request as queued and starts it after its work ends; running work is never interrupted.
@@ -2020,15 +2054,40 @@ Android runners answer with every CLI marked not updatable, because updates in T
 The brain uses the `update_programs` action of `hub_settings` with an optional machine when the owner asks in the current message; it waits up to 45 seconds and reports each machine and program, and `read_hub_state` with the settings section shows the states later.
 
 On macOS and Windows the runner also lists the ChatGPT, Claude, Antigravity and DeepSeek Harness desktop apps it finds, with their version and whether they are open.
-It detects them read-only at each program check and during an update, and never installs an app that is missing or updates apps in the background.
+It detects them read-only at each program check and during an update, and never installs an app that is missing.
 An app is identified by its bundle identifier on macOS and by its package family or uninstall entry and publisher on Windows.
 On macOS, an app that Homebrew installed as a cask is updated with `brew upgrade --cask --greedy` when the cask offers a newer version than the installed bundle; Homebrew verifies the download checksum, the runner keeps a copy of the bundle, and it restores the copy unless the new bundle passes `codesign --verify` with the same team as before.
+The macOS runner also recognises four direct installations by their exact bundle identifier and Apple team.
+ChatGPT (`com.openai.codex`) uses the production Sparkle appcast named by `codexSparkleFeedUrl` in its packaged resources, independently of the older ChatGPT cask.
+Claude (`com.anthropic.claudefordesktop`) uses the current Squirrel release in Anthropic's public `downloads.claude.ai/releases/darwin/<arch>/RELEASES.json`.
+Antigravity (`com.google.antigravity`) uses Google's `latest-<arch>-mac.yml` at the manifest URL in its `app-update.yml`.
+DeepSeek Harness (`com.deepseek.dsh`) must name DeepSeek's stable `download.deepseek.com/dsh-desk/feeds/mac-<arch>/` feed in its own `app-update.yml`.
+Release candidates on that feed compare in semver order.
+The runner fetches only the matching full ZIP from the vendor's release directory without account credentials and verifies the SHA-512 checksum supplied by each Electron manifest.
+It stages the app beside the installation and checks the advertised version, bundle identifier, Apple team, `codesign --verify --deep --strict` and Gatekeeper before replacing anything.
+The runner reports a directory it cannot write, checks again that the installed app is unchanged and closed just before the swap, and keeps the previous bundle until it can read the new version in place.
+If the swap fails it restores the previous bundle or reports the retained backup if restoration fails.
 On Windows, Antigravity installed for the current user is updated with winget `Google.Antigravity`, which checks the installer's hash; the runner keeps a copy of the folder and restores it unless the new executable has a valid Authenticode signature from the same publisher.
 DeepSeek Harness Uncensored by WaterRun is updated only from the GitHub releases feed named in its own `app-update.yml`; the download must match the feed's SHA-512 checksum, an installed signature must be matched by the download, and the previous version is restored if the installer fails.
-Another app with the DeepSeek Harness name is reported as an unrecognised build.
-ChatGPT from the Microsoft Store is updated by the Store, and ChatGPT, Claude and Antigravity installed outside Homebrew on macOS, like the Claude package on Windows, update through their own updater, so the page asks the owner to open them on that machine.
-An app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
+Other DeepSeek Harness builds are reported as unrecognised.
+On Windows, the Store-signed ChatGPT package `OpenAI.Codex_2p2nqsd0c76g0` is updated by asking the Microsoft Store for product `9PLM9XGG6VKS` alone, through `AppInstallManager`, with forced app restarts turned off.
+The Store says whether an update is waiting but not its version, so the page shows only the installed version until the update is done.
+The Claude package `Claude_pzs8sxrjxfjjc` is updated from the feed Claude's own installer reads, `https://api.anthropic.com/api/desktop/win32/<arch>/msix/latest`, which must name a package on `downloads.claude.ai`.
+The runner adds the download with `Add-AppxPackage` only when its signature is valid and its name, publisher, architecture and newer version match the installed package.
+Both routes succeed only if the package family still has the same publisher and signature kind and a higher version than the one detected, which also counts a package Windows registered as the app closed.
+Windows replaces a package as one transaction, so a failed or refused update leaves the old version installed and working.
+Neither route raises an administrator or Store sign-in prompt; a refusal or a Store error is reported as the failure's reason.
+If Windows asks for administrator rights to replace the system service in Claude's package, the app is reported as not updatable for that installed version, until the runner restarts.
+The browser extension helpers `chrome-native-host.exe` and `extension-host.exe` do not count as the app being open, and the runner stops them before it replaces the package.
+It stops neither while any other process of the package is running.
+A packaged app is reopened by its application ID, because its installation folder changes with every version.
+On Windows, other ChatGPT packages and Claude's older per-user (Squirrel) installation update through their own updater or the Store.
+On Windows an app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
 An open app is left running and shows that its update is waiting for it to close; the runner looks again every five minutes and updates it once it has closed.
+By default the automatic pass and that recheck also ask an open app to quit, update it and open it again when nobody is using the machine: no keyboard or mouse input for 30 minutes and no worker running.
+The runner reads the time since the last input from `HIDIdleTime` on macOS and `GetLastInputInfo` on Windows, reads it again right before asking, and leaves the app alone when the time cannot be read.
+An app that does not quit keeps running, and the automatic pass does not ask it again for six hours.
+The owner can choose another idle time, or to always wait until the app is closed, which protects an app's own long tasks because the runner cannot tell whether an app is busy.
 退出并更新 asks for confirmation, asks the app to quit normally, updates it and opens it again; if the app does not quit within a minute it stays running and the page says so.
 
 For desktop work that needs an Android phone over USB, set `phone: true` on an issue, task, chain or defaults statement, or include `phone` in a flow agent's requirements.

@@ -957,6 +957,15 @@ const views = {
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
     desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
   },
+  "ticket-reassign": {
+    route: ({ blocked }) => ({ view: "ticket", ticket: blocked }),
+    ready: ".timeline",
+    targets: { "machine select": ".reassign select[id$=machine]", "engine select": ".reassign select[id$=engine]", "model select": ".reassign select[id$=model]", "effort select": ".reassign select[id$=effort]", "reassign submit": ".reassign button[type=submit]" },
+    prepare: async (page) => {
+      await page.locator(".panel-actions").getByRole("button", { name: "改派", exact: true }).click();
+      await page.locator(".reassign select:enabled").nth(3).waitFor();
+    },
+  },
   adoption: {
     route: ({ adoption }) => ({ view: "ticket", ticket: adoption }),
     ready: ".adoption-card .card-actions .ui-button",
@@ -1082,7 +1091,25 @@ const views = {
         section.scrollIntoView({ block: "start" });
       });
     },
-    targets: { "program updates": ".machine-updates .settings-modal-row", "update button": ".machine-updates .ui-settings-section-actions button", "quit and update": ".machine-updates .machine-update-actions button" },
+    targets: {
+      "program updates": ".machine-updates .settings-modal-row",
+      "program name": ".machine-updates .ui-item-title > span:first-child",
+      "update button": ".machine-updates .ui-settings-section-actions button",
+      "quit and update": ".machine-updates .machine-update-actions button",
+    },
+    phone: settingsBack,
+    desktop: settingsMenu,
+  },
+  "machine-auto-updates": {
+    route: { view: "settings", section: "machines" },
+    ready: ".machine-auto .settings-modal-row",
+    prepare: async (page) => {
+      await page.locator(".machine-auto").first().evaluate((section) => {
+        if (section instanceof HTMLElement) section.style.scrollMarginTop = "64px";
+        section.scrollIntoView({ block: "start" });
+      });
+    },
+    targets: { "automatic update switches": ".machine-auto .ui-switch-field", "open app choice": ".machine-auto select", "last automatic check": ".machine-auto .machine-auto-last" },
     phone: settingsBack,
     desktop: settingsMenu,
   },

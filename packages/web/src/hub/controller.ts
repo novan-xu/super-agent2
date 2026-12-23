@@ -9,10 +9,10 @@ import {
   type EngineTable,
   type GitHubAccount,
   type MachineAdded,
-  type MachineChoice,
+  type ReassignOptions,
   type MachineAllowance,
   type MachineLoadSettings,
-  machineChoices,
+  type ProgramAutoUpdateChange,
   type MachineRevoked,
   type ProgramUpdateReply,
   type ProgramUpdateRequest,
@@ -319,6 +319,10 @@ export class PageController {
     return this.changeSettings(() => this.options.api.setMachineLoad(limits));
   }
 
+  setProgramAutoUpdate(change: ProgramAutoUpdateChange): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setProgramAutoUpdate(change));
+  }
+
   setTodoReminders(change: TodoReminderChange): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setTodoReminders(change));
   }
@@ -470,13 +474,13 @@ export class PageController {
     return true;
   }
 
-  async machines(): Promise<MachineChoice[] | undefined> {
-    const answer = await this.options.api.machines();
+  async reassignOptions(ticket: number): Promise<ReassignOptions | undefined> {
+    const answer = await this.options.api.reassignOptions(ticket);
     if (!answer.ok) {
       this.options.onFailure(answer.error);
       return undefined;
     }
-    return machineChoices(answer.value.machines);
+    return answer.value;
   }
 
   private queueWork(event: StoredWorkEvent): void {

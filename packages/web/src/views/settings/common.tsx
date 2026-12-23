@@ -6,6 +6,7 @@ import type {
   MachineAllowance,
   MachineLoadSettings,
   MachineRevoked,
+  ProgramAutoUpdateChange,
   ProgramUpdateReply,
   ProgramUpdateRequest,
   MachineSystem,
@@ -25,6 +26,7 @@ export interface SettingsActions {
   readonly addMachine: (name: string, system: MachineSystem) => Promise<MachineAdded | { readonly refused: string } | undefined>;
   readonly revokeMachine: (name: string) => Promise<MachineRevoked | undefined>;
   readonly updatePrograms: (request: ProgramUpdateRequest) => Promise<ProgramUpdateReply | undefined>;
+  readonly setProgramAutoUpdate: (change: ProgramAutoUpdateChange) => Promise<boolean>;
   readonly setMachineStorage: (name: string, storage: StorageSettings) => Promise<boolean>;
   readonly setMachineAllowance: (name: string, change: MachineAllowance) => Promise<boolean>;
   readonly setMachineLoad: (limits: MachineLoadSettings) => Promise<boolean>;

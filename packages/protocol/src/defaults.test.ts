@@ -234,6 +234,73 @@ describe("resolving a chain's start", () => {
   });
 });
 
+describe("falling through the worker order", () => {
+  const claudeFirst = { ...noEngineContext, order: ["claude", "codex", "dsh"] as readonly ProgramId[] };
+  const without = (machine: MachineChoice, engine: ProgramId): MachineChoice => ({ ...machine, engines: machine.engines.filter((offer) => offer.engine !== engine) });
+  const offering = (id: string, efforts: string[]): MachineChoice => ({ ...pc, engines: pc.engines.map((offer) => offer.engine === "claude" ? { ...offer, models: [{ id, efforts }] } : offer) });
+  const at = { platform: "any", machinePinned: true, requiredMachine: "pc" } as const;
+  const soft = { name: "pc", reason: { en: "Near the files", zh: "靠近文件" }, constraint: "soft" } as const;
+
+  it.each([
+    ["signIn", { ...without(pc, "claude"), signedOut: ["claude" as const] }],
+    ["engine", without(pc, "claude")],
+    ["model", offering("claude-opus-4", ["high"])],
+    ["effort", offering("claude-opus-5-5", ["low"])],
+  ])("takes the next provider on a pinned machine for a missing %s", (missing, machine) => {
+    const choice = resolveStart(input(at), startingEngineTable, [machine, mini], claudeFirst);
+    expect(choice).toMatchObject({ machine: "pc", engine: "codex", model: "gpt-6.1-sol", effort: "high", missing: [], by: { machine: "owner", engine: "default" } });
+    expect(choice.by.skipped).toEqual([{ engine: "claude", missing, machine: "pc", model: "claude-opus-5-5", effort: "high" }]);
+  });
+
+  it("names a provider that is out with its reason", () => {
+    const context = { ...claudeFirst, out: new Set<ProgramId>(["claude"]), reasons: new Map<ProgramId, string>([["claude", "Used up"]]) };
+    expect(resolveStart(input(at), startingEngineTable, [pc], context)).toMatchObject({ engine: "codex", by: { skipped: [{ engine: "claude", missing: "out", reason: "Used up" }] } });
+  });
+
+  it("keeps the preferred provider wherever an unassigned ticket can run it", () => {
+    const choice = resolveStart(input({ platform: "any" }), startingEngineTable, [without(pc, "claude"), mini], claudeFirst);
+    expect(choice).toMatchObject({ machine: "mini", engine: "claude", missing: [] });
+    expect(choice.by.skipped).toBeUndefined();
+  });
+
+  it("moves a soft machine before changing the provider, and keeps a hard or required one", () => {
+    const machines = [without(pc, "claude"), mini];
+    const start = (brainMachine: StartInput["brainMachine"], more: Partial<StartInput> = {}) =>
+      resolveStart(input({ platform: "any", brainMachine, ...more }), startingEngineTable, machines, claudeFirst);
+    expect(start(soft)).toMatchObject({ machine: "mini", engine: "claude", missing: [], by: { machine: "default", movedFrom: "pc", skipped: [{ engine: "claude", machine: "pc" }] } });
+    expect(start({ ...soft, constraint: "hard" })).toMatchObject({ machine: "pc", engine: "codex", missing: [], by: { machine: "brain" } });
+    expect(start(soft, { requiredMachine: "pc", machineRequired: true })).toMatchObject({ machine: "pc", engine: "codex", missing: [] });
+  });
+
+  it("falls through on the soft machine when no other machine can run the preferred provider", () => {
+    const choice = resolveStart(input({ platform: "any", brainMachine: soft }), startingEngineTable, [without(pc, "claude"), without(mini, "claude")], claudeFirst);
+    expect(choice).toMatchObject({ machine: "pc", engine: "codex", missing: [], by: { machine: "brain" } });
+  });
+
+  it("waits for a chosen machine that is away or full instead of moving", () => {
+    expect(resolveStart(input({ platform: "any", brainMachine: soft }), startingEngineTable, [mini], claudeFirst)).toMatchObject({ machine: "pc", engine: "claude", missing: ["machine"] });
+    expect(resolveStart(input({ platform: "any", brainMachine: soft }), startingEngineTable, [{ ...without(pc, "claude"), free: 0 }, without(mini, "claude")], claudeFirst))
+      .toMatchObject({ machine: "pc", engine: "codex", missing: ["slot"] });
+  });
+
+  it("keeps what the owner chose", () => {
+    const machines = [without(pc, "claude")];
+    expect(resolveStart(input({ ...at, enginePin: "claude" }), startingEngineTable, machines, claudeFirst)).toMatchObject({ engine: "claude", missing: ["engine"] });
+    expect(resolveStart(input({ ...at, owner: { ...noOwnerChoice, engine: "claude" } }), startingEngineTable, machines, claudeFirst)).toMatchObject({ engine: "claude", missing: ["engine"] });
+    expect(resolveStart(input({ ...at, owner: { ...noOwnerChoice, model: "claude-opus-5-5" } }), startingEngineTable, machines, claudeFirst)).toMatchObject({ model: "claude-opus-5-5", missing: ["engine"] });
+    expect(resolveStart(input({ ...at, owner: { ...noOwnerChoice, effort: "max" } }), startingEngineTable, machines, claudeFirst)).toMatchObject({ effort: "max", missing: ["engine"] });
+  });
+
+  it("uses dsh only when every provider before it is out, and lists each gap while waiting", () => {
+    const machine = without(without(pc, "claude"), "codex");
+    const waiting = resolveStart(input(at), startingEngineTable, [machine], claudeFirst);
+    expect(waiting).toMatchObject({ engine: "claude", missing: ["engine"] });
+    expect(waiting.by.skipped?.map(({ engine, missing }) => [engine, missing])).toEqual([["claude", "engine"], ["codex", "engine"], ["dsh", "reserved"]]);
+    expect(resolveStart(input(at), startingEngineTable, [machine], { ...claudeFirst, out: subscriptionsOut.out })).toMatchObject({ engine: "dsh", missing: [] });
+    expect(resolveStart(input(at), startingEngineTable, [machine], { ...claudeFirst, order: ["dsh", "claude", "codex"] })).toMatchObject({ engine: "dsh", missing: [] });
+  });
+});
+
 describe("a change on the card", () => {
   it("keeps what it does not name and clears what it names as null", () => {
     const owner = { machine: "pc", engine: "codex" as const, model: "m", effort: "e" };

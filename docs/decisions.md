@@ -5831,3 +5831,69 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — A single global selection would also change unrelated topics.
   Writing to the previewed topic as soon as the slider moves could change the wrong conversation.
   A startup-only catalog would miss changes to the signed-in account's models.
+
+## 2026-12-23 — Automatic desktop app updates (#748)
+
+- **Chosen** — Include desktop apps with an update route in the automatic pass, and quit, update and reopen an open app after 30 minutes without keyboard or mouse input while no worker runs.
+  Keep the switches and the open-app choice as global hub settings, and hold a runner's first automatic pass until it has received them.
+  Pause automatic updates of CLIs and apps while a desktop machine runs on battery.
+  Ask an app that refused to quit again only after six hours.
+- **Why** — Apps such as ChatGPT and Claude are usually left open, so waiting for them to close would rarely update them.
+  A runner restarts with each hub release, and acting on defaults before the settings arrive would ignore a switch the owner had turned off.
+  A large download or an interrupted installation is a poor use of a battery.
+  Repeated quit requests would stack up save prompts in front of a returning owner.
+- **Other options** — Always wait until an app is closed, which remains available as a setting.
+  Settings per machine can be added later if one machine needs a different rule.
+  An unread idle time could count as idle, but that could close an app in use.
+
+## 2026-12-23 — Fall through the worker order at the start (#751)
+
+- **Chosen** Take the first provider in the worker order that an eligible machine can run with the table's model and effort.
+  Keep the preferred provider and move a soft machine when another machine can run it, and tell the brain when the work starts there.
+  Keep a hard, required or owner-pinned machine and go to the next provider instead.
+  Keep waiting on a soft machine that is away or full.
+  Keep `dsh` for when every provider before it is unavailable or used up, for follow-ups too.
+  Store the skipped providers and reasons with the ticket's choice.
+- **Why** A ticket waited for a signed-out Claude Code while Codex was ready on the same machine.
+  The order is the owner's preference, and a soft machine is the brain's.
+  An absent machine says nothing about its providers, and the brain already gets a request to choose again.
+- **Other options** Changing the provider before moving a soft machine would put the brain's choice above the owner's.
+  Sending work to `dsh` after a missing sign-in would change the cost and quality of work because of one machine's state.
+
+## 2026-12-23 — Update routes for ChatGPT and Claude on Windows (#750)
+
+- **Chosen** — Ask the Microsoft Store to update the one ChatGPT product through `AppInstallManager`.
+  Download Claude's MSIX from the feed its own installer reads, verify it and add it with `Add-AppxPackage`.
+  Keep Claude's older Squirrel installation not updatable.
+- **Why** — On the owner's pc both calls run from a normal user process: the Store search answered with the installed package family, and Claude's feed and package signature matched the installation.
+  winget's `msstore` source reports every version as unknown, and the `store` command line preview could not match installed apps to products.
+  winget's `Anthropic.Claude` package is the Squirrel installer and was older than the installed package.
+  The public Store catalog named an older ChatGPT version than the one the Store had already staged on the machine, so it is not used.
+  The Squirrel update feed asks for the app's device ID, and no such installation was available to verify a route.
+  Chrome starts the extension helper inside each package and keeps it running after the app is closed, so counting it as open would leave the update waiting while Chrome runs.
+- **Other options** — Use winget for both, open each app so that its own updater runs, or read ChatGPT's version from the public catalog.
+
+## 2026-12-23 — 改派 before a ticket has begun (#752)
+
+- **Chosen** — `GET /api/tickets/<n>/reassign` gives the machines 改派 accepts and, for a waiting ticket whose run the hub has still to choose, the choice it would begin it with.
+  The form asks once when it opens, keeps its own draft, and does not render its fields again when the ticket changes.
+  An engine, model, effort or machine that is not on offer stays as the current value, marked as unavailable, and cannot be sent.
+  A choice with no machine preselects one that offers the engine.
+  A model left at 按默认 is sent as empty, which clears a model the owner chose earlier.
+- **Why** — A ticket that has not begun has no machine or engine of its own, so the form had nothing to list engines for.
+  The form also asked for the machines again at every change of the ticket and dropped the earlier answer, which left every field disabled while changes came faster than answers.
+  The choice needs the hub's engine table and provider marks, which the page does not hold.
+- **Other options** — Resolving the choice on the page would repeat the hub's routing.
+  Carrying it on every ticket would send it where no form is open and let it go stale.
+  Silently replacing an unavailable engine would move work the owner did not choose to move.
+
+## 2026-12-23 — Unattended updates for direct macOS installations (#749)
+
+- **Chosen** — Use the production OpenAI Sparkle feed, Anthropic's public Squirrel manifest and the stable Electron feeds for Antigravity and DeepSeek Harness.
+  Match the installed publisher and bundle before choosing a route and verify the staged app before moving the old one.
+  Parse the Electron manifests with the same YAML library as the hub.
+- **Why** — The feeds and full archives work without a session, while the Claude application API can return a browser challenge.
+  DeepSeek uses folded YAML fields, and its stable channel publishes release candidates.
+  The name alone cannot distinguish a DeepSeek release from WaterRun's separate application.
+- **Other options** — Adopting unmanaged installations into Homebrew would change their ownership and could select an unrelated cask.
+  Driving the graphical updaters would require opening applications and interacting with their sessions.

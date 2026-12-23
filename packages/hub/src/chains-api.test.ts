@@ -8,6 +8,7 @@ import {
   brainToolsPath,
   defaultMachineLoadSettings,
   type MachineReport,
+  ReassignOptions,
   protocolVersion,
   PushPayload,
   ServerMessage,
@@ -649,8 +650,8 @@ describe("start defaults", () => {
     expect((await choose({})).isError).toBe(false);
     expect((await choiceOnCard(running, 1)).status).toBe(202);
     expect(notices(running)).toEqual([{ prompt: expect.stringContaining("Suggested alternative: air") }]);
-    connect(running, "mac-mini", { ...machineReport("darwin"), programs: [] });
-    await expect.poll(() => running.tickets.get(1)?.startBlock?.en).toContain("engine");
+    connect(running, "mac-mini", { ...machineReport("darwin"), slots: { total: 2, free: 0 } });
+    await expect.poll(() => running.tickets.get(1)?.startBlock?.en).toContain("slot");
     expect(notices(running)).toHaveLength(1);
     expect(begun).toEqual([]);
     expect((await choose({ machine: "air", difficulty: "complex" })).isError).toBe(true);
@@ -658,6 +659,100 @@ describe("start defaults", () => {
     expect(running.tickets.get(1)).toMatchObject({ startBlock: null, state: "working", machine: "air", chosenBy: { machine: "brain" } });
     expect(begun).toEqual([1]);
     expect((await choose({})).isError).toBe(true);
+  });
+
+  const programsWith = (change: (program: MachineReport["programs"][number]) => object): MachineReport => {
+    const mac = machineReport("darwin");
+    return { ...mac, programs: mac.programs.map((program) => ({ ...program, ...change(program) })) };
+  };
+  const claudeSignedOut = programsWith(({ id }) => id === "claude" ? { signedIn: false } : {});
+  const claudeWithoutModel = programsWith(({ id }) => id === "claude" ? { models: [] } : {});
+  const onlyDsh = programsWith(({ id }) => id === "dsh" ? {} : { signedIn: false });
+  const hard = { ...task, ...machinePin, difficulty: "standard", machineReason, machineConstraint: "hard" };
+
+  it.each([
+    ["is signed out", claudeSignedOut, "Claude Code is not signed in on mac-mini, so Codex is used."],
+    ["does not offer the table's model", claudeWithoutModel, "Claude Code does not offer claude-sonnet-5-5 on mac-mini, so Codex is used."],
+  ])("starts on the next provider when the preferred one %s on a hard machine", async (_name, mac, note) => {
+    const running = await start();
+    running.settings.setOrder("worker", ["claude", "gpt", "deepseek"]);
+    connect(running, "mac-mini", mac);
+    connect(running, "air", machineReport("darwin"));
+    expect((await callBrainTool(running, "open_task_ticket", hard)).isError).toBe(false);
+    expect((await cardOf(running, 1)).choice).toMatchObject({ machine: "mac-mini", engine: "codex", missing: [], by: { machine: "brain", engine: "default" } });
+    expect((await callBrainTool(running, "read_ticket", { ticket: "aa" })).text).toContain(note);
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ state: "working", machine: "mac-mini", engine: "codex", chosenBy: { skipped: [{ engine: "claude", machine: "mac-mini" }] } });
+    expect((await callBrainTool(running, "read_ticket", { ticket: "aa" })).text).toContain(`Provider choice: ${note}`);
+  });
+
+  it("moves a soft machine to keep the preferred provider and tells the brain once", async () => {
+    const running = await start();
+    running.settings.setOrder("worker", ["claude", "gpt", "deepseek"]);
+    connect(running, "mac-mini", claudeSignedOut);
+    connect(running, "air", machineReport("darwin"));
+    await callBrainTool(running, "open_task_ticket", task);
+    const stated = await callBrainTool(running, "choose_defaults", { chains: [{ ticket: "aa", ...machinePin, difficulty: "standard", machineReason }] });
+    expect(stated.text).toContain("Claude Code is not signed in on mac-mini, so the work moves from mac-mini to air.");
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ state: "working", machine: "air", engine: "claude", chosenBy: { machine: "default", movedFrom: "mac-mini" } });
+    const moved = running.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE kind = 'notice' AND prompt LIKE '%instead of mac-mini%'").all();
+    expect(moved).toHaveLength(1);
+  });
+
+  it("waits with every provider's gap when none can run, then starts by itself on the first that can", async () => {
+    const running = await start();
+    running.settings.setOrder("worker", ["claude", "gpt", "deepseek"]);
+    connect(running, "mac-mini", onlyDsh);
+    await callBrainTool(running, "open_task_ticket", hard);
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    const block = running.tickets.get(1)?.startBlock;
+    expect(running.tickets.get(1)).toMatchObject({ state: "waiting", chosenAt: null });
+    expect(block?.en).toContain("Claude Code is not signed in on mac-mini; Codex is not signed in on mac-mini; dsh is used only when");
+    expect(block?.zh).toContain("Claude Code 在 mac-mini 上未登录；Codex 在 mac-mini 上未登录；dsh 只在");
+    expect(begun).toEqual([]);
+    connect(running, "mac-mini", claudeSignedOut);
+    await expect.poll(() => running.tickets.get(1)).toMatchObject({ state: "working", machine: "mac-mini", engine: "codex", startBlock: null });
+    expect(begun).toEqual([1]);
+  });
+
+  it("suggests another provider when the chosen machine is away", async () => {
+    const running = await start();
+    running.settings.setOrder("worker", ["claude", "gpt", "deepseek"]);
+    running.machines.add({ name: "mac-mini", accessClientId: "mini.access", system: "macos" });
+    connect(running, "air", claudeSignedOut);
+    await callBrainTool(running, "open_task_ticket", { ...hard, machineConstraint: "soft" });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(notices(running)).toEqual([{ prompt: expect.stringContaining("Suggested alternative: air with Codex") }]);
+    expect(running.tickets.get(1)?.state).toBe("waiting");
+  });
+
+  it("keeps waiting for a provider the owner pinned while another could run", async () => {
+    const running = await start();
+    connect(running, "mac-mini", claudeSignedOut);
+    await callBrainTool(running, "open_task_ticket", { ...hard, ownerEngine: "claude" });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ state: "waiting", startBlock: { en: expect.stringContaining("engine claude") } });
+    connect(running, "mac-mini", machineReport("darwin"));
+    await expect.poll(() => running.tickets.get(1)).toMatchObject({ state: "working", engine: "claude" });
+  });
+
+  it("chooses again when a queued ticket's provider was lost before its turn", async () => {
+    const running = await start();
+    running.settings.setOrder("worker", ["claude", "gpt", "deepseek"]);
+    await fileIssue(running, "Move the state", "搬动状态");
+    await fileIssue(running, "Trace the result", "追踪结果");
+    const chains = [{ name: "a", repository: sandbox, issues: [1] }, { name: "b", repository: sandbox, issues: [2], after: ["a"] }];
+    expect((await callBrainTool(running, "arrange_chains", { chains })).isError).toBe(false);
+    await stateDefaults(running);
+    expect((await startCall(running, { body: JSON.stringify({ chains: [1, 2].map((ticket) => ({ ticket, fingerprint: running.chains.cards().find((card) => card.ticket.id === ticket)?.fingerprint })) }) })).status).toBe(202);
+    expect(running.tickets.get(2)).toMatchObject({ state: "waiting", engine: "claude" });
+    connect(running, "pc", { ...claudeSignedOut, platform: "win32" });
+    const offered = await fetch(`${base(running)}/api/tickets/2/reassign`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
+    expect(ReassignOptions.parse(await offered.json()).choice).toMatchObject({ machine: "pc", engine: "codex" });
+    running.tickets.change((writes) => writes.move(1, "verifying"));
+    running.tickets.change((writes) => writes.move(1, "merged"));
+    await expect.poll(() => running.tickets.get(2)).toMatchObject({ state: "working", machine: "pc", engine: "codex" });
   });
 
   it("gives a busy machine a minute before asking for a new soft choice", async () => {
@@ -728,6 +823,26 @@ describe("start defaults", () => {
     connect(running, "pc", machineReport("win32", [reading("claude", "available", clock.now())]));
     await expect.poll(() => running.tickets.get(1)).toMatchObject({ state: "working", engine: "claude", startBlock: null });
     expect(begun).toEqual([1]);
+  });
+
+  it("gives 改派 what a ticket that cannot begin would run with and takes another engine", async () => {
+    const running = await start();
+    await fileIssue(running, "Move the state", "搬动状态");
+    expect((await callBrainTool(running, "choose_defaults", {
+      chains: [{ ticket: "aa", kind: "feature", issues: [{ number: 1, difficulty: "complex" }], reason: task.summary, platform: "windows", ownerEngine: "claude" }],
+    })).isError).toBe(false);
+    const report = machineReport("win32");
+    connect(running, "pc", { ...report, programs: report.programs.filter((program) => program.id !== "claude") });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ state: "waiting", chosenAt: null, machine: null, engine: null });
+    const options = async (ticket: number) => fetch(`${base(running)}/api/tickets/${ticket}/reassign`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
+    expect((await options(9)).status).toBe(404);
+    const offered = ReassignOptions.parse(await (await options(1)).json());
+    expect(offered.choice).toMatchObject({ engine: "claude" });
+    expect(offered.machines.map((machine) => [machine.name, machine.engines.map((offer) => offer.engine)])).toEqual([["pc", expect.arrayContaining(["codex"])]]);
+    expect((await ownerSend(running, "/api/tickets/1/reassign", { machine: "pc", engine: "codex", model: null, effort: null })).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ machine: "pc", engine: "codex", chosenBy: { machine: "owner", engine: "owner", model: "default" } });
+    expect(ReassignOptions.parse(await (await options(1)).json()).choice).toBeNull();
   });
 
   it("uses the owner's card overrides and carries them with both pins into a repair", async () => {

@@ -107,9 +107,15 @@
 
 .machine-updates .ui-item-title {
   display: flex;
+  white-space: normal;
+  overflow-wrap: anywhere;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--openbot-space-1-5);
+}
+
+.machine-auto .settings-modal-select {
+  min-width: 248px;
 }
 
 .settings-order {
@@ -291,6 +297,11 @@
 }
 
 @media (max-width: 520px) {
+  .machine-update-actions {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+
   .app-settings-modal-shell .settings-modal-row:has(.brain-default),
   .app-settings-modal-shell .settings-modal-row.integrations-hub-row,
   .app-settings-modal-shell .settings-modal-row.ui-item:not(:has(:is(input, select, textarea, fieldset))) {
