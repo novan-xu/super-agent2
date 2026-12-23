@@ -1,5 +1,5 @@
-import { type ChoiceChange, type HiddenLevels, ticketMachines, engineOn, type MachineChoice, machinesFor, offers, type ProgramId, type Ticket } from "@super-agent2/protocol";
-import { type ChoiceOptions, choiceOptions } from "./choice.js";
+import { type ChoiceChange, type HiddenLevels, ticketMachines, engineOn, type MachineChoice, machinesFor, offers, type ProgramId, type StartChoice, type Ticket } from "@super-agent2/protocol";
+import { type ChoiceOptions, choiceOptions, offersModel } from "./choice.js";
 
 export interface ReassignDraft {
   readonly machine: string | null;
@@ -8,8 +8,35 @@ export interface ReassignDraft {
   readonly effort: string | null;
 }
 
-export function initialDraft(ticket: Ticket): ReassignDraft {
-  return { machine: ticket.machine, engine: ticket.engine, model: ticket.model, effort: ticket.effort };
+export interface Unavailable {
+  readonly machine: boolean;
+  readonly engine: boolean;
+  readonly model: boolean;
+  readonly effort: boolean;
+}
+
+export function initialDraft(ticket: Ticket, choice: StartChoice | null = null, machines: readonly MachineChoice[] = []): ReassignDraft {
+  const { machine, engine, model, effort } = choice ?? ticket;
+  const draft = { machine, engine, model, effort };
+  if (machine !== null) {
+    return draft;
+  }
+  const target = (engine === null || model === null || effort === null ? undefined : machines.find((entry) => offers(entry, engine, model, effort)))
+    ?? (engine === null ? undefined : machines.find((entry) => engineOn(entry, engine) !== undefined))
+    ?? machines[0];
+  return target === undefined ? draft : draftWithMachine(draft, target.name, machines);
+}
+
+export function draftUnavailable(draft: ReassignDraft, machines: readonly MachineChoice[]): Unavailable {
+  const target = machines.find((machine) => machine.name === draft.machine);
+  const { engine, model, effort } = draft;
+  const listed = offersModel(target, engine, model);
+  return {
+    machine: draft.machine !== null && target === undefined,
+    engine: engine !== null && engineOn(target, engine) === undefined,
+    model: model !== null && !listed,
+    effort: listed && engine !== null && model !== null && effort !== null && !offers(target, engine, model, effort),
+  };
 }
 
 export function reassignMachines(ticket: Ticket, machines: readonly MachineChoice[]): MachineChoice[] {
@@ -47,11 +74,10 @@ export function draftWithEffort(draft: ReassignDraft, effort: string): ReassignD
   return draft.model === null ? draft : { ...draft, effort: effort === "" ? null : effort };
 }
 
-export function reassignChange(draft: ReassignDraft): ChoiceChange | undefined {
-  if (draft.machine === null || draft.engine === null || (draft.model !== null && draft.effort === null)) {
+export function reassignChange(draft: ReassignDraft, machines: readonly MachineChoice[]): ChoiceChange | undefined {
+  if (draft.machine === null || draft.engine === null || (draft.model !== null && draft.effort === null) || Object.values(draftUnavailable(draft, machines)).some(Boolean)) {
     return undefined;
   }
-  return draft.model === null || draft.effort === null
-    ? { machine: draft.machine, engine: draft.engine }
-    : { machine: draft.machine, engine: draft.engine, model: draft.model, effort: draft.effort };
+  const picked = draft.model !== null && draft.effort !== null;
+  return { machine: draft.machine, engine: draft.engine, model: picked ? draft.model : null, effort: picked ? draft.effort : null };
 }

@@ -1,11 +1,11 @@
 import { providerNoteText, text } from "@super-agent2/catalog";
-import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
 import { useHiddenLevels } from "../live/features.js";
 import { loadComposerDraft, saveComposerDraft } from "../live/drafts.js";
-import { draftOptions, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, type ReassignDraft, reassignChange, reassignMachines } from "../live/reassign.js";
+import { draftOptions, draftUnavailable, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, type ReassignDraft, reassignChange, reassignMachines } from "../live/reassign.js";
 import type { LogItem } from "../live/work.js";
 import { AttachButton, PendingList, SentAttachments, useAttachments } from "../parts/Attachments.js";
 import { Icon } from "../parts/icons.js";
@@ -29,7 +29,7 @@ export interface TicketActions {
   message(ticket: number, text: string, attachments?: readonly string[]): Promise<boolean>;
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
   decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
-  machines(): Promise<MachineChoice[] | undefined>;
+  reassignOptions(ticket: number): Promise<ReassignOptions | undefined>;
 }
 
 export interface TicketViewProps {
@@ -257,32 +257,112 @@ function OwnerMark({ owner }: { readonly owner: boolean }) {
   ) : null;
 }
 
+const ReassignFields = memo(function ReassignFields({ id, draft, machines, busy, change }: { readonly id: string; readonly draft: ReassignDraft; readonly machines: readonly MachineChoice[]; readonly busy: boolean; readonly change: (draft: ReassignDraft) => void }) {
+  const options = draftOptions(draft, machines, useHiddenLevels());
+  const unavailable = draftUnavailable(draft, machines);
+  const marked = (value: string, missing: boolean) => (missing ? text("ticket.unavailableHere", { value }) : value);
+  return (
+    <div className="wcard-where">
+      <div className="form-row">
+        <label htmlFor={`${id}-machine`}>{text("chains.machine")}</label>
+        <select className="ui-native-select" data-size="sm" id={`${id}-machine`} value={draft.machine ?? ""} disabled={busy || machines.length === 0} onChange={(event) => change(draftWithMachine(draft, event.target.value, machines))}>
+          {draft.machine === null ? <option value="" /> : null}
+          {options.machines.map((name) => (
+            <option key={name} value={name}>
+              {unavailable.machine && name === draft.machine ? text("ticket.machineUnavailable", { value: name }) : name}
+            </option>
+          ))}
+        </select>
+        {machines.length === 0 ? <p className="field-err">{text("ticket.noMachines")}</p> : unavailable.machine ? <p className="field-err">{text("ticket.machineElsewhere")}</p> : null}
+      </div>
+      <div className="form-row">
+        <label htmlFor={`${id}-engine`}>{text("chains.engine")}</label>
+        <select
+          className="ui-native-select" data-size="sm"
+          id={`${id}-engine`}
+          value={draft.engine ?? ""}
+          disabled={busy || options.engines.length === 0}
+          onChange={(event) => {
+            const engine = options.engines.find((entry) => entry === event.target.value);
+            if (engine !== undefined) {
+              change(draftWithEngine(draft, engine));
+            }
+          }}
+        >
+          {draft.engine === null ? <option value="" /> : null}
+          {options.engines.map((engine) => (
+            <option key={engine} value={engine}>
+              {marked(text(`engine.${engine}`), unavailable.engine && engine === draft.engine)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="form-row">
+        <label htmlFor={`${id}-model`}>{text("chains.model")}</label>
+        <select className="ui-native-select" data-size="sm" id={`${id}-model`} value={draft.model ?? ""} disabled={busy} onChange={(event) => change(draftWithModel(draft, event.target.value, machines))}>
+          <option value="">{text("ticket.defaultModel")}</option>
+          {options.models.map((model) => (
+            <option key={model} value={model}>
+              {marked(model, unavailable.model && model === draft.model)}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="form-row">
+        <label htmlFor={`${id}-effort`}>{text("chains.effort")}</label>
+        <select className="ui-native-select" data-size="sm" id={`${id}-effort`} value={draft.effort ?? ""} disabled={busy || draft.model === null} onChange={(event) => change(draftWithEffort(draft, event.target.value))}>
+          {draft.effort === null ? <option value="" /> : null}
+          {options.efforts.map((effort) => (
+            <option key={effort} value={effort}>
+              {marked(effort, unavailable.effort && effort === draft.effort)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+});
+
+interface ReassignForm {
+  readonly machines: readonly MachineChoice[];
+  readonly draft: ReassignDraft;
+}
+
 function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly actions: TicketActions; readonly done: () => void }) {
-  const [machines, setMachines] = useState<MachineChoice[] | null>(null);
-  const [draft, setDraft] = useState<ReassignDraft>(() => initialDraft(ticket));
+  const [form, setForm] = useState<ReassignForm | "loading" | "failed">("loading");
   const [sending, setSending] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    void actions.machines().then((found) => {
-      if (alive) {
-        setMachines(found === undefined ? [] : reassignMachines(ticket, found));
+  const latest = useRef(ticket);
+  latest.current = ticket;
+  const opened = useRef(0);
+  const load = useCallback(() => {
+    const request = ++opened.current;
+    setForm("loading");
+    void actions.reassignOptions(latest.current.id).then((found) => {
+      if (request !== opened.current) {
+        return;
       }
+      if (found === undefined) {
+        setForm("failed");
+        return;
+      }
+      const machines = reassignMachines(latest.current, found.machines);
+      setForm({ machines, draft: initialDraft(latest.current, found.choice, machines) });
     });
+  }, [actions]);
+  useEffect(() => {
+    load();
     return () => {
-      alive = false;
+      opened.current += 1;
     };
-  }, [actions, ticket]);
-  const offered = machines ?? [];
-  const options = draftOptions(draft, offered, useHiddenLevels());
-  const change = reassignChange(draft);
-  const id = `reassign-${ticket.id}`;
-  const busy = sending || machines === null;
+  }, [load]);
+  const change = useCallback((draft: ReassignDraft) => setForm((held) => (typeof held === "string" ? held : { ...held, draft })), []);
+  const chosen = typeof form === "string" ? undefined : reassignChange(form.draft, form.machines);
   const submit = async () => {
-    if (change === undefined || sending) {
+    if (chosen === undefined || sending) {
       return;
     }
     setSending(true);
-    const ok = await actions.reassign(ticket.id, change);
+    const ok = await actions.reassign(ticket.id, chosen);
     setSending(false);
     if (ok) {
       done();
@@ -296,68 +376,23 @@ function Reassign({ ticket, actions, done }: { readonly ticket: Ticket; readonly
         void submit();
       }}
     >
-      <div className="wcard-where">
-        <div className="form-row">
-          <label htmlFor={`${id}-machine`}>{text("chains.machine")}</label>
-          <select className="ui-native-select" data-size="sm" id={`${id}-machine`} value={draft.machine ?? ""} disabled={busy} onChange={(event) => setDraft(draftWithMachine(draft, event.target.value, offered))}>
-            {draft.machine === null ? <option value="" /> : null}
-            {options.machines.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+      {form === "loading" ? (
+        <p className="reassign-note" role="status">{text("ticket.reassignLoading")}</p>
+      ) : form === "failed" ? (
+        <div className="reassign-failed">
+          <p className="field-err" role="alert">{text("ticket.reassignLoadFailed")}</p>
+          <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={load}>
+            {text("ticket.reassignRetry")}
+          </button>
         </div>
-        <div className="form-row">
-          <label htmlFor={`${id}-engine`}>{text("chains.engine")}</label>
-          <select
-            className="ui-native-select" data-size="sm"
-            id={`${id}-engine`}
-            value={draft.engine ?? ""}
-            disabled={busy || options.engines.length === 0}
-            onChange={(event) => {
-              const engine = options.engines.find((entry) => entry === event.target.value);
-              if (engine !== undefined) {
-                setDraft(draftWithEngine(draft, engine));
-              }
-            }}
-          >
-            {draft.engine === null ? <option value="" /> : null}
-            {options.engines.map((engine) => (
-              <option key={engine} value={engine}>
-                {text(`engine.${engine}`)}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-row">
-          <label htmlFor={`${id}-model`}>{text("chains.model")}</label>
-          <select className="ui-native-select" data-size="sm" id={`${id}-model`} value={draft.model ?? ""} disabled={busy} onChange={(event) => setDraft(draftWithModel(draft, event.target.value, offered))}>
-            <option value="">{text("ticket.defaultModel")}</option>
-            {options.models.map((model) => (
-              <option key={model} value={model}>
-                {model}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-row">
-          <label htmlFor={`${id}-effort`}>{text("chains.effort")}</label>
-          <select className="ui-native-select" data-size="sm" id={`${id}-effort`} value={draft.effort ?? ""} disabled={busy || draft.model === null} onChange={(event) => setDraft(draftWithEffort(draft, event.target.value))}>
-            {draft.effort === null ? <option value="" /> : null}
-            {options.efforts.map((effort) => (
-              <option key={effort} value={effort}>
-                {effort}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
+      ) : (
+        <ReassignFields id={`reassign-${ticket.id}`} draft={form.draft} machines={form.machines} busy={sending} change={change} />
+      )}
       <div className="panel-actions">
         <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={done} disabled={sending}>
           {text("ticket.cancel")}
         </button>
-        <button className={`ui-button ui-button-variant-default ui-button-size-sm${sending ? " is-busy" : ""}`} type="submit" disabled={busy || change === undefined} aria-busy={sending}>
+        <button className={`ui-button ui-button-variant-default ui-button-size-sm${sending ? " is-busy" : ""}`} type="submit" disabled={sending || chosen === undefined} aria-busy={sending}>
           <Icon name="swap" />
           {text("ticket.reassign")}
         </button>
@@ -381,7 +416,7 @@ function Actions({ ticket, actions }: { readonly ticket: Ticket; readonly action
     return null;
   }
   if (reassigning) {
-    return <Reassign ticket={ticket} actions={actions} done={closeReassign} />;
+    return <Reassign key={ticket.id} ticket={ticket} actions={actions} done={closeReassign} />;
   }
   if (stop === "armed") {
     return (

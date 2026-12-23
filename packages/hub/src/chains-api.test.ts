@@ -8,6 +8,7 @@ import {
   brainToolsPath,
   defaultMachineLoadSettings,
   type MachineReport,
+  ReassignOptions,
   protocolVersion,
   PushPayload,
   ServerMessage,
@@ -747,6 +748,8 @@ describe("start defaults", () => {
     expect((await startCall(running, { body: JSON.stringify({ chains: [1, 2].map((ticket) => ({ ticket, fingerprint: running.chains.cards().find((card) => card.ticket.id === ticket)?.fingerprint })) }) })).status).toBe(202);
     expect(running.tickets.get(2)).toMatchObject({ state: "waiting", engine: "claude" });
     connect(running, "pc", { ...claudeSignedOut, platform: "win32" });
+    const offered = await fetch(`${base(running)}/api/tickets/2/reassign`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
+    expect(ReassignOptions.parse(await offered.json()).choice).toMatchObject({ machine: "pc", engine: "codex" });
     running.tickets.change((writes) => writes.move(1, "verifying"));
     running.tickets.change((writes) => writes.move(1, "merged"));
     await expect.poll(() => running.tickets.get(2)).toMatchObject({ state: "working", machine: "pc", engine: "codex" });
@@ -820,6 +823,26 @@ describe("start defaults", () => {
     connect(running, "pc", machineReport("win32", [reading("claude", "available", clock.now())]));
     await expect.poll(() => running.tickets.get(1)).toMatchObject({ state: "working", engine: "claude", startBlock: null });
     expect(begun).toEqual([1]);
+  });
+
+  it("gives 改派 what a ticket that cannot begin would run with and takes another engine", async () => {
+    const running = await start();
+    await fileIssue(running, "Move the state", "搬动状态");
+    expect((await callBrainTool(running, "choose_defaults", {
+      chains: [{ ticket: "aa", kind: "feature", issues: [{ number: 1, difficulty: "complex" }], reason: task.summary, platform: "windows", ownerEngine: "claude" }],
+    })).isError).toBe(false);
+    const report = machineReport("win32");
+    connect(running, "pc", { ...report, programs: report.programs.filter((program) => program.id !== "claude") });
+    expect((await choiceOnCard(running, 1)).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ state: "waiting", chosenAt: null, machine: null, engine: null });
+    const options = async (ticket: number) => fetch(`${base(running)}/api/tickets/${ticket}/reassign`, { headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }) } });
+    expect((await options(9)).status).toBe(404);
+    const offered = ReassignOptions.parse(await (await options(1)).json());
+    expect(offered.choice).toMatchObject({ engine: "claude" });
+    expect(offered.machines.map((machine) => [machine.name, machine.engines.map((offer) => offer.engine)])).toEqual([["pc", expect.arrayContaining(["codex"])]]);
+    expect((await ownerSend(running, "/api/tickets/1/reassign", { machine: "pc", engine: "codex", model: null, effort: null })).status).toBe(202);
+    expect(running.tickets.get(1)).toMatchObject({ machine: "pc", engine: "codex", chosenBy: { machine: "owner", engine: "owner", model: "default" } });
+    expect(ReassignOptions.parse(await (await options(1)).json()).choice).toBeNull();
   });
 
   it("uses the owner's card overrides and carries them with both pins into a repair", async () => {
