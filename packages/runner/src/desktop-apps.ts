@@ -8,13 +8,19 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProgramId } from "@super-agent2/protocol";
 import { z } from "zod";
+import { gt, valid } from "semver";
 import { macRelease, macVendorProblem, macVendors, type MacRelease } from "./mac-releases.js";
+import { browserHelpers, claudeRoute, storeProducts, storeRoute, unnamedRelease, type WindowsRouteTools } from "./windows-app-routes.js";
+
+export { unnamedRelease };
 
 export type AppSource =
   | { readonly kind: "mac" }
   | { readonly kind: "cask"; readonly brew: string; readonly cask: string }
   | { readonly kind: "winget"; readonly id: string }
   | { readonly kind: "feed"; readonly url: string }
+  | { readonly kind: "store"; readonly productId: string }
+  | { readonly kind: "claude-msix" }
   | { readonly kind: "none" };
 
 export interface DesktopApp {
@@ -27,11 +33,12 @@ export interface DesktopApp {
   readonly location: string;
   readonly executable: string;
   readonly identity: string;
+  readonly appId?: string;
   readonly source: AppSource;
 }
 
 export interface DesktopAppRoute {
-  latest(): Promise<string | null>;
+  latest(): Promise<string | null | typeof unnamedRelease>;
   install(): Promise<void>;
 }
 
@@ -58,7 +65,7 @@ export interface AppSystem {
 
 export const dshuFeed = "https://github.com/Water-Run/deepseek-harness-uncensored/releases/latest/download/";
 const selfUpdating = (name: string) => `${name} updates itself; open it on this machine so that its own updater runs`;
-const storeReason = "The Microsoft Store updates ChatGPT; open the Store's library on this machine to update it now";
+const storeReason = "No confirmed Microsoft Store product for this ChatGPT package; open the Store's library on this machine to update it now";
 const machineWide = (name: string) => `${name} is installed for all users, so updating it needs administrator rights; update it on this machine`;
 const unknownDsh = (publisher: string) => `Unrecognised DeepSeek Harness build${publisher === "" ? "" : ` from ${publisher}`}; update it from its own source`;
 const installTimeout = 30 * 60 * 1000;
@@ -96,7 +103,7 @@ const WindowsInventory = z.object({
     publisher: z.string().nullable().optional(), location: z.string().nullable().optional(), uninstall: z.string().nullable().optional(),
   })).default([]),
   appx: z.array(z.object({
-    name: z.string(), family: z.string(), version: z.string(), signature: z.string(), location: z.string(),
+    name: z.string(), family: z.string(), version: z.string(), signature: z.string(), location: z.string(), appId: z.string().nullable().optional(),
   })).default([]),
   processes: z.array(z.string()).default([]),
 });
@@ -114,7 +121,8 @@ $arp = foreach ($root in 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\U
   }
 }
 $appx = Get-AppxPackage | Where-Object { $_.Name -in @('OpenAI.Codex', 'OpenAI.ChatGPT-Desktop', 'Claude') } | ForEach-Object {
-  [pscustomobject]@{ name = $_.Name; family = $_.PackageFamilyName; version = $_.Version.ToString(); signature = $_.SignatureKind.ToString(); location = [string]$_.InstallLocation }
+  $listed = @((Get-AppxPackageManifest $_).Package.Applications.Application | Where-Object { $_.VisualElements.AppListEntry -ne 'none' })
+  [pscustomobject]@{ name = $_.Name; family = $_.PackageFamilyName; version = $_.Version.ToString(); signature = $_.SignatureKind.ToString(); location = [string]$_.InstallLocation; appId = [string]$listed[0].Id }
 }
 $processes = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -match 'WindowsApps|\\\\Programs\\\\|AnthropicClaude|DeepSeek' } | ForEach-Object { $_.ExecutablePath } | Sort-Object -Unique
 [pscustomobject]@{ arp = @($arp); appx = @($appx); processes = @($processes) } | ConvertTo-Json -Depth 4 -Compress
@@ -134,25 +142,33 @@ const openIn = (processes: readonly string[], folder: string) => {
   return processes.some((path) => path.toLowerCase().startsWith(prefix));
 };
 
+const packagedOpen = (processes: readonly string[], folder: string) =>
+  openIn(processes.filter((path) => !browserHelpers.includes(win32.basename(path).toLowerCase())), folder);
+
 export function classifyWindows(raw: unknown, feedOf: (folder: string) => string | undefined): DesktopApp[] {
   const inventory = WindowsInventory.parse(raw);
   const apps: DesktopApp[] = [];
   const openAi = inventory.appx.find((entry) => /^OpenAI\.(Codex|ChatGPT-Desktop)$/.test(entry.name) && entry.family.endsWith("_2p2nqsd0c76g0"));
   if (openAi !== undefined) {
     const store = openAi.signature === "Store";
+    const productId = store ? storeProducts[openAi.family] : undefined;
     apps.push({
-      program: "codex", name: "ChatGPT", version: openAi.version, open: openIn(inventory.processes, openAi.location),
-      route: store ? "Microsoft Store" : "in-app updater", unsupported: store ? storeReason : selfUpdating("ChatGPT"),
-      location: openAi.location, executable: win32.join(openAi.location, "app", "ChatGPT.exe"), identity: openAi.family, source: { kind: "none" },
+      program: "codex", name: "ChatGPT", version: openAi.version, open: packagedOpen(inventory.processes, openAi.location),
+      route: store ? "Microsoft Store" : "in-app updater",
+      ...(productId === undefined ? { unsupported: store ? storeReason : selfUpdating("ChatGPT") } : {}),
+      location: openAi.location, executable: win32.join(openAi.location, "app", "ChatGPT.exe"), identity: openAi.family,
+      ...(openAi.appId ? { appId: openAi.appId } : {}), source: productId === undefined ? { kind: "none" } : { kind: "store", productId },
     });
   }
   const claude = inventory.appx.find((entry) => entry.name === "Claude" && entry.family === "Claude_pzs8sxrjxfjjc");
   const squirrel = inventory.arp.find((entry) => entry.name === "Claude" && /Anthropic/i.test(entry.publisher ?? ""));
   if (claude !== undefined) {
+    const direct = claude.signature === "Developer";
     apps.push({
-      program: "claude", name: "Claude", version: claude.version, open: openIn(inventory.processes, claude.location),
-      route: "in-app updater", unsupported: selfUpdating("Claude"), location: claude.location, executable: win32.join(claude.location, "app", "claude.exe"),
-      identity: claude.family, source: { kind: "none" },
+      program: "claude", name: "Claude", version: claude.version, open: packagedOpen(inventory.processes, claude.location),
+      route: direct ? "Claude release feed (MSIX)" : "in-app updater", ...(direct ? {} : { unsupported: selfUpdating("Claude") }),
+      location: claude.location, executable: win32.join(claude.location, "app", "claude.exe"),
+      identity: claude.family, ...(claude.appId ? { appId: claude.appId } : {}), source: { kind: direct ? "claude-msix" : "none" },
     });
   } else if (squirrel !== undefined) {
     const folder = folderOf(squirrel) ?? "";
@@ -273,9 +289,9 @@ export function caskVersion(json: string): string | null {
   return version !== undefined && /^\d+(?:\.\d+)*$/.test(version) ? version : null;
 }
 
-async function download(system: AppSystem, url: string, sha512: string | undefined, path: string, redirect: "error" | "follow" = "follow") {
+async function download(system: AppSystem, url: string, path: string, sha512?: string, redirect: "follow" | "error" = "follow") {
   const hash = sha512 === undefined ? undefined : createHash("sha512");
-  const response = await system.fetch(url, { signal: AbortSignal.timeout(installTimeout), redirect });
+  const response = await system.fetch(url, { redirect, signal: AbortSignal.timeout(installTimeout) });
   if (!response.ok || response.body === null) throw new Error(`Download failed (HTTP ${response.status})`);
   await pipeline(response.body, async function* (chunks: AsyncIterable<Uint8Array>) {
     for await (const chunk of chunks) {
@@ -305,6 +321,19 @@ async function swapFolder(location: string, backup: string, replace: () => Promi
 const elevationProblem = (error: unknown) => /sudo|password|administrator|elevat|0x8A150056|access is denied/i.test(String(error))
   ? new Error("The update needs administrator rights; update it on this machine") : error;
 
+export function newerVersion(installed: string, latest: string): boolean {
+  if (valid(installed) && valid(latest)) return gt(latest, installed);
+  const parse = (value: string) => /^\d+(?:\.\d+)*$/.test(value.trim()) ? value.trim().split(".").map(Number) : undefined;
+  const a = parse(installed);
+  const b = parse(latest);
+  if (a === undefined || b === undefined) return false;
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const difference = (b[i] ?? 0) - (a[i] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
+
 export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
   if (system.platform !== "darwin" && system.platform !== "win32") return undefined;
   const mac = system.platform === "darwin";
@@ -316,6 +345,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
   const brewPath = () => ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].find((path) => system.exists(path));
   const brewEnv = { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1", NONINTERACTIVE: "1" };
   let brewUpdated = 0;
+  const adminRefused = new Map<ProgramId, { readonly version: string | null; readonly reason: string }>();
   const detect = async (): Promise<DesktopApp[]> => {
     if (!mac) {
       const output = await powershell(system, inventoryScript);
@@ -327,7 +357,10 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
         const folder = folderOf(entry);
         if (folder !== undefined) feeds.set(folder, feedFromUpdateFile(await readFile(join(folder, "resources", "app-update.yml"), "utf8").catch(() => "")));
       }
-      return classifyWindows(inventory, (folder) => feeds.get(folder));
+      return classifyWindows(inventory, (folder) => feeds.get(folder)).map((app) => {
+        const refused = adminRefused.get(app.program);
+        return refused?.version === app.version ? { ...app, unsupported: refused.reason, source: { kind: "none" as const } } : app;
+      });
     }
     const bundles: MacBundle[] = [];
     for (const folder of ["/Applications", join(system.home, "Applications")]) {
@@ -352,7 +385,8 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
     return classifyMac(bundles, brew, casks, system.arch);
   };
   const stillClosed = async (app: DesktopApp) => {
-    const open = mac ? await macOpen(app.location) : openIn(WindowsInventory.parse({ processes: JSON.parse((await powershell(system,
+    const inUse = app.source.kind === "store" || app.source.kind === "claude-msix" ? packagedOpen : openIn;
+    const open = mac ? await macOpen(app.location) : inUse(WindowsInventory.parse({ processes: JSON.parse((await powershell(system,
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8; @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { $_.ExecutablePath }) | ConvertTo-Json -Compress")) || "[]") as string[] }).processes, app.location);
     if (open) throw new AppReopened(`${app.name} was opened again before the update started`);
   };
@@ -364,7 +398,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
     let recovering = false;
     try {
       const file = join(folder, "download.zip");
-      await download(system, release.url, release.sha512, file, vendor ? "error" : "follow");
+      await download(system, release.url, file, release.sha512, vendor ? "error" : "follow");
       const unpacked = join(folder, "new");
       await system.run("/usr/bin/ditto", ["-x", "-k", file, unpacked], { timeout: installTimeout });
       const bundles = (await readdir(unpacked, { withFileTypes: true })).filter((item) => item.isDirectory() && item.name.endsWith(".app"));
@@ -416,6 +450,16 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
           await installMac(app, release);
         },
       };
+    }
+    if (source.kind === "store" || source.kind === "claude-msix") {
+      const tools: WindowsRouteTools = {
+        system, newer: newerVersion,
+        powershell: (script, env, timeout) => powershell(system, script, timeout, env),
+        download: (url, path) => download(system, url, path, undefined, "error"),
+        stillClosed: (location) => stillClosed({ ...app, location }),
+        needsAdmin: (reason) => { adminRefused.set(app.program, { version: app.version, reason }); },
+      };
+      return source.kind === "store" ? storeRoute(tools, app, source.productId) : claudeRoute(tools, app);
     }
     if (source.kind === "cask") {
       return {
@@ -491,7 +535,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
         const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
         try {
           const file = join(folder, chosen.file);
-          await download(system, `${source.url}${chosen.file}`, chosen.sha512, file);
+          await download(system, `${source.url}${chosen.file}`, file, chosen.sha512);
           const before = await signer(app.executable);
           if (before !== "" && await signer(file) !== before) throw new Error("The installer is not signed by the installed app's publisher");
           await swapFolder(app.location, join(folder, "previous"), async () => {
@@ -539,6 +583,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
     },
     start: async (app) => {
       if (mac) await system.run("/usr/bin/open", [app.location]);
+      else if (app.appId !== undefined) await system.launch("explorer.exe", [`shell:AppsFolder\\${app.identity}!${app.appId}`]);
       else await system.launch(app.executable, []);
     },
   };

@@ -5860,6 +5860,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** Changing the provider before moving a soft machine would put the brain's choice above the owner's.
   Sending work to `dsh` after a missing sign-in would change the cost and quality of work because of one machine's state.
 
+## 2026-12-23 — Update routes for ChatGPT and Claude on Windows (#750)
+
+- **Chosen** — Ask the Microsoft Store to update the one ChatGPT product through `AppInstallManager`.
+  Download Claude's MSIX from the feed its own installer reads, verify it and add it with `Add-AppxPackage`.
+  Keep Claude's older Squirrel installation not updatable.
+- **Why** — On the owner's pc both calls run from a normal user process: the Store search answered with the installed package family, and Claude's feed and package signature matched the installation.
+  winget's `msstore` source reports every version as unknown, and the `store` command line preview could not match installed apps to products.
+  winget's `Anthropic.Claude` package is the Squirrel installer and was older than the installed package.
+  The public Store catalog named an older ChatGPT version than the one the Store had already staged on the machine, so it is not used.
+  The Squirrel update feed asks for the app's device ID, and no such installation was available to verify a route.
+  Chrome starts the extension helper inside each package and keeps it running after the app is closed, so counting it as open would leave the update waiting while Chrome runs.
+- **Other options** — Use winget for both, open each app so that its own updater runs, or read ChatGPT's version from the public catalog.
+
 ## 2026-12-23 — 改派 before a ticket has begun (#752)
 
 - **Chosen** — `GET /api/tickets/<n>/reassign` gives the machines 改派 accepts and, for a waiting ticket whose run the hub has still to choose, the choice it would begin it with.

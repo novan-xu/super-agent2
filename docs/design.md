@@ -2070,7 +2070,18 @@ If the swap fails it restores the previous bundle or reports the retained backup
 On Windows, Antigravity installed for the current user is updated with winget `Google.Antigravity`, which checks the installer's hash; the runner keeps a copy of the folder and restores it unless the new executable has a valid Authenticode signature from the same publisher.
 DeepSeek Harness Uncensored by WaterRun is updated only from the GitHub releases feed named in its own `app-update.yml`; the download must match the feed's SHA-512 checksum, an installed signature must be matched by the download, and the previous version is restored if the installer fails.
 Other DeepSeek Harness builds are reported as unrecognised.
-ChatGPT from the Microsoft Store is updated by the Store, and the Claude package on Windows uses its own updater.
+On Windows, the Store-signed ChatGPT package `OpenAI.Codex_2p2nqsd0c76g0` is updated by asking the Microsoft Store for product `9PLM9XGG6VKS` alone, through `AppInstallManager`, with forced app restarts turned off.
+The Store says whether an update is waiting but not its version, so the page shows only the installed version until the update is done.
+The Claude package `Claude_pzs8sxrjxfjjc` is updated from the feed Claude's own installer reads, `https://api.anthropic.com/api/desktop/win32/<arch>/msix/latest`, which must name a package on `downloads.claude.ai`.
+The runner adds the download with `Add-AppxPackage` only when its signature is valid and its name, publisher, architecture and newer version match the installed package.
+Both routes succeed only if the package family still has the same publisher and signature kind and a higher version than the one detected, which also counts a package Windows registered as the app closed.
+Windows replaces a package as one transaction, so a failed or refused update leaves the old version installed and working.
+Neither route raises an administrator or Store sign-in prompt; a refusal or a Store error is reported as the failure's reason.
+If Windows asks for administrator rights to replace the system service in Claude's package, the app is reported as not updatable for that installed version, until the runner restarts.
+The browser extension helpers `chrome-native-host.exe` and `extension-host.exe` do not count as the app being open, and the runner stops them before it replaces the package.
+It stops neither while any other process of the package is running.
+A packaged app is reopened by its application ID, because its installation folder changes with every version.
+On Windows, other ChatGPT packages and Claude's older per-user (Squirrel) installation update through their own updater or the Store.
 On Windows an app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
 An open app is left running and shows that its update is waiting for it to close; the runner looks again every five minutes and updates it once it has closed.
 By default the automatic pass and that recheck also ask an open app to quit, update it and open it again when nobody is using the machine: no keyboard or mouse input for 30 minutes and no worker running.

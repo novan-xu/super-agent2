@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultProgramAutoUpdate, machineChoices, type MachineStatus, type ProgramAutoUpdate, type ProgramReport } from "@super-agent2/protocol";
 import { createProgramUpdater, newer, newerVersion, npmPackageFor, systemProgramUpdateSteps } from "./program-update.js";
-import { AppReopened, type DesktopApp, type DesktopApps } from "./desktop-apps.js";
+import { AppReopened, type DesktopApp, type DesktopApps, unnamedRelease } from "./desktop-apps.js";
 import type { Attendance } from "./attendance.js";
 import { type ProgramHistory, programHistoryFile } from "./program-history.js";
 import type { Prober } from "./programs.js";
@@ -274,6 +274,30 @@ describe("program updates", () => {
     program = { ...program, path: join(home, "standalone") };
     await updater.detect();
     expect(cli()).toMatchObject({ state: "unchecked", route: null });
+    await updater.close();
+  });
+
+  it("waits for and installs an update whose version the source does not name", async () => {
+    let app: DesktopApp = {
+      program: "codex", name: "ChatGPT", version: "26.1", open: true, route: "Microsoft Store", location: "/apps/chatgpt", executable: "/apps/chatgpt", identity: "chatgpt", source: { kind: "store", productId: "x" },
+    };
+    const updater = createProgramUpdater({
+      busy: () => 0, report: () => [], changed: () => undefined, lock: () => undefined, log: () => undefined,
+      reprobe: async () => undefined, steps: { check: async () => undefined }, waitingMilliseconds: 60_000,
+      apps: {
+        detect: async () => [app],
+        route: () => ({ latest: async () => unnamedRelease, install: async () => { app = { ...app, version: "26.2" }; } }),
+        quit: async () => true,
+        start: async () => undefined,
+      },
+    });
+    updater.request("00000000-0000-4000-8000-000000000005");
+    await updater.settled();
+    expect(updater.report().entries[0]).toMatchObject({ state: "waiting", version: "26.1", available: null });
+    app = { ...app, open: false };
+    await updater.detect();
+    await updater.settled();
+    expect(updater.report().entries[0]).toMatchObject({ state: "updated", version: "26.2", available: "26.2", reason: null });
     await updater.close();
   });
 

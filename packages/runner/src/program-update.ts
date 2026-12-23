@@ -5,9 +5,11 @@ import { selfUpdateFor } from "./program-update-self.js";
 import { gt, valid } from "semver";
 import { defaultProgramAutoUpdate, type ProgramAutoUpdate, programCheckHours, type ProgramId, type ProgramReport, type ProgramUpdateChange, type ProgramUpdated, type ProgramUpdateEntry, type ProgramUpdates } from "@super-agent2/protocol";
 import { type Attendance, unknownAttendance } from "./attendance.js";
-import { AppReopened, type DesktopApp, type DesktopApps } from "./desktop-apps.js";
+import { AppReopened, type DesktopApp, type DesktopApps, newerVersion, unnamedRelease } from "./desktop-apps.js";
 import type { ProgramHistoryStore } from "./program-history.js";
 import type { Prober } from "./programs.js";
+
+export { newerVersion };
 
 const packages: Partial<Record<ProgramId, string>> = { codex: "@openai/codex", claude: "@anthropic-ai/claude-code", dsh: "@deepseek-ai/dsh" };
 
@@ -337,18 +339,19 @@ export function createProgramUpdater(options: {
       return false;
     }
     settle("app", app.program, { state: "updating", at: null });
-    let latest: string | null;
+    let release: Awaited<ReturnType<typeof route.latest>>;
     try {
-      latest = await route.latest();
+      release = await route.latest();
     } catch (error) {
       settle("app", app.program, { state: "failed", reason: `Could not check for an update: ${shortError(error)}` });
       return false;
     }
-    if (latest === null) {
+    if (release === null) {
       settle("app", app.program, { state: "unsupported", reason: "The update source did not name a version" });
       return false;
     }
-    if (app.version !== null && !newerVersion(app.version, latest)) {
+    const latest = release === unnamedRelease ? null : release;
+    if (latest !== null && app.version !== null && !newerVersion(app.version, latest)) {
       settle("app", app.program, { state: "current", available: latest });
       return false;
     }
@@ -369,7 +372,7 @@ export function createProgramUpdater(options: {
       refusedAt.delete(app.program);
       reopen = true;
     }
-    options.log(`Updating ${app.name} from ${app.version ?? "unknown"} to ${latest} through ${app.route ?? "its route"}`);
+    options.log(`Updating ${app.name} from ${app.version ?? "unknown"} to ${latest ?? "the newer version"} through ${app.route ?? "its route"}`);
     try {
       await route.install();
       detected = await apps.detect().catch(() => detected);
@@ -377,7 +380,7 @@ export function createProgramUpdater(options: {
       const version = detected.find((item) => item.program === app.program)?.version ?? null;
       options.log(`Updated ${app.name} to ${version ?? "unknown"}`);
       recordUpdate("app", app.program, app.name, app.version, version, automatic);
-      settle("app", app.program, { state: "updated", version, available: latest });
+      settle("app", app.program, { state: "updated", version, available: latest ?? version });
       return true;
     } catch (error) {
       if (error instanceof AppReopened) {
@@ -540,17 +543,4 @@ export function createProgramUpdater(options: {
       }
     },
   };
-}
-
-export function newerVersion(installed: string, latest: string): boolean {
-  if (valid(installed) && valid(latest)) return newer(installed, latest);
-  const parse = (value: string) => /^\d+(?:\.\d+)*$/.test(value.trim()) ? value.trim().split(".").map(Number) : undefined;
-  const a = parse(installed);
-  const b = parse(latest);
-  if (a === undefined || b === undefined) return false;
-  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
-    const difference = (b[i] ?? 0) - (a[i] ?? 0);
-    if (difference !== 0) return difference > 0;
-  }
-  return false;
 }
