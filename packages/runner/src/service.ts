@@ -18,6 +18,7 @@ import { createLoadSampler, loadChanged, loadSampleInterval } from "./machine-lo
 import { inspectPrograms, type Prober, programDefinitions, systemProber } from "./programs.js";
 import { createProbeLog, describeProbe, retryBaseMilliseconds, retryDelay, settlePrograms } from "./program-registry.js";
 import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps } from "./program-update.js";
+import { createDesktopApps, type DesktopApps, systemAppSystem } from "./desktop-apps.js";
 import { createUpdater, systemSteps, type Updater, type UpdateSteps } from "./update.js";
 import { createCleanup } from "./cleanup-schedule.js";
 import type { CleanupSystem } from "./cleanup-system.js";
@@ -50,6 +51,7 @@ export interface RunnerServiceOptions {
   readonly confirmed?: () => void;
   readonly updateSteps?: UpdateSteps;
   readonly programUpdateSteps?: ProgramUpdateSteps;
+  readonly desktopApps?: DesktopApps | null;
   readonly phone?: Pick<PhoneAdmissionOptions, "groups" | "listen">;
   readonly pathProbe?: PathProbe;
   readonly probeTimeout?: number;
@@ -233,6 +235,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     ...(penLocation(platform, options.environment) ? { pen: true as const } : {}),
     ...(programsProbe === undefined ? {} : { programsProbe }),
     updatingPrograms,
+    ...(programUpdater === undefined ? {} : { programUpdates: programUpdater.report() }),
     storage: cleanup ? { ...storageReport, cleanup: cleanup.report() } : storageReport,
     ...(platform === "android" ? {} : {
       allowanceRequests: true as const,
@@ -289,6 +292,11 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     }),
     readAllowance: (request) => requestAllowance(request),
     refreshPrograms: (id) => requestPrograms(id),
+    updatePrograms: (request) => {
+      if (closed) return;
+      log(`Updating programs as the owner asked${request.quit === undefined ? "" : `, quitting ${request.quit.join(", ")} first`}`);
+      programUpdater?.request(request.id, request.quit);
+    },
     report,
     check: (request) => {
       if (phone && request.type === "check.run") {
@@ -380,22 +388,31 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     link.update();
   };
   let flushPrograms: () => void = () => undefined;
-  if (!phone && options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0") {
-    programUpdater = createProgramUpdater({
-      steps: options.programUpdateSteps ?? systemProgramUpdateSteps(prober),
-      busy: () => busy() + (chat.busy() || cleaning() || probing ? 1 : 0),
-      report: () => programs,
-      publish: (reports) => { programs = reports; link.update(); },
-      reprobe: () => probe("after a program update"),
-      lock: (active) => {
-        updatingPrograms = active;
-        link.update();
-        if (!active) for (const message of queued.splice(0)) works.receive(message);
-        if (!active) { updater?.changed(); flushPrograms(); }
-      },
-      log,
-    });
-  }
+  let reportSoon = false;
+  const desktopApps = options.desktopApps !== undefined ? options.desktopApps ?? undefined
+    : phone || options.prober !== undefined ? undefined : createDesktopApps(systemAppSystem(options.environment));
+  programUpdater = createProgramUpdater({
+    steps: options.programUpdateSteps ?? systemProgramUpdateSteps(prober),
+    ...(desktopApps === undefined ? {} : { apps: desktopApps }),
+    automatic: !phone && options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0",
+    ...(phone ? { unsupported: "Android runners do not update programs; update them in Termux" } : {}),
+    now,
+    busy: () => busy() + (chat.busy() || cleaning() || probing ? 1 : 0),
+    report: () => programs,
+    changed: () => {
+      if (reportSoon) return;
+      reportSoon = true;
+      queueMicrotask(() => { reportSoon = false; link.update(); });
+    },
+    reprobe: () => probe("after a program update"),
+    lock: (active) => {
+      updatingPrograms = active;
+      link.update();
+      if (!active) for (const message of queued.splice(0)) works.receive(message);
+      if (!active) { updater?.changed(); flushPrograms(); }
+    },
+    log,
+  });
   if (!onBattery()) link.start();
   const sampleLoad = phone ? undefined : options.sampleLoad ?? createLoadSampler({ platform });
   let readingLoad = false;
@@ -425,7 +442,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     probeLog.write(`Could not list the programs: ${message}`);
     log(`Could not list the programs: ${message}`);
   };
-  const probed = onBattery() ? Promise.resolve() : probe("runner start").then(() => programUpdater?.check()).catch((error: unknown) => {
+  const probed = onBattery() ? Promise.resolve() : probe("runner start").then(() => { programUpdater?.check(); void programUpdater?.detect(); }).catch((error: unknown) => {
     failed(error);
     scheduleRetry(true);
   });
@@ -440,7 +457,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       return;
     }
     probing = true;
-    void probe(reason).then(() => programUpdater?.check()).catch((error: unknown) => {
+    void probe(reason).then(() => { programUpdater?.check(); void programUpdater?.detect(); }).catch((error: unknown) => {
       failed(error);
       scheduleRetry(true);
     }).finally(() => {

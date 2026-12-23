@@ -2,7 +2,7 @@ import {
   BrainChoice, brainOffers, AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineEngine, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
-  ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
+  ModuleLibraryChange, ModulePromote, ProgramUpdateRequest, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId, SidebarOrder,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
   TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
@@ -430,6 +430,20 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     const name = MachineName.safeParse(machine);
     if (!name.success) return bad();
     return runners?.setStorage(name.data, given) ? ok(given) : missing();
+  });
+
+  const programUpdates = routeTarget("/api/program-updates");
+  routes.push({
+    method: "POST", path: "/api/program-updates", access: "origin-json", limit: undefined, ignoreBody: false, emptyBody: false, adapter: undefined,
+    enabled: () => runners !== undefined, match: programUpdates.match,
+    run: async (_, raw, context) => {
+      if (context.source !== "page" || runners === undefined) return refusal(403, "forbidden");
+      const given = ProgramUpdateRequest.safeParse(raw);
+      if (!given.success) return bad();
+      const { machine, quit } = given.data;
+      if (machine !== undefined && !runners.statuses().some((status) => status.name === machine)) return missing();
+      return ok({ machines: runners.updatePrograms(machine, quit).map(({ name, status }) => ({ name, status })) });
+    },
   });
 
   const scaffold = (target: { readonly id: string; readonly name: string; readonly path: string; readonly machines: readonly string[] | null; readonly workstreams?: LocalWorkstream[] }) =>
