@@ -236,6 +236,7 @@ a.back:hover { text-decoration: none; }
 .decisions { margin-bottom: var(--space-6); }
 .decisions .decision-list { display: grid; gap: var(--space-2); }
 .ticket-page .dhead h2 { font-weight: 500; }
+.ticket-page .dhead .badge-mono { height: auto; min-height: 22px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .ticket-page .panel { border-color: transparent; border-radius: var(--radius-card); background: var(--surface); }
 .ticket-page .panel-sec h3 { font-size: var(--text-sm); font-weight: 500; letter-spacing: normal; }
 .ticket-page .tl { grid-template-columns: var(--icon-md) minmax(0, 1fr); gap: var(--space-2); }
