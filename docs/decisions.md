@@ -5832,6 +5832,20 @@ Assuming a valid account from the installed executable could route a job to a si
   Writing to the previewed topic as soon as the slider moves could change the wrong conversation.
   A startup-only catalog would miss changes to the signed-in account's models.
 
+## 2026-12-23 — Automatic desktop app updates (#748)
+
+- **Chosen** — Include desktop apps with an update route in the automatic pass, and quit, update and reopen an open app after 30 minutes without keyboard or mouse input while no worker runs.
+  Keep the switches and the open-app choice as global hub settings, and hold a runner's first automatic pass until it has received them.
+  Pause automatic updates of CLIs and apps while a desktop machine runs on battery.
+  Ask an app that refused to quit again only after six hours.
+- **Why** — Apps such as ChatGPT and Claude are usually left open, so waiting for them to close would rarely update them.
+  A runner restarts with each hub release, and acting on defaults before the settings arrive would ignore a switch the owner had turned off.
+  A large download or an interrupted installation is a poor use of a battery.
+  Repeated quit requests would stack up save prompts in front of a returning owner.
+- **Other options** — Always wait until an app is closed, which remains available as a setting.
+  Settings per machine can be added later if one machine needs a different rule.
+  An unread idle time could count as idle, but that could close an app in use.
+
 ## 2026-12-23 — 改派 before a ticket has begun (#752)
 
 - **Chosen** — `GET /api/tickets/<n>/reassign` gives the machines 改派 accepts and, for a waiting ticket with no chosen run, the choice the hub would begin it with.

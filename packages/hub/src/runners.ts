@@ -2,8 +2,10 @@ import { randomUUID } from "node:crypto";
 import {
   type AllowanceReading,
   type ProgramId,
+  type ProgramAutoUpdate,
   type ProgramUpdateOutcome,
   defaultMachineLoadSettings,
+  defaultProgramAutoUpdate,
   type MachineReply, type MachineRequest,
   type CancelCheck,
   type CheckReply,
@@ -81,6 +83,7 @@ export interface Runners {
   scaffold(machine: string, project: ScaffoldTarget): Promise<ScaffoldResult | undefined>;
   changeProject(machine: string, project: LocalProjectTarget, change: LocalProjectChangeRequest): Promise<ProjectChangeResult | undefined>;
   setLoadSettings(settings: MachineLoadSettings): void;
+  setProgramAutoUpdate(settings: ProgramAutoUpdate): void;
   heavyJobs(): number;
   admit(identity: Identity, token: string | undefined): Machine | undefined;
   admitLocal(token: string | undefined): Machine | undefined;
@@ -118,6 +121,7 @@ export function createRunners(options: RunnersOptions): Runners {
   const { machines } = options;
   const links = new Map<string, Link>();
   let loadSettings = defaultMachineLoadSettings;
+  let autoUpdate = defaultProgramAutoUpdate;
   const refreshes = new Map<string, { name: string; finish: (report?: MachineReport) => void }>();
   let work: WorkLink | undefined;
   let checks: ((machine: string, message: CheckReply) => void) | undefined;
@@ -134,6 +138,9 @@ export function createRunners(options: RunnersOptions): Runners {
     if (storage.cleanup) Object.assign(supported, { cleanupEnabled, cleanupGiB });
     if (storage.repositoryLocations && repositoryLocations) supported.repositoryLocations = repositoryLocations;
     link.connection.send({ type: "storage.set", settings: supported });
+  };
+  const sendAutoUpdate = (link: Link) => {
+    if (link.report?.programUpdates?.automatic !== undefined) link.connection.send({ type: "programs.auto", settings: { ...autoUpdate } });
   };
   const unsupportedLocation = (name: string, repository: string) =>
     links.get(name)?.report?.storage?.repositoryLocations === undefined &&
@@ -347,6 +354,11 @@ export function createRunners(options: RunnersOptions): Runners {
       }
       announce();
     },
+    setProgramAutoUpdate: (settings) => {
+      if (JSON.stringify(settings) === JSON.stringify(autoUpdate)) return;
+      autoUpdate = settings;
+      for (const link of links.values()) sendAutoUpdate(link);
+    },
     heavyJobs: () => loadSettings.heavyJobs,
     scaffold: (machine, project) => {
       const link = links.get(machine);
@@ -459,6 +471,7 @@ export function createRunners(options: RunnersOptions): Runners {
               connection.send({ type: "welcome", protocol: protocolVersion, name: machine.name, ...(options.version === undefined ? {} : { version: options.version }) });
               sendStorage(link, machines.active(machine.name)?.storage ?? {});
               link.connection.send(limitsOf(loadSettings));
+              sendAutoUpdate(link);
               sendProjects(link);
             }
             if (report.platform === "darwin" || report.platform === "win32") {

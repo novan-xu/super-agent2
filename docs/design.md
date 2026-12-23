@@ -2004,14 +2004,23 @@ It invokes the vendor updater for these three, verifies that the resulting versi
 The vendor updater is checked while idle even when no new version is available.
 Installed programs are updated whether or not they are signed in.
 Installations without a verified safe updater are reported with their path; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
-Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
+The automatic pass runs at startup and every six hours, covers the CLIs and the desktop apps that have an update route, and starts only while no worker runs.
+On macOS and Windows it waits for external power when the machine runs on battery, looking again every five minutes.
+In 设置 → 机器, 自动更新 has one switch for the CLIs and one for the desktop apps, both on by default, and the choice for open desktop apps.
+The hub stores these settings and sends them to each runner in a `programs.auto` message after the welcome and again when they change, so a change takes effect without restarting a runner.
+A runner holds its first automatic pass until the settings arrive, so that a switch turned off while it was away is respected.
+A runner that reports no `automatic` part in `programUpdates` predates the settings, receives no message and keeps its old behaviour.
+The brain changes the same settings with the `auto_update` action of `hub_settings` and reads them as `programAutoUpdate` in the settings section of `read_hub_state`.
+Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to turn all automatic updates off on a machine regardless of the settings; the page reports the override.
 The machine report carries `programUpdates`: the state of the last update run, the latest owner request and the last finished one, and one entry per installed CLI or desktop app.
 Each entry names the kind, vendor, installed and available version, route, whether an app is open, and one state: not checked, up to date, queued, updating, updated, failed, not updatable or waiting for the app to close, with a short reason for the last three.
-The automatic check records its results there too, so a failed automatic update stays visible.
+The automatic check records its results there too, so a failed automatic update stays visible, and a successful one sends no push notification.
+Each entry keeps its last version change with the time and whether it was automatic or requested, and the report carries the time of the last automatic check and what it changed.
+The runner keeps both in `program-updates.json` in its folder, so they survive a restart.
 
 In 设置 → 机器, 全部更新 asks every online machine to update now, and 更新 on a machine page asks that machine.
 The hub sends `programs.update` to each reachable runner at once and answers per machine with sent, offline or outdated.
-An offline machine is not queued, because the automatic updater covers its CLIs when it is back.
+An offline machine is not queued, because the automatic updater checks its programs when it is back.
 A runner without `programUpdates` in its report predates the request, and the page says its runner must be updated first.
 The runner applies an owner request even when automatic updates are disabled.
 A busy machine shows the request as queued and starts it after its work ends; running work is never interrupted.
@@ -2020,7 +2029,7 @@ Android runners answer with every CLI marked not updatable, because updates in T
 The brain uses the `update_programs` action of `hub_settings` with an optional machine when the owner asks in the current message; it waits up to 45 seconds and reports each machine and program, and `read_hub_state` with the settings section shows the states later.
 
 On macOS and Windows the runner also lists the ChatGPT, Claude, Antigravity and DeepSeek Harness desktop apps it finds, with their version and whether they are open.
-It detects them read-only at each program check and during an update, and never installs an app that is missing or updates apps in the background.
+It detects them read-only at each program check and during an update, and never installs an app that is missing.
 An app is identified by its bundle identifier on macOS and by its package family or uninstall entry and publisher on Windows.
 On macOS, an app that Homebrew installed as a cask is updated with `brew upgrade --cask --greedy` when the cask offers a newer version than the installed bundle; Homebrew verifies the download checksum, the runner keeps a copy of the bundle, and it restores the copy unless the new bundle passes `codesign --verify` with the same team as before.
 On Windows, Antigravity installed for the current user is updated with winget `Google.Antigravity`, which checks the installer's hash; the runner keeps a copy of the folder and restores it unless the new executable has a valid Authenticode signature from the same publisher.
@@ -2029,6 +2038,10 @@ Another app with the DeepSeek Harness name is reported as an unrecognised build.
 ChatGPT from the Microsoft Store is updated by the Store, and ChatGPT, Claude and Antigravity installed outside Homebrew on macOS, like the Claude package on Windows, update through their own updater, so the page asks the owner to open them on that machine.
 An app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
 An open app is left running and shows that its update is waiting for it to close; the runner looks again every five minutes and updates it once it has closed.
+By default the automatic pass and that recheck also ask an open app to quit, update it and open it again when nobody is using the machine: no keyboard or mouse input for 30 minutes and no worker running.
+The runner reads the time since the last input from `HIDIdleTime` on macOS and `GetLastInputInfo` on Windows, reads it again right before asking, and leaves the app alone when the time cannot be read.
+An app that does not quit keeps running, and the automatic pass does not ask it again for six hours.
+The owner can choose another idle time, or to always wait until the app is closed, which protects an app's own long tasks because the runner cannot tell whether an app is busy.
 退出并更新 asks for confirmation, asks the app to quit normally, updates it and opens it again; if the app does not quit within a minute it stays running and the page says so.
 
 For desktop work that needs an Android phone over USB, set `phone: true` on an issue, task, chain or defaults statement, or include `phone` in a flow agent's requirements.
