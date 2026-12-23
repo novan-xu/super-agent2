@@ -67,7 +67,7 @@ import type { createFollowUps } from "./follow-ups.js";
 import type { MemoryService } from "./memories.js";
 import { memoryCall, memoryDefinitions } from "./memory-tools.js";
 import { topicCall, topicDefinitions } from "./topic-tools.js";
-import { allowanceReport, chainProgress, choiceText, clip, commandReport, reportPage, tail, commandSummary, decisionLine, pinText, decisionReport, programsProbeNote, programUpdatesReport, repairReport, repairLines, ticketLine, ticketReport, waitedLine } from "./reports.js";
+import { allowanceReport, chainProgress, choiceText, clip, commandReport, reportPage, tail, commandSummary, decisionLine, pinText, decisionReport, programsProbeNote, repairReport, repairLines, ticketLine, ticketReport, waitedLine } from "./reports.js";
 import { TicketError, type TicketService } from "./tickets.js";
 import { type TicketTurn, TicketWriteRefused } from "./ticket-versions.js";
 import type { LocalProjects } from "./local-projects.js";
@@ -521,22 +521,6 @@ function defaultsDefinitions() {
       title: "Recheck worker programs",
       description: "Reprobe worker programs on the named machine or all machines. Report offline machines and timeouts to the owner.",
       inputSchema: { type: "object", properties: { machine: { type: "string", minLength: 1 } }, additionalProperties: false },
-    },
-    {
-      name: "update_machines",
-      title: "Update worker CLIs and desktop apps",
-      description: [
-        "With ownerRequested, update the CLIs and installed desktop apps of the named machine or all machines, wait up to 45 s and report each program's state. Set ownerRequested only when the owner asks for the update in the current message.",
-        "Without ownerRequested, read the latest update states only. Busy machines update after their work ends; open apps wait until the owner closes them or uses 退出并更新 in 设置 → 机器.",
-      ].join(" "),
-      inputSchema: {
-        type: "object",
-        properties: {
-          machine: { type: "string", minLength: 1 },
-          ownerRequested: { type: "boolean", const: true, description: "Set only when the owner asks in the current message to update." },
-        },
-        additionalProperties: false,
-      },
     },
     {
       name: "choose_defaults",
@@ -1014,8 +998,6 @@ function heldText(command: CommandRecord): string {
     "You will be told the outcome in this conversation once the owner has answered.",
   ].join("\n");
 }
-
-export const updateWaitMilliseconds = 45_000;
 
 export function createToolServer(options: ToolServerOptions): ToolServer {
   const { commands, conversations } = options;
@@ -1903,24 +1885,6 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       const result = ownerTurn(conversation, turn, aborted) ? options.transferTools.call(name, args)
         : { text: "Transfer tools require the owner's request in an active turn.", isError: true };
       return { status: 200, body: resultBody(id, { content: [{ type: "text", text: result.text }], isError: result.isError }) };
-    }
-    if (name === "update_machines" && options.tickets?.runners !== undefined) {
-      const runners = options.tickets.runners;
-      const reply = (text: string, isError = false): ToolReply =>
-        ({ status: 200, body: resultBody(id, { content: [{ type: "text", text: clip(text, 60_000) }], isError }) });
-      const given = z.strictObject({ machine: z.string().trim().min(1).optional(), ownerRequested: z.literal(true).optional() }).safeParse(args);
-      if (!given.success) return reply(`The arguments are not valid: ${z.prettifyError(given.error)}`, true);
-      const { machine, ownerRequested } = given.data;
-      const known = runners.statuses();
-      if (machine !== undefined && !known.some((status) => status.name === machine)) return reply(`${machine}: no such machine.`, true);
-      if (ownerRequested !== true) {
-        return reply(programUpdatesReport(known.filter((status) => machine === undefined || status.name === machine)
-          .map((status) => ({ name: status.name, ...(status.report === null ? {} : { report: status.report }), ...(status.online ? {} : { status: "offline" as const }) }))));
-      }
-      if (conversation === undefined || turn === undefined || !ownerTurn(conversation, turn, aborted)) return reply("Starting an update requires an active owner turn.", true);
-      const sent = runners.updatePrograms(machine);
-      const settledResults = await runners.settledUpdates(sent, updateWaitMilliseconds);
-      return reply(programUpdatesReport(sent.map((outcome, index) => ({ ...outcome, ...settledResults[index] }))));
     }
     if (name === "hand_off_to_peer" && options.handoffs !== undefined && options.tickets !== undefined) {
       const reply = (text: string, isError: boolean): ToolReply =>

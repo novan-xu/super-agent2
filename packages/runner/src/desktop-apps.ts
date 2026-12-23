@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createWriteStream, existsSync } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProgramId } from "@super-agent2/protocol";
@@ -122,7 +122,7 @@ const powershell = (system: AppSystem, script: string, timeout = 60_000, env?: R
 function folderOf(entry: { readonly location?: string | null; readonly uninstall?: string | null }): string | undefined {
   if (entry.location) return entry.location.replace(/[\\/]+$/, "");
   const quoted = /^"([^"]+)"/.exec(entry.uninstall ?? "")?.[1] ?? /^(\S+\.exe)/i.exec(entry.uninstall ?? "")?.[1];
-  return quoted === undefined ? undefined : dirname(quoted);
+  return quoted === undefined ? undefined : win32.dirname(quoted);
 }
 
 const openIn = (processes: readonly string[], folder: string) => {
@@ -139,7 +139,7 @@ export function classifyWindows(raw: unknown, feedOf: (folder: string) => string
     apps.push({
       program: "codex", name: "ChatGPT", version: openAi.version, open: openIn(inventory.processes, openAi.location),
       route: store ? "Microsoft Store" : "in-app updater", unsupported: store ? storeReason : selfUpdating("ChatGPT"),
-      location: openAi.location, executable: join(openAi.location, "app", "ChatGPT.exe"), identity: openAi.family, source: { kind: "none" },
+      location: openAi.location, executable: win32.join(openAi.location, "app", "ChatGPT.exe"), identity: openAi.family, source: { kind: "none" },
     });
   }
   const claude = inventory.appx.find((entry) => entry.name === "Claude" && entry.family === "Claude_pzs8sxrjxfjjc");
@@ -147,14 +147,14 @@ export function classifyWindows(raw: unknown, feedOf: (folder: string) => string
   if (claude !== undefined) {
     apps.push({
       program: "claude", name: "Claude", version: claude.version, open: openIn(inventory.processes, claude.location),
-      route: "in-app updater", unsupported: selfUpdating("Claude"), location: claude.location, executable: join(claude.location, "app", "claude.exe"),
+      route: "in-app updater", unsupported: selfUpdating("Claude"), location: claude.location, executable: win32.join(claude.location, "app", "claude.exe"),
       identity: claude.family, source: { kind: "none" },
     });
   } else if (squirrel !== undefined) {
     const folder = folderOf(squirrel) ?? "";
     apps.push({
       program: "claude", name: "Claude", version: squirrel.version ?? null, open: folder !== "" && openIn(inventory.processes, folder),
-      route: "in-app updater", unsupported: selfUpdating("Claude"), location: folder, executable: join(folder, "claude.exe"), identity: squirrel.key, source: { kind: "none" },
+      route: "in-app updater", unsupported: selfUpdating("Claude"), location: folder, executable: win32.join(folder, "claude.exe"), identity: squirrel.key, source: { kind: "none" },
     });
   }
   const antigravity = inventory.arp.find((entry) => /^Antigravity\b/.test(entry.name) && (entry.publisher ?? "") === "Google");
@@ -164,7 +164,7 @@ export function classifyWindows(raw: unknown, feedOf: (folder: string) => string
     apps.push({
       program: "antigravity", name: "Antigravity", version: antigravity.version ?? null, open: folder !== "" && openIn(inventory.processes, folder),
       route: user ? "winget Google.Antigravity" : "winget Google.Antigravity (all users)", ...(user ? {} : { unsupported: machineWide("Antigravity") }),
-      location: folder, executable: join(folder, "Antigravity.exe"), identity: antigravity.key, source: user ? { kind: "winget", id: "Google.Antigravity" } : { kind: "none" },
+      location: folder, executable: win32.join(folder, "Antigravity.exe"), identity: antigravity.key, source: user ? { kind: "winget", id: "Google.Antigravity" } : { kind: "none" },
     });
   }
   const harness = inventory.arp.filter((entry) => /DeepSeek Harness/i.test(entry.name));
@@ -179,7 +179,7 @@ export function classifyWindows(raw: unknown, feedOf: (folder: string) => string
     apps.push({
       program: "dsh", name: dshu.name, version: dshu.version ?? null, open: folder !== "" && openIn(inventory.processes, folder),
       route: known ? "GitHub releases (Water-Run)" : null, ...(reason === undefined ? {} : { unsupported: reason }),
-      location: folder, executable: join(folder, `${dshu.name}.exe`), identity: dshu.key, source: reason === undefined ? { kind: "feed", url: dshuFeed } : { kind: "none" },
+      location: folder, executable: win32.join(folder, `${dshu.name}.exe`), identity: dshu.key, source: reason === undefined ? { kind: "feed", url: dshuFeed } : { kind: "none" },
     });
   }
   return apps;

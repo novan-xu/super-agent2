@@ -381,15 +381,14 @@ const updateWords = {
   failed: "failed", unsupported: "not updatable here", waiting: "update waiting for the app to close",
 } as const;
 
-export function programUpdatesReport(results: readonly { readonly name: string; readonly status?: ProgramUpdateOutcome["status"]; readonly report?: MachineReport; readonly finished?: boolean }[]): string {
+export function programUpdatesReport(results: readonly { readonly name: string; readonly status: ProgramUpdateOutcome["status"]; readonly report?: MachineReport; readonly finished: boolean }[]): string {
   if (results.length === 0) return "No machines are registered.";
   return results.map(({ name, status, report, finished }) => {
     if (status === "offline") return `${name}: offline, not updated; its runner updates its CLIs by itself once it is back.`;
     if (status === "outdated") return `${name}: its runner is too old to update on request; update the runner first.`;
     const updates = report?.programUpdates;
     if (updates === undefined) return `${name}: no update states reported.`;
-    const head = status === undefined ? `${name}: ${updates.state === "idle" ? "idle" : updates.state}`
-      : finished ? `${name}: finished` : `${name}: still ${updates.state === "queued" ? "queued until the running work ends" : "running"}; read the states again later with update_machines without ownerRequested`;
+    const head = finished ? `${name}: finished` : `${name}: still ${updates.state === "queued" ? "queued until the running work ends" : "running"}; read the states again later with read_hub_state settings`;
     const lines = updates.entries.map((entry) => {
       const versions = entry.version === null ? "" : ` ${entry.version}${entry.available !== null && entry.available !== entry.version ? ` (available ${entry.available})` : ""}`;
       return `- ${entry.name} (${entry.kind === "app" ? "desktop app" : "CLI"}${entry.open ? ", open" : ""})${versions}: ${updateWords[entry.state]}${entry.route === null ? "" : `, via ${entry.route}`}${entry.reason === null ? "" : `, ${entry.reason}`}`;

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AttachmentUpload, brainToolsPath, conversationHeader, defaultMachineLoadSettings, EntryResponse, scheduleDefinition, ticketReference, turnHeader, type RunningTurn } from "@super-agent2/protocol";
+import { AttachmentUpload, brainToolsPath, conversationHeader, defaultMachineLoadSettings, EntryResponse, type HubToRunner, type MachineReport, protocolVersion, scheduleDefinition, ticketReference, turnHeader, type ProgramUpdates, type RunningTurn } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
@@ -174,6 +174,50 @@ it("changes ticket choices, repository and local project settings, and direct me
   await call(scope, "remember_owner", "add", { input: { text: "Use the green checklist." } });
   expect(hub.memories.snapshot().memories).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Use the green checklist." })]));
   await refuse(scope, "remember_owner", "add", { input: { text: "" } }, "bad_request");
+});
+
+it("updates the programs of every reachable machine from the page and waits for the result for the brain", async () => {
+  for (const name of ["pc", "mini", "old", "away"]) hub.machines.add({ name, accessClientId: `${name}.access` });
+  const base = (platform: MachineReport["platform"]): MachineReport => ({
+    hostname: "host", platform, release: "1", arch: "x64", user: "owner", slots: { total: 1, free: 1 }, programs: [], allowances: [],
+  });
+  const updates = (finished: string | null, state: "unchecked" | "updated"): ProgramUpdates => ({
+    state: "idle", requested: finished, finished, at: finished === null ? null : 1,
+    entries: [{ kind: "cli", program: "codex", name: "Codex", version: "2.0.0", available: "2.0.0", state, reason: null, route: "npm", at: 1 }],
+  });
+  const sent: Record<string, HubToRunner[]> = {};
+  const attach = (name: string, report: MachineReport, answer: boolean) => {
+    const link: import("./runners.js").RunnerLink = hub.runners.attach(hub.machines.active(name)!, {
+      send: (message) => {
+        (sent[name] ??= []).push(message);
+        if (message.type === "programs.update" && answer) queueMicrotask(() => link.receive({ type: "report", machine: { ...report, programUpdates: updates(message.id, "updated") } }));
+      },
+      close: () => undefined,
+    });
+    link.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [] });
+  };
+  attach("pc", { ...base("win32"), programUpdates: updates(null, "unchecked") }, true);
+  attach("mini", { ...base("darwin"), programUpdates: updates(null, "unchecked") }, false);
+  attach("old", base("darwin"), true);
+  const requests = (name: string) => (sent[name] ?? []).filter((message) => message.type === "programs.update");
+  const all = await owner("/api/program-updates", "POST", {});
+  expect(all.status).toBe(200);
+  const { machines } = await all.json() as { machines: { name: string; status: string }[] };
+  expect(machines.toSorted((a, b) => a.name.localeCompare(b.name))).toEqual([
+    { name: "away", status: "offline" }, { name: "mini", status: "sent" }, { name: "old", status: "outdated" }, { name: "pc", status: "sent" },
+  ]);
+  expect(requests("old")).toEqual([]);
+  expect(requests("pc")).toEqual([{ type: "programs.update", id: expect.any(String) }]);
+  expect((await owner("/api/program-updates", "POST", { machine: "pc", quit: ["claude"] })).status).toBe(200);
+  expect(requests("pc").at(-1)).toMatchObject({ quit: ["claude"] });
+  expect((await owner("/api/program-updates", "POST", { machine: "missing" })).status).toBe(404);
+  expect((await owner("/api/program-updates", "POST", { quit: ["claude"] })).status).toBe(400);
+  const pending = await hub.runners.settledUpdates([{ name: "mini", id: (requests("mini")[0] as { id: string }).id }], 10);
+  expect(pending).toEqual([expect.objectContaining({ name: "mini", finished: false })]);
+  const scope = await ownerTurn("Update the CLIs on pc.");
+  const result = await call(scope, "hub_settings", "update_programs", { input: { machine: "pc" } });
+  expect(result.report).toBe("pc: finished\n- Codex (CLI) 2.0.0: updated, via npm");
+  expect(requests("pc")).toHaveLength(3);
 });
 
 it("confirms and discards revisions with the same checks and audit as the page", async () => {
