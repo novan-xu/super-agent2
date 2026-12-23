@@ -1,16 +1,14 @@
-import { basename, extname } from "node:path";
+import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
 import { buffer } from "node:stream/consumers";
 import { DeliveryFileName, isNativeImage, ticketFileResource, TicketReference } from "@super-agent2/protocol";
-import sharp from "sharp";
+import { modelImage } from "./model-images.js";
 import { z } from "zod";
 import { type AttachmentStore, unknownMediaType } from "./attachments.js";
 import type { StoredTicketFile, TicketFiles } from "./files.js";
 import { isOfficeFile } from "./previews.js";
 
 const listPageSize = 50;
-const textPageBytes = 8_192;
-const imageEdge = 2_000;
-const imageBytes = 2 * 1024 * 1024;
 
 const imagesByExtension: Readonly<Record<string, string>> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
@@ -56,7 +54,7 @@ export function listTicketFiles(store: TicketFiles, ticket: number, offset: numb
   return JSON.stringify({ files, total, nextOffset: next < total ? next : null });
 }
 
-async function textPage(file: StoredTicketFile, offset: number) {
+async function textPage(file: StoredTicketFile, offset: number, textPageBytes: number) {
   if (offset >= file.size) return { text: "", offset, nextOffset: null };
   const end = Math.min(offset + textPageBytes, file.size);
   const bytes = await buffer(file.open({ start: offset, end: Math.min(end, file.size - 1) }));
@@ -68,27 +66,7 @@ async function textPage(file: StoredTicketFile, offset: number) {
   return { text: bytes.toString("utf8", 0, length), offset, nextOffset: offset + length < file.size ? offset + length : null };
 }
 
-async function imagePreview(file: StoredTicketFile, expectedType: string) {
-  const decoder = sharp(file.source);
-  const metadata = await decoder.metadata();
-  const mimeType = `image/${metadata.format}`;
-  if (mimeType !== expectedType) throw new Error("The delivered image format does not match its type.");
-  const originalDimensions = { width: metadata.width, height: metadata.pageHeight ?? metadata.height };
-  const frames = metadata.pages ?? 1;
-  if (file.size <= imageBytes && Math.max(originalDimensions.width, originalDimensions.height) <= imageEdge) {
-    const data = await buffer(file.open());
-    return { data, mimeType, name: file.name, originalDimensions, returnedDimensions: originalDimensions, frames };
-  }
-  for (let edge = imageEdge; ; edge = Math.floor(edge / 2)) {
-    const { data, info } = await decoder.clone().autoOrient().resize(edge, edge, { fit: "inside", withoutEnlargement: true }).webp({ quality: 88 }).toBuffer({ resolveWithObject: true });
-    if (data.length <= imageBytes) {
-      const name = `${basename(file.name, extname(file.name))}.webp`;
-      return { data, mimeType: "image/webp", name, originalDimensions, returnedDimensions: { width: info.width, height: info.height }, frames: 1 };
-    }
-  }
-}
-
-export async function readTicketFile(file: StoredTicketFile, attachments: AttachmentStore, { offset, as_attachment }: z.infer<typeof ReadTicketFile>): Promise<{
+export async function readTicketFile(file: StoredTicketFile, attachments: AttachmentStore, { offset, as_attachment }: z.infer<typeof ReadTicketFile>, pageBytes: number): Promise<{
   text: string;
   image?: TicketFileImage;
 }> {
@@ -99,16 +77,17 @@ export async function readTicketFile(file: StoredTicketFile, attachments: Attach
   const generic = type === unknownMediaType;
   const imageType = generic ? imagesByExtension[extension] : isNativeImage(type) ? type : undefined;
   if (imageType !== undefined) {
-    const preview = await imagePreview(file, imageType);
-    const attachment = await attachments.copy({ name: preview.name, size: preview.data.length, mediaType: preview.mimeType }, preview.data);
-    const { originalDimensions, returnedDimensions, frames } = preview;
+    const preview = await modelImage(file.source, size, imageType);
+    const data = typeof preview.source === "string" ? await readFile(preview.source) : preview.source;
+    const attachment = await attachments.copy({ name, size, mediaType: imageType }, file.source);
+    const { originalDimensions, returnedDimensions, frames, compressed } = preview;
     return {
-      text: JSON.stringify({ kind: "image", file: metadata, originalDimensions, returnedDimensions, frames, attachment, path: attachments.path(attachment) }),
-      image: { type: "image", mimeType: preview.mimeType, data: preview.data.toString("base64") },
+      text: JSON.stringify({ kind: "image", file: metadata, originalDimensions, returnedDimensions, frames, compressed, attachment, path: attachments.path(attachment) }),
+      image: { type: "image", mimeType: preview.mimeType, data: data.toString("base64") },
     };
   }
   const text = type.startsWith("text/") || type.endsWith("+json") || type.endsWith("+xml") || textMediaTypes.has(type) || (generic && textExtensions.has(extension));
-  if (text && !as_attachment) return { text: JSON.stringify({ kind: "text", file: metadata, ...await textPage(file, offset) }) };
+  if (text && !as_attachment) return { text: JSON.stringify({ kind: "text", file: metadata, ...await textPage(file, offset, pageBytes) }) };
   if (text || type === "application/pdf" || (generic && extension === ".pdf") || isOfficeFile(name)) {
     const attachment = await attachments.copy(metadata, file.source);
     return { text: JSON.stringify({ kind: "attachment", file: metadata, attachment, path: attachments.path(attachment) }) };

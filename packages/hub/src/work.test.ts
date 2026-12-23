@@ -140,8 +140,8 @@ describe("silent workers", () => {
     const ticket = working();
     work.begin(ticket);
     emit("pc", ticket.id, 1, 1, { kind: "phase", phase: "started", detail: "Started" });
-    emit("pc", ticket.id, 1, 2, { kind: "text", block: "b", delta: `${"old ".repeat(700)}Reading the issue.` });
-    emit("pc", ticket.id, 1, 3, { kind: "tool.started", call: "build", name: "shell", input: `pnpm build ${"a".repeat(500)}` });
+    emit("pc", ticket.id, 1, 2, { kind: "text", block: "b", delta: `${"old ".repeat(7_000)}Reading the issue.` });
+    emit("pc", ticket.id, 1, 3, { kind: "tool.started", call: "build", name: "shell", input: `pnpm build ${"a".repeat(30_000)}` });
     emit("pc", ticket.id, 1, 4, { kind: "tool.output", call: "build", delta: "Building" });
     const before = current(ticket.id);
     advance(19);
@@ -154,7 +154,7 @@ describe("silent workers", () => {
     expect(told[0]?.prompt).toContain('Last worker event: tool.output (shell, input "pnpm build');
     expect(told[0]?.prompt).toContain("characters omitted");
     expect(told[0]?.prompt).toContain('Reading the issue."');
-    expect(told[0]?.prompt).not.toContain("old ".repeat(700));
+    expect(told[0]?.prompt).not.toContain("old ".repeat(7_000));
     advance(19);
     expect(told).toHaveLength(1);
     advance(1);

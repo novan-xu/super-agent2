@@ -5,6 +5,7 @@ import {
   CodeEngineChoice,
   TaskDeliveryMode,
   type HubFeature,
+  type ReadingBudget,
   type Ticket,
   ProgramId,
   AntigravityRow,
@@ -66,7 +67,7 @@ import type { createFollowUps } from "./follow-ups.js";
 import type { MemoryService } from "./memories.js";
 import { memoryCall, memoryDefinitions } from "./memory-tools.js";
 import { topicCall, topicDefinitions } from "./topic-tools.js";
-import { allowanceReport, chainProgress, choiceText, clip, commandReport, commandSummary, decisionLine, pinText, decisionReport, programsProbeNote, repairReport, repairLines, ticketLine, ticketReport, waitedLine } from "./reports.js";
+import { allowanceReport, chainProgress, choiceText, clip, commandReport, reportPage, tail, commandSummary, decisionLine, pinText, decisionReport, programsProbeNote, repairReport, repairLines, ticketLine, ticketReport, waitedLine } from "./reports.js";
 import { TicketError, type TicketService } from "./tickets.js";
 import { type TicketTurn, TicketWriteRefused } from "./ticket-versions.js";
 import type { LocalProjects } from "./local-projects.js";
@@ -96,7 +97,9 @@ const RunArguments = z.object({
   folder: z.string().min(1).optional(),
 });
 
+const ReportOffset = z.number().int().nonnegative().default(0).describe("Character offset from the previous report page.");
 const ReadArguments = z.object({
+  offset: ReportOffset,
   id: z.string().min(1),
   after: z.number().int().nonnegative().optional(),
 });
@@ -127,6 +130,7 @@ const classifyTopicDefinition = {
   description: "Classify this to-do hand-off as daily or code. For code, optionally give a repository as owner/name or an active local project as local:<slug>.",
   inputSchema: z.toJSONSchema(ClassifyTopicArguments, { io: "input" }),
 };
+const pagedTools = new Set(["read_quote", "read_topic_history", "read_topic_board", "read_seed_material", "read_ticket_file", "read_ticket", "read_command"]);
 const classificationLookups = new Set([
   "classify_topic", "read_topic_board", "read_topic_history", "search_topic_history", "read_seed_material",
   "read_quote", "read_command", "recall", "list_tickets", "read_ticket", "todo_lookup", "list_open_questions",
@@ -250,7 +254,7 @@ const ListArguments = z.object({
   limit: z.number().int().positive().max(500).optional(),
 });
 
-const ReadTicketArguments = z.object({ ticket: TicketReference });
+const ReadTicketArguments = z.object({ ticket: TicketReference, offset: ReportOffset });
 
 const StopTicketArguments = z.object({ ticket: TicketReference, reason: GeneratedText });
 
@@ -798,7 +802,7 @@ function ticketDefinitions(agentWring: boolean, fileTools: boolean) {
       description: "Read ticket details, including progress, verification wait and reviewed decisions. Use list_ticket_files to find delivered files and screenshots.",
       inputSchema: {
         type: "object",
-        properties: { ticket: ticketCodeSchema("The ticket code") },
+        properties: { ticket: ticketCodeSchema("The ticket code"), offset: z.toJSONSchema(ReportOffset, { io: "input" }) },
         required: ["ticket"],
         additionalProperties: false,
       },
@@ -1067,6 +1071,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           properties: {
             id: { type: "string", description: "The command id" },
             after: { type: "integer", minimum: 0, description: "Read output chunks after this number" },
+            offset: z.toJSONSchema(ReportOffset, { io: "input" }),
           },
           required: ["id"],
           additionalProperties: false,
@@ -1208,10 +1213,10 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     if (record.state === "held") {
       return { text: heldText(record) };
     }
-    return { text: commandReport(record, outputText(commands, record.id).text), isError: record.state !== "exited" };
+    return { text: commandReport(record, outputText(commands, record.id).text, conversations.budget(conversation).report), isError: record.state !== "exited" };
   };
 
-  const read = (raw: unknown): ToolResult => {
+  const read = (raw: unknown, limit: number): ToolResult => {
     const parsed = ReadArguments.safeParse(raw);
     if (!parsed.success) {
       return { text: `The arguments are not valid: ${parsed.error.message}`, isError: true };
@@ -1221,7 +1226,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       return { text: `There is no command ${parsed.data.id}.`, isError: true };
     }
     const output = outputText(commands, record.id, parsed.data.after ?? 0);
-    return { text: `${commandReport(record, output.text)}\nLast output chunk: ${output.last}` };
+    return { text: reportPage(`${commandReport(record, output.text, Infinity)}\nLast output chunk: ${output.last}`, parsed.data.offset, limit, "read_command") };
   };
 
   const stop = (raw: unknown): ToolResult => {
@@ -1273,7 +1278,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     return reason === undefined ? undefined : { text: reason, isError: true };
   };
 
-  const ticketCall = async (name: string, raw: unknown, scope: TicketTurn | undefined): Promise<ToolResult | undefined> => {
+  const ticketCall = async (name: string, raw: unknown, scope: TicketTurn | undefined, budget: ReadingBudget): Promise<ToolResult | undefined> => {
     const tools = options.tickets;
     if (tools === undefined) {
       return undefined;
@@ -1510,7 +1515,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (scope !== undefined) {
           tools.tickets.versions.seen(scope, detail.ticket.id);
         }
-        const output = tools.work?.output(detail.ticket.id) ?? "";
+        const output = tools.work?.output(detail.ticket.id, budget.report) ?? "";
         const lastActivity = tools.work?.lastActivity(detail.ticket.id) ?? null;
         const task = detail.ticket.form === "task" ? tools.tickets.task(detail.ticket.id) : undefined;
         const logs = tools.verification?.logs(detail.ticket.id) ?? [];
@@ -1531,7 +1536,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
                 `Use at=${stuck.at} in ticket_action to answer this card when the owner asks.`,
                 stuck.where === null ? "You have not said where it is stuck yet; do it with describe_stuck." : `Where it is stuck, as you said: ${stuck.where.en}`,
               ]),
-          ...logs.flatMap((log) => [`The log of the failing workflow ${log.workflow}, step ${log.step}, ends with:`, clip(log.log || "(empty)", 8_000)]),
+          ...logs.flatMap((log) => [`The log of the failing workflow ${log.workflow}, step ${log.step}, ends with:`, tail(log.log || "(empty)", budget.report)]),
           ...(task === undefined
             ? []
             : [
@@ -1548,7 +1553,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
                 ),
               ]),
         ];
-        return { text: output === "" ? report.join("\n") : [...report, "The latest worker's output ends with:", output].join("\n") };
+        if (output !== "") report.push("The latest worker's output ends with:", output);
+        return { text: reportPage(report.join("\n"), parsed.data.offset, budget.report, "read_ticket") };
       }
       case "list_ticket_files": {
         if (tools.files === undefined) return undefined;
@@ -1564,7 +1570,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         try {
           const file = tools.files.get(ticket, parsed.data.name);
           if (file === undefined) return { text: "No delivered file with that name is available on this ticket.", isError: true };
-          return await readTicketFile(file, options.attachments, parsed.data);
+          return await readTicketFile(file, options.attachments, parsed.data, budget.page);
         } catch {
           return { text: "The delivered file could not be read. Check that it is complete and matches its media type.", isError: true };
         }
@@ -1817,6 +1823,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       return { status: 200, body: errorBody(id, -32602, "Invalid tool call") };
     }
     const { name } = parsed.data;
+    const budget = conversations.budget(conversation);
     const args = parsed.data.arguments ?? {};
     if (conversation !== undefined && conversations.needsClassification(conversation) && !canInspectBeforeClassification(name, args)) {
       const text = "Call classify_topic with daily or code before taking action in this to-do topic. For repository inspection, use a simple command such as ls, cat README.md, git status, git ls-files, or gh repo view.";
@@ -1928,7 +1935,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           : await run(parsed.data.arguments ?? {}, conversation, aborted);
         break;
       case "read_command":
-        result = read(parsed.data.arguments ?? {});
+        result = read(parsed.data.arguments ?? {}, budget.report);
         break;
       case "stop_command":
         result = stop(parsed.data.arguments ?? {});
@@ -2049,9 +2056,9 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           available: () => !aborted.aborted && conversations.brainReady(),
         };
         const ticketResult =
-          topicCall(conversations.topics, options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation) ??
+          topicCall(conversations.topics, options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation, budget.page) ??
           (options.memories === undefined ? undefined : memoryCall(options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation)) ??
-          (await ticketCall(parsed.data.name, parsed.data.arguments ?? {}, scope).catch((error: unknown) => {
+          (await ticketCall(parsed.data.name, parsed.data.arguments ?? {}, scope, budget).catch((error: unknown) => {
             if (error instanceof TicketWriteRefused || error instanceof TicketError || error instanceof ScheduleRefused) {
               return { text: error.message, isError: true };
             }
@@ -2066,7 +2073,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     return {
       status: 200,
       body: resultBody(id, {
-        content: [{ type: "text", text: clip(result.text, 60_000) }, ...(result.image === undefined ? [] : [result.image])],
+        content: [{ type: "text", text: pagedTools.has(name) ? result.text : clip(result.text, budget.report * 2) }, ...(result.image === undefined ? [] : [result.image])],
         isError: result.isError ?? false,
       }),
     };

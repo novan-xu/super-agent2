@@ -1,6 +1,6 @@
 import { ExtraMcpServer } from "./extra-mcp.js";
 import { z } from "zod";
-import { Attachment } from "./attachments.js";
+import { Attachment, AttachmentId } from "./attachments.js";
 import { ConversationId, MessageId, Provider, RoutingProposal } from "./conversations.js";
 import { QuestionAnswers } from "./questions.js";
 import { MemoryBrief } from "./memory.js";
@@ -9,13 +9,35 @@ import { ProtocolVersion } from "./version.js";
 export const InputSource = z.enum(["owner", "hub"]);
 export type InputSource = z.infer<typeof InputSource>;
 
+const Dimensions = z.object({ width: z.number().int().positive(), height: z.number().int().positive() });
+const ModelImage = z.object({
+  path: z.string().min(1),
+  size: z.number().int().positive(),
+  mediaType: z.literal("image/webp"),
+  originalDimensions: Dimensions,
+  returnedDimensions: Dimensions,
+});
+export type ModelImage = z.infer<typeof ModelImage>;
+
 export const BrainAttachment = Attachment.extend({
+  preview: ModelImage.nullable().optional(),
   path: z.string().min(1),
 });
 export type BrainAttachment = z.infer<typeof BrainAttachment>;
 
-export const quoteInlineLimit = 16_000;
-export const quoteChunkLimit = 8_000;
+export const initialInputCapacity: Readonly<Record<Provider, number>> = { gpt: 128_000, claude: 200_000, deepseek: 128_000 };
+export const asciiCharactersPerToken: Readonly<Record<Provider, number>> = { gpt: 4, claude: 3, deepseek: 3 };
+
+export function readingBudget(provider: Provider, tokens = initialInputCapacity[provider]) {
+  const characters = tokens * asciiCharactersPerToken[provider];
+  return {
+    history: Math.max(1, Math.floor(characters / 20)),
+    page: Math.max(4, Math.floor(characters / 10)),
+    report: Math.max(1, Math.floor(characters / 8)),
+  };
+}
+
+export type ReadingBudget = ReturnType<typeof readingBudget>;
 
 export const HistoryItem = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("owner"), text: z.string(), attachments: z.array(BrainAttachment).default([]) }),
@@ -198,6 +220,7 @@ export type SessionRecorded = z.infer<typeof SessionRecorded>;
 
 export const PrepareRequest = z.object({
   type: z.literal("prepare"),
+  images: z.array(AttachmentId).optional(),
   request: z.string().min(1),
   conversation: ConversationId,
   provider: Provider,
@@ -210,6 +233,7 @@ export const PrepareRequest = z.object({
 export type PrepareRequest = z.infer<typeof PrepareRequest>;
 
 export const ProviderState = z.object({
+  inputCapacity: z.number().int().positive().optional(),
   provider: Provider,
   model: z.string(),
   effort: z.string(),
@@ -283,6 +307,7 @@ export type InterruptTurn = z.infer<typeof InterruptTurn>;
 
 export const Prepared = z.object({
   type: z.literal("prepared"),
+  previews: z.record(AttachmentId, ModelImage.nullable()).optional(),
   request: z.string().min(1),
   session: z.string().min(1).nullable(),
   history: z.array(HistoryItem),

@@ -416,19 +416,20 @@ describe("a code pull request", () => {
       ["check-windows", "failure"],
     ]);
     const step = red.workflows[1]?.steps[1]?.id ?? 0;
-    forge.logs.set(step, ["pnpm check", "1 comment finding(s) in 321 checked file(s).", "[ELIFECYCLE] Command failed with exit code 1."]);
+    const log = ["pnpm check", "trace".repeat(9_000), "1 comment finding(s) in 321 checked file(s).", "[ELIFECYCLE] Command failed with exit code 1."];
+    forge.logs.set(step, log);
     await poll();
     await poll();
     const failed = current(ticket.id);
     expect(failed.state).toBe("verifying");
     expect(failed.verification).toMatchObject({ rule: "workflows", state: "failed", failures: [{ workflow: "check-windows", step: "check", exitCode: 1 }] });
     expect(verification.logs(ticket.id)).toEqual([
-      { workflow: "check-windows", step: "check", exitCode: 1, log: "pnpm check\n1 comment finding(s) in 321 checked file(s).\n[ELIFECYCLE] Command failed with exit code 1." },
+      { workflow: "check-windows", step: "check", exitCode: 1, log: log.join("\n") },
     ]);
     expect(told).toHaveLength(1);
     expect(told[0]?.notice).toBe(`工单 ${ticket.code.toUpperCase()} 没有通过验证，大脑会决定怎么处理`);
     expect(told[0]?.prompt).toContain("workflow check-windows, step check (exit code 1)");
-    expect(told[0]?.prompt).toContain("1 comment finding(s)");
+    expect(told[0]?.prompt).toContain(log.join("\n"));
     expect(mergeCalls()).toEqual([]);
     expect(forge.calledWith(/restart|POST/)).toEqual([]);
     expect(sentBack).toEqual([]);

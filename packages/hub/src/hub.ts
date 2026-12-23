@@ -542,6 +542,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     const routingModels = config.routingModels;
     conversations = createConversationService({
+      attachments,
       chat: {
         runners, defaults, attachments, builtInRunner: options.builtInRunner,
         memory: () => memories.list().map(({ text }) => text).join("\n"),
@@ -590,6 +591,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     };
     if (options.ticketWork === undefined) {
       work = createWorkService({
+        budget: told.budget,
         database,
         clock,
         tickets,
@@ -743,6 +745,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     const worker = work;
     verification = createVerification({
+      budget: told.budget,
       batches: chains.batches,
       mergedCommit: (repository, commit) => peerUpdates?.merged(repository, commit),
       database,
@@ -782,6 +785,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     const listed = chains;
     const checked = verification;
     const failures = createFailureLoop({
+      budget: told.budget,
       batches: chains.batches,
       tickets,
       work: () => worker,

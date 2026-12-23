@@ -16,7 +16,7 @@ describe("loadBrainConfig", () => {
         order: ["claude", "gpt", "deepseek"],
         maximumOpen: 4,
         idleMilliseconds: 7_200_000,
-        seedSoftShare: 0.15,
+        seedSoftShare: 0.4,
         inputCapacity: { gpt: 128_000, claude: 200_000, deepseek: 128_000 },
         providers: {
           gpt: { program: "codex", model: "gpt-6.2-astra", effort: "high" },

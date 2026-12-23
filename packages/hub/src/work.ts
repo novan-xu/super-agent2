@@ -1,4 +1,4 @@
-import { ticketReference, projectLevel } from "@super-agent2/protocol";
+import { ticketReference, projectLevel, readingBudget, type ReadingBudget } from "@super-agent2/protocol";
 import type { GitHubAccount } from "@super-agent2/protocol";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -77,6 +77,7 @@ import type { ContributorWaves } from "./contributor.js";
 export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "onBattery" | "subscribe" | "unsupportedLocation">;
 
 export interface WorkServiceOptions {
+  readonly budget?: (topic: string | null) => ReadingBudget;
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
   readonly accountOf?: (repository: string) => GitHubAccount;
   readonly verifiesHead?: (repository: string) => Promise<boolean>;
@@ -280,7 +281,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const { connection } = options.database;
   const tell: Tell = options.tell ?? (() => undefined);
   const log = options.log ?? (() => undefined);
-  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, options.silenceMinutes);
+  const budget = options.budget ?? (() => readingBudget("gpt"));
+  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, options.silenceMinutes);
   const followUps = createFollowUpRecords(options.database);
   const suffix = options.branchSuffix ?? (() => randomBytes(2).toString("hex"));
   const listeners = new Set<WorkListener>();
@@ -424,6 +426,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       return;
     }
     const what = ticket.form === "task" && failure === "no-pull-request" ? "ended without handing back a valid result" : failureWords[failure];
+    const limit = budget(ticket.conversation).report;
     const chineseReport = report === undefined ? [] : [`The worker's report in Simplified Chinese: ${report.zh}`];
     if (options.report !== undefined) {
       options.report({
@@ -435,7 +438,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
           ...(ticket.report === null || failure !== "task-failed" ? [] : [`The worker's report: ${ticket.report.en}`]),
           ...chineseReport,
           "The worker's output ends with:",
-          outputOf(ticket.id, attempt.attempt, 8_000) || "(no output)",
+          outputOf(ticket.id, attempt.attempt, limit) || "(no output)",
         ].join("\n"),
       });
       return;
@@ -448,7 +451,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         ...chineseReport,
         `The ticket stays working with this failure recorded${ticket.form === "task" ? "" : `, on branch ${ticket.branch ?? "(none)"}`}, and nothing is running for it now.`,
         "Its output ends with:",
-        outputOf(ticket.id, attempt.attempt, 6_000) || "(no output)",
+        outputOf(ticket.id, attempt.attempt, limit) || "(no output)",
         "Tell the owner what happened and what you think should be done. The owner can reassign it to start it again; stop it with stop_ticket if it cannot be done.",
       ].join("\n"),
     );
@@ -1018,9 +1021,9 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
             : ticket.repository === null
             ? []
             : [`It worked on ${ticket.repository}${commit === null ? "" : ` at ${commit}`}.`]),
-        `The worker's report: ${event.report.en}`,
+        `The worker's report: ${clip(event.report.en, budget(ticket.conversation).report)}`,
         files.length === 0 ? "Files: none." : `Files: ${files.map((file) => `${file.name} (${file.size} bytes)`).join(", ")}.`,
-        text === null ? "There is no text beyond the report." : `The delivered text:\n${clip(text, 20_000)}`,
+        text === null ? "There is no text beyond the report." : `The delivered text:\n${clip(text, budget(ticket.conversation).report)}`,
         "Tell the owner in Chinese, in a line or two, that it is done, and mention anything the worker flagged. If the owner wants changes, open a new task ticket with this result as its material.",
         ...decisionReport(ticket),
       ].join("\n"),
@@ -2291,7 +2294,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         const stored = storedOf(row);
         return stored === undefined ? [] : [stored];
       }),
-    output: (ticket, limit = 6_000) => {
+    output: (ticket, limit = budget(tickets.get(ticket)?.conversation ?? null).report) => {
       const latest = latestOf(ticket);
       return latest === undefined ? "" : outputOf(ticket, latest.attempt, limit);
     },

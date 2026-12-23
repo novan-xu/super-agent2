@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { conversationHeader, isNativeImage, turnHeader } from "@super-agent2/protocol";
+import { conversationHeader, isNativeImage, providerImageBytes, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { OpenOptions, ProgramAdapter, ProgramEvent, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
@@ -221,7 +221,7 @@ export function claudeFailure(result: Output, lastError: string | undefined, lim
   return { type: "failed", reason, lostSession: false };
 }
 
-export const claudeImageBytes = 20 * 1024 * 1024;
+export const claudeImageBytes = providerImageBytes;
 
 export function claudeContent(text: string, images: readonly PromptImage[]): string | Record<string, unknown>[] {
   const blocks: Record<string, unknown>[] = [];

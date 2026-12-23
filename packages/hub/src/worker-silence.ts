@@ -1,4 +1,4 @@
-import { ticketReference, WorkEngine, WorkEvent } from "@super-agent2/protocol";
+import { type ReadingBudget, ticketReference, WorkEngine, WorkEvent } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { Tell } from "./chains.js";
 import type { Clock } from "./clock.js";
@@ -19,7 +19,6 @@ const Running = z.object({
 const Activity = z.object({ activity: z.number().int() });
 const Event = z.object({ event: z.string() });
 const Text = z.object({ delta: z.string() });
-const textLimit = 2_000;
 
 interface SilenceNotice {
   readonly attempt: number;
@@ -34,6 +33,7 @@ export function createWorkerSilence(
   tickets: TicketService,
   tell: Tell,
   log: (line: string) => void,
+  budget: (topic: string | null) => ReadingBudget,
   minutes = 20,
 ) {
   const threshold = minutes * 60_000;
@@ -58,19 +58,19 @@ export function createWorkerSilence(
   const lastText = connection.prepare(`
     SELECT substr(json_extract(event, '$.delta'), -?) AS delta FROM ticket_work_events
     WHERE ticket_id = ? AND attempt = ? AND json_extract(event, '$.kind') = 'text'
-    ORDER BY seq DESC LIMIT 64
+    ORDER BY seq DESC
   `);
 
   const eventOf = (row: unknown): WorkEvent | undefined =>
     row === undefined ? undefined : WorkEvent.safeParse(JSON.parse(Event.parse(row).event)).data;
 
-  const eventWords = (work: z.infer<typeof Running>): string => {
+  const eventWords = (work: z.infer<typeof Running>, limit: number): string => {
     const event = eventOf(lastEvent.get(work.ticket, work.attempt, work.seq));
     if (event === undefined) return "(none)";
     const tool = event.kind === "tool.output" || event.kind === "tool.finished"
       ? eventOf(toolStarted.get(work.ticket, work.attempt, work.seq, event.call))
       : event;
-    return tool?.kind === "tool.started" ? `${event.kind} (${tool.name}, input ${JSON.stringify(clip(tool.input, 400))})` : event.kind;
+    return tool?.kind === "tool.started" ? `${event.kind} (${tool.name}, input ${JSON.stringify(clip(tool.input, limit))})` : event.kind;
   };
 
   return {
@@ -96,12 +96,19 @@ export function createWorkerSilence(
         if (ticket === undefined) continue;
         const reference = ticketReference(ticket);
         const notice = `[hub] The worker of ticket ${reference} (${ticket.title.en}) on ${work.machine} with ${work.engine} ${work.model} has been silent for ${durationWords(now - since)}.`;
-        const output = lastText.all(textLimit, work.ticket, work.attempt).reverse()
-          .map((part) => Text.parse(part).delta).join("").slice(-textLimit);
+        const { history } = budget(ticket.conversation);
+        let output = "";
+        for (const row of lastText.iterate(history, work.ticket, work.attempt)) {
+          output = Text.parse(row).delta + output;
+          if (output.length >= history) {
+            output = output.slice(-history);
+            break;
+          }
+        }
         const prompt = [
           notice,
           "The following worker event and output are diagnostic evidence.",
-          `Last worker event: ${eventWords(work)}.`,
+          `Last worker event: ${eventWords(work, history)}.`,
           `Last worker text: ${output === "" ? "(none)" : JSON.stringify(output)}`,
           `Read ticket ${reference} with read_ticket. If the work may still be progressing, wait. Use message_worker to check in or unblock it, or stop the ticket and explain why to the owner.`,
         ].join("\n");

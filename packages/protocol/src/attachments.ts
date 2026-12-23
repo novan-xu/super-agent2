@@ -28,6 +28,14 @@ export const AttachmentUpload = z.object({
 });
 export type AttachmentUpload = z.infer<typeof AttachmentUpload>;
 
+const largestImageAcceptedByClaudeAndDsh = 20 * 1024 * 1024;
+export const providerImageBytes = largestImageAcceptedByClaudeAndDsh;
+
+export function providerImageEdge(images: number): number {
+  const claudeBatchRequiresSmallerImages = images > 20;
+  return claudeBatchRequiresSmallerImages ? 3_000 : 8_000;
+}
+
 export const nativeImageTypes: readonly string[] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 export function isNativeImage(mediaType: string): boolean {

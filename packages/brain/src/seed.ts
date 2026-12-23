@@ -1,11 +1,8 @@
-import { type BrainInput, type Prepared, type Provider, quoteInlineLimit, type TopicBoardEntry } from "@super-agent2/protocol";
+import { asciiCharactersPerToken, type BrainAttachment, type BrainInput, type Prepared, type Provider, readingBudget, type TopicBoardEntry } from "@super-agent2/protocol";
 import type { PromptImage } from "@super-agent2/programs";
-import { attachmentPath, describeHistory, inputText, memoryPrompt, promptImages } from "./prompt.js";
+import { attachmentPath, previewNotice, describeHistory, inputText, memoryPrompt, promptImages } from "./prompt.js";
 
-export const defaultSoftShare = 0.15;
-export const fallbackInputCapacity: Readonly<Record<Provider, number>> = { gpt: 128_000, claude: 200_000, deepseek: 128_000 };
-
-const asciiCharactersPerToken: Readonly<Record<Provider, number>> = { gpt: 4, claude: 3, deepseek: 3 };
+export const defaultSoftShare = 0.4;
 
 export function estimateTokens(text: string, provider: Provider): number {
   return Math.ceil(text.length / asciiCharactersPerToken[provider] + (Buffer.byteLength(text) - text.length) / 2);
@@ -39,19 +36,33 @@ function boardTitle(entry: TopicBoardEntry): string {
 }
 
 export function topicPrompt(options: PromptOptions): { text: string; images: PromptImage[]; estimates: Record<string, number> } {
-  const { conversation, inputs, prepared, provider, capacity, softShare, attachments } = options;
+  const { conversation, prepared, provider, capacity, softShare, attachments } = options;
+  const preview = (file: BrainAttachment) => ({ ...file, preview: prepared.previews?.[file.id] });
+  const inputs = options.inputs.map((input) => {
+    const quote = input.quote;
+    const item = quote?.item;
+    return {
+      ...input,
+      attachments: input.attachments.map(preview),
+      quote: quote === undefined ? undefined : {
+        ...quote, attachments: quote.attachments?.map(preview),
+        item: item?.kind === "owner" ? { ...item, attachments: item.attachments.map(preview) } : item,
+      },
+    };
+  });
+  const budget = readingBudget(provider, capacity);
   const cost = (text: string) => estimateTokens(text, provider);
   const make = (section: Section, text: string): Part => ({ section, text, tokens: cost(text) + 1, visible: true });
   const quotes = new Map(inputs.flatMap(({ quote }) => quote === undefined ? [] : [[quote.id, quote] as const]));
   const quoteParts = [...quotes.values()].map((quote) => ({
     ...make("quote", quote.item === undefined ? "" :
-      `[hub] Quoted message ${quote.id}\n${describeHistory([quote.item], attachments, true)}\n[hub] End of quoted message.`),
+      `[hub] Quoted message ${quote.id}\n${describeHistory([quote.item], attachments)}\n[hub] End of quoted message.`),
     quote,
   }));
   const summary = prepared.seed?.summary ? make("summary", prepared.seed.summary) : undefined;
   const history = (prepared.seed?.turns ?? [prepared.history])
     .filter((items) => items.length > 0)
-    .map((items) => make("history", describeHistory(items, attachments, true)));
+    .map((items) => make("history", describeHistory(items, attachments, budget.history)));
   const memory = prepared.memory === null ? undefined : make("memory", memoryPrompt(prepared.memory));
   const tickets = (prepared.seed?.tickets ?? []).map(({ own, line }) => make(own ? "ticket" : "otherTicket", line));
   const board = (prepared.board ?? []).map((entry) => ({
@@ -106,7 +117,7 @@ export function topicPrompt(options: PromptOptions): { text: string; images: Pro
         lines.push(`[hub] 1 quoted message omitted. Use read_quote with id="${quote.id}" and offset=0 to read it in parts. Follow the next offsets until null.`);
         const files = quote.item?.kind === "owner" ? quote.item.attachments : quote.attachments ?? [];
         for (const file of files) {
-          lines.push(`[hub] Quoted file ${file.name} (attachment id ${file.id}), at ${attachmentPath(attachments, file)}`);
+          lines.push(`[hub] Quoted file ${file.name} (attachment id ${file.id}), at ${attachmentPath(attachments, file)}${previewNotice(file)}`);
         }
       }
     }
@@ -139,10 +150,11 @@ export function topicPrompt(options: PromptOptions): { text: string; images: Pro
     input,
   ].filter(Boolean).join("\n\n");
 
-  if (fixed > capacity) {
+  const providerWouldReject = (tokens: number) => tokens > capacity;
+  if (providerWouldReject(fixed)) {
     throw new Error(`The current input exceeds the estimated ${capacity}-token input capacity.`);
   }
-  let inline = quoteInlineLimit;
+  let inline = budget.page;
   for (const part of quoteParts) {
     const item = part.quote.item;
     const length = item === undefined || item.kind === "tool" ? part.text.length : item.text.length;
@@ -169,7 +181,7 @@ export function topicPrompt(options: PromptOptions): { text: string; images: Pro
     omit(part);
   }
   let text = render();
-  if (cost(text) > capacity) {
+  if (providerWouldReject(cost(text))) {
     const hardOrder = [
       ...board.flatMap(({ status }) => status === undefined ? [] : [status]),
       ...tickets.filter(({ section }) => section === "otherTicket"),
@@ -188,11 +200,11 @@ export function topicPrompt(options: PromptOptions): { text: string; images: Pro
       }
     }
     text = render();
-    if (cost(text) > capacity) {
+    if (providerWouldReject(cost(text))) {
       throw new Error(`The input and the references to omitted material exceed the estimated ${capacity}-token input capacity.`);
     }
   }
-  const quotedImages = quoteParts.flatMap(({ visible, quote }) => visible && quote.item?.kind === "owner" ? [quote.item] : []);
+  const quotedImages = quoteParts.map(({ quote }) => ({ attachments: quote.item?.kind === "owner" ? quote.item.attachments : quote.attachments ?? [] }));
   const estimates: Record<string, number> = { input: cost(input), quote: 0, summary: 0, history: 0, memory: 0, tickets: 0, board: 0, status: 0 };
   for (const part of parts.filter((part) => part.visible)) {
     const section = part.section === "ticket" || part.section === "otherTicket" ? "tickets" : part.section;

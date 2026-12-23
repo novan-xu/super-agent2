@@ -1,5 +1,5 @@
 import type { Batches } from "./batches.js";
-import { ticketReference } from "@super-agent2/protocol";
+import { readingBudget, type ReadingBudget, ticketReference } from "@super-agent2/protocol";
 import type { GitHubAccount } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import {
@@ -34,7 +34,7 @@ import { createFollowUpRecords } from "./follow-ups.js";
 import { createGitHubApi, type ChangedFile, type Fetch, type GitHubApi, type MergeMethod, type MergeMethods, type PullRequestState } from "./github-api.js";
 import type { FailureReport } from "./failure-loop.js";
 import { createPipelineTimes, durationChinese, durationWords, defaultFirstAllowanceMinutes, noticesDue, overrunFactor, thresholdOf, usualMinimum } from "./pipeline-times.js";
-import { clip, decisionReport, tail } from "./reports.js";
+import { decisionReport, tail } from "./reports.js";
 import type { TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { invalidUiConfig, screenshotProblem, touchesUi, uiPaths } from "./ui-verification.js";
@@ -59,6 +59,7 @@ export interface MergedPart {
 export type Onward = (ticket: number, merged: MergedPart) => AgainOutcome;
 
 export interface VerificationOptions {
+  readonly budget?: (topic: string | null) => ReadingBudget;
   readonly batches?: Batches;
   readonly localInstallation?: LocalInstallation;
   readonly mergedCommit?: (repository: string, commit: string) => void;
@@ -280,7 +281,6 @@ const IdRow = z.object({ ticket_id: z.number().int() });
 const SeqRow = z.object({ seq: z.number().int().nullable() });
 
 const pipelinePages = 5;
-const logLimit = 20_000;
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -295,6 +295,7 @@ function methodOf(methods: MergeMethods): MergeMethod {
 }
 
 export function createVerification(options: VerificationOptions): VerificationService {
+  const budget = options.budget ?? (() => readingBudget("gpt"));
   const followUps = createFollowUpRecords(options.database);
   const { tickets, clock } = options;
   const { connection } = options.database;
@@ -525,7 +526,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
     return undefined;
   };
 
-  const workflowsOutcome = async (woodpecker: WoodpeckerApi | "incomplete", repository: string, pull: PullRequestState, gitHub: GitHubApi, files: PullContext["files"]): Promise<Outcome> => {
+  const workflowsOutcome = async (woodpecker: WoodpeckerApi | "incomplete", repository: string, pull: PullRequestState, gitHub: GitHubApi, files: PullContext["files"], logLimit: number): Promise<Outcome> => {
     const { head, number: pullRequest } = pull;
     if (woodpecker === "incomplete") {
       return {
@@ -585,7 +586,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
             log = `(the log could not be read: ${reasonOf(error)})`;
           }
         } else if (pipeline.errors !== null) {
-          log = pipeline.errors;
+          log = tail(pipeline.errors, logLimit);
         }
         logs.push({ workflow: step.workflow, step: step.step, exitCode: step.exitCode, log });
       }
@@ -1024,7 +1025,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
 
     const failed = (reason: string, logs: StepLog[] = []) => {
       const evidence = [`Pull request #${pull.number} in ${repository}, head ${pull.head}.`, reason,
-        ...logs.map(({ log }) => `The repository check output ends with:\n${tail(log || "(empty)", 8_000)}`)].join("\n");
+        ...logs.map(({ log }) => `The repository check output ends with:\n${tail(log || "(empty)", budget(ticket.conversation).report)}`)].join("\n");
       const notice = text("notice.verificationFailed", { ticket: ticket.code });
       save(id, { rule: "check", state: "failed", waiting: null, reason, logs: JSON.stringify(logs), ...unwatched });
       reportOnce(ticket, `check-failed:${entry}:${pull.head}`, { ticket: id, failure: { kind: "check", detail: reason }, evidence }, notice, `[hub] ${described(ticket)} failed its repository check.\n${evidence}`);
@@ -1297,7 +1298,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
           if (result !== undefined) await merge(ticket, gitHub, pull, result);
           return;
         }
-        const outcome = await workflowsOutcome(woodpecker, repository, pull, gitHub, changedFiles);
+        const outcome = await workflowsOutcome(woodpecker, repository, pull, gitHub, changedFiles, budget(ticket.conversation).report);
         if (closed) {
           return;
         }
@@ -1336,14 +1337,14 @@ export function createVerification(options: VerificationOptions): VerificationSe
               evidence: [
                 `The verification rules failed for ${described(ticket)}: ${outcome.reason}.`,
                 `Pull request #${number} in ${repository}, head ${pull.head}, branch ${ticket.branch ?? "(none)"}; pipeline ${outcome.pipeline.url}.`,
-                ...outcome.logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}${log.exitCode === null ? "" : ` (exit code ${log.exitCode})`}, ends with:`, tail(log.log || "(empty)", 8_000)]),
+                ...outcome.logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}${log.exitCode === null ? "" : ` (exit code ${log.exitCode})`}, ends with:`, log.log || "(empty)"]),
               ].join("\n"),
             },
             text("notice.verificationFailed", { ticket: ticket.code }),
             [
               `[hub] The verification rules failed for ${described(ticket)}: ${outcome.reason}.`,
               `Pull request #${number} in ${repository}, head ${pull.head}; pipeline ${outcome.pipeline.url}.`,
-              ...outcome.logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}, ends with:`, clip(log.log || "(empty)", 6_000)]),
+              ...outcome.logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}, ends with:`, log.log || "(empty)"]),
               "The ticket stays verifying with this failure recorded. Nothing is retried and no pipeline is run again. Tell the owner in Chinese what failed. Merge it with merge_ticket only if the owner asks you to skip the rules; stop it with stop_ticket if it cannot be done.",
             ].join("\n"),
           );

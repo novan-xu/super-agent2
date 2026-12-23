@@ -1,3 +1,5 @@
+import type { AttachmentStore } from "./attachments.js";
+import { attachmentPreviews } from "./model-images.js";
 import { machineChats, type ChatOptions } from "./machine-chat.js";
 import type { MachineEngine } from "@super-agent2/protocol";
 import { ticketReferences } from "./ticket-codes.js";
@@ -31,6 +33,7 @@ import {
   type HubToBrain,
   isPrivateAppToolEvent,
   type MemoryBrief,
+  type Prepared,
   OwnerEntry,
   type Question,
   type QuestionEntry,
@@ -38,8 +41,9 @@ import {
   QuestionAnswers,
   Provider,
   protocolVersion,
-  quoteChunkLimit,
-  quoteInlineLimit,
+  largestMessageBytes,
+  readingBudget,
+  type ReadingBudget,
   RoutingProposal,
   type ScreenshotReport,
   type StreamEntry,
@@ -107,6 +111,7 @@ export interface ConversationService {
   sendToStream(topic: string | undefined, message: string, attachments: readonly Attachment[], options?: StreamSendOptions): Promise<StreamEntry | undefined>;
   sendTodoHandoff(message: string, routingText: string, record: (topic: string) => void, source?: OwnerMessageSource): StreamEntry;
   sendOwner(request: OwnerSend): Promise<SendOutcome>;
+  budget(conversation?: string | null): ReadingBudget;
   readQuote(conversation: string, id: string, offset: number): { text: string; next: number | null } | undefined;
   needsClassification(conversation: string): boolean;
   classifyTopic(conversation: string, turn: string, scope: TopicScope): string | undefined;
@@ -207,6 +212,7 @@ export interface Delivery {
 }
 
 export interface ConversationServiceOptions {
+  readonly attachments?: AttachmentStore;
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
   readonly chat?: ChatOptions;
   readonly mailReviewEnabled?: boolean;
@@ -475,11 +481,11 @@ function historyItem(raw: unknown, reference: (id: number) => string | undefined
   }
 }
 
-function heldPrompt(command: CommandRecord, output: string, conversation: string): string {
+function heldPrompt(command: CommandRecord, output: string, conversation: string, limit: number): string {
   return [
     `[hub] The command ${command.id} that was held for the owner's confirmation has an outcome.`,
     `The command was requested in this topic (${conversation}), where the owner saw its confirmation card.`,
-    commandReport(command, output),
+    commandReport(command, output, limit),
     "Tell the owner what happened and carry on from there.",
   ].join("\n");
 }
@@ -969,7 +975,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       const quoted = quoteOf(row.quote_id);
       if (quoted !== undefined) {
         const { item } = quoted;
-        input.quote = item.text.length <= quoteInlineLimit ? { id: row.quote_id, item } : {
+        input.quote = Buffer.byteLength(JSON.stringify({ input, item })) < largestMessageBytes ? { id: row.quote_id, item } : {
           id: row.quote_id,
           ...(item.kind === "owner" ? { attachments: item.attachments } : {}),
         };
@@ -1036,6 +1042,13 @@ export function createConversationService(options: ConversationServiceOptions): 
   const runningTurnOf = (conversation: string): Turn | undefined => {
     const row = selectRunningTurn.get(conversation);
     return row === undefined ? undefined : toTurn(row);
+  };
+
+  const budget = (conversation?: string | null): ReadingBudget => {
+    const active = conversation == null ? undefined : runningTurnOf(conversation)?.provider;
+    const providers = brainProviders?.providers ?? [];
+    const selected = (active === "antigravity" ? undefined : active) ?? providers.find(({ available }) => available)?.provider ?? providers[0]?.provider ?? "gpt";
+    return readingBudget(selected, providers.find(({ provider }) => provider === selected)?.inputCapacity);
   };
 
   const writeRestartNotice = (turn: Turn): string | undefined => {
@@ -1365,7 +1378,7 @@ export function createConversationService(options: ConversationServiceOptions): 
           offerContext.run(message.conversation, message.provider, memoryRevision, board.at(-1)?.revision ?? session?.board_seen ?? 0, clock.now());
         }
         const exclude = new Set(message.exclude);
-        sendToBrain({
+        const prepared: Prepared = {
           type: "prepared",
           request: message.request,
           session: given,
@@ -1376,7 +1389,16 @@ export function createConversationService(options: ConversationServiceOptions): 
           ...(structured && !message.steer ? { board: board.map(({ revision: _, ...entry }) => entry) } : {}),
           ...(!message.steer && topic?.["title_origin"] === "automatic" ? { automaticTitle: true as const } : {}),
           ...(message.steer ? { memoryRevision } : {}),
-        });
+        };
+        const store = options.attachments;
+        if (store && message.images?.length) {
+          const current = link;
+          void attachmentPreviews(store, message.images).then((previews) => {
+            if (current === link) sendToBrain({ ...prepared, previews });
+          });
+        } else {
+          sendToBrain(prepared);
+        }
         return;
       }
     }
@@ -1444,7 +1466,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       .map((chunk) => chunk.data)
       .join("");
     const notice = text("notice.heldOutcome", { state: text(`command.state.${command.state}`), command: command.command });
-    const prompt = heldPrompt(command, output, value.conversation_id);
+    const prompt = heldPrompt(command, output, value.conversation_id, budget(value.conversation_id).report);
     if (topic === undefined) {
       tell(null, notice, prompt);
     } else {
@@ -1996,13 +2018,14 @@ export function createConversationService(options: ConversationServiceOptions): 
       return placeOwner(randomUUID(), clock.now(), { ...source, message, attachments: [], scope }, undefined, { repository, record, origin: "todo" });
     },
     sendOwner,
+    budget,
     readQuote: (conversation, id, offset) => {
       const quote = hasQuote.get(conversation, id) === undefined ? undefined : quoteOf(id);
       if (quote === undefined || offset > quote.item.text.length) {
         return undefined;
       }
       const { text } = quote.item;
-      let end = Math.min(offset + quoteChunkLimit, text.length);
+      let end = Math.min(offset + budget(conversation).page, text.length);
       const last = text.charCodeAt(end - 1);
       if (end < text.length && last >= 0xd800 && last <= 0xdbff) {
         end += 1;

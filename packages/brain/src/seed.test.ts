@@ -36,6 +36,21 @@ function build(capacity: number, prepared = context, current = input, softShare 
 }
 
 describe("the topic seed", () => {
+  it.each(["gpt", "claude", "deepseek"] as const)("sizes history and inline quotes from the %s window", (provider) => {
+    const long = "x".repeat(100_000);
+    const item = { kind: "text" as const, text: long, provider };
+    const prompt = (capacity: number) => topicPrompt({
+      conversation: "topic", inputs: [{ ...input, quote: { id: "quoted", item } }],
+      prepared: { type: "prepared", request: "r", session: null, memory: null, history: [item] },
+      provider, capacity, softShare: 0.4, attachments: "/tmp/attachments",
+    }).text;
+    const small = prompt(128_000);
+    expect(small).toContain("read_topic_history");
+    expect(small).toContain("read_quote");
+    expect(small).not.toContain(long);
+    expect(prompt(1_000_000).split(long)).toHaveLength(3);
+  });
+
   it("keeps the quote, history, memory, tickets and board in order with room to spare", () => {
     const result = build(12_000);
     const parts = ["Quoted details", "Earlier project history", "Oldest turn", "Newest turn", "Owner's preference", "#11 This topic's ticket", "#12 Another topic's ticket", "Current status"];
@@ -87,11 +102,11 @@ describe("the topic seed", () => {
   });
 
   it("keeps recent turns when the quote and newest turn already put the prompt over the soft line", () => {
-    const quoted = { ...input, quote: { id: "quoted", item: { kind: "notice" as const, text: "quoted context ".repeat(170) } } };
-    const result = build(3_500, context, quoted);
+    const quoted = { ...input, quote: { id: "quoted", item: { kind: "notice" as const, text: "quoted context ".repeat(80) } } };
+    const result = build(3_500, context, quoted, 0.08);
     expect(result).toContain("Oldest turn");
     expect(result).toContain("Newest turn");
-    expect(result).toContain("quoted context ".repeat(170));
+    expect(result).toContain("quoted context ".repeat(80));
     expect(result).toContain("read_topic_board");
     expect(estimateTokens(result, "gpt")).toBeLessThanOrEqual(3_500);
   });
@@ -104,14 +119,14 @@ describe("the topic seed", () => {
       board: [],
       seed: { summary: "", olderTurns: 0, tickets: [], turns: [[{ kind: "tool", provider: "gpt", name: "build", input: "build all", output: log }]] },
     };
-    const result = build(5_000, prepared);
+    const result = build(25_000, prepared, input, 0.03);
     expect(result).toContain(log);
     expect(estimateTokens(result, "gpt")).toBeGreaterThan(750);
 
     const oversized = { ...input, quote: { id: "quoted", item: { kind: "notice" as const, text: "quote ".repeat(4_000) } } };
     const narrowed = build(1_000, prepared, oversized);
     expect(narrowed).toContain('1 quoted message omitted. Use read_quote with id="quoted"');
-    expect(narrowed).toContain("1 older history turn(s) omitted");
+    expect(narrowed).toContain("characters omitted");
     expect(narrowed.endsWith(input.text)).toBe(true);
     expect(estimateTokens(narrowed, "gpt")).toBeLessThanOrEqual(1_000);
   });

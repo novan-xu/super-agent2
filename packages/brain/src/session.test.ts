@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fingerprintOf, type Hub, type Job, type Target } from "@super-agent2/hub";
@@ -13,8 +13,7 @@ import {
   turnHeader,
   MemoryList,
   type Provider,
-  quoteChunkLimit,
-  quoteInlineLimit,
+  readingBudget,
   StreamEntry,
   type StreamMessage,
 } from "@super-agent2/protocol";
@@ -89,7 +88,7 @@ function hubUrl(): string {
 
 function startBrain(
   order: readonly Provider[] = ["gpt", "claude", "deepseek"],
-  settings: Partial<Pick<BrainOptions, "adapters" | "idleMilliseconds" | "schedule" | "maximumOpen">> = {},
+  settings: Partial<Pick<BrainOptions, "adapters" | "attachments" | "idleMilliseconds" | "schedule" | "maximumOpen">> = {},
 ): Brain {
   link = createHubLink({ hubUrl: hubUrl(), token, schedule: manualSchedule, reconnectDelay: 0 });
   brain = createBrain({
@@ -102,7 +101,7 @@ function startBrain(
     ...settings,
   });
   const current = brain;
-  link.bind({ receive: (message) => current.receive(message), running: () => current.running() });
+  link.bind({ receive: (message) => current.receive(message), running: () => current.running(), status: current.status });
   link.connect();
   return brain;
 }
@@ -412,7 +411,7 @@ describe("the brain's session", () => {
     expect((await programs.gpt.next("steer")).text).toContain(short);
     await until(() => detail(conversation.id).entries.some((entry) => entry.id === steered.entry.id && entry.kind === "owner" && entry.taken));
 
-    const long = "中".repeat(quoteChunkLimit - 1) + "🌱" + "a".repeat(quoteInlineLimit) + "\nLast line";
+    const long = "中".repeat(readingBudget("gpt").page - 1) + "🌱" + "a".repeat(readingBudget("gpt").page) + "\nLast line";
     direct.handle.finish(long);
     await turnEnded(conversation.id, 2);
     const longEntry = detail(conversation.id).entries.at(-1)!;
@@ -437,6 +436,67 @@ describe("the brain's session", () => {
     expect(collected).toBe(long);
     expect(await callTool({ ...next.handle.options, tools: { ...next.handle.options.tools!, conversation: other.id } }, "read_quote", { id: longEntry.id }))
       .toBe("No quote at that offset in this topic.");
+  });
+
+  it("shows a cached model copy of a 40 MiB owner image even when the quoted text needs paging", async () => {
+    const hub = await startHub();
+    startBrain(["claude"], { attachments: hub.attachments.root });
+    const topic = await newConversation();
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+    const { attachment } = hub.attachments.create({ name: "photo.png", size: 40 * 1024 * 1024, mediaType: "image/png" });
+    const original = hub.attachments.path(attachment);
+    writeFileSync(original, png);
+    truncateSync(original, attachment.size);
+    const owner = hub.conversations.send(topic.id, "Photo".repeat(15_000), [attachment])!;
+    const first = await programs.claude.next();
+    expect(first.text).toContain("compressed copy shown, 1×1 to 1×1");
+    expect(first.text).toContain(original);
+    const image = first.handle.images[0]![0]!;
+    expect(image.mediaType).toBe("image/webp");
+    expect(image.size).toBeLessThanOrEqual(20 * 1024 * 1024);
+    expect(readFileSync(image.path).toString("ascii", 8, 12)).toBe("WEBP");
+    const cached = statSync(image.path).ino;
+    await say(topic.id, "Check the photo", owner.id);
+    const quoted = await programs.claude.next("steer");
+    expect(quoted.text).toContain("read_quote");
+    expect(quoted.text).toContain("compressed copy shown, 1×1 to 1×1");
+    expect(quoted.handle.images.at(-1)).toEqual([image]);
+    expect(statSync(image.path).ino).toBe(cached);
+    expect(hub.attachments.received(attachment.id)).toBe(attachment.size);
+    expect(await hub.attachments.read(attachment.id, 0, png.length)).toEqual(png);
+  });
+
+  it("uses the reported window for the next seed and for reads during a turn", async () => {
+    const hub = await startHub();
+    startBrain();
+    const topic = await newConversation();
+    await say(topic.id, "Save this");
+    const first = await programs.gpt.next();
+    const long = "a".repeat(100_000);
+    first.handle.finish(long);
+    await turnEnded(topic.id, 1);
+    const id = detail(topic.id).entries.at(-1)!.id;
+    await say(topic.id, "Read it", id);
+    const small = await programs.gpt.next();
+    expect(small.text).toContain("read_quote");
+    const before = JSON.parse(await callTool(small.handle.options, "read_topic_history", { message: id, length: 1_000_000 }));
+    expect(before.nextOffset).toBe(51_200);
+    small.handle.emit({ type: "capacity", tokens: 1_000_000 });
+    await expect.poll(() => hub.conversations.budget(topic.id).page).toBe(400_000);
+    expect(JSON.parse(await callTool(small.handle.options, "read_quote", { id }))).toEqual({ text: long, next: null });
+    const after = JSON.parse(await callTool(small.handle.options, "read_topic_history", { message: id }));
+    expect(after.nextOffset).toBeNull();
+    expect(JSON.parse(after.text).item.text).toBe(long);
+    small.handle.finish("Read");
+    await turnEnded(topic.id, 2);
+    await say(topic.id, "Again", id);
+    const large = await programs.gpt.next();
+    expect(large.text).toContain(long);
+    expect(large.text).not.toContain("read_quote");
+    large.handle.emit({ type: "unavailable", reason: "Quota", until: clock.now() + 60_000 });
+    const fallback = await programs.claude.next();
+    expect(fallback.text).toContain("read_quote");
+    expect(JSON.parse(await callTool(fallback.handle.options, "read_quote", { id })).next).toBe(60_000);
   });
 
   it("routes a stream message in the hub without asking the brain and opens a topic waiting for a repository", async () => {

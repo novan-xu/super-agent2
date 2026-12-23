@@ -1,6 +1,6 @@
-import { Provider, startingBrainOrder } from "@super-agent2/protocol";
+import { initialInputCapacity, Provider, startingBrainOrder } from "@super-agent2/protocol";
 import { defaultIdleMilliseconds } from "./brain.js";
-import { defaultSoftShare, fallbackInputCapacity } from "./seed.js";
+import { defaultSoftShare } from "./seed.js";
 import { defaultAttachmentsFolder } from "./prompt.js";
 import { z } from "zod";
 
@@ -53,9 +53,9 @@ const Environment = z.object({
   BRAIN_MAX_OPEN: positiveInteger.default(4),
   BRAIN_IDLE_MS: positiveInteger.default(defaultIdleMilliseconds),
   BRAIN_SEED_SOFT_SHARE: fraction.default(defaultSoftShare),
-  BRAIN_GPT_INPUT_CAPACITY: positiveInteger.default(fallbackInputCapacity.gpt),
-  BRAIN_CLAUDE_INPUT_CAPACITY: positiveInteger.default(fallbackInputCapacity.claude),
-  BRAIN_DEEPSEEK_INPUT_CAPACITY: positiveInteger.default(fallbackInputCapacity.deepseek),
+  BRAIN_GPT_INPUT_CAPACITY: positiveInteger.default(initialInputCapacity.gpt),
+  BRAIN_CLAUDE_INPUT_CAPACITY: positiveInteger.default(initialInputCapacity.claude),
+  BRAIN_DEEPSEEK_INPUT_CAPACITY: positiveInteger.default(initialInputCapacity.deepseek),
   BRAIN_GPT_MODEL: text.default(startingModels.gpt.model),
   BRAIN_GPT_EFFORT: text.default(startingModels.gpt.effort),
   BRAIN_CODEX_PROGRAM: text.default(startingModels.gpt.program),

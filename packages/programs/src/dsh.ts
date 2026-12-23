@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { conversationHeader, isNativeImage, turnHeader } from "@super-agent2/protocol";
+import { conversationHeader, isNativeImage, providerImageBytes, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { OpenOptions, ProgramAdapter, ProgramEvent, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
@@ -160,7 +160,7 @@ export function dshPatch(url: string | null, control: DshControl | null = null, 
   ].join("\n");
 }
 
-export const dshImageBytes = 20 * 1024 * 1024;
+export const dshImageBytes = providerImageBytes;
 
 export function dshImages(images: readonly PromptImage[]): PromptImage[] {
   return images.filter((image) => isNativeImage(image.mediaType) && image.size <= dshImageBytes);

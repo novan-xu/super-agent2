@@ -5805,3 +5805,15 @@ Assuming a valid account from the installed executable could route a job to a si
   Keeping the last success lets the page explain a failure even after a hub restart.
 - **Other options** — Repeating the account checks on every desktop at page open would also start programs on Windows when another reader already has the answer.
   Keeping readings only in runner reports would lose the previous value on failure or restart.
+
+## 2026-12-22 — Reading budgets and model images (#739)
+
+- **Chosen** Use the provider status to share the current input window and default the seed's soft share to 40%.
+  Reserve 5% of estimated characters for each history field or silence excerpt, 10% for a tool page or inline quotes and 12.5% for a report page or failure log.
+  Keep tool schemas stable across provider changes and apply the current budget before serializing each page.
+  Cache oversized images as WebP alongside the source and keep attachment IDs tied to originals.
+- **Why** The provider status already reaches the hub on reconnect and can update running turns without another handshake.
+  The larger report share preserves the former report size even with the smaller character estimate.
+  Paging before serialization keeps JSON and offsets usable.
+  A shared model copy lets the brain inspect large images while workers still receive every original byte.
+- **Other options** Send the window only when a turn starts, use 10% for every read, or generate a fresh preview for every reference.

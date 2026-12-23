@@ -1,17 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { isPrivateAppToolEvent } from "@super-agent2/protocol";
+import { initialInputCapacity, isNativeImage, isPrivateAppToolEvent, readingBudget } from "@super-agent2/protocol";
 import type { BrainInput, BrainMessage, BrainProviders, HistoryItem, HubToBrain, Prepared, Provider, RunningTurn } from "@super-agent2/protocol";
 import type { Clock } from "@super-agent2/programs";
 import type { ProgramAdapter, ProgramEvent, ProgramHandle } from "@super-agent2/programs";
 import type { Schedule } from "./link.js";
 import { continuationPrompt, defaultAttachmentsFolder, promptImages, turnPrompt } from "./prompt.js";
-import { defaultSoftShare, fallbackInputCapacity, topicPrompt } from "./seed.js";
+import { defaultSoftShare, topicPrompt } from "./seed.js";
 import { createProviderChoice, type ProviderChoice } from "./providers.js";
 
 export interface PrepareCall {
   readonly conversation: string;
   readonly provider: Provider;
   readonly exclude: readonly string[];
+  readonly images?: readonly string[];
   readonly fresh: boolean;
   readonly seed?: boolean;
   readonly steer?: boolean;
@@ -106,6 +107,13 @@ interface State {
 
 export const defaultIdleMilliseconds = 2 * 60 * 60 * 1000;
 
+function imageIds(inputs: readonly BrainInput[]): string[] {
+  return inputs.flatMap(({ attachments, quote }) => {
+    const quoted = quote?.item?.kind === "owner" ? quote.item.attachments : quote?.attachments ?? [];
+    return [...attachments, ...quoted].filter((file) => isNativeImage(file.mediaType)).map((file) => file.id);
+  });
+}
+
 const isolated = (input: BrainInput | undefined) => input?.scheduleRun !== undefined || input?.mailReview === true;
 
 const idleSchedule: Schedule = (callback, milliseconds) => {
@@ -132,8 +140,9 @@ export function createBrain(options: BrainOptions): Brain {
   const schedule = options.schedule ?? idleSchedule;
   const idleMilliseconds = options.idleMilliseconds ?? defaultIdleMilliseconds;
   const softShare = options.seedSoftShare ?? defaultSoftShare;
-  const inputCapacity = options.inputCapacity ?? fallbackInputCapacity;
+  const inputCapacity = options.inputCapacity ?? initialInputCapacity;
   const learnedCapacity = new Map<Provider, number>();
+  const capacityOf = (provider: Provider) => learnedCapacity.get(provider) ?? inputCapacity[provider];
   const states = new Map<string, State>();
   let selections = 0;
   const choice = createProviderChoice(options.order.filter((provider) => adapters.has(provider)), options.clock);
@@ -159,7 +168,7 @@ export function createBrain(options: BrainOptions): Brain {
       const state = choice.reasons().get(provider);
       const now = options.clock.now();
       const available = state === undefined || (state.until !== null && state.until <= now);
-      return [{ provider, model: adapter.model, effort: adapter.effort, available, until: available ? null : (state?.until ?? null) }];
+      return [{ provider, inputCapacity: capacityOf(provider), model: adapter.model, effort: adapter.effort, available, until: available ? null : (state?.until ?? null) }];
     }),
   });
   let told = JSON.stringify(status());
@@ -330,6 +339,7 @@ export function createBrain(options: BrainOptions): Brain {
     }
     if (event.type === "capacity") {
       learnedCapacity.set(live.provider, event.tokens);
+      tell();
       return;
     }
     if (event.type === "session") {
@@ -454,7 +464,7 @@ export function createBrain(options: BrainOptions): Brain {
 
   const preparePrompt = (state: State, provider: Provider, inputs: readonly BrainInput[], prepared: Prepared, continuing = false) =>
     topicPrompt({
-      conversation: state.id, inputs, prepared, provider, capacity: learnedCapacity.get(provider) ?? inputCapacity[provider],
+      conversation: state.id, inputs, prepared, provider, capacity: capacityOf(provider),
       softShare, attachments, continuing,
     });
 
@@ -472,7 +482,7 @@ export function createBrain(options: BrainOptions): Brain {
         if (input === undefined || isolated(input)) {
           return;
         }
-        const prepared = await transport.prepare({ conversation: state.id, provider: live.provider, exclude: [], fresh: false, steer: true });
+        const prepared = await transport.prepare({ conversation: state.id, provider: live.provider, images: imageIds([input]), exclude: [], fresh: false, steer: true });
         if (state.turn !== turn || state.live !== live || turn.interrupting || state.pause !== undefined) {
           return;
         }
@@ -512,6 +522,7 @@ export function createBrain(options: BrainOptions): Brain {
     const call: PrepareCall = {
       conversation: state.id,
       provider,
+      images: imageIds(turn.inputs),
       exclude: turn.inputs.flatMap((input) => input.quote === undefined ? [input.entry ?? input.id] : [input.entry ?? input.id, input.quote.id]),
       fresh: freshSession,
       seed: state.live?.provider !== provider || freshSession || mode === "continue",
@@ -562,12 +573,12 @@ export function createBrain(options: BrainOptions): Brain {
     try {
       if (turn.inputs[0]?.mailReview === true) {
         prompt = { text: turnPrompt([], turn.inputs, prepared.memory, attachments), images: [] };
-      } else if (prepared.board !== undefined || prepared.seed !== undefined || prepared.automaticTitle === true || turn.inputs.some((input) => input.quote !== undefined || input.routing !== undefined || input.needsRepository === true)) {
+      } else if (prepared.board !== undefined || prepared.seed !== undefined || prepared.previews !== undefined || prepared.automaticTitle === true || turn.inputs.some((input) => input.quote !== undefined || input.routing !== undefined || input.needsRepository === true)) {
         prompt = preparePrompt(state, provider, turn.inputs, prepared, mode === "continue");
       } else if (mode === "fresh") {
-        prompt = { text: turnPrompt(prepared.history, turn.inputs, prepared.memory, attachments), images: promptImages(turn.inputs, attachments) };
+        prompt = { text: turnPrompt(prepared.history, turn.inputs, prepared.memory, attachments, readingBudget(provider, capacityOf(provider)).history), images: promptImages(turn.inputs, attachments) };
       } else {
-        prompt = { text: continuationPrompt(prepared.history, prepared.memory, attachments), images: promptImages(lastOwner(prepared.history), attachments) };
+        prompt = { text: continuationPrompt(prepared.history, prepared.memory, attachments, readingBudget(provider, capacityOf(provider)).history), images: promptImages(lastOwner(prepared.history), attachments) };
       }
     } catch (error) {
       finishTurn(state, turn, "failed", messageOf(error));

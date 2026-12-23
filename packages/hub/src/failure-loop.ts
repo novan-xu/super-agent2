@@ -1,5 +1,5 @@
 import type { Batches } from "./batches.js";
-import { ticketReference } from "@super-agent2/protocol";
+import { readingBudget, type ReadingBudget, ticketReference } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import {
   capReached,
@@ -54,6 +54,7 @@ export interface FailureLoop {
 }
 
 export interface FailureLoopOptions {
+  readonly budget?: (topic: string | null) => ReadingBudget;
   readonly batches?: Batches;
   readonly tickets: TicketService;
   readonly work: () => WorkService | undefined;
@@ -119,11 +120,12 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
   };
 
   const evidenceOf = (ticket: Ticket, failure: LoopFailure): string => {
+    const limit = (options.budget?.(ticket.conversation) ?? readingBudget("gpt")).report;
     if (failure.kind === "workflow" || failure.kind === "check") {
       const logs = options.verification?.()?.logs(ticket.id) ?? [];
-      return logs.flatMap((log) => [failure.kind === "check" ? "The repository check output ends with:" : `The log of workflow ${log.workflow}, step ${log.step}, ends with:`, tail(log.log || "(empty)", 8_000)]).join("\n");
+      return logs.flatMap((log) => [failure.kind === "check" ? "The repository check output ends with:" : `The log of workflow ${log.workflow}, step ${log.step}, ends with:`, tail(log.log || "(empty)", limit)]).join("\n");
     }
-    const output = options.work()?.output(ticket.id, 8_000) ?? "";
+    const output = options.work()?.output(ticket.id, limit) ?? "";
     return output === "" ? "" : `The worker's output ends with:\n${output}`;
   };
 

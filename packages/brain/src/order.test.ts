@@ -106,9 +106,9 @@ describe("the brain's provider order", () => {
       order: ["gpt", "claude", "deepseek"],
       model: "gpt-model",
       providers: [
-        { provider: "gpt", model: "gpt-model", effort: "high", available: true, until: null },
-        { provider: "claude", model: "claude-model", effort: "high", available: true, until: null },
-        { provider: "deepseek", model: "deepseek-model", effort: "high", available: true, until: null },
+        { provider: "gpt", inputCapacity: 128_000, model: "gpt-model", effort: "high", available: true, until: null },
+        { provider: "claude", inputCapacity: 200_000, model: "claude-model", effort: "high", available: true, until: null },
+        { provider: "deepseek", inputCapacity: 128_000, model: "deepseek-model", effort: "high", available: true, until: null },
       ],
     });
     brain.receive({ type: "input", conversation: "c1", input: { id: "i1", source: "owner", text: "hello", attachments: [] } });

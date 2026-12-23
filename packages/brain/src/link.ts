@@ -171,6 +171,7 @@ export function createHubLink(options: LinkOptions): HubLink {
           conversation: call.conversation,
           provider: call.provider,
           exclude: [...call.exclude],
+          ...(call.images === undefined ? {} : { images: [...call.images] }),
           fresh: call.fresh,
           ...(call.seed === undefined ? {} : { seed: call.seed }),
           ...(call.steer === undefined ? {} : { steer: call.steer }),
