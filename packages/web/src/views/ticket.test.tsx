@@ -118,6 +118,15 @@ describe("a ticket's detail", () => {
     expect(html).toContain("gpt-6-luna · low");
   });
 
+  it("says which provider was skipped, why, and where the work moved", () => {
+    const by = { machine: "default", engine: "default", model: "default", effort: "default" } as const;
+    const gap = { engine: "claude", missing: "signIn", machine: "macbook-air", model: "claude-opus-5-5", effort: "high" } as const;
+    expect(render(detailOf({ ...running, machine: "macbook-air", engine: "codex", chosenBy: { ...by, skipped: [gap] } })))
+      .toContain("Claude Code 在 macbook-air 上未登录，改用 Codex");
+    expect(render(detailOf({ ...running, machine: "mac-mini", engine: "claude", chosenBy: { ...by, skipped: [gap], movedFrom: "macbook-air" } })))
+      .toContain("Claude Code 在 macbook-air 上未登录，机器从 macbook-air 换到 mac-mini");
+  });
+
   it("offers 停止, 改派 and the reply box while the worker runs", () => {
     const html = render(detailOf(running));
     expect(text(html)).toContain("|改派|");

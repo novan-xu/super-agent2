@@ -791,8 +791,9 @@ The brain chooses a machine for each lane and task using access, devices, depend
 It supplies `machine` with a one-line bilingual `machineReason` and an optional `machineConstraint` of `hard` or `soft` (default).
 A bare machine name retains the explicit owner pin semantics.
 Hard choices wait for that machine.
-If a soft choice cannot start, the hub asks the brain once per interruption to reconsider with `choose_defaults`, allowing a minute for load or full slots to clear.
-The hub suggests a compatible alternative and keeps waiting on the selected machine until it recovers or the brain revises the choice.
+If a soft choice is away or full, the hub asks the brain once per interruption to reconsider with `choose_defaults`, allowing a minute for load or full slots to clear.
+The hub suggests a machine with the first provider in the worker order that can run there, and keeps waiting on the selected machine until it recovers or the brain revises the choice.
+If the soft machine is online but lacks the preferred provider, the hub follows [the provider fall-through](#provider-fall-through).
 The hub still selects a machine for unassigned work and resolves the engine, model and effort.
 The owner can change these values on the card before the start, and the owner's choice wins.
 The brain records any machine or provider the owner explicitly requests with `choose_defaults` or `open_task_ticket`.
@@ -808,10 +809,33 @@ The hub uses these inputs to resolve the defaults.
 | Kind | Code tickets: `parameter` (a value, constant or copy change with no logic change), `fix`, `feature`, `refactor`, `maintenance` (dependencies and CI). Task tickets: `writing` (prose), `operation` (anything done on a machine) | Prose goes to Antigravity; everything else to a code engine |
 | Difficulty | Mechanical: a fixed procedure with a known result. Standard: bounded implementation or diagnosis. Complex: reasoning across modules, state or concurrency changes, or an open design decision. A chain takes the highest of its issues. | The model and effort, through the table below |
 | Platform | macOS, Windows, any desktop, or Android for phone-app tasks | The machine |
-| Worker provider order and availability | The order in 设置 → 模型, subscription allowance, the DeepSeek balance and active worker availability marks | The first available engine in the worker order. An unknown allowance counts as available. An empty DeepSeek balance makes dsh unavailable until a later successful reading shows money. |
+| Worker provider order and availability | The order in 设置 → 模型, subscription allowance, the DeepSeek balance and active worker availability marks | The first engine in the worker order that can run the ticket. An unknown allowance counts as available. An empty DeepSeek balance makes dsh unavailable until a later successful reading shows money. |
 
 A code or operation ticket started with every worker provider unavailable waits and resolves its engine again when a provider returns.
 Writing tries Antigravity first and uses the worker order for fallback.
+
+### Provider fall-through
+
+The worker order is a preference list for code and operation tickets.
+A provider can run a ticket when it is not marked unavailable or used up, and an eligible machine has its program installed, signed in and offering the table's model and effort for the difficulty.
+Eligible machines fit the platform, phone, Pen and deployment targets.
+A machine the owner pinned, the ticket requires or the brain marked `hard` is the only eligible one.
+The hub takes the first provider in the order that can run and waits only when none can.
+
+- With a soft machine, the hub tries each provider on that machine, then on the other eligible machines, before it goes to the next provider.
+  When this moves the work, the brain gets one notice as the ticket starts.
+- An engine the owner chose or pinned is never replaced.
+  A model or effort the owner chose is kept exactly, so only a provider that offers it can take the ticket.
+- `dsh` is used only when every provider before it in the order is marked unavailable or used up.
+  A missing sign-in or model on one machine does not send work to it.
+- A follow-up tries the original worker's provider first, then the worker order.
+- The choice is made again at every attempt to start, so a waiting ticket begins when some provider can run it.
+  A ticket that waited behind others after its start chooses again if its machine no longer offers the provider chosen by default.
+  Running work does not move.
+- A full machine is not a missing provider, and the ticket waits for a slot there.
+
+The start card, the ticket page, `choose_defaults` and `read_ticket` name each skipped provider and the reason.
+A ticket that waits because no provider can run lists what each one lacks.
 
 What the brain can do in the hub's container needs no ticket; anything on a work machine is a task ticket.
 A deployment runs on a machine its deployment file names, and the owner can choose among the eligible machines it lists.

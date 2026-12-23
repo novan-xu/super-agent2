@@ -5846,6 +5846,20 @@ Assuming a valid account from the installed executable could route a job to a si
   Settings per machine can be added later if one machine needs a different rule.
   An unread idle time could count as idle, but that could close an app in use.
 
+## 2026-12-23 — Fall through the worker order at the start (#751)
+
+- **Chosen** Take the first provider in the worker order that an eligible machine can run with the table's model and effort.
+  Keep the preferred provider and move a soft machine when another machine can run it, and tell the brain when the work starts there.
+  Keep a hard, required or owner-pinned machine and go to the next provider instead.
+  Keep waiting on a soft machine that is away or full.
+  Keep `dsh` for when every provider before it is unavailable or used up, for follow-ups too.
+  Store the skipped providers and reasons with the ticket's choice.
+- **Why** A ticket waited for a signed-out Claude Code while Codex was ready on the same machine.
+  The order is the owner's preference, and a soft machine is the brain's.
+  An absent machine says nothing about its providers, and the brain already gets a request to choose again.
+- **Other options** Changing the provider before moving a soft machine would put the brain's choice above the owner's.
+  Sending work to `dsh` after a missing sign-in would change the cost and quality of work because of one machine's state.
+
 ## 2026-12-23 — Unattended updates for direct macOS installations (#749)
 
 - **Chosen** — Use the production OpenAI Sparkle feed, Anthropic's public Squirrel manifest and the stable Electron feeds for Antigravity and DeepSeek Harness.
