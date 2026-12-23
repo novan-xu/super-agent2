@@ -128,8 +128,7 @@ export function claudeArguments(settings: ProgramSettings, options: OpenOptions,
     "--include-partial-messages",
     "--model",
     settings.model,
-    "--effort",
-    settings.effort,
+    ...(settings.effort ? ["--effort", settings.effort] : []),
     "--setting-sources",
     "project",
     "--dangerously-skip-permissions",
@@ -255,7 +254,7 @@ export function claudeAdapter(settings: ProgramSettings): ProgramAdapter {
     provider: "claude",
     model: settings.model,
     effort: settings.effort,
-    open: (options, listener) => openClaude(settings, options, listener),
+    open: (options, listener) => openClaude({ ...settings, ...options.selection }, options, listener),
   };
 }
 

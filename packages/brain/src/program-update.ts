@@ -83,9 +83,9 @@ export function systemProgramUpdateSteps(root: string): ProgramUpdateSteps {
   };
 }
 
-export function startProgramUpdates(brain: Brain, root: string, report: (line: string) => void): () => void {
+export function startProgramUpdates(brain: Brain, root: string, report: (line: string) => void, refresh: () => void): () => void {
   const steps = systemProgramUpdateSteps(root);
-  const run = () => { void brain.maintenance(() => updatePrograms(steps, report)); };
+  const run = () => { void brain.maintenance(() => updatePrograms(steps, report)).then(refresh); };
   run();
   const timer = setInterval(run, interval);
   return () => clearInterval(timer);

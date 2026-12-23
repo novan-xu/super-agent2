@@ -190,7 +190,7 @@ export function dshAdapter(settings: ProgramSettings): ProgramAdapter {
     provider: "deepseek",
     model: settings.model,
     effort: settings.effort,
-    open: (options, listener) => openDsh(settings, options, listener),
+    open: (options, listener) => openDsh({ ...settings, ...options.selection }, options, listener),
   };
 }
 
@@ -396,7 +396,7 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
           cwd: options.workspace,
           provider: dshProvider,
           model: settings.model,
-          reasoningEffort: settings.effort,
+          reasoningEffort: settings.effort || undefined,
         }),
       );
       if (initialized.success && initialized.data.model !== undefined && !reportedModel) {

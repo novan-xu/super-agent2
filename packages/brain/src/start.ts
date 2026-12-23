@@ -5,7 +5,7 @@ import type { Clock } from "@super-agent2/programs";
 import { type BrainConfig, loadBrainConfig } from "./config.js";
 import { createHubLink, type HubLink } from "./link.js";
 import type { ProgramAdapter } from "@super-agent2/programs";
-import { programAdapter } from "@super-agent2/programs";
+import { programAdapter, programDefinitions, systemProber, type Prober } from "@super-agent2/programs";
 import { startProgramUpdates } from "./program-update.js";
 import { join, delimiter } from "node:path";
 import { prepareWorkspace } from "./workspace.js";
@@ -14,6 +14,24 @@ export interface RunningBrain {
   readonly brain: Brain;
   readonly link: HubLink;
   close(): Promise<void>;
+}
+
+export async function discoverBrainModels(
+  brain: Pick<Brain, "setModels">, config: BrainConfig, available: readonly Provider[], prober: Prober, report: (line: string) => void,
+): Promise<void> {
+  const definitions = programDefinitions({});
+  const programs = { gpt: "codex", claude: "claude", deepseek: "dsh" };
+  for (const provider of available) {
+    const definition = definitions.find(({ id }) => id === programs[provider]);
+    if (!definition) continue;
+    try {
+      const command = config.providers[provider].program;
+      const models = definition.models ? await definition.models(prober, prober.find(command) ?? command) : [...(definition.configured ?? [])];
+      if (models.length) brain.setModels(provider, models);
+    } catch {
+      report(`Could not refresh ${provider} models, keeping the previous choices.`);
+    }
+  }
 }
 
 export function startBrain(config: BrainConfig, environment: Readonly<Record<string, string | undefined>>, clock: Clock, report: (line: string) => void, available: readonly Provider[] = providers): RunningBrain {
@@ -38,13 +56,19 @@ export function startBrain(config: BrainConfig, environment: Readonly<Record<str
     seedSoftShare: config.seedSoftShare,
     inputCapacity: config.inputCapacity,
   });
-  const stopUpdates = programDir === undefined ? () => undefined : startProgramUpdates(brain, programDir, report);
+  const prober = systemProber({ environment: programEnvironment, cwd: config.workspace, limitMilliseconds: 30_000 });
+  const refresh = () => { void discoverBrainModels(brain, config, available, prober, report); };
+  refresh();
+  const timer = setInterval(refresh, 60 * 60 * 1000);
+  timer.unref();
+  const stopUpdates = programDir === undefined ? () => undefined : startProgramUpdates(brain, programDir, report, refresh);
   link.bind({ receive: (message) => brain.receive(message), running: () => brain.running(), status: () => brain.status() });
   link.connect();
   return {
     brain,
     link,
     close: async () => {
+      clearInterval(timer);
       stopUpdates();
       await link.close();
       await brain.close();

@@ -1,3 +1,4 @@
+import { ProgramModel } from "./program-model.js";
 import { MachineReply, MachineRequest } from "./machine-chat.js";
 import { UsbPhone } from "./usb-phone.js";
 import { z } from "zod";
@@ -39,11 +40,7 @@ export const programIds = ["codex", "claude", "dsh", "antigravity"] as const;
 export const ProgramId = z.enum(programIds);
 export type ProgramId = z.infer<typeof ProgramId>;
 
-export const ProgramModel = z.object({
-  id: z.string().min(1),
-  efforts: z.array(z.string().min(1)),
-});
-export type ProgramModel = z.infer<typeof ProgramModel>;
+export { ProgramModel };
 
 export const ProgramReport = z.object({
   id: ProgramId,

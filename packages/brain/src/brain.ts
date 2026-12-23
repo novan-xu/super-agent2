@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isPrivateAppToolEvent } from "@super-agent2/protocol";
-import type { BrainInput, BrainMessage, BrainProviders, HistoryItem, HubToBrain, Prepared, Provider, RunningTurn } from "@super-agent2/protocol";
+import type { BrainChoice, ProgramModel, BrainInput, BrainMessage, BrainProviders, HistoryItem, HubToBrain, Prepared, Provider, RunningTurn } from "@super-agent2/protocol";
 import type { Clock } from "@super-agent2/programs";
 import type { ProgramAdapter, ProgramEvent, ProgramHandle } from "@super-agent2/programs";
 import type { Schedule } from "./link.js";
@@ -43,6 +43,7 @@ export interface Brain {
   receive(message: HubToBrain): void;
   running(): RunningTurn[];
   status(): BrainProviders;
+  setModels(provider: Provider, models: ProgramModel[]): void;
   readonly providers: ProviderChoice;
   maintenance(action: () => Promise<void>): Promise<void>;
   settled(): Promise<void>;
@@ -78,6 +79,7 @@ interface TurnRun {
   readonly tried: Set<Provider>;
   readonly withdrawing: Set<string>;
   provider: Provider;
+  requested: BrainChoice;
   model: string;
   selection: number;
   tokens: number;
@@ -105,6 +107,11 @@ interface State {
 }
 
 export const defaultIdleMilliseconds = 2 * 60 * 60 * 1000;
+
+function sameChoice(a: BrainInput | undefined, b: BrainInput): boolean {
+  return a?.brainChoice?.provider === b.brainChoice?.provider && a?.brainChoice?.model === b.brainChoice?.model
+    && a?.brainChoice?.effort === b.brainChoice?.effort;
+}
 
 const isolated = (input: BrainInput | undefined) => input?.scheduleRun !== undefined || input?.mailReview === true;
 
@@ -137,6 +144,20 @@ export function createBrain(options: BrainOptions): Brain {
   const states = new Map<string, State>();
   let selections = 0;
   const choice = createProviderChoice(options.order.filter((provider) => adapters.has(provider)), options.clock);
+  const adapterOf = (provider: Provider): ProgramAdapter => {
+    const adapter = adapters.get(provider);
+    if (adapter === undefined) {
+      throw new Error(`No program is configured for ${provider}`);
+    }
+    return adapter;
+  };
+
+  const catalogs = new Map<Provider, ProgramModel[]>();
+  const defaults = new Map<Provider, BrainChoice>();
+  const defaultChoice = (provider: Provider): BrainChoice => {
+    const { model, effort } = adapterOf(provider);
+    return defaults.get(provider) ?? { provider, model, effort };
+  };
   const providerForNextTurn = () => choice.candidates()[0] ?? choice.order()[0];
   const mailProviders = () => choice.candidates().filter((provider) => provider !== "deepseek" && choice.reasons().get(provider)?.until !== null);
   const model = (): string | null => {
@@ -145,7 +166,7 @@ export function createBrain(options: BrainOptions): Brain {
       if (turn !== undefined && (latest === undefined || turn.selection > latest.selection)) latest = turn;
     }
     const next = latest === undefined ? providerForNextTurn() : undefined;
-    return (latest?.model ?? (next === undefined ? undefined : adapters.get(next)?.model))?.trim() || null;
+    return (latest?.model ?? (next === undefined ? undefined : defaultChoice(next).model))?.trim() || null;
   };
   const status = (): BrainProviders => ({
     type: "providers",
@@ -159,7 +180,8 @@ export function createBrain(options: BrainOptions): Brain {
       const state = choice.reasons().get(provider);
       const now = options.clock.now();
       const available = state === undefined || (state.until !== null && state.until <= now);
-      return [{ provider, model: adapter.model, effort: adapter.effort, available, until: available ? null : (state?.until ?? null) }];
+      const models = catalogs.get(provider);
+      return [{ ...defaultChoice(provider), ...(models === undefined ? {} : { models }), available, until: available ? null : (state?.until ?? null) }];
     }),
   });
   let told = JSON.stringify(status());
@@ -209,14 +231,6 @@ export function createBrain(options: BrainOptions): Brain {
       states.set(id, state);
     }
     return state;
-  };
-
-  const adapterOf = (provider: Provider): ProgramAdapter => {
-    const adapter = adapters.get(provider);
-    if (adapter === undefined) {
-      throw new Error(`No program is configured for ${provider}`);
-    }
-    return adapter;
   };
 
   const dropLive = (state: State) => {
@@ -289,7 +303,8 @@ export function createBrain(options: BrainOptions): Brain {
       finishTurn(state, turn, "failed", unavailableSummary() || reason);
       return;
     }
-    turn.model = adapterOf(next).model;
+    turn.requested = defaultChoice(next);
+    turn.model = turn.requested.model;
     turn.selection = ++selections;
     transport.send({
       type: "provider.changed",
@@ -436,6 +451,7 @@ export function createBrain(options: BrainOptions): Brain {
     let live: Live | undefined;
     const handle = adapter.open(
       {
+        selection: { model: turn.requested.model, effort: turn.requested.effort },
         session: mailReview ? null : session,
         toolset: mailReview ? "mail" : unclassified ? "classification" : "brain",
         tools: { url: options.tools.url, token: options.tools.token, conversation: state.id, turn: turn.id },
@@ -469,7 +485,7 @@ export function createBrain(options: BrainOptions): Brain {
     try {
       while (state.queue.length > 0 && state.turn === turn && state.live === live && !turn.interrupting && state.pause === undefined) {
         const input = state.queue[0];
-        if (input === undefined || isolated(input)) {
+        if (input === undefined || isolated(input) || !sameChoice(turn.inputs[0], input)) {
           return;
         }
         const prepared = await transport.prepare({ conversation: state.id, provider: live.provider, exclude: [], fresh: false, steer: true });
@@ -506,7 +522,7 @@ export function createBrain(options: BrainOptions): Brain {
     turn.tokens += 1;
     const attempt: Attempt = { turn, token: turn.tokens, provider, mode, freshSession };
     turn.current = attempt;
-    transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: attempt.token, provider, model: adapterOf(provider).model, seed: null });
+    transport.send({ type: "usage.attempt", conversation: state.id, turn: turn.id, attempt: attempt.token, provider, model: turn.requested.model, seed: null });
     turn.provider = provider;
     turn.tried.add(provider);
     const call: PrepareCall = {
@@ -593,14 +609,18 @@ export function createBrain(options: BrainOptions): Brain {
   };
 
   const startTurn = (state: State, provider: Provider) => {
-    const scheduled = state.queue.findIndex(isolated);
+    const first = state.queue[0];
+    const preferred = first?.mailReview ? undefined : first?.brainChoice;
+    const requested = preferred?.provider === provider ? preferred : defaultChoice(provider);
+    const scheduled = state.queue.findIndex((input) => isolated(input) || !sameChoice(first, input));
     const turn: TurnRun = {
       id: newId(),
       inputs: state.queue.splice(0, scheduled < 0 ? state.queue.length : Math.max(1, scheduled)),
       tried: new Set(),
       withdrawing: new Set(),
       provider,
-      model: adapterOf(provider).model,
+      requested,
+      model: requested.model,
       selection: ++selections,
       tokens: 0,
       current: undefined,
@@ -616,6 +636,13 @@ export function createBrain(options: BrainOptions): Brain {
       model: turn.model,
       inputs: turn.inputs.map((input) => input.id),
     });
+    if (preferred !== undefined && preferred.provider !== provider) {
+      turn.tried.add(preferred.provider);
+      transport.send({
+        type: "provider.changed", conversation: state.id, turn: turn.id, from: preferred.provider, to: provider,
+        model: turn.model, reason: providers.reasons().get(preferred.provider)?.reason ?? "Provider unavailable",
+      });
+    }
     tell();
     track(run(state, turn, provider, "fresh", false));
   };
@@ -771,7 +798,10 @@ export function createBrain(options: BrainOptions): Brain {
       .sort((a, b) => a.waiting - b.waiting);
     let open = [...states.values()].filter(occupiesSlot).length;
     for (const state of waiting) {
-      const provider = state.queue[0]?.mailReview === true ? mailProviders()[0] : providerForNextTurn();
+      const first = state.queue[0];
+      const preferred = first?.brainChoice?.provider;
+      const provider = first?.mailReview === true ? mailProviders()[0]
+        : preferred !== undefined && choice.candidates().includes(preferred) ? preferred : providerForNextTurn();
       if (provider === undefined) continue;
       if (state.live !== undefined || open < maximumOpen) {
         if (state.live === undefined) {
@@ -812,12 +842,22 @@ export function createBrain(options: BrainOptions): Brain {
       pump();
     }),
     status,
+    setModels: (provider, models) => {
+      catalogs.set(provider, models);
+      if (!closing) tell();
+    },
     receive: (message) => {
       if (closing) {
         return;
       }
       if (message.type === "hello") {
         extraMcp = message.extraMcp ?? [];
+        return;
+      }
+      if (message.type === "defaults") {
+        defaults.clear();
+        for (const selection of message.defaults) defaults.set(selection.provider, selection);
+        tell();
         return;
       }
       if (message.type === "order") {
