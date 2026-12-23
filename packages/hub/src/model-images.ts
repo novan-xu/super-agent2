@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { rename, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isNativeImage, type ModelImage, providerImageBytes, providerImageEdge } from "@super-agent2/protocol";
 import sharp from "sharp";
 import type { AttachmentStore } from "./attachments.js";
 
 export async function modelImage(source: string | Buffer, size: number, type: string, count = 1) {
-  const decoder = sharp(source);
+  const decoder = sharp(typeof source === "string" ? await readFile(source) : source);
   const metadata = await decoder.metadata();
   const mimeType = `image/${metadata.format}`;
   if (mimeType !== type.toLowerCase()) throw new Error("The image format does not match its type.");
@@ -21,7 +21,7 @@ export async function modelImage(source: string | Buffer, size: number, type: st
   if (cached !== undefined && typeof source === "string") {
     const file = await stat(cached).catch(() => undefined);
     if (file && file.size <= providerImageBytes && file.mtimeMs >= (await stat(source)).mtimeMs) {
-      const { width, height } = await sharp(cached).metadata();
+      const { width, height } = await sharp(await readFile(cached)).metadata();
       return { source: cached, size: file.size, mimeType: "image/webp", originalDimensions, returnedDimensions: { width, height }, frames: 1, compressed: true };
     }
   }
