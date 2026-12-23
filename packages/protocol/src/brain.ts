@@ -1,6 +1,7 @@
 import { ExtraMcpServer } from "./extra-mcp.js";
 import { z } from "zod";
 import { Attachment, AttachmentId } from "./attachments.js";
+import { modelsWithConfigured } from "./levels.js";
 import { ProgramModel } from "./program-model.js";
 import { BrainChoice, ConversationId, MessageId, Provider, RoutingProposal } from "./conversations.js";
 import { QuestionAnswers } from "./questions.js";
@@ -247,9 +248,7 @@ export const ProviderState = z.object({
 export type ProviderState = z.infer<typeof ProviderState>;
 
 export function brainModels(state: ProviderState): ProgramModel[] {
-  const models = state.models ?? [];
-  if (!state.model || models.some(({ id }) => id === state.model)) return models;
-  return [{ id: state.model, efforts: state.effort ? [state.effort] : [] }, ...models];
+  return modelsWithConfigured(state.provider, state.models ?? [], state.model, state.effort);
 }
 
 export function brainOffers(states: readonly ProviderState[], choice: BrainChoice): boolean {

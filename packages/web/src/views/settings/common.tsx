@@ -1,10 +1,13 @@
 import { text } from "@super-agent2/catalog";
 import type {
   GitHubAccount,
+  HiddenLevelsChange,
   MachineAdded,
   MachineAllowance,
   MachineLoadSettings,
   MachineRevoked,
+  ProgramUpdateReply,
+  ProgramUpdateRequest,
   MachineSystem,
   Provider,
   PushCategoryChange,
@@ -21,11 +24,13 @@ export type ToastTone = "success" | "error";
 export interface SettingsActions {
   readonly addMachine: (name: string, system: MachineSystem) => Promise<MachineAdded | { readonly refused: string } | undefined>;
   readonly revokeMachine: (name: string) => Promise<MachineRevoked | undefined>;
+  readonly updatePrograms: (request: ProgramUpdateRequest) => Promise<ProgramUpdateReply | undefined>;
   readonly setMachineStorage: (name: string, storage: StorageSettings) => Promise<boolean>;
   readonly setMachineAllowance: (name: string, change: MachineAllowance) => Promise<boolean>;
   readonly setMachineLoad: (limits: MachineLoadSettings) => Promise<boolean>;
   readonly setTodoReminders: (change: TodoReminderChange) => Promise<boolean>;
   readonly setPushCategories: (change: PushCategoryChange) => Promise<boolean>;
+  readonly setHiddenLevels: (change: HiddenLevelsChange) => Promise<boolean>;
   readonly setTickTickSync: (enabled: boolean) => Promise<boolean>;
   readonly setBrainDefault: (choice: import("@super-agent2/protocol").BrainChoice) => Promise<boolean>;
   readonly setOrder: (role: "brain" | "worker", order: readonly Provider[]) => Promise<boolean>;

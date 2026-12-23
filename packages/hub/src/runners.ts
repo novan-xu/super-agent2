@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type AllowanceReading,
   type ProgramId,
+  type ProgramUpdateOutcome,
   defaultMachineLoadSettings,
   type MachineReply, type MachineRequest,
   type CancelCheck,
@@ -68,6 +69,8 @@ export interface Runners {
   readAllowance(machine: string, program: ProgramId, signal: AbortSignal): Promise<AllowanceReading | undefined>;
   refreshPrograms(machine?: string): Promise<{ name: string; report?: MachineReport; status: "refreshed" | "not reached" | "timed out" }[]>;
   recheckPrograms(machine?: string): void;
+  updatePrograms(machine?: string, quit?: readonly ProgramId[]): (ProgramUpdateOutcome & { readonly id?: string })[];
+  settledUpdates(sent: readonly { readonly name: string; readonly id?: string }[], milliseconds: number): Promise<{ name: string; report?: MachineReport; finished: boolean }[]>;
   onBattery(machine: string): boolean;
   report(machine: string): MachineReport | undefined;
   setAllowanceMode(machine: string, mode: Machine["allowanceMode"]): boolean;
@@ -237,6 +240,38 @@ export function createRunners(options: RunnersOptions): Runners {
     }));
   };
 
+  const updatePrograms = (name?: string, quit?: readonly ProgramId[]) => {
+    const names = name === undefined ? statuses().map((status) => status.name) : [name];
+    return names.map((machine): ProgramUpdateOutcome & { id?: string } => {
+      const link = links.get(machine);
+      if (link?.report === undefined || onBattery(link.report)) return { name: machine, status: "offline" };
+      if (link.report.programUpdates === undefined) return { name: machine, status: "outdated" };
+      const id = randomUUID();
+      link.connection.send({ type: "programs.update", id, ...(quit === undefined || quit.length === 0 ? {} : { quit: [...quit] }) });
+      return { name: machine, status: "sent", id };
+    });
+  };
+  const settledUpdates = (sent: readonly { readonly name: string; readonly id?: string }[], milliseconds: number) =>
+    new Promise<{ name: string; report?: MachineReport; finished: boolean }[]>((resolve) => {
+      const finished = (item: { readonly name: string; readonly id?: string }) =>
+        item.id === undefined || links.get(item.name)?.report?.programUpdates?.finished === item.id;
+      let unsubscribe = () => undefined as void;
+      const finish = () => {
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(sent.map((item) => {
+          const report = links.get(item.name)?.report ?? machines.active(item.name)?.report ?? undefined;
+          return { name: item.name, ...(report === undefined ? {} : { report }), finished: finished(item) };
+        }));
+      };
+      const check = () => { if (sent.every((item) => finished(item) || links.get(item.name) === undefined)) finish(); };
+      const timer = setTimeout(finish, milliseconds);
+      timer.unref?.();
+      listeners.add(check);
+      unsubscribe = () => { listeners.delete(check); };
+      check();
+    });
+
   return {
     bindChat: (receive) => { chat = receive; },
     sendChat: (name, message) => {
@@ -288,6 +323,8 @@ export function createRunners(options: RunnersOptions): Runners {
       });
     },
     refreshPrograms,
+    updatePrograms,
+    settledUpdates,
     recheckPrograms: (name) => {
       for (const machine of name === undefined ? [...links.keys()] : [name]) {
         const report = links.get(machine)?.report;

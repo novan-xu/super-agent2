@@ -66,6 +66,7 @@ Restoring external power reconnects immediately and checks programs once, preser
 
 While plugged in, an idle runner answers hub heartbeats and has no periodic sampling, storage refresh, program checks, updates or allowance reads.
 It probes programs at powered startup, on power restoration and on explicit `recheck_machines` requests.
+An owner request to update programs is answered at once with every CLI marked not updatable, because updating in Termux has not been verified.
 Codex and Claude Code have separate sign-in checks.
 The current dsh and Antigravity checks require a balance or quota query, so the phone reports their sign-in as unverified and leaves them unavailable for remote selection.
 A failed check is reported without scheduling a retry.

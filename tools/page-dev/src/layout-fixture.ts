@@ -459,17 +459,19 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const now = Date.now();
   const linkBrain = hub.conversations.attach({ send: () => undefined, close: () => undefined });
   linkBrain.receive({ type: "hello", protocol: protocolVersion, running: [] });
-  const levels = ["low", "medium", "high", "xhigh", "ultra", "persistent"];
+  const levels = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+  const claudeLevels = ["low", "medium", "high", "xhigh", "max"];
   linkBrain.receive({
     type: "providers", order: ["claude", "gpt", "deepseek"], model: "claude-opus-5-5",
     providers: [
       { provider: "claude", model: "claude-opus-5-5", effort: "high", available: true, until: null, models: [
-        { id: "claude-opus-5-5", efforts: ["low", "medium", "high", "max"] },
-        { id: "claude-fable-5-2", efforts: ["medium", "high", "max"] },
-        { id: "claude-haiku-4-5", efforts: [] },
+        { id: "claude-sonnet-5-6", efforts: claudeLevels },
+        { id: "claude-haiku-5-5", efforts: claudeLevels },
+        { id: "claude-opus-5-6", efforts: claudeLevels },
+        { id: "claude-fable-5-2", efforts: claudeLevels },
       ] },
       { provider: "gpt", model: "gpt-6.3-astra", effort: "high", available: true, until: null, models: [
-        { id: "gpt-6.3-astra", efforts: levels }, { id: "gpt-6.2-astra", efforts: levels }, { id: "gpt-6-luna", efforts: levels.slice(0, 4) },
+        { id: "gpt-6.3-astra", efforts: levels }, { id: "gpt-6.2-astra", efforts: levels }, { id: "gpt-6-luna", efforts: levels.slice(0, 5) },
       ] },
       { provider: "deepseek", model: "deepseek-flash", effort: "high", available: true, until: null, models: [
         { id: "deepseek-flash", efforts: ["off", "low", "high", "max"] },
@@ -552,6 +554,18 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     hostname: "mac-mini", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 4, free: 4 }, allowances: [],
     programs: [{ id: "claude", installed: true, path: null, version: null, source: "configuration", problem: null, models: [{ id: claude.model, efforts: [claude.effort] }] }],
     programsProbe: { at: now - 5 * 60_000, problems: [], retryAt: null },
+    programUpdates: {
+      state: "queued", requested: "00000000-0000-4000-8000-000000000002", finished: "00000000-0000-4000-8000-000000000001", at: now - 20 * 60_000,
+      entries: [
+        { kind: "cli", program: "claude", name: "Claude Code", version: "2.4.1", available: "2.4.1", state: "updated", reason: null, route: "Claude Code native", at: now - 20 * 60_000 },
+        { kind: "cli", program: "codex", name: "Codex", version: "0.98.0", available: "0.99.1", state: "failed", reason: "npm ERR! network request to registry.npmjs.org failed; the previous version was kept", route: "npm", at: now - 21 * 60_000 },
+        { kind: "cli", program: "dsh", name: "dsh", version: "1.6.0", available: null, state: "unsupported", reason: "Unrecognised installation channel; if bundled with DeepSeek Harness Desktop, update through the desktop application", route: null, at: now - 21 * 60_000 },
+        { kind: "app", program: "claude", name: "Claude", version: "1.3.2", available: "1.3.4", state: "queued", reason: null, route: "Homebrew cask claude", open: true, at: null },
+        { kind: "app", program: "codex", name: "ChatGPT", version: "1.2026.346", available: "1.2026.352", state: "waiting", reason: null, route: "Homebrew cask chatgpt", open: true, at: now - 20 * 60_000 },
+        { kind: "app", program: "antigravity", name: "Antigravity", version: "2.43.0", available: "2.43.0", state: "current", reason: null, route: "Homebrew cask antigravity", open: false, at: now - 20 * 60_000 },
+        { kind: "app", program: "dsh", name: "DeepSeek Harness Uncensored", version: "2026.12.16.2", available: null, state: "unsupported", reason: "Unrecognised DeepSeek Harness build; update it from its own source", route: null, open: false, at: now - 20 * 60_000 },
+      ],
+    },
   };
   link.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [] });
   for (let seconds = 120; seconds >= 0; seconds -= 15) {
@@ -567,6 +581,10 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     programs: (["codex", "claude", "dsh"] as const).map((id) => ({
       id, installed: true, signedIn: true, path: null, version: null, source: "configuration", problem: null, models: [],
     })),
+    programUpdates: { state: "idle", requested: null, finished: null, at: null, entries: (["codex", "claude", "dsh"] as const).map((program) => ({
+      kind: "cli" as const, program, name: program, version: null, available: null, state: "unsupported" as const,
+      reason: "Android runners do not update programs; update them in Termux", route: null, at: null,
+    })) },
     storage: { projectsDir: { path: "/data/data/com.termux/files/home/.superagent2/repos" }, artifactsDir: { path: "/data/data/com.termux/files/home/.superagent2/artifacts" } },
   } });
   phoneLink.closed();

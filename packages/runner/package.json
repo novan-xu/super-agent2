@@ -21,6 +21,7 @@
     "@super-agent2/sentence-lines": "workspace:*",
     "@super-agent2/zero-comment": "workspace:*",
     "ajv": "8.20.0",
+    "semver": "^7.8.6",
     "ws": "8.23.0",
     "zod": "4.6.7"
   },
@@ -28,6 +29,7 @@
     "@super-agent2/catalog": "workspace:*",
     "@super-agent2/hub": "workspace:*",
     "@types/node": "^24.19.2",
+    "@types/semver": "^7.8.0",
     "@types/ws": "8.18.2"
   }
 }

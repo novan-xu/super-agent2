@@ -417,7 +417,7 @@ it("uses the topic's model until the draft selects another model, effort or Defa
     routing: undefined, topicChoice: initial,
     brain: { linked: true, order: ["gpt"], providers: [{
       ...initial, available: true, until: null,
-      models: [{ id: initial.model, efforts: ["medium", "high", "persistent"] }, { id: "automatic", efforts: [] }],
+      models: [{ id: initial.model, efforts: ["medium", "high", "ultra"] }, { id: "automatic", efforts: [] }],
     }] },
   });
   const click = async (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
@@ -430,7 +430,7 @@ it("uses the topic's model until the draft selects another model, effort or Defa
   });
   await type("Try the next level");
   await submit();
-  expect(send.mock.lastCall?.[5]).toEqual({ ...initial, effort: "persistent" });
+  expect(send.mock.lastCall?.[5]).toEqual({ ...initial, effort: "ultra" });
   await click(".brain-levels button");
   await submit();
   expect(send.mock.lastCall?.[5]).toBeNull();
@@ -440,4 +440,47 @@ it("uses the topic's model until the draft selects another model, effort or Defa
   expect(level()).toBeNull();
   await submit();
   expect(send.mock.lastCall?.[5]).toEqual({ provider: "gpt", model: "automatic", effort: "" });
+});
+
+it("offers only the levels the owner has for each provider and keeps a hidden saved level as the current value", async () => {
+  const send = vi.fn<Props["send"]>().mockResolvedValue(false);
+  const astra = { id: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] };
+  const opus = { id: "claude-opus-5-6", efforts: ["low", "medium", "high", "xhigh", "max"] };
+  const brain = { linked: true, order: ["gpt" as const, "claude" as const], providers: [
+    { provider: "gpt" as const, model: astra.id, effort: "high", available: true, until: null, models: [astra] },
+    { provider: "claude" as const, model: opus.id, effort: "high", available: true, until: null, models: [opus] },
+  ] };
+  await render(async () => undefined, send, { routing: undefined, brain });
+  const stops = () => host.querySelectorAll(".brain-stops i").length;
+  const slider = () => host.querySelector<HTMLInputElement>(".brain-slider input");
+  expect(stops()).toBe(5);
+  expect(slider()?.max).toBe("4");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider(), "3");
+    slider()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.querySelector(".brain-pill")?.textContent).toContain("Extra High");
+  await act(async () => host.querySelector<HTMLButtonElement>(".brain-model-name")!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".brain-model-options [role=group]:last-child button")!.click());
+  expect(stops()).toBe(5);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(slider(), "3");
+    slider()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(host.querySelector(".brain-pill")?.textContent).toContain("Extra");
+  expect(host.querySelector(".brain-pill")?.textContent).not.toContain("Extra High");
+});
+
+it("keeps a topic's saved level that the owner hides as its current value", async () => {
+  const send = vi.fn<Props["send"]>().mockResolvedValue(false);
+  const astra = { id: "gpt-6.3-astra", efforts: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"] };
+  const brain = { linked: true, order: ["gpt" as const], providers: [
+    { provider: "gpt" as const, model: astra.id, effort: "high", available: true, until: null, models: [astra] },
+  ] };
+  await render(async () => undefined, send, { routing: undefined, topicChoice: { provider: "gpt", model: astra.id, effort: "persistent" }, brain });
+  expect(host.querySelectorAll(".brain-stops i")).toHaveLength(6);
+  expect(host.querySelector(".brain-pill")?.textContent).toContain("Persistent");
+  await type("Carry on");
+  await submit();
+  expect(send.mock.lastCall?.[5]).toBeUndefined();
 });

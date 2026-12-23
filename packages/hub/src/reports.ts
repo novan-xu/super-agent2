@@ -1,4 +1,4 @@
-import { attachedPhone, noProgramsReason, programIsConfigured, type ProgramsProbe, ticketProject, ticketReference } from "@super-agent2/protocol";
+import { attachedPhone, type MachineReport, noProgramsReason, programIsConfigured, type ProgramsProbe, type ProgramUpdateOutcome, ticketProject, ticketReference } from "@super-agent2/protocol";
 import { type CommandRecord, deploymentFile, type LoopFailureKind, type MachineStatus, mergedIssueNumbers, openIssueNumbers, openPullRequest, type ProviderUnavailable, requiredMachineFor, type StartChoice, type Subscription, type Subscriptions, type Ticket, type TicketDecision, type TicketMove, type TicketWait } from "@super-agent2/protocol";
 import { durationWords, overrunFactor } from "./pipeline-times.js";
 import type { WaitedFor } from "./verification.js";
@@ -374,6 +374,27 @@ export function programsProbeNote(probe: ProgramsProbe | undefined): string {
   const problems = probe.problems.length === 0 ? "" : `, problems: ${probe.problems.join("; ")}`;
   const retry = probe.retryAt === null ? "" : `, checking again at ${new Date(probe.retryAt).toISOString()}`;
   return ` (programs checked at ${new Date(probe.at).toISOString()}${problems}${retry})`;
+}
+
+const updateWords = {
+  unchecked: "not checked yet", current: "up to date", queued: "queued until the machine is idle", updating: "updating", updated: "updated",
+  failed: "failed", unsupported: "not updatable here", waiting: "update waiting for the app to close",
+} as const;
+
+export function programUpdatesReport(results: readonly { readonly name: string; readonly status: ProgramUpdateOutcome["status"]; readonly report?: MachineReport; readonly finished: boolean }[]): string {
+  if (results.length === 0) return "No machines are registered.";
+  return results.map(({ name, status, report, finished }) => {
+    if (status === "offline") return `${name}: offline, not updated; its runner updates its CLIs by itself once it is back.`;
+    if (status === "outdated") return `${name}: its runner is too old to update on request; update the runner first.`;
+    const updates = report?.programUpdates;
+    if (updates === undefined) return `${name}: no update states reported.`;
+    const head = finished ? `${name}: finished` : `${name}: still ${updates.state === "queued" ? "queued until the running work ends" : "running"}; read the states again later with read_hub_state settings`;
+    const lines = updates.entries.map((entry) => {
+      const versions = entry.version === null ? "" : ` ${entry.version}${entry.available !== null && entry.available !== entry.version ? ` (available ${entry.available})` : ""}`;
+      return `- ${entry.name} (${entry.kind === "app" ? "desktop app" : "CLI"}${entry.open ? ", open" : ""})${versions}: ${updateWords[entry.state]}${entry.route === null ? "" : `, via ${entry.route}`}${entry.reason === null ? "" : `, ${entry.reason}`}`;
+    });
+    return [head, ...(lines.length === 0 ? ["- no installed programs"] : lines)].join("\n");
+  }).join("\n");
 }
 
 export function allowanceReport(subscriptions: Subscriptions, machines: readonly MachineStatus[], unavailable: readonly ProviderUnavailable[] = [], balance?: import("@super-agent2/protocol").Balance): string {

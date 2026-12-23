@@ -4,6 +4,10 @@ import {
   difficulties,
   type EngineTable,
   fullOrder,
+  type HiddenLevels,
+  noHiddenLevels,
+  orderModels,
+  programProvider,
   MachineName,
   type MachineChoice,
   type MachineStatus,
@@ -16,6 +20,7 @@ import {
   type TableEngine,
   tableEngines,
   type Ticket,
+  visibleFor,
 } from "@super-agent2/protocol";
 
 export type SettingsGroup = "work" | "links" | "personal";
@@ -107,13 +112,13 @@ export function pairKey(model: string, effort: string): string {
   return `${model}\u0000${effort}`;
 }
 
-export function pairOptions(machines: readonly MachineChoice[], engine: TableEngine, current?: { readonly model: string; readonly effort: string }): PairOption[] {
+export function pairOptions(machines: readonly MachineChoice[], engine: TableEngine, current?: { readonly model: string; readonly effort: string }, hidden: HiddenLevels = noHiddenLevels): PairOption[] {
   const seen = new Set<string>();
   const options: PairOption[] = [];
   for (const machine of machines) {
     for (const offer of machine.engines.filter((item) => item.engine === engine)) {
       for (const model of offer.models) {
-        for (const effort of model.efforts) {
+        for (const effort of visibleFor(hidden, engine, model.efforts, current?.model === model.id ? current.effort : null)) {
           const key = pairKey(model.id, effort);
           if (!seen.has(key)) {
             seen.add(key);
@@ -122,6 +127,11 @@ export function pairOptions(machines: readonly MachineChoice[], engine: TableEng
         }
       }
     }
+  }
+  const provider = programProvider[engine];
+  if (provider !== null) {
+    const order = new Map(orderModels(provider, [...new Set(options.map((option) => option.model))].map((id) => ({ id }))).map(({ id }, index) => [id, index]));
+    options.sort((a, b) => order.get(a.model)! - order.get(b.model)!);
   }
   if (current !== undefined && !seen.has(pairKey(current.model, current.effort))) {
     options.unshift({ model: current.model, effort: current.effort, offered: false });

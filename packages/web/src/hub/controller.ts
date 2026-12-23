@@ -14,6 +14,8 @@ import {
   type MachineLoadSettings,
   machineChoices,
   type MachineRevoked,
+  type ProgramUpdateReply,
+  type ProgramUpdateRequest,
   type MachineSystem,
   type StorageSettings,
   type MemoryList,
@@ -21,6 +23,7 @@ import {
   type StoredWorkEvent,
   type StuckAnswer,
   type TodoReminderChange,
+  type HiddenLevelsChange,
   type PushCategoryChange,
   type TopicMove,
   type TopicScope,
@@ -289,6 +292,15 @@ export class PageController {
     return answer.value;
   }
 
+  async updatePrograms(request: ProgramUpdateRequest): Promise<ProgramUpdateReply | undefined> {
+    const answer = await this.options.api.updatePrograms(request);
+    if (!answer.ok) {
+      this.options.onFailure(answer.error);
+      return undefined;
+    }
+    return answer.value;
+  }
+
   async setMachineStorage(name: string, storage: StorageSettings): Promise<boolean> {
     const answer = await this.options.api.setMachineStorage(name, storage);
     if (!answer.ok) {
@@ -313,6 +325,10 @@ export class PageController {
 
   setPushCategories(change: PushCategoryChange): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setPushCategories(change));
+  }
+
+  setHiddenLevels(change: HiddenLevelsChange): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setHiddenLevels(change));
   }
 
   setTickTickSync(enabled: boolean): Promise<boolean> {

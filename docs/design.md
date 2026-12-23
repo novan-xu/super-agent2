@@ -207,7 +207,15 @@ The repository rule is an instruction to the full-access program, not a filesyst
   A topic view shows the messages and work for that topic alone.
 - The composer shows the topic's model and reasoning effort beside Send.
   The owner can open the pill to change the effort, select a model, or reset to 默认.
-  The slider has one stop per reported effort and is hidden when the program reports none.
+  The slider has one stop per visible effort and is hidden when the program reports none.
+  Reasoning levels are specific to the provider and to the owner's account, and no program reports which levels the owner's app shows.
+  The hub therefore keeps a set of hidden levels per provider, and the owner changes it in 设置 → 模型.
+  GPT hides `max` and `persistent` at first; Claude and DeepSeek hide nothing, and a level a program newly reports appears on its own.
+  Hiding is a display rule: a level already saved for a topic, a default or an engine-table row stays valid and shows as the current value until the owner changes it.
+  The composer, the brain defaults, the engine tables, the start card and the ticket reassign form all apply it.
+  Levels carry the vendor's names: `xhigh` reads Extra High for GPT and Extra for Claude.
+  Models share one order: Claude by family (Fable, Opus, Sonnet, Haiku) and then newest version first, with an unknown family last; GPT and DeepSeek keep the program's own order.
+  A configured default the program does not report sits in its sorted place and offers the levels of the nearest reported model of its family.
   The choice stays with the draft until the message is sent to its destination, including when the hub routes the message.
   It then applies to that topic's next turns, including after a restart.
   An input with a different selection waits for a new turn.
@@ -1985,14 +1993,43 @@ The allowance panel shows the newest current reading after Claude and before Dee
 The Gemini Models reading is informational and the hub uses worker-reported limits for Antigravity routing.
 The tool waits up to 30 seconds for a correlated report and identifies offline machines and timeouts.
 A request during a program update waits for the update lock, and a recheck neither interrupts workers nor starts an update.
-For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with npm's stable `latest` and updates while the machine is idle.
+For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with the version npm's `latest` tag points to, even when that is a release candidate, and updates while the machine is idle.
+Versions compare in full semver order, so `0.3.0-rc.1` is older than `0.3.0-rc.4`, and other tags such as `alpha` and `next` are never installed.
 It reserves the machine during the check and installation, queues assignments that arrive meanwhile, and immediately probes and reports the programs again after an attempted installation.
 A backup of the package and executable is restored if npm fails.
-The runner also recognises custom npm prefixes, Claude Code native installations, and the Antigravity CLI installed in its standard location.
-It invokes the vendor updater for the latter two, verifies that the resulting version is stable and does not downgrade, and restores the launcher on failure.
+The runner also recognises custom npm prefixes, Claude Code native installations, the Codex standalone installation and the Antigravity CLI installed in its standard location.
+Claude Code follows its `latest` channel through `claude install latest`, which also records `autoUpdatesChannel: latest` in Claude's settings.
+A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `codex doctor --json` reports that no package manager manages it, and the runner then runs `codex update`.
+It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
 The vendor updater is checked while idle even when no new version is available.
-Installations without a verified safe updater are reported; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
+Installed programs are updated whether or not they are signed in.
+Installations without a verified safe updater are reported with their path; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
+The machine report carries `programUpdates`: the state of the last update run, the latest owner request and the last finished one, and one entry per installed CLI or desktop app.
+Each entry names the kind, vendor, installed and available version, route, whether an app is open, and one state: not checked, up to date, queued, updating, updated, failed, not updatable or waiting for the app to close, with a short reason for the last three.
+The automatic check records its results there too, so a failed automatic update stays visible.
+
+In 设置 → 机器, 全部更新 asks every online machine to update now, and 更新 on a machine page asks that machine.
+The hub sends `programs.update` to each reachable runner at once and answers per machine with sent, offline or outdated.
+An offline machine is not queued, because the automatic updater covers its CLIs when it is back.
+A runner without `programUpdates` in its report predates the request, and the page says its runner must be updated first.
+The runner applies an owner request even when automatic updates are disabled.
+A busy machine shows the request as queued and starts it after its work ends; running work is never interrupted.
+Each program is updated on its own, so one failure leaves the others alone, and the programs are probed again afterwards so newly offered models appear.
+Android runners answer with every CLI marked not updatable, because updates in Termux are not verified; update them in Termux.
+The brain uses the `update_programs` action of `hub_settings` with an optional machine when the owner asks in the current message; it waits up to 45 seconds and reports each machine and program, and `read_hub_state` with the settings section shows the states later.
+
+On macOS and Windows the runner also lists the ChatGPT, Claude, Antigravity and DeepSeek Harness desktop apps it finds, with their version and whether they are open.
+It detects them read-only at each program check and during an update, and never installs an app that is missing or updates apps in the background.
+An app is identified by its bundle identifier on macOS and by its package family or uninstall entry and publisher on Windows.
+On macOS, an app that Homebrew installed as a cask is updated with `brew upgrade --cask --greedy` when the cask offers a newer version than the installed bundle; Homebrew verifies the download checksum, the runner keeps a copy of the bundle, and it restores the copy unless the new bundle passes `codesign --verify` with the same team as before.
+On Windows, Antigravity installed for the current user is updated with winget `Google.Antigravity`, which checks the installer's hash; the runner keeps a copy of the folder and restores it unless the new executable has a valid Authenticode signature from the same publisher.
+DeepSeek Harness Uncensored by WaterRun is updated only from the GitHub releases feed named in its own `app-update.yml`; the download must match the feed's SHA-512 checksum, an installed signature must be matched by the download, and the previous version is restored if the installer fails.
+Another app with the DeepSeek Harness name is reported as an unrecognised build.
+ChatGPT from the Microsoft Store is updated by the Store, and ChatGPT, Claude and Antigravity installed outside Homebrew on macOS, like the Claude package on Windows, update through their own updater, so the page asks the owner to open them on that machine.
+An app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
+An open app is left running and shows that its update is waiting for it to close; the runner looks again every five minutes and updates it once it has closed.
+退出并更新 asks for confirmation, asks the app to quit normally, updates it and opens it again; if the app does not quit within a minute it stays running and the page says so.
 
 For desktop work that needs an Android phone over USB, set `phone: true` on an issue, task, chain or defaults statement, or include `phone` in a flow agent's requirements.
 The hub also detects adb device commands and references to using a phone over USB in issue bodies, tasks, materials and flow prompts.

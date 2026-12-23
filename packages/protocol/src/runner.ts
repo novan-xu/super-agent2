@@ -55,6 +55,38 @@ export const ProgramReport = z.object({
 });
 export type ProgramReport = z.infer<typeof ProgramReport>;
 
+export const programUpdateStates = ["unchecked", "current", "queued", "updating", "updated", "failed", "unsupported", "waiting"] as const;
+export const ProgramUpdateState = z.enum(programUpdateStates);
+export type ProgramUpdateState = z.infer<typeof ProgramUpdateState>;
+export const programUpdateKinds = ["cli", "app"] as const;
+export const ProgramUpdateKind = z.enum(programUpdateKinds);
+export type ProgramUpdateKind = z.infer<typeof ProgramUpdateKind>;
+
+export const ProgramUpdateEntry = z.object({
+  kind: ProgramUpdateKind,
+  program: ProgramId,
+  name: z.string().min(1).max(100),
+  version: z.string().max(100).nullable(),
+  available: z.string().max(100).nullable(),
+  state: ProgramUpdateState,
+  reason: z.string().max(500).nullable(),
+  route: z.string().max(100).nullable(),
+  open: z.boolean().optional(),
+  at: z.number().int().nonnegative().nullable(),
+});
+export type ProgramUpdateEntry = z.infer<typeof ProgramUpdateEntry>;
+
+export const ProgramUpdates = z.object({
+  state: z.enum(["idle", "queued", "running"]),
+  requested: z.uuid().nullable(),
+  finished: z.uuid().nullable(),
+  at: z.number().int().nonnegative().nullable(),
+  entries: z.array(ProgramUpdateEntry).max(16),
+});
+export type ProgramUpdates = z.infer<typeof ProgramUpdates>;
+
+export const programUpdateSettled = (state: ProgramUpdateState) => state !== "queued" && state !== "updating";
+
 export function programIsConfigured(program: ProgramReport): boolean {
   return program.installed && program.signedIn !== false;
 }
@@ -123,6 +155,7 @@ export const MachineReport = z.object({
   programs: z.array(ProgramReport),
   programsProbe: ProgramsProbe.optional(),
   updatingPrograms: z.boolean().optional(),
+  programUpdates: ProgramUpdates.optional(),
   phoneAdmission: z.enum(["local", "travel", "battery"]).optional(),
   hubAwareChecks: z.literal(true).optional(),
   repositoryChecks: z.literal(true).optional(),
@@ -207,6 +240,17 @@ export type AllowanceMode = z.infer<typeof AllowanceMode>;
 
 export const RefreshPrograms = z.object({ type: z.literal("programs.refresh"), id: z.string().uuid() });
 
+export const UpdatePrograms = z.object({ type: z.literal("programs.update"), id: z.uuid(), quit: z.array(ProgramId).max(programIds.length).optional() });
+export type UpdatePrograms = z.infer<typeof UpdatePrograms>;
+export const ProgramUpdateRequest = z.strictObject({ machine: MachineName.optional(), quit: z.array(ProgramId).min(1).max(programIds.length).optional() })
+  .refine((request) => request.quit === undefined || request.machine !== undefined, { error: "quit needs a machine" });
+export type ProgramUpdateRequest = z.infer<typeof ProgramUpdateRequest>;
+export const programUpdateOutcomes = ["sent", "offline", "outdated"] as const;
+export const ProgramUpdateOutcome = z.object({ name: MachineName, status: z.enum(programUpdateOutcomes) });
+export type ProgramUpdateOutcome = z.infer<typeof ProgramUpdateOutcome>;
+export const ProgramUpdateReply = z.object({ machines: z.array(ProgramUpdateOutcome) });
+export type ProgramUpdateReply = z.infer<typeof ProgramUpdateReply>;
+
 export const RunnerLimits = z.object({
   type: z.literal("limits.set"),
   lowPriority: z.boolean(),
@@ -223,7 +267,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, ReadAllowance, AllowanceMode, RefreshPrograms, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, ReadAllowance, AllowanceMode, RefreshPrograms, UpdatePrograms, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

@@ -97,6 +97,21 @@
   gap: var(--openbot-space-1-5);
 }
 
+.machine-update-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--openbot-space-1-5);
+}
+
+.machine-updates .ui-item-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--openbot-space-1-5);
+}
+
 .settings-order {
   display: grid;
   width: 20px;

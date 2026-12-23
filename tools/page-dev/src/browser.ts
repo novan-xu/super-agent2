@@ -578,7 +578,7 @@ async function previewPicks(page: Page, width: Width, fixture: LayoutFixture) {
   await page.locator(".ann-note textarea").fill("这段维护记录需要分行");
 }
 
-function modelView(step: "pill" | "effort" | "models"): View {
+function modelView(step: "pill" | "effort" | "models", model = "GPT-6.3 Astra"): View {
   return {
     route: { view: "conversations", conversation: null, scope: { kind: "daily" } },
     ready: step === "pill" ? ".brain-pill" : step === "effort" ? ".brain-levels" : ".brain-model-options",
@@ -587,7 +587,7 @@ function modelView(step: "pill" | "effort" | "models"): View {
       await openAggregateOnPhone(page, width);
       await page.locator(".brain-pill").click();
       await page.locator(".brain-model-name").click();
-      await page.locator(".brain-model-options button").filter({ hasText: "GPT-6.3 Astra" }).click();
+      await page.locator(".brain-model-options button").filter({ hasText: model }).click();
       if (step === "pill") await page.keyboard.press("Escape");
       if (step === "models") await page.locator(".brain-model-name").click();
     },
@@ -597,6 +597,7 @@ function modelView(step: "pill" | "effort" | "models"): View {
 const views = {
   "brain-pill": modelView("pill"),
   "brain-effort": modelView("effort"),
+  "brain-effort-claude": modelView("effort", "Opus 5.6"),
   "brain-models": modelView("models"),
   "page-element": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
@@ -1048,7 +1049,7 @@ const views = {
   machines: {
     route: { view: "settings", section: "machines" },
     ready: ".machine-list .integrations-hub-row",
-    targets: { "machine load indicator": ".machine-list .z-badge-variant-warning-light", "load thresholds": ".machine-load input" },
+    targets: { "machine load indicator": ".machine-list .z-badge-variant-warning-light", "load thresholds": ".machine-load input", "update all": ".ui-settings-section-actions button" },
     phone: settingsBack,
     desktop: settingsMenu,
   },
@@ -1069,6 +1070,19 @@ const views = {
       await page.locator(".settings-wide-input").first().evaluate((field) => field.closest("section")?.scrollIntoView());
     },
     targets: { "storage paths": ".settings-wide-input" },
+    phone: settingsBack,
+    desktop: settingsMenu,
+  },
+  "machine-updates": {
+    route: { view: "settings", section: "machines", detail: "mac-mini" },
+    ready: ".machine-updates .settings-modal-row",
+    prepare: async (page) => {
+      await page.locator(".machine-updates").first().evaluate((section) => {
+        if (section instanceof HTMLElement) section.style.scrollMarginTop = "64px";
+        section.scrollIntoView({ block: "start" });
+      });
+    },
+    targets: { "program updates": ".machine-updates .settings-modal-row", "update button": ".machine-updates .ui-settings-section-actions button", "quit and update": ".machine-updates .machine-update-actions button" },
     phone: settingsBack,
     desktop: settingsMenu,
   },
@@ -1095,7 +1109,7 @@ const views = {
   models: {
     route: { view: "settings", section: "models" },
     ready: ".settings-page .integrations-hub-row",
-    targets: { "model order": ".settings-modal-card[role=list]", "engine links": ".settings-modal-card .integrations-hub-row" },
+    targets: { "model order": ".settings-modal-card[role=list]", "engine links": ".settings-modal-card .integrations-hub-row", "reasoning levels": ".model-levels" },
     phone: settingsBack,
     desktop: settingsMenu,
   },

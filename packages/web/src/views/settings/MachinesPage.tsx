@@ -13,6 +13,10 @@ import {
   type MachineSystem,
   onBattery,
   programIsConfigured,
+  type ProgramId,
+  type ProgramUpdateEntry,
+  type ProgramUpdateReply,
+  type ProgramUpdateRequest,
   type RepositoryLocation,
   repositoryLocation,
   type SettingsSnapshot,
@@ -20,7 +24,7 @@ import {
   type StorageSettings,
   type Ticket,
 } from "@super-agent2/protocol";
-import { type FormEvent, Fragment, useEffect, useId, useState } from "react";
+import { type FormEvent, Fragment, type ReactNode, useEffect, useId, useState } from "react";
 import { nameProblem, slotsOf, ticketsRunningOn } from "../../live/settings.js";
 import { sizeOf } from "../../live/size.js";
 import { Icon } from "../../parts/icons.js";
@@ -131,12 +135,106 @@ function MachineLoadFields({ limits, actions }: { readonly limits: MachineLoadSe
   </>;
 }
 
-function MachineList({ settings, page, now }: { readonly settings: SettingsSnapshot; readonly page: PageContext; readonly now: number }) {
+function updateNotice(reply: ProgramUpdateReply, actions: SettingsActions) {
+  const names = (status: ProgramUpdateReply["machines"][number]["status"]) => reply.machines.filter((machine) => machine.status === status).map((machine) => machine.name).join("、");
+  const sent = names("sent");
+  const parts = [
+    ...(sent === "" ? [] : [text("machine.update.sent", { names: sent })]),
+    ...(names("offline") === "" ? [] : [text("machine.update.offline", { names: names("offline") })]),
+    ...(names("outdated") === "" ? [] : [text("machine.update.outdated", { names: names("outdated") })]),
+  ];
+  if (parts.length > 0) actions.notify(parts.join("；"), sent === "" ? "error" : "success");
+}
+
+function UpdateButton({ label, request, actions, disabled = false }: { readonly label: string; readonly request: ProgramUpdateRequest; readonly actions: SettingsActions; readonly disabled?: boolean }) {
+  const [sending, setSending] = useState(false);
+  return <button className={`ui-button ui-button-variant-outline ui-button-size-sm${sending ? " is-busy" : ""}`} type="button"
+    disabled={disabled || sending} aria-busy={sending}
+    onClick={() => {
+      setSending(true);
+      void actions.updatePrograms(request).then((reply) => { if (reply !== undefined) updateNotice(reply, actions); }).finally(() => setSending(false));
+    }}>
+    <Icon name="download" size={14} />{label}
+  </button>;
+}
+
+function updateBadge(machine: MachineStatus): ReactNode {
+  const updates = machine.report?.programUpdates;
+  if (updates === undefined) return null;
+  if (updates.state === "running") return <span className="z-badge z-badge-variant-info-light">{text("machine.update.badge.running")}</span>;
+  if (updates.state === "queued") return <span className="z-badge z-badge-variant-warning-light">{text("machine.update.badge.queued")}</span>;
+  if (updates.entries.some((entry) => entry.state === "failed")) return <span className="z-badge z-badge-variant-destructive-light">{text("machine.update.badge.failed")}</span>;
+  return null;
+}
+
+const stateTone: Record<ProgramUpdateEntry["state"], string> = {
+  unchecked: "secondary", current: "success-light", queued: "warning-light", updating: "info-light", updated: "success-light",
+  failed: "destructive-light", unsupported: "secondary", waiting: "warning-light",
+};
+
+function QuitAndUpdate({ machine, entry, actions }: { readonly machine: string; readonly entry: ProgramUpdateEntry; readonly actions: SettingsActions }) {
+  const [step, setStep] = useState<"idle" | "armed" | "sending">("idle");
+  if (step === "idle") {
+    return <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => setStep("armed")}>{text("machine.update.quit")}</button>;
+  }
+  const quit: ProgramId[] = [entry.program];
+  return <>
+    <button className="ui-button ui-button-variant-ghost ui-button-size-sm" type="button" autoFocus disabled={step === "sending"} onClick={() => setStep("idle")}>{text("machine.cancel")}</button>
+    <button className={`ui-button ui-button-variant-default ui-button-size-sm${step === "sending" ? " is-busy" : ""}`} type="button" disabled={step === "sending"} aria-busy={step === "sending"}
+      onClick={() => {
+        setStep("sending");
+        void actions.updatePrograms({ machine, quit }).then((reply) => { if (reply !== undefined) updateNotice(reply, actions); }).finally(() => setStep("idle"));
+      }}>{text("machine.update.quitConfirm")}</button>
+  </>;
+}
+
+function MachineUpdates({ machine, actions, now }: { readonly machine: MachineStatus; readonly actions: SettingsActions; readonly now: number }) {
+  const updates = machine.report?.programUpdates;
+  const outdated = machine.online && machine.report != null && updates === undefined;
+  const reachable = machine.online && !onBattery(machine.report);
+  const waiting = (updates?.entries ?? []).filter((entry) => entry.kind === "app" && entry.state === "waiting" && entry.open === true);
+  const notes = [
+    text("machine.updatesHelp"),
+    ...(!reachable ? [text("machine.update.offlineHelp")] : outdated ? [text("machine.update.outdatedHelp")] : []),
+    ...(updates?.state === "queued" ? [text("machine.update.queuedHelp")] : []),
+    ...(updates?.at == null || updates.finished === null ? [] : [text("machine.update.finished", { time: momentOf(updates.at, now) })]),
+  ];
+  return <SettingsSection title={text("machine.updates")} description={notes.join(" ")} className="machine-updates"
+    actions={<UpdateButton label={text("machine.update")} request={{ machine: machine.name }} actions={actions} disabled={!reachable || outdated} />}>
+    {updates === undefined || updates.entries.length === 0 ? <Caption>{text("machine.update.none")}</Caption> : (
+      <ItemGroup>
+        {updates.entries.map((entry) => {
+          const details = [
+            entry.version === null ? null : entry.available !== null && entry.available !== entry.version && entry.state !== "updated"
+              ? `${entry.version} · ${text("machine.update.available", { version: entry.available })}` : entry.version,
+            entry.route === null ? null : text("machine.update.route", { route: entry.route }),
+            entry.reason,
+          ].filter((part) => part !== null && part !== "");
+          const confirm = entry.kind === "app" && entry.state === "waiting" && entry.open === true && reachable;
+          return <SettingsRow key={`${entry.kind}:${entry.program}`} size="compact"
+            title={<><span>{entry.name}</span>
+              <span className="z-badge z-badge-variant-secondary">{text(`machine.update.kind.${entry.kind}`)}</span>
+              {entry.open ? <span className="z-badge z-badge-variant-outline">{text("machine.update.open")}</span> : null}</>}
+            description={details.join(" · ")}>
+            <span className="machine-update-actions">
+              <span className={`z-badge z-badge-variant-${stateTone[entry.state]}`}>{text(`machine.update.state.${entry.state}`)}</span>
+              {confirm ? <QuitAndUpdate machine={machine.name} entry={entry} actions={actions} /> : null}
+            </span>
+          </SettingsRow>;
+        })}
+      </ItemGroup>
+    )}
+    {waiting.length > 0 && reachable ? <Caption>{text("machine.update.quitHelp", { name: waiting.map((entry) => entry.name).join("、") })}</Caption> : null}
+  </SettingsSection>;
+}
+
+function MachineList({ settings, page, actions, now }: { readonly settings: SettingsSnapshot; readonly page: PageContext; readonly actions: SettingsActions; readonly now: number }) {
   const canAdd = settings.features === undefined || (settings.canAdd.cloudflare && settings.canAdd.release);
   const add = page.at(newMachine);
-  return <SettingsSection title={text("machine.list")} actions={canAdd ? (
-    <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={add.href} onClick={add.open}><Icon name="plus" size={14} />{text("machine.add")}</a>
-  ) : null}>
+  return <SettingsSection title={text("machine.list")} actions={<>
+    {settings.machines.length === 0 ? null : <UpdateButton label={text("machine.updateAll")} request={{}} actions={actions} />}
+    {canAdd ? <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={add.href} onClick={add.open}><Icon name="plus" size={14} />{text("machine.add")}</a> : null}
+  </>}>
     {settings.machines.length === 0 ? <Caption>{text("machine.empty")}</Caption> : (
       <ItemGroup className="machine-list">
         {settings.machines.map((machine) => {
@@ -147,6 +245,7 @@ function MachineList({ settings, page, now }: { readonly settings: SettingsSnaps
             media={<Dot tone={machine.online ? "ok" : "mute"} />}
             title={<><span className="mono ui-text-truncate">{machine.name}</span>
               {load?.high ? <span className="z-badge z-badge-variant-warning-light">{text("machine.busy")}</span> : null}
+              {updateBadge(machine)}
               {system === null ? null : <span className="z-badge z-badge-variant-secondary">{text(`machine.system.${system}`)}</span>}</>}
             description={seenOf(machine, now)}
             value={slots.total === 0 ? null : <span className="settings-link-value">{text("machine.slotSummary", { running: slots.running, total: slots.total })}</span>} />;
@@ -381,6 +480,7 @@ function MachineDetail({ machine, repositories, tickets, actions, page, now }: {
         )}
       </ItemGroup>
     </SettingsSection>
+    {system === null ? null : <MachineUpdates machine={machine} actions={actions} now={now} />}
     <MachineStorage key={machine.name} machine={machine} repositories={repositories} actions={actions} now={now} />
     <SettingsSection>
       <ItemGroup>
@@ -491,7 +591,7 @@ export function MachinesPage({ settings, tickets, actions, page, detail, now }: 
   const machine = detail === undefined ? undefined : settings.machines.find((item) => item.name === detail);
   if (machine !== undefined) return <MachineDetail key={machine.name} machine={machine} repositories={settings.repositories} tickets={tickets} actions={actions} page={page} now={now} />;
   return <>
-    <MachineList settings={settings} page={page} now={now} />
+    <MachineList settings={settings} page={page} actions={actions} now={now} />
     <MachineLoadFields limits={settings.machineLoad ?? defaultMachineLoadSettings} actions={actions} />
   </>;
 }

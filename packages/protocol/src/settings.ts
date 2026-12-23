@@ -2,6 +2,7 @@ import { z } from "zod";
 import { HubFeatures } from "./features.js";
 import { Subscription } from "./allowance.js";
 import { ProviderState } from "./brain.js";
+import { HiddenLevels } from "./levels.js";
 import { GitHubAccount } from "./commands.js";
 import { Provider, providers, startingBrainOrder } from "./conversations.js";
 import { EngineTable, type MachineChoice, offers } from "./defaults.js";
@@ -196,6 +197,7 @@ export const SettingsSnapshot = z.object({
   tickTickSync: TickTickSyncStatus.optional(),
   todoReminders: TodoReminderStatus.optional(),
   pushCategories: PushCategorySettings.optional(),
+  hiddenLevels: HiddenLevels.optional(),
   features: HubFeatures.optional(),
   machines: z.array(MachineStatus),
   machineLoad: MachineLoadSettings.optional(),

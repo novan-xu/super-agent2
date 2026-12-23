@@ -2,11 +2,11 @@ import {
   BrainChoice, brainOffers, AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineEngine, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
-  ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
+  ModuleLibraryChange, ModulePromote, ProgramUpdateRequest, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
   RepositoryAccountChange, RepositoryAliasChange, RepositoryContributorChange, RepositoryName, RepositoryPinChange, RepositoryProject, ScheduleId, SidebarOrder,
   StorageSettings, StreamMessage, StuckAnswerRequest, TickTickSyncChange, TodoCreate, TodoEdit, TodoId, TodoListCreate,
   TodoListEdit, TodoReminderChange, TodoReorder, TopicMerge, TopicMove, TopicRename, TopicScope,
-  WorkerMessage, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
+  WorkerMessage, hiddenLevelsPath, HiddenLevelsChange, pushCategorySettingsPath, refusalReasonLength, streamPath, tickTickSyncPath, todoListsPath, todoReminderSettingsPath, todosPath,
 } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { Readable } from "node:stream";
@@ -18,6 +18,7 @@ import { InboxName } from "./inbox.js";
 import { AdoptionRefused } from "./local-project-adoptions.js";
 import { changeOnMachine, type LocalProjectOutcome, type ProjectChangeOutcome, type ScaffoldOutcome, scaffoldOnMachine } from "./local-projects.js";
 import { ModuleRefused } from "./module-library.js";
+import { programUpdatesReport } from "./reports.js";
 import type { HubServerOptions } from "./server.js";
 import { TicketWriteRefused, type TicketTurn } from "./ticket-versions.js";
 import { TicketError } from "./tickets.js";
@@ -29,7 +30,7 @@ const groups = {
   repository_settings: "Link, create, pin, rename, order, refresh, select the GitHub account for, or switch contributor mode of a repository. Contributor mode marks a repository owned by someone else, where the owner works under that project's rules; it cannot change while a ticket of the repository is working or verifying.",
   flow_action: "Create or edit a flow, set its layout or pin order, confirm or discard a pending revision, pause or resume triggers, delete a flow, or start, resume or decide a flow run.",
   module_library: "Configure or refresh the flow module library or promote a node into it.",
-  hub_settings: "Change hub preferences, model order or machine settings, manage local projects, or refresh allowance readings. machine_storage replaces all storage settings on one machine. Preserve unrelated settings and edit repositoryLocations to set or remove an absolute checkout path for a GitHub repository.",
+  hub_settings: "Change hub preferences, model order or machine settings, manage local projects, refresh allowance readings, or update worker CLIs and desktop apps. update_programs updates one machine or all, waits up to 45 s and reports each program; busy machines update after their work ends, and quit lists open desktop apps to quit, update and reopen only when the owner asks for that. read_hub_state settings shows the latest update states. machine_storage replaces all storage settings on one machine. Preserve unrelated settings and edit repositoryLocations to set or remove an absolute checkout path for a GitHub repository.",
   todo_action: "Create, edit, remove, reorder or hand off a to-do, or create, edit or reorder a to-do list.",
   topic_action: "Create, rename, archive, merge or interrupt a conversation, undo a merge, move a message, send on the owner's behalf, answer a question card or open the 流程 page's conversation of a project.",
   transfer_action: "Publish text or an attachment held by the hub to the transfer page, delete a transfer entry, or stage and upload file chunks.",
@@ -49,6 +50,7 @@ export type OwnerActionContext = {
 type Context = OwnerActionContext;
 type Extras = { readonly access?: Access; readonly limit?: number; readonly ignoreBody?: boolean; readonly emptyBody?: boolean; readonly enabled?: () => boolean; readonly adapter?: "attachment" | "transfer" };
 
+export const programUpdateWaitMilliseconds = 45_000;
 const positive = z.number().int().positive().max(9_999_999_999_999_999);
 const empty = z.strictObject({});
 const ownerRequested = z.literal(true).describe("Set only when the owner asks for this action in the current message.");
@@ -368,6 +370,11 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     settings.setPushCategories(given);
     return ok(settings.snapshot());
   });
+  add("hub_settings", "hidden_levels", "PUT", hiddenLevelsPath, HiddenLevelsChange, (_, given) => {
+    if (settings === undefined) return missing();
+    settings.setHiddenLevels(given);
+    return ok(settings.snapshot());
+  });
   add("hub_settings", "ticktick_sync", "PUT", tickTickSyncPath, TickTickSyncChange, (_, given) => {
     if (settings === undefined || tickTickSync === undefined) return missing();
     return tickTickSync.setEnabled(given.enabled) ? ok(settings.snapshot()) : conflict();
@@ -431,6 +438,15 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     if (!name.success) return bad();
     return runners?.setStorage(name.data, given) ? ok(given) : missing();
   });
+
+  add("hub_settings", "update_programs", "POST", "/api/program-updates", ProgramUpdateRequest, async (_, { machine, quit }, ctx) => {
+    if (runners === undefined) return missing();
+    if (machine !== undefined && !runners.statuses().some((status) => status.name === machine)) return missing();
+    const sent = runners.updatePrograms(machine, quit);
+    if (ctx.source === "page") return ok({ machines: sent.map(({ name, status }) => ({ name, status })) });
+    const settled = await runners.settledUpdates(sent, programUpdateWaitMilliseconds);
+    return ok({ report: programUpdatesReport(sent.map((outcome, index) => ({ ...outcome, report: settled[index]?.report, finished: settled[index]?.finished ?? false }))) });
+  }, { enabled: () => runners !== undefined });
 
   const scaffold = (target: { readonly id: string; readonly name: string; readonly path: string; readonly machines: readonly string[] | null; readonly workstreams?: LocalWorkstream[] }) =>
     runners === undefined ? Promise.resolve({ ok: false as const, status: 503 as const, reason: "No machine can be reached." })
