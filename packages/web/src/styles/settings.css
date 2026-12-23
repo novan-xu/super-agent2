@@ -112,6 +112,10 @@
   gap: var(--openbot-space-1-5);
 }
 
+.machine-auto .settings-modal-select {
+  min-width: 248px;
+}
+
 .settings-order {
   display: grid;
   width: 20px;

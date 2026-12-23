@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { text } from "@super-agent2/catalog";
 import {
   defaultMachineLoadSettings,
+  defaultProgramAutoUpdate,
   HubToRunner,
   RunnerToHub,
   type MachineReport,
@@ -189,6 +190,20 @@ describe("a runner's link", () => {
     running.runners.setLoadSettings({ ...defaultMachineLoadSettings, lowPriority: false, testWorkerPercent: 50, heavyJobs: 2 });
     expect(limits().at(-1)).toEqual({ type: "limits.set", lowPriority: false, testWorkerPercent: 50, heavyJobs: 2 });
     expect(running.runners.heavyJobs()).toBe(2);
+  });
+
+  it("sends the automatic update settings to runners that know them, after the welcome and when they change", async () => {
+    const running = await start();
+    for (const name of ["pc", "old"]) running.machines.add({ name, accessClientId: clientId });
+    const automatic = { disabled: false, battery: false, at: null, changes: [] };
+    const pc = new FakeRunner().connect(running, "pc", { ...report, programUpdates: { state: "idle", requested: null, finished: null, at: null, entries: [], automatic } });
+    const old = new FakeRunner().connect(running, "old", { ...report, programUpdates: { state: "idle", requested: null, finished: null, at: null, entries: [] } });
+    const settings = () => pc.sent.flatMap((message) => message.type === "programs.auto" ? [message.settings] : []);
+    expect(settings()).toEqual([defaultProgramAutoUpdate]);
+    running.settings.setProgramAutoUpdate({ apps: false });
+    running.settings.setProgramAutoUpdate({ apps: false });
+    expect(settings()).toEqual([defaultProgramAutoUpdate, { ...defaultProgramAutoUpdate, apps: false }]);
+    expect(old.sent.some((message) => message.type === "programs.auto")).toBe(false);
   });
 
   it("welcomes the machine and reports it online", async () => {

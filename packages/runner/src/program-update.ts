@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { selfUpdateFor } from "./program-update-self.js";
 import { gt, valid } from "semver";
-import type { ProgramId, ProgramReport, ProgramUpdateEntry, ProgramUpdates } from "@super-agent2/protocol";
-import type { DesktopApp, DesktopApps } from "./desktop-apps.js";
+import { defaultProgramAutoUpdate, type ProgramAutoUpdate, programCheckHours, type ProgramId, type ProgramReport, type ProgramUpdateChange, type ProgramUpdated, type ProgramUpdateEntry, type ProgramUpdates } from "@super-agent2/protocol";
+import { type Attendance, unknownAttendance } from "./attendance.js";
+import { AppReopened, type DesktopApp, type DesktopApps } from "./desktop-apps.js";
+import type { ProgramHistoryStore } from "./program-history.js";
 import type { Prober } from "./programs.js";
 
 const packages: Partial<Record<ProgramId, string>> = { codex: "@openai/codex", claude: "@anthropic-ai/claude-code", dsh: "@deepseek-ai/dsh" };
@@ -127,6 +129,8 @@ export function unrecognisedNote(program: ProgramReport): string {
 
 interface Job {
   readonly id: string | null;
+  readonly automatic: boolean;
+  readonly scheduled?: boolean;
   readonly cli: "none" | "installed";
   readonly apps: "all" | readonly ProgramId[];
   readonly quit: readonly ProgramId[];
@@ -136,6 +140,9 @@ export function createProgramUpdater(options: {
   steps: ProgramUpdateSteps;
   apps?: DesktopApps;
   automatic?: boolean;
+  settings?: ProgramAutoUpdate | null;
+  attendance?: () => Promise<Attendance>;
+  history?: ProgramHistoryStore;
   unsupported?: string;
   busy(): number;
   report(): readonly ProgramReport[];
@@ -158,6 +165,34 @@ export function createProgramUpdater(options: {
   const status: { state: ProgramUpdates["state"]; requested: string | null; finished: string | null; at: number | null } = { state: "idle", requested: null, finished: null, at: null };
   const entries = new Map<string, ProgramUpdateEntry>();
   const keyOf = (kind: ProgramUpdateEntry["kind"], program: ProgramId) => `${kind}:${program}`;
+  let settings: ProgramAutoUpdate | null = options.settings === undefined ? defaultProgramAutoUpdate : options.settings;
+  let checkWhenConfigured = false;
+  let held = false;
+  const askedToWait = new Set<ProgramId>();
+  const refusedAt = new Map<ProgramId, number>();
+  const past = options.history?.read();
+  let checkedAt = past?.at ?? null;
+  let changes: ProgramUpdateChange[] = past?.changes ?? [];
+  const updated = new Map<string, ProgramUpdated>((past?.updated ?? []).map(({ kind, program, ...rest }) => [keyOf(kind, program), rest]));
+  const remember = () => options.history?.write({
+    at: checkedAt, changes,
+    updated: [...updated].map(([key, value]) => {
+      const [kind, program] = key.split(":") as [ProgramUpdateEntry["kind"], ProgramId];
+      return { ...value, kind, program };
+    }),
+  });
+  const allowed = (kind: ProgramUpdateEntry["kind"]) =>
+    options.automatic !== false && options.unsupported === undefined && settings !== null && (kind === "cli" ? settings.cli : settings.apps);
+  const attendance = async (): Promise<Attendance> => await options.attendance?.().catch(() => unknownAttendance) ?? unknownAttendance;
+  const unattended = ({ idleMilliseconds, battery }: Attendance) =>
+    !battery && settings?.openApps === "idle" && idleMilliseconds !== null && idleMilliseconds >= settings.idleMinutes * 60_000 && options.busy() === 0;
+  const mayAsk = (program: ProgramId) => now() - (refusedAt.get(program) ?? -Infinity) >= programCheckHours * 60 * 60 * 1000;
+  const recordUpdate = (kind: ProgramUpdateEntry["kind"], program: ProgramId, name: string, from: string | null, to: string | null, automatic: boolean) => {
+    if (from === to) return;
+    updated.set(keyOf(kind, program), { from, to, at: now(), automatic });
+    if (automatic) changes = [...changes.filter((change) => change.kind !== kind || change.program !== program), { kind, program, name, from, to, at: now() }].slice(-16);
+    remember();
+  };
   const set = (kind: ProgramUpdateEntry["kind"], program: ProgramId, change: Partial<ProgramUpdateEntry>) => {
     const key = keyOf(kind, program);
     const previous = entries.get(key);
@@ -165,8 +200,10 @@ export function createProgramUpdater(options: {
     entries.set(key, { ...previous, ...change });
     options.changed();
   };
-  const settle = (kind: ProgramUpdateEntry["kind"], program: ProgramId, change: Partial<ProgramUpdateEntry>) =>
+  const settle = (kind: ProgramUpdateEntry["kind"], program: ProgramId, change: Partial<ProgramUpdateEntry>) => {
+    if (kind === "app" && change.state !== "waiting" && change.state !== "updating") askedToWait.delete(program);
     set(kind, program, { reason: null, ...change, at: now() });
+  };
   const sync = () => {
     const seen = new Set<string>();
     for (const program of options.report()) {
@@ -202,9 +239,37 @@ export function createProgramUpdater(options: {
     clearTimeout(waitingTimer);
     waitingTimer = undefined;
     if (closed || options.apps === undefined) return;
-    if (![...entries.values()].some((entry) => entry.kind === "app" && entry.state === "waiting")) return;
+    if (!held && ![...entries.values()].some((entry) => entry.kind === "app" && entry.state === "waiting")) return;
     waitingTimer = setTimeout(() => { void refreshApps().then(() => run()); }, options.waitingMilliseconds ?? 5 * 60 * 1000);
     waitingTimer.unref?.();
+  };
+  const queueWaiting = async () => {
+    const waiting = detected.filter((app) => entries.get(keyOf("app", app.program))?.state === "waiting");
+    const closedNow = waiting.filter((app) => !app.open).map((app) => app.program);
+    const asked = closedNow.filter((program) => askedToWait.has(program));
+    if (asked.length > 0) jobs.push({ id: null, automatic: false, cli: "none", apps: asked, quit: [] });
+    if (!allowed("app") && !held) return;
+    const own = closedNow.filter((program) => !askedToWait.has(program));
+    const open = settings?.openApps === "idle" ? waiting.filter((app) => app.open && mayAsk(app.program)).map((app) => app.program) : [];
+    if (options.busy() > 0 || (own.length === 0 && open.length === 0 && !held)) return;
+    const present = await attendance();
+    if (present.battery) return;
+    if (held) {
+      held = false;
+      check();
+      return;
+    }
+    const ready = [...own, ...(unattended(present) ? open : [])];
+    if (ready.length > 0) jobs.push({ id: null, automatic: true, cli: "none", apps: ready, quit: [] });
+  };
+  const check = () => {
+    if (options.automatic === false) return;
+    if (settings === null) {
+      checkWhenConfigured = true;
+      return;
+    }
+    jobs.push({ id: null, automatic: true, scheduled: true, cli: "installed", apps: "all", quit: [] });
+    run();
   };
   const refreshApps = async () => {
     if (options.apps === undefined || closed) return;
@@ -217,14 +282,13 @@ export function createProgramUpdater(options: {
         options.log(`Could not list the desktop apps: ${shortError(error)}`);
       }
       sync();
-      const closedNow = detected.filter((app) => !app.open && entries.get(keyOf("app", app.program))?.state === "waiting").map((app) => app.program);
-      if (closedNow.length > 0 && running === undefined) jobs.push({ id: null, cli: "none", apps: closedNow, quit: [] });
+      if (running === undefined) await queueWaiting();
       options.changed();
       scheduleWaiting();
     })().finally(() => { detecting = undefined; });
     return detecting;
   };
-  const updateCli = async (program: ProgramReport) => {
+  const updateCli = async (program: ProgramReport, automatic: boolean) => {
     settle("cli", program.id, { state: "updating", at: null });
     try {
       const update = await options.steps.check(program);
@@ -248,6 +312,7 @@ export function createProgramUpdater(options: {
         await options.reprobe();
         const version = options.report().find((entry) => entry.id === program.id)?.version ?? null;
         options.log(`Updated ${program.id} from ${program.version} to ${version ?? "unknown"}`);
+        recordUpdate("cli", program.id, engineNames[program.id], program.version, version, automatic);
         settle("cli", program.id, { state: version === program.version ? "current" : "updated", version, route, available: update.latest ?? version });
       } catch (error) {
         options.log(`Updating ${program.id} from ${program.version} to ${update.latest ?? "vendor stable"} failed: ${String(error)}`);
@@ -259,7 +324,8 @@ export function createProgramUpdater(options: {
       settle("cli", program.id, { state: "failed", reason: `Could not check for an update: ${shortError(error)}` });
     }
   };
-  const updateApp = async (app: DesktopApp, quit: boolean): Promise<boolean> => {
+  const refusal = (app: DesktopApp) => `${app.name} did not quit and was left running`;
+  const updateApp = async (app: DesktopApp, quit: boolean, automatic: boolean): Promise<boolean> => {
     const apps = options.apps!;
     if (app.unsupported !== undefined) {
       settle("app", app.program, { state: "unsupported", reason: app.unsupported });
@@ -288,15 +354,19 @@ export function createProgramUpdater(options: {
     }
     let reopen = false;
     if (app.open) {
-      if (!quit) {
-        settle("app", app.program, { state: "waiting", available: latest });
+      if (!automatic) askedToWait.add(app.program);
+      if (!quit && !(automatic && settings?.openApps === "idle" && mayAsk(app.program) && unattended(await attendance()))) {
+        const refused = mayAsk(app.program) ? null : refusal(app);
+        settle("app", app.program, { state: "waiting", available: latest, reason: refused });
         return false;
       }
       options.log(`Asking ${app.name} to quit before updating it`);
       if (!await apps.quit(app).catch(() => false)) {
-        settle("app", app.program, { state: "waiting", available: latest, reason: `${app.name} did not quit and was left running` });
+        refusedAt.set(app.program, now());
+        settle("app", app.program, { state: "waiting", available: latest, reason: refusal(app) });
         return false;
       }
+      refusedAt.delete(app.program);
       reopen = true;
     }
     options.log(`Updating ${app.name} from ${app.version ?? "unknown"} to ${latest} through ${app.route ?? "its route"}`);
@@ -306,9 +376,16 @@ export function createProgramUpdater(options: {
       sync();
       const version = detected.find((item) => item.program === app.program)?.version ?? null;
       options.log(`Updated ${app.name} to ${version ?? "unknown"}`);
+      recordUpdate("app", app.program, app.name, app.version, version, automatic);
       settle("app", app.program, { state: "updated", version, available: latest });
       return true;
     } catch (error) {
+      if (error instanceof AppReopened) {
+        options.log(error.message);
+        if (!automatic) askedToWait.add(app.program);
+        settle("app", app.program, { state: "waiting", available: latest });
+        return false;
+      }
       options.log(`Updating ${app.name} failed: ${String(error)}`);
       settle("app", app.program, { state: "failed", available: latest, reason: `${shortError(error)}; the previous version was kept` });
       return false;
@@ -316,9 +393,13 @@ export function createProgramUpdater(options: {
       if (reopen) await apps.start(app).catch((error: unknown) => options.log(`Could not reopen ${app.name}: ${shortError(error)}`));
     }
   };
-  const targets = (job: Job) => ({
+  const targets = (job: Pick<Job, "cli" | "apps">) => ({
     cli: job.cli === "none" ? [] : options.report().filter((program) => program.installed && !bundled(program)).map((program) => program.id),
     apps: options.apps === undefined ? [] : detected.filter((app) => job.apps === "all" || job.apps.includes(app.program)).map((app) => app.program),
+  });
+  const combined = (from: readonly Job[]): Pick<Job, "cli" | "apps"> => ({
+    cli: from.some((job) => job.cli === "installed") ? "installed" : "none",
+    apps: from.some((job) => job.apps === "all") ? "all" : [...new Set(from.flatMap((job) => job.apps === "all" ? [] : job.apps))],
   });
   const markQueued = (job: Job) => {
     if (job.id === null) return;
@@ -346,38 +427,56 @@ export function createProgramUpdater(options: {
       }
       return;
     }
-    const taken = jobs.splice(0);
+    const taken = jobs.splice(0).map((job): Job => job.automatic
+      ? { ...job, cli: allowed("cli") ? job.cli : "none", apps: allowed("app") ? job.apps : [] } : job)
+      .filter((job) => job.cli === "installed" || job.apps === "all" || job.apps.length > 0);
+    if (taken.length === 0) return;
     const ids = taken.map((job) => job.id).filter((id) => id !== null);
-    const cli = taken.some((job) => job.cli === "installed") ? "installed" : "none";
-    const apps = taken.some((job) => job.apps === "all") ? "all" as const : [...new Set(taken.flatMap((job) => job.apps === "all" ? [] : job.apps))];
+    const requested = taken.filter((job) => !job.automatic);
     const quit = new Set(taken.flatMap((job) => job.quit));
-    const job: Job = { id: ids.at(-1) ?? null, cli, apps, quit: [...quit] };
     options.lock(true);
     status.state = "running";
     options.changed();
     running = (async () => {
-      if (options.apps && (apps === "all" || apps.length > 0 || options.report().some((entry) => entry.id === "dsh" && entry.installed))) await refreshApps();
+      if (requested.length < taken.length) {
+        const wasHeld = held;
+        held = (await attendance()).battery;
+        if (held && !wasHeld) options.log("On battery, automatic program updates wait for external power");
+      }
+      const active = held ? requested : taken;
+      if (active.length === 0) return;
+      const { cli, apps } = combined(active);
+      if (options.apps !== undefined && (apps === "all" || apps.length > 0 || options.report().some((entry) => entry.id === "dsh" && entry.installed))) await refreshApps();
       else sync();
-      markQueued(job);
-      const chosen = targets(job);
+      if (!held && taken.some((job) => job.scheduled)) changes = [];
+      for (const job of requested) markQueued(job);
+      const chosen = targets({ cli, apps });
+      const asked = targets(combined(requested));
       for (const id of chosen.cli) {
         if (closed) break;
+        const automatic = !asked.cli.includes(id);
+        if (automatic && !allowed("cli")) continue;
         const program = options.report().find((entry) => entry.id === id);
-        if (program !== undefined) await updateCli(program);
+        if (program !== undefined) await updateCli(program, automatic);
       }
       let reprobe = false;
       for (const id of chosen.apps) {
         if (closed) break;
+        const automatic = !asked.apps.includes(id);
+        if (automatic && !allowed("app")) continue;
         const app = detected.find((entry) => entry.program === id);
-        if (app !== undefined && await updateApp(app, quit.has(id))) reprobe = true;
+        if (app !== undefined && await updateApp(app, quit.has(id), automatic)) reprobe = true;
       }
       if (reprobe) await options.reprobe().catch((error: unknown) => options.log(`Could not recheck the programs after the app updates: ${shortError(error)}`));
       sync();
+      if (!held && !closed && taken.some((job) => job.scheduled)) {
+        checkedAt = now();
+        remember();
+      }
     })().catch((error: unknown) => options.log(`Updating programs failed: ${shortError(error)}`)).finally(() => {
       running = undefined;
       status.state = "idle";
-      status.at = now();
-      if (ids.length > 0) status.finished = ids.at(-1)!;
+      if (ids.length > 0) Object.assign(status, { finished: ids.at(-1)!, at: now() });
       options.lock(false);
       options.changed();
       scheduleWaiting();
@@ -387,26 +486,46 @@ export function createProgramUpdater(options: {
   const request = (id: string, quitApps?: readonly ProgramId[]) => {
     status.requested = id;
     const job: Job = quitApps === undefined || quitApps.length === 0
-      ? { id, cli: "installed", apps: "all", quit: [] }
-      : { id, cli: "none", apps: quitApps, quit: quitApps };
+      ? { id, automatic: false, cli: "installed", apps: "all", quit: [] }
+      : { id, automatic: false, cli: "none", apps: quitApps, quit: quitApps };
     jobs.push(job);
     sync();
     markQueued(job);
     options.changed();
     run();
   };
+  const configure = (next: ProgramAutoUpdate) => {
+    const previous = settings;
+    settings = next;
+    if (options.automatic === false) return;
+    if (!next.apps) {
+      for (const entry of entries.values()) {
+        if (entry.kind === "app" && entry.state === "waiting" && !askedToWait.has(entry.program)) set("app", entry.program, { state: "unchecked", reason: null });
+      }
+    }
+    if (!next.cli && !next.apps) held = false;
+    if (previous === null ? checkWhenConfigured : (next.cli && !previous.cli) || (next.apps && !previous.apps)) {
+      checkWhenConfigured = false;
+      check();
+    }
+    options.changed();
+  };
   return {
-    check: () => {
-      if (options.automatic === false) return;
-      jobs.push({ id: null, cli: "installed", apps: [], quit: [] });
-      run();
-    },
+    check,
+    configure,
     request,
     detect: () => refreshApps().then(() => run()),
     changed: () => run(),
     report: (): ProgramUpdates => {
       sync();
-      return { ...status, entries: [...entries.values()].slice(0, 16) };
+      return {
+        ...status,
+        entries: [...entries.values()].slice(0, 16).map((entry) => {
+          const last = updated.get(keyOf(entry.kind, entry.program));
+          return last === undefined ? entry : { ...entry, updated: last };
+        }),
+        ...(options.unsupported === undefined ? { automatic: { disabled: options.automatic === false, battery: held, at: checkedAt, changes } } : {}),
+      };
     },
     close: async () => {
       closed = true;

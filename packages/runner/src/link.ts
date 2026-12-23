@@ -4,6 +4,7 @@ import {
   type CancelCheck,
   HubToRunner,
   type ReadAllowance,
+  type ProgramAutoUpdate,
   type UpdatePrograms,
   type MachineReport, type MachineRequest,
   protocolVersion,
@@ -62,6 +63,7 @@ export interface RunnerLinkOptions {
   readonly readAllowance?: (request: ReadAllowance) => void;
   readonly refreshPrograms?: (id: string) => void;
   readonly updatePrograms?: (request: UpdatePrograms) => void;
+  readonly setAutoUpdate?: (settings: ProgramAutoUpdate) => void;
   readonly retiredFolders?: (message: RetiredFolders) => void;
   readonly setStorage?: (settings: StorageSettings) => void;
   readonly setLimits?: (limits: RunnerLimits) => void;
@@ -241,6 +243,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         if (message.type === "machine.input" || message.type === "machine.part" || message.type === "machine.interrupt") { options.chat?.(message); return; }
         if (message.type === "programs.refresh") { options.refreshPrograms?.(message.id); return; }
         if (message.type === "programs.update") { options.updatePrograms?.(message); return; }
+        if (message.type === "programs.auto") { options.setAutoUpdate?.(message.settings); return; }
         if (message.type === "allowance.read") { options.readAllowance?.(message); return; }
         if (message.type === "allowance.mode") return;
         if (message.type === "limits.set") { options.setLimits?.(message); return; }

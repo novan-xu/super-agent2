@@ -1086,6 +1086,19 @@ const views = {
     phone: settingsBack,
     desktop: settingsMenu,
   },
+  "machine-auto-updates": {
+    route: { view: "settings", section: "machines" },
+    ready: ".machine-auto .settings-modal-row",
+    prepare: async (page) => {
+      await page.locator(".machine-auto").first().evaluate((section) => {
+        if (section instanceof HTMLElement) section.style.scrollMarginTop = "64px";
+        section.scrollIntoView({ block: "start" });
+      });
+    },
+    targets: { "automatic update switches": ".machine-auto .ui-switch-field", "open app choice": ".machine-auto select", "last automatic check": ".machine-auto .machine-auto-last" },
+    phone: settingsBack,
+    desktop: settingsMenu,
+  },
   "machine-detail": {
     route: { view: "settings", section: "machines", detail: "android-phone" },
     ready: ".settings-wide-input",

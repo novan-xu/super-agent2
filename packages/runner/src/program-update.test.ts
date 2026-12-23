@@ -2,9 +2,11 @@ import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { machineChoices, type MachineStatus, type ProgramReport } from "@super-agent2/protocol";
+import { defaultProgramAutoUpdate, machineChoices, type MachineStatus, type ProgramAutoUpdate, type ProgramReport } from "@super-agent2/protocol";
 import { createProgramUpdater, newer, newerVersion, npmPackageFor, systemProgramUpdateSteps } from "./program-update.js";
-import type { DesktopApp, DesktopApps } from "./desktop-apps.js";
+import { AppReopened, type DesktopApp, type DesktopApps } from "./desktop-apps.js";
+import type { Attendance } from "./attendance.js";
+import { type ProgramHistory, programHistoryFile } from "./program-history.js";
 import type { Prober } from "./programs.js";
 
 const report: ProgramReport = { id: "codex", installed: true, path: "/bin/codex", version: "1.0.0", models: [], source: "program", problem: null };
@@ -203,6 +205,7 @@ describe("program updates", () => {
     const updater = createProgramUpdater({
       busy: () => 0, report: () => [], changed: () => undefined, lock: () => undefined, log: () => undefined,
       reprobe: async () => { probes += 1; }, apps: desktop, steps: { check: async () => undefined }, waitingMilliseconds: 60_000,
+      settings: { ...defaultProgramAutoUpdate, apps: false },
     });
     updater.check();
     await updater.settled();
@@ -229,7 +232,7 @@ describe("program updates", () => {
     await updater.close();
   });
 
-  it("tracks the bundled dsh through the desktop update and reprobes it after the app closes", async () => {
+  it.each([true, false])("tracks bundled dsh and reprobes it after desktop updates (automatic %s)", async (automatic) => {
     const home = await temp();
     const location = join(home, "DeepSeek Harness.app");
     const bin = join(location, "Contents", "Resources", "runtime", "cli", "bin");
@@ -256,7 +259,8 @@ describe("program updates", () => {
       },
       reprobe: async () => { events.push("probe"); program = { ...program, version: app.version }; },
     });
-    updater.request("00000000-0000-4000-8000-000000000006");
+    if (automatic) updater.check();
+    else updater.request("00000000-0000-4000-8000-000000000006");
     await updater.settled();
     expect(events).toEqual([]);
     const cli = () => updater.report().entries.find((entry) => entry.kind === "cli");
@@ -266,10 +270,190 @@ describe("program updates", () => {
     await updater.settled();
     expect(events).toEqual(["install", "probe"]);
     expect(cli()).toMatchObject({ state: "updated", version: "0.3.0-rc.4", reason: null });
+    expect(updater.report().entries.find((entry) => entry.kind === "app")?.updated).toMatchObject({ automatic });
     program = { ...program, path: join(home, "standalone") };
     await updater.detect();
     expect(cli()).toMatchObject({ state: "unchecked", route: null });
     await updater.close();
+  });
+
+  describe("automatic desktop app updates", () => {
+    const minute = 60_000;
+    function machine(options: { open: boolean; attendance?: Partial<Attendance>; settings?: ProgramAutoUpdate | null; automatic?: boolean; history?: ProgramHistory }) {
+      const state = {
+        clock: 1_000_000, busy: 0, refuses: false, reopened: false, latest: "1.1", history: options.history,
+        attendance: { idleMilliseconds: 0, battery: false, ...options.attendance } as Attendance,
+        app: { program: "claude", name: "Claude", version: "1.0", open: options.open, route: "fixture", location: "/apps/claude", executable: "/apps/claude", identity: "claude", source: { kind: "feed", url: "x" } } as DesktopApp,
+      };
+      const events: string[] = [];
+      const updater = createProgramUpdater({
+        busy: () => state.busy, report: () => [report], changed: () => undefined, lock: () => undefined, log: () => undefined, reprobe: async () => undefined,
+        steps: { check: async () => { events.push("check codex"); return { latest: "1.0.0", install: async () => undefined }; } },
+        attendance: async () => state.attendance, now: () => state.clock, waitingMilliseconds: 2 ** 31 - 1,
+        history: { read: () => state.history, write: (history) => { state.history = history; } },
+        ...(options.settings === undefined ? {} : { settings: options.settings }),
+        ...(options.automatic === undefined ? {} : { automatic: options.automatic }),
+        apps: {
+          detect: async () => [state.app],
+          route: () => ({ latest: async () => state.latest, install: async () => {
+            if (state.reopened) throw new AppReopened("Claude was opened again before the update started");
+            events.push("install");
+            state.app = { ...state.app, version: state.latest };
+          } }),
+          quit: async () => {
+            events.push("quit");
+            if (!state.refuses) state.app = { ...state.app, open: false };
+            return !state.refuses;
+          },
+          start: async () => { events.push("start"); state.app = { ...state.app, open: true }; },
+        },
+      });
+      const app = () => updater.report().entries.find((entry) => entry.kind === "app");
+      const check = async () => { updater.check(); await updater.settled(); };
+      const recheck = async () => { await updater.detect(); await updater.settled(); };
+      const desktop = () => events.filter((event) => event !== "check codex");
+      return { state, events, updater, app, check, recheck, desktop };
+    }
+
+    it("updates a closed app without a request and records that it was automatic", async () => {
+      const { state, updater, app, check, desktop } = machine({ open: false });
+      await check();
+      expect(desktop()).toEqual(["install"]);
+      expect(app()).toMatchObject({ state: "updated", version: "1.1", updated: { from: "1.0", to: "1.1", at: 1_000_000, automatic: true } });
+      expect(updater.report()).toMatchObject({ finished: null, at: null, automatic: { disabled: false, battery: false, at: 1_000_000, changes: [{ kind: "app", program: "claude", name: "Claude", from: "1.0", to: "1.1" }] } });
+      state.clock += 1;
+      await check();
+      expect(app()).toMatchObject({ state: "current", updated: { automatic: true, at: 1_000_000 } });
+      expect(updater.report().automatic).toMatchObject({ at: 1_000_001, changes: [] });
+      const restarted = machine({ open: false, history: state.history! });
+      await restarted.recheck();
+      expect(restarted.app()).toMatchObject({ updated: { from: "1.0", to: "1.1", automatic: true } });
+      expect(restarted.updater.report().automatic?.at).toBe(1_000_001);
+      await updater.close();
+    });
+
+    it("marks an update the owner asked for as requested", async () => {
+      const { app, updater } = machine({ open: false });
+      updater.request("00000000-0000-4000-8000-000000000006");
+      await updater.settled();
+      expect(app()?.updated).toMatchObject({ automatic: false });
+      expect(updater.report().automatic).toMatchObject({ at: null, changes: [] });
+    });
+
+    it("quits, updates and reopens an open app only when nobody uses the machine and no worker runs", async () => {
+      const { state, app, check, recheck, desktop, updater } = machine({ open: true, attendance: { idleMilliseconds: 30 * minute - 1 } });
+      await check();
+      expect(desktop()).toEqual([]);
+      expect(app()).toMatchObject({ state: "waiting", available: "1.1", open: true });
+      state.attendance = { idleMilliseconds: null, battery: false };
+      await recheck();
+      state.attendance = { idleMilliseconds: 30 * minute, battery: false };
+      state.busy = 1;
+      await recheck();
+      expect(desktop()).toEqual([]);
+      state.busy = 0;
+      await recheck();
+      expect(desktop()).toEqual(["quit", "install", "start"]);
+      expect(app()).toMatchObject({ state: "updated", version: "1.1", updated: { automatic: true } });
+      await updater.close();
+    });
+
+    it("leaves an app that refuses to quit running and does not ask again for six hours", async () => {
+      const { state, app, check, recheck, desktop, updater } = machine({ open: true, attendance: { idleMilliseconds: 60 * minute } });
+      state.refuses = true;
+      await check();
+      await recheck();
+      await check();
+      expect(desktop()).toEqual(["quit"]);
+      expect(app()).toMatchObject({ state: "waiting", reason: "Claude did not quit and was left running" });
+      state.clock += 6 * 60 * minute;
+      state.refuses = false;
+      await recheck();
+      expect(desktop()).toEqual(["quit", "quit", "install", "start"]);
+      await updater.close();
+    });
+
+    it("waits for the app to close when the owner chose that, and updates it afterwards", async () => {
+      const { state, app, check, recheck, desktop, updater } = machine({ open: true, attendance: { idleMilliseconds: 600 * minute }, settings: { ...defaultProgramAutoUpdate, openApps: "wait" } });
+      await check();
+      await recheck();
+      expect(desktop()).toEqual([]);
+      state.app = { ...state.app, open: false };
+      await recheck();
+      expect(desktop()).toEqual(["install"]);
+      expect(app()).toMatchObject({ state: "updated", updated: { automatic: true } });
+      await updater.close();
+    });
+
+    it("keeps waiting when the app is opened again just before its update", async () => {
+      const { state, app, check, updater } = machine({ open: false });
+      state.reopened = true;
+      await check();
+      expect(app()).toMatchObject({ state: "waiting", reason: null });
+      await updater.close();
+    });
+
+    it("holds automatic updates on battery but serves a request", async () => {
+      const { state, events, updater, check, recheck } = machine({ open: false, attendance: { battery: true } });
+      await check();
+      expect(events).toEqual([]);
+      expect(updater.report().automatic).toMatchObject({ battery: true, at: null });
+      updater.request("00000000-0000-4000-8000-000000000007");
+      await updater.settled();
+      expect(events).toEqual(["check codex", "install"]);
+      state.attendance = { ...state.attendance, battery: false };
+      await recheck();
+      expect(events).toEqual(["check codex", "install", "check codex"]);
+      expect(updater.report().automatic).toMatchObject({ battery: false, at: 1_000_000 });
+      await updater.close();
+    });
+
+    it("waits for the hub's settings, follows each switch and still serves requests", async () => {
+      const { state, events, updater, app, check, recheck, desktop } = machine({ open: true, settings: null });
+      await check();
+      expect(events).toEqual([]);
+      updater.configure({ ...defaultProgramAutoUpdate, apps: false });
+      await updater.settled();
+      expect(events).toEqual(["check codex"]);
+      updater.configure({ ...defaultProgramAutoUpdate, cli: false });
+      await updater.settled();
+      expect(events).toEqual(["check codex"]);
+      expect(app()).toMatchObject({ state: "waiting" });
+      updater.configure({ ...defaultProgramAutoUpdate, cli: false, apps: false });
+      expect(app()).toMatchObject({ state: "unchecked", available: "1.1" });
+      state.app = { ...state.app, open: false };
+      await recheck();
+      await check();
+      expect(desktop()).toEqual([]);
+      state.app = { ...state.app, open: true };
+      updater.request("00000000-0000-4000-8000-000000000008");
+      await updater.settled();
+      expect(app()).toMatchObject({ state: "waiting" });
+      state.app = { ...state.app, open: false };
+      await recheck();
+      expect(desktop()).toEqual(["install"]);
+      expect(app()?.updated).toMatchObject({ automatic: false });
+      await updater.close();
+    });
+
+    it("reports the environment override and ignores the switches", async () => {
+      const { events, updater, check } = machine({ open: false, automatic: false });
+      updater.configure({ ...defaultProgramAutoUpdate });
+      await check();
+      expect(events).toEqual([]);
+      expect(updater.report().automatic).toMatchObject({ disabled: true });
+    });
+
+    it("keeps the history in a file and ignores one it cannot read", async () => {
+      const path = join(await temp(), "history.json");
+      const store = programHistoryFile(path, () => undefined);
+      expect(store.read()).toBeUndefined();
+      const history: ProgramHistory = { at: 5, changes: [], updated: [{ kind: "cli", program: "codex", from: "1", to: "2", at: 4, automatic: true }] };
+      store.write(history);
+      expect(store.read()).toEqual(history);
+      await writeFile(path, "{");
+      expect(store.read()).toBeUndefined();
+    });
   });
 
   it("answers requests on Android with every program marked not updatable", async () => {

@@ -42,6 +42,8 @@ export interface DesktopApps {
   start(app: DesktopApp): Promise<void>;
 }
 
+export class AppReopened extends Error {}
+
 export interface AppSystem {
   readonly platform: NodeJS.Platform;
   readonly arch: string;
@@ -352,7 +354,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
   const stillClosed = async (app: DesktopApp) => {
     const open = mac ? await macOpen(app.location) : openIn(WindowsInventory.parse({ processes: JSON.parse((await powershell(system,
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8; @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { $_.ExecutablePath }) | ConvertTo-Json -Compress")) || "[]") as string[] }).processes, app.location);
-    if (open) throw new Error(`${app.name} was opened again before the update started`);
+    if (open) throw new AppReopened(`${app.name} was opened again before the update started`);
   };
   const installMac = async (app: DesktopApp, release: MacRelease) => {
     await stillClosed(app);
