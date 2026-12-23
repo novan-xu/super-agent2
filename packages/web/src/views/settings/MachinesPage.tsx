@@ -5,6 +5,7 @@ import {
   type CleanupStatus,
   defaultCleanupGiB,
   defaultMachineLoadSettings,
+  defaultProgramAutoUpdate,
   type MachineAdded,
   MachineLoadSettings,
   machineAccessWarning,
@@ -12,6 +13,9 @@ import {
   type MachineStatus,
   type MachineSystem,
   onBattery,
+  type ProgramAutoUpdate,
+  type ProgramAutoUpdateChange,
+  programCheckHours,
   programIsConfigured,
   type ProgramId,
   type ProgramUpdateEntry,
@@ -188,6 +192,51 @@ function QuitAndUpdate({ machine, entry, actions }: { readonly machine: string; 
   </>;
 }
 
+function versionsOf(change: { readonly from: string | null; readonly to: string | null }): string {
+  return text("machine.auto.versions", { from: change.from ?? text("machine.auto.unknownVersion"), to: change.to ?? text("machine.auto.unknownVersion") });
+}
+
+function automaticNote(machine: MachineStatus, now: number): string {
+  const updates = machine.report?.programUpdates;
+  if (updates?.automatic === undefined) return text(machine.report === null ? "machine.auto.never" : "machine.auto.outdated");
+  const { disabled, battery, at, changes } = updates.automatic;
+  if (disabled) return text("machine.auto.disabled");
+  const last = at === null ? text("machine.auto.never")
+    : changes.length === 0 ? text("machine.auto.lastNone", { time: momentOf(at, now) })
+    : text("machine.auto.lastChanged", { time: momentOf(at, now), changes: changes.map((change) => `${change.name} ${versionsOf(change)}`).join("、") });
+  return battery ? `${last} · ${text("machine.auto.battery")}` : last;
+}
+
+const idleChoices = [15, 30, 60, 120] as const;
+
+function AutomaticUpdates({ settings, actions, now }: { readonly settings: SettingsSnapshot; readonly actions: SettingsActions; readonly now: number }) {
+  const current: ProgramAutoUpdate = settings.programAutoUpdate ?? defaultProgramAutoUpdate;
+  const [saving, setSaving] = useState(false);
+  const id = useId();
+  const save = (change: ProgramAutoUpdateChange) => {
+    if (saving) return;
+    setSaving(true);
+    void actions.setProgramAutoUpdate(change).then((saved) => { if (saved) actions.notify(text("settings.saved"), "success"); }).finally(() => setSaving(false));
+  };
+  const minutes = [...new Set([...idleChoices, current.idleMinutes])].sort((a, b) => a - b);
+  const machines = settings.machines.filter((machine) => systemOf(machine) !== "android");
+  return <SettingsSection title={text("machine.auto")} description={text("machine.autoHelp", { hours: programCheckHours })} className="machine-auto">
+    <ItemGroup>
+      <SwitchField label={text("machine.auto.cli")} description={text("machine.auto.cliHelp")} checked={current.cli} disabled={saving} onChange={(cli) => save({ cli })} />
+      <SwitchField label={text("machine.auto.apps")} description={text("machine.auto.appsHelp")} checked={current.apps} disabled={saving} onChange={(apps) => save({ apps })} />
+      <SettingsRow title={text("machine.auto.openApps")} labelFor={id} description={text("machine.auto.openAppsHelp")}>
+        <select id={id} className="ui-native-select settings-modal-select" data-size="sm" disabled={saving || !current.apps}
+          value={current.openApps === "wait" ? "wait" : String(current.idleMinutes)}
+          onChange={(event) => save(event.target.value === "wait" ? { openApps: "wait" } : { openApps: "idle", idleMinutes: Number(event.target.value) })}>
+          {minutes.map((value) => <option key={value} value={value}>{text("machine.auto.openApps.idle", { minutes: value })}</option>)}
+          <option value="wait">{text("machine.auto.openApps.wait")}</option>
+        </select>
+      </SettingsRow>
+      {machines.map((machine) => <SettingsRow key={machine.name} size="compact" className="machine-auto-last" title={<span className="mono">{machine.name}</span>} description={automaticNote(machine, now)} />)}
+    </ItemGroup>
+  </SettingsSection>;
+}
+
 function MachineUpdates({ machine, actions, now }: { readonly machine: MachineStatus; readonly actions: SettingsActions; readonly now: number }) {
   const updates = machine.report?.programUpdates;
   const outdated = machine.online && machine.report != null && updates === undefined;
@@ -197,6 +246,7 @@ function MachineUpdates({ machine, actions, now }: { readonly machine: MachineSt
     text("machine.updatesHelp"),
     ...(!reachable ? [text("machine.update.offlineHelp")] : outdated ? [text("machine.update.outdatedHelp")] : []),
     ...(updates?.state === "queued" ? [text("machine.update.queuedHelp")] : []),
+    ...(updates?.automatic === undefined ? [] : [`${automaticNote(machine, now)}。`]),
     ...(updates?.at == null || updates.finished === null ? [] : [text("machine.update.finished", { time: momentOf(updates.at, now) })]),
   ];
   return <SettingsSection title={text("machine.updates")} description={notes.join(" ")} className="machine-updates"
@@ -204,8 +254,10 @@ function MachineUpdates({ machine, actions, now }: { readonly machine: MachineSt
     {updates === undefined || updates.entries.length === 0 ? <Caption>{text("machine.update.none")}</Caption> : (
       <ItemGroup>
         {updates.entries.map((entry) => {
+          const last = entry.updated !== undefined && entry.updated.to === entry.version ? entry.updated : undefined;
           const details = [
-            entry.version === null ? null : entry.available !== null && entry.available !== entry.version && entry.state !== "updated"
+            last === undefined ? null : [versionsOf(last), text(last.automatic ? "machine.update.by.automatic" : "machine.update.by.request"), momentOf(last.at, now)].join(" · "),
+            last !== undefined && (entry.available === null || entry.available === entry.version || entry.state === "updated") ? null : entry.version === null ? null : entry.available !== null && entry.available !== entry.version && entry.state !== "updated"
               ? `${entry.version} · ${text("machine.update.available", { version: entry.available })}` : entry.version,
             entry.route === null ? null : text("machine.update.route", { route: entry.route }),
             entry.reason,
@@ -592,6 +644,7 @@ export function MachinesPage({ settings, tickets, actions, page, detail, now }: 
   if (machine !== undefined) return <MachineDetail key={machine.name} machine={machine} repositories={settings.repositories} tickets={tickets} actions={actions} page={page} now={now} />;
   return <>
     <MachineList settings={settings} page={page} actions={actions} now={now} />
+    {settings.machines.length === 0 ? null : <AutomaticUpdates settings={settings} actions={actions} now={now} />}
     <MachineLoadFields limits={settings.machineLoad ?? defaultMachineLoadSettings} actions={actions} />
   </>;
 }

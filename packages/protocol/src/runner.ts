@@ -62,6 +62,39 @@ export const programUpdateKinds = ["cli", "app"] as const;
 export const ProgramUpdateKind = z.enum(programUpdateKinds);
 export type ProgramUpdateKind = z.infer<typeof ProgramUpdateKind>;
 
+export const ProgramUpdated = z.object({
+  from: z.string().max(100).nullable(),
+  to: z.string().max(100).nullable(),
+  at: z.number().int().nonnegative(),
+  automatic: z.boolean(),
+});
+export type ProgramUpdated = z.infer<typeof ProgramUpdated>;
+
+export const openAppUpdates = ["idle", "wait"] as const;
+export const ProgramAutoUpdate = z.strictObject({
+  cli: z.boolean(),
+  apps: z.boolean(),
+  openApps: z.enum(openAppUpdates),
+  idleMinutes: z.number().int().min(5).max(24 * 60),
+});
+export type ProgramAutoUpdate = z.infer<typeof ProgramAutoUpdate>;
+export const ProgramAutoUpdateChange = ProgramAutoUpdate.partial().refine((change) => Object.values(change).some((value) => value !== undefined), { error: "names no setting to change" });
+export type ProgramAutoUpdateChange = z.infer<typeof ProgramAutoUpdateChange>;
+export const defaultProgramAutoUpdate: Readonly<ProgramAutoUpdate> = { cli: true, apps: true, openApps: "idle", idleMinutes: 30 };
+export const programAutoUpdatePath = "/api/settings/program-auto-update";
+export const programCheckHours = 6;
+
+export const ProgramUpdateChange = ProgramUpdated.omit({ automatic: true }).extend({ kind: ProgramUpdateKind, program: ProgramId, name: z.string().min(1).max(100) });
+export type ProgramUpdateChange = z.infer<typeof ProgramUpdateChange>;
+
+export const AutomaticUpdates = z.object({
+  disabled: z.boolean(),
+  battery: z.boolean(),
+  at: z.number().int().nonnegative().nullable(),
+  changes: z.array(ProgramUpdateChange).max(16),
+});
+export type AutomaticUpdates = z.infer<typeof AutomaticUpdates>;
+
 export const ProgramUpdateEntry = z.object({
   kind: ProgramUpdateKind,
   program: ProgramId,
@@ -73,6 +106,7 @@ export const ProgramUpdateEntry = z.object({
   route: z.string().max(100).nullable(),
   open: z.boolean().optional(),
   at: z.number().int().nonnegative().nullable(),
+  updated: ProgramUpdated.optional(),
 });
 export type ProgramUpdateEntry = z.infer<typeof ProgramUpdateEntry>;
 
@@ -82,6 +116,7 @@ export const ProgramUpdates = z.object({
   finished: z.uuid().nullable(),
   at: z.number().int().nonnegative().nullable(),
   entries: z.array(ProgramUpdateEntry).max(16),
+  automatic: AutomaticUpdates.optional(),
 });
 export type ProgramUpdates = z.infer<typeof ProgramUpdates>;
 
@@ -242,6 +277,8 @@ export const RefreshPrograms = z.object({ type: z.literal("programs.refresh"), i
 
 export const UpdatePrograms = z.object({ type: z.literal("programs.update"), id: z.uuid(), quit: z.array(ProgramId).max(programIds.length).optional() });
 export type UpdatePrograms = z.infer<typeof UpdatePrograms>;
+export const SetProgramAutoUpdate = z.object({ type: z.literal("programs.auto"), settings: z.object(ProgramAutoUpdate.shape) });
+export type SetProgramAutoUpdate = z.infer<typeof SetProgramAutoUpdate>;
 export const ProgramUpdateRequest = z.strictObject({ machine: MachineName.optional(), quit: z.array(ProgramId).min(1).max(programIds.length).optional() })
   .refine((request) => request.quit === undefined || request.machine !== undefined, { error: "quit needs a machine" });
 export type ProgramUpdateRequest = z.infer<typeof ProgramUpdateRequest>;
@@ -267,7 +304,7 @@ export type RunCheck = z.infer<typeof RunCheck>;
 export const CancelCheck = z.object({ type: z.literal("check.cancel"), id: z.string().uuid() });
 export type CancelCheck = z.infer<typeof CancelCheck>;
 
-export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, ReadAllowance, AllowanceMode, RefreshPrograms, UpdatePrograms, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
+export const HubToRunner = z.discriminatedUnion("type", [...MachineRequest.options, RunnerWelcome, ReadAllowance, AllowanceMode, RefreshPrograms, UpdatePrograms, SetProgramAutoUpdate, SetRunnerStorage, RetiredFolders, RunnerLimits, SetLocalProjects, ScaffoldLocalProject, ChangeLocalProject, SetFlowWatches, StartWork, StartTask, SyncWork, MessageWork, StopWork, FetchFile, AttachmentPart, RunCheck, CancelCheck]);
 export type HubToRunner = z.infer<typeof HubToRunner>;
 
 export const runnerCloseCodes = {

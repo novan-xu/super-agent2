@@ -1,7 +1,7 @@
 import { createResident } from "./machine-chat.js";
 import { join } from "node:path";
 import { applyLoadLimits } from "@super-agent2/programs";
-import { accessClientIdHeader, accessClientSecretHeader, type ReadAllowance, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
+import { accessClientIdHeader, accessClientSecretHeader, type ReadAllowance, defaultMachineLoadSettings, type MachineLoad, noProgramsReason, programCheckHours, type ProgramId, programIsConfigured, type ProgramReport, type ProgramsProbe, runnerTokenHeader } from "@super-agent2/protocol";
 import type { PhoneAdmissionOptions, startPhoneAdmission } from "./phone-admission.js";
 import { createFolderWatches } from "./folder-watch.js";
 import { readAllowance } from "./allowance.js";
@@ -18,7 +18,9 @@ import { createLoadSampler, loadChanged, loadSampleInterval } from "./machine-lo
 import { inspectPrograms, type Prober, programDefinitions, systemProber } from "./programs.js";
 import { createProbeLog, describeProbe, retryBaseMilliseconds, retryDelay, settlePrograms } from "./program-registry.js";
 import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps } from "./program-update.js";
+import { type Attendance, createAttendance } from "./attendance.js";
 import { createDesktopApps, type DesktopApps, systemAppSystem } from "./desktop-apps.js";
+import { programHistoryFile } from "./program-history.js";
 import { createUpdater, systemSteps, type Updater, type UpdateSteps } from "./update.js";
 import { createCleanup } from "./cleanup-schedule.js";
 import type { CleanupSystem } from "./cleanup-system.js";
@@ -52,6 +54,7 @@ export interface RunnerServiceOptions {
   readonly updateSteps?: UpdateSteps;
   readonly programUpdateSteps?: ProgramUpdateSteps;
   readonly desktopApps?: DesktopApps | null;
+  readonly attendance?: () => Promise<Attendance>;
   readonly phone?: Pick<PhoneAdmissionOptions, "groups" | "listen">;
   readonly pathProbe?: PathProbe;
   readonly probeTimeout?: number;
@@ -297,6 +300,11 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       log(`Updating programs as the owner asked${request.quit === undefined ? "" : `, quitting ${request.quit.join(", ")} first`}`);
       programUpdater?.request(request.id, request.quit);
     },
+    setAutoUpdate: (settings) => {
+      if (closed) return;
+      log(`Automatic updates: CLIs ${settings.cli ? "on" : "off"}, desktop apps ${settings.apps ? "on" : "off"}, open apps ${settings.openApps === "wait" ? "wait until closed" : `quit after ${settings.idleMinutes} min without input`}`);
+      programUpdater?.configure(settings);
+    },
     report,
     check: (request) => {
       if (phone && request.type === "check.run") {
@@ -391,10 +399,14 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   let reportSoon = false;
   const desktopApps = options.desktopApps !== undefined ? options.desktopApps ?? undefined
     : phone || options.prober !== undefined ? undefined : createDesktopApps(systemAppSystem(options.environment));
+  const attendance = options.attendance ?? (phone || options.prober !== undefined ? undefined : createAttendance(systemAppSystem(options.environment)));
   programUpdater = createProgramUpdater({
     steps: options.programUpdateSteps ?? systemProgramUpdateSteps(prober),
     ...(desktopApps === undefined ? {} : { apps: desktopApps }),
     automatic: !phone && options.environment.SUPERAGENT2_PROGRAM_AUTO_UPDATE !== "0",
+    settings: null,
+    ...(attendance === undefined ? {} : { attendance }),
+    history: programHistoryFile(join(files.home, "program-updates.json"), log),
     ...(phone ? { unsupported: "Android runners do not update programs; update them in Termux" } : {}),
     now,
     busy: () => busy() + (chat.busy() || cleaning() || probing ? 1 : 0),
@@ -466,7 +478,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       programUpdater?.changed();
     });
   };
-  const timer = phone ? undefined : setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? 6 * 60 * 60 * 1000);
+  const timer = phone ? undefined : setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? programCheckHours * 60 * 60 * 1000);
   timer?.unref();
   requestAllowance = ({ id, program }) => {
     if (phone || closed || updatingPrograms) return;

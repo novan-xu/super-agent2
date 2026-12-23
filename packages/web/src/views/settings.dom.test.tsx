@@ -19,6 +19,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
     addMachine: vi.fn(async () => undefined),
     revokeMachine: vi.fn(async () => undefined),
     updatePrograms: vi.fn(async () => ({ machines: [] })),
+    setProgramAutoUpdate: vi.fn(async () => true),
     setMachineStorage: vi.fn(async () => true),
     setMachineAllowance: vi.fn(async () => true),
     setMachineLoad: vi.fn(async () => true),
@@ -145,6 +146,53 @@ it("updates all machines or one, and quits an open app only after confirmation",
   await reopen("old");
   expect(button(text("machine.update"))?.disabled).toBe(true);
   expect(host.querySelector(".machine-updates")?.textContent).toContain(text("machine.update.outdatedHelp"));
+});
+
+it("shows automatic updates with their switches, the open-app choice and each machine's last check", async () => {
+  const updated = { from: "2.41.1", to: "2.43.0", at, automatic: true };
+  const programUpdates = (automatic?: { disabled: boolean; battery: boolean; at: number | null; changes: { kind: "app"; program: "antigravity"; name: string; from: string; to: string; at: number }[] }) => ({
+    state: "idle" as const, requested: null, finished: null, at: null, ...(automatic === undefined ? {} : { automatic }),
+    entries: [{ kind: "app" as const, program: "antigravity" as const, name: "Antigravity", version: "2.43.0", available: "2.43.0", state: "current" as const, reason: null, route: null, at, updated }],
+  });
+  const report = { hostname: "mac", platform: "darwin" as const, release: "1", arch: "arm64", user: "owner", slots: { total: 1, free: 1 }, programs: [], allowances: [] };
+  const change = { kind: "app" as const, program: "antigravity" as const, name: "Antigravity", from: "2.41.1", to: "2.43.0", at };
+  const settings = settingsSnapshot({
+    programAutoUpdate: { cli: true, apps: true, openApps: "idle", idleMinutes: 45 },
+    machines: [
+      { ...machine, report: { ...report, programUpdates: programUpdates({ disabled: false, battery: false, at, changes: [change] }) } },
+      { ...machine, name: "laptop", report: { ...report, programUpdates: programUpdates({ disabled: false, battery: true, at, changes: [] }) } },
+      { ...machine, name: "off", report: { ...report, programUpdates: programUpdates({ disabled: true, battery: false, at: null, changes: [] }) } },
+      { ...machine, name: "old", report: { ...report, programUpdates: programUpdates() } },
+      { ...machine, name: "phone", system: "android" as const, report: { ...report, platform: "android" as const } },
+    ],
+  });
+  const actions = await show({ view: "settings", section: "machines" }, settings);
+  const section = host.querySelector<HTMLElement>(".machine-auto")!;
+  const notes = [...section.querySelectorAll(".machine-auto-last")].map((row) => row.textContent);
+  expect(notes).toHaveLength(4);
+  expect(notes[0]).toContain("Antigravity 2.41.1 → 2.43.0");
+  expect(notes[1]).toContain(text("machine.auto.battery"));
+  expect(notes[2]).toContain("SUPERAGENT2_PROGRAM_AUTO_UPDATE=0");
+  expect(notes[3]).toContain(text("machine.auto.outdated"));
+  const [cli, apps] = section.querySelectorAll<HTMLInputElement>('input[role="switch"]');
+  await act(async () => cli!.click());
+  expect(actions.setProgramAutoUpdate).toHaveBeenLastCalledWith({ cli: false });
+  await act(async () => apps!.click());
+  expect(actions.setProgramAutoUpdate).toHaveBeenLastCalledWith({ apps: false });
+  const select = section.querySelector<HTMLSelectElement>("select")!;
+  expect(select.value).toBe("45");
+  const choose = async (value: string) => act(async () => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await choose("60");
+  expect(actions.setProgramAutoUpdate).toHaveBeenLastCalledWith({ openApps: "idle", idleMinutes: 60 });
+  await choose("wait");
+  expect(actions.setProgramAutoUpdate).toHaveBeenLastCalledWith({ openApps: "wait" });
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  await show({ view: "settings", section: "machines", detail: "mac" }, settings, actions);
+  expect(host.querySelector(".machine-updates")?.textContent).toContain(`2.41.1 → 2.43.0 · ${text("machine.update.by.automatic")} · `);
 });
 
 it("saves cleanup switches immediately and validates the threshold with the desktop storage draft", async () => {

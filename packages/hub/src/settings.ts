@@ -6,6 +6,7 @@ import {
   type BrainSettings,
   type Device,
   defaultMachineLoadSettings,
+  defaultProgramAutoUpdate,
   defaultPushCategorySettings,
   defaultTodoReminderSettings,
   type EngineTable,
@@ -17,6 +18,8 @@ import {
   fullOrder,
   gitHubAccounts,
   MachineLoadSettings,
+  ProgramAutoUpdate,
+  type ProgramAutoUpdateChange,
   Provider,
   ProviderOrderChange,
   type PushCategoryChange,
@@ -53,6 +56,7 @@ export interface Settings {
   setOrder(role: "brain" | "worker", order: readonly Provider[]): void;
   setTable(table: EngineTable): TableOutcome;
   setLoadSettings(settings: MachineLoadSettings): void;
+  setProgramAutoUpdate(change: ProgramAutoUpdateChange): void;
   todoReminders(): TodoReminderSettings;
   setTodoReminders(change: TodoReminderChange): void;
   pushCategories(): PushCategorySettings;
@@ -86,6 +90,7 @@ const loadKey = "machine_load";
 const reminderKey = "todo_reminders";
 const categoryKey = "push_categories";
 const levelsKey = "hidden_levels";
+const autoUpdateKey = "program_auto_update";
 
 const ValueRow = z.object({ value: z.string() });
 const HiddenLevelsStored = HiddenLevels.partial();
@@ -141,6 +146,17 @@ export function createSettings(options: SettingsOptions): Settings {
     }
   };
   options.runners.setLoadSettings(loadSettings());
+  const programAutoUpdate = (): ProgramAutoUpdate => {
+    const row = selectSetting.get(autoUpdateKey);
+    if (row === undefined) return defaultProgramAutoUpdate;
+    try {
+      const stored = ProgramAutoUpdate.partial().safeParse(JSON.parse(ValueRow.parse(row).value));
+      return stored.success ? { ...defaultProgramAutoUpdate, ...stored.data } : defaultProgramAutoUpdate;
+    } catch {
+      return defaultProgramAutoUpdate;
+    }
+  };
+  options.runners.setProgramAutoUpdate(programAutoUpdate());
 
   const devices = (): Device[] =>
     options.pushKey === undefined
@@ -197,6 +213,7 @@ export function createSettings(options: SettingsOptions): Settings {
     return {
       machines,
       machineLoad: loadSettings(),
+      programAutoUpdate: programAutoUpdate(),
       canAdd: { ...options.admin.canAdd },
       repositories: options.repositories.list(),
       sidebarOrder: options.repositories.sidebarOrder(),
@@ -283,6 +300,12 @@ export function createSettings(options: SettingsOptions): Settings {
     setLoadSettings: (settings) => {
       upsertSetting.run(loadKey, JSON.stringify(settings), options.clock.now());
       options.runners.setLoadSettings(settings);
+      changed();
+    },
+    setProgramAutoUpdate: (change) => {
+      const next = { ...programAutoUpdate(), ...change };
+      upsertSetting.run(autoUpdateKey, JSON.stringify(next), options.clock.now());
+      options.runners.setProgramAutoUpdate(next);
       changed();
     },
     todoReminders,
