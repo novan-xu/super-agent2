@@ -10,6 +10,7 @@ import {
   ModelName,
   type OwnerChoice,
   type Platform,
+  type ProviderGap,
   type Ticket,
   type TicketKind,
 } from "./tickets.js";
@@ -92,6 +93,7 @@ export const MachineChoice = z.object({
   platform: MachinePlatform,
   free: z.number().int().nonnegative(),
   engines: z.array(EngineOffer),
+  signedOut: z.array(ProgramId).optional(),
   loaded: z.literal(true).optional(),
 });
 export type MachineChoice = z.infer<typeof MachineChoice>;
@@ -102,6 +104,7 @@ export function machineChoices(statuses: readonly MachineStatus[]): MachineChoic
     if (report === null || (!status.online && !onBattery(report))) {
       return [];
     }
+    const signedOut = report.programs.filter((program) => program.installed && program.signedIn === false).map((program) => program.id);
     return [
       {
         name: status.name,
@@ -111,6 +114,7 @@ export function machineChoices(statuses: readonly MachineStatus[]): MachineChoic
         free: onBattery(report) ? 0 : report.slots.free,
         ...(report.load?.high === true ? { loaded: true as const } : {}),
         engines: report.programs.filter(programIsConfigured).map((program) => ({ engine: program.id, models: program.problem === null ? program.models : [] })),
+        ...(signedOut.length === 0 ? {} : { signedOut }),
       },
     ];
   });
@@ -184,15 +188,20 @@ export interface StartInput {
   readonly requiredMachine?: string | null;
   readonly brainMachine?: Ticket["brainMachine"];
   readonly machinePinned?: boolean | undefined;
+  readonly machineRequired?: boolean;
   readonly waitForSlot?: boolean;
   readonly enginePin?: ProgramId | undefined;
   readonly stated: boolean;
   readonly owner: OwnerChoice;
 }
 
-export function resolveStart(input: StartInput, table: EngineTable, machines: readonly MachineChoice[], context: EngineContext = noEngineContext): StartChoice {
+function brainMachineOf(input: StartInput): Ticket["brainMachine"] {
+  return input.owner.machine === null && input.machinePinned !== true ? input.brainMachine : undefined;
+}
+
+function settleStart(input: StartInput, table: EngineTable, machines: readonly MachineChoice[], context: EngineContext, provider: ProgramId | null = null): StartChoice {
   const { owner } = input;
-  const brain = owner.machine === null && input.machinePinned !== true ? input.brainMachine : undefined;
+  const brain = brainMachineOf(input);
   const required = input.requiredMachine ?? brain?.name ?? null;
   const available = table.antigravity.filter((choice) => !context.antigravityOut?.has(choice.model));
   const startContext = input.kind === "writing" && available.length === 0
@@ -200,7 +209,7 @@ export function resolveStart(input: StartInput, table: EngineTable, machines: re
     : context;
   const automatic = input.stated || input.kind === "writing" ? defaultEngine(input.kind, startContext) : null;
   const explicitAntigravity = input.kind === "writing" && table.antigravity.some((choice) => choice.model === owner.model);
-  const engine = owner.engine ?? input.enginePin ?? (explicitAntigravity ? "antigravity" : automatic);
+  const engine = owner.engine ?? input.enginePin ?? (explicitAntigravity ? "antigravity" : provider ?? automatic);
   let fromTable = engine === null ? null : tableChoice(table, engine, input.difficulty);
   if (engine === "antigravity") {
     const candidates = machinesFor(input.platform, machines, owner.machine ?? required);
@@ -262,6 +271,52 @@ export function resolveStart(input: StartInput, table: EngineTable, machines: re
     },
     missing: missingParts.filter((part) => missing.has(part)),
   };
+}
+
+function offerGap(machines: readonly MachineChoice[], engine: ProgramId, model: string, effort: string): ProviderGap["missing"] | null {
+  if (machines.some((machine) => offers(machine, engine, model, effort))) return null;
+  const offered = machines.flatMap((machine) => engineOn(machine, engine) ?? []);
+  if (offered.length === 0) return machines.some((machine) => machine.signedOut?.includes(engine)) ? "signIn" : "engine";
+  return offered.some((offer) => offer.models.some(({ id }) => id === model)) ? "effort" : "model";
+}
+
+export function resolveStart(input: StartInput, table: EngineTable, machines: readonly MachineChoice[], context: EngineContext = noEngineContext): StartChoice {
+  const preferred = settleStart(input, table, machines, context);
+  const { owner } = input;
+  if (!input.stated || input.kind === "writing" || owner.engine !== null || input.enginePin !== undefined || preferred.missing.includes("machine")) return preferred;
+  const brain = brainMachineOf(input);
+  const named = owner.machine ?? input.requiredMachine ?? brain?.name ?? null;
+  const places = machinesFor(input.platform, machines, named);
+  const elsewhere = brain?.constraint === "soft" && input.machineRequired !== true ? machinesFor(input.platform, machines) : [];
+  const skipped: ProviderGap[] = [];
+  const explained = (choice: StartChoice, movedFrom?: string): StartChoice => skipped.length === 0 ? choice
+    : { ...choice, by: { ...choice.by, skipped, ...(movedFrom === undefined ? {} : { movedFrom }) } };
+  for (const engine of context.order) {
+    const row = tableChoice(table, engine, input.difficulty);
+    if (engine === "antigravity" || row === null) continue;
+    const model = owner.model ?? row.model;
+    const effort = owner.effort ?? row.effort;
+    if (context.out.has(engine)) {
+      const reason = context.reasons?.get(engine);
+      skipped.push({ engine, missing: "out", machine: null, model, effort, ...(reason === undefined ? {} : { reason }) });
+      continue;
+    }
+    if (engine === "dsh" && skipped.some((gap) => gap.missing !== "out")) {
+      skipped.push({ engine, missing: "reserved", machine: null, model, effort });
+      continue;
+    }
+    const missing = offerGap(places, engine, model, effort);
+    if (missing === null) return explained(settleStart(input, table, machines, context, engine));
+    skipped.push({ engine, missing, machine: named ?? (places.length === 1 ? places[0]?.name ?? null : null), model, effort });
+    if (brain !== undefined && elsewhere.some((machine) => offers(machine, engine, model, effort))) {
+      return explained(settleStart({ ...input, requiredMachine: null, brainMachine: undefined }, table, machines, context, engine), brain.name);
+    }
+  }
+  return explained(preferred);
+}
+
+export function providerSettled(choice: StartChoice): boolean {
+  return choice.engine !== null && !choice.missing.some((part) => part === "defaults" || part === "provider" || part === "engine" || part === "model" || part === "effort");
 }
 
 export function isComplete(choice: StartChoice): boolean {

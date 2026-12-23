@@ -303,6 +303,25 @@ describe("follow-ups of merged code tickets", () => {
     expect(card?.choice).toMatchObject({ machine: "pc", engine: "claude", missing: ["machine"] });
   });
 
+  it("keeps the original provider of a follow-up and falls through when it cannot run", async () => {
+    const { running, runner, sent, conversation } = await start(programs);
+    const original = begin(running, conversation);
+    event(runner, original.id, 1, { kind: "session", session: "original-claude" });
+    await merge(running, runner, original, 70, chainIssues);
+    running.settings.setOrder("worker", ["gpt", "claude", "deepseek"]);
+    const request = { ticket: ticketReference(original), issue: 7, comment: "Adjust the heading." };
+    expect((await callBrainTool(running, "follow_up_ticket", request, conversation)).isError).toBe(false);
+    const [followUp] = running.tickets.list({ open: true });
+    if (followUp === undefined) throw new Error("No follow-up");
+    const choice = () => running.chains.cards().find((card) => card.ticket.id === followUp.id)?.choice;
+    expect(choice()).toMatchObject({ engine: "claude", missing: [] });
+    expect(choice()?.by.skipped).toBeUndefined();
+    runner.receive({ type: "report", machine: { ...report, programs: programs.map((program) => program.id === "claude" ? { ...program, signedIn: false } : program) } });
+    expect(choice()).toMatchObject({ engine: "codex", missing: [], by: { skipped: [{ engine: "claude", missing: "signIn" }] } });
+    await startFollowUp(running, followUp.id, "codex");
+    expect(starts(sent, followUp.id)[0]?.task).toMatchObject({ engine: "codex", session: null, takeover: true });
+  });
+
   it("reuses the comment if the response was lost before the issue could be reopened", async () => {
     let lost = true;
     const forgeFetch: typeof fetch = async (input, init) => {

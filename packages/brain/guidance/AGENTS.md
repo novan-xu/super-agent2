@@ -208,6 +208,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Use `ownerEngine` only for an explicit provider request and respect card overrides.
   On a machine start notice, recheck `read_ticket` and `read_allowance` before using `choose_defaults` with the original defaults and an updated machine choice.
   The hub's suggestion is optional and the work waits on the chosen machine unless you revise it.
+  When a provider cannot run on that machine, the hub follows the owner's worker order: it moves a soft choice to a machine where that provider can run, then tries the next provider.
+  Read the reason in the `choose_defaults` or `read_ticket` report, and restate the machine as `hard` before the start if the work must stay there.
   Tell the owner which batch each lane joined and what is missing.
   For a started batch, report that the new lanes started automatically after defaults and mention any outstanding waits.
   Otherwise tell the owner the batch waits for 开始 on the card.
