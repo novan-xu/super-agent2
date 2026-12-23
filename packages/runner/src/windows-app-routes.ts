@@ -6,6 +6,8 @@ import type { AppSystem, DesktopApp, DesktopAppRoute } from "./desktop-apps.js";
 
 export const unnamedRelease = Symbol("unnamedRelease");
 
+export const browserHelpers: readonly string[] = ["chrome-native-host.exe", "extension-host.exe"];
+
 export const storeProducts: Readonly<Record<string, string>> = { "OpenAI.Codex_2p2nqsd0c76g0": "9PLM9XGG6VKS" };
 
 const claudeFeed = (arch: string) => `https://api.anthropic.com/api/desktop/win32/${arch}/msix/latest`;
@@ -20,12 +22,21 @@ function Say($value) { [Console]::Out.Write(($value | ConvertTo-Json -Compress))
 function Cause($record) { $e = $record.Exception; while ($e.InnerException) { $e = $e.InnerException }; ($e.Message -replace '\\s+', ' ').Trim() }
 `;
 
+export const helperFunction = `
+function Stop-Helpers {
+  $prefix = $env:SA2_FOLDER.TrimEnd('\\') + '\\'
+  $running = @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+  if ($running | Where-Object { $_.Name -notin ${browserHelpers.map((name) => `'${name}'`).join(", ")} }) { return }
+  $running | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+}
+`;
+
 export const packageScript = `${preamble}
 $p = Get-AppxPackage -Name $env:SA2_NAME | Where-Object { $_.PackageFamilyName -eq $env:SA2_FAMILY } | Select-Object -First 1
 if ($p) { Say @{ version = $p.Version.ToString(); publisher = $p.Publisher; signature = $p.SignatureKind.ToString(); architecture = $p.Architecture.ToString(); location = [string]$p.InstallLocation; status = $p.Status.ToString() } }
 `;
 
-export const storeScript = `${preamble}
+export const storeScript = `${preamble}${helperFunction}
 try {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime
   $null = [Windows.ApplicationModel.Store.Preview.InstallControl.AppInstallManager,Windows.ApplicationModel.Store.Preview.InstallControl,ContentType=WindowsRuntime]
@@ -44,6 +55,7 @@ try {
   $moved = Get-Date
   $restarted = $false
   while ($true) {
+    Stop-Helpers
     $status = $item.GetCurrentStatus()
     $state = $status.InstallState.ToString()
     if ($state -eq 'Completed') { Say @{ state = 'completed' }; return }
@@ -73,8 +85,9 @@ $id = $manifest.Package.Identity
 Say @{ signed = $signature.Status.ToString(); name = $id.Name; publisher = $id.Publisher; version = $id.Version; architecture = $id.ProcessorArchitecture }
 `;
 
-export const addScript = `${preamble}
+export const addScript = `${preamble}${helperFunction}
 try {
+  Stop-Helpers
   Add-AppxPackage -Path $env:SA2_FILE
   Say @{ state = 'completed' }
 } catch {
@@ -118,9 +131,9 @@ async function verifyUpdated(tools: WindowsRouteTools, app: DesktopApp, before: 
 
 export function storeRoute(tools: WindowsRouteTools, app: DesktopApp, productId: string): DesktopAppRoute {
   const installSeconds = 25 * 60;
-  const store = async (mode: "check" | "install") => {
+  const store = async (mode: "check" | "install", folder = app.location) => {
     const outcome = answer(Outcome, await tools.powershell(storeScript, {
-      SA2_PRODUCT: productId, SA2_FAMILY: app.identity, SA2_MODE: mode, SA2_SECONDS: String(installSeconds),
+      SA2_PRODUCT: productId, SA2_FAMILY: app.identity, SA2_MODE: mode, SA2_SECONDS: String(installSeconds), SA2_FOLDER: folder,
     }, (mode === "check" ? 3 * 60 : installSeconds + 5 * 60) * 1000), "The Microsoft Store did not answer");
     if (outcome.state === "error") throw new Error(`The Microsoft Store failed: ${outcome.reason ?? "unknown error"}`);
     if (outcome.state === "stopped") throw new Error(`The Microsoft Store stopped the update (${[outcome.reason, outcome.code].filter(Boolean).join(" ")})`);
@@ -131,7 +144,7 @@ export function storeRoute(tools: WindowsRouteTools, app: DesktopApp, productId:
     install: async () => {
       const before = await readPackage(tools, app);
       await tools.stillClosed(before.location);
-      if (await store("install") !== "completed") throw new Error("The Microsoft Store no longer offers an update");
+      if (await store("install", before.location) !== "completed") throw new Error("The Microsoft Store no longer offers an update");
       await verifyUpdated(tools, app, before);
     },
   };
@@ -169,7 +182,7 @@ export function claudeRoute(tools: WindowsRouteTools, app: DesktopApp): DesktopA
         if (fresh.publisher !== before.publisher) throw new Error("The download is not signed by the installed app's publisher");
         if (!tools.newer(before.version, fresh.version)) throw new Error(`The download is version ${fresh.version}, not newer than ${before.version}`);
         await tools.stillClosed(before.location);
-        const outcome = answer(Outcome, await tools.powershell(addScript, { SA2_FILE: file }, 20 * 60 * 1000), "Windows did not report the result of the installation");
+        const outcome = answer(Outcome, await tools.powershell(addScript, { SA2_FILE: file, SA2_FOLDER: before.location }, 20 * 60 * 1000), "Windows did not report the result of the installation");
         if (outcome.state !== "completed") {
           const reason = outcome.reason ?? "unknown error";
           if (reason.includes("0x80073D28")) {

@@ -2034,6 +2034,8 @@ Both routes succeed only if the package family still has the same publisher and 
 Windows replaces a package as one transaction, so a failed or refused update leaves the old version installed and working.
 Neither route raises an administrator or Store sign-in prompt; a refusal or a Store error is reported as the failure's reason.
 If Windows asks for administrator rights to replace the system service in Claude's package, the app is reported as not updatable for that installed version, until the runner restarts.
+The browser extension helpers `chrome-native-host.exe` and `extension-host.exe` do not count as the app being open, and the runner stops them before it replaces the package.
+It stops neither while any other process of the package is running.
 A packaged app is reopened by its application ID, because its installation folder changes with every version.
 Other ChatGPT packages, Claude's older per-user (Squirrel) installer, and ChatGPT, Claude and Antigravity installed outside Homebrew on macOS update through their own updater or the Store, so the page asks the owner to open them on that machine.
 An app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.

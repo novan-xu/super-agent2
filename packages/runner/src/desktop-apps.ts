@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProgramId } from "@super-agent2/protocol";
 import { z } from "zod";
-import { claudeRoute, storeProducts, storeRoute, unnamedRelease, type WindowsRouteTools } from "./windows-app-routes.js";
+import { browserHelpers, claudeRoute, storeProducts, storeRoute, unnamedRelease, type WindowsRouteTools } from "./windows-app-routes.js";
 
 export { unnamedRelease };
 
@@ -137,6 +137,9 @@ const openIn = (processes: readonly string[], folder: string) => {
   return processes.some((path) => path.toLowerCase().startsWith(prefix));
 };
 
+const packagedOpen = (processes: readonly string[], folder: string) =>
+  openIn(processes.filter((path) => !browserHelpers.includes(win32.basename(path).toLowerCase())), folder);
+
 export function classifyWindows(raw: unknown, feedOf: (folder: string) => string | undefined): DesktopApp[] {
   const inventory = WindowsInventory.parse(raw);
   const apps: DesktopApp[] = [];
@@ -145,7 +148,7 @@ export function classifyWindows(raw: unknown, feedOf: (folder: string) => string
     const store = openAi.signature === "Store";
     const productId = store ? storeProducts[openAi.family] : undefined;
     apps.push({
-      program: "codex", name: "ChatGPT", version: openAi.version, open: openIn(inventory.processes, openAi.location),
+      program: "codex", name: "ChatGPT", version: openAi.version, open: packagedOpen(inventory.processes, openAi.location),
       route: store ? "Microsoft Store" : "in-app updater",
       ...(productId === undefined ? { unsupported: store ? storeReason : selfUpdating("ChatGPT") } : {}),
       location: openAi.location, executable: win32.join(openAi.location, "app", "ChatGPT.exe"), identity: openAi.family,
@@ -157,7 +160,7 @@ export function classifyWindows(raw: unknown, feedOf: (folder: string) => string
   if (claude !== undefined) {
     const direct = claude.signature === "Developer";
     apps.push({
-      program: "claude", name: "Claude", version: claude.version, open: openIn(inventory.processes, claude.location),
+      program: "claude", name: "Claude", version: claude.version, open: packagedOpen(inventory.processes, claude.location),
       route: direct ? "Claude release feed (MSIX)" : "in-app updater", ...(direct ? {} : { unsupported: selfUpdating("Claude") }),
       location: claude.location, executable: win32.join(claude.location, "app", "claude.exe"),
       identity: claude.family, ...(claude.appId ? { appId: claude.appId } : {}), source: { kind: direct ? "claude-msix" : "none" },
@@ -359,7 +362,8 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
     return classifyMac(bundles, brew, casks);
   };
   const stillClosed = async (app: DesktopApp) => {
-    const open = mac ? await macOpen(app.location) : openIn(WindowsInventory.parse({ processes: JSON.parse((await powershell(system,
+    const inUse = app.source.kind === "store" || app.source.kind === "claude-msix" ? packagedOpen : openIn;
+    const open = mac ? await macOpen(app.location) : inUse(WindowsInventory.parse({ processes: JSON.parse((await powershell(system,
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8; @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { $_.ExecutablePath }) | ConvertTo-Json -Compress")) || "[]") as string[] }).processes, app.location);
     if (open) throw new Error(`${app.name} was opened again before the update started`);
   };

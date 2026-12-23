@@ -5842,4 +5842,5 @@ Assuming a valid account from the installed executable could route a job to a si
   winget's `Anthropic.Claude` package is the Squirrel installer and was older than the installed package.
   The public Store catalog named an older ChatGPT version than the one the Store had already staged on the machine, so it is not used.
   The Squirrel update feed asks for the app's device ID, and no such installation was available to verify a route.
+  Chrome starts the extension helper inside each package and keeps it running after the app is closed, so counting it as open would leave the update waiting while Chrome runs.
 - **Other options** — Use winget for both, open each app so that its own updater runs, or read ChatGPT's version from the public catalog.

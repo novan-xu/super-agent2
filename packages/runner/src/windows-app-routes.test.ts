@@ -132,6 +132,17 @@ describe("ChatGPT from the Microsoft Store", () => {
     expect(calls).toEqual([]);
   });
 
+  it("does not count the browser's helper as the app being open", async () => {
+    const { apps, scenario, packages } = machine();
+    const root = packages["OpenAI.Codex"]!.location;
+    scenario.open = [`${root}\\app\\resources\\plugins\\openai-bundled\\plugins\\chrome\\extension-host\\windows\\x64\\extension-host.exe`];
+    scenario.open.push(`${packages.Claude!.location}\\app\\resources\\chrome-native-host.exe`);
+    expect((await apps.detect()).map((app) => app.open)).toEqual([false, false]);
+    await apps.route(await find(apps, "ChatGPT"))!.install();
+    scenario.open.push(`${packages.Claude!.location}\\app\\claude.exe`);
+    expect((await find(apps, "Claude")).open).toBe(true);
+  });
+
   it("reopens a packaged app by its application ID, which survives an update", async () => {
     const { apps, launched } = machine();
     await apps.start(await find(apps, "ChatGPT"));
