@@ -438,7 +438,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
             const before = await signer(app.executable);
             if (before !== "" && await signer(file) !== before) throw new Error("The installer is not signed by the installed app's publisher");
             await swapFolder(app.location, join(folder, "previous"), async () => {
-              await system.run(file, ["/S", "--updated"], { timeout: installTimeout });
+              await system.run(file, ["/S", "/currentuser", "--updated"], { timeout: installTimeout });
             }, async () => {
               if (!system.exists(app.executable)) throw new Error("The installer did not leave a working app");
             });

@@ -133,7 +133,7 @@ describe("desktop app updates from the vendor feed", () => {
     expect(await route.latest()).toBe("2026.12.19.0");
     await route.install();
     expect(await readFile(executable, "utf8")).toBe("new");
-    expect(fake.calls).toEqual([expect.stringMatching(/DSHU-2026\.12\.19\.0-win-x64\.exe \/S --updated$/)]);
+    expect(fake.calls).toEqual([expect.stringMatching(/DSHU-2026\.12\.19\.0-win-x64\.exe \/S \/currentuser --updated$/)]);
     expect((await readdir(root)).filter((name) => name.startsWith(".sa2-update-"))).toEqual([]);
   });
 
