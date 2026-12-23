@@ -81,6 +81,7 @@ export interface EngineContext {
   readonly out: ReadonlySet<ProgramId>;
   readonly order: readonly ProgramId[];
   readonly antigravityOut?: ReadonlySet<string>;
+  readonly reasons?: ReadonlyMap<ProgramId, string>;
 }
 
 export const noEngineContext: EngineContext = { out: new Set(), order: engineOrder(undefined, false) };

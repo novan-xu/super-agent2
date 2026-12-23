@@ -87,6 +87,8 @@ function testDefaults(lenient: boolean, machines = testMachines): ChainDefaults 
         startingEngineTable,
         machines,
       ),
+    suggest: (ticket: Ticket, offered: readonly MachineChoice[]) => resolveStart(
+      { kind: ticket.kind, difficulty: ticket.difficulty, platform: ticket.platform, stated: true, owner: ticket.ownerChoice }, startingEngineTable, offered),
     eligible: () => machines,
     machinesFor: () => machines,
   };

@@ -118,13 +118,14 @@ const readPackage = async (tools: WindowsRouteTools, app: DesktopApp) => answer(
   SA2_NAME: app.identity.slice(0, app.identity.lastIndexOf("_")), SA2_FAMILY: app.identity,
 }), `${app.name} is no longer installed`);
 
-async function verifyUpdated(tools: WindowsRouteTools, app: DesktopApp, before: z.infer<typeof Installed>) {
+async function verifyUpdated(tools: WindowsRouteTools, app: DesktopApp, before: z.infer<typeof Installed>, problem?: string) {
+  const detected = app.version ?? before.version;
   let after = await readPackage(tools, app);
-  for (let attempt = 0; attempt < 10 && !tools.newer(before.version, after.version); attempt += 1) {
+  for (let attempt = 0; attempt < 10 && !tools.newer(detected, after.version); attempt += 1) {
     await tools.system.wait(3000);
     after = await readPackage(tools, app);
   }
-  if (!tools.newer(before.version, after.version)) throw new Error(`${app.name} is still version ${after.version} after the update`);
+  if (!tools.newer(detected, after.version)) throw new Error(problem ?? `${app.name} is still version ${after.version} after the update`);
   if (after.publisher !== before.publisher || after.signature !== before.signature) throw new Error(`The new version of ${app.name} has a different publisher`);
   if (after.status !== "Ok") throw new Error(`Windows reports the new version of ${app.name} as ${after.status}`);
 }
@@ -144,8 +145,8 @@ export function storeRoute(tools: WindowsRouteTools, app: DesktopApp, productId:
     install: async () => {
       const before = await readPackage(tools, app);
       await tools.stillClosed(before.location);
-      if (await store("install", before.location) !== "completed") throw new Error("The Microsoft Store no longer offers an update");
-      await verifyUpdated(tools, app, before);
+      const outcome = await store("install", before.location);
+      await verifyUpdated(tools, app, before, outcome === "completed" ? undefined : "The Microsoft Store no longer offers an update");
     },
   };
 }
@@ -171,6 +172,7 @@ export function claudeRoute(tools: WindowsRouteTools, app: DesktopApp): DesktopA
     install: async () => {
       const chosen = found ?? await release();
       const before = await readPackage(tools, app);
+      if (!tools.newer(before.version, chosen.version)) return;
       await tools.stillClosed(before.location);
       const folder = await mkdtemp(join(tmpdir(), "sa2-update-"));
       try {

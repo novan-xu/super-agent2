@@ -1524,6 +1524,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         const report = [
           ticketReport(detail.ticket, detail.moves),
           `Hub ticket ID: ${detail.ticket.id}.`,
+          ...(detail.ticket.state === "pending" && detail.ticket.difficultyReason !== null && tools.defaults !== undefined ? [choiceText(tools.defaults.resolve(detail.ticket))] : []),
           ...(detail.ticket.followUpOf === undefined ? [] : [`Follow-up of ticket ${detail.ticket.followUpOf} on original GitHub issue #${detail.ticket.issues[0]?.number}.`]),
           ...(lastActivity === null ? [] : [`Last worker activity: ${new Date(lastActivity).toISOString()}.`]),
           ...repairLines(detail.ticket, (id) => tools.tickets.get(id)),

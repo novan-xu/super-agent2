@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type MachineReport, programIsConfigured } from "@super-agent2/protocol";
+import { defaultProgramAutoUpdate, type MachineReport, programIsConfigured } from "@super-agent2/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { formatSettings, runnerFiles } from "./config.js";
 import type { LinkSocketEvents } from "./link.js";
@@ -91,6 +91,44 @@ it("does not check Gemini or DeepSeek usage during startup, background or work-t
   await vi.advanceTimersByTimeAsync(0);
   expect(calls.filter((args) => args.includes("/usage") || args.includes("--patch"))).toHaveLength(1);
   expect(sent).toContainEqual(expect.objectContaining({ type: "allowance.reply", id, reading: expect.objectContaining({ program: "antigravity" }) }));
+  await service.close();
+});
+
+it("updates a closed desktop app by itself once the hub has sent its settings", async () => {
+  home = mkdtempSync(join(tmpdir(), "runner-automatic-"));
+  const files = runnerFiles(home);
+  writeFileSync(files.settings, formatSettings({ SUPERAGENT2_HUB: "http://localhost:1234", MACHINE_NAME: "test", ACCESS_CLIENT_ID: "id", ACCESS_CLIENT_SECRET: "secret", RUNNER_TOKEN: "a".repeat(43) }));
+  const sent: { machine?: MachineReport }[] = [];
+  let events: LinkSocketEvents | undefined;
+  let installed = "1.0";
+  vi.useFakeTimers();
+  const service = await startRunnerService({
+    files, platform: "darwin", environment: {}, log: () => undefined,
+    sampleLoad: async () => ({ sampledAt: 0, cpuPercent: null, ownCpuPercent: null, gpuPercent: null }),
+    prober: { find: () => undefined, capture: async () => "" },
+    programUpdateSteps: { check: async () => undefined },
+    attendance: async () => ({ idleMilliseconds: 0, battery: false }),
+    desktopApps: {
+      detect: async () => [{ program: "claude", name: "Claude", version: installed, open: false, route: "fixture", location: "/Claude", executable: "/Claude", identity: "claude", source: { kind: "none" } }],
+      route: () => ({ latest: async () => "1.1", install: async () => { installed = "1.1"; } }),
+      quit: async () => { throw new Error("must not quit"); },
+      start: async () => undefined,
+    },
+    connect: (_url, _headers, handlers) => { events = handlers; return { send: (message) => sent.push(JSON.parse(message)), close: () => handlers.close(1000, ""), terminate: () => handlers.close(1000, "") }; },
+  });
+  if (service === undefined || events === undefined) throw new Error("Runner did not start");
+  events.open();
+  events.message(JSON.stringify({ type: "welcome", protocol: 1, name: "test" }));
+  await service.probed;
+  await vi.advanceTimersByTimeAsync(0);
+  expect(installed).toBe("1.0");
+  events.message(JSON.stringify({ type: "programs.auto", settings: defaultProgramAutoUpdate }));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(installed).toBe("1.1");
+  expect(sent.at(-1)?.machine?.programUpdates).toMatchObject({
+    automatic: { disabled: false, changes: [{ program: "claude", from: "1.0", to: "1.1" }] },
+    entries: [{ kind: "app", version: "1.1", state: "updated", updated: { automatic: true } }],
+  });
   await service.close();
 });
 

@@ -7,7 +7,7 @@ import { startCards } from "../live/chains.js";
 import { canStartCard } from "../live/choice.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
 import { failureText } from "./HoldCard.js";
-import { AbandonButton, MissingChoices } from "./StartCard.js";
+import { AbandonButton, MissingChoices, ProviderNote } from "./StartCard.js";
 import { TicketCodeLabel } from "./TicketParts.js";
 
 export function ConversationChains({ entry, waiting, tickets, start, stop }: { readonly stop?: ((ticket: number) => Promise<boolean>) | undefined; readonly entry: ChainsEntry; readonly waiting: WaitingState; readonly tickets: readonly Ticket[]; readonly start: (keys: readonly string[], fingerprints: Readonly<Record<string, string>>) => void }) {
@@ -39,6 +39,7 @@ export function ConversationChains({ entry, waiting, tickets, start, stop }: { r
   const begin = (items: typeof ready) => start(items.map((card) => card.key), Object.fromEntries(items.map((card) => [card.key, card.fingerprint])));
   const details = (item: typeof cards[number]) => <>
     {item.before.map((before) => <p key={before.id}>{text("conversation.chains.waits", { title: chineseOf(before.title) })}</p>)}
+    <ProviderNote choice={item.choice} />
     <MissingChoices card={item} />
   </>;
   const identity = (item: Ticket, choice?: typeof cards[number]["choice"]) => <div className="conversation-chain-identity">

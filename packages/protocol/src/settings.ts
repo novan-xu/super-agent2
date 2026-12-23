@@ -7,7 +7,7 @@ import { GitHubAccount } from "./commands.js";
 import { Provider, providers, startingBrainOrder } from "./conversations.js";
 import { EngineTable, type MachineChoice, offers } from "./defaults.js";
 import { ProviderUnavailable } from "./providers.js";
-import { MachineLoadSettings, MachineName, MachineStatus, MachineSystem, type ProgramId } from "./runner.js";
+import { MachineLoadSettings, MachineName, MachineStatus, MachineSystem, ProgramAutoUpdate, type ProgramId } from "./runner.js";
 import { ProjectName } from "./repositories.js";
 import { type Difficulty, difficulties, RepositoryName } from "./tickets.js";
 import { TodoReminderStatus } from "./todos.js";
@@ -201,6 +201,7 @@ export const SettingsSnapshot = z.object({
   features: HubFeatures.optional(),
   machines: z.array(MachineStatus),
   machineLoad: MachineLoadSettings.optional(),
+  programAutoUpdate: ProgramAutoUpdate.optional(),
   canAdd: z.object({ cloudflare: z.boolean(), release: z.boolean() }),
   repositories: z.array(RepositoryAccount),
   localProjects: z.array(LocalProject).optional(),

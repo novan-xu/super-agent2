@@ -124,6 +124,14 @@ describe("ChatGPT from the Microsoft Store", () => {
     expect(packages["OpenAI.Codex"]!.version).toBe("26.1218.5643.0");
   });
 
+  it("counts an update Windows applied as the app closed, whether or not the Store still offers it", async () => {
+    const { apps, packages, scenario } = machine({ store: { check: { state: "pending" }, install: { state: "none" } } });
+    const app = await find(apps, "ChatGPT");
+    scenario.update("OpenAI.Codex");
+    await apps.route(app)!.install();
+    expect(packages["OpenAI.Codex"]!.version).toBe("26.1221.1.0");
+  });
+
   it("does not start the Store when the app was opened again", async () => {
     const { apps, calls, packages, scenario } = machine();
     const app = await find(apps, "ChatGPT");
@@ -192,6 +200,16 @@ describe("Claude from its own release feed", () => {
     expect(calls).not.toContain("add");
     expect(packages.Claude!.version).toBe("19.56994.1.0");
     expect(existsSync(dirname(files[0]!))).toBe(false);
+  });
+
+  it("downloads nothing when Windows applied the update as the app closed", async () => {
+    const { apps, calls, scenario } = machine();
+    const app = await find(apps, "Claude");
+    const route = apps.route(app)!;
+    await route.latest();
+    scenario.update("Claude");
+    await route.install();
+    expect(calls).toEqual([]);
   });
 
   it("keeps the installed app when the download fails or the app is opened while downloading", async () => {

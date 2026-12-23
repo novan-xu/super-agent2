@@ -12,6 +12,7 @@ import {
   type MachineChoice,
   type MachineAllowance,
   type MachineLoadSettings,
+  type ProgramAutoUpdateChange,
   machineChoices,
   type MachineRevoked,
   type ProgramUpdateReply,
@@ -317,6 +318,10 @@ export class PageController {
 
   setMachineLoad(limits: MachineLoadSettings): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setMachineLoad(limits));
+  }
+
+  setProgramAutoUpdate(change: ProgramAutoUpdateChange): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setProgramAutoUpdate(change));
   }
 
   setTodoReminders(change: TodoReminderChange): Promise<boolean> {

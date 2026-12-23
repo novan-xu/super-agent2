@@ -1,5 +1,5 @@
 import { attachedPhone, type MachineReport, noProgramsReason, programIsConfigured, type ProgramsProbe, type ProgramUpdateOutcome, ticketProject, ticketReference } from "@super-agent2/protocol";
-import { type CommandRecord, deploymentFile, type LoopFailureKind, type MachineStatus, mergedIssueNumbers, openIssueNumbers, openPullRequest, type ProviderUnavailable, requiredMachineFor, type StartChoice, type Subscription, type Subscriptions, type Ticket, type TicketDecision, type TicketMove, type TicketWait } from "@super-agent2/protocol";
+import { type CommandRecord, deploymentFile, type LoopFailureKind, type MachineStatus, mergedIssueNumbers, openIssueNumbers, openPullRequest, type ProgramId, type ProviderGap, providerSettled, type ProviderUnavailable, requiredMachineFor, type StartChoice, type Subscription, type Subscriptions, type Ticket, type TicketDecision, type TicketMove, type TicketWait } from "@super-agent2/protocol";
 import { durationWords, overrunFactor } from "./pipeline-times.js";
 import type { WaitedFor } from "./verification.js";
 
@@ -251,6 +251,8 @@ export function ticketReport(ticket: Ticket, moves: readonly TicketMove[] = []):
         ? ""
         : ` (chosen by: machine ${ticket.chosenBy.machine}, engine ${ticket.chosenBy.engine}, model ${ticket.chosenBy.model}, effort ${ticket.chosenBy.effort})`
     }`,
+    ...(ticket.chosenBy?.skipped === undefined || ticket.engine === null ? []
+      : [`Provider choice: ${providerNote(ticket.chosenBy.skipped, { engine: ticket.engine, machine: ticket.machine, movedFrom: ticket.chosenBy.movedFrom })}`]),
     `Actually ran: ${ticket.ran === null ? "nothing yet" : `${ticket.ran.machine}, ${ticket.ran.engine}, ${ticket.ran.model}, ${ticket.ran.effort}`}`,
     `Branch: ${chosen(ticket.branch)}; pull request: ${ticket.pullRequest === null ? "none" : `#${ticket.pullRequest}`}; guided round: ${ticket.round}`,
     `Waits for: ${ticket.waits.length === 0 ? "nothing" : ticket.waits.map(waitText).join(", ")}`,
@@ -320,7 +322,42 @@ export function pinText(ticket: Ticket): string {
   return selected + (pins.length === 0 ? "" : `Pinned by the owner's request: ${pins.join(" and ")}. `);
 }
 
+export const programNames: Readonly<Record<ProgramId, string>> = { codex: "Codex", claude: "Claude Code", dsh: "dsh", antigravity: "Antigravity" };
+
+function gapText({ engine, missing, machine, model, effort, reason }: ProviderGap): string {
+  const name = programNames[engine];
+  const where = machine ?? "any eligible machine";
+  switch (missing) {
+    case "out": return `${name} is unavailable${reason === undefined ? "" : ` (${reason})`}`;
+    case "reserved": return `${name} is used only when every provider before it in the worker order is unavailable`;
+    case "engine": return `${name} is not installed on ${where}`;
+    case "signIn": return `${name} is not signed in on ${where}`;
+    case "model": return `${name} does not offer ${model} on ${where}`;
+    case "effort": return `${name} does not offer ${model} at ${effort} on ${where}`;
+  }
+}
+
+export function providerNote(skipped: readonly ProviderGap[] | undefined, result: { readonly engine: ProgramId; readonly machine: string | null; readonly movedFrom?: string | undefined } | null): string {
+  if (skipped === undefined || skipped.length === 0) return "";
+  const reasons = skipped.map(gapText).join("; ");
+  if (result === null) return `${reasons}.`;
+  const changes = [
+    ...(skipped.some((gap) => gap.engine !== result.engine) ? [`${programNames[result.engine]} is used`] : []),
+    ...(result.movedFrom === undefined || result.machine === null ? [] : [`the work moves from ${result.movedFrom} to ${result.machine}`]),
+  ];
+  return `${reasons}${changes.length === 0 ? "" : `, so ${changes.join(" and ")}`}.`;
+}
+
+export function providerResult(choice: StartChoice) {
+  return providerSettled(choice) && choice.engine !== null ? { engine: choice.engine, machine: choice.machine, movedFrom: choice.by.movedFrom } : null;
+}
+
 export function choiceText(choice: StartChoice): string {
+  const note = providerNote(choice.by.skipped, providerResult(choice));
+  return `${choiceLine(choice)}${note === "" ? "" : ` ${note}`}`;
+}
+
+function choiceLine(choice: StartChoice): string {
   const what = `${chosen(choice.machine)}, ${chosen(choice.engine)}, ${chosen(choice.model)}, ${chosen(choice.effort)}`;
   if (choice.missing.length === 0) {
     return `Current start choice: ${what}.`;
@@ -384,14 +421,14 @@ const updateWords = {
 export function programUpdatesReport(results: readonly { readonly name: string; readonly status: ProgramUpdateOutcome["status"]; readonly report?: MachineReport; readonly finished: boolean }[]): string {
   if (results.length === 0) return "No machines are registered.";
   return results.map(({ name, status, report, finished }) => {
-    if (status === "offline") return `${name}: offline, not updated; its runner updates its CLIs by itself once it is back.`;
+    if (status === "offline") return `${name}: offline, not updated; its runner checks for updates by itself once it is back, unless automatic updates are off.`;
     if (status === "outdated") return `${name}: its runner is too old to update on request; update the runner first.`;
     const updates = report?.programUpdates;
     if (updates === undefined) return `${name}: no update states reported.`;
     const head = finished ? `${name}: finished` : `${name}: still ${updates.state === "queued" ? "queued until the running work ends" : "running"}; read the states again later with read_hub_state settings`;
     const lines = updates.entries.map((entry) => {
       const versions = entry.version === null ? "" : ` ${entry.version}${entry.available !== null && entry.available !== entry.version ? ` (available ${entry.available})` : ""}`;
-      return `- ${entry.name} (${entry.kind === "app" ? "desktop app" : "CLI"}${entry.open ? ", open" : ""})${versions}: ${updateWords[entry.state]}${entry.route === null ? "" : `, via ${entry.route}`}${entry.reason === null ? "" : `, ${entry.reason}`}`;
+      return `- ${entry.name} (${entry.kind === "app" ? "desktop app" : "CLI"}${entry.open ? ", open" : ""})${versions}: ${updateWords[entry.state]}${entry.route === null ? "" : `, via ${entry.route}`}${entry.reason === null ? "" : `, ${entry.reason}`}${entry.updated === undefined ? "" : `, last updated from ${entry.updated.from ?? "unknown"} to ${entry.updated.to ?? "unknown"} ${entry.updated.automatic ? "automatically" : "on request"} at ${new Date(entry.updated.at).toISOString()}`}`;
     });
     return [head, ...(lines.length === 0 ? ["- no installed programs"] : lines)].join("\n");
   }).join("\n");

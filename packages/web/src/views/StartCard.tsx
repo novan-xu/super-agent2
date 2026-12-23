@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { text } from "@super-agent2/catalog";
-import { needsPhone, chineseOf, type ChainBefore, type ChoiceChange, type StartCard as Card, ticketProject } from "@super-agent2/protocol";
+import { providerGapText, providerNoteText, text } from "@super-agent2/catalog";
+import { needsPhone, chineseOf, providerSettled, type ChainBefore, type ChoiceChange, type StartCard as Card, ticketProject } from "@super-agent2/protocol";
 import type { StartView } from "../live/chains.js";
 import { canStartCard, changeOfEffort, changeOfEngine, changeOfMachine, changeOfModel, choiceOptions } from "../live/choice.js";
 import { useHiddenLevels } from "../live/features.js";
@@ -129,6 +129,12 @@ function Choice({ card, busy, choose }: { readonly card: Card; readonly busy: bo
   );
 }
 
+export function ProviderNote({ choice }: { readonly choice: Card["choice"] }) {
+  if (!providerSettled(choice) || choice.engine === null) return null;
+  const note = providerNoteText(choice.by.skipped, { engine: choice.engine, machine: choice.machine, movedFrom: choice.by.movedFrom });
+  return note === null ? null : <p className="chain-reason">{note}</p>;
+}
+
 export function MissingChoices({ card }: { readonly card: Card }) {
   const { ticket, choice } = card;
   const machine = choice.machine;
@@ -143,6 +149,7 @@ export function MissingChoices({ card }: { readonly card: Card }) {
             : part;
         return <li key={part}>{text(`chains.missing.${key}`)}</li>;
       })}
+      {providerSettled(choice) ? null : choice.by.skipped?.map((gap) => <li key={gap.engine}>{providerGapText(gap)}</li>)}
     </ul>
   );
 }
@@ -187,6 +194,7 @@ export function StartCard({ card, use, focused, start, choose, stop, inDialog = 
           ? text("chains.brainMachine", { reason: chineseOf(ticket.brainMachine.reason) })
           : card.choice.by.machine === "owner" ? text("chains.ownerMachine") : text("chains.defaultMachine")}
       </p>
+      <ProviderNote choice={card.choice} />
       <MissingChoices card={card} />
       {use.failure === null ? null : (
         <p className="field-err" role="alert">

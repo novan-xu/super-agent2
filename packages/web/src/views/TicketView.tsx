@@ -1,4 +1,4 @@
-import { text } from "@super-agent2/catalog";
+import { providerNoteText, text } from "@super-agent2/catalog";
 import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
@@ -434,6 +434,7 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
   const machine = work?.machine ?? ticket.machine;
   const engine = work?.engine ?? ticket.engine;
   const verification = ticket.verification;
+  const providerNote = ticket.engine === null ? null : providerNoteText(by?.skipped, { engine: ticket.engine, machine: ticket.machine, movedFrom: by?.movedFrom });
   const rest = `ticket-panel-${ticket.id}`;
   const merged = new Set(mergedIssueNumbers(ticket));
   return (
@@ -452,6 +453,12 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
             <>
               <dt>{text("ticket.where")}</dt>
               <dd className="mono">{`${machine} · ${engineName(engine)}`}</dd>
+            </>
+          )}
+          {providerNote === null ? null : (
+            <>
+              <dt>{text("ticket.providerNote")}</dt>
+              <dd>{providerNote}</dd>
             </>
           )}
           {ticket.pullRequest === null || ticket.repository === null ? null : (
