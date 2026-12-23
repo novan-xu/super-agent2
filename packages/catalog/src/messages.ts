@@ -1397,7 +1397,7 @@ export const messages = {
   "machine.updateAll": "全部更新",
   "machine.update": "更新",
   "machine.updates": "程序更新",
-  "machine.updatesHelp": "更新命令行工具和已安装的桌面应用。机器正在工作时先排队，工作结束后再更新；打开着的应用等它关闭后再更新。",
+  "machine.updatesHelp": "点“更新”会更新命令行工具和已安装的桌面应用。机器正在工作时先排队，工作结束后再更新；打开着的应用不会因此退出。",
   "machine.auto": "自动更新",
   "machine.autoHelp": "每台机器在启动时和每 {hours} 小时检查一次，等正在运行的工作结束、接着电源时才更新。关掉后仍可手动更新。",
   "machine.auto.cli": "自动更新命令行工具",
