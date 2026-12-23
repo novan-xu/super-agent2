@@ -236,7 +236,7 @@ export function codexAdapter(settings: ProgramSettings): ProgramAdapter {
     provider: "gpt",
     model: settings.model,
     effort: settings.effort,
-    open: (options, listener) => openCodex(settings, options, listener),
+    open: (options, listener) => openCodex({ ...settings, ...options.selection }, options, listener),
   };
 }
 
@@ -254,7 +254,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
   const tools = options.tools;
   const hubToolsOnly = options.toolset === "mail" || options.toolset === "classification";
   const config = {
-    model_reasoning_effort: settings.effort,
+    ...(settings.effort ? { model_reasoning_effort: settings.effort } : {}),
     ...(tools === null
       ? {}
       : {
@@ -479,7 +479,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
       const starting = ready
         .then(async (thread) => {
           const result = TurnResult.parse(
-            await client.request("turn/start", { threadId: thread, input: codexInput(prompt, images), effort: settings.effort, model: settings.model, ...(sandboxed === undefined ? {} : { sandboxPolicy: codexSandboxPolicy(sandboxed) }) }),
+            await client.request("turn/start", { threadId: thread, input: codexInput(prompt, images), effort: settings.effort || undefined, model: settings.model, ...(sandboxed === undefined ? {} : { sandboxPolicy: codexSandboxPolicy(sandboxed) }) }),
           );
           if (!finishedTurns.has(result.turn.id)) {
             activeTurn = result.turn.id;

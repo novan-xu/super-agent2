@@ -1,3 +1,4 @@
+import { modelName } from "./BrainPicker.js";
 import { CopyButton } from "../parts/CopyButton.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { UiScreenshots } from "./UiScreenshots.js";
@@ -86,6 +87,7 @@ const BrainText = memo(function BrainText({
         <div className="chat-actions">{action}<CopyButton source={entry.text} /></div>
         <TextBody text={entry.text} live={live} />
       </div>
+      {entry.model && <span className="reply-model">{modelName(entry.model)}</span>}
     </div>
   );
 });

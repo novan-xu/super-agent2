@@ -101,7 +101,7 @@ function startBrain(
     ...settings,
   });
   const current = brain;
-  link.bind({ receive: (message) => current.receive(message), running: () => current.running(), status: current.status });
+  link.bind({ receive: (message) => current.receive(message), running: () => current.running(), status: () => current.status() });
   link.connect();
   return brain;
 }
@@ -550,6 +550,80 @@ describe("the brain's session", () => {
     expect(shown.entries[1]).toMatchObject({ kind: "tool", state: "done", output: result });
     expect(shown.entries[2]).toMatchObject({ kind: "text", text: "打开的 PR 有两个：#29 和 #28。" });
     expect(shown.conversation).toMatchObject({ title: "novan-xu/super-agent2 现在有哪些打开的 PR？", state: "idle", provider: "gpt" });
+  });
+
+  it("pins a routed topic, queues a changed effort, records the actual reply model and restores the edited defaults", async () => {
+    const hub = await startHub();
+    const current = startBrain();
+    const choice = { provider: "claude" as const, model: "claude-next", effort: "max" };
+    current.setModels("claude", [{ id: choice.model, efforts: ["high", "max"] }]);
+    current.setModels("gpt", [{ id: "gpt-next", efforts: ["ultra", "persistent"] }]);
+    await new Promise<void>((resolve) => {
+      const off = hub.conversations.watchBrain(() => {
+        if (hub.conversations.providers()?.providers.some((item) => item.models?.some(({ id }) => id === choice.model))) {
+          off();
+          resolve();
+        }
+      });
+    });
+    const update = async (effort: string) => owner("/api/brain/default", {
+      method: "PUT", body: JSON.stringify({ provider: "gpt", model: "gpt-next", effort }),
+    });
+    expect((await update("unsupported")).status).toBe(409);
+    expect((await update("ultra")).status).toBe(200);
+    const { topic } = await sayInStream({ text: "Check the plan", newTopic: true, brainChoice: choice });
+    const first = (await programs.claude.next()).handle;
+    expect(first.options.selection).toEqual({ model: "claude-next", effort: "max" });
+    first.emit({ type: "session", session: "plan" });
+    first.emit({ type: "capacity", tokens: 1_000_000 });
+    first.emit({ type: "model", model: "claude-resolved", effort: null });
+    await expect.poll(() => hub.conversations.budget(topic.id).page).toBe(300_000);
+    const standardTopic = await newConversation();
+    const standardChoice = { ...choice, model: "claude-model", effort: "high" };
+    const response = await owner(`/api/conversations/${standardTopic.id}/messages`, {
+      method: "POST", body: JSON.stringify({ text: "Use the standard Claude model", brainChoice: standardChoice }),
+    });
+    expect(response.status).toBe(202);
+    const standard = (await programs.claude.next()).handle;
+    expect(hub.conversations.budget(standardTopic.id).page).toBe(60_000);
+    standard.finish();
+    await turnEnded(standardTopic.id, 1);
+    const send = (brainChoice: typeof choice | null) => owner(`/api/conversations/${topic.id}/messages`, {
+      method: "POST", body: JSON.stringify({ text: "Again", brainChoice }),
+    });
+    expect((await send({ ...choice, effort: "high" })).status).toBe(202);
+    expect(detail(topic.id).conversation.brainChoice?.effort).toBe("high");
+    first.finish("First reply");
+    const next = (await programs.claude.next()).handle;
+    expect(hub.conversations.budget(topic.id).page).toBe(300_000);
+    expect(next.options).toMatchObject({ session: "plan", selection: { model: choice.model, effort: "high" } });
+    expect(detail(topic.id).entries.find((entry) => entry.kind === "text")).toMatchObject({ model: "claude-resolved" });
+    next.finish("Second reply");
+    await turnEnded(topic.id, 2);
+    const other = await newConversation();
+    await say(other.id, "Unrelated");
+    const separate = (await programs.gpt.next()).handle;
+    expect(separate.options.selection).toEqual({ model: "gpt-next", effort: "ultra" });
+    separate.finish();
+    await turnEnded(other.id, 1);
+    await stopBrain();
+    startBrain();
+    await say(topic.id, "Continue");
+    const resumed = (await programs.claude.next()).handle;
+    expect(resumed.options.selection).toEqual({ model: choice.model, effort: "high" });
+    resumed.emit({ type: "unavailable", reason: "limited", until: clock.now() + 60_000 });
+    const fallback = (await programs.gpt.next()).handle;
+    expect(fallback.options.selection).toEqual({ model: "gpt-next", effort: "ultra" });
+    fallback.finish();
+    await turnEnded(topic.id, 3);
+    await say(topic.id, "Still unavailable");
+    (await programs.gpt.next()).handle.finish();
+    await turnEnded(topic.id, 4);
+    expect(detail(topic.id).entries.filter((entry) => entry.kind === "notice" && entry.text.includes("limited"))).toHaveLength(2);
+    expect((await send(null)).status).toBe(202);
+    (await programs.gpt.next()).handle.finish();
+    await turnEnded(topic.id, 5);
+    expect(detail(topic.id).conversation.brainChoice).toBeUndefined();
   });
 
   it("keeps one program session across turns and resumes it after the brain, the hub and the machine restart", async () => {

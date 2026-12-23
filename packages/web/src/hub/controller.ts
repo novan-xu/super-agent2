@@ -1,6 +1,6 @@
 import type { AdoptionDecision, FlowFocus, FlowOrderChange, FlowPinChange, LocalProjectCreate, LocalProjectCreateReply, MemoryScope, RepositoryProject, RepositoryProjectAdded } from "@super-agent2/protocol";
 import {
-  type ReviewedStreamDestination,
+  type BrainChoice, type ReviewedStreamDestination,
   type StreamPreviewRequest,
   type ChoiceChange,
   type ConversationResponse,
@@ -319,6 +319,10 @@ export class PageController {
     return this.changeSettings(() => this.options.api.setTickTickSync(enabled));
   }
 
+  setBrainDefault(choice: BrainChoice): Promise<boolean> {
+    return this.changeSettings(() => this.options.api.setBrainDefault(choice));
+  }
+
   setOrder(role: "brain" | "worker", order: readonly Provider[]): Promise<boolean> {
     return this.changeSettings(() => this.options.api.setOrder(role, order));
   }
@@ -534,16 +538,16 @@ export class PageController {
     return answer;
   }
 
-  async send(text: string, attachments: readonly string[] = [], quotedMessage?: string, conversation = this.opened, scope = this.scope, destination?: ReviewedStreamDestination, id?: string, flowFocus?: FlowFocus): Promise<boolean | "stale"> {
+  async send(text: string, attachments: readonly string[] = [], quotedMessage?: string, conversation = this.opened, scope = this.scope, destination?: ReviewedStreamDestination, id?: string, flowFocus?: FlowFocus, brainChoice?: BrainChoice | null): Promise<boolean | "stale"> {
     if (conversation === null) {
-      const sent = await this.limited((signal) => this.options.api.sendToStream(text, attachments, quotedMessage, scope, destination, { id, signal }));
+      const sent = await this.limited((signal) => this.options.api.sendToStream(text, attachments, quotedMessage, scope, destination, { id, signal, brainChoice }));
       if (!sent.ok) {
         this.options.onFailure(sent.error);
         if (sent.error === "not_found" && destination?.topic !== undefined) return "stale";
       }
       return sent.ok;
     }
-    const sent = await this.limited((signal) => this.options.api.send(conversation, text, attachments, quotedMessage, { id, signal, ...(flowFocus === undefined ? {} : { flowFocus }) }));
+    const sent = await this.limited((signal) => this.options.api.send(conversation, text, attachments, quotedMessage, { id, signal, brainChoice, ...(flowFocus === undefined ? {} : { flowFocus }) }));
     if (!sent.ok) {
       this.options.onFailure(sent.error);
       return false;

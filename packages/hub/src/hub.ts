@@ -569,7 +569,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       startCards: () => chains?.cards() ?? [],
       hold: (command) => lock?.get(command),
       worked: workStarted,
-      database, clock, commands, tickets, memory: memories, archiveMilliseconds: config.topicArchiveMilliseconds, order: () => settings?.brainOrder(),
+      database, clock, commands, tickets, memory: memories, archiveMilliseconds: config.topicArchiveMilliseconds, order: () => settings?.brainOrder(), brainDefaults: () => settings?.brainDefaults() ?? [],
       routing: {
         primary: config.routingPrimary,
         model: options.routingModel ?? (routingModels === undefined ? undefined : () => modelScorer(bgeSmallZh, { directory: routingModels, offline: true })),

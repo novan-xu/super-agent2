@@ -11,6 +11,7 @@ import {
   Attachment,
   attachmentRelativePath,
   type BrainAttachment,
+  BrainChoice,
   type BrainInput,
   type BrainMessage,
   type BrainProviders,
@@ -158,6 +159,7 @@ export interface ConversationService {
   ownerSession(conversation: string, turn: string): OwnerSession | undefined;
   flowFocus(conversation: string, turn: string): FlowFocus | undefined;
   providers(): BrainProviders | undefined;
+  sendDefaults(defaults: BrainChoice[]): void;
   sendOrder(order: readonly Provider[]): void;
   watchBrain(listener: () => void): () => void;
   routingSettled(): Promise<void>;
@@ -169,6 +171,7 @@ export interface ConversationService {
 const OwnerSession = z.object({ subject: z.string(), origin: z.string() });
 type OwnerSession = z.infer<typeof OwnerSession>;
 interface OwnerMessageSource {
+  readonly brainChoice?: BrainChoice | null | undefined;
   readonly delegated?: boolean | undefined;
   readonly ownerSession?: OwnerSession | undefined;
   readonly flowFocus?: FlowFocus | undefined;
@@ -224,6 +227,7 @@ export interface ConversationServiceOptions {
   readonly hold?: (command: string) => Hold | undefined;
   readonly memory?: MemoryBriefing;
   readonly archiveMilliseconds?: number | undefined;
+  readonly brainDefaults?: () => BrainChoice[];
   readonly order?: () => readonly Provider[] | undefined;
   readonly routing?: RoutingOptions;
   readonly dismissWorkerQuestion?: (card: string) => (() => void) | undefined;
@@ -266,6 +270,7 @@ const candidateSummaryLength = 320;
 const recoveredReason = "recovered after a restart";
 
 const ConversationRow = z.object({
+  brain_choice: z.string().nullable(),
   id: z.string(),
   title: z.string(),
   state: z.string(),
@@ -313,6 +318,8 @@ const EntryRow = z.object({
 type EntryRow = z.infer<typeof EntryRow>;
 
 const Body = z.looseObject({
+  brainChoice: BrainChoice.nullable().optional(),
+  model: z.string().optional(),
   text: z.string().nullable().optional(),
   ticket: z.number().optional(),
   title: z.unknown().optional(),
@@ -330,7 +337,7 @@ const Body = z.looseObject({
 });
 
 const PendingInput = z.object({ id: z.string(), created_at: z.number().int(), body: z.string() });
-const PendingBody = z.object({ delegated: z.boolean().optional(), ownerSession: OwnerSession.optional(), message: z.string(), attachments: z.array(Attachment), scope: TopicScope });
+const PendingBody = z.object({ brainChoice: BrainChoice.nullable().optional(), delegated: z.boolean().optional(), ownerSession: OwnerSession.optional(), message: z.string(), attachments: z.array(Attachment), scope: TopicScope });
 
 const SessionRow = z.object({ session: z.string().nullable(), through: z.number().int(), memory_seen: z.number().int(), memory_offered: z.number().int(), board_seen: z.number().int() });
 
@@ -345,6 +352,7 @@ function toConversation(row: unknown): Conversation {
   const value = ConversationRow.parse(row);
   return Conversation.parse({
     id: value.id,
+    ...(value.brain_choice === null ? {} : { brainChoice: BrainChoice.parse(JSON.parse(value.brain_choice)) }),
     title: value.title,
     state: value.state,
     topicState: value.topic_state,
@@ -426,7 +434,7 @@ function toEntry(row: EntryRow): ConversationEntry {
         files: body.files,
       });
     case "text":
-      return ConversationEntry.parse({ ...base, kind: "text", turn: row.turn_id, text: body.text });
+      return ConversationEntry.parse({ ...base, kind: "text", turn: row.turn_id, text: body.text, ...(body.model ? { model: body.model } : {}) });
     default:
       return ConversationEntry.parse({
         ...base,
@@ -989,6 +997,10 @@ export function createConversationService(options: ConversationServiceOptions): 
       chats?.deliver(row.conversation_id, input.id, quote && quote.kind !== "tool" ? `Quoted message: ${quote.text}\n${input.text}` : input.text, attached);
       return;
     }
+    if (!mailReview) {
+      const selected = body?.brainChoice === undefined ? rawGet(row.conversation_id)?.brainChoice : body.brainChoice;
+      if (selected) input.brainChoice = selected;
+    }
     sendToBrain({ type: "input", conversation: row.conversation_id, input });
   };
 
@@ -1045,10 +1057,16 @@ export function createConversationService(options: ConversationServiceOptions): 
   };
 
   const budget = (conversation?: string | null): ReadingBudget => {
-    const active = conversation == null ? undefined : runningTurnOf(conversation)?.provider;
+    const active = conversation == null ? undefined : runningTurnOf(conversation);
     const providers = brainProviders?.providers ?? [];
-    const selected = (active === "antigravity" ? undefined : active) ?? providers.find(({ available }) => available)?.provider ?? providers[0]?.provider ?? "gpt";
-    return readingBudget(selected, providers.find(({ provider }) => provider === selected)?.inputCapacity);
+    const pinned = conversation == null || active ? undefined : rawGet(conversation)?.brainChoice;
+    const preferred = pinned && providers.some((item) => item.provider === pinned.provider && item.available) ? pinned : undefined;
+    const selection = active ?? preferred;
+    const provider = (selection?.provider === "antigravity" ? undefined : selection?.provider) ?? providers.find(({ available }) => available)?.provider ?? providers[0]?.provider ?? "gpt";
+    const state = providers.find((item) => item.provider === provider);
+    const model = selection?.model ?? state?.model;
+    const learned = model === undefined ? undefined : state?.modelCapacities?.[model];
+    return readingBudget(provider, typeof learned === "number" ? learned : state?.inputCapacity);
   };
 
   const writeRestartNotice = (turn: Turn): string | undefined => {
@@ -1157,7 +1175,12 @@ export function createConversationService(options: ConversationServiceOptions): 
   const receive = (message: BrainMessage) => {
     switch (message.type) {
       case "usage.attempt": {
-        if (known(message.conversation, message.turn)) connection.prepare(`INSERT INTO brain_usage (turn, attempt, topic, provider, model, at, seed) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (turn, attempt) DO UPDATE SET model = excluded.model, seed = coalesce(excluded.seed, brain_usage.seed)`).run(message.turn, message.attempt, message.conversation, message.provider, message.model, clock.now(), message.seed === null ? null : JSON.stringify(message.seed));
+        if (!known(message.conversation, message.turn)) return;
+        if (message.model.trim() && getTurn(message.turn)?.model !== message.model) {
+          changeTurnProvider.run(message.provider, message.model, message.turn);
+          if (!isQuiet(message.turn)) emitTurn(message.turn);
+        }
+        connection.prepare(`INSERT INTO brain_usage (turn, attempt, topic, provider, model, at, seed) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (turn, attempt) DO UPDATE SET model = excluded.model, seed = coalesce(excluded.seed, brain_usage.seed)`).run(message.turn, message.attempt, message.conversation, message.provider, message.model, clock.now(), message.seed === null ? null : JSON.stringify(message.seed));
         return;
       }
       case "usage.update": {
@@ -1175,6 +1198,8 @@ export function createConversationService(options: ConversationServiceOptions): 
           link.ready = true;
           link.mailReview = message.mailReview === true;
         }
+        const defaults = options.brainDefaults?.();
+        if (defaults?.length) sendToBrain({ type: "defaults", defaults });
         const order = options.order?.();
         if (order !== undefined) {
           sendToBrain({ type: "order", order: [...order] });
@@ -1213,6 +1238,9 @@ export function createConversationService(options: ConversationServiceOptions): 
         const entries: string[] = [];
         connection.exec("BEGIN IMMEDIATE");
         try {
+          if (topic.brainChoice?.provider === message.provider && topic.provider !== message.provider) {
+            discardSession.run(message.conversation, message.provider);
+          }
           insertTurn.run(message.turn, message.conversation, message.provider, message.model, clock.now());
           for (const input of message.inputs) {
             const entry = markTaken.get(message.turn, input, message.conversation);
@@ -1290,7 +1318,7 @@ export function createConversationService(options: ConversationServiceOptions): 
             kind: "text",
             turn: message.turn,
             provider: providerOfTurn(message.turn),
-            body: { text: message.delta },
+            body: { text: message.delta, model: getTurn(message.turn)?.model },
           });
         } else {
           appendField(id, "text", message.delta);
@@ -1572,15 +1600,18 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const writeOwner = (
     conversation: Conversation, message: string, attachments: readonly Attachment[],
-    { quotedMessage, possibleMatch, id, at, origin, markQuestions = true, delegated, ownerSession, flowFocus }: OwnerMessageSource & { origin?: "todo"; quotedMessage?: string | undefined; possibleMatch?: string | undefined; id?: string; at?: number; markQuestions?: boolean } = {},
+    { quotedMessage, possibleMatch, id, at, origin, markQuestions = true, delegated, ownerSession, flowFocus, brainChoice }: OwnerMessageSource & { origin?: "todo"; quotedMessage?: string | undefined; possibleMatch?: string | undefined; id?: string; at?: number; markQuestions?: boolean } = {},
   ): string => {
+    if (brainChoice !== undefined && !conversation.machine) {
+      connection.prepare("UPDATE conversations SET brain_choice = ? WHERE id = ?").run(brainChoice ? JSON.stringify(brainChoice) : null, conversation.id);
+    }
     activateOwnerTopic.run(clock.now(), titleOf(message, attachments), conversation.id);
     if (markQuestions) answerByMessage(conversation.id, message);
     return writeEntry({
       ...(id === undefined ? {} : { id }), ...(at === undefined ? {} : { at }),
       ...(quotedMessage === undefined ? {} : { quote: quotedMessage }),
       conversation: conversation.id, kind: "owner", turn: null,
-      body: { text: message, attachments, possibleMatch, origin, delegated: delegated === true ? true : undefined, ownerSession, flowFocus },
+      body: { text: message, attachments, brainChoice: brainChoice === undefined ? conversation.brainChoice ?? null : brainChoice, possibleMatch, origin, delegated: delegated === true ? true : undefined, ownerSession, flowFocus },
       prompt: message + (delegated === true
         ? "\n[hub] The brain relayed this message on the owner's behalf. It carries no new owner confirmation."
         : "") + (flowFocus === undefined ? "" : `\n${options.flowFocusNote?.(flowFocus, conversation) ?? flowFocusNote(flowFocus)}`)
@@ -1627,7 +1658,7 @@ export function createConversationService(options: ConversationServiceOptions): 
   };
 
   const placeOwner = (
-    id: string, at: number, { message, attachments, scope, delegated, ownerSession }: z.infer<typeof PendingBody>, conversation: Conversation | undefined,
+    id: string, at: number, { message, attachments, scope, delegated, ownerSession, brainChoice }: z.infer<typeof PendingBody>, conversation: Conversation | undefined,
     { repository, proposal, ownerChanged = false, pending, record, origin }: {
       repository: string | null; proposal?: RoutingProposal | undefined; ownerChanged?: boolean; pending?: Routing; record?: (topic: string) => void; origin?: "todo";
     },
@@ -1645,7 +1676,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       if (origin === "todo" && repository === null) {
         connection.prepare("UPDATE conversations SET needs_classification = 1 WHERE id = ?").run(conversation.id);
       }
-      writeOwner(conversation, message, attachments, { id, at, possibleMatch: match?.id, origin, delegated, ownerSession });
+      writeOwner(conversation, message, attachments, { id, at, possibleMatch: match?.id, origin, delegated, ownerSession, brainChoice });
       if (proposal !== undefined) router.record(id, conversation.id, scope.kind, proposal, at, { ownerChanged, ownerPlaced: pending === undefined });
       if (pending !== undefined) deletePending.run(id);
       record?.(conversation.id);
@@ -1673,13 +1704,13 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const streamSend = async (
     id: string, topic: string | undefined, message: string, attachments: readonly Attachment[],
-    { quotedMessage, scope = { kind: "daily" } as const, newTopic, proposal, delegated, ownerSession }: StreamSendOptions = {},
+    { quotedMessage, scope = { kind: "daily" } as const, newTopic, proposal, delegated, ownerSession, brainChoice }: StreamSendOptions = {},
   ): Promise<StreamEntry | undefined> => {
     if (!newTopic && proposal === undefined && (topic !== undefined || quotedMessage !== undefined)) {
-      return sendDirect(topic, message, attachments, quotedMessage, id, { delegated, ownerSession });
+      return sendDirect(topic, message, attachments, quotedMessage, id, { delegated, ownerSession, brainChoice });
     }
     const at = clock.now();
-    const body = { message, attachments: [...attachments], scope, delegated, ownerSession };
+    const body = { message, attachments: [...attachments], scope, delegated, ownerSession, brainChoice };
     if (newTopic || proposal !== undefined) {
       const destination = newTopic ? undefined : routingCandidate(topic, scope, proposal?.reopen === true && topic === proposal.decided.topic);
       if (!newTopic && destination === undefined) return undefined;
@@ -2118,6 +2149,7 @@ export function createConversationService(options: ConversationServiceOptions): 
       return parsed.success ? parsed.data : undefined;
     },
     providers: () => (link === undefined ? undefined : brainProviders),
+    sendDefaults: (defaults) => sendToBrain({ type: "defaults", defaults }),
     sendOrder: (order) => {
       sendToBrain({ type: "order", order: [...order] });
     },

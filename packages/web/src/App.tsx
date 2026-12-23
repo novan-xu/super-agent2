@@ -1,6 +1,6 @@
 import { AnnotationHost, useAnnotationDestination } from "./parts/annotations/AnnotationHost.js";
 import { text } from "@super-agent2/catalog";
-import { knownWorkstreams, isLocalProjectId, remotePeerRoute, ticketProject, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
+import { knownWorkstreams, isLocalProjectId, remotePeerRoute, ticketProject, type BrainChoice, type ChoiceChange, type LocalProjectCreate, type PageRoute, type RepositoryProject, type PageView, type ReviewedStreamDestination, type StreamPreviewRequest, type StuckAnswer } from "@super-agent2/protocol";
 import { appPath, pagePath, remoteName } from "./parts/app-path.js";
 import { type MouseEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { type Failure, flowApi, hubApi } from "./hub/api.js";
@@ -484,13 +484,13 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
     return true;
   };
   const send = useCallback(
-    (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) =>
-      controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id),
+    (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string, brainChoice?: BrainChoice | null) =>
+      controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id, undefined, brainChoice),
     [controller, conversationId, scope],
   );
   const sendFromFlows = useCallback(
-    (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) =>
-      controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id, { flow: flowId ?? null }),
+    (message: string, attachments: readonly string[] = [], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string, brainChoice?: BrainChoice | null) =>
+      controller.send(message, attachments, quotedMessage, conversationId, scope, destination, id, { flow: flowId ?? null }, brainChoice),
     [controller, conversationId, flowId, scope],
   );
   const previewStream = useCallback((request: StreamPreviewRequest, signal?: AbortSignal) => controller.previewStream(request, signal), [controller]);
@@ -587,6 +587,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       setTodoReminders: (settings) => controller.setTodoReminders(settings),
       setPushCategories: (change) => controller.setPushCategories(change),
       setTickTickSync: (enabled) => controller.setTickTickSync(enabled),
+      setBrainDefault: (choice) => controller.setBrainDefault(choice),
       setOrder: (role, order) => controller.setOrder(role, order),
       setAccount: (repository, account) => controller.setAccount(repository, account),
       setPinned: (repository, pinned) => controller.setPinned(repository, pinned),
@@ -633,7 +634,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       actions={newMemory === null && remoteReturn === null ? undefined : <>{remoteReturn}{newMemory}</>}
     >
       {inConversation || inTransfer ? (
-        <ConversationView
+        <ConversationView brain={page.settings?.brain}
           mediaOpen={mediaOpen}
           waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)} answerHold={cardActions.answer}
           conversation={conversationId}
@@ -696,7 +697,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
         <>
           <FlowsView projects={workProjects} selected={flowRepository} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
             flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged}
-            conversation={flowTopic === null ? null : <ConversationView key={flowTopic}
+            conversation={flowTopic === null ? null : <ConversationView key={flowTopic} brain={page.settings?.brain}
               phone={!desktop}
               mediaOpen={mediaOpen}
               waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)} answerHold={cardActions.answer}

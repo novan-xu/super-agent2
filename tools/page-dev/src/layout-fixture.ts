@@ -457,6 +457,25 @@ function seedResolvedHold(hub: Hub, topic: string, now: number): void {
 
 export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceTransfer: boolean): Promise<LayoutFixture> {
   const now = Date.now();
+  const linkBrain = hub.conversations.attach({ send: () => undefined, close: () => undefined });
+  linkBrain.receive({ type: "hello", protocol: protocolVersion, running: [] });
+  const levels = ["low", "medium", "high", "xhigh", "ultra", "persistent"];
+  linkBrain.receive({
+    type: "providers", order: ["claude", "gpt", "deepseek"], model: "claude-opus-5-5",
+    providers: [
+      { provider: "claude", model: "claude-opus-5-5", effort: "high", available: true, until: null, models: [
+        { id: "claude-opus-5-5", efforts: ["low", "medium", "high", "max"] },
+        { id: "claude-fable-5-2", efforts: ["medium", "high", "max"] },
+        { id: "claude-haiku-4-5", efforts: [] },
+      ] },
+      { provider: "gpt", model: "gpt-6.3-astra", effort: "high", available: true, until: null, models: [
+        { id: "gpt-6.3-astra", efforts: levels }, { id: "gpt-6.2-astra", efforts: levels }, { id: "gpt-6-luna", efforts: levels.slice(0, 4) },
+      ] },
+      { provider: "deepseek", model: "deepseek-flash", effort: "high", available: true, until: null, models: [
+        { id: "deepseek-flash", efforts: ["off", "low", "high", "max"] },
+      ] },
+    ],
+  });
   const code = storeTopic(hub.database, now, "温室维护工具和每周工作安排及长期计划，包括灌溉检查、设备清点、温湿度记录和下个月的巡检日程", { repository: repositories[0], titleOrigin: "automatic" });
   const daily = storeTopic(hub.database, now, "花园日常安排和每周工作计划与维护记录");
   const icon = await readFile(join(pageDir, "icons", "icon-512.png"));

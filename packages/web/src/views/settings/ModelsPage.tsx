@@ -1,5 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import {
+  type BrainChoice, brainModels, type ProviderState,
   difficulties,
   type DifficultyRow,
   machineChoices,
@@ -12,11 +13,12 @@ import {
   withCell,
 } from "@super-agent2/protocol";
 import { useEffect, useState } from "react";
+import { effortName, modelName } from "../BrainPicker.js";
 import { programForProvider } from "../../live/features.js";
 import { movedEarlier, pairKey, pairOptions, type PairOption, type ProviderRow, providerRows, withChoice } from "../../live/settings.js";
 import { Icon } from "../../parts/icons.js";
 import { IconButton } from "../../ui/Button.js";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemMedia, ItemTitle, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
+import { Item, ItemActions, ItemContent, ItemGroup, ItemMedia, ItemTitle, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
 import { FieldError, type PageContext, PendingChanges, type SettingsActions, useDetailTitle } from "./common.js";
 
 type TableEngineOnly = Exclude<TableEngine, "antigravity">;
@@ -32,7 +34,22 @@ function ModelPairSelect({ choice, options, label, disabled, invalid, change }: 
   </select>;
 }
 
-function ProviderOrder({ title, rows, moving, move }: { readonly title: string; readonly rows: readonly ProviderRow[]; readonly moving: boolean; readonly move: (provider: Provider) => void }) {
+function BrainDefault({ state, change, disabled }: { readonly state: ProviderState; readonly change: (choice: BrainChoice) => void; readonly disabled: boolean }) {
+  const pairs = withChoice(brainModels(state).flatMap(({ id, efforts }) =>
+    (efforts.length ? efforts : [""]).map((effort) => ({ model: id, effort, offered: true }))), state);
+  return <select className="ui-native-select settings-modal-select brain-default" data-size="sm"
+    aria-label={text("models.choice", { name: text(`provider.${state.provider}`) })} disabled={disabled || pairs.length < 2}
+    value={pairKey(state.model, state.effort)} onChange={(event) => {
+      const pair = pairs.find((item) => pairKey(item.model, item.effort) === event.target.value);
+      if (pair) change({ provider: state.provider, model: pair.model, effort: pair.effort });
+    }}>
+    {pairs.map(({ model, effort }) => <option key={pairKey(model, effort)} value={pairKey(model, effort)}>
+      {[modelName(model), effortName(effort)].filter(Boolean).join(" · ")}
+    </option>)}
+  </select>;
+}
+
+function ProviderOrder({ title, rows, moving, move, change }: { readonly change?: (selection: BrainChoice) => void; readonly title: string; readonly rows: readonly ProviderRow[]; readonly moving: boolean; readonly move: (provider: Provider) => void }) {
   return <SettingsSection title={title}>
     <ItemGroup role="list" aria-label={title}>
       {rows.map((row, index) => (
@@ -40,7 +57,7 @@ function ProviderOrder({ title, rows, moving, move }: { readonly title: string; 
           <ItemMedia><span className="settings-order num">{index + 1}</span></ItemMedia>
           <ItemContent>
             <ItemTitle>{text(`provider.${row.provider}`)}</ItemTitle>
-            {row.state === undefined ? null : <ItemDescription className="mono">{`${row.state.model} · ${row.state.effort}`}</ItemDescription>}
+            {row.state && change && <BrainDefault state={row.state} change={change} disabled={moving} />}
           </ItemContent>
           {index === 0 ? null : <ItemActions>
             <IconButton label={`${text(`provider.${row.provider}`)} ${text("models.earlier")}`} tooltip={text("models.earlier")} disabled={moving} onClick={() => move(row.provider)}><Icon name="up" /></IconButton>
@@ -76,7 +93,10 @@ function ModelList({ settings, actions, page }: { readonly settings: SettingsSna
   const engines = enginesOf(settings);
   return <>
     {workers.length === 0 ? null : <ProviderOrder title={text("models.worker")} rows={workers} moving={moving} move={(provider) => move("worker", provider)} />}
-    {brain.length === 0 ? null : <ProviderOrder title={text("models.brain")} rows={brain} moving={moving} move={(provider) => move("brain", provider)} />}
+    {brain.length === 0 ? null : <ProviderOrder title={text("models.brain")} rows={brain} moving={moving} move={(provider) => move("brain", provider)} change={(selection) => {
+      setMoving(true);
+      void actions.setBrainDefault(selection).finally(() => setMoving(false));
+    }} />}
     {engines.length === 0 ? null : <SettingsSection title={text("models.engines")}>
       <ItemGroup>
         {engines.map((engine) => <SettingsLinkRow key={engine} link={page.at(engine)} label={text("settings.open", { name: text(`engine.${engine}`) })}

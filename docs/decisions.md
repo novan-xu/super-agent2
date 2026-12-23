@@ -5817,3 +5817,17 @@ Assuming a valid account from the installed executable could route a job to a si
   Paging before serialization keeps JSON and offsets usable.
   A shared model copy lets the brain inspect large images while workers still receive every original byte.
 - **Other options** Send the window only when a turn starts, use 10% for every read, or generate a fresh preview for every reference.
+
+## 2026-12-22 — Choose the brain model in a topic (#740)
+
+- **Chosen** — Keep a draft override with the composer until send, then save it on the resolved topic and record the selection on the owner input.
+  A new topic uses the configured order unless the owner has made a selection in that draft.
+  Choosing a level pins the displayed model, and reset restores automatic selection.
+  Use the programs' shared discovery code at startup, hourly and after program maintenance, retaining the previous catalog on probe failure.
+  Use the same configured dsh list as the runner because its SDK has no model listing method.
+- **Why** — In a combined stream the destination can change as the owner types.
+  Saving on send avoids changing a tentative destination, and separate selections keep queued messages from steering a turn on a different model.
+  A periodic probe picks up newly offered models without a restart or a probe on every message.
+- **Other options** — A single global selection would also change unrelated topics.
+  Writing to the previewed topic as soon as the slider moves could change the wrong conversation.
+  A startup-only catalog would miss changes to the signed-in account's models.

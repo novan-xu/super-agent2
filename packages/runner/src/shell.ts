@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from "node:child_process";
+export { killTree } from "@super-agent2/programs";
 
 export function mergeEnvironment(
   base: Readonly<Record<string, string | undefined>>,
@@ -19,28 +19,4 @@ export function mergeEnvironment(
     result[name] = value;
   }
   return result;
-}
-
-function exited(child: ChildProcess): Promise<void> {
-  return new Promise((resolve) => {
-    child.once("close", () => resolve());
-    child.once("error", () => resolve());
-  });
-}
-
-export function killTree(pid: number, platform: NodeJS.Platform = process.platform): Promise<void> {
-  if (platform === "win32") {
-    const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    return exited(killer);
-  }
-  try {
-    process.kill(-pid, "SIGKILL");
-  } catch {
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {
-      return Promise.resolve();
-    }
-  }
-  return Promise.resolve();
 }
