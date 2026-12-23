@@ -734,7 +734,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const chosen = hub.chains.arranger.state([{
     ticket: blocked, kind: "feature", issues: [{ number, difficulty: "standard" }], platform: "macos",
     reason: { en: "A bounded change to the greenhouse records.", zh: "温室记录中的一项小改动。" },
-    machine: "mac-mini", machineReason: { en: "The sensor records are on this Mac.", zh: "传感器记录保存在这台 Mac 上。" }, machineConstraint: "hard",
+    machine: "mac-mini", ownerEngine: "codex", machineReason: { en: "The sensor records are on this Mac.", zh: "传感器记录保存在这台 Mac 上。" }, machineConstraint: "hard",
   }]);
   if (!chosen.ok) throw new Error(chosen.reason);
   db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(blocked);

@@ -5846,9 +5846,23 @@ Assuming a valid account from the installed executable could route a job to a si
   Settings per machine can be added later if one machine needs a different rule.
   An unread idle time could count as idle, but that could close an app in use.
 
+## 2026-12-23 — Fall through the worker order at the start (#751)
+
+- **Chosen** Take the first provider in the worker order that an eligible machine can run with the table's model and effort.
+  Keep the preferred provider and move a soft machine when another machine can run it, and tell the brain when the work starts there.
+  Keep a hard, required or owner-pinned machine and go to the next provider instead.
+  Keep waiting on a soft machine that is away or full.
+  Keep `dsh` for when every provider before it is unavailable or used up, for follow-ups too.
+  Store the skipped providers and reasons with the ticket's choice.
+- **Why** A ticket waited for a signed-out Claude Code while Codex was ready on the same machine.
+  The order is the owner's preference, and a soft machine is the brain's.
+  An absent machine says nothing about its providers, and the brain already gets a request to choose again.
+- **Other options** Changing the provider before moving a soft machine would put the brain's choice above the owner's.
+  Sending work to `dsh` after a missing sign-in would change the cost and quality of work because of one machine's state.
+
 ## 2026-12-23 — 改派 before a ticket has begun (#752)
 
-- **Chosen** — `GET /api/tickets/<n>/reassign` gives the machines 改派 accepts and, for a waiting ticket with no chosen run, the choice the hub would begin it with.
+- **Chosen** — `GET /api/tickets/<n>/reassign` gives the machines 改派 accepts and, for a waiting ticket whose run the hub has still to choose, the choice it would begin it with.
   The form asks once when it opens, keeps its own draft, and does not render its fields again when the ticket changes.
   An engine, model, effort or machine that is not on offer stays as the current value, marked as unavailable, and cannot be sent.
   A choice with no machine preselects one that offers the engine.

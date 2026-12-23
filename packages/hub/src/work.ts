@@ -63,7 +63,7 @@ import { createFollowUpRecords } from "./follow-ups.js";
 import { createTicketFiles, type TicketFiles } from "./files.js";
 import type { WorkerQuestions } from "./worker-questions.js";
 import type { FailureReport } from "./failure-loop.js";
-import { clip, decisionLine, decisionReport, loopFailureWords, tail } from "./reports.js";
+import { clip, decisionLine, decisionReport, loopFailureWords, programNames, tail } from "./reports.js";
 import type { Runners, WorkMessageToRunner } from "./runners.js";
 import type { AttachmentStore } from "./attachments.js";
 import { mergedCommitFor, short } from "./task-tickets.js";
@@ -115,7 +115,6 @@ export interface WorkServiceOptions {
 
 export const defaultProviderRetry = 30_000;
 
-const programNames: Readonly<Record<ProgramId, string>> = { codex: "Codex", claude: "Claude Code", dsh: "dsh", antigravity: "Antigravity" };
 
 export interface GuidedRound {
   readonly lane?: number;

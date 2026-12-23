@@ -129,11 +129,24 @@ export const BrainMachine = z.object({
 });
 export type BrainMachine = z.infer<typeof BrainMachine>;
 
+export const providerGapKinds = ["out", "reserved", "engine", "signIn", "model", "effort"] as const;
+export const ProviderGap = z.object({
+  engine: ProgramId,
+  missing: z.enum(providerGapKinds),
+  machine: z.string().nullable(),
+  model: z.string().nullable(),
+  effort: z.string().nullable(),
+  reason: z.string().optional(),
+});
+export type ProviderGap = z.infer<typeof ProviderGap>;
+
 export const ChosenBy = z.object({
   machine: z.union([Chooser, z.literal("brain")]),
   engine: Chooser,
   model: Chooser,
   effort: Chooser,
+  skipped: z.array(ProviderGap).optional(),
+  movedFrom: z.string().optional(),
 });
 export type ChosenBy = z.infer<typeof ChosenBy>;
 

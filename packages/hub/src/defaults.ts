@@ -9,7 +9,6 @@ import {
   type Balance,
   EngineTable,
   engineOrder,
-  hasStartPins,
   isLocalProjectId,
   type LocalProject,
   reachesLocalProject,
@@ -30,9 +29,9 @@ import {
   type ProviderOut,
   type ProviderUnavailable,
   providersOut,
-  routeProvider,
   resolveStart,
   type StartChoice,
+  type StartInput,
   startingEngineTable,
   type Subscriptions,
   subscriptionsOf,
@@ -64,6 +63,7 @@ export interface StartDefaults {
   machinesFor(ticket: Ticket): MachineChoice[];
   eligible(ticket: Ticket): MachineChoice[];
   resolve(ticket: Ticket, owner?: OwnerChoice): StartChoice;
+  suggest(ticket: Ticket, machines: readonly MachineChoice[]): StartChoice;
   subscribe(listener: DefaultsListener): () => void;
   changed(): void;
 }
@@ -212,7 +212,36 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
 
   const order = (prose: boolean): ProgramId[] => engineOrder(options.providerOrder?.(), prose);
 
-  const contextOf = (): EngineContext => ({ out: new Set(out().keys()), order: order(false), antigravityOut: new Set(antigravityOut().keys()) });
+  const contextOf = (first?: ProgramId): EngineContext => {
+    const current = out();
+    const configured = order(false);
+    return {
+      out: new Set(current.keys()),
+      order: first === undefined ? configured : [first, ...configured.filter((engine) => engine !== first)],
+      antigravityOut: new Set(antigravityOut().keys()),
+      reasons: new Map([...current].map(([engine, { reason }]) => [engine, reason])),
+    };
+  };
+
+  const startInput = (ticket: Ticket, owner: OwnerChoice): StartInput => ({
+    kind: ticket.kind,
+    difficulty: ticket.difficulty,
+    platform: ticket.platform,
+    requiredMachine: requiredMachineFor(ticket, owner),
+    machineRequired: ticket.requiredMachine !== null,
+    brainMachine: ticket.brainMachine,
+    machinePinned: ticket.machinePinned,
+    waitForSlot: ticket.directDelivery !== undefined && ticket.requiredMachine !== null,
+    enginePin: ticket.enginePin,
+    stated: ticket.difficultyReason !== null && ticket.platform !== null && ticket.difficulty !== null,
+    owner,
+  });
+
+  const earlierWork = (ticket: Ticket) => {
+    const link = followUps.get(ticket.id);
+    const source = link === undefined ? undefined : followUps.source(link.previous) ?? followUps.source(link.original);
+    return source?.engine === "antigravity" ? undefined : source;
+  };
 
   const defaults: StartDefaults = {
     ...(allowances ? { allowances } : {}),
@@ -254,62 +283,48 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
     eligible,
     machinesFor: (ticket) => machinesFor(ticket.platform, eligible(ticket), ticket.machinePinned === true ? null : ticket.requiredMachine),
     resolve: (ticket, owner = ticket.ownerChoice) => {
-      const input = {
-        kind: ticket.kind,
-        difficulty: ticket.difficulty,
-        platform: ticket.platform,
-        requiredMachine: requiredMachineFor(ticket, owner),
-        brainMachine: ticket.brainMachine,
-        machinePinned: ticket.machinePinned,
-        waitForSlot: ticket.directDelivery !== undefined && ticket.requiredMachine !== null,
-        enginePin: ticket.enginePin,
-        stated: ticket.difficultyReason !== null && ticket.platform !== null && ticket.difficulty !== null,
-        owner,
-      };
+      const input = startInput(ticket, owner);
       const choices = table();
       const candidates = eligible(ticket);
       const offered = owner.machine === null && (input.requiredMachine === null || ticket.brainMachine !== undefined) ? ticketMachines(ticket, candidates) : candidates;
       const online = ticket.machinePinned === true || ticket.brainMachine !== undefined ? machinesFor(ticket.platform, offered) : offered;
-      const context = contextOf();
+      const source = earlierWork(ticket);
+      const context = contextOf(source?.engine);
       const ordinary = resolveStart(input, choices, online, context);
-      const link = followUps.get(ticket.id);
-      const source = link === undefined ? undefined : followUps.source(link.previous) ?? followUps.source(link.original);
-      if (source === undefined || source.engine === "antigravity") return ordinary;
+      if (source === undefined) return ordinary;
       if (ordinary.by.machine === "brain" && ordinary.missing.includes("slot")) return ordinary;
       if (ticket.enginePin !== undefined && ordinary.missing.includes("provider")) return ordinary;
       const engine = owner.engine ?? ticket.enginePin ?? source.engine;
       const sameEngine = engine === source.engine;
       const sourceLoaded = online.some((machine) => machine.name === source.machine && machine.loaded);
-      const flexible = owner.machine === null && requiredMachineFor(ticket, owner) === null;
-      const alternate = flexible && sourceLoaded && input.platform !== null
-        ? defaultMachine(input.platform, engine, online, owner.model ?? (sameEngine ? source.model : null), owner.effort ?? (sameEngine ? source.effort : null))
-        : null;
-      if (owner.engine !== null || !context.out.has(engine)) {
+      if (owner.engine === null && context.out.has(engine)) return ordinary;
+      const { machine, engine: byEngine, model, effort, movedFrom } = ordinary.by;
+      const plain = { machine: movedFrom === undefined ? machine : "brain" as const, engine: byEngine, model, effort };
+      const places = [{ input, by: plain }];
+      if (movedFrom !== undefined && ordinary.engine === engine) {
+        places.push({ input: { ...input, requiredMachine: null, brainMachine: undefined }, by: ordinary.by });
+      }
+      for (const place of places) {
+        const flexible = owner.machine === null && place.input.requiredMachine == null;
+        const alternate = flexible && sourceLoaded && input.platform !== null
+          ? defaultMachine(input.platform, engine, online, owner.model ?? (sameEngine ? source.model : null), owner.effort ?? (sameEngine ? source.effort : null))
+          : null;
         if (flexible && sourceLoaded && alternate === null && isComplete(ordinary)
           && online.some((machine) => machine.name === ordinary.machine && !machine.loaded)) return ordinary;
-        const pinned = { ...owner, machine: owner.machine ?? input.requiredMachine ?? alternate ?? source.machine, engine };
+        const pinned = { ...owner, machine: owner.machine ?? place.input.requiredMachine ?? alternate ?? source.machine, engine };
         const preferred = resolveStart({
-          ...input, owner: { ...pinned, model: owner.model ?? (sameEngine ? source.model : null), effort: owner.effort ?? (sameEngine ? source.effort : null) },
+          ...place.input, owner: { ...pinned, model: owner.model ?? (sameEngine ? source.model : null), effort: owner.effort ?? (sameEngine ? source.effort : null) },
         }, choices, online, context);
-        if (isComplete(preferred)) return { ...preferred, by: ordinary.by };
-        const updatedModel = resolveStart({ ...input, owner: pinned }, choices, online, context);
-        if (isComplete(updatedModel)) return { ...updatedModel, by: ordinary.by };
+        if (isComplete(preferred)) return { ...preferred, by: place.by };
+        const updatedModel = resolveStart({ ...place.input, owner: pinned }, choices, online, context);
+        if (isComplete(updatedModel)) return { ...updatedModel, by: place.by };
       }
-      if (isComplete(ordinary) || hasStartPins(ticket) || owner.engine !== null || owner.model !== null || owner.effort !== null) return ordinary;
-      const fallback = routeProvider({
-        difficulty: ticket.difficulty,
-        platform: ticket.platform,
-        requiredMachine: owner.machine ?? ticket.requiredMachine,
-        machine: owner.machine ?? source.machine,
-        canMove: owner.machine === null,
-        order: order(false),
-        table: choices,
-        machines: online,
-        out: out(),
-        antigravityOut: antigravityOut(),
-      });
-      return fallback.kind === "run" ? { ...fallback, by: ordinary.by, missing: [] } : ordinary;
+      return ordinary;
     },
+    suggest: (ticket, offered) => resolveStart(
+      { ...startInput(ticket, ticket.ownerChoice), requiredMachine: ticket.requiredMachine, brainMachine: undefined },
+      table(), offered, contextOf(earlierWork(ticket)?.engine),
+    ),
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -323,7 +338,11 @@ export function createStartDefaults(options: StartDefaultsOptions): StartDefault
     ...defaults,
     resolve: (ticket, owner) => {
       const choice = resolve(ticket, owner);
-      if (options.recheck !== undefined && choice.missing.some((part) => part === "engine" || part === "model")) options.recheck(choice.machine ?? undefined);
+      if (options.recheck !== undefined) {
+        const stale = new Set((choice.by.skipped ?? []).filter((gap) => gap.missing !== "out" && gap.missing !== "reserved").map((gap) => gap.machine ?? undefined));
+        if (choice.missing.some((part) => part === "engine" || part === "model")) stale.add(choice.machine ?? undefined);
+        for (const machine of stale) options.recheck(machine);
+      }
       return choice;
     },
   };
