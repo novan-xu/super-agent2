@@ -1091,7 +1091,12 @@ const views = {
         section.scrollIntoView({ block: "start" });
       });
     },
-    targets: { "program updates": ".machine-updates .settings-modal-row", "update button": ".machine-updates .ui-settings-section-actions button", "quit and update": ".machine-updates .machine-update-actions button" },
+    targets: {
+      "program updates": ".machine-updates .settings-modal-row",
+      "program name": ".machine-updates .ui-item-title > span:first-child",
+      "update button": ".machine-updates .ui-settings-section-actions button",
+      "quit and update": ".machine-updates .machine-update-actions button",
+    },
     phone: settingsBack,
     desktop: settingsMenu,
   },
