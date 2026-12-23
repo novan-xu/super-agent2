@@ -94,6 +94,7 @@ export type Failure = Refusal["error"] | "network" | "timeout";
 export type Answer<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: Failure; readonly reason?: string };
 
 export interface SendAttempt {
+  readonly brainChoice?: import("@super-agent2/protocol").BrainChoice | null | undefined;
   readonly id?: string | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly flowFocus?: FlowFocus | undefined;
@@ -160,13 +161,13 @@ export const hubApi = {
   conversations: () => call("/api/conversations?all=1", ConversationList),
   createTopic: (title: string, scope: TopicScope) => call("/api/conversations", ConversationResponse, { title, scope }),
   detail: (id: string) => call(conversationPath(id), ConversationDetail),
-  send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal, flowFocus }: SendAttempt = {}) =>
-    call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage, flowFocus }, "POST", signal),
+  send: (conversation: string, text: string, attachments: readonly string[] = [], quotedMessage?: string, { id, signal, flowFocus, brainChoice }: SendAttempt = {}) =>
+    call(`${conversationPath(conversation)}/messages`, EntryResponse, { id, text, attachments, quotedMessage, flowFocus, brainChoice }, "POST", signal),
   dismissQuestion: (conversation: string, id: string) => call(`${conversationPath(conversation)}/questions/dismiss`, QuestionEntry, { id }),
   answerQuestions: (conversation: string, id: string, answers: readonly QuestionAnswer[]) => call(`${conversationPath(conversation)}/questions`, EntryResponse, { id, answers }),
   previewStream: (request: StreamPreviewRequest, signal?: AbortSignal) => call(streamPreviewPath, StreamPreview, request, "POST", signal),
-  sendToStream: (text: string, attachments: readonly string[], quotedMessage?: string, scope?: TopicScope, destination?: ReviewedStreamDestination, { id, signal }: SendAttempt = {}) =>
-    call(streamPath, StreamEntry, { id, text, attachments, quotedMessage, scope, ...destination }, "POST", signal),
+  sendToStream: (text: string, attachments: readonly string[], quotedMessage?: string, scope?: TopicScope, destination?: ReviewedStreamDestination, { id, signal, brainChoice }: SendAttempt = {}) =>
+    call(streamPath, StreamEntry, { id, text, attachments, quotedMessage, scope, brainChoice, ...destination }, "POST", signal),
   renameTopic: (source: string, title: string) => call(`${conversationPath(source)}/rename`, ConversationResponse, { title }),
   archiveTopic: (source: string) => call(`${conversationPath(source)}/archive`, ConversationResponse, {}),
   mergeTopic: (source: string, destination: string) => call(`${conversationPath(source)}/merge`, ConversationResponse, { destination }),
@@ -205,6 +206,7 @@ export const hubApi = {
   setTodoReminders: (change: TodoReminderChange) => call(todoReminderSettingsPath, SettingsSnapshot, change, "PUT"),
   setPushCategories: (change: PushCategoryChange) => call(pushCategorySettingsPath, SettingsSnapshot, change, "PUT"),
   setTickTickSync: (enabled: boolean) => call(tickTickSyncPath, SettingsSnapshot, { enabled }, "PUT"),
+  setBrainDefault: (choice: import("@super-agent2/protocol").BrainChoice) => call("/api/brain/default", SettingsSnapshot, choice, "PUT"),
   setOrder: (role: "brain" | "worker", order: readonly Provider[]) => call(role === "brain" ? "/api/brain/order" : "/api/workers/order", SettingsSnapshot, { order }, "PUT"),
   setAccount: (repository: string, account: GitHubAccount) => call("/api/repositories/account", SettingsSnapshot, { repository, account }, "PUT"),
   setSidebarOrder: (sidebar: readonly string[]) => call("/api/repositories/order", SettingsSnapshot, { sidebar }),

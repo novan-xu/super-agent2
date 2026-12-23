@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import {
   type AppGatewayStatus,
+  BrainChoice,
+  brainOffers,
   type BrainSettings,
   type Device,
   defaultMachineLoadSettings,
@@ -41,6 +43,8 @@ export type TableOutcome = { readonly ok: true; readonly table: EngineTable } | 
 
 export interface Settings {
   snapshot(): SettingsSnapshot;
+  brainDefaults(): BrainChoice[];
+  setBrainDefault(selection: BrainChoice): boolean;
   brainOrder(): Provider[] | undefined;
   workerOrder(): Provider[];
   setOrder(role: "brain" | "worker", order: readonly Provider[]): void;
@@ -82,7 +86,7 @@ const DeviceRow = z.object({ endpoint: z.string(), created_at: z.number().int() 
 
 export function brainSettings(linked: boolean, stored: readonly Provider[] | undefined, reported: { readonly order: readonly Provider[]; readonly providers: BrainSettings["providers"] } | undefined): BrainSettings {
   const order = [...(stored ?? reported?.order ?? startingBrainOrder)];
-  return { linked, order, providers: reported === undefined ? [] : [...reported.providers] };
+  return { linked, order, providers: reported === undefined ? [] : reported.providers.map((state) => ({ ...state })) };
 }
 
 export function createSettings(options: SettingsOptions): Settings {
@@ -114,6 +118,10 @@ export function createSettings(options: SettingsOptions): Settings {
     }
   };
 
+  const brainDefaults = () => {
+    const row = selectSetting.get("brain_defaults");
+    return row === undefined ? [] : z.array(BrainChoice).parse(JSON.parse(ValueRow.parse(row).value));
+  };
   const brainOrder = () => readOrder("brain");
   const workerOrder = () => readOrder("worker") ?? [...startingWorkerOrder];
   const loadSettings = (): MachineLoadSettings => {
@@ -163,6 +171,10 @@ export function createSettings(options: SettingsOptions): Settings {
     const brain = brainSettings(conversations?.linked() ?? false, brainOrder(), conversations?.providers());
     const appGateway = options.appGateway?.();
     const tickTickSync = options.tickTickSync?.();
+    for (const selection of brainDefaults()) {
+      const state = brain.providers.find(({ provider }) => provider === selection.provider);
+      if (state) Object.assign(state, selection);
+    }
     const features = options.features?.(machines, brain, appGateway);
     return {
       machines,
@@ -222,6 +234,16 @@ export function createSettings(options: SettingsOptions): Settings {
       return snapshot();
     },
     brainOrder,
+    brainDefaults,
+    setBrainDefault: (selection) => {
+      const conversations = options.conversations();
+      if (!brainOffers(conversations?.providers()?.providers ?? [], selection)) return false;
+      const defaults = [...brainDefaults().filter(({ provider }) => provider !== selection.provider), selection];
+      upsertSetting.run("brain_defaults", JSON.stringify(defaults), options.clock.now());
+      conversations?.sendDefaults(defaults);
+      changed();
+      return true;
+    },
     workerOrder,
     setOrder: (role, order) => {
       upsertSetting.run(orderKeys[role], JSON.stringify(order), options.clock.now());

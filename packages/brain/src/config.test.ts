@@ -1,7 +1,31 @@
 import { describe, expect, it } from "vitest";
+import { discoverBrainModels } from "./start.js";
 import { loadBrainConfig } from "./config.js";
 
 const valid = { BRAIN_HUB_URL: "http://hub:8080", BRAIN_TOKEN_FILE: "/run/secrets/brain.token", BRAIN_WORKSPACE: "/workspace" };
+
+it("refreshes the brain list from the configured commands and preserves a catalog after a failed probe", async () => {
+  const loaded = loadBrainConfig({ ...valid, BRAIN_CODEX_PROGRAM: "/custom/codex" });
+  if (!loaded.ok) throw new Error(loaded.problems.join());
+  const reports: unknown[] = [];
+  let slug = "existing";
+  const refresh = () => discoverBrainModels({ setModels: (provider, models) => reports.push({ provider, models }) },
+    loaded.config, ["gpt", "deepseek"], () => ({
+      find: () => undefined,
+      capture: async (path, args) => {
+        if (path !== "/custom/codex" || args.join(" ") !== "debug models" || !slug) throw new Error("Unavailable");
+        return JSON.stringify({ models: [{ slug, supported_reasoning_levels: [{ effort: "persistent" }] }] });
+      },
+    }), () => undefined);
+  await refresh();
+  slug = "new";
+  await refresh();
+  slug = "";
+  await refresh();
+  expect(reports).toHaveLength(5);
+  expect(reports[2]).toEqual({ provider: "gpt", models: [{ id: "new", efforts: ["persistent"] }] });
+  expect(reports[4]).toMatchObject({ provider: "deepseek", models: [{ id: "deepseek-flash" }] });
+});
 
 describe("loadBrainConfig", () => {
   it("starts with Claude, then GPT, then DeepSeek, on the design's starting models", () => {
@@ -16,7 +40,7 @@ describe("loadBrainConfig", () => {
         order: ["claude", "gpt", "deepseek"],
         maximumOpen: 4,
         idleMilliseconds: 7_200_000,
-        seedSoftShare: 0.15,
+        seedSoftShare: 0.4,
         inputCapacity: { gpt: 128_000, claude: 200_000, deepseek: 128_000 },
         providers: {
           gpt: { program: "codex", model: "gpt-6.2-astra", effort: "high" },

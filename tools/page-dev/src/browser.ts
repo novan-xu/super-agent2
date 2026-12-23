@@ -578,7 +578,26 @@ async function previewPicks(page: Page, width: Width, fixture: LayoutFixture) {
   await page.locator(".ann-note textarea").fill("这段维护记录需要分行");
 }
 
+function modelView(step: "pill" | "effort" | "models"): View {
+  return {
+    route: { view: "conversations", conversation: null, scope: { kind: "daily" } },
+    ready: step === "pill" ? ".brain-pill" : step === "effort" ? ".brain-levels" : ".brain-model-options",
+    targets: { ...composer, "brain choice": ".brain-pill", ...(step === "pill" ? {} : { "model popover": ".brain-picker" }) },
+    prepare: async (page, width) => {
+      await openAggregateOnPhone(page, width);
+      await page.locator(".brain-pill").click();
+      await page.locator(".brain-model-name").click();
+      await page.locator(".brain-model-options button").filter({ hasText: "GPT-6.3 Astra" }).click();
+      if (step === "pill") await page.keyboard.press("Escape");
+      if (step === "models") await page.locator(".brain-model-name").click();
+    },
+  };
+}
+
 const views = {
+  "brain-pill": modelView("pill"),
+  "brain-effort": modelView("effort"),
+  "brain-models": modelView("models"),
   "page-element": {
     route: ({ codeTopic }) => ({ view: "code", conversation: codeTopic }),
     ready: ".pick-label",
@@ -2961,6 +2980,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
   });
   await page.route("**/api/**", async (route) => {
     try {
+      if (route.request().method() !== "GET") return await route.continue();
       const response = await route.fetch();
       const type = response.headers()["content-type"] ?? "";
       if (!type.includes("json")) return await route.fulfill({ response });
@@ -3009,6 +3029,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
     await composer.locator(".composer-attachment").nth(1).waitFor();
     await composer.locator(".composer-send").waitFor();
     problems.push(...(await page.evaluate(composerProblems)).map((problem) => `${paneWidth.toFixed(0)}px pane, two attachments: ${problem}`));
+    await composer.locator('.composer-attachment[data-upload="done"]').nth(1).waitFor();
     const header = code.locator(".conversation-header");
     const headerBox = (await header.boundingBox())!;
     for (const part of await header.locator(".agent-threads-header > *, .conversation-header-actions > *").all()) {

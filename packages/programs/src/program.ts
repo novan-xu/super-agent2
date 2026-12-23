@@ -24,6 +24,7 @@ export interface ToolEndpoint {
 }
 
 export interface OpenOptions {
+  readonly selection?: { readonly model: string; readonly effort: string };
   readonly session: string | null;
   readonly toolset?: "brain" | "worker" | "mail" | "classification";
   readonly tools: ToolEndpoint | null;

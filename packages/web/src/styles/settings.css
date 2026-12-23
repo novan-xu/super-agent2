@@ -276,12 +276,14 @@
 }
 
 @media (max-width: 520px) {
+  .app-settings-modal-shell .settings-modal-row:has(.brain-default),
   .app-settings-modal-shell .settings-modal-row.integrations-hub-row,
   .app-settings-modal-shell .settings-modal-row.ui-item:not(:has(:is(input, select, textarea, fieldset))) {
     align-items: center;
     flex-direction: row;
   }
 
+  .app-settings-modal-shell .settings-modal-row:has(.brain-default) .ui-item-actions,
   .app-settings-modal-shell .settings-modal-row.ui-item:not(:has(:is(input, select, textarea, fieldset))) .ui-item-actions {
     width: auto;
     flex: none;

@@ -205,6 +205,20 @@ The repository rule is an instruction to the full-access program, not a filesyst
   The sidebar shows the model selected most recently among active turns and the next turn's model when the brain is idle.
   A routed message appears in the stream once its topic is known.
   A topic view shows the messages and work for that topic alone.
+- The composer shows the topic's model and reasoning effort beside Send.
+  The owner can open the pill to change the effort, select a model, or reset to 默认.
+  The slider has one stop per reported effort and is hidden when the program reports none.
+  The choice stays with the draft until the message is sent to its destination, including when the hub routes the message.
+  It then applies to that topic's next turns, including after a restart.
+  An input with a different selection waits for a new turn.
+  A change within a provider resumes its session, and a switch to a different selected provider starts from the topic seed.
+  A provider that cannot answer falls back in the configured order for that turn with a notice in the topic.
+  Each text reply records the model reported by the program or, if absent, the requested model.
+- New topics start on 默认, which uses the brain's provider order and each provider's default model and effort.
+  The environment supplies the initial defaults and the owner can change them in 设置 → 模型.
+  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after program maintenance.
+  It keeps the last successful list when a probe fails.
+  The dsh list comes from configuration, as it does for workers.
 - Each topic has its own long-lived program session.
   It answers one turn at a time, independently of other topics.
   Topics share the hub's confirmed memory, tickets, decisions and attachments.
@@ -359,6 +373,13 @@ The seed is an index.
 The brain reads details through tools.
 Completeness comes first, especially for the topic's own history.
 The input and its attachments accompany the seed.
+The brain publishes the input capacity of each provider and model with its provider status on connection and whenever the program reports a different window.
+Until the first report it uses `BRAIN_GPT_INPUT_CAPACITY`, `BRAIN_CLAUDE_INPUT_CAPACITY` or `BRAIN_DEEPSEEK_INPUT_CAPACITY`, initially 128,000, 200,000 or 128,000 tokens respectively.
+The hub uses the active turn’s model, including after a switch.
+Between turns it follows the topic’s available model choice or the first available provider’s default.
+Both sides estimate four ASCII characters per GPT token and three per Claude or DeepSeek token.
+The seed also accounts for the extra bytes in non-ASCII text when checking the provider's hard input capacity.
+
 The seed goes to new and reopened sessions, in this order.
 
 1. **Quoted message.**
@@ -367,7 +388,8 @@ The seed goes to new and reopened sessions, in this order.
    The same rule applies to input steered into a running turn.
 2. **This topic's history.**
    Include the whole history when it has at most 50 turns.
-   Otherwise include the full summary and the last 50 turns verbatim.
+   Otherwise include the full summary and the last 50 turns.
+   For long messages and tool inputs or results, keep both ends and point to `read_topic_history` for the rest.
    Keep the summary and newest complete turns when the provider's hard input capacity requires omissions; omit older turns first.
 3. **Confirmed memory.**
    Include the owner's confirmed text.
@@ -379,6 +401,16 @@ The seed goes to new and reopened sessions, in this order.
 Confirmed memory, open tickets and the topic board are given in full by default, without per-part budgets.
 When anything is omitted, state how many items were left out and name the hub tool that reads them.
 The hub keeps the complete records.
+
+### Reading tools
+
+One page uses 10% of the estimated character window.
+Inline quotes share one page, and `read_quote` returns one page at a time.
+The default and largest `length` for `read_topic_history`, `read_topic_board` and `read_seed_material` follow that page size at call time.
+For `read_ticket_file` the same number counts UTF-8 bytes, with the next offset on a character boundary.
+Each history text field and the last worker text in a silence notice get 5% of the window.
+Report pages and failing step logs get 12.5% to preserve at least 40,000 characters even at three characters per token in a 128,000-token window.
+Follow the offset in a long `read_ticket` or `read_command` result to continue reading.
 
 ### Topic board
 
@@ -1147,6 +1179,12 @@ A message may be attachments alone.
 - The hub keeps every attachment in a folder of its own named by a random id, under a name made safe for any file system from the one the owner's device gave.
   On the NAS that store is the `superagent2-brain-link` volume, which the brain's container reads at the same place, so the brain is told only the file's path inside it.
 - The brain's program is told each file's type, size, attachment id and path under the owner's message, and is given the images as images where its program takes them (Claude Code, Codex and dsh).
+  On first use the hub checks images in the current input and its quotes, including quotes whose text needs paging.
+  Images above 20 MiB or 8,000 pixels on either side get a cached WebP copy for the model.
+  For more than 20 images the hub uses the smaller 3,000-pixel edge required by [Claude's image limits](https://platform.claude.com/docs/en/build-with-claude/vision).
+  The hub keeps the aspect ratio and starts at the largest permitted resolution, reducing it further only if the encoded copy still exceeds the byte limit.
+  The notice gives both dimensions when a copy is shown.
+  The original path and attachment id still identify the original for workers, transfers and downloads.
   It reads other files with its own tools.
   It hands a file on to a worker by its attachment id, as material of a task ticket or with a message.
 - A file sent to a worker travels to its machine over the runner's link, in parts the runner asks for, and lands in the ticket's folder outside the worktree, so it is never committed by accident.
@@ -1163,7 +1201,9 @@ The brain's history and quotes for a delivery with files include the ticket refe
 
 `read_ticket_file` selects one delivered file by exact name.
 PNG, JPEG, WebP and GIF files appear as image content in the tool result and as a copy in the shared attachment area.
-Images above 2,000 pixels on the long side or 2 MiB are rendered as a bounded WebP preview using the first frame, with original and returned dimensions in the result.
+The image content follows the same preparation rules as owner images and uses the first frame when compression is needed.
+The tool reports whether the image was compressed and gives the original and returned dimensions.
+The attachment ID points to the full original.
 Text is returned in UTF-8 pages with byte offsets and supports copying the complete file with `as_attachment`.
 PDF and Office files are copied as attachments for the brain's file reader.
 Other binaries return metadata.
@@ -1203,7 +1243,7 @@ Clipping of logs and output handed to an LLM, or listed on the page, is not a li
 
 The brain keeps at most `BRAIN_MAX_OPEN` topic programs open at once, four by default.
 
-The [session seed](#session-seed) uses `BRAIN_SEED_SOFT_SHARE`, 0.15 by default, as the soft share of the input capacity of the provider and model running the session.
+The [session seed](#session-seed) uses `BRAIN_SEED_SOFT_SHARE`, 0.4 by default, as the soft share of the input capacity of the provider and model running the session.
 It scales with that capacity and is not a hard cut.
 The seed includes confirmed memory, open tickets and the topic board in full by default; there are no fixed token totals or per-part token shares.
 Once the soft line is passed, the hub starts leaving material out in this order: topic-board statuses (keeping titles), the oldest of the last 50 history turns (always keeping the summary), ticket lines beyond this topic's own, then confirmed memory.

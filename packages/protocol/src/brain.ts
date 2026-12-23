@@ -1,7 +1,8 @@
 import { ExtraMcpServer } from "./extra-mcp.js";
 import { z } from "zod";
-import { Attachment } from "./attachments.js";
-import { ConversationId, MessageId, Provider, RoutingProposal } from "./conversations.js";
+import { Attachment, AttachmentId } from "./attachments.js";
+import { ProgramModel } from "./program-model.js";
+import { BrainChoice, ConversationId, MessageId, Provider, RoutingProposal } from "./conversations.js";
 import { QuestionAnswers } from "./questions.js";
 import { MemoryBrief } from "./memory.js";
 import { ProtocolVersion } from "./version.js";
@@ -9,13 +10,35 @@ import { ProtocolVersion } from "./version.js";
 export const InputSource = z.enum(["owner", "hub"]);
 export type InputSource = z.infer<typeof InputSource>;
 
+const Dimensions = z.object({ width: z.number().int().positive(), height: z.number().int().positive() });
+const ModelImage = z.object({
+  path: z.string().min(1),
+  size: z.number().int().positive(),
+  mediaType: z.literal("image/webp"),
+  originalDimensions: Dimensions,
+  returnedDimensions: Dimensions,
+});
+export type ModelImage = z.infer<typeof ModelImage>;
+
 export const BrainAttachment = Attachment.extend({
+  preview: ModelImage.nullable().optional(),
   path: z.string().min(1),
 });
 export type BrainAttachment = z.infer<typeof BrainAttachment>;
 
-export const quoteInlineLimit = 16_000;
-export const quoteChunkLimit = 8_000;
+export const initialInputCapacity: Readonly<Record<Provider, number>> = { gpt: 128_000, claude: 200_000, deepseek: 128_000 };
+export const asciiCharactersPerToken: Readonly<Record<Provider, number>> = { gpt: 4, claude: 3, deepseek: 3 };
+
+export function readingBudget(provider: Provider, tokens = initialInputCapacity[provider]) {
+  const characters = tokens * asciiCharactersPerToken[provider];
+  return {
+    history: Math.max(1, Math.floor(characters / 20)),
+    page: Math.max(4, Math.floor(characters / 10)),
+    report: Math.max(1, Math.floor(characters / 8)),
+  };
+}
+
+export type ReadingBudget = ReturnType<typeof readingBudget>;
 
 export const HistoryItem = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("owner"), text: z.string(), attachments: z.array(BrainAttachment).default([]) }),
@@ -61,6 +84,7 @@ const BrainRouting = z.discriminatedUnion("placement", [
 ]);
 
 export const BrainInput = z.object({
+  brainChoice: BrainChoice.optional(),
   id: z.string().min(1),
   entry: MessageId.optional(),
   source: InputSource,
@@ -198,6 +222,7 @@ export type SessionRecorded = z.infer<typeof SessionRecorded>;
 
 export const PrepareRequest = z.object({
   type: z.literal("prepare"),
+  images: z.array(AttachmentId).optional(),
   request: z.string().min(1),
   conversation: ConversationId,
   provider: Provider,
@@ -210,6 +235,9 @@ export const PrepareRequest = z.object({
 export type PrepareRequest = z.infer<typeof PrepareRequest>;
 
 export const ProviderState = z.object({
+  inputCapacity: z.number().int().positive().optional(),
+  modelCapacities: z.record(z.string(), z.number().int().positive()).optional(),
+  models: z.array(ProgramModel).optional(),
   provider: Provider,
   model: z.string(),
   effort: z.string(),
@@ -217,6 +245,18 @@ export const ProviderState = z.object({
   until: z.number().int().nullable(),
 });
 export type ProviderState = z.infer<typeof ProviderState>;
+
+export function brainModels(state: ProviderState): ProgramModel[] {
+  const models = state.models ?? [];
+  if (!state.model || models.some(({ id }) => id === state.model)) return models;
+  return [{ id: state.model, efforts: state.effort ? [state.effort] : [] }, ...models];
+}
+
+export function brainOffers(states: readonly ProviderState[], choice: BrainChoice): boolean {
+  const state = states.find(({ provider }) => provider === choice.provider);
+  return state !== undefined && brainModels(state).some(({ id, efforts }) =>
+    id === choice.model && (efforts.length === 0 ? choice.effort === "" : efforts.includes(choice.effort)));
+}
 
 export const BrainProviders = z.object({
   type: z.literal("providers"),
@@ -283,6 +323,7 @@ export type InterruptTurn = z.infer<typeof InterruptTurn>;
 
 export const Prepared = z.object({
   type: z.literal("prepared"),
+  previews: z.record(AttachmentId, ModelImage.nullable()).optional(),
   request: z.string().min(1),
   session: z.string().min(1).nullable(),
   history: z.array(HistoryItem),
@@ -301,6 +342,7 @@ export const SetProviderOrder = z.object({
 });
 export type SetProviderOrder = z.infer<typeof SetProviderOrder>;
 
+const BrainDefaults = z.object({ type: z.literal("defaults"), defaults: z.array(BrainChoice) });
 const WithdrawInput = Withdrawn.extend({ type: z.literal("input.withdraw") });
 const TopicGates = z.object({
   type: z.literal("topic.gates"),
@@ -308,7 +350,7 @@ const TopicGates = z.object({
   merged: z.array(z.object({ source: ConversationId, destination: ConversationId })),
 });
 
-export const HubToBrain = z.discriminatedUnion("type", [HubHello, DeliverInput, InterruptTurn, Prepared, SetProviderOrder, WithdrawInput, TopicGates]);
+export const HubToBrain = z.discriminatedUnion("type", [HubHello, BrainDefaults, DeliverInput, InterruptTurn, Prepared, SetProviderOrder, WithdrawInput, TopicGates]);
 export type HubToBrain = z.infer<typeof HubToBrain>;
 
 export const brainLinkPath = "/brain/link";

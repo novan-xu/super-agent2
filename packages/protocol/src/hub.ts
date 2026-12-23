@@ -46,7 +46,8 @@ export const Refusal = z.object({
   reason: z.string().max(refusalReasonLength).optional(),
 });
 
-export const largestMessageBytes = 64 * 1024 * 1024;
+const bytesPerMessageToPreventLinkStalls = 64 * 1024 * 1024;
+export const largestMessageBytes = bytesPerMessageToPreventLinkStalls;
 
 export type Refusal = z.infer<typeof Refusal>;
 

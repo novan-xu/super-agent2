@@ -7,7 +7,7 @@ export const historyLookupTools = ["search_topic_history", "read_topic_history",
 const id = z.string().min(1);
 const chunk = {
   offset: z.number().int().nonnegative().default(0).describe("Start at this character offset"),
-  length: z.number().int().min(1).max(12_000).default(4_000).describe("Maximum characters to return"),
+  length: z.number().int().min(1).optional().describe("Maximum characters to return, up to one model-sized page by default"),
 };
 const page = {
   before: z.number().int().positive().default(Number.MAX_SAFE_INTEGER).describe("Return results before this stream position"),
@@ -53,13 +53,14 @@ export function topicDefinitions() {
   ];
 }
 
-function part(text: string, { offset, length }: { offset: number; length: number }) {
+function pageOf(text: string, { offset, length }: { offset: number; length?: number | undefined }, budget: number) {
   const characters = Array.from(text);
-  const end = offset + length;
+  const end = offset + Math.min(length ?? budget, budget);
   return { text: characters.slice(offset, end).join(""), nextOffset: end < characters.length ? end : null };
 }
 
-export function topicCall(topics: TopicContext, memories: MemoryService | undefined, name: string, raw: unknown, conversation: string | undefined) {
+export function topicCall(topics: TopicContext, memories: MemoryService | undefined, name: string, raw: unknown, conversation: string | undefined, budget: number) {
+  const part = (text: string, args: z.infer<typeof Board>) => pageOf(text, args, budget);
   const output = (value: unknown) => ({ text: JSON.stringify(value) });
   const error = (text: string) => ({ text, isError: true });
   switch (name) {

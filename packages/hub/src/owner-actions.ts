@@ -1,5 +1,5 @@
 import {
-  AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
+  BrainChoice, brainOffers, AdoptionDecision, AttachmentCreate, AttachmentId, ChainChoice, ChoiceChange, ConversationId, DecisionReview, EngineTableBody,
   FlowApprovalDecision, FlowConversationRequest, FlowCreate, FlowOrderChange, FlowPinChange, FlowPosition, FlowProposalDecision, FlowPropose, FlowRunStart,
   type LocalProject, LocalProjectChange, LocalProjectCreate, LocalSourcesChange, type LocalWorkstream, resolveWorkstream, resolveWorkstreams, WorkstreamCreate, MachineAddRequest, MachineEngine, MachineAllowance, MachineLoadSettings, MachineName, MemoryText,
   ModuleLibraryChange, ModulePromote, ProjectName, ProviderOrderChange, PushCategoryChange, PushRemoval, PushSubscriptionRequest, QuestionAnswers,
@@ -377,6 +377,10 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
     settings.setLoadSettings(given);
     return ok(settings.snapshot());
   });
+  add("hub_settings", "brain_default", "PUT", "/api/brain/default", BrainChoice, (_, given, ctx) => {
+    if (settings === undefined) return missing();
+    return ctx.source === "page" && settings.setBrainDefault(given) ? ok(settings.snapshot()) : conflict();
+  });
   for (const system of ["brain", "worker"] as const) {
     add("hub_settings", `${system}_order`, "PUT", system === "brain" ? "/api/brain/order" : "/api/workers/order", ProviderOrderChange.strict(), (_, given) => {
       if (settings === undefined) return missing();
@@ -562,12 +566,14 @@ export function createOwnerActions(options: HubServerOptions, changed: () => voi
   }, topicAccess);
   const send = async (topic: string | undefined, message: z.output<typeof StreamMessage>, context: Context) => {
     if (conversations === undefined || (topic !== undefined && conversations.get(topic) === undefined)) return missing();
+    if (message.brainChoice !== undefined && (context.source !== "page"
+      || (message.brainChoice !== null && !brainOffers(conversations.providers()?.providers ?? [], message.brainChoice)))) return conflict();
     const chosen = attachmentChoice(message.attachments);
     if (!chosen?.ok) return conflict();
     const source = messageSource(context);
     const result = await conversations.sendOwner(topic === undefined
       ? { ...message, attachments: chosen.attachments, ...source }
-      : { id: message.id, conversation: topic, text: message.text, attachments: chosen.attachments, quotedMessage: message.quotedMessage, flowFocus: message.flowFocus, ...source });
+      : { id: message.id, conversation: topic, brainChoice: message.brainChoice, text: message.text, attachments: chosen.attachments, quotedMessage: message.quotedMessage, flowFocus: message.flowFocus, ...source });
     if (result.ok) return ok(topic === undefined ? result.item : { entry: result.item.entry }, 202);
     return result.error === "not_found" ? missing() : conflict();
   };

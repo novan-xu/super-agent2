@@ -24,6 +24,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
     setTodoReminders: vi.fn(async () => true),
     setPushCategories: vi.fn(async () => true),
     setTickTickSync: vi.fn(async () => true),
+    setBrainDefault: vi.fn(async () => true),
     setOrder: vi.fn(async () => true),
     setAccount: vi.fn(async () => true),
     setPinned: vi.fn(async () => true),
@@ -287,4 +288,22 @@ it("opens a subscribed device from 通知 and no longer lists devices under 连�
   expect(host.textContent).toContain("a1b2c3");
   await show({ view: "settings", section: "connections" }, notifications());
   expect(host.textContent).not.toContain(text("connections.devices"));
+});
+
+it("changes only the brain default from the provider's advertised choices", async () => {
+  const actions = actionsWith();
+  await show({ view: "settings", section: "models" }, settingsSnapshot({
+    brain: { linked: true, order: ["gpt"], providers: [{
+      provider: "gpt", model: "gpt-6.3-astra", effort: "high", available: true, until: null,
+      models: [{ id: "gpt-6.3-astra", efforts: ["high", "ultra"] }, { id: "new", efforts: [] }],
+    }] },
+  }), actions);
+  const select = host.querySelector<HTMLSelectElement>(".brain-default")!;
+  expect(select.options).toHaveLength(3);
+  await act(async () => {
+    select.selectedIndex = 2;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(actions.setBrainDefault).toHaveBeenCalledWith({ provider: "gpt", model: "new", effort: "" });
+  expect(actions.setTable).not.toHaveBeenCalled();
 });

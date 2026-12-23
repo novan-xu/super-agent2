@@ -3,9 +3,7 @@ import { type CommandRecord, deploymentFile, type LoopFailureKind, type MachineS
 import { durationWords, overrunFactor } from "./pipeline-times.js";
 import type { WaitedFor } from "./verification.js";
 
-export const reportLimit = 40_000;
-
-export function clip(text: string, limit: number = reportLimit): string {
+export function clip(text: string, limit: number): string {
   if (text.length <= limit) {
     return text;
   }
@@ -13,6 +11,13 @@ export function clip(text: string, limit: number = reportLimit): string {
   const tail = limit - head;
   const omitted = text.length - head - tail;
   return `${text.slice(0, head)}\n[... ${omitted} characters omitted ...]\n${text.slice(text.length - tail)}`;
+}
+
+export function reportPage(text: string, offset: number, limit: number, tool: string): string {
+  let end = offset + limit;
+  if (end >= text.length) return text.slice(offset);
+  if (/[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end += 1;
+  return `${text.slice(offset, end)}\n[hub] Continue with ${tool} using the same arguments and offset=${end}.`;
 }
 
 export const loopFailureWords: Readonly<Record<LoopFailureKind, string>> = {
@@ -54,7 +59,7 @@ export function commandSummary(command: CommandRecord): string {
   return `${parts.join(" ")}.`;
 }
 
-export function commandReport(command: CommandRecord, output: string): string {
+export function commandReport(command: CommandRecord, output: string, limit: number): string {
   const lines = [commandSummary(command), `Command: ${command.command}`];
   if (command.cwd !== null) {
     lines.push(`Folder: ${command.cwd}`);
@@ -62,7 +67,7 @@ export function commandReport(command: CommandRecord, output: string): string {
   if (command.reason !== null) {
     lines.push(`Reason: ${command.reason}`);
   }
-  lines.push(output === "" ? "Output: (none)" : `Output:\n${clip(output)}`);
+  lines.push(output === "" ? "Output: (none)" : `Output:\n${clip(output, limit)}`);
   return lines.join("\n");
 }
 

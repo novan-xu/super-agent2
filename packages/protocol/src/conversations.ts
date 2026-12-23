@@ -10,6 +10,13 @@ export const providers = ["gpt", "claude", "deepseek"] as const;
 export const Provider = z.enum(providers);
 export type Provider = z.infer<typeof Provider>;
 
+export const BrainChoice = z.strictObject({
+  provider: Provider,
+  model: z.string().min(1),
+  effort: z.string(),
+});
+export type BrainChoice = z.infer<typeof BrainChoice>;
+
 export const startingBrainOrder: readonly Provider[] = ["claude", "gpt", "deepseek"];
 export const startingWorkerOrder: readonly Provider[] = ["gpt", "claude", "deepseek"];
 
@@ -65,6 +72,7 @@ export const MachineChat = z.object({
 export type MachineChat = z.infer<typeof MachineChat>;
 
 export const Conversation = z.object({
+  brainChoice: BrainChoice.optional(),
   id: ConversationId,
   title: z.string(),
   state: ConversationState,
@@ -144,7 +152,7 @@ export const DeliveryEntry = z.object({
 });
 export type DeliveryEntry = z.infer<typeof DeliveryEntry>;
 
-export const TextEntry = z.object({ ...entryBase, kind: z.literal("text"), turn: z.string(), text: z.string() });
+export const TextEntry = z.object({ model: z.string().optional(), ...entryBase, kind: z.literal("text"), turn: z.string(), text: z.string() });
 export type TextEntry = z.infer<typeof TextEntry>;
 
 export const ToolEntry = z.object({
@@ -258,6 +266,7 @@ export const FlowFocus = z.strictObject({ flow: z.string().min(1).max(200).nulla
 export type FlowFocus = z.infer<typeof FlowFocus>;
 
 export const StreamMessage = OwnerMessage.safeExtend({
+  brainChoice: BrainChoice.nullable().optional(),
   topic: ConversationId.optional(),
   flowFocus: FlowFocus.optional(),
   scope: TopicScope.optional(),

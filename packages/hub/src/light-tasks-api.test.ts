@@ -457,14 +457,14 @@ describe("light tasks", () => {
     expect((await get(`/api/tickets/${ticket.id}/files/missing.html/render`)).status).toBe(404);
   });
 
-  it("lets the brain inspect a light task image and pass its preview to a worker", async () => {
+  it("lets the brain inspect a light task image and pass the original to a worker", async () => {
     const { link } = connectBrain();
     const run = connectRunner();
     const topic = hub.conversations.create().id;
     const ticket = await agreed(link, topic);
     const reference = ticketReference(ticket);
     const name = "design.png";
-    const data = await sharp({ create: { width: 2400, height: 600, channels: 4, background: "#6410ad50" } }).png().toBuffer();
+    const data = await sharp({ create: { width: 9600, height: 2400, channels: 4, background: "#6410ad50" } }).png().toBuffer();
     const file = { name, size: data.length, mediaType: "image/png" };
     const smallPng = await sharp({ create: { width: 24, height: 6, channels: 3, background: "#6410ad" } }).png().toBuffer();
     const small = { name: "thumbnail (1).png", size: smallPng.length, mediaType: "image/png" };
@@ -491,24 +491,24 @@ describe("light tasks", () => {
     if (description?.type !== "text" || image?.type !== "image") throw new Error("Expected text metadata and an image content block");
     const preview = Buffer.from(image.data, "base64");
     expect(image.mimeType).toBe("image/webp");
-    expect(preview.length).toBeLessThanOrEqual(2 * 1024 * 1024);
-    expect(await sharp(preview).metadata()).toMatchObject({ format: "webp", width: 2000, height: 500, hasAlpha: true });
+    expect(preview.length).toBeLessThanOrEqual(20 * 1024 * 1024);
+    expect(await sharp(preview).metadata()).toMatchObject({ format: "webp", width: 8000, height: 2000, hasAlpha: true });
     const details = JSON.parse(description.text);
     expect(details).toMatchObject({
       file: { ...file, attempt: 1 },
-      originalDimensions: { width: 2400, height: 600 },
-      returnedDimensions: { width: 2000, height: 500 },
-      attachment: { name: "design.webp", size: preview.length, mediaType: "image/webp" },
+      originalDimensions: { width: 9600, height: 2400 },
+      returnedDimensions: { width: 8000, height: 2000 },
+      compressed: true, attachment: file,
     });
-    expect(readFileSync(details.path)).toEqual(preview);
+    expect(readFileSync(details.path)).toEqual(data);
     expect(Buffer.from(await (await get(`/api/tickets/${ticket.id}/files/${name}`)).arrayBuffer())).toEqual(data);
 
     const resultForWorker = await review.call("start_light_task", {
-      ...writing, material: [{ name: "design.webp", source: "Light task design preview", attachment: details.attachment.id }],
+      ...writing, material: [{ name: "design.png", source: "Light task design original", attachment: details.attachment.id }],
     });
     expect(resultForWorker.isError, resultForWorker.text).toBe(false);
     expect(run.sent.filter(({ type }) => type === "work.task").at(-1)).toMatchObject({
-      task: { materials: [{ name: "design.webp", attachment: details.attachment }] },
+      task: { materials: [{ name: "design.png", attachment: details.attachment }] },
     });
     review.finish();
   });
@@ -518,7 +518,7 @@ describe("light tasks", () => {
     const run = connectRunner();
     const topic = hub.conversations.create().id;
     const ticket = await agreed(link, topic);
-    const markdown = `${"x".repeat(8191)}🖼️\n`;
+    const markdown = `${"x".repeat(51_199)}🖼️\n${"y".repeat(48_797)}`;
     const json = JSON.stringify({ design: markdown });
     const pdf = Buffer.from("%PDF-1.7\n");
     const content = [
@@ -529,7 +529,7 @@ describe("light tasks", () => {
       { name: "design.pen", mediaType: "application/octet-stream", data: Buffer.from([0xff, 0xe0]) },
       ...Array.from({ length: 46 }, (_, index) => ({ name: `part-${index}.txt`, mediaType: "text/plain", data: Buffer.alloc(0) })),
     ];
-    run.show(ticket.id, 1, { kind: "delivered", text: null, files: content.map(({ name, mediaType, data }) => ({ name, mediaType, size: data.length })), report });
+    run.show(ticket.id, 1, { kind: "delivered", text: null, files: content.map(({ name, mediaType, data }) => ({ name, mediaType, size: data.length })), report: { ...report, en: "R".repeat(100_000) } });
     for (const { name, data } of content.filter(({ data }) => data.length > 0)) {
       run.runner.receive({ type: "work.file.part", ticket: ticket.id, attempt: 1, name, offset: 0, data: data.toString("base64"), problem: null });
     }
@@ -547,13 +547,23 @@ describe("light tasks", () => {
       expect(result.isError, result.text).toBe(false);
       return JSON.parse(result.text);
     };
-    for (const [name, expected, nextOffset] of [["notes.md", markdown, 8191], ["design.json", json, 8192]] as const) {
+    for (const [name, expected, nextOffset] of [["notes.md", markdown, 51_199], ["design.json", json, 51_200]] as const) {
       const page = await read(name);
       expect(page).toMatchObject({ kind: "text", offset: 0, nextOffset });
       const next = await read(name, page.nextOffset);
       expect(next).toMatchObject({ kind: "text", offset: nextOffset, nextOffset: null });
       expect(page.text + next.text).toBe(expected);
     }
+    const firstReport = (await review.call("read_ticket", list)).text;
+    const offset = Number(/offset=(\d+)/.exec(firstReport)?.[1]);
+    expect(offset).toBe(64_000);
+    const rest = (await review.call("read_ticket", { ...list, offset })).text;
+    expect(firstReport.slice(0, offset) + rest).toContain("R".repeat(100_000));
+    link.receive({ type: "providers", order: ["gpt"], providers: [
+      { provider: "gpt", model: "test", inputCapacity: 1_000_000, effort: "high", available: true, until: null },
+    ] });
+    expect(await read("notes.md")).toMatchObject({ text: markdown, nextOffset: null });
+    expect((await review.call("read_ticket", list)).text).toContain("R".repeat(100_000));
     expect(await read("part-0.txt")).toMatchObject({ kind: "text", text: "", nextOffset: null });
     expect(await read("README.log")).toMatchObject({ kind: "text", text: "Job done.\n", nextOffset: null });
     const document = await read("manual.pdf");

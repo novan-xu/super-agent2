@@ -72,6 +72,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     setTodoReminders: (change) => answer("setTodoReminders", settingsSnapshot({ todoReminders: { enabled: true, summaryTime: "09:00", timeZone: "UTC", ...change } })),
     setPushCategories: (change) => answer("setPushCategories", settingsSnapshot({ pushCategories: { ...defaultPushCategorySettings, ...change } })),
     setTickTickSync: (enabled) => answer("setTickTickSync", settingsSnapshot({ tickTickSync: { enabled, state: enabled ? "ready" : "off", lastSync: null, log: [] } })),
+    setBrainDefault: (choice) => answer(`setBrainDefault ${choice.model}`, settingsSnapshot()),
     setOrder: (role, order) => answer(`setOrder ${role} ${order.join(",")}`, settingsSnapshot(role === "brain" ? { brain: { linked: true, order: [...order], providers: [] } } : { workerOrder: [...order] })),
     setAccount: (repository, account) => answer(`setAccount ${repository} ${account}`, settingsSnapshot()),
     setAlias: (repository, alias) => answer(`setAlias ${repository} ${alias}`, settingsSnapshot()),
