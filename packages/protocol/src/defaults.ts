@@ -181,6 +181,9 @@ export const StartChoice = z.object({
 });
 export type StartChoice = z.infer<typeof StartChoice>;
 
+export const ReassignOptions = z.object({ machines: z.array(MachineChoice), choice: StartChoice.nullable() });
+export type ReassignOptions = z.infer<typeof ReassignOptions>;
+
 export interface StartInput {
   readonly kind: TicketKind;
   readonly difficulty: Difficulty | null;

@@ -24,6 +24,7 @@ import {
   noOwnerChoice,
   type OwnerChoice,
   ownerGivesUnoffered,
+  type ReassignOptions,
   type StartChoice,
   GeneratedText,
   inWorkingOrder,
@@ -133,6 +134,7 @@ export interface ChainStarter {
   start(given: OwnerStart): Promise<StartOutcome>;
   choose(given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome>;
   reassign(given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome>;
+  reassignOptions(ticket: number): ReassignOptions | undefined;
 }
 
 export type Tell = (ticket: number, notice: string, prompt: string, hidden?: boolean, screenshots?: readonly ScreenshotReport[]) => void;
@@ -360,6 +362,12 @@ export function createChains(options: ChainsOptions): Chains {
 
   const occupied = (ticket: Ticket): boolean => options.contributor?.occupant(ticket) !== undefined;
 
+  const beginningChoice = (ticket: Ticket, find: (id: number) => Ticket | undefined): StartChoice => {
+    const last = ticket.closingBatch && find(ticket.closingBatch.lastLane)?.work;
+    const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
+    return preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
+  };
+
   const begin = (ids: readonly number[]) => {
     for (const id of ids) {
       const ticket = tickets.get(id);
@@ -426,9 +434,7 @@ export function createChains(options: ChainsOptions): Chains {
               return false;
             }
             if (lostProvider(ticket) || (ticket.chosenAt === null && (ticket.lane || ticket.closingBatch || ticket.deploys || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null))) {
-              const last = ticket.closingBatch && writes.get(ticket.closingBatch.lastLane)?.work;
-              const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
-              const choice = preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
+              const choice = beginningChoice(ticket, (other) => writes.get(other));
               if (choice.by.machine === "brain" && choice.machine && isComplete(choice) && free(choice.machine) <= 0) {
                 choice.missing.push("slot");
               }
@@ -710,6 +716,18 @@ export function createChains(options: ChainsOptions): Chains {
     return { ok: true, tickets: now === undefined ? [] : [now] };
   };
 
+  const reassignMachinesOf = (ticket: Ticket): MachineChoice[] =>
+    ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.eligible(ticket);
+
+  const reassignOptions = (id: number): ReassignOptions | undefined => {
+    const ticket = tickets.get(id);
+    if (ticket === undefined) {
+      return undefined;
+    }
+    const unchosen = ticket.state === "waiting" && (ticket.chosenAt === null || lostProvider(ticket));
+    return { machines: reassignMachinesOf(ticket), choice: unchosen ? beginningChoice(ticket, (other) => tickets.get(other)) : null };
+  };
+
   const reassign = async (given: OwnerChange, turn?: TicketTurn): Promise<StartOutcome> => {
     if (turn === undefined && !(await isOwner(given.assertion))) {
       return { ok: false, error: "forbidden" };
@@ -723,8 +741,7 @@ export function createChains(options: ChainsOptions): Chains {
     }
     const owner = applyChange(hasStartPins(ticket) ? ticket.ownerChoice : noOwnerChoice, given.change);
     const choice = defaults.resolve(ticket, owner);
-    const machines = ticket.machinePinned === true || ticket.deploymentTargets !== undefined ? defaults.machinesFor(ticket) : defaults.eligible(ticket);
-    if (ownerGivesUnoffered(owner, choice, machines, requiredMachineFor(ticket, owner)) || antigravityForCode(ticket, owner)) {
+    if (ownerGivesUnoffered(owner, choice, reassignMachinesOf(ticket), requiredMachineFor(ticket, owner)) || antigravityForCode(ticket, owner)) {
       return { ok: false, error: "unsupported" };
     }
     const run = chosenRun(choice);
@@ -1255,7 +1272,7 @@ export function createChains(options: ChainsOptions): Chains {
   return {
     ...(batches ? { batches } : {}),
     arranger: { arrange, state, deployed, proceed },
-    starter: { start, choose, reassign },
+    starter: { start, choose, reassign, reassignOptions },
     startScheduled,
     cards,
     resume: () => {

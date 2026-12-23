@@ -5860,6 +5860,20 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** Changing the provider before moving a soft machine would put the brain's choice above the owner's.
   Sending work to `dsh` after a missing sign-in would change the cost and quality of work because of one machine's state.
 
+## 2026-12-23 — 改派 before a ticket has begun (#752)
+
+- **Chosen** — `GET /api/tickets/<n>/reassign` gives the machines 改派 accepts and, for a waiting ticket whose run the hub has still to choose, the choice it would begin it with.
+  The form asks once when it opens, keeps its own draft, and does not render its fields again when the ticket changes.
+  An engine, model, effort or machine that is not on offer stays as the current value, marked as unavailable, and cannot be sent.
+  A choice with no machine preselects one that offers the engine.
+  A model left at 按默认 is sent as empty, which clears a model the owner chose earlier.
+- **Why** — A ticket that has not begun has no machine or engine of its own, so the form had nothing to list engines for.
+  The form also asked for the machines again at every change of the ticket and dropped the earlier answer, which left every field disabled while changes came faster than answers.
+  The choice needs the hub's engine table and provider marks, which the page does not hold.
+- **Other options** — Resolving the choice on the page would repeat the hub's routing.
+  Carrying it on every ticket would send it where no form is open and let it go stale.
+  Silently replacing an unavailable engine would move work the owner did not choose to move.
+
 ## 2026-12-23 — Unattended updates for direct macOS installations (#749)
 
 - **Chosen** — Use the production OpenAI Sparkle feed, Anthropic's public Squirrel manifest and the stable Electron feeds for Antigravity and DeepSeek Harness.
