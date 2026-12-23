@@ -1,5 +1,6 @@
 import { switchMachineEngine } from "../hub/api.js";
-import type { MachineChat, MachineEngine } from "@super-agent2/protocol";
+import { BrainPicker } from "./BrainPicker.js";
+import type { BrainChoice, BrainSettings, MachineChat, MachineEngine } from "@super-agent2/protocol";
 import { AnnotationTray } from "../parts/annotations/AnnotationTray.js";
 import { annotationMessage, useTray, readTray, writeTray } from "../live/annotations.js";
 import { annotatedAttachments } from "../live/annotation-image.js";
@@ -55,6 +56,8 @@ function repositoryName(topic: TopicHeading | undefined, label: (repository: str
 }
 
 interface ComposerProps {
+  readonly brain?: BrainSettings | undefined;
+  readonly topicChoice?: BrainChoice | undefined;
   readonly phone?: boolean;
   readonly destinationSlot?: HTMLElement | null;
   readonly working: boolean;
@@ -72,16 +75,18 @@ interface ComposerProps {
   } | undefined;
 }
 
-type ComposerSend = (message: string, attachments: readonly string[], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) => Promise<boolean | "stale">;
+type ComposerSend = (message: string, attachments: readonly string[], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string, brainChoice?: BrainChoice | null) => Promise<boolean | "stale">;
 type PreviewStream = (request: StreamPreviewRequest, signal?: AbortSignal) => Promise<StreamPreview | undefined>;
 
 interface QuotePreview {
+  readonly conversation?: string;
   readonly id: string;
   readonly text: string;
 }
 
-export function TopicComposer({ working, canStop, send, stop, draftKey, quote, clearQuote, routing, phone = false, destinationSlot }: ComposerProps) {
+export function TopicComposer({ brain, topicChoice, working, canStop, send, stop, draftKey, quote, clearQuote, routing, phone = false, destinationSlot }: ComposerProps) {
   const [saved] = useState(() => loadComposerDraft(draftKey));
+  const [brainChoice, setBrainChoice] = useState(saved.brainChoice);
   const [draft, setDraft] = useState(saved.text);
   const [choice, setChoice] = useState(saved.destination);
   const [attempt, setAttempt] = useState(saved.attempt);
@@ -99,6 +104,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
   const destination: DraftDestination | undefined = !routeDraft ? undefined : choice ??
     (preview === undefined ? undefined : { ...preview, topic: preview.proposal.decided.topic });
   const targets = routing?.topics.filter((topic) => topic.topicState === "active" && !topic.system && !topic.mergePending) ?? [];
+  const inherited = topicChoice ?? routing?.topics.find(({ id }) => id === (quote?.conversation ?? destination?.topic))?.brainChoice;
   const getPreview = routing?.preview;
   const scope = routing?.scope;
   const status = routing?.status;
@@ -159,13 +165,13 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
   }, [quote]);
 
   useEffect(() => {
-    saveComposerDraft(draftKey, { text: draft, destination: choice, attempt, ...(quote === undefined ? {} : { quote }) });
-  }, [attempt, choice, draft, draftKey, quote]);
+    saveComposerDraft(draftKey, { text: draft, destination: choice, brainChoice, attempt, ...(quote === undefined ? {} : { quote }) });
+  }, [attempt, brainChoice, choice, draft, draftKey, quote]);
 
   const updateDraft = useCallback((value: string) => {
     setDraft(value);
-    saveComposerDraft(draftKey, { text: value, destination: choice, attempt, ...(quote === undefined ? {} : { quote }) });
-  }, [attempt, choice, draftKey, quote]);
+    saveComposerDraft(draftKey, { text: value, destination: choice, brainChoice, attempt, ...(quote === undefined ? {} : { quote }) });
+  }, [attempt, brainChoice, choice, draftKey, quote]);
 
   useEffect(() => {
     const element = field.current;
@@ -205,10 +211,10 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
     }
     let sent: boolean | "stale" = false;
     if (attachments !== undefined) {
-      const current = sendAttempt(attempt, JSON.stringify([message, attachments, quote?.id ?? null, choice == null ? null : choice.topic ?? newTopicOption]));
+      const current = sendAttempt(attempt, JSON.stringify([message, attachments, quote?.id ?? null, choice == null ? null : choice.topic ?? newTopicOption, brainChoice]));
       setAttempt(current);
-      saveComposerDraft(draftKey, { text: draft, destination: choice, attempt: current, ...(quote === undefined ? {} : { quote }) });
-      sent = await send(message, attachments, quote?.id, selected, current.id);
+      saveComposerDraft(draftKey, { text: draft, destination: choice, brainChoice, attempt: current, ...(quote === undefined ? {} : { quote }) });
+      sent = await send(message, attachments, quote?.id, selected, current.id, ...(brainChoice === undefined ? [] : [brainChoice]));
     }
     setSending(false);
     if (sent === "stale") {
@@ -216,6 +222,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
       setChoice(null);
     } else if (sent) {
       setDraft("");
+      setBrainChoice(undefined);
       setChoice(undefined);
       setPreview(undefined);
       setAttempt(undefined);
@@ -227,7 +234,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
       }
     }
     field.current?.focus();
-  }, [attaching, attempt, choice, clearQuote, destination, draft, draftKey, empty, groups, message, quote, send, sending]);
+  }, [attaching, attempt, brainChoice, choice, clearQuote, destination, draft, draftKey, empty, groups, message, quote, send, sending]);
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!sendsOnEnter(event)) {
@@ -328,6 +335,7 @@ export function TopicComposer({ working, canStop, send, stop, draftKey, quote, c
           ) : null}
           <span className="spacer" />
           <div className="composer-primary-actions">
+            {brain && <BrainPicker brain={brain} choice={brainChoice === undefined ? inherited ?? null : brainChoice} change={setBrainChoice} disabled={sending} />}
             {working && canStop && empty && !sending ? (
               <button className="composer-action composer-stop" type="button" aria-label={text("composer.stop")} title={text("composer.stop")} onClick={stop}>
                 <Icon name="stop" />
@@ -386,6 +394,7 @@ export interface ConversationViewProps {
   readonly status: SocketStatus;
   readonly showBrainStatus?: boolean;
   readonly linked: boolean;
+  readonly brain?: BrainSettings | undefined;
   readonly model: string | null;
   readonly hrefOf: (conversation: string) => string;
   readonly open: (conversation: string) => void;
@@ -455,15 +464,15 @@ export function ConversationView(props: ConversationViewProps) {
     });
   }, [draftKey]);
   const selectQuote = useCallback((entry: VisibleEntry) => {
-    const quote = { id: entry.id, text: previewOf(entry) };
+    const quote = { conversation: entry.conversation, id: entry.id, text: previewOf(entry) };
     setQuotes((all) => ({ ...all, [draftKey]: quote }));
     saveComposerDraft(draftKey, { ...loadComposerDraft(draftKey), quote });
   }, [draftKey]);
 
   const send = useCallback(
-    async (message: string, attachments: readonly string[], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string) => {
+    async (message: string, attachments: readonly string[], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string, brainChoice?: BrainChoice | null) => {
       following.current = true;
-      return props.send(message, attachments, quotedMessage, destination, id);
+      return props.send(message, attachments, quotedMessage, destination, id, brainChoice);
     },
     [props.send],
   );
@@ -557,7 +566,7 @@ export function ConversationView(props: ConversationViewProps) {
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry} quoteTopic={conversation}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
           move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} />
-        {blocked ? <div className="machine-blocked" role="status">{blocked}</div> : <TopicComposer key={draftKey} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
+        {blocked ? <div className="machine-blocked" role="status">{blocked}</div> : <TopicComposer key={draftKey} brain={machine ? undefined : props.brain} topicChoice={selected?.brainChoice} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
           quote={quotes[draftKey]} clearQuote={clearQuote} phone={browser?.phone ?? props.phone ?? false} destinationSlot={destinationSlot}
           routing={conversation === null && props.previewStream !== undefined ? {
             scope, topics: filtered, status: props.status, preview: props.previewStream,

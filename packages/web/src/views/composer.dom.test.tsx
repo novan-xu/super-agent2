@@ -409,3 +409,35 @@ describe("composer layout", () => {
     expect(form().getAttribute("data-compact")).toBe("true");
   });
 });
+
+it("uses the topic's model until the draft selects another model, effort or Default", async () => {
+  const send = vi.fn<Props["send"]>().mockResolvedValue(false);
+  const initial = { provider: "gpt" as const, model: "gpt-6.3-astra", effort: "high" };
+  await render(async () => undefined, send, {
+    routing: undefined, topicChoice: initial,
+    brain: { linked: true, order: ["gpt"], providers: [{
+      ...initial, available: true, until: null,
+      models: [{ id: initial.model, efforts: ["medium", "high", "persistent"] }, { id: "automatic", efforts: [] }],
+    }] },
+  });
+  const click = async (selector: string) => act(async () => host.querySelector<HTMLButtonElement>(selector)!.click());
+  const level = () => host.querySelector<HTMLInputElement>(".brain-slider input");
+  expect(host.querySelector(".brain-pill")?.textContent).toContain("GPT-6.3 Astra");
+  expect(level()?.value).toBe("1");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(level(), "2");
+    level()!.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await type("Try the next level");
+  await submit();
+  expect(send.mock.lastCall?.[5]).toEqual({ ...initial, effort: "persistent" });
+  await click(".brain-levels button");
+  await submit();
+  expect(send.mock.lastCall?.[5]).toBeNull();
+  await click(".brain-model-name");
+  expect(host.querySelector(".brain-model-options [aria-pressed=true]")?.textContent).toContain(text("composer.default"));
+  await click(".brain-model-options [role=group] button:last-child");
+  expect(level()).toBeNull();
+  await submit();
+  expect(send.mock.lastCall?.[5]).toEqual({ provider: "gpt", model: "automatic", effort: "" });
+});

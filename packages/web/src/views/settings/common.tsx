@@ -27,6 +27,7 @@ export interface SettingsActions {
   readonly setTodoReminders: (change: TodoReminderChange) => Promise<boolean>;
   readonly setPushCategories: (change: PushCategoryChange) => Promise<boolean>;
   readonly setTickTickSync: (enabled: boolean) => Promise<boolean>;
+  readonly setBrainDefault: (choice: import("@super-agent2/protocol").BrainChoice) => Promise<boolean>;
   readonly setOrder: (role: "brain" | "worker", order: readonly Provider[]) => Promise<boolean>;
   readonly setAccount: (repository: string, account: GitHubAccount) => Promise<boolean>;
   readonly setPinned: (repository: string, pinned: boolean) => Promise<boolean>;

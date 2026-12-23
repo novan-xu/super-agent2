@@ -205,6 +205,20 @@ The repository rule is an instruction to the full-access program, not a filesyst
   The sidebar shows the model selected most recently among active turns and the next turn's model when the brain is idle.
   A routed message appears in the stream once its topic is known.
   A topic view shows the messages and work for that topic alone.
+- The composer shows the topic's model and reasoning effort beside Send.
+  The owner can open the pill to change the effort, select a model, or reset to 默认.
+  The slider has one stop per reported effort and is hidden when the program reports none.
+  The choice stays with the draft until the message is sent to its destination, including when the hub routes the message.
+  It then applies to that topic's next turns, including after a restart.
+  An input with a different selection waits for a new turn.
+  A change within a provider resumes its session, and a switch to a different selected provider starts from the topic seed.
+  A provider that cannot answer falls back in the configured order for that turn with a notice in the topic.
+  Each text reply records the model reported by the program or, if absent, the requested model.
+- New topics start on 默认, which uses the brain's provider order and each provider's default model and effort.
+  The environment supplies the initial defaults and the owner can change them in 设置 → 模型.
+  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after program maintenance.
+  It keeps the last successful list when a probe fails.
+  The dsh list comes from configuration, as it does for workers.
 - Each topic has its own long-lived program session.
   It answers one turn at a time, independently of other topics.
   Topics share the hub's confirmed memory, tickets, decisions and attachments.
