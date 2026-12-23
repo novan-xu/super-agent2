@@ -1993,6 +1993,31 @@ It invokes the vendor updater for the latter two, verifies that the resulting ve
 The vendor updater is checked while idle even when no new version is available.
 Installations without a verified safe updater are reported; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
+The machine report carries `programUpdates`: the state of the last update run, the latest owner request and the last finished one, and one entry per installed CLI or desktop app.
+Each entry names the kind, vendor, installed and available version, route, whether an app is open, and one state: not checked, up to date, queued, updating, updated, failed, not updatable or waiting for the app to close, with a short reason for the last three.
+The automatic check records its results there too, so a failed automatic update stays visible.
+
+In 设置 → 机器, 全部更新 asks every online machine to update now, and 更新 on a machine page asks that machine.
+The hub sends `programs.update` to each reachable runner at once and answers per machine with sent, offline or outdated.
+An offline machine is not queued, because the automatic updater covers its CLIs when it is back.
+A runner without `programUpdates` in its report predates the request, and the page says its runner must be updated first.
+The runner applies an owner request even when automatic updates are disabled, and it updates installed CLIs that are signed out as well.
+A busy machine shows the request as queued and starts it after its work ends; running work is never interrupted.
+Each program is updated on its own, so one failure leaves the others alone, and the programs are probed again afterwards so newly offered models appear.
+Android runners answer with every CLI marked not updatable, because updates in Termux are not verified; update them in Termux.
+The brain uses the `update_programs` action of `hub_settings` with an optional machine when the owner asks in the current message; it waits up to 45 seconds and reports each machine and program, and `read_hub_state` with the settings section shows the states later.
+
+On macOS and Windows the runner also lists the ChatGPT, Claude, Antigravity and DeepSeek Harness desktop apps it finds, with their version and whether they are open.
+It detects them read-only at each program check and during an update, and never installs an app that is missing or updates apps in the background.
+An app is identified by its bundle identifier on macOS and by its package family or uninstall entry and publisher on Windows.
+On macOS, an app that Homebrew installed as a cask is updated with `brew upgrade --cask --greedy` when the cask offers a newer version than the installed bundle; Homebrew verifies the download checksum, the runner keeps a copy of the bundle, and it restores the copy unless the new bundle passes `codesign --verify` with the same team as before.
+On Windows, Antigravity installed for the current user is updated with winget `Google.Antigravity`, which checks the installer's hash; the runner keeps a copy of the folder and restores it unless the new executable has a valid Authenticode signature from the same publisher.
+DeepSeek Harness Uncensored by WaterRun is updated only from the GitHub releases feed named in its own `app-update.yml`; the download must match the feed's SHA-512 checksum, an installed signature must be matched by the download, and the previous version is restored if the installer fails.
+Another app with the DeepSeek Harness name is reported as an unrecognised build.
+ChatGPT from the Microsoft Store is updated by the Store, and ChatGPT, Claude and Antigravity installed outside Homebrew on macOS, like the Claude package on Windows, update through their own updater, so the page asks the owner to open them on that machine.
+An app installed for all users is reported as needing administrator rights on that machine; the runner never raises an elevation prompt.
+An open app is left running and shows that its update is waiting for it to close; the runner looks again every five minutes and updates it once it has closed.
+退出并更新 asks for confirmation, asks the app to quit normally, updates it and opens it again; if the app does not quit within a minute it stays running and the page says so.
 
 For desktop work that needs an Android phone over USB, set `phone: true` on an issue, task, chain or defaults statement, or include `phone` in a flow agent's requirements.
 The hub also detects adb device commands and references to using a phone over USB in issue bodies, tasks, materials and flow prompts.

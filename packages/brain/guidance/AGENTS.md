@@ -88,6 +88,9 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Choose the task project from the work itself, independently of the topic.
   Use `answer_worker` for an answer in the topic to a pending worker question.
   Answers submitted on a question card go straight to the worker.
+- When the owner asks to update the worker CLIs or desktop apps, use the `update_programs` action of `hub_settings`, without a ticket, for all machines or the one named.
+  Report the result per machine and program in Chinese, including queued, failed, offline and not updatable entries with their reasons.
+  Set `quit` only when the owner asks to quit named open apps to update them; otherwise tell the owner that open apps wait until they close or until 退出并更新 in 设置 → 机器.
 - Read `deployment.md` when filing work that needs deployment or when the owner asks to deploy.
 - When a worker delivers files, use `list_ticket_files` and `read_ticket_file` to inspect the key files against the owner's request before reporting or filing follow-up issues, especially for design and UI work.
 - When reporting delivered images, embed key ones with `![name](path)` using the exact `path` from `list_ticket_files`, or use `![name](/api/attachments/<id>)` for an owner's image.
