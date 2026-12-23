@@ -1,15 +1,17 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createWriteStream, existsSync } from "node:fs";
-import { cp, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import { constants, createWriteStream, existsSync } from "node:fs";
+import { access, cp, lstat, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ProgramId } from "@super-agent2/protocol";
 import { z } from "zod";
+import { macRelease, macVendorProblem, macVendors, type MacRelease } from "./mac-releases.js";
 
 export type AppSource =
+  | { readonly kind: "mac" }
   | { readonly kind: "cask"; readonly brew: string; readonly cask: string }
   | { readonly kind: "winget"; readonly id: string }
   | { readonly kind: "feed"; readonly url: string }
@@ -212,23 +214,34 @@ export interface MacBundle {
   readonly version: string | null;
   readonly open: boolean;
   readonly feed?: string;
+  readonly channel?: string;
+  readonly team?: string;
+  readonly writable?: boolean;
 }
 
-export function classifyMac(bundles: readonly MacBundle[], brew: string | undefined, casks: readonly string[]): DesktopApp[] {
+export function classifyMac(bundles: readonly MacBundle[], brew: string | undefined, casks: readonly string[], arch: string = process.arch): DesktopApp[] {
   const apps: DesktopApp[] = [];
   for (const definition of macApps) {
     const bundle = bundles.find((item) => definition.match(basename(item.path)) && definition.bundle(item.identifier));
     if (bundle === undefined) continue;
     const name = definition.program === "dsh" ? basename(bundle.path, ".app") : definition.name;
     const base = { program: definition.program, name, version: bundle.version, open: bundle.open, location: bundle.path, executable: bundle.path, identity: bundle.identifier };
-    if (definition.cask !== undefined && brew !== undefined && casks.includes(definition.cask)) {
+    const vendor = macVendors[definition.program];
+    if (bundle.writable === false) {
+      apps.push({ ...base, route: null, unsupported: `The current user cannot replace ${bundle.path} in its Applications folder`, source: { kind: "none" } });
+    } else if (definition.cask !== undefined && brew !== undefined && casks.includes(definition.cask) && bundle.identifier !== macVendors.codex.id) {
       apps.push({ ...base, route: `Homebrew cask ${definition.cask}`, source: { kind: "cask", brew, cask: definition.cask } });
+    } else if (bundle.identifier === vendor.id && name === definition.name) {
+      const problem = macVendorProblem(definition.program, bundle, arch);
+      apps.push(problem === undefined
+        ? { ...base, route: vendor.route, source: { kind: "mac" } }
+        : { ...base, route: null, unsupported: problem, source: { kind: "none" } });
     } else if (definition.program !== "dsh") {
       apps.push({ ...base, route: "in-app updater", unsupported: selfUpdating(name), source: { kind: "none" } });
-    } else if (name === "DeepSeek Harness Uncensored" && bundle.feed === dshuFeed) {
+    } else if (name === "DeepSeek Harness Uncensored" && bundle.identifier !== macVendors.dsh.id && bundle.feed === dshuFeed) {
       apps.push({ ...base, route: "GitHub releases (Water-Run)", source: { kind: "feed", url: dshuFeed } });
     } else {
-      apps.push({ ...base, route: null, unsupported: unknownDsh(""), source: { kind: "none" } });
+      apps.push({ ...base, route: null, unsupported: unknownDsh(bundle.identifier), source: { kind: "none" } });
     }
   }
   return apps;
@@ -258,17 +271,17 @@ export function caskVersion(json: string): string | null {
   return version !== undefined && /^\d+(?:\.\d+)*$/.test(version) ? version : null;
 }
 
-async function download(system: AppSystem, url: string, sha512: string, path: string) {
-  const hash = createHash("sha512");
-  const response = await system.fetch(url, { signal: AbortSignal.timeout(installTimeout) });
+async function download(system: AppSystem, url: string, sha512: string | undefined, path: string, redirect: "error" | "follow" = "follow") {
+  const hash = sha512 === undefined ? undefined : createHash("sha512");
+  const response = await system.fetch(url, { signal: AbortSignal.timeout(installTimeout), redirect });
   if (!response.ok || response.body === null) throw new Error(`Download failed (HTTP ${response.status})`);
   await pipeline(response.body, async function* (chunks: AsyncIterable<Uint8Array>) {
     for await (const chunk of chunks) {
-      hash.update(chunk);
+      hash?.update(chunk);
       yield chunk;
     }
   }, createWriteStream(path, { flags: "wx", mode: 0o700 }));
-  if (hash.digest("base64") !== sha512) throw new Error("The download does not match its published checksum");
+  if (sha512 !== undefined && hash?.digest("base64") !== sha512) throw new Error("The download does not match its published checksum");
 }
 
 async function swapFolder(location: string, backup: string, replace: () => Promise<void>, verify: () => Promise<void>) {
@@ -294,8 +307,9 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
   if (system.platform !== "darwin" && system.platform !== "win32") return undefined;
   const mac = system.platform === "darwin";
   const plist = async (bundle: string, key: string) => (await system.run("/usr/bin/plutil", ["-extract", key, "raw", join(bundle, "Contents", "Info.plist")]).catch(() => "")).trim();
-  const team = async (bundle: string) => /^TeamIdentifier=(\S+)$/m.exec(await system.run("/bin/sh", ["-c", 'codesign -dv --verbose=2 "$0" 2>&1', bundle]).catch(() => ""))?.[1];
-  const macOpen = async (bundle: string) => (await system.run("/usr/bin/pgrep", ["-f", `${bundle}/Contents/MacOS/`]).catch(() => "")).trim() !== "";
+  const team = async (bundle: string) => /^TeamIdentifier=(\S+)$/m.exec(await system.run("/bin/sh", ["-c", '/usr/bin/codesign -dv --verbose=2 "$0" 2>&1', bundle]).catch(() => ""))?.[1];
+  const macOpen = async (bundle: string) => (await system.run("/bin/ps", ["-axww", "-o", "comm="]))
+    .split("\n").some((file) => file.startsWith(`${bundle}/Contents/MacOS/`));
   const signer = async (file: string) => (await powershell(system, "$s = Get-AuthenticodeSignature -LiteralPath $env:SA2_FILE; if ($s.Status -eq 'Valid') { $s.SignerCertificate.Subject }", 30_000, { SA2_FILE: file }).catch(() => "")).trim();
   const brewPath = () => ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].find((path) => system.exists(path));
   const brewEnv = { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1", NONINTERACTIVE: "1" };
@@ -322,22 +336,85 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
         const identifier = await plist(path, "CFBundleIdentifier");
         if (identifier === "") continue;
         const version = await plist(path, "CFBundleShortVersionString");
-        const feed = feedFromUpdateFile(await readFile(join(path, "Contents", "Resources", "app-update.yml"), "utf8").catch(() => ""));
-        bundles.push({ path, identifier, version: version === "" ? null : version, open: await macOpen(path), ...(feed === undefined ? {} : { feed }) });
+        const config = await readFile(join(path, "Contents", "Resources", "app-update.yml"), "utf8").catch(() => "");
+        const writable = await Promise.all([access(folder, constants.W_OK | constants.X_OK), access(path, constants.W_OK)])
+          .then(() => true, () => false);
+        bundles.push({
+          path, identifier, version: version === "" ? null : version, open: await macOpen(path), writable,
+          feed: feedFromUpdateFile(config), channel: /^channel:\s*(\S+)\s*$/m.exec(config)?.[1], team: await team(path),
+        });
       }
     }
     const brew = brewPath();
     const casks = brew === undefined ? [] : (await system.run(brew, ["list", "--cask"], { env: brewEnv }).catch(() => "")).split(/\s+/).filter(Boolean);
-    return classifyMac(bundles, brew, casks);
+    return classifyMac(bundles, brew, casks, system.arch);
   };
   const stillClosed = async (app: DesktopApp) => {
     const open = mac ? await macOpen(app.location) : openIn(WindowsInventory.parse({ processes: JSON.parse((await powershell(system,
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8; @(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { $_.ExecutablePath }) | ConvertTo-Json -Compress")) || "[]") as string[] }).processes, app.location);
     if (open) throw new Error(`${app.name} was opened again before the update started`);
   };
+  const installMac = async (app: DesktopApp, release: MacRelease) => {
+    await stillClosed(app);
+    const vendor = app.source.kind === "mac" ? macVendors[app.program] : undefined;
+    const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
+    const backup = join(folder, "previous.app");
+    let recovering = false;
+    try {
+      const file = join(folder, "download.zip");
+      await download(system, release.url, release.sha512, file, vendor ? "error" : "follow");
+      const unpacked = join(folder, "new");
+      await system.run("/usr/bin/ditto", ["-x", "-k", file, unpacked], { timeout: installTimeout });
+      const bundles = (await readdir(unpacked, { withFileTypes: true })).filter((item) => item.isDirectory() && item.name.endsWith(".app"));
+      if (bundles.length !== 1) throw new Error("Expected one application in the download");
+      const fresh = join(unpacked, bundles[0]!.name);
+      if (await plist(fresh, "CFBundleIdentifier") !== app.identity) throw new Error("The download is a different app");
+      if (await plist(fresh, "CFBundleShortVersionString") !== release.version) throw new Error("The download is not the advertised version");
+      const before = await team(app.location);
+      if (vendor && (app.identity !== vendor.id || before !== vendor.team)) throw new Error("The installed app's publisher changed");
+      if (before !== undefined) {
+        await system.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", fresh], { timeout: installTimeout });
+        if (await team(fresh) !== before) throw new Error("The download is not signed by the installed app's publisher");
+        await system.run("/usr/sbin/spctl", ["--assess", "--type", "execute", fresh], { timeout: installTimeout });
+      }
+      if (!(await lstat(app.location)).isDirectory() || await plist(app.location, "CFBundleIdentifier") !== app.identity ||
+          await plist(app.location, "CFBundleShortVersionString") !== app.version) throw new Error("The installed app changed during the download");
+      await stillClosed(app);
+      await rename(app.location, backup);
+      try {
+        await rename(fresh, app.location);
+        if (await plist(app.location, "CFBundleShortVersionString") !== release.version) throw new Error("The new app cannot be read");
+      } catch (error) {
+        recovering = true;
+        try {
+          if (system.exists(app.location)) await rename(app.location, join(folder, "failed.app"));
+          await rename(backup, app.location);
+          recovering = false;
+        } catch (recovery) {
+          throw new Error(`Restoring the previous version failed, a copy is kept at ${backup}: ${String(recovery)}`);
+        }
+        throw error;
+      }
+    } finally {
+      if (!recovering) await rm(folder, { recursive: true, force: true });
+    }
+  };
   const route = (app: DesktopApp): DesktopAppRoute | undefined => {
     const source = app.source;
     if (source.kind === "none") return undefined;
+    if (source.kind === "mac") {
+      let release: MacRelease | undefined;
+      return {
+        latest: async () => {
+          release = await macRelease(system, app.program, app.version!);
+          return release.version;
+        },
+        install: async () => {
+          if (!release) throw new Error("No release was found in the update feed");
+          await installMac(app, release);
+        },
+      };
+    }
     if (source.kind === "cask") {
       return {
         latest: async () => {
@@ -407,42 +484,19 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
       install: async () => {
         if (release === undefined) throw new Error("No release was found in the update feed");
         const chosen = release;
+        if (mac) return installMac(app, { ...chosen, url: `${source.url}${chosen.file}` });
         await stillClosed(app);
         const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
         try {
           const file = join(folder, chosen.file);
           await download(system, `${source.url}${chosen.file}`, chosen.sha512, file);
-          if (mac) {
-            const unpacked = join(folder, "new");
-            await system.run("/usr/bin/ditto", ["-x", "-k", file, unpacked], { timeout: installTimeout });
-            const bundle = (await readdir(unpacked)).find((name) => name.endsWith(".app"));
-            if (bundle === undefined) throw new Error("The download contains no app");
-            const fresh = join(unpacked, bundle);
-            if (await plist(fresh, "CFBundleIdentifier") !== app.identity) throw new Error("The download is a different app");
-            const before = await team(app.location);
-            if (before !== undefined) {
-              await system.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", fresh]);
-              if (await team(fresh) !== before) throw new Error("The download is not signed by the installed app's publisher");
-            }
-            const backup = join(folder, "previous.app");
-            await rename(app.location, backup);
-            try {
-              await rename(fresh, app.location);
-              if (await plist(app.location, "CFBundleShortVersionString") === "") throw new Error("The new app cannot be read");
-            } catch (error) {
-              if (system.exists(app.location)) await rename(app.location, join(folder, "failed.app"));
-              await rename(backup, app.location);
-              throw error;
-            }
-          } else {
-            const before = await signer(app.executable);
-            if (before !== "" && await signer(file) !== before) throw new Error("The installer is not signed by the installed app's publisher");
-            await swapFolder(app.location, join(folder, "previous"), async () => {
-              await system.run(file, ["/S", "/currentuser", "--updated"], { timeout: installTimeout });
-            }, async () => {
-              if (!system.exists(app.executable)) throw new Error("The installer did not leave a working app");
-            });
-          }
+          const before = await signer(app.executable);
+          if (before !== "" && await signer(file) !== before) throw new Error("The installer is not signed by the installed app's publisher");
+          await swapFolder(app.location, join(folder, "previous"), async () => {
+            await system.run(file, ["/S", "/currentuser", "--updated"], { timeout: installTimeout });
+          }, async () => {
+            if (!system.exists(app.executable)) throw new Error("The installer did not leave a working app");
+          });
         } finally {
           await rm(folder, { recursive: true, force: true });
         }

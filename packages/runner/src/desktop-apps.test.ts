@@ -65,14 +65,14 @@ describe("desktop app detection", () => {
   it("uses Homebrew only for casks it installed and the vendor updater otherwise on macOS", () => {
     const bundles = [
       { path: "/Applications/ChatGPT.app", identifier: "com.openai.chat", version: "1.2025.350", open: false },
-      { path: "/Applications/Claude.app", identifier: "com.anthropic.claudefordesktop", version: "1.0.0", open: true },
+      { path: "/Applications/Claude.app", identifier: "com.anthropic.claudefordesktop", team: "Q6L2SF6YDW", version: "1.0.0", open: true },
       { path: "/Applications/Antigravity.app", identifier: "com.example.fake", version: "2.0.0", open: false },
       { path: "/Users/owner/Applications/DeepSeek Harness Uncensored.app", identifier: "com.waterrun.dshu", version: "2026.12.16.2", open: false, feed: dshuFeed },
     ];
     const apps = classifyMac(bundles, "/opt/homebrew/bin/brew", ["chatgpt", "antigravity"]);
     expect(apps.map((app) => [app.name, app.route, app.source.kind, app.unsupported ?? null])).toEqual([
       ["ChatGPT", "Homebrew cask chatgpt", "cask", null],
-      ["Claude", "in-app updater", "none", expect.stringContaining("updates itself")],
+      ["Claude", "Anthropic Squirrel", "mac", null],
       ["DeepSeek Harness Uncensored", "GitHub releases (Water-Run)", "feed", null],
     ]);
   });
