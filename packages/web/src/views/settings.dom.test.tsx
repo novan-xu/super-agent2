@@ -18,6 +18,7 @@ function actionsWith(overrides: Partial<SettingsActions> = {}): SettingsActions 
   return {
     addMachine: vi.fn(async () => undefined),
     revokeMachine: vi.fn(async () => undefined),
+    updatePrograms: vi.fn(async () => ({ machines: [] })),
     setMachineStorage: vi.fn(async () => true),
     setMachineAllowance: vi.fn(async () => true),
     setMachineLoad: vi.fn(async () => true),
@@ -106,6 +107,43 @@ it("turns off allowance reading for the selected machine", async () => {
   const off = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) => tab.textContent === text("machine.allowance.off"));
   await act(async () => off!.click());
   expect(actions.setMachineAllowance).toHaveBeenCalledWith("mac", { mode: "off" });
+});
+
+it("updates all machines or one, and quits an open app only after confirmation", async () => {
+  const report = {
+    hostname: "mac", platform: "darwin" as const, release: "1", arch: "arm64", user: "owner", slots: { total: 1, free: 1 }, programs: [], allowances: [],
+    programUpdates: { state: "idle" as const, requested: null, finished: null, at: null, entries: [
+      { kind: "cli" as const, program: "codex" as const, name: "Codex", version: "1.0.0", available: "1.1.0", state: "failed" as const, reason: "npm failed", route: "npm", at },
+      { kind: "app" as const, program: "claude" as const, name: "Claude", version: "1.3.2", available: "1.3.4", state: "waiting" as const, reason: null, route: "Homebrew cask claude", open: true, at },
+    ] },
+  };
+  const old = { ...machine, name: "old", report: { ...report, programUpdates: undefined } };
+  const settings = settingsSnapshot({ machines: [{ ...machine, report }, old, { ...machine, name: "away", online: false }] });
+  const updatePrograms = vi.fn(async () => ({ machines: [{ name: "mac", status: "sent" as const }, { name: "old", status: "outdated" as const }, { name: "away", status: "offline" as const }] }));
+  const actions = await show({ view: "settings", section: "machines" }, settings, actionsWith({ updatePrograms }));
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((item) => item.textContent === label);
+  expect(host.querySelector(".machine-list .z-badge-variant-destructive-light")?.textContent).toBe(text("machine.update.badge.failed"));
+  await act(async () => button(text("machine.updateAll"))!.click());
+  expect(updatePrograms).toHaveBeenCalledWith({});
+  expect(actions.notify).toHaveBeenCalledWith([
+    text("machine.update.sent", { names: "mac" }), text("machine.update.offline", { names: "away" }), text("machine.update.outdated", { names: "old" }),
+  ].join("；"), "success");
+  const reopen = async (detail: string) => {
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await show({ view: "settings", section: "machines", detail }, settings, actions);
+  };
+  await reopen("mac");
+  expect(host.querySelector(".machine-updates")?.textContent).toContain("npm failed");
+  await act(async () => button(text("machine.update"))!.click());
+  expect(updatePrograms).toHaveBeenLastCalledWith({ machine: "mac" });
+  await act(async () => button(text("machine.update.quit"))!.click());
+  expect(updatePrograms).toHaveBeenCalledTimes(2);
+  await act(async () => button(text("machine.update.quitConfirm"))!.click());
+  expect(updatePrograms).toHaveBeenLastCalledWith({ machine: "mac", quit: ["claude"] });
+  await reopen("old");
+  expect(button(text("machine.update"))?.disabled).toBe(true);
+  expect(host.querySelector(".machine-updates")?.textContent).toContain(text("machine.update.outdatedHelp"));
 });
 
 it("saves cleanup switches immediately and validates the threshold with the desktop storage draft", async () => {

@@ -66,6 +66,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     settings: () => answer("settings", settingsSnapshot()),
     addMachine: (name, system) => answer(`addMachine ${name} ${system}`, { name, system, command: "run" }),
     revokeMachine: (name) => answer(`revokeMachine ${name}`, { name, accessToken: "removed" as const }),
+    updatePrograms: (request) => answer(`updatePrograms ${request.machine ?? "all"}`, { machines: [] }),
     setMachineStorage: (name, storage) => answer(`setMachineStorage ${name}`, storage),
     setMachineAllowance: (name, change) => answer(`setMachineAllowance ${name} ${change.mode}`, settingsSnapshot()),
     setMachineLoad: (machineLoad) => answer("setMachineLoad", settingsSnapshot({ machineLoad })),

@@ -14,6 +14,8 @@ import {
   type MachineLoadSettings,
   machineChoices,
   type MachineRevoked,
+  type ProgramUpdateReply,
+  type ProgramUpdateRequest,
   type MachineSystem,
   type StorageSettings,
   type MemoryList,
@@ -286,6 +288,15 @@ export class PageController {
       return undefined;
     }
     void this.loadSettings();
+    return answer.value;
+  }
+
+  async updatePrograms(request: ProgramUpdateRequest): Promise<ProgramUpdateReply | undefined> {
+    const answer = await this.options.api.updatePrograms(request);
+    if (!answer.ok) {
+      this.options.onFailure(answer.error);
+      return undefined;
+    }
     return answer.value;
   }
 

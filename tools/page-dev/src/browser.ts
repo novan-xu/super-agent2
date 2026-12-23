@@ -1048,7 +1048,7 @@ const views = {
   machines: {
     route: { view: "settings", section: "machines" },
     ready: ".machine-list .integrations-hub-row",
-    targets: { "machine load indicator": ".machine-list .z-badge-variant-warning-light", "load thresholds": ".machine-load input" },
+    targets: { "machine load indicator": ".machine-list .z-badge-variant-warning-light", "load thresholds": ".machine-load input", "update all": ".ui-settings-section-actions button" },
     phone: settingsBack,
     desktop: settingsMenu,
   },
@@ -1069,6 +1069,19 @@ const views = {
       await page.locator(".settings-wide-input").first().evaluate((field) => field.closest("section")?.scrollIntoView());
     },
     targets: { "storage paths": ".settings-wide-input" },
+    phone: settingsBack,
+    desktop: settingsMenu,
+  },
+  "machine-updates": {
+    route: { view: "settings", section: "machines", detail: "mac-mini" },
+    ready: ".machine-updates .settings-modal-row",
+    prepare: async (page) => {
+      await page.locator(".machine-updates").first().evaluate((section) => {
+        if (section instanceof HTMLElement) section.style.scrollMarginTop = "64px";
+        section.scrollIntoView({ block: "start" });
+      });
+    },
+    targets: { "program updates": ".machine-updates .settings-modal-row", "update button": ".machine-updates .ui-settings-section-actions button", "quit and update": ".machine-updates .machine-update-actions button" },
     phone: settingsBack,
     desktop: settingsMenu,
   },

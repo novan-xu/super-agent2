@@ -5,6 +5,8 @@ import type {
   MachineAllowance,
   MachineLoadSettings,
   MachineRevoked,
+  ProgramUpdateReply,
+  ProgramUpdateRequest,
   MachineSystem,
   Provider,
   PushCategoryChange,
@@ -21,6 +23,7 @@ export type ToastTone = "success" | "error";
 export interface SettingsActions {
   readonly addMachine: (name: string, system: MachineSystem) => Promise<MachineAdded | { readonly refused: string } | undefined>;
   readonly revokeMachine: (name: string) => Promise<MachineRevoked | undefined>;
+  readonly updatePrograms: (request: ProgramUpdateRequest) => Promise<ProgramUpdateReply | undefined>;
   readonly setMachineStorage: (name: string, storage: StorageSettings) => Promise<boolean>;
   readonly setMachineAllowance: (name: string, change: MachineAllowance) => Promise<boolean>;
   readonly setMachineLoad: (limits: MachineLoadSettings) => Promise<boolean>;
