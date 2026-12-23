@@ -312,3 +312,12 @@
 @container (max-width: 265px) {
   .brain-pill span + span { display: none; }
 }
+
+@media (max-width: 520px) {
+  .brain-picker {
+    inset-inline: 10px;
+    width: auto;
+    max-width: 300px;
+    margin-inline: auto;
+  }
+}
