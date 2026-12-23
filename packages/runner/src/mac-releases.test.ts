@@ -111,7 +111,7 @@ async function installation(failure = "") {
     const last = args.at(-1)!;
     if (file === "/bin/ps") {
       probes++;
-      return failure === "open" || (failure === "reopened" && probes > 1) ? join(path, "Contents", "MacOS", "Harness") : "";
+      return failure === "open" || (failure === "reopened" && probes > 1) ? `${path}/Contents/MacOS/Harness` : "";
     }
     if (file === "/usr/bin/ditto") {
       const fresh = join(last, "DeepSeek Harness.app");
