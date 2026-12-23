@@ -148,6 +148,7 @@ const memoryStatus: Readonly<Record<OwnerMemoryError, number>> = {
 
 const ticketRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})$/;
 
+const ticketReassignRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/reassign$/;
 const ticketFileRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/files\/([^/]{1,400})$/;
 
 const ticketWorkRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/work$/;
@@ -1254,6 +1255,15 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return serveTicketFile(request, response, Number(fileRoute[1]), fileRoute[2]);
     }
     if (method !== "GET") return false;
+    const reassigned = ticketReassignRoute.exec(path)?.[1];
+    if (reassigned !== undefined) {
+      const found = options.chains?.reassignOptions(Number(reassigned));
+      if (found === undefined) {
+        return false;
+      }
+      sendJson(response, 200, found);
+      return true;
+    }
     const id = ticketRoute.exec(path)?.[1];
     const detail = id === undefined ? undefined : tickets.detail(Number(id));
     if (detail === undefined) {

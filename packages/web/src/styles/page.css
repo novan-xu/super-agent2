@@ -197,10 +197,13 @@ a.back:hover { text-decoration: none; }
 .owner-mark { display: inline-flex; margin-left: var(--space-2); vertical-align: -2px; color: var(--meta); }
 .owner-mark .ui-icon { --icon-size: 14px; }
 .reassign { display: grid; gap: var(--space-3); }
-.reassign .wcard-where { display: grid; }
+.reassign .wcard-where { display: grid; grid-template-columns: minmax(0, 1fr); }
 .reassign .form-row { display: grid; gap: var(--space-1); }
 .reassign .form-row label { color: var(--muted); font-weight: 600; font-size: var(--text-xs); }
 .reassign select { width: 100%; }
+.reassign-note { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.reassign-failed { display: grid; justify-items: start; gap: var(--space-2); }
+.reassign-failed p { margin: 0; }
 
 .tl-head .mono { color: var(--fg-2); font-size: var(--text-xs); }
 .tl-machine { display: inline-flex; align-items: center; gap: 4px; }

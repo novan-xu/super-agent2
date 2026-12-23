@@ -957,6 +957,15 @@ const views = {
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
     desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
   },
+  "ticket-reassign": {
+    route: ({ blocked }) => ({ view: "ticket", ticket: blocked }),
+    ready: ".timeline",
+    targets: { "machine select": ".reassign select[id$=machine]", "engine select": ".reassign select[id$=engine]", "model select": ".reassign select[id$=model]", "effort select": ".reassign select[id$=effort]", "reassign submit": ".reassign button[type=submit]" },
+    prepare: async (page) => {
+      await page.locator(".panel-actions").getByRole("button", { name: "改派", exact: true }).click();
+      await page.locator(".reassign select:enabled").nth(3).waitFor();
+    },
+  },
   adoption: {
     route: ({ adoption }) => ({ view: "ticket", ticket: adoption }),
     ready: ".adoption-card .card-actions .ui-button",

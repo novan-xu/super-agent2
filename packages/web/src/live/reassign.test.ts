@@ -1,7 +1,7 @@
 import type { MachineChoice } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import { fixtureMachines, ticket } from "./fixtures.js";
-import { draftOptions, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, reassignChange, reassignMachines } from "./reassign.js";
+import { fixtureChoice, fixtureMachines, ticket } from "./fixtures.js";
+import { draftOptions, draftUnavailable, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, reassignChange, reassignMachines } from "./reassign.js";
 
 const withAntigravity: MachineChoice[] = [
   ...fixtureMachines,
@@ -43,15 +43,44 @@ describe("改派", () => {
     expect(draftWithMachine(claude, "mini", fixtureMachines)).toEqual({ machine: "mini", engine: "codex", model: null, effort: null });
   });
 
-  it("sends the machine and engine, and the model only when one is picked, so the default table fills it", () => {
-    expect(reassignChange(draftWithEngine(initialDraft(working), "claude"))).toEqual({ machine: "pc", engine: "claude" });
+  it("sends the machine and engine, and no model unless one is picked, so the default table fills it", () => {
+    expect(reassignChange(draftWithEngine(initialDraft(working), "claude"), fixtureMachines)).toEqual({ machine: "pc", engine: "claude", model: null, effort: null });
     const model = draftWithModel(draftWithEngine(initialDraft(working), "claude"), "claude-opus-5-5", fixtureMachines);
     expect(model).toEqual({ machine: "pc", engine: "claude", model: "claude-opus-5-5", effort: null });
-    expect(reassignChange(model)).toBeUndefined();
+    expect(reassignChange(model, fixtureMachines)).toBeUndefined();
     const picked = draftWithEffort(model, "max");
-    expect(reassignChange(picked)).toEqual({ machine: "pc", engine: "claude", model: "claude-opus-5-5", effort: "max" });
-    expect(reassignChange(draftWithModel(picked, "", fixtureMachines))).toEqual({ machine: "pc", engine: "claude" });
-    expect(reassignChange({ machine: null, engine: null, model: null, effort: null })).toBeUndefined();
+    expect(reassignChange(picked, fixtureMachines)).toEqual({ machine: "pc", engine: "claude", model: "claude-opus-5-5", effort: "max" });
+    expect(reassignChange(draftWithModel(picked, "", fixtureMachines), fixtureMachines)).toEqual({ machine: "pc", engine: "claude", model: null, effort: null });
+    expect(reassignChange({ machine: null, engine: null, model: null, effort: null }, fixtureMachines)).toBeUndefined();
+  });
+
+  const unbegun = ticket(2, { state: "waiting", platform: "any" });
+
+  it("starts a ticket that has not begun from the choice it would run with", () => {
+    const choice = fixtureChoice({ machine: "mini", engine: "claude", model: "claude-opus-5-5", effort: "high", missing: ["engine"] });
+    const draft = initialDraft(unbegun, choice, fixtureMachines);
+    expect(draft).toEqual({ machine: "mini", engine: "claude", model: "claude-opus-5-5", effort: "high" });
+    expect(draftUnavailable(draft, fixtureMachines)).toEqual({ machine: false, engine: true, model: true, effort: false });
+    expect(reassignChange(draft, fixtureMachines)).toBeUndefined();
+    expect(draftOptions(draft, fixtureMachines).engines).toEqual(["claude", "codex"]);
+    expect(reassignChange(draftWithEngine(draft, "codex"), fixtureMachines)).toEqual({ machine: "mini", engine: "codex", model: null, effort: null });
+  });
+
+  it("picks a machine when the choice names none, preferring one that offers the engine", () => {
+    const none = fixtureChoice({ machine: null, engine: "claude", model: "claude-opus-5-5", effort: "high", missing: ["slot"] });
+    expect(initialDraft(unbegun, none, [...fixtureMachines].reverse())).toEqual({ machine: "pc", engine: "claude", model: "claude-opus-5-5", effort: "high" });
+    const unknown = fixtureChoice({ machine: null, engine: null, model: null, effort: null, missing: ["defaults"] });
+    expect(initialDraft(unbegun, unknown, fixtureMachines)).toEqual({ machine: "pc", engine: "codex", model: null, effort: null });
+    expect(initialDraft(unbegun, unknown, [])).toEqual({ machine: null, engine: null, model: null, effort: null });
+  });
+
+  it("marks a machine or effort that is not on offer and does not send it", () => {
+    const gone = initialDraft({ ...working, machine: "studio" });
+    expect(draftUnavailable(gone, fixtureMachines)).toMatchObject({ machine: true, engine: true });
+    expect(reassignChange(gone, fixtureMachines)).toBeUndefined();
+    const max = initialDraft({ ...working, effort: "max" });
+    expect(draftUnavailable(max, fixtureMachines)).toEqual({ machine: false, engine: false, model: false, effort: true });
+    expect(reassignChange(max, fixtureMachines)).toBeUndefined();
   });
 
   it("keeps the effort when the new model offers it", () => {

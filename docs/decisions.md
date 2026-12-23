@@ -5831,3 +5831,17 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — A single global selection would also change unrelated topics.
   Writing to the previewed topic as soon as the slider moves could change the wrong conversation.
   A startup-only catalog would miss changes to the signed-in account's models.
+
+## 2026-12-23 — 改派 before a ticket has begun (#752)
+
+- **Chosen** — `GET /api/tickets/<n>/reassign` gives the machines 改派 accepts and, for a waiting ticket with no chosen run, the choice the hub would begin it with.
+  The form asks once when it opens, keeps its own draft, and does not render its fields again when the ticket changes.
+  An engine, model, effort or machine that is not on offer stays as the current value, marked as unavailable, and cannot be sent.
+  A choice with no machine preselects one that offers the engine.
+  A model left at 按默认 is sent as empty, which clears a model the owner chose earlier.
+- **Why** — A ticket that has not begun has no machine or engine of its own, so the form had nothing to list engines for.
+  The form also asked for the machines again at every change of the ticket and dropped the earlier answer, which left every field disabled while changes came faster than answers.
+  The choice needs the hub's engine table and provider marks, which the page does not hold.
+- **Other options** — Resolving the choice on the page would repeat the hub's routing.
+  Carrying it on every ticket would send it where no form is open and let it go stale.
+  Silently replacing an unavailable engine would move work the owner did not choose to move.

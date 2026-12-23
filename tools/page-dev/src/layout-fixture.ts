@@ -10,6 +10,7 @@ import { demoTargetName } from "./harness.js";
 export interface LayoutFixture {
   readonly ticket: number;
   readonly adoption: number;
+  readonly blocked: number;
   readonly codeTopic: string;
   readonly legacyScheduleProposals: readonly string[];
   readonly startCard: number;
@@ -726,6 +727,15 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     VALUES (?, 1, 42, ?, 'batch/a000', 'merged', ?, ?, 1, ?, ?)`).run(closer, `https://github.com/${repositories[1]}/pull/42`, JSON.stringify([number - 1]), "ba12cde9".repeat(5), now, now);
   hub.waiting.refresh();
   const adoption = seedAdoption(hub, daily, now);
+  const blocked = open(repositories[5], { en: "Record the greenhouse humidity", zh: "记录温室湿度" });
+  const chosen = hub.chains.arranger.state([{
+    ticket: blocked, kind: "feature", issues: [{ number, difficulty: "standard" }], platform: "macos",
+    reason: { en: "A bounded change to the greenhouse records.", zh: "温室记录中的一项小改动。" },
+    machine: "mac-mini", machineReason: { en: "The sensor records are on this Mac.", zh: "传感器记录保存在这台 Mac 上。" }, machineConstraint: "hard",
+  }]);
+  if (!chosen.ok) throw new Error(chosen.reason);
+  db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(blocked);
+  hub.tickets.move(blocked, "waiting");
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, adoption, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, adoption, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }
