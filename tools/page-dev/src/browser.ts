@@ -2980,6 +2980,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
   });
   await page.route("**/api/**", async (route) => {
     try {
+      if (route.request().method() !== "GET") return await route.continue();
       const response = await route.fetch();
       const type = response.headers()["content-type"] ?? "";
       if (!type.includes("json")) return await route.fulfill({ response });
@@ -3028,6 +3029,7 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
     await composer.locator(".composer-attachment").nth(1).waitFor();
     await composer.locator(".composer-send").waitFor();
     problems.push(...(await page.evaluate(composerProblems)).map((problem) => `${paneWidth.toFixed(0)}px pane, two attachments: ${problem}`));
+    await composer.locator('.composer-attachment[data-upload="done"]').nth(1).waitFor();
     const header = code.locator(".conversation-header");
     const headerBox = (await header.boundingBox())!;
     for (const part of await header.locator(".agent-threads-header > *, .conversation-header-actions > *").all()) {
