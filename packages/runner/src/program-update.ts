@@ -2,22 +2,17 @@ import { cp, lstat, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { selfUpdateFor } from "./program-update-self.js";
-import { type ProgramId, programIsConfigured, type ProgramReport, type ProgramUpdateEntry, type ProgramUpdates } from "@super-agent2/protocol";
+import { gt, valid } from "semver";
+import type { ProgramId, ProgramReport, ProgramUpdateEntry, ProgramUpdates } from "@super-agent2/protocol";
 import type { DesktopApp, DesktopApps } from "./desktop-apps.js";
 import type { Prober } from "./programs.js";
 
 const packages: Partial<Record<ProgramId, string>> = { codex: "@openai/codex", claude: "@anthropic-ai/claude-code", dsh: "@deepseek-ai/dsh" };
 
 export function newer(installed: string, latest: string): boolean {
-  const parse = (value: string) => /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?(?:\+[\w.-]+)?$/.exec(value.trim());
-  const a = parse(installed);
-  const b = parse(latest);
-  if (a === null || b === null || latest.includes("-")) return false;
-  for (let i = 1; i <= 3; i += 1) {
-    const difference = Number(b[i]) - Number(a[i]);
-    if (difference !== 0) return difference > 0;
-  }
-  return installed.includes("-");
+  const a = valid(installed.trim());
+  const b = valid(latest.trim());
+  return a !== null && b !== null && gt(b, a);
 }
 
 export async function npmPackageFor(path: string, root: string, name: string): Promise<string | undefined> {
@@ -115,13 +110,14 @@ export function shortError(error: unknown): string {
   return line.length > 300 ? `${line.slice(0, 299)}…` : line;
 }
 
-export function unrecognisedNote(id: ProgramId): string {
-  return id === "dsh" ? "Unrecognised installation channel; if bundled with DeepSeek Harness Desktop, update through the desktop application" : "Unrecognised installation channel; no verified safe updater";
+export function unrecognisedNote(program: ProgramReport): string {
+  const where = `Unrecognised installation channel at ${program.path ?? "unknown path"}`;
+  return program.id === "dsh" ? `${where}; if bundled with DeepSeek Harness Desktop, update through the desktop application` : `${where}; no verified safe updater`;
 }
 
 interface Job {
   readonly id: string | null;
-  readonly cli: "none" | "configured" | "installed";
+  readonly cli: "none" | "installed";
   readonly apps: "all" | readonly ProgramId[];
   readonly quit: readonly ProgramId[];
 }
@@ -213,7 +209,7 @@ export function createProgramUpdater(options: {
     try {
       const update = await options.steps.check(program);
       if (update === undefined) {
-        settle("cli", program.id, { state: "unsupported", reason: unrecognisedNote(program.id), route: null });
+        settle("cli", program.id, { state: "unsupported", reason: unrecognisedNote(program), route: null });
         return;
       }
       const route = update.channel ?? "npm";
@@ -301,7 +297,7 @@ export function createProgramUpdater(options: {
     }
   };
   const targets = (job: Job) => ({
-    cli: job.cli === "none" ? [] : options.report().filter((program) => program.installed && (job.cli === "installed" || programIsConfigured(program))).map((program) => program.id),
+    cli: job.cli === "none" ? [] : options.report().filter((program) => program.installed).map((program) => program.id),
     apps: options.apps === undefined ? [] : detected.filter((app) => job.apps === "all" || job.apps.includes(app.program)).map((app) => app.program),
   });
   const markQueued = (job: Job) => {
@@ -332,7 +328,7 @@ export function createProgramUpdater(options: {
     }
     const taken = jobs.splice(0);
     const ids = taken.map((job) => job.id).filter((id) => id !== null);
-    const cli = taken.some((job) => job.cli === "installed") ? "installed" : taken.some((job) => job.cli === "configured") ? "configured" : "none";
+    const cli = taken.some((job) => job.cli === "installed") ? "installed" : "none";
     const apps = taken.some((job) => job.apps === "all") ? "all" as const : [...new Set(taken.flatMap((job) => job.apps === "all" ? [] : job.apps))];
     const quit = new Set(taken.flatMap((job) => job.quit));
     const job: Job = { id: ids.at(-1) ?? null, cli, apps, quit: [...quit] };
@@ -382,7 +378,7 @@ export function createProgramUpdater(options: {
   return {
     check: () => {
       if (options.automatic === false) return;
-      jobs.push({ id: null, cli: "configured", apps: [], quit: [] });
+      jobs.push({ id: null, cli: "installed", apps: [], quit: [] });
       run();
     },
     request,

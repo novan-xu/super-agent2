@@ -29,12 +29,32 @@ async function installation(root: string, layout: "windows" | "unix") {
 }
 
 describe("program updates", () => {
-  it("compares stable versions without downgrading or installing a prerelease", () => {
+  it("compares full semver ordering, including release candidates, without downgrading", () => {
     expect(newer("1.9.0", "1.10.0")).toBe(true);
     expect(newer("2.0.0", "1.10.0")).toBe(false);
     expect(newer("1.0.0-rc.1", "1.0.0")).toBe(true);
-    expect(newer("1.0.0", "2.0.0-beta.1")).toBe(false);
+    expect(newer("1.0.0", "2.0.0-beta.1")).toBe(true);
+    expect(newer("0.2.1-rc.2", "0.3.0-rc.4")).toBe(true);
+    expect(newer("0.3.0-rc.1", "0.3.0-rc.4")).toBe(true);
+    expect(newer("0.3.0-rc.4", "0.3.0-rc.1")).toBe(false);
+    expect(newer("0.3.0", "0.3.0-rc.4")).toBe(false);
+    expect(newer("1.0.0", "1.0.0")).toBe(false);
     expect(newer("unknown", "2.0.0")).toBe(false);
+  });
+
+  it("installs the version npm's latest tag points to, even a release candidate, and never another tag", async () => {
+    const root = await temp();
+    const { modules, binary } = await installation(root, process.platform === "win32" ? "windows" : "unix");
+    const calls: string[][] = [];
+    const prober: Prober = { find: () => "npm", capture: async (_path, args) => {
+      calls.push([...args]);
+      if (args[0] === "root") return modules;
+      if (args[0] === "view") return args[1]?.endsWith("@latest") ? "0.3.0-rc.4\n" : "0.3.0-alpha.1";
+      return "";
+    } };
+    const update = await systemProgramUpdateSteps(prober).check({ ...report, path: binary, version: "0.2.1-rc.2" });
+    expect(update?.latest).toBe("0.3.0-rc.4");
+    expect(calls.filter((args) => args[0] === "view")).toEqual([["view", "@openai/codex@latest", "version"]]);
   });
 
   it.each(layouts)("recognises only the npm package behind the %s executable", async (layout) => {
@@ -84,6 +104,38 @@ describe("program updates", () => {
     expect(updater.report().entries).toEqual([]);
   });
 
+  it("updates a signed-out installation and skips one that is not installed", async () => {
+    let reports: ProgramReport[] = [
+      { ...report, id: "claude", signedIn: false, version: "1.0.0" },
+      { ...report, id: "dsh", installed: false, path: null, version: null },
+    ];
+    const checked: string[] = [];
+    const updater = createProgramUpdater({
+      busy: () => 0, report: () => reports, changed: () => undefined,
+      lock: () => undefined, log: () => undefined,
+      reprobe: async () => { reports = reports.map((entry) => entry.id === "claude" ? { ...entry, version: "2.0.0" } : entry); },
+      steps: { check: async (program) => { checked.push(program.id); return { latest: "2.0.0", install: async () => undefined }; } },
+    });
+    updater.check();
+    await updater.settled();
+    expect(checked).toEqual(["claude"]);
+    expect(reports[0]).toMatchObject({ version: "2.0.0", signedIn: false });
+    expect(updater.report().entries).toMatchObject([{ program: "claude", state: "updated", version: "2.0.0", route: "npm" }]);
+  });
+
+  it("does not install when the vendor's latest is not newer than the installed version", async () => {
+    const installs: string[] = [];
+    const updater = createProgramUpdater({
+      busy: () => 0, report: () => [{ ...report, version: "0.3.0" }], changed: () => undefined,
+      lock: () => undefined, log: () => undefined, reprobe: async () => undefined,
+      steps: { check: async () => ({ latest: "0.3.0-rc.4", install: async () => { installs.push("x"); } }) },
+    });
+    updater.check();
+    await updater.settled();
+    expect(installs).toEqual([]);
+    expect(updater.report().entries).toMatchObject([{ state: "current", available: "0.3.0-rc.4" }]);
+  });
+
   it("queues a request while busy, locks out new work, and publishes a fresh probe after installation", async () => {
     let busy = 1;
     let reports = [report];
@@ -106,7 +158,7 @@ describe("program updates", () => {
     expect(updater.report()).toMatchObject({ state: "idle", finished: id, entries: [{ state: "updated", version: "2.0.0", available: "2.0.0" }] });
   });
 
-  it("lets one program's failure leave the others updated and updates signed-out programs only on request", async () => {
+  it("lets one program's failure leave the others updated", async () => {
     let reports: ProgramReport[] = [report, { ...report, id: "claude", path: "/bin/claude", signedIn: false }];
     const installed: string[] = [];
     const updater = createProgramUpdater({
@@ -117,9 +169,6 @@ describe("program updates", () => {
         installed.push(program.id);
       } }) },
     });
-    updater.check();
-    await updater.settled();
-    expect(installed).toEqual([]);
     updater.request("00000000-0000-4000-8000-000000000002");
     await updater.settled();
     expect(installed).toEqual(["claude"]);
@@ -220,12 +269,12 @@ describe("vendor self-updates", () => {
     expect(update?.channel).toBe("Claude Code native");
     await expect(update?.install()).rejects.toThrow("failed");
     expect(await readFile(executable, "utf8")).toBe("old");
-    expect(calls).toEqual([["install", "stable"]]);
+    expect(calls).toEqual([["install", "latest"]]);
     await rm(versions, { recursive: true });
     expect(await selfUpdateFor({ ...report, id: "claude", path: executable }, prober, home)).toBeUndefined();
   });
 
-  it("runs Antigravity's updater and rejects a downgrade or prerelease", async () => {
+  it("runs Antigravity's updater and rejects a downgrade", async () => {
     const home = await temp();
     const bin = join(home, ".local", "bin");
     await mkdir(bin, { recursive: true });
@@ -236,15 +285,64 @@ describe("vendor self-updates", () => {
       if (args[0] === "update") { await writeFile(executable, "new"); return ""; }
       return version;
     } };
-    const update = await selfUpdateFor({ ...report, id: "antigravity", path: executable }, prober, home);
+    const update = await selfUpdateFor({ ...report, id: "antigravity", path: executable, version: "2.0.0" }, prober, home);
     expect(update?.channel).toBe("Antigravity CLI");
     await update?.install();
     expect(await readFile(executable, "utf8")).toBe("new");
     await writeFile(executable, "old");
-    version = "2.0.0-beta.1";
-    await expect(update?.install()).rejects.toThrow("prerelease");
+    version = "2.1.0-rc.1";
+    await update?.install();
+    expect(await readFile(executable, "utf8")).toBe("new");
+    await writeFile(executable, "old");
+    version = "1.9.0";
+    await expect(update?.install()).rejects.toThrow("older");
     expect(await readFile(executable, "utf8")).toBe("old");
     expect(await selfUpdateFor({ ...report, id: "antigravity", path: join(home, "other") }, prober, home)).toBeUndefined();
+  });
+
+  describe("Codex standalone installation", () => {
+    async function standalone(home: string) {
+      const bin = join(home, ".local", "bin");
+      await mkdir(bin, { recursive: true });
+      await mkdir(join(home, ".codex"), { recursive: true });
+      const executable = join(bin, "codex");
+      await writeFile(executable, "old");
+      return executable;
+    }
+    const doctor = (managed: boolean) => JSON.stringify({ checks: { installation: { details: {
+      "managed by npm": String(managed), "managed by bun": "false", "managed by pnpm": "false", "managed by Vite+": "false",
+    } } } });
+
+    it("runs codex update and restores the launcher if the result is older", async () => {
+      const home = await temp();
+      const executable = await standalone(home);
+      let version = "0.181.0";
+      const calls: string[][] = [];
+      const prober: Prober = { find: () => undefined, capture: async (_path, args) => {
+        calls.push([...args]);
+        if (args[0] === "doctor") return `\n${doctor(false)}`;
+        if (args[0] === "update") { await writeFile(executable, "new"); return ""; }
+        return `codex-cli ${version}`;
+      } };
+      const update = await selfUpdateFor({ ...report, path: executable, version: "0.177.3" }, prober, home);
+      expect(update?.channel).toBe("Codex standalone");
+      await update?.install();
+      expect(await readFile(executable, "utf8")).toBe("new");
+      expect(calls.some((args) => args[0] === "update")).toBe(true);
+      await writeFile(executable, "old");
+      version = "0.170.0";
+      await expect(update?.install()).rejects.toThrow("older");
+      expect(await readFile(executable, "utf8")).toBe("old");
+    });
+
+    it("leaves installations managed by a package manager, or that doctor cannot describe, unrecognised", async () => {
+      const home = await temp();
+      const executable = await standalone(home);
+      const managed: Prober = { find: () => undefined, capture: async () => doctor(true) };
+      expect(await selfUpdateFor({ ...report, path: executable, version: "0.177.3" }, managed, home)).toBeUndefined();
+      const broken: Prober = { find: () => undefined, capture: async () => { throw new Error("no doctor"); } };
+      expect(await selfUpdateFor({ ...report, path: executable, version: "0.177.3" }, broken, home)).toBeUndefined();
+    });
   });
 
   it("uses the npm prefix containing the resolved package", async () => {

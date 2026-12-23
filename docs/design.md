@@ -1993,13 +1993,17 @@ The allowance panel shows the newest current reading after Claude and before Dee
 The Gemini Models reading is informational and the hub uses worker-reported limits for Antigravity routing.
 The tool waits up to 30 seconds for a correlated report and identifies offline machines and timeouts.
 A request during a program update waits for the update lock, and a recheck neither interrupts workers nor starts an update.
-For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with npm's stable `latest` and updates while the machine is idle.
+For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with the version npm's `latest` tag points to, even when that is a release candidate, and updates while the machine is idle.
+Versions compare in full semver order, so `0.3.0-rc.1` is older than `0.3.0-rc.4`, and other tags such as `alpha` and `next` are never installed.
 It reserves the machine during the check and installation, queues assignments that arrive meanwhile, and immediately probes and reports the programs again after an attempted installation.
 A backup of the package and executable is restored if npm fails.
-The runner also recognises custom npm prefixes, Claude Code native installations, and the Antigravity CLI installed in its standard location.
-It invokes the vendor updater for the latter two, verifies that the resulting version is stable and does not downgrade, and restores the launcher on failure.
+The runner also recognises custom npm prefixes, Claude Code native installations, the Codex standalone installation and the Antigravity CLI installed in its standard location.
+Claude Code follows its `latest` channel through `claude install latest`, which also records `autoUpdatesChannel: latest` in Claude's settings.
+A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `codex doctor --json` reports that no package manager manages it, and the runner then runs `codex update`.
+It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
 The vendor updater is checked while idle even when no new version is available.
-Installations without a verified safe updater are reported; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
+Installed programs are updated whether or not they are signed in.
+Installations without a verified safe updater are reported with their path; in particular, the dsh command bundled with DeepSeek Harness Desktop must be updated through that application.
 Set `SUPERAGENT2_PROGRAM_AUTO_UPDATE=0` in the runner's environment to disable these checks on a machine.
 The machine report carries `programUpdates`: the state of the last update run, the latest owner request and the last finished one, and one entry per installed CLI or desktop app.
 Each entry names the kind, vendor, installed and available version, route, whether an app is open, and one state: not checked, up to date, queued, updating, updated, failed, not updatable or waiting for the app to close, with a short reason for the last three.
@@ -2009,7 +2013,7 @@ In 设置 → 机器, 全部更新 asks every online machine to update now, and 
 The hub sends `programs.update` to each reachable runner at once and answers per machine with sent, offline or outdated.
 An offline machine is not queued, because the automatic updater covers its CLIs when it is back.
 A runner without `programUpdates` in its report predates the request, and the page says its runner must be updated first.
-The runner applies an owner request even when automatic updates are disabled, and it updates installed CLIs that are signed out as well.
+The runner applies an owner request even when automatic updates are disabled.
 A busy machine shows the request as queued and starts it after its work ends; running work is never interrupted.
 Each program is updated on its own, so one failure leaves the others alone, and the programs are probed again afterwards so newly offered models appear.
 Android runners answer with every CLI marked not updatable, because updates in Termux are not verified; update them in Termux.
