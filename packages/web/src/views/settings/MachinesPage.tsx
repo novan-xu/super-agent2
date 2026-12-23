@@ -193,14 +193,14 @@ function QuitAndUpdate({ machine, entry, actions }: { readonly machine: string; 
 }
 
 function versionsOf(change: { readonly from: string | null; readonly to: string | null }): string {
-  return text("machine.auto.versions", { from: change.from ?? text("machine.auto.unknownVersion"), to: change.to ?? text("machine.auto.unknownVersion") });
+  return [change.from, change.to].map((version) => version ?? text("machine.auto.unknownVersion")).join(" → ");
 }
 
 function automaticNote(machine: MachineStatus, now: number): string {
   const updates = machine.report?.programUpdates;
   if (updates?.automatic === undefined) return text(machine.report === null ? "machine.auto.never" : "machine.auto.outdated");
   const { disabled, battery, at, changes } = updates.automatic;
-  if (disabled) return text("machine.auto.disabled");
+  if (disabled) return text("machine.auto.disabled", { variable: "SUPERAGENT2_PROGRAM_AUTO_UPDATE=0" });
   const last = at === null ? text("machine.auto.never")
     : changes.length === 0 ? text("machine.auto.lastNone", { time: momentOf(at, now) })
     : text("machine.auto.lastChanged", { time: momentOf(at, now), changes: changes.map((change) => `${change.name} ${versionsOf(change)}`).join("、") });
