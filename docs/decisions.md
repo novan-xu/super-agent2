@@ -5831,3 +5831,15 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — A single global selection would also change unrelated topics.
   Writing to the previewed topic as soon as the slider moves could change the wrong conversation.
   A startup-only catalog would miss changes to the signed-in account's models.
+
+## 2026-12-23 — Update routes for ChatGPT and Claude on Windows (#750)
+
+- **Chosen** — Ask the Microsoft Store to update the one ChatGPT product through `AppInstallManager`.
+  Download Claude's MSIX from the feed its own installer reads, verify it and add it with `Add-AppxPackage`.
+  Keep Claude's older Squirrel installation not updatable.
+- **Why** — On the owner's pc both calls run from a normal user process: the Store search answered with the installed package family, and Claude's feed and package signature matched the installation.
+  winget's `msstore` source reports every version as unknown, and the `store` command line preview could not match installed apps to products.
+  winget's `Anthropic.Claude` package is the Squirrel installer and was older than the installed package.
+  The public Store catalog named an older ChatGPT version than the one the Store had already staged on the machine, so it is not used.
+  The Squirrel update feed asks for the app's device ID, and no such installation was available to verify a route.
+- **Other options** — Use winget for both, open each app so that its own updater runs, or read ChatGPT's version from the public catalog.

@@ -39,8 +39,8 @@ describe("desktop app detection", () => {
   it("classifies the four apps as installed on a Windows machine", () => {
     const apps = classifyWindows(pc, (folder) => folder.endsWith("Uncensored") ? dshuFeed : undefined);
     expect(apps.map(({ program, name, version, open, route, unsupported, source }) => ({ program, name, version, open, route, unsupported, kind: source.kind }))).toEqual([
-      { program: "codex", name: "ChatGPT", version: "26.1218.5643.0", open: true, route: "Microsoft Store", unsupported: expect.stringContaining("Microsoft Store"), kind: "none" },
-      { program: "claude", name: "Claude", version: "19.56994.1.0", open: true, route: "in-app updater", unsupported: expect.stringContaining("updates itself"), kind: "none" },
+      { program: "codex", name: "ChatGPT", version: "26.1218.5643.0", open: true, route: "Microsoft Store", unsupported: undefined, kind: "store" },
+      { program: "claude", name: "Claude", version: "19.56994.1.0", open: true, route: "Claude release feed (MSIX)", unsupported: undefined, kind: "claude-msix" },
       { program: "antigravity", name: "Antigravity", version: "2.41.1", open: false, route: "winget Google.Antigravity", unsupported: undefined, kind: "winget" },
       { program: "dsh", name: "DeepSeek Harness Uncensored", version: "2026.12.16.2", open: true, route: "GitHub releases (Water-Run)", unsupported: undefined, kind: "feed" },
     ]);
@@ -60,6 +60,21 @@ describe("desktop app detection", () => {
     ]);
     expect(classifyWindows({ arp: [pc.arp[1]!] }, () => "https://example.com/")[0]?.unsupported).toContain("not the project's own");
     expect(classifyWindows({}, () => undefined)).toEqual([]);
+  });
+
+  it("gives no route to Windows installations it cannot identify", () => {
+    const apps = classifyWindows({
+      appx: [
+        { ...pc.appx[0]!, name: "OpenAI.ChatGPT-Desktop", family: "OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0" },
+        { ...pc.appx[1]!, signature: "None" },
+      ],
+    }, () => undefined);
+    expect(apps.map((app) => [app.name, app.source.kind, app.unsupported])).toEqual([
+      ["ChatGPT", "none", expect.stringContaining("No confirmed Microsoft Store product")],
+      ["Claude", "none", expect.stringContaining("updates itself")],
+    ]);
+    const squirrel = classifyWindows({ arp: [{ hive: "user", key: "AnthropicClaude", name: "Claude", version: "1.0.0", publisher: "Anthropic PBC", location: `${local}\\AnthropicClaude` }] }, () => undefined);
+    expect(squirrel.map((app) => [app.source.kind, app.unsupported])).toEqual([["none", expect.stringContaining("updates itself")]]);
   });
 
   it("uses Homebrew only for casks it installed and the vendor updater otherwise on macOS", () => {
