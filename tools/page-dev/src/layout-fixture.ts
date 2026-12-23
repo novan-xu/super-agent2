@@ -556,13 +556,16 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     programsProbe: { at: now - 5 * 60_000, problems: [], retryAt: null },
     programUpdates: {
       state: "queued", requested: "00000000-0000-4000-8000-000000000002", finished: "00000000-0000-4000-8000-000000000001", at: now - 20 * 60_000,
+      automatic: { disabled: false, battery: false, at: now - 3 * 3600_000, changes: [
+        { kind: "app", program: "antigravity", name: "Antigravity", from: "2.41.1", to: "2.43.0", at: now - 3 * 3600_000 },
+      ] },
       entries: [
-        { kind: "cli", program: "claude", name: "Claude Code", version: "2.4.1", available: "2.4.1", state: "updated", reason: null, route: "Claude Code native", at: now - 20 * 60_000 },
+        { kind: "cli", program: "claude", name: "Claude Code", version: "2.4.1", available: "2.4.1", state: "updated", reason: null, route: "Claude Code native", at: now - 20 * 60_000, updated: { from: "2.4.0", to: "2.4.1", at: now - 20 * 60_000, automatic: false } },
         { kind: "cli", program: "codex", name: "Codex", version: "0.98.0", available: "0.99.1", state: "failed", reason: "npm ERR! network request to registry.npmjs.org failed; the previous version was kept", route: "npm", at: now - 21 * 60_000 },
         { kind: "cli", program: "dsh", name: "dsh", version: "1.6.0", available: null, state: "unsupported", reason: "Unrecognised installation channel; if bundled with DeepSeek Harness Desktop, update through the desktop application", route: null, at: now - 21 * 60_000 },
         { kind: "app", program: "claude", name: "Claude", version: "1.3.2", available: "1.3.4", state: "queued", reason: null, route: "Homebrew cask claude", open: true, at: null },
         { kind: "app", program: "codex", name: "ChatGPT", version: "1.2026.346", available: "1.2026.352", state: "waiting", reason: null, route: "Homebrew cask chatgpt", open: true, at: now - 20 * 60_000 },
-        { kind: "app", program: "antigravity", name: "Antigravity", version: "2.43.0", available: "2.43.0", state: "current", reason: null, route: "Homebrew cask antigravity", open: false, at: now - 20 * 60_000 },
+        { kind: "app", program: "antigravity", name: "Antigravity", version: "2.43.0", available: "2.43.0", state: "current", reason: null, route: "Homebrew cask antigravity", open: false, at: now - 20 * 60_000, updated: { from: "2.41.1", to: "2.43.0", at: now - 3 * 3600_000, automatic: true } },
         { kind: "app", program: "dsh", name: "DeepSeek Harness Uncensored", version: "2026.12.16.2", available: null, state: "unsupported", reason: "Unrecognised DeepSeek Harness build; update it from its own source", route: null, open: false, at: now - 20 * 60_000 },
       ],
     },
