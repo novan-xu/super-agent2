@@ -5922,3 +5922,13 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Running Git first and deleting the rest, as the issue suggested, keeps the loss through junctions.
   Treating a surviving work record as proof of ownership would also have deleted folders left behind before this change, which the owner wants to confirm first, so those are reported and left alone.
   Posting every failure to the brain would start a turn for something the hub retries by itself.
+
+## 2026-12-24 — A wrapped draft takes its own composer row (#756)
+
+- **Chosen** — A draft that wraps in the single-row composer, on a composer up to 560 px wide, moves the editor to a full-width row with attach, the model pill and send below it.
+  It stays there until the draft is sent or cleared, or the composer's width changes.
+  A composer so narrow that the row leaves the editor under 48 px uses two rows even when empty.
+- **Why** — The model pill left the draft 59 to 130 px on phones, about 110 px in the default two-pane desktop layout and 11 px in the narrowest split pane.
+  The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
+- **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
+  Returning to one row as soon as the text fits again would move the controls while the owner edits.
