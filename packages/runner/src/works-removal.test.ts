@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { type ProcessRunner, runProcess } from "./git.js";
 import { removalDelays, removeTree } from "./removals.js";
 import { events, git, home, kinds, programs, repository, scratch, start, task, writingTask } from "./testing/works.js";
-import { workPaths } from "./workplace.js";
+import { withClone, workPaths } from "./workplace.js";
 import type { Works, WorksOptions } from "./works.js";
 
 const remove = (ticket: number) => ({ type: "work.stop", ticket, save: false, remove: true, reportCleanup: true }) as const;
@@ -127,6 +127,25 @@ describe("removing a worktree", () => {
     expect(events(84).at(-1)?.event).toMatchObject({ kind: "cleanup", state: "reused", path });
     expect(existsSync(join(path, "README.md"))).toBe(true);
     expect(works.held().map((work) => work.ticket)).toEqual([85]);
+  });
+
+  it("leaves the folder to a new attempt of the same ticket that began while the removal waited", async () => {
+    const { worktree } = projects();
+    let reached: () => void = () => undefined;
+    let open: () => void = () => undefined;
+    const waiting = new Promise<void>((resolve) => { reached = resolve; });
+    const gate = new Promise<void>((resolve) => { open = resolve; });
+    const works = await prepared(89);
+    const blocked = withClone(projects().clone, () => { reached(); return gate; });
+    await waiting;
+    works.receive(remove(89));
+    works.receive({ type: "work.start", task: task(89, { attempt: 2 }) });
+    open();
+    await blocked;
+    await works.idle();
+    expect(existsSync(join(worktree(89), "README.md"))).toBe(true);
+    expect(works.held()).toMatchObject([{ ticket: 89, attempt: 2, live: true }]);
+    expect(kinds(89)).not.toContain("phase:removed");
   });
 
   it("leaves a folder alone that took the place of its leftover", async () => {

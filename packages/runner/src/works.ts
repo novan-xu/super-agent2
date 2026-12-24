@@ -2002,7 +2002,7 @@ ${output}` },
       };
       const reused = (movedOn: boolean) => {
         const sharing = [...works.values()].filter((other) => other !== work && samePath(other.paths.worktree, worktree));
-        return sharing.some((other) => other.record.ticket > ticket) || (movedOn && sharing.length > 0);
+        return sharing.some((other) => other.record.ticket >= ticket) || (movedOn && sharing.length > 0);
       };
       let outcome;
       try {
@@ -2021,6 +2021,7 @@ ${output}` },
         return;
       }
       if (outcome === "reused") {
+        if (works.get(ticket) !== work) return;
         log(`Left the worktree at ${worktree} in place, since another ticket works in it now`);
         report("reused", "Another ticket works in this folder now");
       } else emit(work, {
