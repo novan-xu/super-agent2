@@ -621,7 +621,7 @@ describe("light tasks", () => {
     expect((await stop.call("stop_ticket", args)).isError).toBe(false);
     stop.finish();
     expect(hub.tickets.get(ticket.id)?.state).toBe("stopped");
-    expect(run.sent).toContainEqual({ type: "work.stop", ticket: ticket.id, save: false, remove: true });
+    expect(run.sent).toContainEqual({ type: "work.stop", ticket: ticket.id, save: false, remove: true, reportCleanup: true });
     expect(entries(topic).filter((entry) => entry.kind === "notice")).toMatchObject([{ text: "任务「写一封邮件」已停止。" }]);
   });
 

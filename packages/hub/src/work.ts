@@ -102,6 +102,7 @@ export interface WorkServiceOptions {
   readonly larkOutput?: (ticket: number, node: string, text: string) => Extract<WorkEvent, { kind: "flow.node" }>;
   readonly flowPlan?: (ticket: number) => TaskAssignment["flow"];
   readonly flowEvent?: (ticket: Ticket, attempt: number, event: Extract<WorkEvent, { kind: "flow.node" | "flow.approval" | "flow.artifacts" | "flow.proposals" }>) => (() => void) | undefined;
+  readonly cleanupFailed?: (ticket: Ticket, machine: string, event: Extract<WorkEvent, { kind: "cleanup" }>) => (() => void) | undefined;
   readonly projectEdits?: (ticket: number) => TaskAssignment["edits"];
   readonly branchSuffix?: () => string;
   readonly report?: (report: FailureReport) => void;
@@ -114,6 +115,8 @@ export interface WorkServiceOptions {
 }
 
 export const defaultProviderRetry = 30_000;
+
+export const removalRetryMinutes: readonly number[] = [1, 10, 60];
 
 
 export interface GuidedRound {
@@ -288,6 +291,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const files = options.files ?? createTicketFiles(options.database);
   const removalsSent = new Set<string>();
   const savesSent = new Set<string>();
+  const failedRemovals = new Map<string, { readonly machine: string; readonly ticket: number; readonly failures: number; readonly due: number | null }>();
   const fetching = new Map<number, Fetching>();
   const articleFetches = new Map<number, { readonly attempt: number; readonly controller: AbortController }>();
   const agentWring = options.extraMcp?.find((server) => server.name.toLowerCase() === "agent_wring");
@@ -350,6 +354,9 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const insertEvent = connection.prepare("INSERT OR IGNORE INTO ticket_work_events (ticket_id, attempt, seq, at, event, received_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectEvents = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND id > ? ORDER BY id LIMIT ?");
   const selectRecent = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND attempt = ? ORDER BY id DESC LIMIT ?");
+  const selectCleanupFailure = connection.prepare(
+    "SELECT 1 FROM ticket_work_events e JOIN ticket_attempts a ON a.ticket_id = e.ticket_id AND a.attempt = e.attempt WHERE e.ticket_id = ? AND a.machine = ? AND json_extract(e.event, '$.kind') = 'cleanup' AND json_extract(e.event, '$.state') = 'failed' LIMIT 1",
+  );
   const selectHandedBack = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND attempt = ? AND json_extract(event, '$.kind') = 'delivered' ORDER BY seq DESC LIMIT 1");
 
   const attemptOf = (ticket: number, attempt: number): Attempt | undefined => {
@@ -410,6 +417,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         if (output !== "") {
           parts.push(`${output}\n`);
         }
+      } else if (event.kind === "cleanup") {
+        parts.push(`\n[cleanup ${event.state}] ${event.path}: ${event.reason}\n`);
       } else if (event.kind === "phase" || event.kind === "failed" || event.kind === "unavailable") {
         parts.push(`\n[${event.kind === "phase" ? event.phase : event.kind}] ${event.kind === "phase" ? event.detail : event.reason}\n`);
       }
@@ -805,13 +814,37 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
 
   const machinesOf = (ticket: number): string[] => selectMachines.all(ticket).map((row) => z.object({ machine: z.string() }).parse(row).machine);
 
+  const sendRemoval = (machine: string, ticket: number, keep = false): boolean =>
+    send(machine, { type: "work.stop", ticket, save: keep, remove: true, reportCleanup: true });
+
+  const removalFailed = (machine: string, ticket: number) => {
+    const key = `${machine}:${ticket}`;
+    const failures = (failedRemovals.get(key)?.failures ?? 0) + 1;
+    const minutes = removalRetryMinutes[failures - 1];
+    failedRemovals.set(key, { machine, ticket, failures, due: minutes === undefined ? null : clock.now() + minutes * 60_000 });
+  };
+
+  const retryRemovals = () => {
+    for (const [key, entry] of [...failedRemovals]) {
+      if (entry.due === null || entry.due > clock.now()) continue;
+      const ticket = tickets.get(entry.ticket);
+      const wanted = ticket !== undefined && (isFinal(ticket) ? !keepsFolder(ticket) : latestOf(entry.ticket)?.machine !== entry.machine);
+      if (!wanted) {
+        failedRemovals.delete(key);
+        continue;
+      }
+      failedRemovals.set(key, { ...entry, due: null });
+      sendRemoval(entry.machine, entry.ticket);
+    }
+  };
+
   const removeEverywhere = (ticket: Ticket) => {
     for (const machine of machinesOf(ticket.id)) {
       const key = `${machine}:${ticketReference(ticket)}`;
       if (removalsSent.has(key)) {
         continue;
       }
-      if (send(machine, { type: "work.stop", ticket: ticket.id, save: false, remove: true })) {
+      if (sendRemoval(machine, ticket.id)) {
         removalsSent.add(key);
       }
     }
@@ -931,8 +964,10 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       passing.record?.(number);
       writes.touched(ticket.id);
     }, turn);
+    removalsSent.delete(`${machine}:${ticketReference(ticket)}`);
+    failedRemovals.delete(`${machine}:${ticket.id}`);
     if (moving) {
-      if (send(previous.machine, { type: "work.stop", ticket: ticket.id, save: true, remove: true })) {
+      if (sendRemoval(previous.machine, ticket.id, true)) {
         removalsSent.add(`${previous.machine}:${ticketReference(ticket)}`);
       } else if (handover) {
         updateHandover.run(ticket.id);
@@ -1282,6 +1317,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     let fetchFiles: "runner" | "article" | undefined;
     let runnerHandback: DeliveredEvent | undefined;
     let publish: (() => void) | undefined;
+    const firstCleanupFailure = event.kind === "cleanup" && event.state === "failed" && selectCleanupFailure.get(attempt.ticket_id, machine) === undefined;
     let id = 0;
     ((): void => {
       id = Number(insertEvent.run(attempt.ticket_id, attempt.attempt, message.seq, message.at, JSON.stringify(event), receivedAt).lastInsertRowid);
@@ -1322,6 +1358,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
             writes.touched(attempt.ticket_id);
           }
           return;
+        case "cleanup": {
+          const ticket = firstCleanupFailure ? writes.get(attempt.ticket_id) : undefined;
+          if (ticket !== undefined) publish = options.cleanupFailed?.(ticket, machine, event);
+          return;
+        }
         case "session":
           updateSession.run(event.session, attempt.ticket_id, attempt.attempt);
           writes.touched(attempt.ticket_id);
@@ -1463,6 +1504,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       publish?.();
       const stored: StoredWorkEvent = { id, ticket: attempt.ticket_id, attempt: attempt.attempt, seq: message.seq, at: message.at, event };
       announce(stored);
+      if (event.kind === "cleanup" && event.state === "failed") {
+        removalFailed(machine, attempt.ticket_id);
+      } else if (event.kind === "cleanup" || (event.kind === "phase" && event.phase === "removed")) {
+        failedRemovals.delete(`${machine}:${attempt.ticket_id}`);
+      }
       if (unavailable !== undefined) {
         messages.undelivered(attempt.ticket_id, unavailable.unsent);
         options.defaults?.markUnavailable(attempt.engine, unavailable.reason, unavailable.until, unavailable.category, attempt.model);
@@ -1630,12 +1676,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         continue;
       }
       if (ticket === undefined || row === undefined || row.machine !== machine || isFinal(ticket)) {
-        send(machine, { type: "work.stop", ticket: work.ticket, save: false, remove: true });
+        sendRemoval(machine, work.ticket);
         continue;
       }
       if (latest === undefined || latest.attempt !== row.attempt) {
         if (latest !== undefined && latest.machine !== machine) {
-          send(machine, { type: "work.stop", ticket: work.ticket, save: false, remove: true });
+          sendRemoval(machine, work.ticket);
         } else if (work.live) {
           send(machine, { type: "work.stop", ticket: work.ticket, save: false, remove: false });
         }
@@ -2149,6 +2195,9 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       for (const row of rows) {
         tickets.change((writes) => writes.touched(row.ticket_id));
       }
+      for (const [key, entry] of [...failedRemovals]) {
+        if (entry.machine === machine) failedRemovals.delete(key);
+      }
       for (const sent of [removalsSent, savesSent]) {
         for (const key of [...sent]) {
           if (key.startsWith(`${machine}:`)) {
@@ -2319,6 +2368,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         stopTicker = ticker(() => {
           drain();
           silence.check();
+          retryRemovals();
           if (options.defaults !== undefined) dispatch();
         });
       }

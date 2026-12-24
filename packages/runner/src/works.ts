@@ -90,7 +90,8 @@ import { replaceFile } from "./replace-file.js";
 import { screenshotTransferFolder, stageScreenshots } from "./screenshots.js";
 import { artifactsVariable, requiredCheckout, type StorageSelection, ticketArtifacts } from "./storage.js";
 import { boundaryNote, cachedSandboxProbe, localWriteRoots, type SandboxProbe, writeEnforcement } from "./write-boundary.js";
-import { currentBranch, folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
+import { currentBranch, folderState, gitHubRemote, pathsInProjects, prepareWorktree, type RemoteUrl, removeWorktree, samePath, saveWork, taskFolderInProjects, trackingRemote, withRepository, type WorkPaths, workPaths } from "./workplace.js";
+import { createRemovals } from "./removals.js";
 import { withFlowBuiltins } from "./distillation.js";
 import { expandModules } from "./modules.js";
 import { advanceFlow, decideApproval, type FlowPlace, FlowRunState, flowExpectedOutputs, initialFlowState } from "./flow-engine.js";
@@ -150,6 +151,7 @@ export interface WorksOptions {
   readonly runCommand?: CommandRunner;
   readonly probeTimeout?: number;
   readonly probeSandbox?: SandboxProbe;
+  readonly deleteTree?: (path: string) => Promise<void>;
 }
 
 export interface Works {
@@ -310,6 +312,7 @@ export function createWorks(options: WorksOptions): Works {
   const run = options.run ?? runProcess;
   const probeSandbox = options.probeSandbox ?? cachedSandboxProbe(options.home, run);
   const remote = options.remote ?? gitHubRemote;
+  const removals = createRemovals(options.home, options.deleteTree);
   const gh = find("gh") ?? "gh";
   const shims = shimFolder(options.home);
   const clean = withoutCredentials(options.environment);
@@ -1331,7 +1334,7 @@ export function createWorks(options: WorksOptions): Works {
     const git = gitFor(task, work.paths.shared);
     let prepared;
     try {
-      prepared = await preparing(work, () => prepareWorktree(git, remote, task.repository, task.branch, work.paths, task.integrationBranch));
+      prepared = await preparing(work, () => prepareWorktree(git, remote, task.repository, task.branch, work.paths, removals, task.integrationBranch));
     } catch (error) {
       await end(work, { kind: "failed", failure: "prepare", reason: messageOf(error) });
       return;
@@ -1537,7 +1540,7 @@ ${output}` },
         await learnIdentity(credentialed).catch(() => undefined);
         if (work.stopping) return;
         const wanted = task.checkout;
-        const checkout = await preparing(work, () => prepareCheckout(gitFor(credentialed, work.paths.shared), remote, wanted, work.paths));
+        const checkout = await preparing(work, () => prepareCheckout(gitFor(credentialed, work.paths.shared), remote, wanted, work.paths, removals));
         if (work.assignment !== task || work.stopping) {
           return;
         }
@@ -1941,7 +1944,7 @@ ${output}` },
     return next;
   };
 
-  const stop = async (ticket: number, keep: boolean, remove: boolean) => {
+  const stop = async (ticket: number, keep: boolean, remove: boolean, reportCleanup: boolean) => {
     const work = works.get(ticket);
     if (work === undefined) {
       return;
@@ -1993,6 +1996,15 @@ ${output}` },
       }
     } else if (remove) {
       const git = task === undefined ? createGit(run, mergeEnvironment(clean, {}), find("git") ?? "git") : gitFor(task, work.paths.shared);
+      const { worktree } = work.paths;
+      const report = (state: "failed" | "reused", reason: string) => {
+        if (reportCleanup) emit(work, { kind: "cleanup", state, path: worktree, reason });
+      };
+      const reused = (movedOn: boolean) => {
+        const sharing = [...works.values()].filter((other) => other !== work && samePath(other.paths.worktree, worktree));
+        return sharing.some((other) => other.record.ticket >= ticket) || (movedOn && sharing.length > 0);
+      };
+      let outcome;
       try {
         if (work.record.kind === "code" && work.record.workspace != null) {
           mkdirSync(workspaceFolder, { recursive: true });
@@ -2001,12 +2013,18 @@ ${output}` },
           writeFileSync(`${file}.new`, content);
           replaceFile(`${file}.new`, file, content);
         }
-        await removeWorktree(git, work.record.branch, work.paths);
+        outcome = await removeWorktree(git, work.record.branch, work.paths, removals, reused);
+        if (outcome === "removed" && work.record.kind === "task" && work.record.folder === null) await removals.delete(join(work.paths.folder, "scratch"));
       } catch (error) {
-        log(`Could not remove the worktree at ${work.paths.worktree}: ${messageOf(error)}`);
+        log(`Could not remove the worktree at ${worktree}: ${messageOf(error)}`);
+        report("failed", messageOf(error));
         return;
       }
-      emit(work, {
+      if (outcome === "reused") {
+        if (works.get(ticket) !== work) return;
+        log(`Left the worktree at ${worktree} in place, since another ticket works in it now`);
+        report("reused", "Another ticket works in this folder now");
+      } else emit(work, {
         kind: "phase",
         phase: "removed",
         detail: work.record.kind === "task" ? `Removed the scratch folder${work.record.repository === "" ? "" : ` and the checkout ${work.paths.worktree}`}` : `Removed the worktree ${work.paths.worktree}`,
@@ -2101,7 +2119,7 @@ ${output}` },
           return;
         case "work.stop": {
           const work = works.get(incoming.ticket);
-          const pending = stop(incoming.ticket, incoming.save, incoming.remove);
+          const pending = stop(incoming.ticket, incoming.save, incoming.remove, incoming.reportCleanup === true);
           if (work?.task?.phoneSerial || work?.assignment?.phoneSerial) {
             stoppingPhone = pending;
             const clear = () => { if (stoppingPhone === pending) stoppingPhone = undefined; };

@@ -108,6 +108,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("settled") }),
   z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional() }),
   z.object({ kind: z.literal("stopped"), saved: z.boolean(), detail: z.string() }),
+  z.object({ kind: z.literal("cleanup"), state: z.enum(["failed", "reused"]), path: z.string(), reason: z.string() }),
   FlowNodeEvent,
   FlowArtifactsEvent,
   FlowApprovalEvent,
@@ -334,6 +335,7 @@ export const StopWork = z.object({
   ticket: Ticket,
   save: z.boolean(),
   remove: z.boolean(),
+  reportCleanup: z.literal(true).optional(),
 });
 export type StopWork = z.infer<typeof StopWork>;
 

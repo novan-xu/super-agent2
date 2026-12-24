@@ -468,8 +468,8 @@ describe("giving up a stuck chain", () => {
     await settled(running);
     const done = current(running, repair.id);
     expect(done).toMatchObject({ state: "merged" });
-    expect(stops(sent, repair.id).filter((stop) => stop.remove)).toEqual([{ type: "work.stop", ticket: repair.id, save: false, remove: true }]);
-    expect(stops(sent, chain.id).filter((stop) => stop.remove)).toEqual([{ type: "work.stop", ticket: chain.id, save: false, remove: true }]);
+    expect(stops(sent, repair.id).filter((stop) => stop.remove)).toEqual([{ type: "work.stop", ticket: repair.id, save: false, remove: true, reportCleanup: true }]);
+    expect(stops(sent, chain.id).filter((stop) => stop.remove)).toEqual([{ type: "work.stop", ticket: chain.id, save: false, remove: true, reportCleanup: true }]);
 
     const mergeCommit = done.verification?.mergeCommit ?? done.pullRequests.at(-1)?.mergeCommit ?? "";
     expect(mergeCommit).not.toBe("");

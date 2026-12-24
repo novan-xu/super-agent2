@@ -631,6 +631,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         deliver: told.deliver,
         workerQuestions,
         announceQuestion: told.announceEntry,
+        cleanupFailed: (ticket, machine, event) => {
+          if (ticket.conversation === null || ticket.directDelivery !== undefined) return undefined;
+          const notice = `cleanup-failed-${ticket.id}-${machine}`;
+          conversations.writePromptNotice(notice, ticket.conversation, text("notice.cleanupFailed", { ticket: ticket.code, machine, path: event.path }));
+          return () => conversations.publishPromptNotice(notice);
+        },
         larkOutput: (ticket, node, body) => handOffLark(ticket, node, body, flowRuns.plan(ticket), environment.HUB_LARK_INBOX, environment.HUB_PUBLIC_URL),
         flowPlan: (ticket) => flowRuns.plan(ticket),
         projectEdits: (ticket) => proposals.edits(ticket),
