@@ -1454,6 +1454,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
     if (radii.join(" ") !== "22px 22px 22px 22px") throw new Error(`The single-row composer is not a symmetric pill (${radii.join(" ")})`);
   };
   await singleRow();
+  await checkWrappedPhoneDraft(page, composer, field, singleRow);
   await destination.click();
   await page.getByRole("menuitemradio", { name: "新话题" }).click();
   if (await destination.textContent() !== "新话题") throw new Error("Picking a new topic did not change the phone destination");
@@ -1479,6 +1480,29 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   await composer.locator(".composer-send").click();
   await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>(".conv-main form.composer textarea")?.value === "");
   await singleRow();
+}
+
+async function checkWrappedPhoneDraft(page: Page, composer: Locator, field: Locator, singleRow: () => Promise<void>): Promise<void> {
+  const original = page.viewportSize()!;
+  for (const width of [320, 360, 393, 420]) {
+    await page.setViewportSize({ width, height: original.height });
+    await field.fill("手机端的输入框不应该被模型选择挤成一条窄列，换行以后要占满整个输入区域");
+    const problem = await composer.evaluate(async (form) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await Promise.all(form.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+      const style = getComputedStyle(form);
+      const inner = form.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const editor = form.querySelector("textarea")!.getBoundingClientRect();
+      if (editor.width < inner - 1) return `the editor is ${editor.width.toFixed(1)}px of ${inner.toFixed(1)}px`;
+      const beside = [...form.querySelectorAll(".composer-button, .brain-pill, .composer-action")]
+        .filter((control) => control.getClientRects().length > 0 && control.getBoundingClientRect().top < editor.bottom - 0.5);
+      return beside.length === 0 ? "" : `${beside.map((control) => control.className).join(", ")} overlaps the editor`;
+    });
+    if (problem !== "") throw new Error(`A wrapped draft does not fill the phone composer at ${width}px: ${problem}`);
+    await field.fill("");
+    await singleRow();
+  }
+  await page.setViewportSize(original);
 }
 
 async function checkPhoneNavigation(page: Page, fixture: LayoutFixture): Promise<void> {
@@ -3063,6 +3087,14 @@ async function checkShellRows(browser: Browser, url: string, fixture: LayoutFixt
     const composer = code.locator(".conv-main .composer");
     await composer.locator(".composer-stop").waitFor();
     problems.push(...(await page.evaluate(composerProblems)).map((problem) => `${paneWidth.toFixed(0)}px pane, stop shown: ${problem}`));
+    const field = composer.locator("textarea");
+    await field.fill("窄分栏里换行的草稿不能比旁边的模型选择还窄");
+    await composer.locator(".brain-pill").waitFor();
+    const editorWidth = (await field.boundingBox())!.width;
+    const pillWidth = (await composer.locator(".brain-pill").boundingBox())!.width;
+    if (editorWidth < pillWidth) problems.push(`A wrapped draft in the ${paneWidth.toFixed(0)}px pane is ${editorWidth.toFixed(1)}px wide beside a ${pillWidth.toFixed(1)}px model pill`);
+    problems.push(...(await page.evaluate(composerProblems)).map((problem) => `${paneWidth.toFixed(0)}px pane, wrapped draft: ${problem}`));
+    await field.fill("");
     await composer.locator('input[type="file"]').setInputFiles([
       { name: "greenhouse-north.png", mimeType: "image/png", buffer: tinyPng },
       { name: "greenhouse-south.png", mimeType: "image/png", buffer: tinyPng },

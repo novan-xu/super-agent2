@@ -221,6 +221,7 @@
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
+  transition-property: none;
 
   unicode-bidi: plaintext;
 }
@@ -236,6 +237,39 @@
 
 .composer[data-rows-resizing] > .composer-input-label {
   align-self: start;
+}
+
+.composer[data-compact][data-stacked] {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  row-gap: 4px;
+  border-radius: var(--openbot-radius-card);
+}
+
+.composer[data-compact][data-stacked] .composer-input-label {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.composer[data-compact][data-stacked] .composer-editor-surface {
+  padding: 6px 8px 4px;
+}
+
+.composer[data-compact][data-stacked] .composer-toolbar > .composer-button {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.composer[data-compact][data-stacked] .composer-toolbar > .composer-primary-actions {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: end;
+}
+
+.composer[data-stacked][data-rows-resizing] > .composer-input-label {
+  min-height: 0;
+  max-height: 100%;
+  overflow: hidden;
 }
 
 .composer-attachments {

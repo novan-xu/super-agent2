@@ -66,7 +66,6 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   const [draft, setDraft] = useState(() => { try { return remoteName() === undefined ? localStorage.getItem("transfer.draft") ?? "" : ""; } catch { return ""; } });
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
-  const field = useRef<HTMLTextAreaElement>(null);
   const rows = useComposerRows("transfer");
   const picker = useRef<HTMLDialogElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -86,11 +85,9 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
       older.current = null;
     } else if (following.current) element.scrollTop = element.scrollHeight;
   }, [items]);
-  useLayoutEffect(() => {
-    const element = field.current;
-    if (element !== null) { element.style.height = "auto"; element.style.height = `${element.scrollHeight}px`; }
-  }, [draft]);
   const attaching = useAttachments("transfer", uploadApi);
+  const compact = attaching.items.length === 0;
+  useLayoutEffect(() => { rows.fit(); }, [compact, deviceTransfer, draft]);
   const load = useCallback(async (before?: number) => {
     try {
       const response = await fetch(appPath(`/api/transfer${before === undefined ? "" : `?before=${before}`}`), { cache: "no-store" });
@@ -140,9 +137,9 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
       </div>
     </div>
     <div className="transfer-error">{error === "" ? null : <p className="field-err" role="alert">{error}</p>}</div>
-    {deviceTransfer ? <div className="composer-wrap"><form ref={rows.form} className="composer" data-compact={attaching.items.length === 0 ? "true" : undefined} data-has-attachments={attaching.items.length > 0 ? "" : undefined} onSubmit={(event) => void send(event)} onDragOver={attaching.over} onDrop={attaching.drop}>
+    {deviceTransfer ? <div className="composer-wrap"><form ref={rows.form} className="composer" data-compact={compact ? "true" : undefined} data-has-attachments={compact ? undefined : ""} onSubmit={(event) => void send(event)} onDragOver={attaching.over} onDrop={attaching.drop}>
       <PendingList attaching={attaching} />
-      <label className="composer-input-label" ref={rows.label}><textarea ref={field} className="composer-editor-surface" rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => { setDraft(event.target.value); try { if (remoteName() === undefined) localStorage.setItem("transfer.draft", event.target.value); } catch {} }} /></label>
+      <label className="composer-input-label" ref={rows.label}><textarea className="composer-editor-surface" rows={1} aria-label={t("transfer.content")} value={draft} onPaste={attaching.paste} onChange={(event) => { setDraft(event.target.value); try { if (remoteName() === undefined) localStorage.setItem("transfer.draft", event.target.value); } catch {} }} /></label>
       <div className="composer-foot composer-toolbar"><AttachButton add={attaching.add} className="composer-button" /><span className="spacer" /><div className="composer-primary-actions"><button className="composer-action composer-send" type="submit" aria-label={t("transfer.send")} title={t("transfer.send")} aria-busy={sending || undefined} disabled={sending}>{sending ? <Spinner size="sm" /> : <Icon name="send" />}</button></div></div>
     </form></div> : null}
   </div>

@@ -1,9 +1,24 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 const ONE_ROW_MAX_PX = 40;
+const STACK_MAX_PX = 560;
+const MIN_ROW_EDITOR_PX = 48;
 
 function reducedMotion(): boolean {
   return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function fitComposer(form: HTMLFormElement, restack: boolean): void {
+  const field = form.querySelector("textarea");
+  if (field === null) return;
+  const width = form.offsetWidth;
+  if (field.value === "" || restack) form.removeAttribute("data-stacked");
+  field.style.height = "auto";
+  if (!form.hasAttribute("data-stacked") && form.hasAttribute("data-compact") && width > 0 && width <= STACK_MAX_PX
+    && (field.clientWidth < MIN_ROW_EDITOR_PX || field.value !== "" && field.scrollHeight > field.clientHeight + 1)) {
+    form.setAttribute("data-stacked", "");
+  }
+  field.style.height = `${field.scrollHeight}px`;
 }
 
 export function useComposerRows(key: string) {
@@ -11,6 +26,9 @@ export function useComposerRows(key: string) {
   const label = useRef<HTMLLabelElement>(null);
   const currentKey = useRef(key);
   currentKey.current = key;
+  const fit = useCallback(() => {
+    if (form.current !== null) fitComposer(form.current, false);
+  }, []);
   useEffect(() => {
     const element = form.current;
     const field = label.current;
@@ -18,8 +36,24 @@ export function useComposerRows(key: string) {
     let paintedHeight = 0;
     let paintedKey: string | undefined;
     let animation: Animation | undefined;
+    let formWidth = 0;
+    let labelWidth = 0;
+    let restack = false;
+    let frame = 0;
     const rows = new ResizeObserver(([entry]) => {
       if (entry === undefined) return;
+      const width = element.offsetWidth;
+      const resized = width > 0 && formWidth > 0 && width !== formWidth;
+      if (resized || width > 0 && entry.contentRect.width !== labelWidth) {
+        restack ||= resized;
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => {
+          fitComposer(element, restack);
+          restack = false;
+        });
+      }
+      if (width > 0) formWidth = width;
+      labelWidth = entry.contentRect.width;
       const from = animation ? element.getBoundingClientRect().height : paintedHeight;
       animation?.cancel();
       animation = undefined;
@@ -46,8 +80,9 @@ export function useComposerRows(key: string) {
     rows.observe(field);
     return () => {
       rows.disconnect();
+      cancelAnimationFrame(frame);
       animation?.cancel();
     };
   }, []);
-  return { form, label };
+  return { form, label, fit };
 }

@@ -382,6 +382,39 @@ describe("composer layout", () => {
     expect(sendButton().disabled).toBe(false);
   });
 
+  it("gives a wrapped draft its own row on a narrow composer until the draft is emptied", async () => {
+    let composerWidth = 360;
+    const sizes = [
+      [HTMLFormElement.prototype, "offsetWidth", () => composerWidth],
+      [HTMLTextAreaElement.prototype, "clientWidth", () => 120],
+      [HTMLTextAreaElement.prototype, "clientHeight", () => 28],
+      [HTMLTextAreaElement.prototype, "scrollHeight", function (this: HTMLTextAreaElement) { return this.value.includes("\n") ? 48 : 28; }],
+    ] as const;
+    for (const [target, name, get] of sizes) Object.defineProperty(target, name, { configurable: true, get });
+    try {
+      const send = vi.fn<Props["send"]>().mockResolvedValue(true);
+      const stacked = () => form().hasAttribute("data-stacked");
+      await render(vi.fn<Preview>(), send, { routing: undefined, draftKey: "topic:first", phone: true });
+      await type("One line");
+      expect(stacked()).toBe(false);
+      await type("First line\nSecond line");
+      expect(stacked()).toBe(true);
+      await type("First line");
+      expect(stacked()).toBe(true);
+      await type("");
+      expect(stacked()).toBe(false);
+      await type("First line\nSecond line");
+      await submit();
+      expect(field().value).toBe("");
+      expect(stacked()).toBe(false);
+      composerWidth = 700;
+      await type("First line\nSecond line");
+      expect(stacked()).toBe(false);
+    } finally {
+      for (const [target, name] of sizes) Reflect.deleteProperty(target, name);
+    }
+  });
+
   it("keeps the phone composer compact and saves the header's destination with the draft", async () => {
     const destinationSlot = document.createElement("header");
     const preview = vi.fn<Preview>().mockResolvedValue(proposal(first));

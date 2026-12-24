@@ -1705,7 +1705,10 @@ The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
 On desktop and tablet the composer is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
-On phones the attach, editor and send or stop controls share a row, with quotes and pending attachments above the pill.
+On phones the attach, editor, model pill and send or stop controls share a row while the draft is empty or fits on one line, with quotes and pending attachments above the pill.
+Once a draft wraps in that row on a composer up to 560 px wide, the editor takes a full-width row of its own, with attach at the left and the model pill and send or stop at the right of a second row.
+This follows the composer's own width, so phones and narrow panes behave alike, and a pane so narrow that the row leaves the editor under 48 px uses the two rows even when empty.
+The composer stays in two rows until the draft is sent or cleared, or its width changes, so it does not jump back and forth at the wrap point.
 The phone editor expands as text wraps and returns to one row after sending.
 While a phone keyboard is open for a conversation composer, the app fits the visual viewport and the composer meets its bottom edge.
 It rechecks the visible region through keyboard height changes and measures the shell's positioning origin so the header stays in view when the page pans.
