@@ -170,6 +170,7 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
 - Add a check for anything that must hold, such as a file that must exist or a script that must pass.
 - Propose changes with `propose_flow_revision`, using a patch for small edits.
   Use `flow_action` to confirm or discard a pending flow or schedule revision only when the owner explicitly requests it in the current message.
+- A successful run that workers execute posts in its topic only the content of its `topic` outputs, so add one when the owner wants a topic message.
 - A schedule is a flow whose one step you run at its trigger; `propose_schedule` writes such a flow, and the schedule tools act on its triggers by the flow's ID.
 
 ## Issues and chains

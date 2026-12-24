@@ -73,7 +73,7 @@ describe("a flow run on the runner", () => {
 
     works.receive({ type: "work.message", ticket: 70, attempt: 1, id: "approve-1", from: "owner", text: flowApprovalText(approval?.kind === "flow.approval" ? approval.id : "", { approved: true }) });
     await works.idle();
-    expect(await ended(70)).toMatchObject({ kind: "delivered", outcome: "done", text: "final report", files: [{ name: "send-file-file", size: 20 }] });
+    expect(await ended(70)).toMatchObject({ kind: "delivered", outcome: "done", text: "final report", topicFiles: ["flow-result.txt"], files: [{ name: "send-file-file", size: 20 }] });
     const states = events(70).flatMap(({ event }) => event.kind === "flow.node" ? [`${event.node}:${event.state}`] : []);
     expect(states).toEqual([
       "start:done", "draft:running", "draft:done", "polish:running", "polish:done", "pack:running", "pack:done", "verify:running", "verify:done", "review:waiting",

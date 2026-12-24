@@ -89,6 +89,27 @@ describe("the flow engine", () => {
     expect((await advance(result.state, given)).changes).toEqual([]);
   });
 
+  it("marks only topic output files as topic content and sends a shared port's text to the topic and Lark alike", async () => {
+    const brief = { name: "brief", kind: "text" } as const;
+    const site = { name: "site", kind: "file" } as const;
+    const given = plan({ definition: { title: "Report", graph: {
+      nodes: [
+        ...graph.nodes.slice(0, 3),
+        { id: "tell", kind: "output", title: "Tell", destination: { type: "topic" }, inputs: [brief] },
+        { id: "send", kind: "output", title: "Send", destination: { type: "lark" }, inputs: [brief] },
+        { id: "show", kind: "output", title: "Show", destination: { type: "topic" }, inputs: [site] },
+        { id: "keep", kind: "output", title: "Keep", destination: { type: "transfer" }, inputs: [site] },
+      ],
+      edges: [
+        ...["tell", "send"].map((node) => ({ from: { node: "brief", port: "brief" }, to: { node, port: "brief" } })),
+        ...["show", "keep"].map((node) => ({ from: { node: "site", port: "site" }, to: { node, port: "site" } })),
+      ],
+    } } });
+    const result = await advance(initialFlowState(given, place), given);
+    expect(result.step).toMatchObject({ kind: "finished", text: "Three floors.", files: ["show-site-site.txt", "keep-site-site.txt"], topicFiles: ["show-site-site.txt"] });
+    expect(result.changes).toContainEqual({ node: "send", state: "running", larkText: "Three floors." });
+  });
+
   it("passes a relayed value to both destinations and reports the wire preview without creating a relay artifact", async () => {
     const port = { name: "brief", kind: "text" } as const;
     const given = plan({ definition: { title: "Relay", graph: {

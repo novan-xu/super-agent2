@@ -5897,3 +5897,11 @@ Assuming a valid account from the installed executable could route a job to a si
   The name alone cannot distinguish a DeepSeek release from WaterRun's separate application.
 - **Other options** — Adopting unmanaged installations into Homebrew would change their ownership and could select an unrelated cask.
   Driving the graphical updaters would require opening applications and interacting with their sessions.
+
+## 2026-12-23 — A successful flow run posts only its topic outputs (#754)
+
+- **Chosen** — A successful run posts the content of its `topic` outputs in the flow's topic and nothing when it has none.
+  The runner marks the files of those outputs, and the report with the step notes stays on the ticket.
+  A run that fails for good or is stopped adds the failure reason and the completed steps to its notice.
+- **Why** — The owner wants the flow definition to decide what a run says, and a failure has to be heard whether or not the flow defines a topic output.
+- **Other options** — Shorten the fixed notice, or let the hub guess the topic files from their names.

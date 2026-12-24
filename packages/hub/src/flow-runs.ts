@@ -3,6 +3,7 @@ import {
   flowUsesPhone,
   type FlowApprovalDecision,
   type FlowDefinition,
+  type FlowNode,
   type ModuleBundle,
   flowApprovalText,
   flowWorkerMachines,
@@ -20,6 +21,7 @@ import {
   isBrainFlow,
   isLocalProjectId,
 } from "@super-agent2/protocol";
+import { text } from "@super-agent2/catalog";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
@@ -61,6 +63,7 @@ export interface FlowRuns {
   decide(ticket: number, approval: string, decision: FlowApprovalDecision): FlowRun;
   active(flow: string): boolean;
   outcome(ticket: number): FlowRunOutcome | undefined;
+  endedDetail(ticket: Ticket): string | null;
 }
 
 export interface FlowRunOutcome {
@@ -71,6 +74,10 @@ export interface FlowRunOutcome {
 }
 
 const DeliveredText = z.object({ text: z.string().nullable() });
+
+const stepKinds: readonly FlowNode["kind"][] = ["agent", "script", "check", "approval", "module"];
+const endedReasonCharacters = 2000;
+const endedStepCharacters = 500;
 
 export function createFlowRuns({ database, clock, flows, tickets, machines, message, history, modules }: FlowRunOptions): FlowRuns {
   const { connection } = database;
@@ -239,6 +246,26 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       };
     },
     flowOf: (ticket) => rowOf(ticket)?.flow,
+    endedDetail: (ticket) => {
+      const row = rowOf(ticket.id);
+      const definition = row === undefined ? undefined : flows.revision(row.flow, row.revision)?.definition;
+      if (row === undefined || definition === undefined) return null;
+      const states: Record<string, FlowNodeState> = {};
+      const notes: Record<string, string> = {};
+      for (const earlier of chain(row)) {
+        const view = viewOf(earlier.ticket);
+        Object.assign(states, view.nodes);
+        Object.assign(notes, view.notes);
+      }
+      const done = definition.graph.nodes.filter((node) => stepKinds.includes(node.kind) && states[node.id] === "done")
+        .map((node) => notes[node.id] === undefined ? node.id : `${node.id}: ${notes[node.id]!.slice(0, endedStepCharacters)}`);
+      const reason = ticket.work?.state === "failed" ? ticket.work.reason : null;
+      const lines = [
+        ...(reason === null ? [] : [text("flows.run.endedReason", { reason: reason.slice(0, endedReasonCharacters) })]),
+        ...(done.length === 0 ? [] : [text("flows.run.endedSteps"), ...done]),
+      ];
+      return lines.length === 0 ? null : lines.join("\n");
+    },
     outcome: (ticket) => {
       const row = rowOf(ticket);
       const found = row === undefined ? undefined : tickets.get(ticket);

@@ -1455,6 +1455,9 @@ A failing script fails the run, and a failing check sends its output back to the
 An approval pauses the run, posts a notice in the flow's topic, sends a push notification, and shows the summary, the text inputs and up to four images of at most 512 KiB on the 流程 page.
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
+A successful run posts in the flow's topic only the text and files its `topic` outputs received, and posts nothing there when it has none.
+The runner names the files of `topic` outputs in `topicFiles` on its `delivered` event, and the step notes and run details stay on the ticket and the run.
+A run that fails for good or is stopped posts a notice with the failure reason and the steps completed so far.
 In a local project, project paths of inputs and outputs are relative to the flow's workstream folder, and a path that starts with `/` is relative to the project root, so a flow can read another workstream's shared definitions at `/01_EPS/00_rules/config/...` and write its own results in `02_outputs`.
 A local `source-write-back` output names a registered source and accepts one file or folder directly from an approval node.
 The owner sees the changed targets and byte sizes before approving the exact replacement contents for this run.

@@ -311,6 +311,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const tickets = createTicketService({
     database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id),
     ended: (ticket, end) => ticketEnded(ticket, end),
+    endedDetail: (ticket) => flowRuns.endedDetail(ticket),
     worked: (repository) => workStarted(repository),
   });
   adoptions = createLocalProjectAdoptions({
@@ -675,18 +676,21 @@ export async function startHub(options: HubOptions): Promise<Hub> {
               (part) => files.stagedPath(ticket.id, attempt, part), clock.now());
           }
           if (ticket.directDelivery === undefined) return () => { if (transfer) server?.transferChanged(); };
-          const entry = told.writeDelivery(ticket.conversation, {
-            ticket: ticket.id, title: ticket.title, report: article ? undefined : event.report,
-            text: article ? null : deliveredText(event),
+          const flowSuccess = flow !== undefined && event.outcome !== "failed";
+          const posted = flowSuccess ? delivered.filter((file) => event.topicFiles?.includes(file.name)) : delivered;
+          const postedText = article ? null : flowSuccess ? event.text : deliveredText(event);
+          const entry = flowSuccess && postedText === null && posted.length === 0 ? undefined : told.writeDelivery(ticket.conversation, {
+            ticket: ticket.id, title: ticket.title, report: article || flowSuccess ? undefined : event.report,
+            text: postedText,
             ...(ownerText === null || event.textZh === undefined ? {} : { textZh: ownerText }),
-            files: delivered.map(({ name, size }) => ({ name, size })), light: true, prompt: "",
+            files: posted.map(({ name, size }) => ({ name, size })), light: true, prompt: "",
           });
           return () => {
-            told.announceEntry(entry);
+            if (entry !== undefined) told.announceEntry(entry);
             if (transfer) server?.transferChanged();
             const topic = ticket.conversation === null ? undefined : told.get(ticket.conversation);
             if (flow !== undefined) push?.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, text("push.run.delivered"), flow, ticket.id));
-            else if (topic !== undefined) push?.notify(ticket.scheduleRun === undefined ? "lightTasks" : "schedules", lightPayload(ticket, event.textZh === undefined ? event.report.zh : ownerText ?? event.report.zh, topicAddress(topic, entry)));
+            else if (topic !== undefined && entry !== undefined) push?.notify(ticket.scheduleRun === undefined ? "lightTasks" : "schedules", lightPayload(ticket, event.textZh === undefined ? event.report.zh : ownerText ?? event.report.zh, topicAddress(topic, entry)));
           };
         },
         report: (report) => loop?.failed(report),
