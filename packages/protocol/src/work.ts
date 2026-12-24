@@ -97,6 +97,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
     text: z.string().nullable(),
     textZh: z.string().min(1).optional(),
     textFiles: TextFiles.optional(),
+    topicFiles: z.array(DeliveryFileName).optional(),
     files: z.array(DeliveredFile),
     report: GeneratedText,
     products: ArticleProducts.optional(),

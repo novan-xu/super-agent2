@@ -908,7 +908,7 @@ export function createWorks(options: WorksOptions): Works {
         save(work);
       }
       if (outcome.event.kind === "delivered" && step.proposals !== null) emit(work, { kind: "flow.proposals", proposals: step.proposals, workstream: work.record.local?.workstream?.path ?? null });
-      await end(work, outcome.event);
+      await end(work, outcome.event.kind === "delivered" ? { ...outcome.event, topicFiles: [...step.topicFiles, ...(textName === null ? [] : [textName])] } : outcome.event);
       return;
     }
     await end(work, { kind: "failed", failure: "task-failed", reason: outcome.problem });

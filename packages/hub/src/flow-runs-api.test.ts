@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, Refusal, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
+import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, Refusal, roundCap, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storeTopic } from "./conversations.js";
 import { handOffLark } from "./flow-lark.js";
@@ -9,6 +9,7 @@ import type { Hub } from "./hub.js";
 import { createPushDevice, receivePush } from "./push-device.js";
 import { generateVapidKeys } from "./push.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
+import { requestBrainTool } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
 import { defaultTopicArchiveMilliseconds } from "./topic-corrections.js";
 
@@ -96,7 +97,9 @@ function connectRunner(name = "mac", free = 2) {
     runner.receive({ type: "work.event", ticket, attempt, seq, at: clock.now(), event });
   };
   const assignments = () => sent.flatMap((item) => item.type === "work.task" ? [item.task] : []);
-  return { sent, show, assignments, slots: (available: number) => runner.receive({ type: "report", machine: report(available) }) };
+  const file = (ticket: number, attempt: number, name: string, content: string) =>
+    runner.receive({ type: "work.file.part", ticket, attempt, name, offset: 0, data: Buffer.from(content).toString("base64"), problem: null });
+  return { sent, show, file, assignments, slots: (available: number) => runner.receive({ type: "report", machine: report(available) }) };
 }
 
 function onMachine(machine: string): FlowGraph {
@@ -147,6 +150,62 @@ describe("flow runs", () => {
     expect(message.link).toBeUndefined();
     expect(handOffLark(run.ticket, "notify", "Report", plan, inbox).state).toBe("done");
     expect(readdirSync(inbox)).toEqual([file]);
+  });
+
+  const stepReport = { en: 'The flow "Letter" finished.\ndraft: Drafted the letter.', zh: "流程 Letter 运行完成。\ndraft: Drafted the letter." };
+  const stepDone = { kind: "flow.node", node: "draft", state: "done", note: "Drafted the letter." } as const;
+  const conversationOf = (ticket: number) => hub.conversations.entries(hub.tickets.get(ticket)!.conversation!);
+  const runSummary = { project: "local:rhino", run: "2026-12-23-letter", omitted: 0 };
+
+  it("posts only the topic output's content after a successful multi-step run and keeps the step notes", async () => {
+    const { show, file } = connectRunner();
+    const run = await startRun(confirmedFlow());
+    tickWork();
+    const before = conversationOf(run.ticket).length;
+    show(run.ticket, 1, stepDone);
+    show(run.ticket, 1, { kind: "flow.node", node: "check", state: "done" });
+    show(run.ticket, 1, {
+      kind: "delivered", text: "Dear gardener", topicFiles: ["flow-result.txt", "show-picture.png"], run: runSummary, report: stepReport,
+      files: [{ name: "show-picture.png", size: 3, mediaType: "image/png" }, { name: "send-letter.txt", size: 4, mediaType: "text/plain" }],
+    });
+    file(run.ticket, 1, "show-picture.png", "png");
+    file(run.ticket, 1, "send-letter.txt", "copy");
+    const posted = conversationOf(run.ticket).slice(before);
+    expect(posted).toMatchObject([{ kind: "delivery", text: "Dear gardener", report: null, files: [{ name: "show-picture.png", size: 3 }] }]);
+    expect(posted).toHaveLength(1);
+    expect(JSON.stringify(posted)).not.toContain("Drafted the letter");
+    expect(JSON.stringify(posted)).not.toContain("2026-12-23-letter");
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "delivered", report: stepReport });
+    expect(hub.flowRuns.run(run.ticket)?.notes.draft).toBe("Drafted the letter.");
+    expect(await requestBrainTool(hub, "read_ticket", { ticket: run.reference })).toMatchObject({ text: expect.stringContaining("draft: Drafted the letter.") });
+  });
+
+  it("posts nothing in the topic after a successful run with no topic output", async () => {
+    const silent: FlowGraph = { nodes: graph.nodes.filter((node) => node.id !== "tell"), edges: graph.edges.filter((edge) => edge.to.node !== "tell") };
+    const { show, file } = connectRunner();
+    const run = await startRun(confirmedFlow(silent));
+    tickWork();
+    const before = conversationOf(run.ticket);
+    show(run.ticket, 1, stepDone);
+    show(run.ticket, 1, { kind: "delivered", text: null, topicFiles: ["flow-result.txt"], run: runSummary, report: stepReport, files: [{ name: "send-letter.txt", size: 4, mediaType: "text/plain" }] });
+    file(run.ticket, 1, "send-letter.txt", "copy");
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "delivered", report: stepReport });
+    expect(conversationOf(run.ticket)).toEqual(before);
+  });
+
+  it("posts the failure reason and the completed steps when a run fails", async () => {
+    const { show } = connectRunner();
+    const run = await startRun(confirmedFlow());
+    tickWork();
+    hub.database.connection.prepare("UPDATE tickets SET round = ? WHERE id = ?").run(roundCap, run.ticket);
+    show(run.ticket, 1, stepDone);
+    show(run.ticket, 1, { kind: "flow.node", node: "check", state: "failed", note: "No greeting." });
+    show(run.ticket, 1, { kind: "failed", failure: "task-failed", reason: "Check check failed: No greeting." });
+    expect(hub.tickets.get(run.ticket)?.state).toBe("stopped");
+    expect(conversationOf(run.ticket).at(-1)).toMatchObject({
+      kind: "notice", ticket: run.ticket,
+      text: "任务「运行流程：Letter」未能完成。\n失败原因：Check check failed: No greeting.\n已完成的步骤：\ndraft: Drafted the letter.",
+    });
   });
 
   it("hands off only explicit Lark nodes once, even if the bot removes the file before a retry", async () => {

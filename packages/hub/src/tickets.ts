@@ -299,6 +299,7 @@ export interface TicketServiceOptions {
   readonly topicChanged?: (id: string) => void;
   readonly entryChanged?: (id: string) => void;
   readonly ended?: (ticket: Ticket, end: TicketEnd) => void;
+  readonly endedDetail?: (ticket: Ticket) => string | null;
   readonly worked?: (repository: string) => void;
 }
 
@@ -1344,8 +1345,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         }
         if (to === "stopped" && current.directDelivery !== undefined && current.conversation !== null) {
           const entry = `light-ended-${id}`;
+          const ended = text("notice.lightTaskEnded", { title: current.title.zh, reason: reason?.zh ?? text("notice.lightTaskStopped") });
+          const detail = options.endedDetail?.(current) ?? null;
           insertTaskNotice.run(entry, current.conversation, current.conversation,
-            JSON.stringify({ text: text("notice.lightTaskEnded", { title: current.title.zh, reason: reason?.zh ?? text("notice.lightTaskStopped") }) }), now);
+            JSON.stringify(detail === null ? { text: ended } : { text: `${ended}\n${detail}`, ticket: id }), now);
           changedEntries.push(entry);
         }
         if (finishedTicketStates.includes(to)) {

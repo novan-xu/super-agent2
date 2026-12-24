@@ -356,6 +356,8 @@ export const messages = {
   "flows.newerRevision": "有新的修订 {revision}",
   "flows.run.approvalNotice": "流程「{flow}」的运行在审批「{node}」处等你确认，请到流程页查看后批准或退回。",
   "flows.run.approvalPush": "「{node}」等你审批",
+  "flows.run.endedReason": "失败原因：{reason}",
+  "flows.run.endedSteps": "已完成的步骤：",
   "flows.trigger.skipped": "流程「{flow}」的触发「{trigger}」到点时，上一次运行还没结束，这次跳过了。",
   "flows.trigger.refused": "流程「{flow}」的触发「{trigger}」没能启动运行：{reason}",
   "flows.filter.triggers": "有触发器",

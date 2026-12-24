@@ -71,7 +71,7 @@ export type FlowStep =
   | { readonly kind: "agent"; readonly node: string; readonly prompt: string; readonly separate: boolean }
   | { readonly kind: "approval"; readonly id: string; readonly node: string; readonly title: string; readonly summary: string; readonly images: FlowPreviewImage[]; readonly writeBacks?: FlowApprovalEvent["writeBacks"] }
   | { readonly kind: "waiting" }
-  | { readonly kind: "finished"; readonly files: string[]; readonly text: string | null; readonly report: string; readonly proposals: DistilProposal[] | null }
+  | { readonly kind: "finished"; readonly files: string[]; readonly topicFiles: string[]; readonly text: string | null; readonly report: string; readonly proposals: DistilProposal[] | null }
   | { readonly kind: "failed"; readonly reason: string };
 
 export interface FlowAdvance {
@@ -379,7 +379,7 @@ function textOf(path: string | undefined): string | undefined {
   return readFileSync(path, "utf8").slice(0, 2000);
 }
 
-function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { kind: "output" }>, files: string[], texts: string[], proposals: DistilProposal[]): string | undefined {
+function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { kind: "output" }>, files: string[], topicFiles: string[], texts: string[], proposals: DistilProposal[]): string | undefined {
   const destination = node.destination;
   for (const port of node.inputs) {
     const source = inputPath(plan, place, node, port);
@@ -412,6 +412,7 @@ function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { 
       const name = destination.type === "project-path" && !isFolder ? basename(destination.path) : `${node.id}-${port.name}-${basename(file)}`.slice(0, 120);
       copyFileSync(file, join(place.output, name));
       if (!files.includes(name)) files.push(name);
+      if (destination.type === "topic" && !topicFiles.includes(name)) topicFiles.push(name);
     }
   }
   return undefined;
@@ -447,6 +448,7 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
   if (state.failed !== null) return { state, step: { kind: "failed", reason: state.failed }, changes };
   if (state.pending !== null) return { state, step: { kind: "waiting" }, changes };
   const files: string[] = [];
+  const topicFiles: string[] = [];
   const texts: string[] = [];
   const proposals: DistilProposal[] = [];
   const writeBackNodes = plan.definition.graph.nodes.flatMap((node) => node.kind === "output" && node.destination.type === "source-write-back" ? [{ node, source: node.destination.name, gate: writeBackGate(plan.definition.graph, node) }] : []);
@@ -474,7 +476,7 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
         state = { ...state, done: [...state.done, id] };
         continue;
       }
-      const problem = deliver(plan, place, node, files, texts, proposals);
+      const problem = deliver(plan, place, node, files, topicFiles, texts, proposals);
       if (problem !== undefined) {
         changes.push({ node: id, state: "failed", note: problem });
         return { state: { ...state, failed: problem }, step: { kind: "failed", reason: problem }, changes };
@@ -622,7 +624,7 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
   return {
     state,
     step: {
-      kind: "finished", files, text: texts.length === 0 ? null : texts.join("\n\n"), report: [`The flow ${JSON.stringify(plan.definition.title)} finished.`, ...reports].join("\n"),
+      kind: "finished", files, topicFiles, text: texts.length === 0 ? null : texts.join("\n\n"), report: [`The flow ${JSON.stringify(plan.definition.title)} finished.`, ...reports].join("\n"),
       proposals: plan.definition.graph.nodes.some((node) => node.kind === "output" && node.destination.type === "proposals") ? proposals.slice(0, 20) : null,
     },
     changes,
