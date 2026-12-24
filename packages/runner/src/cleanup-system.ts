@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { statfs } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -7,6 +8,7 @@ import { windowsPowerShell } from "@super-agent2/programs";
 import type { CleanupReport } from "@super-agent2/protocol";
 import type { Desktop } from "./cleanup-targets.js";
 import { findExecutable } from "./programs.js";
+import type { Removals } from "./removals.js";
 
 export interface Activity {
   processes: string;
@@ -49,7 +51,7 @@ export async function readActivity(platform: Desktop, read = probe): Promise<Act
   return { processes, open: (path) => files.has(privatePath(path).toLowerCase()) || processes.includes(path) };
 }
 
-export function systemCleanup(platform: NodeJS.Platform): CleanupSystem | undefined {
+export function systemCleanup(platform: NodeJS.Platform, removals: Removals): CleanupSystem | undefined {
   if (platform !== "darwin" && platform !== "win32") return undefined;
   const home = homedir();
   const run = async (tool: string, args: string[], cwd: string, env: NodeJS.ProcessEnv) => {
@@ -59,10 +61,9 @@ export function systemCleanup(platform: NodeJS.Platform): CleanupSystem | undefi
     if (platform === "win32" && tool === "pnpm" && /\.(?:cmd|bat)$/i.test(program)) {
       env.SA2_PNPM = program;
       env.SA2_STORE = args.at(-1);
-      await execute(windowsPowerShell(process.env), ["-NoProfile", "-NonInteractive", "-Command", "& $env:SA2_PNPM store prune --store-dir $env:SA2_STORE; exit $LASTEXITCODE"], options);
-    } else {
-      await execute(program, args, options);
+      return (await execute(windowsPowerShell(process.env), ["-NoProfile", "-NonInteractive", "-Command", "& $env:SA2_PNPM store prune --store-dir $env:SA2_STORE; exit $LASTEXITCODE"], options)).stdout;
     }
+    return (await execute(program, args, options)).stdout;
   };
   return {
     home, temp: privatePath(tmpdir()),
@@ -85,9 +86,15 @@ export function systemCleanup(platform: NodeJS.Platform): CleanupSystem | undefi
       }
     },
     removeWorktree: async (clone, path) => {
-      await run("git", ["-c", "core.fsmonitor=false", "worktree", "remove", "--", path], clone, {
+      const git = (cwd: string, ...args: string[]) => run("git", ["-c", "core.fsmonitor=false", ...args], cwd, {
         PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
       });
+      if (await git(path, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=none") !== "") throw new Error("The worktree has local changes");
+      if (existsSync(join((await git(path, "rev-parse", "--absolute-git-dir")).trim(), "locked"))) throw new Error("The worktree is locked");
+      removals.begin(path);
+      await removals.delete(path);
+      await git(clone, "worktree", "remove", "--", path);
+      removals.finish(path);
     },
   };
 }

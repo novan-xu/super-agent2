@@ -5905,3 +5905,20 @@ Assuming a valid account from the installed executable could route a job to a si
   A run that fails for good or is stopped adds the failure reason and the completed steps to its notice.
 - **Why** — The owner wants the flow definition to decide what a run says, and a failure has to be heard whether or not the flow defines a topic output.
 - **Other options** — Shorten the fixed notice, or let the hub guess the topic files from their names.
+
+## 2026-12-24 — The runner deletes worktrees itself and reports what it could not delete (#757)
+
+- **Chosen** — The runner deletes a worktree's files with its own walk, which removes links without following them, and only then runs `git worktree remove` for the registration.
+  The scheduled cleanup of retired folders does the same after checking for local changes and a lock.
+  A record of the path and the folder's file system identity is written before the deletion starts and marks a leftover as the runner's own.
+  A failed removal is a `cleanup` event on the ticket with one topic notice, and the hub asks again after 1, 10 and 60 minutes and on every reconnect.
+  A folder that a later ticket works in is left to it.
+  When no other ticket shares the folder, it is deleted even if the worker had switched it to another branch.
+- **Why** — Git for Windows 2.53 fails with "Directory not empty" on a dangling junction, which was reproduced with a single one.
+  A junction whose target Git deleted earlier in the same run dangles too, so an ordinary pnpm tree is enough.
+  The same Git version follows a junction that points outside the worktree, deletes the files there and reports success, so finishing the deletion only after Git fails would leave that loss in place.
+  A folder on another branch was previously left behind and reported as removed.
+  An older hub closes the link on an event it does not know, so the hub asks for the new event in each `work.stop`.
+- **Other options** — Running Git first and deleting the rest, as the issue suggested, keeps the loss through junctions.
+  Treating a surviving work record as proof of ownership would also have deleted folders left behind before this change, which the owner wants to confirm first, so those are reported and left alone.
+  Posting every failure to the brain would start a turn for something the hub retries by itself.

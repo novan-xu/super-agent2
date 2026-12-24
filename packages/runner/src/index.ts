@@ -7,6 +7,7 @@ export function speaks(version: number): boolean {
 }
 
 export { systemCleanup } from "./cleanup-system.js";
+export { createRemovals } from "./removals.js";
 export * from "./config.js";
 export * from "./install.js";
 export * from "./ledger.js";

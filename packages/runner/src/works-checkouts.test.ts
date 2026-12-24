@@ -231,8 +231,9 @@ describe("a worker on the runner", () => {
     expect(programs.handles).toHaveLength(1);
     expect(programs.last().options.workspace).toBe(join(managed, "t54"));
     expect(readFileSync(join(projects, "super-agent-sandbox", "README.md"), "utf8")).toContain("sandbox");
-    works.receive({ type: "work.stop", ticket: 53, save: false, remove: true });
+    works.receive({ type: "work.stop", ticket: 53, save: false, remove: true, reportCleanup: true });
     await works.idle();
+    expect(events(53).at(-1)?.event).toMatchObject({ kind: "cleanup", state: "failed", path: occupied, reason: expect.stringContaining("already occupied") });
     expect(readFileSync(join(occupied, "keep.txt"), "utf8")).toBe("owner file");
   });
 });

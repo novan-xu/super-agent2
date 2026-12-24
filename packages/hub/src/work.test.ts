@@ -378,13 +378,13 @@ describe("work for a started ticket", () => {
     work.begin(ticket);
     tickets.stop(ticket.id, { en: "Not needed", zh: "不需要了" });
     expect(current(ticket.id).work).toMatchObject({ state: "stopped", reason: "Not needed" });
-    expect(runners.of("work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true }]);
+    expect(runners.of("work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true, reportCleanup: true }]);
     const merged = working([30]);
     work.begin(merged);
     emit("pc", merged.id, 1, 1, { kind: "finished", pullRequest: 5, url: "u", report: { en: "Done", zh: "完成" } });
     expect(runners.of("work.stop").filter((message) => message.ticket === merged.id)).toEqual([]);
     tickets.move(merged.id, "merged");
-    expect(runners.of("work.stop").filter((message) => message.ticket === merged.id)).toEqual([{ type: "work.stop", ticket: merged.id, save: false, remove: true }]);
+    expect(runners.of("work.stop").filter((message) => message.ticket === merged.id)).toEqual([{ type: "work.stop", ticket: merged.id, save: false, remove: true, reportCleanup: true }]);
   });
 });
 
@@ -445,7 +445,7 @@ describe("work across restarts and lost connections", () => {
     tickets.stop(ticket.id, { en: "Not needed", zh: "不需要了" });
     expect(runners.of("work.stop")).toEqual([]);
     runners.connect("pc", 2, [{ ticket: ticket.id, attempt: 1, last: 3, live: true, ended: false }]);
-    expect(runners.of("work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true }]);
+    expect(runners.of("work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true, reportCleanup: true }]);
   });
 
   it("marks every running worker unreachable when the hub starts, until its runner says hello", () => {
@@ -481,7 +481,7 @@ describe("reassigning and trying again", () => {
     emit("pc", ticket.id, 1, 1, { kind: "session", session: "thread-1" });
     tickets.change((writes) => writes.choose(ticket.id, { machine: "mac", engine: "claude", model: "claude-opus-5-5", effort: "high", by: { machine: "owner", engine: "owner", model: "owner", effort: "owner" } }));
     work.reassign(current(ticket.id));
-    expect(runners.of("work.stop", "pc")).toEqual([{ type: "work.stop", ticket: ticket.id, save: true, remove: true }]);
+    expect(runners.of("work.stop", "pc")).toEqual([{ type: "work.stop", ticket: ticket.id, save: true, remove: true, reportCleanup: true }]);
     expect(runners.of("work.start", "mac")).toEqual([]);
     emit("pc", ticket.id, 1, 2, { kind: "stopped", saved: true, detail: "Pushed the branch" });
     const [start] = runners.of("work.start", "mac");
@@ -622,7 +622,7 @@ describe("work for a task ticket", () => {
     const stored = work.events(ticket.id).at(-1)?.event;
     expect(stored).toEqual({ kind: "delivered", text: "Hello, world.\n", files: [{ name: "notes.pdf", size: 4, mediaType: "application/pdf" }], report: { en: "Translated the notice", zh: "翻译了通知" } });
     expect(JSON.stringify(seen)).not.toContain(Buffer.from([1, 2, 3, 4]).toString("base64"));
-    expect(runners.of("work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true }]);
+    expect(runners.of("work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true, reportCleanup: true }]);
     expect(told).toEqual([]);
   });
 
@@ -1024,5 +1024,106 @@ describe("workstream queueing", () => {
     expect(runWorkstream("project")).toBeNull();
     expect(runWorkstream("eps")).toBe("eps");
     expect(workstreamsConflict("project", "eps")).toBe(true);
+  });
+});
+
+describe("a worktree that could not be removed", () => {
+  const minute = 60_000;
+  const failure = { kind: "cleanup", state: "failed", path: "C:\\worktrees\\t1", reason: "Directory not empty" } as const;
+  let tick: () => void;
+  let notices: string[];
+
+  beforeEach(() => {
+    work.close();
+    notices = [];
+    work = createWorkService({
+      database, clock, tickets, runners, credentials: testCredentials, branchSuffix: () => "beef",
+      cleanupFailed: (ticket, machine, event) => () => notices.push(`${ticket.id} ${machine} ${event.path}`),
+      ticker: (run) => {
+        tick = run;
+        return () => undefined;
+      },
+    });
+    work.resume();
+    runners.connect("pc", 2);
+  });
+
+  const removals = (machine = "pc") => runners.of("work.stop", machine).filter((message) => message.remove);
+  const advance = (minutes: number) => {
+    clock.advance(minutes * minute);
+    tick();
+  };
+
+  function ended(): Ticket {
+    const ticket = working();
+    work.begin(ticket);
+    tickets.move(ticket.id, "verifying");
+    tickets.move(ticket.id, "merged");
+    expect(removals()).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true, reportCleanup: true }]);
+    return ticket;
+  }
+
+  it("records the reason, tells the owner once and asks again a bounded number of times", () => {
+    const ticket = ended();
+    emit("pc", ticket.id, 1, 1, failure);
+    expect(work.events(ticket.id).at(-1)?.event).toEqual(failure);
+    expect(work.output(ticket.id)).toContain("Directory not empty");
+    expect(notices).toEqual([`${ticket.id} pc ${failure.path}`]);
+    tick();
+    expect(removals()).toHaveLength(1);
+    advance(1);
+    expect(removals()).toHaveLength(2);
+    advance(60);
+    expect(removals()).toHaveLength(2);
+    emit("pc", ticket.id, 1, 2, failure);
+    advance(10);
+    emit("pc", ticket.id, 1, 3, failure);
+    advance(60);
+    expect(removals()).toHaveLength(4);
+    emit("pc", ticket.id, 1, 4, failure);
+    advance(600);
+    expect(removals()).toHaveLength(4);
+    expect(notices).toHaveLength(1);
+
+    runners.drop("pc");
+    runners.connect("pc", 2, [{ ticket: ticket.id, attempt: 1, last: 4, live: false, ended: true }]);
+    expect(removals()).toHaveLength(5);
+    emit("pc", ticket.id, 1, 5, failure);
+    expect(notices).toHaveLength(1);
+    advance(1);
+    expect(removals()).toHaveLength(6);
+  });
+
+  it.each([
+    { kind: "phase", phase: "removed", detail: "Removed the worktree" },
+    { kind: "cleanup", state: "reused", path: failure.path, reason: "Another ticket works in this folder now" },
+  ] as const)("stops asking once the runner reports $kind", (settled) => {
+    const ticket = ended();
+    emit("pc", ticket.id, 1, 1, failure);
+    emit("pc", ticket.id, 1, 2, settled);
+    advance(600);
+    expect(removals()).toHaveLength(1);
+  });
+
+  it("asks the earlier machine again after a move, and no longer once the ticket is back there", () => {
+    runners.connect("mac", 2);
+    const ticket = working();
+    work.begin(ticket);
+    const move = (machine: string) => {
+      tickets.change((writes) => writes.choose(ticket.id, { machine, engine: "codex", model: "gpt-6-luna", effort: "low", by: { machine: "owner", engine: "owner", model: "owner", effort: "owner" } }));
+      work.reassign(current(ticket.id));
+    };
+    move("mac");
+    emit("pc", ticket.id, 1, 1, { kind: "stopped", saved: true, detail: "Pushed the branch" });
+    emit("pc", ticket.id, 1, 2, failure);
+    advance(1);
+    expect(removals().map((message) => message.save)).toEqual([true, false]);
+    emit("pc", ticket.id, 1, 3, failure);
+    move("pc");
+    advance(600);
+    expect(removals()).toHaveLength(2);
+    tickets.move(ticket.id, "verifying");
+    tickets.move(ticket.id, "merged");
+    expect(removals()).toHaveLength(3);
   });
 });
