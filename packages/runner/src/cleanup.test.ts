@@ -7,6 +7,7 @@ import { CleanupReport } from "@super-agent2/protocol";
 import { cleanCaches } from "./cleanup.js";
 import { createCleanup } from "./cleanup-schedule.js";
 import { readActivity, systemCleanup, type CleanupSystem } from "./cleanup-system.js";
+import { createRemovals } from "./removals.js";
 
 const hour = 3600000;
 const day = 24 * hour;
@@ -101,7 +102,7 @@ it("rechecks admission after awaiting the volume probe and excludes phones", asy
   cleanup.configure({});
   await cleanup.refresh();
   expect(cleanup.report().last).toBeUndefined();
-  expect(systemCleanup("android")).toBeUndefined();
+  expect(systemCleanup("android", createRemovals(home))).toBeUndefined();
 });
 
 it("indexes open macOS paths by ancestor and distinguishes sibling clones", async () => {
@@ -172,11 +173,17 @@ it("removes only a clean registered worktree without forcing away local edits", 
   git("worktree", "add", "--detach", clean);
   git("worktree", "add", "--detach", dirty);
   writeFileSync(join(dirty, "local"), "unsaved");
+  const kept = file("store/kept");
+  writeFileSync(join(clone, ".git", "info", "exclude"), "node_modules\n");
+  mkdirSync(join(clean, "node_modules"));
+  symlinkSync(dirname(kept), join(clean, "node_modules", "outside"), "junction");
+  symlinkSync(join(home, "missing"), join(clean, "node_modules", "dangling"), "junction");
   const desktop = process.platform === "win32" ? "win32" : "darwin";
-  system.removeWorktree = systemCleanup(desktop)!.removeWorktree;
+  system.removeWorktree = systemCleanup(desktop, createRemovals(home))!.removeWorktree;
   const targets = await cleanCaches(desktop, system, "weekly", at, projects, () => new Set([1, 2]));
   expect(targets.find((target) => target.name === "_agent")?.skipped).toContain("failed");
   expect(existsSync(clean)).toBe(false);
+  expect(existsSync(kept)).toBe(true);
   expect(existsSync(join(dirty, "local"))).toBe(true);
   expect(existsSync(join(clone, ".git"))).toBe(true);
 });

@@ -97,6 +97,18 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: {
           {item.reason === "" ? null : <span className="reason-raw">{item.reason}</span>}
         </div>
       );
+    case "cleanup":
+      return item.state === "failed" ? (
+        <div className="reason">
+          <strong>{text("timeline.cleanup.failed", { path: item.path })}</strong>
+          {item.reason === "" ? null : <span className="reason-raw">{item.reason}</span>}
+        </div>
+      ) : (
+        <div className="sysline">
+          <Icon name="check" />
+          <span>{text(`timeline.cleanup.${item.state}`, { path: item.path })}</span>
+        </div>
+      );
     case "stopped":
       return (
         <div className="sysline sysline--warn">

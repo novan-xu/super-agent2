@@ -33,7 +33,8 @@ export type LogItem =
       readonly comment: string;
     }
   | { readonly kind: "failed"; readonly key: string; readonly at: number; readonly failure: WorkFailure; readonly reason: string }
-  | { readonly kind: "stopped"; readonly key: string; readonly at: number; readonly saved: boolean };
+  | { readonly kind: "stopped"; readonly key: string; readonly at: number; readonly saved: boolean }
+  | { readonly kind: "cleanup"; readonly key: string; readonly at: number; readonly state: "failed" | "reused" | "removed"; readonly path: string; readonly reason: string };
 
 export interface AttemptLog {
   readonly attempt: number;
@@ -153,6 +154,16 @@ function foldItems(items: readonly LogItem[], stored: StoredWorkEvent): readonly
       return [...items, { kind: "failed", key: `${attempt}:end:${stored.seq}`, at, failure: event.failure, reason: event.reason }];
     case "stopped":
       return [...items, { kind: "stopped", key: `${attempt}:end:${stored.seq}`, at, saved: event.saved }];
+    case "cleanup":
+    case "phase": {
+      if (event.kind === "phase" && event.phase !== "removed") return items;
+      const key = `${attempt}:cleanup`;
+      const index = findFromEnd(items, key);
+      const found = items[index];
+      const item = event.kind === "cleanup" ? { kind: "cleanup" as const, key, at, state: event.state, path: event.path, reason: event.reason } : undefined;
+      if (found?.kind === "cleanup") return replaced(items, index, item ?? { ...found, at, state: "removed" });
+      return item?.state === "failed" ? [...items, item] : items;
+    }
     default:
       return items;
   }

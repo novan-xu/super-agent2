@@ -2,6 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } f
 import { basename, dirname, join, resolve } from "node:path";
 import type { Git } from "./git.js";
 import { Locks } from "./git.js";
+import type { Removals } from "./removals.js";
 import type { ArtifactFolder } from "./storage.js";
 
 export interface WorkPaths {
@@ -226,7 +227,11 @@ async function worktrees(git: Git, clone: string): Promise<string[][]> {
   return (await git.must(["worktree", "list", "--porcelain", "-z"], clone)).split("\0\0").map((record) => record.split("\0"));
 }
 
-function samePath(a: string, b: string): boolean {
+export function pathKey(path: string): string {
+  return process.platform === "win32" ? windowsPath(path) : resolve(path);
+}
+
+export function samePath(a: string, b: string): boolean {
   if (process.platform !== "win32") return resolve(a) === resolve(b);
   return resolve(a).toLowerCase() === resolve(b).toLowerCase() || windowsPath(a) === windowsPath(b);
 }
@@ -246,12 +251,17 @@ function windowsPath(path: string): string {
   }
 }
 
-async function registeredWorktree(git: Git, paths: WorkPaths): Promise<string | undefined> {
+interface Registration {
+  readonly path: string;
+  readonly locked: boolean;
+}
+
+async function registeredWorktree(git: Git, paths: WorkPaths): Promise<Registration | undefined> {
   const registrations = await worktrees(git, paths.clone);
-  for (const [entry] of registrations.slice(1)) {
+  for (const [entry, ...fields] of registrations.slice(1)) {
     if (!entry?.startsWith("worktree ")) continue;
     const path = entry.slice("worktree ".length);
-    if (samePath(path, paths.worktree)) return path;
+    if (samePath(path, paths.worktree)) return { path, locked: fields.some((field) => field === "locked" || field.startsWith("locked ")) };
   }
   return undefined;
 }
@@ -268,20 +278,33 @@ async function checkSharedWorktree(git: Git, paths: WorkPaths, registered: boole
     const clone = await git.run(common, paths.clone);
     if (worktree.code === 0 && clone.code === 0 && samePath(worktree.stdout.trim(), clone.stdout.trim())) return;
   }
-  throw new Error(`The runner's worktree path is already occupied at ${paths.worktree}`);
+  throw new Error(`The runner's worktree path is already occupied at ${paths.worktree}. The folder is not a working worktree of ${paths.clone}, and the runner has no record of starting to remove it, so it was left alone. It may be left over from an earlier ticket: check that nothing in it is needed, delete the folder, then try again`);
 }
 
-export async function discardWorktree(git: Git, paths: WorkPaths): Promise<void> {
-  if (paths.shared) {
-    const registered = await registeredWorktree(git, paths);
-    if (registered !== undefined) {
-      await checkSharedWorktree(git, paths, true);
-      await git.must(["worktree", "remove", "--force", registered], paths.clone);
-    }
+export async function discardWorktree(git: Git, paths: WorkPaths, removals: Removals): Promise<void> {
+  const { clone, worktree, shared } = paths;
+  if (!shared) {
+    await removals.delete(worktree);
+    await git.run(["worktree", "remove", "--force", worktree], clone);
+    await removals.delete(worktree);
     return;
   }
-  await git.run(["worktree", "remove", "--force", paths.worktree], paths.clone);
-  rmSync(paths.worktree, { recursive: true, force: true });
+  const registered = await registeredWorktree(git, paths);
+  if (registered?.locked) throw new Error(`The worktree at ${worktree} is locked in Git, so it was left alone`);
+  if (!removals.owns(worktree)) {
+    await checkSharedWorktree(git, paths, registered !== undefined);
+    removals.begin(worktree);
+  }
+  await removals.delete(worktree);
+  if (registered !== undefined) {
+    const args = ["worktree", "remove", "--force", registered.path];
+    const result = await git.run(args, clone);
+    await removals.delete(worktree);
+    if (result.code !== 0 && await registeredWorktree(git, paths) !== undefined) {
+      throw new Error(`git ${args.join(" ")} failed: ${`${result.stderr}${result.stdout}`.trim()}`);
+    }
+  }
+  removals.finish(worktree);
 }
 
 async function deleteBranch(git: Git, paths: WorkPaths, branch: string): Promise<void> {
@@ -296,13 +319,16 @@ async function deleteBranch(git: Git, paths: WorkPaths, branch: string): Promise
   }
 }
 
-export async function checkWorktreePath(git: Git, paths: WorkPaths): Promise<void> {
+export async function checkWorktreePath(git: Git, paths: WorkPaths, removals: Removals): Promise<void> {
   if (!paths.shared) {
     await git.run(["worktree", "prune"], paths.clone);
+    return;
+  }
+  const registered = await registeredWorktree(git, paths);
+  if (removals.owns(paths.worktree) || (registered !== undefined && !existsAt(paths.worktree))) {
+    await discardWorktree(git, paths, removals);
   } else {
-    const registered = await registeredWorktree(git, paths);
     await checkSharedWorktree(git, paths, registered !== undefined);
-    if (registered !== undefined && !existsAt(paths.worktree)) await git.must(["worktree", "remove", "--force", registered], paths.clone);
   }
 }
 
@@ -341,12 +367,12 @@ async function carryOver(git: Git, worktree: string, commit: string): Promise<bo
   return false;
 }
 
-export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: string, branch: string, paths: WorkPaths, integrationBranch?: string): Promise<Prepared> {
+export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: string, branch: string, paths: WorkPaths, removals: Removals, integrationBranch?: string): Promise<Prepared> {
   return withClone(paths.clone, async () => {
     const defaultBase = await prepareRepository(git, remote(repository), repository, paths);
     const base = integrationBranch ?? defaultBase;
     const tracking = trackingRemote(paths);
-    await checkWorktreePath(git, paths);
+    await checkWorktreePath(git, paths, removals);
     if (existsSync(paths.worktree)) {
       const current = await currentBranch(git, paths.worktree);
       if (current === branch) {
@@ -366,7 +392,7 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
         }
         return { base, created: false, switched: true, from, leftover };
       }
-      await discardWorktree(git, paths);
+      await discardWorktree(git, paths, removals);
     }
     mkdirSync(dirname(paths.worktree), { recursive: true });
     if (await exists(git, `refs/heads/${branch}`, paths.clone)) {
@@ -382,16 +408,27 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
   });
 }
 
-export async function removeWorktree(git: Git, branch: string, paths: WorkPaths): Promise<void> {
-  await withClone(paths.clone, async () => {
-    if (existsSync(join(paths.clone, ".git"))) {
-      const current = branch === "" || !existsSync(paths.worktree) ? undefined : await currentBranch(git, paths.worktree);
-      if (current === undefined || current === branch || current === "HEAD") await discardWorktree(git, paths);
+export async function removeWorktree(git: Git, branch: string, paths: WorkPaths, removals: Removals, reused: (movedOn: boolean) => boolean): Promise<"removed" | "reused"> {
+  return withClone(paths.clone, async () => {
+    const cloned = existsSync(join(paths.clone, ".git"));
+    if (existsAt(paths.worktree)) {
+      const current = cloned && branch !== "" && existsAt(join(paths.worktree, ".git")) ? await currentBranch(git, paths.worktree) : undefined;
+      const movedOn = current !== undefined && current !== branch && current !== "HEAD";
+      if (reused(movedOn)) {
+        if (movedOn) await deleteBranch(git, paths, branch);
+        return "reused";
+      }
+    }
+    if (cloned) {
+      await discardWorktree(git, paths, removals);
       if (!paths.shared) await git.run(["worktree", "prune"], paths.clone);
       await deleteBranch(git, paths, branch);
-    } else if (!paths.shared) {
-      rmSync(paths.worktree, { recursive: true, force: true });
+    } else if (!paths.shared || removals.owns(paths.worktree)) {
+      await removals.delete(paths.worktree);
+      removals.finish(paths.worktree);
     }
+    if (existsAt(paths.worktree)) throw new Error(`The folder ${paths.worktree} still exists, and its source checkout ${paths.clone} is gone`);
+    return "removed";
   });
 }
 

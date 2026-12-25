@@ -20,6 +20,7 @@ import { z } from "zod";
 import { flowOverview } from "./flow-engine.js";
 import type { Git } from "./git.js";
 import { checkWorktreePath, discardWorktree, prepareRepository, trackingRemote, type RemoteUrl, withClone, type WorkPaths } from "./workplace.js";
+import type { Removals } from "./removals.js";
 import type { ArtifactFolder } from "./storage.js";
 
 export function taskPaths(home: string, ticket: number, repository: string | null = null, folderOf: number = ticket): WorkPaths {
@@ -63,11 +64,11 @@ async function verified(git: Git, ref: string, cwd: string): Promise<string | un
   return found.code === 0 ? found.stdout.trim() : undefined;
 }
 
-export async function prepareCheckout(git: Git, remote: RemoteUrl, checkout: NonNullable<TaskAssignment["checkout"]>, paths: WorkPaths): Promise<Checkout> {
+export async function prepareCheckout(git: Git, remote: RemoteUrl, checkout: NonNullable<TaskAssignment["checkout"]>, paths: WorkPaths, removals: Removals): Promise<Checkout> {
   return withClone(paths.clone, async () => {
     const url = remote(checkout.repository);
     const base = await prepareRepository(git, url, checkout.repository, paths);
-    await checkWorktreePath(git, paths);
+    await checkWorktreePath(git, paths, removals);
     const tracking = trackingRemote(paths);
     const wanted = checkout.commit ?? checkout.ref;
     let commit: string | undefined;
@@ -87,7 +88,7 @@ export async function prepareCheckout(git: Git, remote: RemoteUrl, checkout: Non
       if ((await verified(git, "HEAD", paths.worktree)) === commit) {
         return { commit, base, created: false };
       }
-      await discardWorktree(git, paths);
+      await discardWorktree(git, paths, removals);
     }
     mkdirSync(join(paths.worktree, ".."), { recursive: true });
     await git.must(["worktree", "add", "--detach", paths.worktree, commit], paths.clone);

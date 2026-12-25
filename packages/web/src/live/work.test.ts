@@ -51,6 +51,17 @@ describe("a worker's log", () => {
     expect(decided.attempts[0]?.items).toEqual([expect.objectContaining({ kind: "adoption", decision: "rejected", comment: "Keep the backup." })]);
   });
 
+  it("keeps one line for a folder that could not be deleted and settles it in place", () => {
+    const failed = (id: number, reason: string) => workEvent(id, { kind: "cleanup", state: "failed", path: "/work/t1", reason });
+    const log = receiveWork(emptyLog(1), [workEvent(1, { kind: "stopped", saved: false, detail: "Stopped" }), failed(2, "busy"), failed(3, "not empty")]);
+    expect(log.attempts[0]?.items.slice(1)).toEqual([{ kind: "cleanup", key: "1:cleanup", at: 10_003, state: "failed", path: "/work/t1", reason: "not empty" }]);
+    const removed = receiveWork(log, [workEvent(4, { kind: "phase", phase: "removed", detail: "Removed" })]);
+    expect(removed.attempts[0]?.items.slice(1)).toEqual([expect.objectContaining({ state: "removed", path: "/work/t1" })]);
+    const reused = receiveWork(log, [workEvent(4, { kind: "cleanup", state: "reused", path: "/work/t1", reason: "" })]);
+    expect(reused.attempts[0]?.items.slice(1)).toEqual([expect.objectContaining({ state: "reused" })]);
+    expect(receiveWork(emptyLog(1), [workEvent(1, { kind: "phase", phase: "removed", detail: "Removed" })]).attempts[0]?.items).toEqual([]);
+  });
+
   it("shows a delivery's files without their bytes", () => {
     const log = receiveWork(emptyLog(1), [
       workEvent(1, { kind: "delivered", text: "Hello", files: [{ name: "a.txt", size: 3, mediaType: "text/plain" }], report: { en: "Sent", zh: "交了" } }),

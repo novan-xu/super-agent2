@@ -241,7 +241,7 @@ describe("a worker whose program becomes unavailable", () => {
     work.begin(ticket);
     started("pc", ticket.id, 1);
     emit("pc", ticket.id, 1, limit());
-    expect(runners.of("work.stop", "pc")).toEqual([{ type: "work.stop", ticket: ticket.id, save: true, remove: true }]);
+    expect(runners.of("work.stop", "pc")).toEqual([{ type: "work.stop", ticket: ticket.id, save: true, remove: true, reportCleanup: true }]);
     expect(starts()).toHaveLength(1);
     expect(current(ticket.id)).toMatchObject({ machine: "mini", engine: "codex", work: { attempt: 2, state: "queued", machine: "mini" } });
     emit("pc", ticket.id, 1, { kind: "stopped", saved: true, detail: "Pushed the branch" });

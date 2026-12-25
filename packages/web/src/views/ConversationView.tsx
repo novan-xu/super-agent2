@@ -128,16 +128,16 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
     };
   }, [attachmentNames, choice, empty, getPreview, message, routeDraft, scope, sending, status]);
 
+  const compact = phone || attaching.items.length === 0 && quote === undefined && !routeDraft;
+
   useLayoutEffect(() => {
     const element = field.current;
-    if (element !== null) {
-      if (editedCaret.current !== undefined) {
-        element.setSelectionRange(editedCaret.current, editedCaret.current);
-        editedCaret.current = undefined;
-      }
-      fitField(element);
+    if (element !== null && editedCaret.current !== undefined) {
+      element.setSelectionRange(editedCaret.current, editedCaret.current);
+      editedCaret.current = undefined;
     }
-  }, [draft, phone]);
+    rows.fit();
+  }, [compact, draft, phone]);
 
   useLayoutEffect(() => {
     let frame = 0;
@@ -146,7 +146,7 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
       frame = requestAnimationFrame(() => {
         const element = field.current;
         if (element === null) return;
-        void Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined))).then(() => fitField(element));
+        void Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined))).then(rows.fit);
       });
     };
     window.addEventListener(appearanceEvent, refit);
@@ -244,7 +244,6 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
     void submit();
   };
 
-  const compact = phone || attaching.items.length === 0 && quote === undefined && !routeDraft;
   const chooseDestination = (topic: Conversation | null) => {
     if (destination === undefined) return;
     setChoice({ topic: topic?.id ?? null, title: topic?.title ?? null, proposal: destination.proposal });
@@ -348,11 +347,6 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
       </form>
     </div>
   );
-}
-
-function fitField(element: HTMLTextAreaElement): void {
-  element.style.height = "auto";
-  element.style.height = `${element.scrollHeight}px`;
 }
 
 interface ConversationBrowser {

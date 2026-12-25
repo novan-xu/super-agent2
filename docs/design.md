@@ -1565,6 +1565,23 @@ A later session checks the shared folder again.
 Ticket cleanup removes its worktree and keeps its artifacts.
 Task hand-back files continue to use the task's delivery folder.
 
+### Worktree removal
+
+The runner deletes a worktree's files itself and then has Git remove the registration.
+It deletes junctions and symbolic links as links, never follows them, and never crosses into another volume.
+A file or folder that is in use is tried again in up to four more passes, a few seconds in all.
+Before it deletes anything in a projects folder, the runner checks that the folder is a registered worktree of the checkout and records the path and the folder's file system identity under `removals` in its state directory.
+A folder with that record is the runner's own leftover, even when Git no longer lists it, so a repeated removal or the preparation of a follow-up in the same folder deletes it first.
+Any other folder at a worktree path is left alone, and preparation fails with a reason that names the folder and how to recover.
+A worktree that is locked in Git is also left alone.
+
+The runner reports `removed` only when the folder no longer exists.
+Otherwise it keeps its work record and reports a `cleanup` event with the path and the reason.
+The hub stores the event with the ticket, where one line shows the latest outcome, and posts one notice in the ticket's topic at the first failure on a machine.
+It asks for the removal again after 1, 10 and 60 minutes, and whenever the machine reconnects.
+When a later ticket already works in the folder, the runner leaves it to that ticket and reports it as reused.
+The hub asks for these reports with `reportCleanup` on `work.stop`, so a runner sends none to a hub that would not understand them.
+
 ### Desktop cache cleanup
 
 Settings → Machines places the automatic cleanup switch and free-space threshold above each desktop's storage folders.
@@ -1580,7 +1597,8 @@ It prunes uv weekly and cleans its cache under space pressure.
 Playwright browsers must be unused for 14 days, Codex session logs older than 30 days, and temporary entries older than seven days.
 Only recognized runner scratch names and Windows temporary files ending in `.tmp` qualify in the temporary directory.
 Before removing an `_agent` folder, the runner requires confirmation for this run that the machine worked on the ticket and all tickets sharing the folder have finished.
-Git must recognize the worktree and allow its removal without force.
+Git must recognize the worktree, and it must be unlocked and without local changes.
+The runner then deletes it as described in [Worktree removal](#worktree-removal).
 Service releases, runner versions, project checkouts and ticket artifacts stay in place.
 
 The runner persists its last report and the start of a continuing low-space warning.
@@ -1705,7 +1723,10 @@ The row's close action unpins the repository and leaves any open tab available.
 The header's 话题 button opens the topic picker, and an open topic shows as a chip that returns to the stream when closed.
 The composer uses OpenBot's round composer buttons and one primary control that is 停止 while the brain works on an empty draft and 发送 otherwise.
 On desktop and tablet the composer is OpenBot's single-row pill until it holds attachments, a quote or a stream's destination picker, and it takes the card's corners once the draft wraps.
-On phones the attach, editor and send or stop controls share a row, with quotes and pending attachments above the pill.
+On phones the attach, editor, model pill and send or stop controls share a row while the draft is empty or fits on one line, with quotes and pending attachments above the pill.
+Once a draft wraps in that row on a composer up to 560 px wide, the editor takes a full-width row of its own, with attach at the left and the model pill and send or stop at the right of a second row.
+This follows the composer's own width, so phones and narrow panes behave alike, and a pane so narrow that the row leaves the editor under 48 px uses the two rows even when empty.
+The composer stays in two rows until the draft is sent or cleared, or its width changes, so it does not jump back and forth at the wrap point.
 The phone editor expands as text wraps and returns to one row after sending.
 While a phone keyboard is open for a conversation composer, the app fits the visual viewport and the composer meets its bottom edge.
 It rechecks the visible region through keyboard height changes and measures the shell's positioning origin so the header stays in view when the page pans.

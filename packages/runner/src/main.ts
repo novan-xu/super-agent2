@@ -9,6 +9,7 @@ import { readAllowances } from "./allowance.js";
 import { probePrograms, programDefinitions, systemProber } from "./programs.js";
 import { projectCli } from "./local-project-cli.js";
 import { systemCleanup } from "./cleanup-system.js";
+import { createRemovals } from "./removals.js";
 import { startRunnerService } from "./service.js";
 import { runSetup } from "./setup.js";
 import { runnerVersion } from "./version.js";
@@ -100,7 +101,7 @@ async function main(argv: readonly string[]): Promise<number> {
       let autostartKept = !supervised;
       const service = await startRunnerService({
         checkSignIn: true,
-        cleanup: systemCleanup(process.platform),
+        cleanup: systemCleanup(process.platform, createRemovals(files.home)),
         files,
         environment: process.env,
         log,

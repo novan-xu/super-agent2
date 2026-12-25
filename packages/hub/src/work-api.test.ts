@@ -377,6 +377,18 @@ describe("a ticket's worker for the page and the brain", () => {
     expect(running.conversations.entries(topic)).toEqual(before);
   });
 
+  it("tells the ticket's topic once that its folder could not be deleted", async () => {
+    const { running, ticket, runner } = await start();
+    const topic = running.tickets.topic(ticket.id);
+    await post(running, `/api/tickets/${ticket.id}/stop`, {});
+    const failure: WorkEvent = { kind: "cleanup", state: "failed", path: "/work/t1", reason: "Directory not empty" };
+    event(runner, ticket.id, 1, failure);
+    event(runner, ticket.id, 2, failure);
+    const notices = running.conversations.entries(topic).filter((entry) => entry.kind === "notice" && entry.text.includes("/work/t1"));
+    expect(notices).toMatchObject([{ kind: "notice", text: expect.stringContaining("pc") }]);
+    expect(running.work?.events(ticket.id).filter((stored) => stored.event.kind === "cleanup")).toHaveLength(2);
+  });
+
   it("stops a pending ticket for the owner and removes its start card", async () => {
     const running = await startTestHub({ config: testConfig(dataDir), keySource: staticKeySource(keySet(key)), clock, credentials: testCredentials });
     hub = running;
@@ -395,7 +407,7 @@ describe("a ticket's worker for the page and the brain", () => {
     expect(answer.status).toBe(202);
     const stopped = TicketResponse.parse(await answer.json()).ticket;
     expect(stopped).toMatchObject({ state: "stopped", stopReason: { en: "The owner stopped it", zh: "你停止了它" }, work: { state: "stopped" } });
-    expect(sent.filter((message) => message.type === "work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true }]);
+    expect(sent.filter((message) => message.type === "work.stop")).toEqual([{ type: "work.stop", ticket: ticket.id, save: false, remove: true, reportCleanup: true }]);
     expect((await post(running, `/api/tickets/${ticket.id}/stop`, {})).status).toBe(409);
     expect((await post(running, `/api/tickets/${ticket.id}/messages`, { text: "hi" })).status).toBe(409);
   });

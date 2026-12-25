@@ -5905,3 +5905,30 @@ Assuming a valid account from the installed executable could route a job to a si
   A run that fails for good or is stopped adds the failure reason and the completed steps to its notice.
 - **Why** — The owner wants the flow definition to decide what a run says, and a failure has to be heard whether or not the flow defines a topic output.
 - **Other options** — Shorten the fixed notice, or let the hub guess the topic files from their names.
+
+## 2026-12-24 — The runner deletes worktrees itself and reports what it could not delete (#757)
+
+- **Chosen** — The runner deletes a worktree's files with its own walk, which removes links without following them, and only then runs `git worktree remove` for the registration.
+  The scheduled cleanup of retired folders does the same after checking for local changes and a lock.
+  A record of the path and the folder's file system identity is written before the deletion starts and marks a leftover as the runner's own.
+  A failed removal is a `cleanup` event on the ticket with one topic notice, and the hub asks again after 1, 10 and 60 minutes and on every reconnect.
+  A folder that a later ticket works in is left to it.
+  When no other ticket shares the folder, it is deleted even if the worker had switched it to another branch.
+- **Why** — Git for Windows 2.53 fails with "Directory not empty" on a dangling junction, which was reproduced with a single one.
+  A junction whose target Git deleted earlier in the same run dangles too, so an ordinary pnpm tree is enough.
+  The same Git version follows a junction that points outside the worktree, deletes the files there and reports success, so finishing the deletion only after Git fails would leave that loss in place.
+  A folder on another branch was previously left behind and reported as removed.
+  An older hub closes the link on an event it does not know, so the hub asks for the new event in each `work.stop`.
+- **Other options** — Running Git first and deleting the rest, as the issue suggested, keeps the loss through junctions.
+  Treating a surviving work record as proof of ownership would also have deleted folders left behind before this change, which the owner wants to confirm first, so those are reported and left alone.
+  Posting every failure to the brain would start a turn for something the hub retries by itself.
+
+## 2026-12-24 — A wrapped draft takes its own composer row (#756)
+
+- **Chosen** — A draft that wraps in the single-row composer, on a composer up to 560 px wide, moves the editor to a full-width row with attach, the model pill and send below it.
+  It stays there until the draft is sent or cleared, or the composer's width changes.
+  A composer so narrow that the row leaves the editor under 48 px uses two rows even when empty.
+- **Why** — The model pill left the draft 59 to 130 px on phones, about 110 px in the default two-pane desktop layout and 11 px in the narrowest split pane.
+  The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
+- **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
+  Returning to one row as soon as the text fits again would move the controls while the owner edits.
