@@ -73,13 +73,13 @@ describe("HubSocket", () => {
     socket.start();
     socket.watch("c1");
     sockets[0]?.open();
-    expect(sockets[0]?.sent).toEqual([{ type: "watch", conversation: "c1" }]);
+    expect(sockets[0]?.sent).toEqual([{ type: "watch", conversation: "c1", snapshot: true }]);
     from = "oldest";
     sockets[0]?.lose();
     expect(timers.map((timer) => timer.delay)).toEqual([500]);
     timers[0]?.run();
     sockets[1]?.open();
-    expect(sockets[1]?.sent).toEqual([{ type: "watch", conversation: "c1", from: "oldest" }]);
+    expect(sockets[1]?.sent).toEqual([{ type: "watch", conversation: "c1", snapshot: true, from: "oldest" }]);
     expect(opens()).toBe(2);
   });
 
@@ -103,9 +103,9 @@ describe("HubSocket", () => {
     socket.watch("c2");
     socket.watch(null);
     expect(sockets[0]?.sent).toEqual([
-      { type: "watch", conversation: "c1" },
+      { type: "watch", conversation: "c1", snapshot: true },
       { type: "unwatch", conversation: "c1" },
-      { type: "watch", conversation: "c2" },
+      { type: "watch", conversation: "c2", snapshot: true },
       { type: "unwatch", conversation: "c2" },
     ]);
   });

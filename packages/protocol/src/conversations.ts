@@ -432,6 +432,7 @@ export const WatchConversation = z.object({
   type: z.literal("watch"),
   conversation: ConversationId,
   from: MessageId.optional(),
+  snapshot: z.literal(true).optional(),
 });
 export type WatchConversation = z.infer<typeof WatchConversation>;
 

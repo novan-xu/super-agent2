@@ -446,7 +446,7 @@ it("keeps separate drafts and send destinations for a repository topic and a dai
   }));
   await open("/conversations/topic-1");
   const socket = TestSocket.current;
-  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1" }));
+  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-1", snapshot: true }));
   await act(async () => socket.deliver({ type: "topic.detail", requested: first.topic.id, conversation: topics[1]!, entries: [first.entry], turns: [] }));
   expect(log().textContent).toContain("First repository reply");
   const input = () => host.querySelector("textarea")!;
@@ -459,7 +459,7 @@ it("keeps separate drafts and send destinations for a repository topic and a dai
   await write("Repository draft");
   window.history.pushState(null, "", "/daily/topic-0");
   await act(async () => window.dispatchEvent(new PopStateEvent("popstate")));
-  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-0" }));
+  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: "topic-0", snapshot: true }));
   await act(async () => socket.deliver({ type: "topic.detail", requested: daily.topic.id, conversation: topics[0]!, entries: [daily.entry], turns: [] }));
   expect(log().textContent).toContain("Daily reply");
   expect(log().textContent).not.toContain("First repository reply");
@@ -527,7 +527,7 @@ it.each(["desktop", "phone"])("opens scope history after a to-do hand-off on %s 
   await open("/todos?view=inbox");
   await act(async () => host.querySelector<HTMLButtonElement>(".todo-topic button")!.click());
   const socket = TestSocket.current;
-  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: topic.id }));
+  expect(socket.messages).toContainEqual(expect.objectContaining({ type: "watch", conversation: topic.id, snapshot: true }));
   await act(async () => socket.deliver({ type: "topic.detail", requested: topic.id, conversation: topic, entries: [entry], turns: [] }));
   expect(location.pathname).toBe(`/daily/${topic.id}`);
   const personal = socket.messages.findLast((message) => message.type === "watch.stream" && message.scope?.kind === "daily");
@@ -1323,7 +1323,7 @@ describe("a topic longer than its window", () => {
     const centred: HTMLElement[] = [];
     vi.spyOn(HTMLElement.prototype, "scrollTo").mockImplementation(function (this: HTMLElement) { centred.push(this); });
     await open(`/code/${topic.id}?entry=m20`);
-    expect(TestSocket.current.messages.findLast(({ type }) => type === "watch")).toEqual({ type: "watch", conversation: topic.id, from: "m20" });
+    expect(TestSocket.current.messages.findLast(({ type }) => type === "watch")).toEqual({ type: "watch", conversation: topic.id, snapshot: true, from: "m20" });
     await window({ entries: range(1, 201), before: null });
     expect(centred.filter((element) => element === stream())).toHaveLength(1);
   });

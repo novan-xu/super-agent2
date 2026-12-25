@@ -755,6 +755,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     const element = scroller.current;
     if (element === null) return;
     const held = anchor.current === null ? null : rendered(element, anchor.current.entry);
+    element.style.overflowAnchor = "none";
     const added = held === null || anchor.current === null ? 0 : held.offsetTop - anchor.current.top;
     if (mediaScrollTop.current !== null) {
       mediaScrollTop.current += added;
@@ -764,6 +765,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
       element.scrollTop += added;
     }
     holdAnchor(element, firstLoaded);
+    element.style.overflowAnchor = "";
     if (mediaScrollTop.current === null && element.scrollHeight <= element.clientHeight) loadNearTop(element, 1);
   }, [items, before, loading, online, tool, following, firstLoaded, streamKey]);
 

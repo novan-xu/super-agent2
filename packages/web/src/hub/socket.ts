@@ -94,6 +94,7 @@ export class HubSocket {
   private streamScope: TopicScope | undefined;
   private streamSubscription = 0;
   private watchingTicket: number | null = null;
+  private watchedTool: string | undefined;
   private running = false;
 
   constructor(private readonly options: HubSocketOptions) {}
@@ -165,19 +166,26 @@ export class HubSocket {
 
   private followTopic(conversation: string): void {
     const from = this.options.topicFrom?.(conversation);
-    this.send({ type: "watch", conversation, ...(from === undefined ? {} : { from }) });
+    this.send({ type: "watch", conversation, snapshot: true, ...(from === undefined ? {} : { from }) });
   }
 
   readTopic(conversation: string, before: number, from?: string): void {
     this.send({ type: "read.topic", conversation, before, ...(from === undefined ? {} : { from }) });
   }
 
-  watchTool({ conversation, id }: ToolEntry): void {
-    this.send({ type: "watch.tool", conversation, entry: id });
+  watchTool(tool: ToolEntry): void {
+    this.watchedTool = tool.summary === true ? tool.id : undefined;
+    this.followTool(tool);
   }
 
   unwatchTool({ id }: ToolEntry): void {
+    if (this.watchedTool !== id) return;
+    this.watchedTool = undefined;
     this.send({ type: "unwatch.tool", entry: id });
+  }
+
+  private followTool({ conversation, id }: ToolEntry): void {
+    if (this.watchedTool === id) this.send({ type: "watch.tool", conversation, entry: id });
   }
 
   private followStream(): void {
@@ -241,7 +249,7 @@ export class HubSocket {
         }
         const tool = this.options.openedTool?.();
         if (tool != null) {
-          this.watchTool(tool);
+          this.followTool(tool);
         }
         if (this.watchingTicket !== null) {
           this.send({ type: "watch.ticket", ticket: this.watchingTicket, after: this.ticketAfter(this.watchingTicket) });

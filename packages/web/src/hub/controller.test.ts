@@ -216,12 +216,12 @@ describe("PageController", () => {
 
     it("opens over the socket alone, and again after a reconnection with everything already loaded", async () => {
       const { hub, detail, topicMessages, reconnect, seqs } = connected();
-      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9" }]);
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true }]);
       detail(20, 20);
       expect(seqs()).toEqual([20, 21]);
       reconnect();
       await Promise.resolve();
-      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9" }, { type: "watch", conversation: "c9", from: "o20" }]);
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true }, { type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
       expect(new Set(hub.calls)).toEqual(new Set(["conversations"]));
     });
 
@@ -241,7 +241,7 @@ describe("PageController", () => {
 
     it("asks for the window that reaches a linked entry, and for the part missing when another link opens in the same topic", () => {
       const { page, deliver, detail, topicMessages } = connected("o20");
-      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", from: "o20" }]);
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
       detail(20, 20);
       page.open("c9", false, undefined, "o21");
       expect(topicMessages()).toHaveLength(1);
@@ -271,6 +271,16 @@ describe("PageController", () => {
       page.open(null);
       expect(sent.findLast(({ type }) => type === "unwatch.tool")).toEqual({ type: "unwatch.tool", entry: "k1" });
       expect(opened()).toBeNull();
+    });
+
+    it("opens a tool call from an older hub, which already sent it in full, without asking for it", () => {
+      const { page, sent, deliver } = connected();
+      const { summary: _, ...full } = tool;
+      page.openTool(full);
+      deliver({ type: "delta", conversation: "c9", entry: "k1", field: "output", text: "one" });
+      expect(page.store.getState().tool).toEqual({ ...full, output: "one" });
+      page.openTool(null);
+      expect(sent.filter(({ type }) => type.endsWith("watch.tool"))).toEqual([]);
     });
   });
 

@@ -12,6 +12,7 @@ export interface LayoutFixture {
   readonly adoption: number;
   readonly blocked: number;
   readonly codeTopic: string;
+  readonly longTopic: { readonly id: string; readonly messages: number; readonly early: string };
   readonly legacyScheduleProposals: readonly string[];
   readonly startCard: number;
   readonly previewName: string;
@@ -479,6 +480,17 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       ] },
     ],
   });
+  const longTopic = storeTopic(hub.database, now, "气象站传感器校准记录", { repository: repositories[3], titleOrigin: "automatic" });
+  const readings = Array.from({ length: 90 }, (_, round) => {
+    const turn = { conversation: longTopic, turn: `reading-${round}` };
+    const { id } = hub.conversations.send(longTopic, `第 ${round + 1} 次读数`)!;
+    linkBrain.receive({ type: "turn.started", ...turn, provider: "claude", model: "claude-opus-5-5", inputs: [id] });
+    linkBrain.receive({ type: "tool.started", ...turn, call: "read", name: "run_command", input: "read-sensor" });
+    linkBrain.receive({ type: "tool.finished", ...turn, call: "read", output: paragraph.repeat(20), ok: true });
+    linkBrain.receive({ type: "text", ...turn, block: "reply", delta: `第 ${round + 1} 次读数已记录。${`\n\n${paragraph}`.repeat(round * 7 % 11)}` });
+    linkBrain.receive({ type: "turn.finished", ...turn, outcome: "completed", reason: null });
+    return id;
+  });
   const code = storeTopic(hub.database, now, "温室维护工具和每周工作安排及长期计划，包括灌溉检查、设备清点、温湿度记录和下个月的巡检日程", { repository: repositories[0], titleOrigin: "automatic" });
   const daily = storeTopic(hub.database, now, "花园日常安排和每周工作计划与维护记录");
   const icon = await readFile(join(pageDir, "icons", "icon-512.png"));
@@ -740,5 +752,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(blocked);
   hub.tickets.move(blocked, "waiting");
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, adoption, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, adoption, blocked, codeTopic: code, longTopic: { id: longTopic, messages: readings.length * 2, early: readings[20]! }, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }

@@ -1886,6 +1886,8 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   The collapsed 历史 section shows recent completed work and batches with included issues, merge commit and deployment outcome.
 - The owner can quote a message when replying, as in Teams.
   The composer shows the quoted message.
+  A sent quote carries the first 240 characters of the quoted message from the hub, so it reads the same when that message is not loaded.
+- While the brain works, one status line names the running tool call, and pressing it opens the call's full input and output, which keeps updating until the turn ends.
   Picking a destination under 移到… moves an owner message immediately.
   A possible match from routing can be used in one tap.
 - Held irreversible operations appear as confirmation cards in 工作台's 等你.
@@ -1900,6 +1902,34 @@ Both start actions submit the displayed fingerprints and report a conflict if th
 - 继续 and 放弃 on a stuck ticket's card each take one press.
   A repair ticket carries a 补救 chip on its card, its row and its page, and its page links to the ticket it repairs; the repaired ticket links to its repair.
 - Everything that showed the issue reviewer, the repairer, LLM verification or Lark is gone.
+
+### Topic history
+
+Opening a topic loads its latest messages, so the cost does not grow with the length of the topic.
+The page sends `watch` over the WebSocket and the hub answers with one `topic.detail`, which is the only transfer of the topic's entries.
+`topic.detail` carries a window of the latest 50 messages, extended back to the start of the turn it would cut and never past 100 messages, with the turns they belong to.
+Its `before` is the position to continue from and is null when the window starts at the first entry.
+`GET /api/conversations/<id>` returns the same window, and its `before` parameter returns the page that ends there.
+
+- **Older messages.**
+  The page sends `read.topic` with its `before` when the reader comes within one screen of the top, or presses 更早消息, and adds the `topic.page` above what it has.
+  The message in view keeps its place.
+  The loaded range always runs without gaps to the newest entry, so a page that no longer continues it is dropped.
+- **Links to a message.**
+  `watch` and `read.topic` accept `from`, an entry the window must reach, and a link to an older message loads everything from that message on.
+  A reconnecting page passes its oldest loaded entry, and the hub sends a changed history from the oldest entry the page has.
+- **Tool calls.**
+  A window contains a tool call only when it is running or is the last entry of its turn, with one line of input, no output and `summary` set.
+  Updates to the topic and to the aggregate streams carry the same summary.
+  `watch.tool` returns the stored call in full, and only the pages that opened it receive its live output.
+- **What still waits for the owner.**
+  `pending` lists the unanswered question cards, waiting confirmation cards and start cards of tickets that have not started from before the window, and the page shows them above it.
+- **Unread marks.**
+  Unread counts and read positions come from the topic's summary, so they do not depend on what is loaded.
+- **Rendering.**
+  An entry that has been laid out once uses `content-visibility: auto`, so the browser skips it while it is off screen and remembers its height.
+
+The page also works with a remote peer that still runs the previous version, which sends the whole topic for the same `watch`.
 
 ### Surfaces and dividers
 
