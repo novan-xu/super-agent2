@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.js";
 import { fitComposerToKeyboard } from "./parts/composer-keyboard.js";
+import { prepareShell } from "./parts/useShell.js";
 import "./styles/openbot/tokens.css";
 import "./styles/variables.css";
 import "./styles/base.css";
@@ -31,13 +32,15 @@ import "./styles/annotations.css";
 
 document.title = text("app.name");
 
+const signedIn = prepareShell();
+
 const container = document.getElementById("app");
 
 if (container) {
   fitComposerToKeyboard(container);
   createRoot(container).render(
     <StrictMode>
-      <App />
+      <App signedIn={signedIn} />
     </StrictMode>,
   );
 }

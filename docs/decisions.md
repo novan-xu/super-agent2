@@ -5932,3 +5932,19 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — The service worker keeps the app shell on the device (#761)
+
+- **Chosen** — A navigation is answered with the stored `index.html`, which the worker refreshes in the background.
+  The build lists the shell's files in a meta tag of that page, and the worker stores all of them, lazy chunks included, before it switches to a new page.
+  The page detects an expired Access session and leaves for a marked address the worker does not answer.
+  A hidden page with a newer build waiting reloads when it is shown again, unless it holds typed text, an attached file or an open dialog.
+  The worker is built on its own as a classic script and takes page paths from a protocol module without schemas, which keeps it near 5 KB.
+- **Why** — The owner wants launch and refresh to feel instant on phone and desktop.
+  The hub drops the previous build's files on deployment, so a chunk fetched on demand could be gone while the stored page still needs it.
+  The whole build is about 2.4 MB compressed on the first visit, and file names carry content hashes, so a later deployment downloads only what changed.
+  Refreshing from `index.html` keeps updates independent of when the browser replaces the worker.
+- **Other options** — Caching lazy chunks on first use, as the issue preferred, saves the first download but leaves unopened views broken for one launch after a deployment.
+  A precache list inside the worker ties each update to the worker's lifecycle, where a waiting worker survives reloads and an immediate takeover removes files an open page needs.
+  Reloading an open page at once would interrupt the owner.
+

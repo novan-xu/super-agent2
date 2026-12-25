@@ -24,6 +24,7 @@ import { FilePreviewPage, FilePreviewProvider, MediaPopup } from "./parts/FilePr
 import { storageOf } from "./parts/browser-storage.js";
 import { useAppearance } from "./parts/useAppearance.js";
 import { useNavigation } from "./parts/useNavigation.js";
+import { useShell } from "./parts/useShell.js";
 import { activeTab, closePreviewTab, type PageTab } from "./live/workspace.js";
 import { type Project, ticketTitle } from "./live/workspace-links.js";
 import { failureText } from "./views/HoldCard.js";
@@ -182,7 +183,7 @@ function SecondaryPage({ showFailure, ...props }: SecondaryProps) {
   return <RoutedPage {...props} controller={controller} page={page} />;
 }
 
-export function App() {
+export function App({ signedIn = false }: { readonly signedIn?: boolean }) {
   const appearance = useAppearance();
   const now = useNow();
   const [toast, setToast] = useState<Toast | null>(null);
@@ -192,10 +193,17 @@ export function App() {
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
   }, []);
-  const showFailure = useCallback((failure: Failure) => showToast(failureText(failure)), [showToast]);
+  const shell = useShell(signedIn);
+  const { failed } = shell;
+  const showFailure = useCallback((failure: Failure) => {
+    failed(failure);
+    showToast(failureText(failure));
+  }, [failed, showToast]);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   const controller = usePageController(showFailure, true);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
+  const { status } = shell;
+  useEffect(() => status(page.status), [page.status, status]);
   const { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation();
   const selection = workspace.repository;
   const routeOf = useCallback((view: PageView) => destinationOf(view, selection), [selection]);

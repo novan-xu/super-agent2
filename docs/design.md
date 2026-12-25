@@ -1947,6 +1947,37 @@ The web page maps OpenBot's tokens onto its own names in `packages/web/src/style
 - Text on the frame, the panel, the surface, the selected row and pressed controls meets WCAG AA in both themes, so the light theme darkens OpenBot's muted text to `#5e5e63` and its readable text to black at 64%.
 - The accent colour picker changes only the accent tokens and never the neutral levels.
 
+## The app shell on the device
+
+The service worker keeps the app shell on the device, so opening or reloading the page paints the interface without waiting for the network.
+The shell is `index.html` and every file the build lists in its `shell-files` meta tag: the theme script, the versioned icons it references and all of `/assets/`, lazy chunks included.
+API data is not cached, so the painted page fills in once the hub answers.
+
+- A navigation to a page route is answered with the stored `index.html`, and until a shell is stored it goes to the network.
+- `/assets/`, the versioned theme script and versioned icons are answered from the device and fetched once when missing.
+- Every other request goes to the network untouched, including `/api/`, the socket, attachments, ticket files, `/remote/`, runner install and release, MCP, inbox and `/cdn-cgi/` paths.
+
+### Update rule
+
+- Each launch fetches a fresh `index.html` in the background, and so does a new worker while it installs.
+- A new shell replaces the stored one only after every file it lists is on the device, and only files the device does not hold are downloaded.
+- A redirect, a refusal, an error, a page without the list or a missing file leaves the stored shell in place.
+- The files of the previous shell are kept until the next one replaces it, so a page opened before a deployment can still load its lazy chunks.
+- A deployment therefore reaches a launch one launch later at most.
+- An open page is never reloaded while it is shown.
+  It asks the worker about its build when it is hidden or shown and when its socket connects, and reloads when a hidden page becomes visible with a newer build waiting.
+  It waits while a text field holds text, a file is attached or a dialog is open.
+
+### Expired Access session
+
+A stored shell loads after the Access session has expired, so the page checks `/api/session` without following redirects when its socket closes or a request fails.
+A redirect, a 401 or a 403 makes a top-level navigation to the current address marked `sign-in`, which the worker never answers, so Access shows its sign-in page.
+The page removes the mark after returning and does not repeat the navigation until it has connected again.
+A network failure or a server error keeps the shell and lets the socket retry.
+
+Remote control pages under `/remote/` are neither cached nor reloaded by these rules.
+The local edition serves the same page and worker over loopback, where the same rules apply.
+
 ## Stack
 
 | Choice | Why |
