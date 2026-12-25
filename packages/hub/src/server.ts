@@ -28,6 +28,7 @@ import {
   streamPageSize,
   streamPath,
   streamPreviewPath,
+  summarizeTool,
   topicInScope,
   TopicScope,
   HoldDecision,
@@ -1195,11 +1196,16 @@ export function createHubServer(options: HubServerOptions): HubServer {
     }
     const id = conversationRoute.exec(path)?.[1];
     if (id !== undefined && method === "GET") {
-      const detail = conversations.detail(id);
-      if (detail === undefined) {
+      const before = integerParameter(url, "before", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+      if (before === undefined || before === 0) {
+        sendJson(response, 400, { error: "bad_request" });
+        return true;
+      }
+      const answer = url.searchParams.has("before") ? conversations.topicPage(id, before) : conversations.detail(id);
+      if (answer === undefined) {
         return false;
       }
-      sendJson(response, 200, detail);
+      sendJson(response, 200, answer);
       return true;
     }
     return false;
@@ -1375,8 +1381,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       options.defaults?.allowances?.presence(client, false);
     });
     const followed = new Set<string>();
-    const watched = new Set<string>();
-    const topicSnapshots = new Set<string>();
+    const watched = new Map<string, string | undefined>();
+    const openedTools = new Set<string>();
     const watchedTickets = new Set<number>();
     let watchingStream: { scope?: TopicScope | undefined; subscription?: number | undefined } | undefined;
     const streamTag = () => ({ subscription: watchingStream?.subscription });
@@ -1384,6 +1390,11 @@ export function createHubServer(options: HubServerOptions): HubServer {
       if (client.readyState === client.OPEN) {
         client.send(JSON.stringify(message));
       }
+    };
+    const sendTopic = (requested: string, from?: string) => {
+      const detail = options.conversations?.detail(requested, from);
+      watched.set(requested, detail?.entries[0]?.id);
+      if (detail !== undefined) send({ type: "topic.detail", requested, ...detail });
     };
     const unsubscribe = options.commands.subscribe((event) => {
       if (event.type === "command" || followed.has(event.chunk.command)) {
@@ -1394,23 +1405,24 @@ export function createHubServer(options: HubServerOptions): HubServer {
       options.conversations?.subscribe((event) => {
         if (event.type === "topic.history") {
           send(event);
-          for (const requested of topicSnapshots) {
-            if (event.topics.includes(requested)) {
-              const detail = options.conversations?.detail(requested);
-              if (detail !== undefined) {
-                send({ type: "topic.detail", requested, ...detail });
-              }
-            }
+          for (const [requested, oldest] of [...watched]) {
+            if (event.topics.includes(requested)) sendTopic(requested, oldest);
           }
         } else if (event.type === "entry") {
+          const entry = summarizeTool(event.entry);
+          if (event.entry.kind === "tool" && openedTools.has(event.entry.id)) {
+            send({ type: "tool", entry: event.entry });
+          }
           if (watched.has(event.topic.id)) {
-            send({ type: "entry", entry: event.entry });
+            send({ type: "entry", entry });
           }
           const moveNotice = event.entry.kind === "notice" && event.entry.destinationRepository !== undefined;
           if (watchingStream !== undefined && !options.conversations?.get(event.topic.id)?.machine && (!moveNotice || watchingStream.scope?.kind === "repository")
             && (watchingStream.scope === undefined || topicInScope(event.topic, watchingStream.scope))) {
-            send({ ...event, type: "stream.entry", ...streamTag() });
+            send({ ...event, entry, type: "stream.entry", ...streamTag() });
           }
+        } else if (event.type === "delta" && event.field === "output") {
+          if (openedTools.has(event.entry)) send(event);
         } else if (event.type !== "delta" || watched.has(event.conversation)) {
           send(event);
         } else if (watchingStream !== undefined) {
@@ -1470,7 +1482,6 @@ export function createHubServer(options: HubServerOptions): HubServer {
       }
       if (message.type === "unwatch") {
         watched.delete(message.conversation);
-        topicSnapshots.delete(message.conversation);
         return;
       }
       if (message.type === "watch.stream") {
@@ -1518,18 +1529,27 @@ export function createHubServer(options: HubServerOptions): HubServer {
         return;
       }
       if (message.type === "watch") {
-        watched.add(message.conversation);
-        if (message.snapshot) {
-          topicSnapshots.add(message.conversation);
-          const detail = options.conversations?.detail(message.conversation);
-          if (detail !== undefined) {
-            send({ type: "topic.detail", requested: message.conversation, ...detail });
-          }
-          return;
+        sendTopic(message.conversation, message.from);
+        return;
+      }
+      if (message.type === "read.topic") {
+        const page = options.conversations?.topicPage(message.conversation, message.before, message.from);
+        if (page !== undefined && watched.has(message.conversation)) {
+          if (page.entries[0] !== undefined) watched.set(message.conversation, page.entries[0].id);
+          send({ type: "topic.page", conversation: message.conversation, through: message.before, ...page });
         }
-        for (const entry of options.conversations?.entries(message.conversation, message.after) ?? []) {
-          send({ type: "entry", entry });
+        return;
+      }
+      if (message.type === "watch.tool") {
+        const entry = options.conversations?.tool(message.conversation, message.entry);
+        if (entry !== undefined) {
+          openedTools.add(entry.id);
+          send({ type: "tool", entry });
         }
+        return;
+      }
+      if (message.type === "unwatch.tool") {
+        openedTools.delete(message.entry);
         return;
       }
       followed.add(message.command);

@@ -365,6 +365,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   const inTransfer = route.view === "transfer";
   const conversationId = inFlows ? flowTopic : isTopic ? route.conversation : null;
   const topicListOnly = !desktop && codePage && conversationId === null && (route.view === "home" || route.stream !== true);
+  const focusEntry = isTopic ? route.entry : undefined;
   const currentTopic = page.current?.id === conversationId ? page.current : null;
   const selectedTopic = currentTopic?.conversation ?? page.list.find((topic) => topic.id === conversationId);
   const inStream = inConversation && !topicListOnly && (conversationId === null
@@ -454,8 +455,8 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   }, [controller, inHistory]);
 
   useEffect(() => {
-    controller.open(conversationId, inStream, scope);
-  }, [controller, conversationId, inStream, scope]);
+    controller.open(conversationId, inStream, scope, focusEntry);
+  }, [controller, conversationId, focusEntry, inStream, scope]);
 
   useEffect(() => {
     const redirect = page.topicRedirect;
@@ -641,7 +642,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           mediaOpen={mediaOpen}
           waiting={page.waiting} tickets={page.tickets.open} stopTicket={cardActions.stop} startChains={(keys, fingerprints) => void controller.startChains(keys, fingerprints)} answerHold={cardActions.answer}
           conversation={conversationId}
-          focusEntry={isTopic ? route.entry : undefined}
+          focusEntry={focusEntry}
           scope={scope}
           state={currentTopic}
           stream={inStream && page.streamKey === topicScopeKey(scope) ? page.stream : null}
@@ -664,7 +665,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           previewStream={previewStream}
           stop={stop}
           topicActions={topicActions}
-          loadOlder={() => controller.loadOlderStream()}
+          loadOlder={controller.loadOlder} tool={page.tool} openTool={controller.openTool}
           now={now}
         />
 
@@ -707,7 +708,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}
               hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
-              send={sendFromFlows} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
+              send={sendFromFlows} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={controller.loadOlder} tool={page.tool} openTool={controller.openTool} now={now}
             />} />
         </>
       ) : route.view === "remote" ? (

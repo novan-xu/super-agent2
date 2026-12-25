@@ -125,6 +125,7 @@ export const OwnerEntry = z.object({
   attachments: z.array(Attachment).default([]),
   taken: z.boolean(),
   quotedMessage: MessageId.optional(),
+  quotedText: z.string().optional(),
   possibleMatch: ConversationId.optional(),
   placement: z.enum(["router-joined", "router-opened", "owner"]).optional(),
 });
@@ -163,6 +164,7 @@ export const ToolEntry = z.object({
   input: z.string(),
   output: z.string(),
   state: ToolState,
+  summary: z.literal(true).optional(),
 });
 export type ToolEntry = z.infer<typeof ToolEntry>;
 
@@ -191,6 +193,62 @@ export type HoldEntry = z.infer<typeof HoldEntry>;
 export const ConversationEntry = z.discriminatedUnion("kind", [OwnerEntry, NoticeEntry, DeliveryEntry, TextEntry, ToolEntry, QuestionEntry, ChainsEntry, HoldEntry]);
 export type ConversationEntry = z.infer<typeof ConversationEntry>;
 
+const toolSummaryLength = 160;
+
+function firstLine(text: string): string {
+  const line = text.trim().split(/\r?\n/)[0] ?? "";
+  return [...line].length > toolSummaryLength ? `${[...line].slice(0, toolSummaryLength - 1).join("")}…` : line;
+}
+
+function commandOf(input: string): string | undefined {
+  try {
+    const value: unknown = JSON.parse(input);
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      for (const key of ["command", "cmd", "query", "path", "file_path", "url", "pattern"]) {
+        const found = record[key];
+        if (typeof found === "string" && found.trim() !== "") {
+          return found;
+        }
+        if (Array.isArray(found) && found.every((part) => typeof part === "string") && found.length > 0) {
+          return found.join(" ");
+        }
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+export function toolSummary(input: string): string {
+  return firstLine(commandOf(input) ?? input);
+}
+
+export function summarizeTool(entry: ConversationEntry): ConversationEntry {
+  return entry.kind === "tool" ? { ...entry, input: toolSummary(entry.input), output: "", summary: true } : entry;
+}
+
+const quotePreviewLength = 240;
+
+export function quotePreview(entry: ConversationEntry): string {
+  switch (entry.kind) {
+    case "tool":
+    case "chains":
+    case "hold":
+      return "";
+    case "delivery":
+      return ((entry.textZh ?? entry.text)?.trim() || entry.title.zh).slice(0, quotePreviewLength);
+    case "question":
+      return entry.questions.map((question) => question.prompt).join("；").slice(0, quotePreviewLength);
+    case "owner":
+      return (entry.text.trim() || (entry.attachments[0]?.name ?? "")).slice(0, quotePreviewLength);
+    case "text":
+    case "notice":
+      return entry.text.trim().slice(0, quotePreviewLength);
+  }
+}
+
 export const BrainStatus = z.object({
   linked: z.boolean(),
   model: z.string().min(1).nullable().default(null),
@@ -209,15 +267,27 @@ export const ConversationResponse = z.object({
 });
 export type ConversationResponse = z.infer<typeof ConversationResponse>;
 
-export const ConversationDetail = z.object({
-  conversation: Conversation,
+export const topicWindowSize = 50;
+
+export const TopicWindow = z.object({
   turns: z.array(Turn),
   entries: z.array(ConversationEntry),
+  before: z.number().int().positive().nullable().default(null),
+});
+export type TopicWindow = z.infer<typeof TopicWindow>;
+
+export const ConversationDetail = TopicWindow.extend({
+  conversation: Conversation,
+  pending: z.array(ConversationEntry).default([]),
 });
 export type ConversationDetail = z.infer<typeof ConversationDetail>;
 export const TopicDetailUpdate = ConversationDetail.extend({
   type: z.literal("topic.detail"), requested: ConversationId,
 });
+export const TopicPageUpdate = TopicWindow.extend({
+  type: z.literal("topic.page"), conversation: ConversationId, through: z.number().int().positive(),
+});
+export const ToolUpdate = z.object({ type: z.literal("tool"), entry: ToolEntry });
 
 export const SendId = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 export type SendId = z.infer<typeof SendId>;
@@ -361,10 +431,18 @@ export type BrainUpdate = z.infer<typeof BrainUpdate>;
 export const WatchConversation = z.object({
   type: z.literal("watch"),
   conversation: ConversationId,
-  after: z.number().int().nonnegative().default(0),
-  snapshot: z.literal(true).optional(),
+  from: MessageId.optional(),
 });
-export type WatchConversation = z.input<typeof WatchConversation>;
+export type WatchConversation = z.infer<typeof WatchConversation>;
+
+export const ReadTopicPage = z.object({
+  type: z.literal("read.topic"),
+  conversation: ConversationId,
+  before: z.number().int().positive(),
+  from: MessageId.optional(),
+});
+export const WatchTool = z.object({ type: z.literal("watch.tool"), conversation: ConversationId, entry: MessageId });
+export const UnwatchTool = z.object({ type: z.literal("unwatch.tool"), entry: MessageId });
 
 export const UnwatchConversation = z.object({
   type: z.literal("unwatch"),

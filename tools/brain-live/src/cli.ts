@@ -180,7 +180,7 @@ function waitFor<T>(check: () => T | undefined | false): Promise<T> {
 }
 
 function entriesOf(conversation: string): ConversationEntry[] {
-  return hub.conversations.detail(conversation)?.entries ?? [];
+  return hub.conversations.entries(conversation);
 }
 
 async function turnsDone(conversation: string, count: number): Promise<void> {

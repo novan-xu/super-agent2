@@ -1,6 +1,7 @@
-import type { CommandRecord, Conversation, ConversationList, OwnerEntry, Ticket, TicketHistory } from "@super-agent2/protocol";
+import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, ServerMessage, Ticket, TicketHistory, ToolEntry } from "@super-agent2/protocol";
 import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
+import type { z } from "zod";
 import type { Answer, Failure, HubApi } from "./api.js";
 import { holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
 import { useOf } from "../live/waiting.js";
@@ -27,7 +28,6 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     rearrange: () => answer("rearrange", { conversation }),
     conversations: () => answer("conversations", { brain: { linked: true, model: null }, conversations: [] }),
     createTopic: (title) => answer(`create topic ${title}`, { conversation }),
-    detail: (id) => answer(`detail ${id}`, { conversation, turns: [], entries: [] }),
     dismissQuestion: () => Promise.resolve({ ok: false, error: "network" }),
     answerQuestions: (id) => answer(`questions ${id}`, { entry }),
     send: (id, text) => answer(`send ${id} ${text}`, { entry }),
@@ -178,9 +178,100 @@ describe("PageController", () => {
     const page = controller(hub);
     page.open("c9");
     expect(await page.send("你好")).toBe(true);
-    expect(hub.calls).toEqual(["detail c9", "send c9 你好"]);
-    expect(page.store.getState().list.map((item) => item.id)).toEqual(["c9"]);
+    expect(hub.calls).toEqual(["send c9 你好"]);
     expect(page.store.getState().current?.entries).toEqual([entry]);
+  });
+
+  describe("a topic loaded in windows", () => {
+    const message = (seq: number): OwnerEntry => ({ ...entry, id: `o${seq}`, seq });
+    const tool: ToolEntry = { id: "k1", conversation: "c9", seq: 30, at: 3, kind: "tool", turn: "t1", name: "run_command", input: "ls", output: "", state: "running", summary: true };
+
+    function connected(focus?: string) {
+      const hub = api();
+      const sent: ClientMessage[] = [];
+      const links: SocketEvents[] = [];
+      const retries: (() => void)[] = [];
+      const page = new PageController({
+        api: hub,
+        socket: {
+          url: "ws://hub/ws", schedule: (run) => { retries.push(run); return () => undefined; },
+          create: (_url, events) => {
+            links.push(events);
+            return { isOpen: () => true, send: (data) => sent.push(JSON.parse(data) as ClientMessage), close: () => undefined };
+          },
+        },
+        onFailure: () => undefined,
+      });
+      const deliver = (value: z.input<typeof ServerMessage>) => links.at(-1)!.message(JSON.stringify(value));
+      const detail = (first: number, before: number | null) => deliver({
+        type: "topic.detail", requested: "c9", conversation, turns: [], entries: [message(first), message(first + 1)], before,
+      });
+      page.start();
+      links[0]!.open();
+      page.open("c9", false, undefined, focus);
+      const topicMessages = () => sent.filter(({ type }) => type === "watch" || type === "read.topic");
+      return { page, hub, sent, deliver, detail, topicMessages, seqs: () => page.store.getState().current?.entries.map(({ seq }) => seq),
+        reconnect: () => { links.at(-1)!.close(); retries.at(-1)!(); links.at(-1)!.open(); } };
+    }
+
+    it("opens over the socket alone, and again after a reconnection with everything already loaded", async () => {
+      const { hub, detail, topicMessages, reconnect, seqs } = connected();
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9" }]);
+      detail(20, 20);
+      expect(seqs()).toEqual([20, 21]);
+      reconnect();
+      await Promise.resolve();
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9" }, { type: "watch", conversation: "c9", from: "o20" }]);
+      expect(new Set(hub.calls)).toEqual(new Set(["conversations"]));
+    });
+
+    it("reads one older page at a time until the first entry, and drops a page that no longer fits", () => {
+      const { page, deliver, detail, topicMessages, seqs } = connected();
+      detail(20, 20);
+      page.loadOlder();
+      page.loadOlder();
+      expect(topicMessages().slice(1)).toEqual([{ type: "read.topic", conversation: "c9", before: 20 }]);
+      deliver({ type: "topic.page", conversation: "c9", through: 12, turns: [], entries: [message(11)], before: null });
+      expect(seqs()).toEqual([20, 21]);
+      deliver({ type: "topic.page", conversation: "c9", through: 20, turns: [], entries: [message(1), message(2)], before: null });
+      expect(seqs()).toEqual([1, 2, 20, 21]);
+      page.loadOlder();
+      expect(topicMessages()).toHaveLength(2);
+    });
+
+    it("asks for the window that reaches a linked entry, and for the part missing when another link opens in the same topic", () => {
+      const { page, deliver, detail, topicMessages } = connected("o20");
+      expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", from: "o20" }]);
+      detail(20, 20);
+      page.open("c9", false, undefined, "o21");
+      expect(topicMessages()).toHaveLength(1);
+      page.open("c9", false, undefined, "o5");
+      expect(topicMessages().at(-1)).toEqual({ type: "read.topic", conversation: "c9", before: 20, from: "o5" });
+      deliver({ type: "topic.page", conversation: "c9", through: 20, turns: [], entries: [message(9)], before: 9 });
+      expect(topicMessages()).toHaveLength(2);
+    });
+
+    it("reads an opened tool call in full, follows its output, and lets it go when its turn ends", () => {
+      const { page, sent, deliver, reconnect } = connected();
+      const opened = () => page.store.getState().tool;
+      const output = (text: string) => deliver({ type: "delta", conversation: "c9", entry: "k1", field: "output", text });
+      page.openTool(tool);
+      expect(sent.at(-1)).toEqual({ type: "watch.tool", conversation: "c9", entry: "k1" });
+      output("before the full entry");
+      expect(opened()).toEqual(tool);
+      const { summary: _, ...full } = { ...tool, input: "ls -la\nsecond line", output: "one\n" };
+      deliver({ type: "tool", entry: full });
+      output("two\n");
+      expect(opened()).toEqual({ ...full, output: "one\ntwo\n" });
+      reconnect();
+      expect(sent.filter(({ type }) => type === "watch.tool")).toHaveLength(2);
+      deliver({ type: "turn", turn: { id: "t1", conversation: "c9", provider: "claude", model: "m", state: "completed", reason: null, startedAt: 1, endedAt: 2 } });
+      expect(opened()).toBeNull();
+      page.openTool(tool);
+      page.open(null);
+      expect(sent.findLast(({ type }) => type === "unwatch.tool")).toEqual({ type: "unwatch.tool", entry: "k1" });
+      expect(opened()).toBeNull();
+    });
   });
 
   it("keeps the message when the hub refuses it, and says why", async () => {

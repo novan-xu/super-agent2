@@ -1,4 +1,4 @@
-import { type ClientMessage, ServerMessage, type TopicScope } from "@super-agent2/protocol";
+import { type ClientMessage, ServerMessage, type ToolEntry, type TopicScope } from "@super-agent2/protocol";
 import { reconnectDelay } from "../live/reconnect.js";
 import { topicScopeKey } from "../live/topic-scope.js";
 
@@ -75,8 +75,8 @@ export interface HubSocketOptions {
   readonly url: string;
   readonly create: (url: string, events: SocketEvents) => SocketLike;
   readonly schedule: Schedule;
-  readonly resume: (conversation: string) => number;
-  readonly topicSnapshots?: boolean;
+  readonly topicFrom?: (conversation: string) => string | undefined;
+  readonly openedTool?: () => ToolEntry | null;
   readonly streamRevision?: () => number | undefined;
   readonly resumeStream?: () => number | undefined;
   readonly resumeTicket?: (ticket: number) => number;
@@ -164,8 +164,20 @@ export class HubSocket {
   }
 
   private followTopic(conversation: string): void {
-    this.send({ type: "watch", conversation, after: this.options.resume(conversation),
-      ...(this.options.topicSnapshots ? { snapshot: true } : {}) });
+    const from = this.options.topicFrom?.(conversation);
+    this.send({ type: "watch", conversation, ...(from === undefined ? {} : { from }) });
+  }
+
+  readTopic(conversation: string, before: number, from?: string): void {
+    this.send({ type: "read.topic", conversation, before, ...(from === undefined ? {} : { from }) });
+  }
+
+  watchTool({ conversation, id }: ToolEntry): void {
+    this.send({ type: "watch.tool", conversation, entry: id });
+  }
+
+  unwatchTool({ id }: ToolEntry): void {
+    this.send({ type: "unwatch.tool", entry: id });
   }
 
   private followStream(): void {
@@ -226,6 +238,10 @@ export class HubSocket {
         }
         if (this.watching !== null) {
           this.followTopic(this.watching);
+        }
+        const tool = this.options.openedTool?.();
+        if (tool != null) {
+          this.watchTool(tool);
         }
         if (this.watchingTicket !== null) {
           this.send({ type: "watch.ticket", ticket: this.watchingTicket, after: this.ticketAfter(this.watchingTicket) });

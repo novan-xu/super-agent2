@@ -42,6 +42,7 @@ import {
   QuestionAnswers,
   Provider,
   protocolVersion,
+  quotePreview,
   largestMessageBytes,
   readingBudget,
   type ReadingBudget,
@@ -54,8 +55,12 @@ import {
   type StreamPreviewRequest,
   type StoredWorkEvent,
   streamPageSize,
+  summarizeTool,
+  type ToolEntry,
   type TopicHistoryUpdate,
   type TopicMove,
+  type TopicWindow,
+  topicWindowSize,
   TopicScope,
   topicInScope,
   ticketProject,
@@ -97,7 +102,9 @@ export interface ConversationService {
   announce(id: string): void;
   announceEntry(id: string): void;
   taskProgress(event: StoredWorkEvent): void;
-  detail(id: string): ConversationDetail | undefined;
+  detail(id: string, from?: string): ConversationDetail | undefined;
+  topicPage(id: string, before: number, from?: string): TopicWindow | undefined;
+  tool(conversation: string, id: string): ToolEntry | undefined;
   entries(id: string, after?: number): ConversationEntry[];
   stream(before?: number, limit?: number, repository?: string | null | TopicScope): StreamPage;
   streamAfter(after: number, scope?: TopicScope): StreamPage;
@@ -344,6 +351,7 @@ const SessionRow = z.object({ session: z.string().nullable(), through: z.number(
 const BrainCommandRow = z.object({ conversation_id: z.string(), held: z.number().int(), reported: z.number().int() });
 
 const SeqRow = z.object({ seq: z.number().int() });
+const BoundaryRow = SeqRow.extend({ turn_id: z.string().nullable(), created_at: z.number().int() });
 const OpenQuestion = z.object({ card: z.string(), topic: z.string(), title: z.string(), prompt: z.string(), at: z.number().int(), position: z.number().int() });
 type OpenQuestion = z.infer<typeof OpenQuestion>;
 const StreamRow = EntryRow.extend({ stream_seq: z.number().int().positive(), topic_title: z.string(), repository: z.string().nullable(), needs_repository: z.number().int(), system: z.number().int(), code_system: z.number().int(), latest_owner: z.number().nullable() });
@@ -662,6 +670,37 @@ export function createConversationService(options: ConversationServiceOptions): 
     `SELECT e.*, ${placement} FROM ${entrySource}
      WHERE e.conversation_id = ? AND e.hidden = 0 AND (e.seq > ? OR e.turn_id IN (SELECT id FROM turns WHERE conversation_id = ? AND state = 'running')) ORDER BY e.seq`,
   );
+  const selectBoundaries = connection.prepare(`
+    SELECT seq, turn_id, created_at FROM conversation_entries
+    WHERE conversation_id = ? AND hidden = 0 AND kind <> 'tool' AND seq < ? ORDER BY seq DESC LIMIT ?
+  `);
+  const selectTurnStart = connection.prepare(`
+    SELECT seq, turn_id, created_at FROM conversation_entries
+    WHERE turn_id = ? AND conversation_id = ? AND hidden = 0 AND kind <> 'tool' AND seq >= ? ORDER BY seq LIMIT 1
+  `);
+  const selectPosition = connection.prepare("SELECT seq, turn_id, created_at FROM conversation_entries WHERE id = ? AND conversation_id = ? AND hidden = 0 AND seq < ?");
+  const selectAtSeq = connection.prepare("SELECT created_at FROM conversation_entries WHERE conversation_id = ? AND seq = ?");
+  const selectWindow = connection.prepare(`
+    SELECT e.*, ${placement} FROM ${entrySource}
+    WHERE e.conversation_id = ? AND e.hidden = 0 AND e.seq >= ? AND e.seq < ? AND (
+      e.kind <> 'tool'
+      OR NOT EXISTS (SELECT 1 FROM conversation_entries later WHERE later.turn_id = e.turn_id AND later.seq > e.seq AND later.hidden = 0)
+      OR (e.turn_id IN (SELECT id FROM turns WHERE conversation_id = e.conversation_id AND state = 'running') AND json_extract(e.body, '$.state') = 'running')
+    ) ORDER BY e.seq
+  `);
+  const selectEmptyEndings = connection.prepare(`
+    SELECT * FROM turns WHERE conversation_id = ? AND started_at >= ? AND started_at < ? AND state IN ('interrupted', 'failed')
+      AND NOT EXISTS (SELECT 1 FROM conversation_entries e WHERE e.turn_id = turns.id AND e.hidden = 0 AND e.kind <> 'owner')
+    ORDER BY started_at DESC LIMIT ?
+  `);
+  const selectPendingBefore = connection.prepare(`
+    SELECT e.*, ${placement} FROM ${entrySource}
+    WHERE e.conversation_id = ? AND e.hidden = 0 AND e.seq < ? AND (
+      e.kind = 'chains'
+      OR (e.kind = 'question' AND json_extract(e.body, '$.answer') IS NULL)
+      OR (e.kind = 'hold' AND json_extract(e.body, '$.state') = 'waiting')
+    ) ORDER BY e.seq
+  `);
   const selectAfter = connection.prepare("SELECT * FROM conversation_entries WHERE conversation_id = ? AND seq > ? AND hidden = 0 AND (? OR taken IS NOT 0) ORDER BY seq");
   const selectWaiting = connection.prepare(`SELECT e.*, ${routingColumns} FROM ${entrySource} WHERE e.taken = 0 ORDER BY e.created_at, e.rowid`);
   const selectTopicWaiting = connection.prepare(`SELECT e.*, ${routingColumns} FROM ${entrySource} WHERE e.conversation_id = ? AND e.taken = 0 ORDER BY e.seq`);
@@ -809,6 +848,75 @@ export function createConversationService(options: ConversationServiceOptions): 
     return row === undefined ? undefined : toEntry(EntryRow.parse(row));
   };
 
+  const withQuote = (entry: ConversationEntry): ConversationEntry => {
+    if (entry.kind !== "owner" || entry.quotedMessage === undefined) return entry;
+    const quoted = selectEntry.get(entry.quotedMessage);
+    if (quoted === undefined) return entry;
+    const row = EntryRow.parse(quoted);
+    const quotedText = row.hidden === 1 ? "" : quotePreview(toEntry(row));
+    return quotedText === "" ? entry : { ...entry, quotedText };
+  };
+
+  const pageStreamEntry = (row: unknown): StreamEntry => {
+    const item = toStreamEntry(row);
+    return { ...item, entry: withQuote(item.entry) };
+  };
+
+  const summarizedStreamEntry = (row: unknown): StreamEntry => {
+    const item = pageStreamEntry(row);
+    return { ...item, entry: summarizeTool(item.entry) };
+  };
+
+  const pageEntry = (row: unknown) => summarizeTool(withQuote(toEntry(EntryRow.parse(row))));
+
+  const windowStart = (topic: string, before: number, from: string | undefined): z.infer<typeof BoundaryRow> | undefined => {
+    const rows = selectBoundaries.all(topic, before, topicWindowSize * 2 + 1).map((row) => BoundaryRow.parse(row));
+    const named = from === undefined ? undefined : BoundaryRow.optional().parse(selectPosition.get(from, topic, before));
+    const recent = rows[topicWindowSize - 1];
+    let first = recent;
+    let furthest = rows[topicWindowSize * 2 - 1]?.seq ?? 0;
+    if (recent !== undefined && named !== undefined && named.seq < recent.seq) {
+      first = named;
+      furthest = BoundaryRow.optional().parse(selectBoundaries.all(topic, named.seq, topicWindowSize).at(-1))?.seq ?? 0;
+    }
+    if (first === undefined) return undefined;
+    const start = first.turn_id === null ? undefined : BoundaryRow.optional().parse(selectTurnStart.get(first.turn_id, topic, furthest));
+    const chosen = start !== undefined && start.seq < first.seq ? start : first;
+    return selectBoundaries.get(topic, chosen.seq, 1) === undefined ? undefined : chosen;
+  };
+
+  const topicWindow = (topic: string, before = Number.MAX_SAFE_INTEGER, from?: string): TopicWindow => {
+    const start = windowStart(topic, before, from);
+    const entries = selectWindow.all(topic, start?.seq ?? 0, before).map(pageEntry);
+    const following = z.object({ created_at: z.number() }).optional().parse(selectAtSeq.get(topic, before));
+    const found = new Map<string, Turn>();
+    for (const row of selectEmptyEndings.all(topic, start?.created_at ?? 0, following?.created_at ?? Number.MAX_SAFE_INTEGER, topicWindowSize)) {
+      const turn = toTurn(row);
+      found.set(turn.id, turn);
+    }
+    for (const entry of entries) {
+      const turn = entry.kind === "owner" || entry.turn === null || found.has(entry.turn) ? undefined : getTurn(entry.turn);
+      if (turn !== undefined) found.set(turn.id, turn);
+    }
+    const turns = [...found.values()].filter((turn) => !isQuiet(turn.id)).sort((a, b) => a.startedAt - b.startedAt);
+    return { turns, entries, before: start?.seq ?? null };
+  };
+
+  const pendingBefore = (topic: string, window: TopicWindow): ConversationEntry[] => {
+    if (window.before === null) return [];
+    const rows = selectPendingBefore.all(topic, window.before).map(pageEntry);
+    if (!rows.some((entry) => entry.kind === "chains")) return rows;
+    const unstarted = new Set(options.startCards?.().map((card) => card.ticket.id));
+    for (const entry of window.entries) {
+      if (entry.kind === "chains") entry.chains.forEach(({ ticket }) => unstarted.delete(ticket));
+    }
+    return rows.reverse().filter((entry) => {
+      if (entry.kind !== "chains") return true;
+      const open = entry.chains.filter(({ ticket }) => unstarted.delete(ticket));
+      return open.length > 0;
+    }).reverse();
+  };
+
   const quoteOf = (id: string) => {
     const found = selectEntry.get(id);
     if (found === undefined) {
@@ -868,7 +976,7 @@ export function createConversationService(options: ConversationServiceOptions): 
   const emitEntry = (id: string) => {
     const row = selectStreamEntry.get(id);
     if (row !== undefined) {
-      const item = toStreamEntry(row);
+      const item = pageStreamEntry(row);
       if (item.entry.kind !== "tool") announce(item.topic.id);
       emit({ type: "entry", ...item });
     }
@@ -1581,7 +1689,7 @@ export function createConversationService(options: ConversationServiceOptions): 
 
   const publishOwner = (id: string): StreamEntry => {
     const row = selectStreamEntry.get(id);
-    const item = toStreamEntry(row);
+    const item = pageStreamEntry(row);
     announce(item.topic.id);
     emit({ type: "entry", ...item });
     deliver(EntryRow.parse(row));
@@ -1734,7 +1842,7 @@ export function createConversationService(options: ConversationServiceOptions): 
     const named = request.conversation ?? (request.proposal === undefined && request.newTopic !== true ? request.topic : undefined);
     const row = selectStreamEntry.get(id);
     if (row !== undefined) {
-      const item = toStreamEntry(row);
+      const item = pageStreamEntry(row);
       const { entry } = item;
       const same = entry.kind === "owner"
         && sameMessage({ text: entry.text, attachments: entry.attachments, quote: entry.quotedMessage ?? null, delegated: JSON.parse(StreamRow.parse(row).body).delegated === true }, request)
@@ -1916,16 +2024,24 @@ export function createConversationService(options: ConversationServiceOptions): 
     archiveForBrain: corrections.archiveForBrain,
     archiveIdle: corrections.archiveIdle,
     historyRevision: corrections.revision,
-    detail: (id) => {
+    detail: (id, from) => {
       const conversation = get(id);
       if (conversation === undefined) {
         return undefined;
       }
-      return {
-        conversation,
-        turns: selectTurns.all(conversation.id).map(toTurn).filter((turn) => !isQuiet(turn.id)),
-        entries: selectEntries.all(conversation.id, 0, conversation.id).map((row) => toEntry(EntryRow.parse(row))),
-      };
+      const window = topicWindow(conversation.id, undefined, conversation.id === id ? from : undefined);
+      const running = selectRunningTurn.get(conversation.id);
+      const current = running === undefined ? undefined : toTurn(running);
+      const turns = current === undefined || isQuiet(current.id) || window.turns.some((turn) => turn.id === current.id) ? window.turns : [...window.turns, current];
+      return { conversation, ...window, turns, pending: pendingBefore(conversation.id, window) };
+    },
+    topicPage: (id, before, from) => {
+      const conversation = get(id);
+      return conversation === undefined ? undefined : topicWindow(conversation.id, before, from);
+    },
+    tool: (conversation, id) => {
+      const entry = getEntry(id);
+      return entry?.kind === "tool" && entry.conversation === corrections.resolve(conversation) ? entry : undefined;
     },
     entries: (id, after = 0) => {
       const topic = corrections.resolve(id);
@@ -1936,14 +2052,14 @@ export function createConversationService(options: ConversationServiceOptions): 
         : typeof repository === "string" ? { kind: "repository", repository } : repository;
       const rows = scope === undefined ? selectStreamPage.all(before, limit + 1)
         : selectStreamScoped.all(before, scope.kind, scope.kind === "repository" ? scope.repository : null, limit + 1);
-      const entries = rows.slice(0, limit).reverse().map(toStreamEntry);
+      const entries = rows.slice(0, limit).reverse().map(summarizedStreamEntry);
       const next = rows.length > limit ? (entries[0]?.position ?? null) : null;
       return { entries, turns: streamTurns(entries, scope), before: next };
     },
     streamAfter: (after, scope) => {
       const rows = scope === undefined ? selectStreamAfter.all(after)
         : selectScopedAfter.all(after, scope.kind, scope.kind === "repository" ? scope.repository : null);
-      const entries = rows.map(toStreamEntry);
+      const entries = rows.map(summarizedStreamEntry);
       return { entries, turns: streamTurns(entries, scope), before: null };
     },
     askOwner: (conversation, turn, questions) => {

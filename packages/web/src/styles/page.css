@@ -45,6 +45,8 @@ a.nav-btn:hover, a.rail-item:hover, a.ui-button:hover { text-decoration: none; }
 .conv-main > .stream, .conv-main > .stream > .stream-inner { overflow-x: clip; }
 .stream--combined { overflow-anchor: none; }
 .stream-older { align-self: center; }
+.stream-item { contain-intrinsic-block-size: auto 160px; overflow-clip-margin: 6px; }
+.stream-item[data-settled] { content-visibility: auto; }
 .topic-label { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; max-width: min(100%, 23rem); padding: 2px 6px; border-radius: var(--radius-sm); color: var(--fg-2); background: color-mix(in oklab, var(--topic-tone, var(--muted)) 12%, var(--surface)); font-size: var(--text-xs); text-decoration: none; }
 .topic-label:hover { color: var(--fg); text-decoration: underline; }
 .topic-label span { min-width: 0; }
@@ -283,6 +285,14 @@ a.back:hover { text-decoration: none; }
 .msg-attachments .att-name { overflow: hidden; text-overflow: ellipsis; }
 
 .brain-status { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--muted); font-size: var(--text-xs); }
+.brain-tool { display: grid; gap: var(--space-2); min-width: 0; }
+.brain-tool-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 2px 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.brain-tool-toggle:hover { color: var(--fg); }
+.brain-tool-toggle .ui-icon { flex: none; }
+.brain-tool-toggle[aria-expanded="true"] .ui-icon { transform: rotate(180deg); }
+.brain-tool-detail { display: grid; gap: var(--space-1); min-width: 0; color: var(--muted); font-size: var(--text-xs); }
+.brain-tool-heading { display: flex; gap: var(--space-2); }
+.brain-tool-detail .raw { max-height: 16rem; font-size: var(--text-xs); }
 .brain-status + .brain-status { margin-top: calc(-1 * var(--space-3)); }
 
 .allowance-panel { display: grid; gap: var(--space-2); }
