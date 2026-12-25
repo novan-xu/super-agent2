@@ -2065,6 +2065,96 @@ async function checkLegacyScheduleProposals(browser: Browser, url: string, fixtu
   }
 }
 
+async function checkTicketLog(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const total = 50_000;
+  const size = 200;
+  for (const width of ["desktop", "phone"] as const) {
+    const page = await browser.newPage({ viewport: viewports[width], serviceWorkers: "block", isMobile: width === "phone", hasTouch: width === "phone", reducedMotion: "reduce" });
+    page.setDefaultTimeout(12_000);
+    try {
+      const asked: string[] = [];
+      let release = () => {};
+      let held: Promise<void> | undefined;
+      const hold = () => { held = new Promise((resolve) => { release = resolve; }); };
+      await page.route(`**/api/tickets/${fixture.ticket}/work?*`, async (route) => {
+        const query = new URL(route.request().url()).searchParams;
+        if (query.get("order") !== "newest") {
+          await route.fulfill({ json: { events: [] } });
+          return;
+        }
+        asked.push(query.get("before") ?? "newest");
+        await held;
+        const end = Number(query.get("before") ?? total + 1);
+        const start = Math.max(1, end - size);
+        const events = Array.from({ length: end - start }, (_, index) => start + index).map((id) => ({
+          id, ticket: fixture.ticket, attempt: 1, seq: id, at: Date.now(),
+          event: { kind: "text", block: `line-${id}`, delta: `进度 ${id}\n\n${"已核对苗床的维护记录。".repeat(id % 13 * 4)}` },
+        }));
+        await route.fulfill({ json: { events, before: start === 1 ? null : start } });
+      });
+      await page.goto(url + pagePath({ view: "ticket", ticket: fixture.ticket }));
+      const items = page.locator(".work-item");
+      await page.waitForFunction((last) => [...document.querySelectorAll(".work-item")].at(-1)?.textContent?.startsWith(`进度 ${last}`), total);
+      const place = () => page.evaluate(() => {
+        const main = document.querySelector(".work-item")!.closest<HTMLElement>(".main, #main")!;
+        const top = main.getBoundingClientRect().top;
+        const shown = [...document.querySelectorAll<HTMLElement>(".work-item")];
+        const item = shown.find((element) => element.getBoundingClientRect().bottom > top)!;
+        return { name: item.querySelector("p")!.textContent!, offset: item.getBoundingClientRect().top, below: main.scrollHeight - main.scrollTop - main.clientHeight, top: main.scrollTop,
+          skipped: shown.filter((element) => !element.firstElementChild!.checkVisibility({ contentVisibilityAuto: true })).length };
+      });
+      const settled = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await page.waitForFunction(() => document.querySelectorAll(".work-item:not([data-sized])").length === 0);
+      await settled();
+      const opened = await place();
+      if (await items.count() !== size || asked.join() !== "newest") throw new Error(`Opening a long ticket at ${width} read ${asked.join(", ")} and drew ${await items.count()} items`);
+      if (opened.below > 1) throw new Error(`A long ticket opened ${opened.below}px above its latest progress at ${width}`);
+      if (opened.skipped < size / 2) throw new Error(`Only ${opened.skipped} of ${size} items skip rendering off screen at ${width}`);
+      const scroll = (delta: number) => page.evaluate((by) => {
+        const main = document.querySelector(".work-item")!.closest<HTMLElement>(".main, #main")!;
+        main.scrollTop += by;
+      }, delta);
+      for (let loaded = 1; loaded <= 2; loaded += 1) {
+        hold();
+        while (asked.length === loaded) {
+          await scroll(-300);
+          await settled();
+        }
+        await settled();
+        const before = await place();
+        release();
+        await page.waitForFunction((count) => document.querySelectorAll(".work-item").length === count, (loaded + 1) * size);
+        await settled();
+        const after = await place();
+        if (after.name !== before.name || Math.abs(after.offset - before.offset) > 1) throw new Error(`Loading older progress at ${width} moved the page from ${JSON.stringify(before)} to ${JSON.stringify(after)}`);
+        for (let step = 0; step < 10; step += 1) {
+          const from = await place();
+          await scroll(-150);
+          await settled();
+          const target = await page.evaluate((name) => [...document.querySelectorAll<HTMLElement>(".work-item")].find((element) => element.querySelector("p")!.textContent === name)!.getBoundingClientRect().top, from.name);
+          if (Math.abs(target - from.offset - 150) > 1) throw new Error(`Scrolling into older progress at ${width} jumped by ${target - from.offset - 150}px`);
+        }
+      }
+      const names = await items.locator("p:first-child").allTextContents();
+      if (names.join() !== Array.from({ length: 3 * size }, (_, index) => `进度 ${total - 3 * size + index + 1}`).join()) throw new Error(`Older progress is out of order at ${width}`);
+      if (width === "desktop") {
+        await page.locator(".ticket-jump").getByRole("button", { name: "最新" }).click();
+        await settled();
+        if ((await place()).below > 1) throw new Error("最新 does not reach the latest progress of a long ticket");
+        await page.locator(".ticket-jump").getByRole("button", { name: "顶部" }).click();
+        await settled();
+        if ((await place()).top !== 0 || asked.length !== 3) throw new Error("顶部 does not stay at the top of a long ticket");
+        await page.locator(".work-older").click();
+        await page.waitForFunction((count) => document.querySelectorAll(".work-item").length === count, 4 * size);
+        await settled();
+        if ((await place()).top !== 0) throw new Error("Loading older progress from the top moved the page");
+      }
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function checkBoardProjects(page: Page): Promise<void> {
   const repository = "demo/catalog-repository-01";
   await page.locator(".wb-project").click();
@@ -3303,6 +3393,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
       const checks = [
         [(current: Browser) => checkAccentWithoutBootstrap(current, url, fixture), "Accent changes and reloads with the appearance bootstrap blocked"],
         [(current: Browser) => checkLegacyScheduleProposals(current, url, fixture), "Legacy schedule proposals confirmed at both widths"],
+        [(current: Browser) => checkTicketLog(current, url, fixture), "A ticket with 50,000 events opens on one page, loads older progress in place and skips items off screen"],
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
         [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],

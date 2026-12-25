@@ -1,4 +1,4 @@
-import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, ServerMessage, Ticket, TicketHistory, ToolEntry } from "@super-agent2/protocol";
+import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, ServerMessage, Ticket, TicketHistory, ToolEntry, WorkEventList } from "@super-agent2/protocol";
 import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
@@ -45,6 +45,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     history: (page) => answer(`history ${page.query} ${page.before ?? ""}`, { tickets: [], next: null }),
     ticket: (id) => answer(`ticket ${id}`, { ticket: ticket(id), moves: [], attempts: [], rounds: [], switches: [] }),
     work: (id, after) => answer(`work ${id} ${after}`, { events: [] }),
+    workPage: (id, before) => answer(`page ${id} ${before ?? "newest"}`, { events: [], before: null }),
     messageWorker: (id, text) => answer(`message ${id} ${text}`, { id: "m1" }),
     stopTicket: (id) => answer(`stop ${id}`, { ticket: ticket(id, { state: "stopped", updatedAt: 99_000 }) }),
     reviewDecision: (id, decision, review) => answer(`review ${id} ${decision} ${review.verdict}`, { ticket: ticket(id, { updatedAt: 99_000 }) }),
@@ -537,16 +538,103 @@ describe("PageController", () => {
       return { page, sent, deliver };
     }
 
-    it("reads the ticket and its history, then watches for what comes next", async () => {
-      const event = workEvent(41, { kind: "text", block: "a", delta: "hello" });
-      let pages = 0;
-      const hub = api({ work: () => Promise.resolve({ ok: true, value: { events: pages++ === 0 ? [event] : [] } }) });
-      const { page, sent } = open(hub);
+    const line = (id: number) => workEvent(id, { kind: "text", block: `b${id}`, delta: `${id}` });
+    const shown = (page: PageController) => page.store.getState().detail?.log.attempts.flatMap((attempt) => attempt.items.map((item) => item.kind === "text" ? item.text : item.kind));
+
+    it("opens a long log with one page of its latest events, then watches for what comes next", async () => {
+      const hub = api();
+      const asked: unknown[] = [];
+      const { page, sent } = open({ ...hub, workPage: (id, before) => {
+        asked.push([id, before]);
+        return Promise.resolve({ ok: true, value: { events: [line(49_999), line(50_000)], before: 49_999 } });
+      } });
       await page.openTicket(1);
-      expect(page.store.getState().detail?.ticket?.id).toBe(1);
-      expect(page.store.getState().detail?.log.events.map((entry) => entry.id)).toEqual([41]);
-      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 41 });
-      expect(pages).toBeGreaterThanOrEqual(2);
+      expect(page.store.getState().detail).toMatchObject({ ticket: { id: 1 }, before: 49_999, paging: "idle" });
+      expect(shown(page)).toEqual(["49999", "50000"]);
+      expect(asked).toEqual([[1, null]]);
+      expect(hub.calls.filter((call) => call.startsWith("work ") && call !== "work 1 50000")).toEqual([]);
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 50_000 });
+    });
+
+    it("shows a ticket it already holds before the hub answers", () => {
+      const { page } = open(api({ ticket: () => new Promise(() => undefined), workPage: () => new Promise(() => undefined) }));
+      page.store.dispatch({ type: "server", message: { type: "tickets", tickets: [ticket(1, { state: "working" })], reviews: [] } });
+      void page.openTicket(1);
+      expect(page.store.getState().detail).toMatchObject({ ticket: { id: 1, state: "working" }, paging: "loading" });
+    });
+
+    it("loads older pages back to the first event while live events are appended in order", async () => {
+      const older = Promise.withResolvers<Answer<WorkEventList>>();
+      const asked: (number | null)[] = [];
+      const { page, deliver } = open(api({ workPage: (_id, before) => {
+        asked.push(before);
+        if (before === null) return Promise.resolve({ ok: true, value: { events: [line(5), line(6)], before: 5 } });
+        return before === 5 ? older.promise : Promise.resolve({ ok: true, value: { events: [line(1), line(2)], before: null } });
+      } }));
+      await page.openTicket(1);
+      const loading = page.loadOlderWork();
+      void page.loadOlderWork();
+      expect(page.store.getState().detail?.paging).toBe("loading");
+      deliver({ type: "work", event: line(7) });
+      deliver({ type: "work", event: line(8) });
+      expect(shown(page)).toEqual(["5", "6", "7", "8"]);
+      older.resolve({ ok: true, value: { events: [line(3), line(4)], before: 3 } });
+      await loading;
+      expect(shown(page)).toEqual(["3", "4", "5", "6", "7", "8"]);
+      await page.loadOlderWork();
+      await page.loadOlderWork();
+      expect(asked).toEqual([null, 5, 3]);
+      expect(shown(page)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8"]);
+      expect(page.store.getState().detail?.before).toBeNull();
+    });
+
+    it("reads past a stretch that holds nothing to show", async () => {
+      const { page } = open(api({ workPage: (_id, before) => Promise.resolve({ ok: true, value: before === null ? { events: [line(9)], before: 9 } : before === 9 ? { events: [], before: 4 } : { events: [line(3)], before: 3 } }) }));
+      await page.openTicket(1);
+      await page.loadOlderWork();
+      expect(shown(page)).toEqual(["3", "9"]);
+      expect(page.store.getState().detail?.before).toBe(3);
+    });
+
+    it("drops an older page that arrives after the ticket was closed and opened again", async () => {
+      const late = Promise.withResolvers<Answer<WorkEventList>>();
+      const { page } = open(api({ workPage: (_id, before) => before === null ? Promise.resolve({ ok: true, value: { events: [line(9)], before: 9 } }) : late.promise }));
+      await page.openTicket(1);
+      const loading = page.loadOlderWork();
+      await page.openTicket(null);
+      await page.openTicket(1);
+      late.resolve({ ok: true, value: { events: [line(3)], before: 3 } });
+      await loading;
+      expect(shown(page)).toEqual(["9"]);
+      expect(page.store.getState().detail).toMatchObject({ before: 9, paging: "idle" });
+    });
+
+    it("does not watch from the start of the log when the latest page fails, and tries again on request", async () => {
+      let fails = true;
+      const { page, sent } = open(api({ workPage: () => Promise.resolve(fails ? { ok: false, error: "network" } : { ok: true, value: { events: [line(9)], before: 9 } }) }));
+      await page.openTicket(1);
+      expect(page.store.getState().detail?.paging).toBe("failed");
+      expect(sent).not.toContainEqual(expect.objectContaining({ type: "watch.ticket" }));
+      fails = false;
+      await page.loadOlderWork();
+      expect(shown(page)).toEqual(["9"]);
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 9 });
+    });
+
+    it("reads the whole log from a hub that does not page backwards yet", async () => {
+      const asked: number[] = [];
+      const { page, sent } = open(api({
+        workPage: () => Promise.resolve({ ok: true, value: { events: [line(1), line(2)] } }),
+        work: (_id, after) => {
+          asked.push(after);
+          return Promise.resolve({ ok: true, value: { events: after === 2 ? [line(3)] : [] } });
+        },
+      }));
+      await page.openTicket(1);
+      expect([...new Set(asked)]).toEqual([2, 3]);
+      expect(shown(page)).toEqual(["1", "2", "3"]);
+      expect(page.store.getState().detail).toMatchObject({ paged: true, before: null });
+      expect(sent.at(-1)).toEqual({ type: "watch.ticket", ticket: 1, after: 3 });
     });
 
     it("takes the worker's output from the socket, once each", async () => {

@@ -1899,6 +1899,18 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   The card fits the conversation column at 390 px.
 - A ticket shows which verification rule applied and which guided round it is on.
 - A ticket shows the decisions made on the owner's behalf above its timeline, each with 可以 and a box for an opinion.
+- A ticket opens on the latest page of its work log, so the cost of opening it does not grow with the log.
+  The page shows a ticket it already holds at once, and reads the ticket's detail and the latest page side by side.
+  `GET /api/tickets/<n>/work?order=newest&before=&limit=` returns up to 200 events in log order, with `before` as the cursor of the next older page and `null` at the first event.
+  Pages run across attempts, so the attempts before the latest one are reached by scrolling up.
+  A page starts at the beginning of a text block, leaves out tool output, which the ticket page does not show, and reads at most 2,000 stored events.
+  The latest page also holds the start of a tool that is still running, for the running-tool line.
+  Scrolling up near 加载更早的进度 loads the page before and keeps the place being read, and the marker can also be pressed.
+  Attempts whose log is not loaded yet show their heading, round and engine switches above that marker.
+  The page watches for live events from the last event of the latest page, and an older page that arrives meanwhile is folded in before them.
+  A tool, a text block or an adoption decision split between pages becomes one item once both pages are there.
+  Log items off screen skip rendering at the height they were last drawn.
+  Against a hub that does not page backwards yet, such as a peer on an older version, the page reads the log forwards.
 - 继续 and 放弃 on a stuck ticket's card each take one press.
   A repair ticket carries a 补救 chip on its card, its row and its page, and its page links to the ticket it repairs; the repaired ticket links to its repair.
 - Everything that showed the issue reviewer, the repairer, LLM verification or Lark is gone.

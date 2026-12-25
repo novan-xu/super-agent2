@@ -82,7 +82,7 @@ import type { TickTickSync } from "./ticktick-sync.js";
 import type { ReleaseSource } from "./release.js";
 import type { Runners } from "./runners.js";
 import type { TicketService } from "./tickets.js";
-import type { WorkService } from "./work.js";
+import { workPageEvents, type WorkService } from "./work.js";
 import type { ToolServer } from "./tools.js";
 import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
@@ -1292,6 +1292,13 @@ export function createHubServer(options: HubServerOptions): HubServer {
     }
     if (method !== "GET" || work === undefined) return false;
     const url = new URL(request.url ?? "/", "http://hub");
+    if (url.searchParams.get("order") === "newest") {
+      const before = integerParameter(url, "before", Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+      const limit = integerParameter(url, "limit", workPageEvents, workPageEvents);
+      if (before === undefined || limit === undefined || limit === 0) return false;
+      sendJson(response, 200, work.page(id, url.searchParams.has("before") ? before : undefined, limit));
+      return true;
+    }
     const after = integerParameter(url, "after", 0, Number.MAX_SAFE_INTEGER);
     const limit = integerParameter(url, "limit", maximumWorkEvents, maximumWorkEvents);
     if (after === undefined || limit === undefined) return false;

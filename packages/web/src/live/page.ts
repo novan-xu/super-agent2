@@ -1,10 +1,10 @@
-import type { BoardUpdate, FlowsUpdate, AllowanceReport, BrainStatus, Conversation, ConversationEntry, ConversationList, PeerStatus, SchedulesUpdate, ServerMessage, SettingsSnapshot, StoredWorkEvent, TicketDetail, TicketHistory, TodoChanged, ToolEntry } from "@super-agent2/protocol";
+import type { AllowanceReport, BoardUpdate, BrainStatus, Conversation, ConversationEntry, ConversationList, FlowsUpdate, PeerStatus, SchedulesUpdate, ServerMessage, SettingsSnapshot, StoredWorkEvent, Ticket, TicketDetail, TicketHistory, TodoChanged, ToolEntry, WorkEventList } from "@super-agent2/protocol";
 import type { SocketStatus } from "../hub/socket.js";
 import { type ConversationState, emptyConversation, openWindow, receive, receiveOwn } from "./conversation.js";
 import { type HistoryState, initialHistory, moreFailed, moreStarted, pageFailed, receiveEnded, receiveMore, receivePage, startLoading, typeQuery } from "./history.js";
 import { mergeConversations, upsertConversation } from "./list.js";
 import { initialMemory, type MemoryState, receiveMemories } from "./memory.js";
-import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveMissing, receiveTicketChange } from "./detail.js";
+import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveMissing, receiveTicketChange, receiveWorkPage } from "./detail.js";
 import { receiveTool } from "./opened-tool.js";
 import { initialTickets, receiveTicket, receiveTickets, type TicketsState } from "./tickets.js";
 import { initialTopicStream, receiveStream, type TopicStreamState } from "./topic-stream.js";
@@ -50,6 +50,8 @@ export type PageAction =
   | { readonly type: "ticket.detail"; readonly detail: TicketDetail }
   | { readonly type: "ticket.missing"; readonly ticket: number }
   | { readonly type: "ticket.work"; readonly events: readonly StoredWorkEvent[] }
+  | { readonly type: "ticket.page"; readonly page: WorkEventList }
+  | { readonly type: "ticket.paging"; readonly paging: "loading" | "failed" }
   | { readonly type: "history.query"; readonly query: string }
   | { readonly type: "history.loading" }
   | { readonly type: "history.page"; readonly applied: string; readonly page: TicketHistory }
@@ -75,6 +77,10 @@ function withHistory(state: PageState, history: HistoryState): PageState {
 
 function withCurrent(state: PageState, current: ConversationState | null): PageState {
   return current === state.current ? state : { ...state, current };
+}
+
+function knownTicket(state: PageState, id: number): Ticket | null {
+  return [...state.tickets.open, ...(state.tickets.recent ?? []), ...state.history.tickets].find((ticket) => ticket.id === id) ?? null;
 }
 
 export function pageReducer(state: PageState, action: PageAction): PageState {
@@ -114,13 +120,17 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
       if ((state.detail?.id ?? null) === action.ticket) {
         return state;
       }
-      return withDetail(state, action.ticket === null ? null : openDetail(action.ticket));
+      return withDetail(state, action.ticket === null ? null : openDetail(action.ticket, knownTicket(state, action.ticket)));
     case "ticket.detail":
       return withDetail(state, state.detail === null ? null : receiveTicketDetail(state.detail, action.detail));
     case "ticket.missing":
       return withDetail(state, state.detail?.id === action.ticket ? receiveMissing(state.detail) : state.detail);
     case "ticket.work":
       return withDetail(state, state.detail === null ? null : receiveDetailWork(state.detail, action.events));
+    case "ticket.page":
+      return withDetail(state, state.detail === null ? null : receiveWorkPage(state.detail, action.page));
+    case "ticket.paging":
+      return withDetail(state, state.detail === null ? null : { ...state.detail, paging: action.paging });
     case "history.query":
       return withHistory(state, typeQuery(state.history, action.query));
     case "history.loading":
