@@ -242,7 +242,8 @@ describe("PageController", () => {
 
     it("asks for the window that reaches a linked entry, and for the part missing when another link opens in the same topic", () => {
       const { page, deliver, detail, topicMessages } = connected("o20");
-      const card: QuestionEntry = { id: "card", conversation: "c9", seq: 3, at: 1, kind: "question", turn: "t1", questions: [], answer: null };
+      const card: QuestionEntry = { id: "card", conversation: "c9", seq: 3, at: 1, kind: "question", turn: "t1", answer: null,
+        questions: [{ id: "q", prompt: "Which?", required: true, multiple: false, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] };
       expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
       detail(20, 20, [card]);
       page.open("c9", false, undefined, "o21");
