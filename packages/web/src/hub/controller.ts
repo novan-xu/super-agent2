@@ -31,6 +31,7 @@ import {
   topicInScope,
 } from "@super-agent2/protocol";
 import { startedWith } from "../live/chains.js";
+import { shownEntries } from "../live/conversation.js";
 import { needsMoves } from "../live/detail.js";
 import { canLoadMore, needsCatchUp } from "../live/history.js";
 import { createPageStore, type PageStore } from "../live/page.js";
@@ -156,7 +157,7 @@ export class PageController {
       return;
     }
     this.sought = true;
-    if (current.before !== null && !current.entries.some((entry) => entry.id === focus)) {
+    if (current.before !== null && !shownEntries(current).some((entry) => entry.id === focus)) {
       this.store.dispatch({ type: "topic.more" });
       this.socket.readTopic(current.id, current.before, focus);
     }

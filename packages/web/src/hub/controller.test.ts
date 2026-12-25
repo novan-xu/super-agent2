@@ -1,4 +1,4 @@
-import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, ServerMessage, Ticket, TicketHistory, ToolEntry, WorkEventList } from "@super-agent2/protocol";
+import type { ClientMessage, CommandRecord, Conversation, ConversationList, OwnerEntry, QuestionEntry, ServerMessage, Ticket, TicketHistory, ToolEntry, WorkEventList } from "@super-agent2/protocol";
 import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import type { z } from "zod";
@@ -204,8 +204,8 @@ describe("PageController", () => {
         onFailure: () => undefined,
       });
       const deliver = (value: z.input<typeof ServerMessage>) => links.at(-1)!.message(JSON.stringify(value));
-      const detail = (first: number, before: number | null) => deliver({
-        type: "topic.detail", requested: "c9", conversation, turns: [], entries: [message(first), message(first + 1)], before,
+      const detail = (first: number, before: number | null, pending: QuestionEntry[] = []) => deliver({
+        type: "topic.detail", requested: "c9", conversation, turns: [], entries: [message(first), message(first + 1)], before, pending,
       });
       page.start();
       links[0]!.open();
@@ -242,9 +242,11 @@ describe("PageController", () => {
 
     it("asks for the window that reaches a linked entry, and for the part missing when another link opens in the same topic", () => {
       const { page, deliver, detail, topicMessages } = connected("o20");
+      const card: QuestionEntry = { id: "card", conversation: "c9", seq: 3, at: 1, kind: "question", turn: "t1", questions: [], answer: null };
       expect(topicMessages()).toEqual([{ type: "watch", conversation: "c9", snapshot: true, from: "o20" }]);
-      detail(20, 20);
+      detail(20, 20, [card]);
       page.open("c9", false, undefined, "o21");
+      page.open("c9", false, undefined, "card");
       expect(topicMessages()).toHaveLength(1);
       page.open("c9", false, undefined, "o5");
       expect(topicMessages().at(-1)).toEqual({ type: "read.topic", conversation: "c9", before: 20, from: "o5" });
