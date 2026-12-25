@@ -1,7 +1,7 @@
 import { providerNoteText, text } from "@super-agent2/catalog";
 import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
-import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type DetailState, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
+import { Component, type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type DetailState, hasOlderWork, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
 import { useHiddenLevels } from "../live/features.js";
 import { loadComposerDraft, saveComposerDraft } from "../live/drafts.js";
@@ -22,6 +22,8 @@ import { engineName, momentOf, PhaseStatus, problemLines, problemTone, pullReque
 export type { TicketOrigin } from "../parts/route.js";
 
 const nearBottom = 48;
+const automaticPages = 5;
+const halfLayoutUnit = 1 / 128;
 
 export interface TicketActions {
   stop(ticket: number): Promise<boolean>;
@@ -30,6 +32,7 @@ export interface TicketActions {
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
   decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
   reassignOptions(ticket: number): Promise<ReassignOptions | undefined>;
+  loadOlder(): void;
 }
 
 export interface TicketViewProps {
@@ -119,7 +122,30 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: {
   }
 });
 
-function AttemptEntry({ entry, ticket, now, actions }: { readonly entry: Extract<TimelineEntry, { readonly kind: "attempt" }>; readonly ticket: Ticket; readonly now: number; readonly actions: TicketActions }) {
+class HoldPlace extends Component<{ readonly before: number | null; readonly measure: () => (() => void) | null }> {
+  override getSnapshotBeforeUpdate(previous: { readonly before: number | null }): (() => void) | null {
+    return previous.before === this.props.before ? null : this.props.measure();
+  }
+
+  override componentDidUpdate(_props: unknown, _state: unknown, restore: (() => void) | null): void {
+    restore?.();
+  }
+
+  override render() {
+    return null;
+  }
+}
+
+function OlderWork({ detail, load }: { readonly detail: DetailState; readonly load: () => void }) {
+  const label = detail.paging === "failed" ? "ticket.workFailed" : !detail.paged ? "ticket.workLoading" : detail.paging === "loading" ? "ticket.olderWorkLoading" : "ticket.olderWork";
+  return (
+    <button className="ui-button ui-button-variant-outline ui-button-size-sm work-older" type="button" aria-disabled={detail.paging === "loading"} aria-busy={detail.paging === "loading"} onClick={load}>
+      {text(label)}
+    </button>
+  );
+}
+
+function AttemptEntry({ entry, detail, ticket, now, actions }: { readonly entry: Extract<TimelineEntry, { readonly kind: "attempt" }>; readonly detail: DetailState; readonly ticket: Ticket; readonly now: number; readonly actions: TicketActions }) {
   const live = isWorkLive(entry);
   const logItems = entry.log?.items ?? [];
   const items = logItems.filter((item) => item.kind !== "tool");
@@ -154,8 +180,11 @@ function AttemptEntry({ entry, ticket, now, actions }: { readonly entry: Extract
           </div>
         )}
         <div className="work-log">
+          {entry.older ? <OlderWork detail={detail} load={actions.loadOlder} /> : null}
           {items.map((item, index) => (
-            <WorkItem key={item.key} item={item} live={live} last={index === items.length - 1} ticket={ticket} actions={actions} />
+            <div key={item.key} className="work-item">
+              <WorkItem item={item} live={live} last={index === items.length - 1} ticket={ticket} actions={actions} />
+            </div>
           ))}
           {live ? <LiveStatus tool={tool} idle={text("ticket.working")} /> : null}
         </div>
@@ -744,34 +773,85 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
   const [ends, setEnds] = useState({ top: true, bottom: true });
   const list = useRef<HTMLOListElement>(null);
   const page = useRef<HTMLDivElement>(null);
+  const lastTop = useRef(0);
+  const filled = useRef(0);
+  const sizedWidth = useRef(0);
   const scroller = () => page.current?.closest<HTMLElement>(".main, #main") ?? null;
   const ticket = detail?.ticket ?? null;
   const id = detail?.id ?? null;
+  const canLoad = useRef(false);
+  canLoad.current = detail !== null && detail.paged && detail.paging === "idle" && hasOlderWork(detail);
+
+  const olderWithin = (main: HTMLElement, margin: number) => {
+    const marker = list.current?.querySelector(".work-older");
+    if (!canLoad.current || marker == null || main.clientHeight === 0) return false;
+    const bounds = main.getBoundingClientRect();
+    const place = marker.getBoundingClientRect();
+    return place.bottom >= bounds.top - margin && place.top <= bounds.bottom;
+  };
+
+  const holdPlace = () => {
+    const main = scroller();
+    if (main === null || list.current === null || following.current || main.scrollTop <= 1) return null;
+    const top = main.getBoundingClientRect().top;
+    const item = [...list.current.querySelectorAll(".work-item")].find((element) => element.getBoundingClientRect().bottom > top);
+    if (item === undefined) return null;
+    const offset = item.getBoundingClientRect().top;
+    return () => {
+      main.scrollTop += item.getBoundingClientRect().top - offset;
+      lastTop.current = main.scrollTop;
+    };
+  };
+
+  const sizeItems = () => {
+    const element = list.current;
+    if (element === null || element.offsetHeight === 0) return;
+    if (sizedWidth.current !== element.offsetWidth) {
+      sizedWidth.current = element.offsetWidth;
+      for (const item of element.querySelectorAll<HTMLElement>(".work-item[data-sized]")) delete item.dataset["sized"];
+    }
+    const items = [...element.querySelectorAll<HTMLElement>(".work-item:not([data-sized])")];
+    const heights = items.map((item) => Number.parseFloat(getComputedStyle(item).height) + halfLayoutUnit);
+    items.forEach((item, index) => {
+      item.style.setProperty("contain-intrinsic-block-size", `auto ${heights[index]}px`);
+      item.dataset["sized"] = "";
+    });
+  };
 
   useLayoutEffect(() => {
-    following.current = !ticket?.decisions.some((decision) => decision.verdict === null);
+    following.current = true;
+    filled.current = 0;
     const main = scroller();
     if (main === null) {
       return;
     }
-    main.scrollTop = following.current ? main.scrollHeight : 0;
+    main.scrollTop = main.scrollHeight;
+    lastTop.current = main.scrollTop;
     const scrolled = () => {
       const distance = main.scrollHeight - main.scrollTop - main.clientHeight;
       following.current = distance < nearBottom;
       setEnds({ top: main.scrollTop <= 1, bottom: distance <= 1 });
+      const up = main.scrollTop < lastTop.current;
+      lastTop.current = main.scrollTop;
+      if (up && olderWithin(main, main.clientHeight / 2)) actions.loadOlder();
     };
     scrolled();
     main.addEventListener("scroll", scrolled, { passive: true });
     return () => main.removeEventListener("scroll", scrolled);
-  }, [id, origin]);
+  }, [id, origin, actions]);
 
   useLayoutEffect(() => {
+    sizeItems();
     const main = scroller();
     if (main !== null && following.current) {
       main.scrollTop = main.scrollHeight;
       setEnds({ top: main.scrollTop <= 1, bottom: main.scrollHeight - main.scrollTop - main.clientHeight <= 1 });
+      if (filled.current < automaticPages && olderWithin(main, 0)) {
+        filled.current += 1;
+        actions.loadOlder();
+      }
     }
-  }, [entries, origin]);
+  }, [entries, origin, actions]);
 
   useEffect(() => {
     const element = list.current;
@@ -780,6 +860,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
       return;
     }
     const observer = new ResizeObserver(() => {
+      sizeItems();
       if (following.current) {
         main.scrollTop = main.scrollHeight;
       }
@@ -795,6 +876,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
     if (main === null || ends[end]) return;
     following.current = end === "bottom";
     main.scrollTop = end === "top" ? 0 : main.scrollHeight;
+    lastTop.current = main.scrollTop;
     setEnds({ top: main.scrollTop <= 1, bottom: main.scrollHeight - main.scrollTop - main.clientHeight <= 1 });
   };
 
@@ -863,6 +945,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
       </div>
       <div className="detail">
         <div className="detail-main">
+          <HoldPlace before={detail.before} measure={holdPlace} />
           <Decisions ticket={ticket} review={actions.review} />
           <UiScreenshots reports={ticket.pullRequests.flatMap((pull) => pull.screenshots === undefined || pull.state === "closed" ? [] :
             [{ ticket: ticket.id, pullRequest: pull.number, images: pull.screenshots.images }])} />
@@ -876,7 +959,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
                 case "switch":
                   return <SwitchEntry key={entry.key} entry={entry} now={now} />;
                 case "attempt":
-                  return <AttemptEntry key={entry.key} entry={entry} ticket={ticket} now={now} actions={actions} />;
+                  return <AttemptEntry key={entry.key} entry={entry} detail={detail} ticket={ticket} now={now} actions={actions} />;
               }
             })}
           </ol>

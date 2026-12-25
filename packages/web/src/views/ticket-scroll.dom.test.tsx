@@ -1,14 +1,18 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { openDetail, receiveDetail, receiveDetailWork } from "../live/detail.js";
-import { ticket, workEvent } from "../live/fixtures.js";
+import { type DetailState, openDetail, receiveDetail, receiveDetailWork, receiveWorkPage } from "../live/detail.js";
+import { ticket, workEvent, workStatus } from "../live/fixtures.js";
 import { TicketView, type TicketActions, type TicketOrigin } from "./TicketView.js";
 
 const actions: TicketActions = {
   stop: async () => true, reassign: async () => true, message: async () => true,
   review: async () => true, decideAdoption: async () => true, reassignOptions: () => Promise.resolve(undefined),
+  loadOlder: () => { loads += 1; },
 };
+let loads: number;
 let host: HTMLDivElement;
 let scroller: HTMLDivElement;
 let root: Root;
@@ -30,6 +34,7 @@ beforeEach(() => {
   scroller.append(host);
   height = 1000;
   position = 0;
+  loads = 0;
   Object.defineProperties(scroller, {
     scrollHeight: { get: () => height }, clientHeight: { get: () => 200 },
     scrollTop: { get: () => position, set: (value: number) => { position = Math.max(0, Math.min(value, height - 200)); } },
@@ -93,3 +98,110 @@ for (const origin of ["history", "tickets"] as const) {
     });
   });
 }
+
+describe("a long log read page by page", () => {
+  const texts = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => workEvent(from + index, { kind: "text", block: `b${from + index}`, delta: `Line ${from + index}` }));
+  const base = receiveDetail(openDetail(1), { ticket: ticket(1, { state: "working" }), moves: [], attempts: [workStatus()], rounds: [], switches: [] });
+  const latest = receiveWorkPage(base, { events: texts(50, 59), before: 50 });
+  let tops: (element: Element) => number;
+  let tall: number;
+
+  beforeEach(() => {
+    tops = () => 0;
+    tall = 40;
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(() => tall);
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const top = this === scroller ? 0 : tops(this);
+      return new DOMRect(0, top, 100, this === scroller ? 200 : 40);
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  async function show(detail: DetailState) {
+    await act(async () => root.render(<TicketView detail={detail} known={new Map()} actions={actions} origin="tickets" backHref="/" back={() => undefined} ticketHref={() => "/"} openTicket={() => undefined} now={0} />));
+  }
+
+  async function scrollTo(top: number) {
+    await act(async () => { position = top; scroller.dispatchEvent(new Event("scroll")); });
+  }
+
+  const marker = () => host.querySelector<HTMLButtonElement>(".work-older");
+  const lines = () => [...host.querySelectorAll(".work-item")];
+
+  it("loads the page before when the owner scrolls up to it, and keeps the place being read", async () => {
+    tops = (element) => element === marker() ? -5000 : 0;
+    await show(latest);
+    expect(position).toBe(800);
+    expect(loads).toBe(0);
+    await scrollTo(500);
+    expect(loads).toBe(0);
+    tops = (element) => element === marker() ? -130 : 30 + lines().indexOf(element) * 40;
+    await scrollTo(520);
+    expect(loads).toBe(0);
+    await scrollTo(400);
+    expect(loads).toBe(1);
+    await show({ ...latest, paging: "loading" });
+    expect(marker()?.getAttribute("aria-busy")).toBe("true");
+    await scrollTo(390);
+    expect(loads).toBe(1);
+    const reading = lines()[0]!;
+    height = 1400;
+    await show(receiveWorkPage({ ...latest, paging: "loading" }, { events: texts(40, 49), before: 40 }));
+    expect(lines()[10]).toBe(reading);
+    expect(lines()).toHaveLength(20);
+    expect(position).toBe(790);
+  });
+
+  it("stays at the top when the owner jumped there, and takes the first page away with its marker", async () => {
+    tops = (element) => element === marker() ? -5000 : 0;
+    await show(latest);
+    await act(async () => host.querySelector<HTMLButtonElement>('[title="回到顶部"]')!.click());
+    tops = (element) => element === marker() ? 100 : 150 + lines().indexOf(element) * 40;
+    await act(async () => scroller.dispatchEvent(new Event("scroll")));
+    expect(loads).toBe(0);
+    await act(async () => marker()!.click());
+    expect(loads).toBe(1);
+    await show(receiveWorkPage(latest, { events: texts(1, 49), before: null }));
+    expect(position).toBe(0);
+    expect(marker()).toBeNull();
+    expect(lines().map((line) => line.textContent)).toEqual(texts(1, 59).map((_, index) => `Line ${index + 1}`));
+  });
+
+  it("fills a view its latest page leaves empty, a bounded number of times", async () => {
+    tops = () => 50;
+    await show(latest);
+    expect(loads).toBe(1);
+    let detail = latest;
+    for (let before = 49; before > 30; before -= 1) {
+      detail = receiveWorkPage(detail, { events: [workEvent(before, { kind: "tool.finished", call: `c${before}`, output: null, ok: true })], before });
+      await show(detail);
+    }
+    expect(loads).toBe(5);
+  });
+
+  it("offers another try when the progress could not be loaded", async () => {
+    await show({ ...base, paging: "failed" });
+    expect(marker()?.textContent).toBe("进度没能加载，重试");
+    expect(loads).toBe(0);
+    await act(async () => marker()!.click());
+    expect(loads).toBe(1);
+  });
+
+  it("lets the browser skip items that are off screen at the height they were drawn", async () => {
+    tops = (element) => element === marker() ? -5000 : 0;
+    tall = 0;
+    await show(latest);
+    expect(host.querySelectorAll(".work-item[data-sized]")).toHaveLength(0);
+    tall = 72;
+    const styleOf = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => element.classList.contains("work-item") ? { ...styleOf(element), height: "71.8px" } : styleOf(element));
+    await act(async () => resize());
+    expect(host.querySelectorAll(".work-item[data-sized]")).toHaveLength(10);
+    expect(lines().every((line) => (line as HTMLElement).style.getPropertyValue("contain-intrinsic-block-size") === `auto ${71.8 + 1 / 128}px`)).toBe(true);
+    const sheet = readFileSync(join(import.meta.dirname, "../styles/page.css"), "utf8");
+    expect(sheet).toContain(".work-item[data-sized] { content-visibility: auto;");
+  });
+});

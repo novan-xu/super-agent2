@@ -58,6 +58,7 @@ export class PageController {
   private opened: string | null = null;
   private scope: TopicScope | undefined;
   private openedTicket: number | null = null;
+  private visit = 0;
   private pendingWork: StoredWorkEvent[] = [];
   private flushing = false;
 
@@ -165,6 +166,7 @@ export class PageController {
       return Promise.resolve();
     }
     this.openedTicket = ticket;
+    this.visit += 1;
     this.pendingWork = [];
     this.socket.watchTicket(null);
     this.store.dispatch({ type: "ticket.open", ticket });
@@ -185,7 +187,7 @@ export class PageController {
     }
     if (this.openedTicket !== null) {
       await this.readTicket(this.openedTicket);
-      await this.catchUp(this.openedTicket);
+      await this.refreshWork();
     }
     if (this.store.getState().history.status !== "idle") {
       await this.refreshHistory();
@@ -504,10 +506,47 @@ export class PageController {
   }
 
   private async loadTicket(ticket: number): Promise<void> {
-    await this.readTicket(ticket);
-    await this.catchUp(ticket);
-    if (this.openedTicket === ticket) {
+    await Promise.all([this.readTicket(ticket), this.openWork(ticket)]);
+  }
+
+  private async openWork(ticket: number): Promise<void> {
+    const visit = this.visit;
+    if (await this.readWorkPage(ticket, null) && this.visit === visit) {
       this.socket.watchTicket(ticket);
+    }
+  }
+
+  private async refreshWork(): Promise<void> {
+    const detail = this.store.getState().detail;
+    if (detail === null || detail.id !== this.openedTicket) return;
+    if (detail.paged) await this.catchUp(detail.id);
+    else if (detail.paging !== "loading") await this.openWork(detail.id);
+  }
+
+  async loadOlderWork(): Promise<void> {
+    const detail = this.store.getState().detail;
+    if (detail === null || detail.id !== this.openedTicket || detail.paging === "loading") return;
+    if (!detail.paged) await this.openWork(detail.id);
+    else if (detail.before !== null) await this.readWorkPage(detail.id, detail.before);
+  }
+
+  private async readWorkPage(ticket: number, before: number | null): Promise<boolean> {
+    const visit = this.visit;
+    this.store.dispatch({ type: "ticket.paging", paging: "loading" });
+    for (let cursor = before; ;) {
+      const page = await this.options.api.workPage(ticket, cursor);
+      if (this.visit !== visit) return false;
+      if (!page.ok) {
+        this.store.dispatch({ type: "ticket.paging", paging: "failed" });
+        return false;
+      }
+      const next = page.value.before;
+      if (next === undefined || next === null || page.value.events.length > 0) {
+        this.store.dispatch({ type: "ticket.page", page: page.value });
+        if (next === undefined) await this.catchUp(ticket);
+        return true;
+      }
+      cursor = next;
     }
   }
 
