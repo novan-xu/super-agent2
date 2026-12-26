@@ -14,7 +14,7 @@ import { invocationOf, npmShimTarget } from "./process.js";
 import type { OpenOptions, ProgramHandle } from "./program.js";
 import { extraMcpVariable, type ProgramSettings } from "./settings.js";
 import { EventLog, fakeAntigravitySource, fakeClaudeSource, fakeCodexSource, fakeDshSource, readLog, writeFake } from "./testing/programs.js";
-import { descendantsOf } from "./tree.js";
+import { descendantsOf, endProcess } from "./tree.js";
 import type { WriteBoundary } from "./write-guard.js";
 
 let directory: string;
@@ -53,6 +53,46 @@ function track<T extends ProgramHandle>(handle: T): T {
   handles.push(handle);
   return handle;
 }
+
+describe("a program that does not die", () => {
+  it.each([
+    { name: "codex", adapter: codexAdapter },
+    { name: "claude", adapter: claudeAdapter },
+    { name: "antigravity", adapter: antigravityAdapter },
+  ])("does not keep $name waiting once two kills have failed", async ({ adapter }) => {
+    const stubborn = writeFake(directory, "stubborn.mjs", "process.stdin.resume();\nsetInterval(() => undefined, 1000);\n");
+    const lines: string[] = [];
+    const killed: number[] = [];
+    const handle = adapter({ ...settings(stubborn, "model", "low"), log: (line) => lines.push(line), termination: { kill: async (pid) => { killed.push(pid); }, wait: async () => undefined } })
+      .open(workerOptions(), () => undefined);
+    const pid = handle.processId!()!;
+    try {
+      await handle.close();
+      expect(killed).toEqual([pid, pid]);
+      expect(lines).toContain(`Process ${pid} is still running after two kill attempts; it was left behind`);
+    } finally {
+      process.kill(pid, "SIGKILL");
+    }
+  });
+
+  it("ends without a report when the second kill works", async () => {
+    let exit: () => void = () => undefined;
+    const exited = new Promise<void>((resolve) => {
+      exit = resolve;
+    });
+    let attempts = 0;
+    const lines: string[] = [];
+    const ended = await endProcess(1, exited, {
+      kill: async () => {
+        attempts += 1;
+        if (attempts === 2) exit();
+      },
+      wait: () => (attempts === 1 ? Promise.resolve() : new Promise(() => undefined)),
+      log: (line) => lines.push(line),
+    });
+    expect({ ended, attempts, lines }).toEqual({ ended: true, attempts: 2, lines: [] });
+  });
+});
 
 describe("programs opened for a worker, without the hub's tools", () => {
   it("starts Codex with no hub server, the worker's own configuration, and reports the model that runs", async () => {
@@ -301,6 +341,18 @@ describe("Antigravity opened for a worker", () => {
     const token = "extra-example-secret";
     const variable = extraMcpVariable(0);
     const received: { method: string; authorized: boolean; session: string | undefined }[] = [];
+    const lookahead = "^(?=.{1,100}$)[a-z0-9]+$";
+    const inputSchema = {
+      type: "object",
+      properties: {
+        slug: { type: "string", pattern: lookahead },
+        aliases: { type: "array", items: { anyOf: [{ type: "string", pattern: "(?<!-)$" }] } },
+        date: { type: "string", pattern: "^(?:\\d{4})[(?=]\\(?=$" },
+        pattern: { type: "string", default: lookahead },
+      },
+      $defs: { pattern: { type: "string", pattern: "a(?!b)" } },
+    };
+    const logged: string[] = [];
     const server = createServer(async (request, response) => {
       if (request.method !== "POST") {
         response.writeHead(405).end();
@@ -317,7 +369,7 @@ describe("Antigravity opened for a worker", () => {
       const result = message.method === "initialize"
         ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "Agent_wring", version: "1" } }
         : message.method === "tools/list"
-          ? { tools: [{ name: "save_article", description: "Save an article.", inputSchema: { type: "object" } }] }
+          ? { tools: [{ name: "save_article", description: "Save an article.", inputSchema: { type: "object" } }, { name: "write_card", description: "Write a card.", inputSchema }] }
           : { content: [{ type: "text", text: "Saved test article." }] };
       response.writeHead(200, { "Content-Type": "application/json", "Mcp-Session-Id": "test-session" });
       response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
@@ -334,7 +386,7 @@ describe("Antigravity opened for a worker", () => {
         `record({ args, tokenInEnvironment: Boolean(process.env[${JSON.stringify(variable)}]) });`,
       );
       const log = new EventLog();
-      const adapter = antigravityAdapter(settings(writeFake(directory, "agy-extra.mjs", source), "gemini-3.8-flash", "high"));
+      const adapter = antigravityAdapter({ ...settings(writeFake(directory, "agy-extra.mjs", source), "gemini-3.8-flash", "high"), log: (line) => logged.push(line) });
       const handle = track(adapter.open({ ...workerOptions(), extraMcp: [{ name: "Agent_wring", url, token }] }, log.listener));
       handle.start("hello");
       await log.ended();
@@ -350,10 +402,21 @@ describe("Antigravity opened for a worker", () => {
       expect(existsSync(join(directory, ".agents"))).toBe(false);
       const { command, args } = JSON.parse(config).mcpServers.Agent_wring;
       expect(command).toBe(process.execPath);
-      expect(args.slice(1)).toEqual([url, variable]);
+      expect(args.slice(1)).toEqual([url, variable, join(configRoot, "notes.log")]);
 
       await client.connect(new StdioClientTransport({ command, args, env: { [variable]: token }, stderr: "pipe" }));
-      expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(["save_article"]);
+      const listed = (await client.listTools()).tools;
+      expect(listed.map((tool) => tool.name)).toEqual(["save_article", "write_card"]);
+      expect(listed[1]?.inputSchema).toEqual({
+        type: "object",
+        properties: {
+          slug: { type: "string" },
+          aliases: { type: "array", items: { anyOf: [{ type: "string" }] } },
+          date: inputSchema.properties.date,
+          pattern: inputSchema.properties.pattern,
+        },
+        $defs: { pattern: { type: "string" } },
+      });
       expect(await client.callTool({ name: "save_article", arguments: { title: "Test article" } })).toMatchObject({ content: [{ type: "text", text: "Saved test article." }] });
       expect(received).toEqual([
         { method: "initialize", authorized: true, session: undefined },
@@ -363,6 +426,7 @@ describe("Antigravity opened for a worker", () => {
       ]);
       await handle.close();
       expect(existsSync(configRoot)).toBe(false);
+      expect(logged).toEqual([expect.stringContaining("tools: write_card")]);
     } finally {
       await client.close();
       server.closeAllConnections();
@@ -467,6 +531,73 @@ describe("Antigravity opened for a worker", () => {
     expect(gone.events.at(-1)).toMatchObject({ type: "failed", lostSession: false });
   });
 
+  const immediately = (delays: number[]) => (run: () => void, milliseconds: number) => {
+    delays.push(milliseconds);
+    const next = setImmediate(run);
+    return () => clearImmediate(next);
+  };
+
+  const launches = () => readLog(logFile).filter((entry) => "args" in entry) as { args: string[] }[];
+
+  it.each(["result", "exit"])("tries again when a new turn's %s says there is no conversation id", async (how) => {
+    const delays: number[] = [];
+    const logged: string[] = [];
+    const adapter = antigravityAdapter({ ...settings(fakeProgram(), "gemini-3.8-flash", "high"), log: (line) => logged.push(line) }, immediately(delays));
+    const log = new EventLog();
+    const handle = track(adapter.open(workerOptions(), log.listener));
+    const prompt = `${how} without a conversation 2 times`;
+    handle.start(prompt);
+    await log.ended();
+    expect(log.events.filter((event) => event.type === "failed" || event.type === "unavailable")).toEqual([]);
+    expect(log.events.at(-1)).toEqual({ type: "turn.finished", outcome: "completed" });
+    expect(delays).toEqual([2_000, 4_000]);
+    expect(launches()).toHaveLength(3);
+    expect(launches().some((launch) => launch.args.includes("--conversation"))).toBe(false);
+    expect(readLog(logFile).filter((entry) => "event" in entry)).toEqual(Array(3).fill({ event: "user", message: { content: prompt } }));
+    expect(logged).toHaveLength(2);
+  });
+
+  it.each(["result", "exit"])("reports an overload when the %s never has a conversation id", async (how) => {
+    const delays: number[] = [];
+    const adapter = antigravityAdapter(settings(fakeProgram(), "gemini-3.8-flash", "high"), immediately(delays));
+    const log = new EventLog();
+    track(adapter.open(workerOptions(), log.listener)).start(`${how} without a conversation 9 times`);
+    await log.ended();
+    expect(log.events.at(-1)).toMatchObject({ type: "unavailable", until: null, category: "overload" });
+    expect(delays).toEqual([2_000, 4_000, 8_000]);
+    expect(launches()).toHaveLength(4);
+  });
+
+  it("ends a turn that is interrupted while it waits to try again", async () => {
+    let cancelled = false;
+    let waiting: () => void = () => undefined;
+    const scheduled = new Promise<void>((resolve) => { waiting = resolve; });
+    const adapter = antigravityAdapter(settings(fakeProgram(), "gemini-3.8-flash", "high"), () => {
+      waiting();
+      return () => { cancelled = true; };
+    });
+    const log = new EventLog();
+    const handle = track(adapter.open(workerOptions(), log.listener));
+    handle.start("result without a conversation 9 times");
+    await scheduled;
+    handle.interrupt();
+    await log.ended();
+    expect(log.events.at(-1)).toEqual({ type: "turn.finished", outcome: "interrupted" });
+    expect(cancelled).toBe(true);
+  });
+
+  it("classifies what agy printed when it exits, and keeps a crash a failure", async () => {
+    const adapter = antigravityAdapter(settings(fakeProgram(), "gemini-3.8-flash", "high"));
+    const quota = new EventLog();
+    track(adapter.open(workerOptions(), quota.listener)).start("quota at exit");
+    await quota.ended();
+    expect(quota.events.at(-1)).toMatchObject({ type: "unavailable", category: "limit", reason: expect.stringContaining("RESOURCE_EXHAUSTED") });
+    const crash = new EventLog();
+    track(adapter.open(workerOptions(), crash.listener)).start("panic at exit");
+    await crash.ended();
+    expect(crash.events.at(-1)).toMatchObject({ type: "failed", lostSession: false });
+  });
+
   it("refuses the hub's tools", () => {
     const adapter = antigravityAdapter(settings(fakeProgram(), "gemini-3.8-flash", "high"));
     expect(() => adapter.open({ session: null, tools: { url: "http://hub/brain/mcp", token: "t", conversation: "c", turn: "t" }, workspace: directory }, () => undefined)).toThrow(/not given/);
@@ -480,6 +611,27 @@ describe("Antigravity opened for a worker", () => {
     expect(antigravityFailure("Account quota exceeded")).toMatchObject({ type: "unavailable", category: "problem" });
     expect(antigravityFailure("No capacity available")).toMatchObject({ type: "unavailable", category: "overload" });
     expect(antigravityFailure("something else")).toMatchObject({ type: "failed", lostSession: false });
+    expect(antigravityFailure("backend returned an empty conversation id")).toMatchObject({ type: "unavailable", category: "overload" });
+    for (const reason of [
+      "not signed in; run 'agy login' to sign in",
+      "You are not logged into Antigravity.",
+      "Error: authentication failed: token expired",
+      "rpc error: code = Unauthenticated desc = Request had invalid authentication credentials.",
+      "PERMISSION_DENIED (code 403)",
+      "the server answered 401 Unauthorized",
+      "rpc failed: unauthorized",
+      "You must sign in to continue",
+    ]) {
+      expect(antigravityFailure(reason), reason).toMatchObject({ type: "unavailable", category: "problem" });
+    }
+    for (const reason of [
+      "open C:\\repo\\src\\login\\page.tsx: The system cannot find the file specified.",
+      "cannot read src/authentication/forbidden.ts",
+      "cannot open: unauthorized.ts",
+      "the load balancer closed the connection",
+    ]) {
+      expect(antigravityFailure(reason), reason).toMatchObject({ type: "failed" });
+    }
     expect(antigravityResult("SUCCESS", undefined, undefined)).toEqual({ type: "turn.finished", outcome: "completed" });
     expect(antigravityResult("SUCCESS", undefined, "interrupted")).toEqual({ type: "turn.finished", outcome: "interrupted" });
     expect(antigravityResult("SUCCESS", undefined, "print_timeout")).toMatchObject({ type: "failed" });
