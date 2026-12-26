@@ -276,6 +276,8 @@ function openAntigravity(settings: ProgramSettings, options: OpenOptions, listen
         }
       },
       tree: settings.processTree === true,
+      termination: settings.termination,
+      log: settings.log,
     });
     child = started;
     current = started;
