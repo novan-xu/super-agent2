@@ -55,7 +55,7 @@ import { createStartDefaults, type StartDefaults, type SubscriptionAdjustment } 
 import { createWorkService, deliveredText, type WorkService } from "./work.js";
 import { createTicketFiles } from "./files.js";
 import { createTaskTransfer } from "./transfer.js";
-import { isAgentWringWriting } from "./agent-wring.js";
+import { type ArticleWait, isAgentWringWriting } from "./agent-wring.js";
 import { createTaskTickets, type LocalInstallation, type TaskTickets } from "./task-tickets.js";
 import { createWorkerQuestions } from "./worker-questions.js";
 import { createSchedules, type Schedules } from "./schedules.js";
@@ -122,6 +122,7 @@ export interface HubOptions {
   readonly verificationTicker?: Ticker;
   readonly workTicker?: Ticker;
   readonly workSchedule?: (drain: () => void) => void;
+  readonly articleWait?: ArticleWait;
   readonly scheduleTicker?: Ticker;
   readonly todoReminderTicker?: Ticker;
   readonly tickTickTicker?: Ticker;
@@ -661,6 +662,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         ...(config.workerSilenceMinutes === undefined ? {} : { silenceMinutes: config.workerSilenceMinutes }),
         ...(options.localInstallation === undefined ? {} : { pauseLocalWork: () => taskTickets?.pausesLocalWork() === true }),
         schedule: options.workSchedule ?? scheduleWorkDrain,
+        ...(options.articleWait === undefined ? {} : { articleWait: options.articleWait }),
         log: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
         tell: told.tell,
         deliver: told.deliver,

@@ -22,6 +22,8 @@ const Ticket = z.number().int().positive();
 const Attempt = z.number().int().positive();
 const Seq = z.number().int().positive();
 
+export const fetchingArticleReason = "Fetching the article from Agent_wring";
+
 export const workPhases = ["preparing", "prepared", "started", "resumed", "turn", "checking", "saving", "removed"] as const;
 export const WorkPhase = z.enum(workPhases);
 export type WorkPhase = z.infer<typeof WorkPhase>;
