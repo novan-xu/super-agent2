@@ -242,6 +242,9 @@ case " $* " in
     fi ;;
   *' inspect -f '*) echo started ;;
   *' logs --since '*) echo 'Linked to the hub' ;;
+  *' run --rm -i --network none --entrypoint node '*)
+    while [ "$1" != --entrypoint ]; do shift; done
+    "$2" "$4" "$5" ;;
   *' run --rm '*)
     while [ "$1" != --entrypoint ]; do
       if [ "$1" = --volume ]; then backup=\${2%:/backup}; fi
