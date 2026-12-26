@@ -45,7 +45,7 @@ interface View {
 const composer = {
   composer: ".composer",
   "message field": ".composer textarea",
-  "send button": ".composer button[type=submit]",
+  "primary button": ".composer .composer-action",
 };
 const conversation = { ...composer, "conversation toolbar": ".conv-toolbar, .conversation-header", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".markdown-code .scroll-edges-view:has(> pre)", "table": ".markdown-table .scroll-edges-view:has(> table)" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar-bar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
@@ -1813,7 +1813,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
       await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
     });
     const [form, input, attach, send] = await Promise.all([
-      composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-send").boundingBox(),
+      composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-action").boundingBox(),
     ]);
     if (!form || !input || !attach || !send || form.height !== 44 || attach.height < 32 || send.height < 32
       || Math.abs(attach.y + attach.height / 2 - input.y - input.height / 2) > 1

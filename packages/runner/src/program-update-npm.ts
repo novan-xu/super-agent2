@@ -2,7 +2,8 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { lt, valid } from "semver";
 import { z } from "zod";
-import { discard, move, present, RestoreFailed, shortError, unique } from "./program-restore.js";
+import { discard, move, present, RestoreFailed, unique } from "./program-restore.js";
+import { UpdateError } from "./update-reason.js";
 
 const Manifest = z.object({ shims: z.array(z.object({ path: z.string().min(1), present: z.boolean() })).min(1), done: z.boolean() });
 type Manifest = z.infer<typeof Manifest>;
@@ -86,7 +87,7 @@ export async function repairPackage(folder: string, runs: Runs): Promise<"restor
   const command = basename(folder) === "claude-code" ? "claude" : basename(folder);
   const launchers = new Set([command, `${command}.cmd`, `${command}.ps1`]);
   if (manifest?.shims.some((shim) => !launchers.has(basename(shim.path).toLowerCase())) || (!manifest && kept)) {
-    throw new RestoreFailed(new Error("An earlier update did not finish"), new Error("Invalid launcher manifest"), stash);
+    throw new RestoreFailed(new UpdateError("interrupted"), new Error("Invalid launcher manifest"), stash);
   }
   if (manifest?.done === true || (manifest === undefined && !kept) || (manifest !== undefined && kept && await superseded(folder, stash, manifest, runs))) {
     await retire(stash, folder);
@@ -95,7 +96,7 @@ export async function repairPackage(folder: string, runs: Runs): Promise<"restor
   try {
     await restore(folder, stash, manifest);
   } catch (error) {
-    throw new RestoreFailed(new Error("An earlier update did not finish"), error, stash);
+    throw new RestoreFailed(new UpdateError("interrupted"), error, stash);
   }
   return "restored";
 }
@@ -104,7 +105,7 @@ export async function replacePackage(options: { readonly folder: string; readonl
   const { folder, executable } = options;
   await repairPackage(folder, options.runs);
   const stash = stashFor(folder);
-  if (await present(stash)) throw new Error(`The backup of an earlier update at ${stash} is still in use`);
+  if (await present(stash)) throw new UpdateError("backupInUse", { path: stash });
   const paths = /\.cmd$/i.test(executable) ? [executable, executable.slice(0, -4), `${executable.slice(0, -4)}.ps1`] : [executable];
   const manifest: Manifest = { shims: [], done: false };
   await mkdir(stash);
@@ -118,7 +119,7 @@ export async function replacePackage(options: { readonly folder: string; readonl
     await move(folder, packageIn(stash));
   } catch (error) {
     await discard(stash);
-    throw new Error(`The installed package could not be moved aside and was not changed: ${shortError(error)}`);
+    throw new UpdateError("notMovedAside", {}, error);
   }
   try {
     await options.install();

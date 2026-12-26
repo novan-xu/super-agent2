@@ -517,7 +517,7 @@ function RoutedPage({ address, controller, cache, page, waitingList, appearance,
     [controller, conversationId, flowId, scope],
   );
   const previewStream = useCallback((request: StreamPreviewRequest, signal?: AbortSignal) => controller.previewStream(request, signal), [controller]);
-  const stop = useCallback(() => void controller.interrupt(), [controller]);
+  const stop = useCallback((conversation?: string) => void controller.interrupt(conversation), [controller]);
   const held = useMemo(() => ({
     cancel: (conversation: string) => void controller.interrupt(conversation),
     retry: (conversation: string, choice: BrainChoice) => void controller.retryWaiting(conversation, choice),

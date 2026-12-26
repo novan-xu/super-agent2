@@ -1,11 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { providerGapText, providerNoteText, text } from "@super-agent2/catalog";
-import { needsPhone, chineseOf, providerSettled, type ChainBefore, type ChoiceChange, type StartCard as Card, ticketProject } from "@super-agent2/protocol";
-import type { StartView } from "../live/chains.js";
+import { needsPhone, chineseOf, providerSettled, type ChoiceChange, type StartCard as Card, ticketProject } from "@super-agent2/protocol";
 import { canStartCard, changeOfEffort, changeOfEngine, changeOfMachine, changeOfModel, choiceOptions } from "../live/choice.js";
 import { useHiddenLevels } from "../live/features.js";
 import { kindKey } from "../live/phase.js";
-import { type CardUse, type WaitingState, useOf } from "../live/waiting.js";
+import type { CardUse } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { failureText } from "./HoldCard.js";
 import { RepairChip, TicketCodeLabel } from "./TicketParts.js";
@@ -205,77 +204,5 @@ export function StartCard({ card, use, focused, start, choose, stop, inDialog = 
         {stop === undefined ? startButton : <AbandonButton ticket={ticket.id} stop={stop}>{startButton}</AbandonButton>}
       </div>
     </article>
-  );
-}
-
-function Before({ before }: { readonly before: readonly ChainBefore[] }) {
-  return (
-    <div className="chain-before">
-      {before.map((entry) => (
-        <span key={entry.id} className="chain-before-item">
-          <span className={`dot dot--${entry.state === "working" || entry.state === "verifying" ? "ok" : "mute"}`} />
-          <span>{chineseOf(entry.title)}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-export interface StartBlocksProps {
-  readonly view: StartView;
-  readonly waiting: WaitingState;
-  readonly focus: string | null;
-  readonly start: (keys: readonly string[]) => void;
-  readonly choose: (key: string, change: ChoiceChange) => void;
-}
-
-export function StartBlocks({ view, waiting, focus, start, choose }: StartBlocksProps) {
-  const total = view.all.length;
-  const allIdle = view.all.every((key) => useOf(waiting, key).step === "idle");
-  const startAll =
-    total > 1 ? (
-      <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" disabled={!allIdle} onClick={() => start(view.all)}>
-        <Icon name="check" />
-        {text("chains.startAll")}
-      </button>
-    ) : null;
-  const one = (card: Card) => (
-    <StartCard
-      key={card.key}
-      card={card}
-      use={useOf(waiting, card.key)}
-      focused={focus === card.key}
-      start={() => start([card.key])}
-      choose={(change) => choose(card.key, change)}
-    />
-  );
-  return (
-    <>
-      {view.now.length > 0 ? (
-        <div className="chain-block" aria-label={text("chains.now")}>
-          <div className="chain-head">
-            <h3>{text("chains.now")}</h3>
-            <span className="spacer" />
-            {startAll}
-          </div>
-          <div className="chain-stack">{view.now.map(one)}</div>
-        </div>
-      ) : null}
-      {view.later.length > 0 ? (
-        <div className="chain-block" aria-label={text("chains.later")}>
-          <div className="chain-head">
-            <h3>{text("chains.later")}</h3>
-            <span className="spacer" />
-            {view.now.length > 0 ? null : startAll}
-          </div>
-          {view.later.map((group) => (
-            <div key={group.key} className="chain-group">
-              <Before before={group.before} />
-              <div className="chain-stack">{group.cards.map(one)}</div>
-            </div>
-          ))}
-        </div>
-      ) : null}
-    </>
   );
 }

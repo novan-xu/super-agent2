@@ -6094,6 +6094,42 @@ Assuming a valid account from the installed executable could route a job to a si
   Push every open card once after the upgrade.
   Store Chinese reasons in the hub, which leaves older turns in English.
 
+## 2026-12-25 — Runners send update reasons as codes, and the page translates them (#803)
+
+- **Chosen** — Every sentence the runner writes about a program update is a code with values in `reasonParts`, including errors thrown during an installation and the parts of a combined reason.
+  The output of npm, vendor installers and other commands stays raw.
+  The English `reason` is still sent.
+  The route descriptions "in-app updater" and "(all users)" are translated too.
+- **Why** — The issue asks for a Chinese interface, and translating only some fixed sentences would leave English on the same page.
+  The brain reads the English sentence, and an older hub or page keeps working without the codes.
+- **Other options** — Writing Chinese in the runner would put interface text outside the catalog.
+  Matching English sentences on the page would break whenever one is reworded.
+
+## 2026-12-25 — Closing annotations keeps them (#803)
+
+- **Chosen** — Closing the image editor with new or changed marks saves them as 完成 does, and every way out of the element picker keeps its notes.
+  After a failed save, a second close discards the marks.
+  Removing every mark from an image that was already pending and closing keeps the earlier marks.
+- **Why** — Losing drawn marks to a stray close costs more than removing one unwanted entry from the pending annotations.
+  A save that keeps failing must not trap the owner in the editor.
+- **Other options** — Asking before discarding adds a step to every close.
+
+## 2026-12-25 — Merge and move choose from the searchable topic list (#803)
+
+- **Chosen** — Merge and move open the topic picker's list without its tabs, listing every destination topic with active ones first and the most recently active at the top, and keep a separate button to confirm.
+  Undoing a merge keeps its short system list.
+  The old workbench list, its start blocks and their unused helpers are removed, and their card tests now render the cards directly.
+- **Why** — A system list of several hundred topics cannot be searched, and a merge or move is worth one confirming tap.
+  Destinations stay unrestricted by repository, as before.
+- **Other options** — Applying the choice on the first tap would make a mistaken merge one tap away.
+
+## 2026-12-26 — A topic waiting for its quota is not working in a combined stream (#803)
+
+- **Chosen** — The main button of a combined stream counts only topics that are working now.
+  A topic waiting for its quota keeps the cancel on its own row.
+- **Why** — Counting it would turn the empty composer into 停止 for hours while nothing runs, and one tap would give up the wait.
+- **Other options** — Count every unfinished turn, so that a lone waiting topic is also stopped from the main button.
+
 ## 2026-12-25 — A batch whose closing ticket stopped (#770)
 
 - **Chosen** — A repair of a closing ticket replaces it in the batch in the transaction that opens it, so verification, the single deployment and the lanes follow the repair without rules of their own.
