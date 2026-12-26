@@ -298,10 +298,16 @@ describe("attachments for a ticket's worker", () => {
     const again = running.runners.attach(machine, { send: (message) => void back.push(message), close: () => undefined });
     again.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [{ ticket: ticket.id, attempt: 1, last: 0, live: true, ended: false }] });
     expect(back.filter((message) => message.type === "work.message")).toMatchObject([{ id: messageId, text: "look", attachments: [{ id }] }]);
-    again.receive({ type: "work.event", ticket: ticket.id, attempt: 1, seq: 1, at: clock.now(), event: { kind: "message", id: messageId, from: "owner", text: "look", attachments: [running.attachments.get(id) ?? { id, name: "", size: 0, mediaType: "" }], delivery: "steered" } });
+    const shown = { kind: "message", id: messageId, from: "owner", text: "look", attachments: [running.attachments.get(id) ?? { id, name: "", size: 0, mediaType: "" }] } as const;
+    again.receive({ type: "work.event", ticket: ticket.id, attempt: 1, seq: 1, at: clock.now(), event: { ...shown, attachments: [...shown.attachments], delivery: "queued", waiting: true } });
+    const held: HubToRunner[] = [];
+    const holding = running.runners.attach(machine, { send: (message) => void held.push(message), close: () => undefined });
+    holding.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [{ ticket: ticket.id, attempt: 1, last: 1, live: true, ended: false }] });
+    expect(held.filter((message) => message.type === "work.message")).toMatchObject([{ id: messageId }]);
+    holding.receive({ type: "work.event", ticket: ticket.id, attempt: 1, seq: 2, at: clock.now(), event: { ...shown, attachments: [...shown.attachments], delivery: "steered" } });
     const later: HubToRunner[] = [];
     const third = running.runners.attach(machine, { send: (message) => void later.push(message), close: () => undefined });
-    third.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [{ ticket: ticket.id, attempt: 1, last: 1, live: true, ended: false }] });
+    third.receive({ type: "hello", protocol: protocolVersion, machine: report, works: [{ ticket: ticket.id, attempt: 1, last: 2, live: true, ended: false }] });
     expect(later.filter((message) => message.type === "work.message")).toEqual([]);
     expect(sent.filter((message) => message.type === "work.message")).toEqual([]);
   });

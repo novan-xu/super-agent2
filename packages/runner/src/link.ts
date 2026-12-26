@@ -59,7 +59,7 @@ export interface RunnerLinkOptions {
   readonly silenceMilliseconds?: number;
   readonly android?: boolean;
   readonly onEvent?: (event: LinkEvent) => void;
-  readonly works?: () => Pick<Works, "held" | "receive" | "disconnected"> | undefined;
+  readonly works?: () => Pick<Works, "held" | "receive" | "connected" | "disconnected"> | undefined;
   readonly readAllowance?: (request: ReadAllowance) => void;
   readonly refreshPrograms?: (id: string) => void;
   readonly updatePrograms?: (request: UpdatePrograms) => void;
@@ -237,6 +237,7 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         if (message.type === "welcome") {
           welcomed = true;
           attempt = 0;
+          options.works?.()?.connected();
           emit({ type: "connected", name: message.name, ...(message.version === undefined ? {} : { version: message.version }) });
           return;
         }

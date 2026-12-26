@@ -1197,6 +1197,7 @@ export const messages = {
   "timeline.cleanup.removed": "工作目录已删掉：{path}",
   "timeline.workStopped": "工作者停下了",
   "timeline.workSaved": "工作者停下了，改动已推到分支",
+  "timeline.messageWaiting": "还没送到工作者",
   "timeline.from.owner": "你",
   "timeline.from.brain": "大脑",
   "timeline.from.hub": "hub",
