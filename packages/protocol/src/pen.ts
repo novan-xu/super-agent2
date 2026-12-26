@@ -2,7 +2,7 @@ import type { FlowDefinition } from "./flows.js";
 import type { ModuleBundle } from "./modules.js";
 
 export function mentionsPen(...texts: (string | null | undefined)[]): boolean {
-  return texts.some((text) => text != null && /\bpen\.(?:dev|app)\b|\.pen\b|\bpencil\b|mcp__pencil\b/i.test(text));
+  return texts.some((text) => text != null && /\bpen\.(?:dev|app)\b|\.pen\b|\bpencil MCP\b|mcp__pencil\b/i.test(text));
 }
 
 export function flowUsesPen(definition: FlowDefinition, inputs: Record<string, string>, modules: readonly ModuleBundle[]): boolean {
