@@ -272,6 +272,7 @@ a.back:hover { text-decoration: none; }
 
 .brain-status { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--muted); font-size: var(--text-xs); }
 .brain-status + .brain-status { margin-top: calc(-1 * var(--space-3)); }
+.brain-status > .topic-label ~ .ui-text-truncate { min-width: 6em; }
 .stream-working { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .stream-working > :first-child { min-width: 0; }
 .stream-stop { flex: none; }
