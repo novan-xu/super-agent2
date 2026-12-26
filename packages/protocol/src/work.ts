@@ -191,6 +191,7 @@ export const WorkTask = z.object({
   extraMcp: z.array(ExtraMcpServer).optional(),
   batchClose: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
   integrationBranch: z.string().regex(/^batch\/[a-z0-9-]+$/).optional(),
+  mergeDefault: z.literal(true).optional(),
   hubVerifies: z.literal(true).optional(),
   contributor: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
 });
@@ -349,6 +350,7 @@ export const StoredWorkEvent = z.object({
   attempt: Attempt,
   seq: Seq,
   at: z.number().int(),
+  from: z.number().int().positive().optional(),
   event: WorkEvent,
 });
 export type StoredWorkEvent = z.infer<typeof StoredWorkEvent>;
