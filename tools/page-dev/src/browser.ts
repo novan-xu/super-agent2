@@ -2739,6 +2739,9 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         await page.emulateMedia({ colorScheme: theme });
         await page.setViewportSize({ width: pixels, height: viewport.height });
         await page.waitForFunction((value) => document.documentElement.dataset["theme"] === value, theme);
+        await page.evaluate(async () => {
+          for (let frame = 0; frame < 4; frame += 1) await new Promise((resolve) => requestAnimationFrame(resolve));
+        });
         if (menu) {
           await view.prepare?.(page, width, fixture);
           await page.locator('[role="menu"]').waitFor();
