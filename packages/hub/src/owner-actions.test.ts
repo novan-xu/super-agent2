@@ -2,15 +2,16 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AttachmentUpload, brainToolsPath, conversationHeader, defaultMachineLoadSettings, defaultProgramAutoUpdate, EntryResponse, type HubToRunner, type MachineReport, protocolVersion, scheduleDefinition, ticketReference, turnHeader, type ProgramUpdates, type RunningTurn } from "@super-agent2/protocol";
+import { AttachmentUpload, brainToolsPath, conversationHeader, defaultMachineLoadSettings, defaultProgramAutoUpdate, EntryResponse, type HubToBrain, type HubToRunner, MachineReport, protocolVersion, scheduleDefinition, startingEngineTable, ticketReference, turnHeader, type ProgramUpdates, type RunningTurn } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
-import { createOwnerActions } from "./owner-actions.js";
+import { createOwnerActions, type OwnerActionContext } from "./owner-actions.js";
 import { ownerConfirmation } from "./owner-confirmation.js";
 import { assertion, keySet, signingKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { attachBrain, requestBrainTool } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
+import { publishTransfer, transferStore } from "./transfer.js";
 
 const library = "novan-xu/owner-action-modules";
 const key = await signingKey("owner-actions");
@@ -79,6 +80,22 @@ async function toolNames(scope: RunningTurn): Promise<string[]> {
   return result.tools.map(({ name }) => name);
 }
 
+const pathExamples: Record<string, string> = {
+  ticket: "23", decision: "7", entry: "4", revision: "2", proposal: "0", project: "local:rhino", machine: "mini",
+  topic: randomUUID(), flow: randomUUID(), approval: randomUUID(), schedule: randomUUID(), call: randomUUID(),
+  source: randomUUID(), todo: randomUUID(), memory: "2", command: "command-1", file: "a".repeat(32),
+};
+
+const examplePath = (path: string) => path.replace(/:([a-z]+)/g, (_, name: string) => pathExamples[name]!);
+
+/** Stands in for a hub service: every member can be read and called, and a call succeeds unless `answers` gives its result. */
+function succeeding(answers: Record<string, unknown>, member: string): unknown {
+  return new Proxy(() => undefined, {
+    get: (_, key) => key === "then" ? undefined : key === "ok" ? true : succeeding(answers, `${member}.${String(key)}`),
+    apply: () => member in answers ? answers[member] : succeeding(answers, `${member}()`),
+  });
+}
+
 async function call(scope: RunningTurn, tool: string, action: string, args: Record<string, unknown> = {}) {
   const result = await requestBrainTool(hub, tool, { action, ownerRequested: true, ...args }, scope);
   expect(result.isError, result.text).toBe(false);
@@ -97,19 +114,13 @@ it("registers each HTTP write once as an available brain tool or as an explicit 
     database: hub.database, commands: hub.commands, verify: async () => ({ ok: false, reason: "Fixture" }), admit: () => false,
   }, () => undefined, { deviceTransfer: true, transfer: true });
   const paths = new Set<string>();
-  const examples: Record<string, string> = {
-    ticket: "23", decision: "7", entry: "4", revision: "2", proposal: "0", project: "local:rhino", machine: "mini",
-    topic: randomUUID(), flow: randomUUID(), approval: randomUUID(), schedule: randomUUID(), call: randomUUID(),
-    source: randomUUID(), todo: randomUUID(), memory: "2", command: "command-1", file: "a".repeat(32),
-  };
   const gates: string[] = [];
   const toolGroups = new Set<string>();
   for (const route of actions.routes) {
     const key = `${route.method} ${route.path}`;
     expect(paths.has(key), key).toBe(false);
     paths.add(key);
-    const pathname = route.path.replace(/:([a-z]+)/g, (_, name: string) => examples[name]!);
-    expect(actions.match({ method: route.method, pathname })?.route, key).toBe(route);
+    expect(actions.match({ method: route.method, pathname: examplePath(route.path) })?.route, key).toBe(route);
     if (route.gate !== undefined) {
       expect(route.gate.reason.trim(), key).not.toBe("");
       expect(route.tool, key).toBeUndefined();
@@ -136,6 +147,179 @@ it("registers each HTTP write once as an available brain tool or as an explicit 
   }
   expect(await toolNames(turn(hub.conversations.create().id))).not.toContain("flow_action");
   expect((await owner("/api/settings", "PUT", {})).status).toBe(404);
+});
+
+it("runs every write without an owner gate for the brain as it does for the page", async () => {
+  const repository = "novan-xu/parity";
+  const choice = { provider: "gpt", model: "gpt-next", effort: "high" };
+  const answers = {
+    "tickets.get": { lane: { batch: "next" } },
+    flowAction: true,
+    "repositories.setContributor": "changed",
+    "push.subscribe": "saved",
+    "inbox.create": {},
+    "conversations.providers": { providers: [{ ...choice, available: true, until: null }] },
+    "localProjects.active": { id: "local:rhino", name: "Rhino", path: "/Projects/rhino", machines: null, active: true },
+    "runners.statuses": [{
+      name: "mini", online: true,
+      report: { localProjectScaffold: true, localProjectChanges: true, localProjects: [{ id: "local:rhino", path: "/Projects/rhino", reachable: true }] },
+    }],
+    "runners.scaffold": { state: "created" },
+    "runners.changeProject": { state: "changed" },
+    "runners.updatePrograms": [],
+    "runners.settledUpdates": [],
+  };
+  const services = new Proxy({ database: hub.database }, {
+    get: (real, key) => key in real ? real[key as keyof typeof real] : succeeding(answers, String(key)),
+  }) as unknown as Parameters<typeof createOwnerActions>[0];
+  const actions = createOwnerActions(services, () => undefined, { deviceTransfer: true, transfer: true });
+
+  const file = { name: "parity.txt", size: 1, mediaType: "text/plain" };
+  const chunk = { offset: 0, data: Buffer.from("a").toString("base64") };
+  const todo = { anchor: randomUUID(), side: "before" };
+  const message = { text: "Check the plan", brainChoice: choice };
+  const inputs: Record<string, unknown> = {
+    "ticket_action.move_lane": { batch: "next" },
+    "ticket_action.choose": { ticket: 23 },
+    "ticket_action.answer": { at: 1, answer: "resume" },
+    "ticket_action.message": { text: "Hello" },
+    "ticket_action.review_decision": { verdict: "ok" },
+    "ticket_action.decide_adoption_plan": { approved: true },
+    "repository_settings.pin": { repository, pinned: true },
+    "repository_settings.alias": { repository, alias: "Parity" },
+    "repository_settings.contributor": { repository, contributor: true },
+    "repository_settings.order": { repositories: [] },
+    "repository_settings.account": { repository, account: "novan-xu" },
+    "repository_settings.add": { repository },
+    "flow_action.pin": { project: repository, pinned: true },
+    "flow_action.order": { projects: [] },
+    "flow_action.set_sync": { enabled: true },
+    "flow_action.create": { project: null, definition: {} },
+    "flow_action.layout": { node: "start", position: { x: 0, y: 0 } },
+    "flow_action.propose_revision": { definition: {} },
+    "flow_action.import_revision": {},
+    "flow_action.decide_approval": { approved: true },
+    "flow_action.decide_proposal": { accept: true },
+    "module_library.configure": { library },
+    "module_library.promote": { flow: randomUUID(), node: "start" },
+    "hub_settings.todo_reminders": { enabled: true },
+    "hub_settings.push_categories": { inbox: true },
+    "hub_settings.hidden_levels": { provider: "gpt", hidden: [] },
+    "hub_settings.ticktick_sync": { enabled: true },
+    "hub_settings.machine_load": defaultMachineLoadSettings,
+    "hub_settings.auto_update": { openApps: "wait" },
+    "hub_settings.brain_default": choice,
+    "hub_settings.brain_order": { order: ["gpt", "claude", "deepseek"] },
+    "hub_settings.worker_order": { order: ["gpt", "claude", "deepseek"] },
+    "hub_settings.engine_table": { table: startingEngineTable },
+    "hub_settings.add_machine": { name: "air", system: "macos" },
+    "hub_settings.machine_allowance": { mode: "off" },
+    "hub_settings.create_local_project": { name: "Rhino", path: "/Projects/rhino" },
+    "hub_settings.edit_local_project": { name: "Rhino" },
+    "hub_settings.add_local_workstream": { name: "Review" },
+    "hub_settings.set_local_sources": { sources: [] },
+    "todo_action.create": { title: "A note", notes: "", list: null, date: null, time: null },
+    "todo_action.edit": { title: "Updated" },
+    "todo_action.reorder": todo,
+    "todo_action.create_list": { name: "Review" },
+    "todo_action.edit_list": { name: "Review" },
+    "todo_action.reorder_list": todo,
+    "topic_action.open_flow_conversation": { project: null },
+    "topic_action.rename": { title: "Decisions" },
+    "topic_action.merge": { destination: randomUUID() },
+    "topic_action.undo_merge": { destination: randomUUID() },
+    "topic_action.move_message": { message: randomUUID(), destination: null },
+    "topic_action.machine_engine": { engine: "codex" },
+    "topic_action.dismiss_question": { id: "card" },
+    "topic_action.answer_question": { id: "card", answers: [] },
+    "topic_action.send_in_topic": message,
+    "topic_action.send_to_stream": message,
+    "remember_owner.add": { text: "Use the green checklist." },
+    "device_action.create_inbox_source": { name: "Phone" },
+    "device_action.subscribe_push": { endpoint: "https://push.example/1", keys: { p256dh: "key", auth: "key" }, applicationServerKey: "key" },
+    "device_action.unsubscribe_push": { endpoint: "https://push.example/1" },
+    "device_action.stage_file": file,
+    "device_action.upload_chunk": chunk,
+    "transfer_action.stage_file": file,
+    "transfer_action.upload_chunk": chunk,
+    "transfer_action.publish": { text: "For review", device: "phone", files: [] },
+  };
+  const targets: Record<string, () => Record<string, unknown>> = {
+    "transfer_action.upload_chunk": () => ({ file: transferStore(hub.database).create(file).attachment.id }),
+    "transfer_action.delete": () => {
+      publishTransfer(hub.database, { text: "For review", device: "phone", files: [] }, () => undefined);
+      return { entry: Number(hub.database.connection.prepare("SELECT max(seq) AS seq FROM transfer_entries").get()!["seq"]) };
+    },
+  };
+  const shared = { owner: "owner@example.test", origin: "https://hub.example" };
+  const page = { ...shared, source: "page", proof: undefined } as unknown as OwnerActionContext;
+  const delegated: OwnerActionContext = { ...shared, source: "brain", turn: { conversation: randomUUID(), id: randomUUID(), available: () => true } };
+
+  for (const route of actions.routes.filter((item) => item.gate === undefined)) {
+    const name = `${route.tool}.${route.action}`;
+    const run = async (context: OwnerActionContext) => {
+      const target = targets[name]?.() ?? actions.match({ method: route.method, pathname: examplePath(route.path) })!.target;
+      return (await route.run(target, inputs[name] ?? {}, context)).status;
+    };
+    const status = await run(page);
+    expect(status, `${name} needs an example input that succeeds`).toBeLessThan(400);
+    expect(await run(delegated), `${name} refuses the brain`).toBe(status);
+  }
+});
+
+it("changes the default brain model, a message's model and a machine chat's program only at the owner's request", async () => {
+  const sent: HubToBrain[] = [];
+  brain = hub.conversations.attach({ send: (message) => sent.push(message), close: () => undefined });
+  brain.receive({ type: "hello", protocol: protocolVersion, running: [] });
+  brain.receive({ type: "providers", order: ["gpt"], providers: [
+    { provider: "gpt", model: "gpt-base", effort: "medium", models: [{ id: "gpt-next", efforts: ["high"] }], available: true, until: null },
+  ] });
+  hub.machines.add({ name: "pc", accessClientId: "pc.access" });
+  hub.runners.attach(hub.machines.active("pc")!, { send: () => undefined, close: () => undefined }).receive({
+    type: "hello", protocol: protocolVersion, works: [], machine: MachineReport.parse({
+      hostname: "pc", platform: "win32", release: "11", arch: "x64", user: "owner", slots: { total: 1, free: 1 }, machineChat: true,
+      programs: ["codex", "claude"].map((id) => ({ id, installed: true, path: id, version: "1", models: [{ id, efforts: ["high"] }], source: "program", problem: null })),
+    }),
+  });
+  const scope = await ownerTurn("Change the default brain model, ask the other topic on it, and use Codex on the pc chat.");
+  const listed = await requestBrainTool(hub, "read_hub_state", { section: "machine_chats" }, scope);
+  const { chats } = JSON.parse(listed.text) as { chats: { topic: string; name: string }[] };
+  expect(chats).toMatchObject([{ name: "pc", engines: expect.arrayContaining(["codex", "claude"]), pinned: false }]);
+  const chat = chats[0]!.topic;
+  const ordinary = hub.conversations.create().id;
+  const choice = { provider: "gpt", model: "gpt-next", effort: "high" };
+  const unknown = { ...choice, model: "gpt-missing" };
+  const changes = [
+    ["hub_settings", "brain_default", { input: choice }],
+    ["topic_action", "send_in_topic", { topic: ordinary, input: { text: "Check the plan", brainChoice: choice } }],
+    ["topic_action", "machine_engine", { topic: chat, input: { engine: "codex" } }],
+  ] as const;
+
+  const unasked = turn(hub.conversations.create().id);
+  for (const [tool, action, args] of changes) await refuse(unasked, tool, action, args, "active owner turn");
+  expect(sent.filter((message) => message.type === "defaults" || (message.type === "input" && message.conversation === ordinary))).toEqual([]);
+  expect(hub.conversations.get(chat)?.machine?.pinned).toBe(false);
+
+  await refuse(scope, "hub_settings", "brain_default", { input: unknown }, 'offers no model \\"gpt-missing\\". It offers: ');
+  await refuse(scope, "hub_settings", "brain_default", { input: { ...choice, effort: "low" } }, "It offers: high.");
+  await refuse(scope, "hub_settings", "brain_default", { input: { ...choice, provider: "claude" } }, "reports no provider claude");
+  await refuse(scope, "topic_action", "send_in_topic", { topic: ordinary, input: { text: "Check", brainChoice: unknown } }, "offers no model");
+  await refuse(scope, "topic_action", "send_in_topic", { topic: randomUUID(), input: { text: "Check" } }, "no topic with this ID");
+  await refuse(scope, "topic_action", "send_in_topic", { topic: ordinary, input: { text: "Check", attachments: ["0".repeat(32)] } }, "There is no attachment");
+  await refuse(scope, "topic_action", "send_in_topic", { topic: chat, input: { text: "Check" } }, "Only the owner");
+  await refuse(scope, "topic_action", "machine_engine", { topic: chat, input: { engine: "dsh" } }, "does not offer dsh");
+  await refuse(scope, "topic_action", "machine_engine", { topic: ordinary, input: { engine: "codex" } }, "not a machine chat");
+  await refuse(scope, "topic_action", "machine_engine", { topic: randomUUID(), input: { engine: "codex" } }, "no topic with this ID");
+
+  expect(await call(scope, "hub_settings", "brain_default", { input: choice }))
+    .toMatchObject({ applies: expect.stringContaining("this turn keeps its current model"), brain: { providers: [choice] } });
+  expect(await (await owner("/api/settings")).json()).toMatchObject({ brain: { providers: [choice] } });
+  expect(sent).toContainEqual({ type: "defaults", defaults: [choice] });
+  const message = await call(scope, "topic_action", "send_in_topic", changes[1][2]);
+  await expect.poll(() => sent.find((item) => item.type === "input" && item.conversation === ordinary))
+    .toMatchObject({ input: { id: message.entry.id, brainChoice: choice } });
+  expect(await call(scope, "topic_action", "machine_engine", changes[2][2]))
+    .toMatchObject({ conversation: { machine: { engine: "codex", pinned: true } } });
 });
 
 it("changes ticket choices, repository and local project settings, and direct memories", async () => {
