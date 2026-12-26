@@ -10,6 +10,7 @@ import type { IssueHost } from "./filing.js";
 import { handoffIssueLimit, handoffNoteLimit, handoffReasonLimit, type PeerPayload, type PeerQueue, type PeerSource } from "./peer-exchange.js";
 import type { TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
+import type { Ticker } from "./verification.js";
 
 export interface HandoffPeer {
   readonly name: string;
@@ -39,13 +40,16 @@ export interface PeerHandoffs {
 export interface PeerHandoffOptions {
   readonly database: HubDatabase;
   readonly clock: Clock;
-  readonly queue: PeerQueue;
+  readonly queue: Pick<PeerQueue, "enqueue">;
   readonly peers: () => readonly HandoffPeer[];
   readonly tickets: TicketService;
   readonly host: IssueHost;
   readonly accountOf: (repository: string) => GitHubAccount;
   readonly conversations: ConversationService;
   readonly secrets: () => readonly string[];
+  readonly configured: (account: GitHubAccount) => boolean;
+  readonly report: (line: string) => void;
+  readonly ticker?: Ticker | undefined;
 }
 
 const Numbers = z.array(z.number().int().positive());
@@ -68,7 +72,21 @@ const Settled = z.object({
   conversation: z.string().nullable(),
   state: z.enum(["accepted", "refused"]),
   reason: z.string().nullable(),
+  released: z.number().int(),
 });
+
+const retryMilliseconds = 30_000;
+
+const retryTicker: Ticker = (tick) => {
+  const timer = setInterval(tick, retryMilliseconds);
+  timer.unref();
+  return () => clearInterval(timer);
+};
+
+function deniesAccess(reason: string): boolean {
+  if (/\(HTTP (?:404|410|451)\)/.test(reason)) return true;
+  return /\(HTTP 403\)/.test(reason) && !/rate limit|abuse detection/i.test(reason);
+}
 
 const Open = z.object({
   peer: z.string(),
@@ -123,7 +141,10 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
     ON CONFLICT (source, handoff) DO NOTHING
   `);
   const waitingReceived = db.prepare("SELECT * FROM peer_handoffs_received WHERE state = 'received' ORDER BY received_at");
-  const decideReceived = db.prepare("UPDATE peer_handoffs_received SET state = ?, reason = ?, conversation = ? WHERE source = ? AND handoff = ?");
+  const decideReceived = db.prepare("UPDATE peer_handoffs_received SET state = ?, reason = ?, conversation = ? WHERE source = ? AND handoff = ? AND state = 'received'");
+  const openTargets = db.prepare("SELECT id, target FROM peer_handoffs_sent WHERE state = 'sent'");
+  const cancelSent = db.prepare("DELETE FROM peer_outbox WHERE target = ? AND item = ?");
+  const releaseSent = db.prepare("UPDATE peer_handoffs_sent SET state = 'refused', released = 1 WHERE id = ? AND state = 'sent'");
 
   const transaction = <T>(work: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
@@ -143,23 +164,68 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
     return topic?.mergedInto === undefined ? topic?.id : undefined;
   };
 
+  const paired = (target: string) => options.peers().some((peer) => peer.target === target);
+
+  const release = (): number => {
+    let released = 0;
+    for (const raw of openTargets.all()) {
+      const target = String(raw.target);
+      if (paired(target)) continue;
+      const id = String(raw.id);
+      released += transaction(() => {
+        const changed = Number(releaseSent.run(id).changes);
+        if (changed) cancelSent.run(target, `handoff:${id}`);
+        return changed;
+      });
+    }
+    for (const raw of waitingReceived.all()) {
+      const row = Received.parse(raw);
+      if (paired(row.source)) continue;
+      decideReceived.run("refused", "The paired installation was removed before this installation took the hand-off.", null, row.source, row.handoff);
+      options.report(`Paired installations: dropped a hand-off from ${row.source_name}, which is no longer paired`);
+    }
+    return released;
+  };
+
+  const waiting = new Map<string, string>();
+  const postpone = (row: z.output<typeof Received>, reason: string) => {
+    const key = JSON.stringify([row.source, row.handoff]);
+    if (waiting.get(key) === reason) return;
+    waiting.set(key, reason);
+    options.report(`Paired installations: the hand-off from ${row.source_name} of ${row.repository} stays pending and is retried: ${reason}`);
+  };
+
   const accept = async (row: z.output<typeof Received>): Promise<void> => {
     const first = options.accountOf(row.repository);
     const accounts = [first, ...gitHubAccounts.filter((account) => account !== first)];
     const issue = row.issues[0]!;
     let reachable = false;
-    let reason = "";
+    let denied = "";
+    let unsettled = "";
     for (const account of accounts) {
-      const read = await options.host.read(row.repository, issue, account);
+      if (!options.configured(account)) continue;
+      let read;
+      try {
+        read = await options.host.read(row.repository, issue, account);
+      } catch (error) {
+        read = { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
+      }
       if (closed) return;
       if (read.ok) {
         reachable = true;
         break;
       }
-      reason = lastLine(read.reason);
+      if (deniesAccess(read.reason)) denied = lastLine(read.reason);
+      else unsettled = lastLine(read.reason);
     }
+    if (!paired(row.source)) return;
+    if (!reachable && (unsettled !== "" || denied === "")) {
+      postpone(row, unsettled || "no GitHub account has a token");
+      return;
+    }
+    waiting.delete(JSON.stringify([row.source, row.handoff]));
     if (!reachable) {
-      const refusal = `None of this installation's GitHub accounts (${accounts.join(", ")}) can read ${row.repository}#${issue}: ${reason}`.slice(0, handoffReasonLimit);
+      const refusal = `None of this installation's GitHub accounts (${accounts.join(", ")}) can read ${row.repository}#${issue}: ${denied}`.slice(0, handoffReasonLimit);
       transaction(() => {
         decideReceived.run("refused", refusal, null, row.source, row.handoff);
         options.queue.enqueue({ kind: "handoff-reply", handoff: row.handoff, accepted: false, reason: refusal }, row.source);
@@ -197,33 +263,49 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
       }
     }
     const values = { peer: row.peer, repository: row.repository, issues: issueList(row.issues) };
-    const notice = row.state === "refused"
+    const notice = row.released === 1
+      ? text("notice.peerHandoffReleased", values)
+      : row.state === "refused"
       ? text("notice.peerHandoffRefused", { ...values, reason: row.reason ?? "" })
       : [
           text("notice.peerHandoffAccepted", values),
           ...(stopped.length === 0 ? [] : [text("notice.peerHandoffStopped", { tickets: codes(stopped), peer: row.peer })]),
           ...(kept.length === 0 ? [] : [text("notice.peerHandoffKept", { tickets: codes(kept) })]),
         ].join("");
-    const topic = topicOf(row.conversation);
-    const entry = randomUUID();
+    const held = row.state === "refused"
+      ? row.tickets.map((id) => tickets.get(id)).filter((ticket) => ticket?.state === "pending").map((ticket) => ticket!.conversation)
+      : [];
+    const topics = new Set([row.conversation, ...held].map(topicOf).filter((topic) => topic !== undefined));
+    const entries = [...topics].map((topic) => ({ topic, entry: randomUUID() }));
     transaction(() => {
-      if (topic !== undefined) conversations.writePromptNotice(entry, topic, notice, undefined, row.peer);
+      for (const { topic, entry } of entries) conversations.writePromptNotice(entry, topic, notice, undefined, row.peer);
       handled.run(row.id);
     });
-    if (topic !== undefined) conversations.publishPromptNotice(entry);
+    for (const { entry } of entries) conversations.publishPromptNotice(entry);
   };
 
   let closed = false;
   let current: Promise<void> | undefined;
   let again = false;
+  let stopRetry: (() => void) | undefined;
+  const failed = (error: unknown) => options.report(`Paired installations: handling a hand-off failed: ${error instanceof Error ? error.message : String(error)}`);
   const drain = async () => {
+    release();
     for (const raw of waitingReceived.all()) {
       if (closed) return;
-      await accept(Received.parse(raw));
+      try {
+        await accept(Received.parse(raw));
+      } catch (error) {
+        failed(error);
+      }
     }
     for (const raw of settledSent.all()) {
       if (closed) return;
-      finish(Settled.parse(raw));
+      try {
+        finish(Settled.parse(raw));
+      } catch (error) {
+        failed(error);
+      }
     }
   };
   const pump = () => {
@@ -232,7 +314,7 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
       again = true;
       return;
     }
-    current = drain().catch(() => undefined).finally(() => {
+    current = drain().catch(failed).finally(() => {
       current = undefined;
       if (again) {
         again = false;
@@ -283,6 +365,7 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
         }
         return undefined;
       };
+      if (release() > 0) pump();
       const problem = check();
       if (problem !== undefined) return refuse(problem);
       const account = options.accountOf(repository);
@@ -328,8 +411,14 @@ export function createPeerHandoffs(options: PeerHandoffOptions): PeerHandoffs {
       const changed = settleSent.run(payload.accepted ? "accepted" : "refused", payload.reason ?? null, payload.handoff, source.id);
       return changed.changes > 0 ? pump : undefined;
     },
-    resume: pump,
-    close: () => { closed = true; },
+    resume: () => {
+      stopRetry ??= (options.ticker ?? retryTicker)(pump);
+      pump();
+    },
+    close: () => {
+      closed = true;
+      stopRetry?.();
+    },
     idle: async () => {
       while (current !== undefined) await current;
     },
