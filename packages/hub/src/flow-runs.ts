@@ -48,6 +48,7 @@ interface FlowRunOptions {
   readonly message: FlowMessage;
   readonly history?: ((flow: string) => string) | undefined;
   readonly modules?: ((definition: FlowDefinition) => ModuleBundle[]) | undefined;
+  readonly outputPath?: ((project: string, workstream: string | undefined, path: string) => string | undefined) | undefined;
 }
 
 interface RunView {
@@ -74,6 +75,7 @@ export interface FlowRuns {
 export interface FlowRunOutcome {
   readonly reference: string;
   readonly state: string;
+  readonly endedAt: number | null;
   readonly text: string | null;
   readonly outputs: Readonly<Record<string, string>>;
 }
@@ -84,7 +86,7 @@ const stepKinds: readonly FlowNode["kind"][] = ["agent", "script", "check", "app
 const endedReasonCharacters = 2000;
 const endedStepCharacters = 500;
 
-export function createFlowRuns({ database, clock, flows, tickets, machines, message, history, modules }: FlowRunOptions): FlowRuns {
+export function createFlowRuns({ database, clock, flows, tickets, machines, message, history, modules, outputPath = (_project, _workstream, path) => path }: FlowRunOptions): FlowRuns {
   const { connection } = database;
   const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
@@ -298,8 +300,14 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       if (row === undefined || found === undefined || definition === undefined) return undefined;
       const delivered = EventRow.pick({ event: true }).optional().parse(selectDelivered.get(ticket));
       const text = delivered === undefined ? null : DeliveredText.safeParse(JSON.parse(delivered.event)).data?.text ?? null;
-      const outputs = Object.fromEntries(definition.graph.nodes.flatMap((node) => node.kind === "output" && node.destination.type === "project-path" ? [[node.id, node.destination.path]] : []));
-      return { reference: ticketReference(found), state: found.state, text, outputs };
+      const project = found.project;
+      const outputs = Object.fromEntries(definition.graph.nodes.flatMap((node) => {
+        if (node.kind !== "output" || node.destination.type !== "project-path") return [];
+        const { path } = node.destination;
+        const placed = project !== undefined && isLocalProjectId(project) ? outputPath(project, definition.workstream, path) : path;
+        return placed === undefined ? [] : [[node.id, placed]];
+      }));
+      return { reference: ticketReference(found), state: found.state, endedAt: found.endedAt, text, outputs };
     },
     list: (flow) => selectRuns.all(flow, flow, ...openTicketStates).flatMap((raw) => {
       const run = runOf(RunRow.parse(raw));

@@ -2142,6 +2142,25 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE mail_messages ADD COLUMN review_failures INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 124,
+    sql: `
+      ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
+      CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
+    `,
+  },
+  {
+    version: 125,
+    sql: `
+      WITH prompts AS (
+        SELECT f.id AS flow, json_extract(node.value, '$.prompt') AS prompt
+        FROM flows f JOIN flow_revisions r ON r.flow = f.id AND r.revision = f.confirmed_revision, json_each(r.definition, '$.graph.nodes') node
+        WHERE json_extract(node.value, '$.kind') = 'agent' AND json_extract(node.value, '$.executor') = 'brain'
+      )
+      UPDATE schedules SET fields = json_set(fields, '$.instruction', (SELECT prompt FROM prompts WHERE flow = schedules.id))
+      WHERE state <> 'deleted' AND EXISTS (SELECT 1 FROM prompts WHERE flow = schedules.id AND prompt <> json_extract(schedules.fields, '$.instruction'));
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {
