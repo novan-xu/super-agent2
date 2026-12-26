@@ -195,6 +195,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Editing the same file is no dependency, and workers resolve conflicts at merge-back.
   For example, if only B needs A, arrange A then B together, C alone and D alone as three parallel chains.
   Split at repository or required platform changes and use `after` for real dependencies between lanes, even across repositories.
+  Within a batch, `after` waits for integration into the batch branch.
+  Outside that batch it waits for the closing pull request to merge into the default branch.
   Use `after_deployment` across batches only when the deployed result is required.
   Each eligible chain joins its repository's open batch or opens a new one after closure.
   Set `urgent: true` on production fixes the owner wants out quickly so they get a separate urgent batch.

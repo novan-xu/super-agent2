@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { type FlowDefinition, type FlowTrigger, parseTriggerValue } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { startTestHub } from "./testing/http.js";
@@ -67,6 +67,25 @@ function asked(ticket: number): string[] {
 }
 
 describe("flow triggers", () => {
+  it.each(["queued", "due"])("skips a broken %s item once and starts another flow in the same pass", (source) => {
+    const once = { type: "once", at: clock.now() + minute } as const;
+    const broken = confirmed(source === "queued" ? { type: "folder", path: "inputs", items: "files", pattern: "*" } : once);
+    const other = confirmed(once);
+    if (source === "queued") {
+      hub.database.connection.prepare("INSERT INTO flow_trigger_items (flow, node, item, state, inputs, created_at) VALUES (?, 'when-1', 'a', 'queued', '{}', ?)").run(broken, clock.now());
+    }
+    const topic = hub.flows.topicOf(broken);
+    const start = vi.spyOn(hub.flowRuns, "start").mockImplementationOnce(() => { throw new Error("Injected start failure"); });
+    clock.advance(minute);
+    hub.flowTriggers.tick();
+    expect(start.mock.calls.map(([flow]) => flow)).toEqual([broken, other]);
+    expect(runs(other)).toHaveLength(1);
+    hub.flowTriggers.tick();
+    expect(runs(broken)).toHaveLength(0);
+    expect(hub.conversations.entries(topic).filter((entry) => entry.kind === "notice" && entry.text.includes("Injected start failure"))).toHaveLength(1);
+    if (source === "queued") expect(hub.database.connection.prepare("SELECT state FROM flow_trigger_items WHERE flow = ?").get(broken)).toMatchObject({ state: "skipped" });
+  });
+
   it("starts a cron run in an archived topic once confirmed and skips while a run is active", async () => {
     const nightly = definition({ type: "cron", cron: "*/10 * * * *" });
     nightly.graph.nodes = nightly.graph.nodes.map((node) => node.kind === "agent" ? { ...node, machine: "mac-mini" } : node);
@@ -125,6 +144,22 @@ describe("flow triggers", () => {
     expect(hub.flows.get(later)?.triggers).toMatchObject([{ state: "completed", nextAt: null }]);
     expect((await post(`/api/flows/${later}/delete`)).status).toBe(200);
     expect(hub.flows.get(later)).toBeUndefined();
+  });
+
+  it("isolates a failed service start and consumes its batch without losing another flow's request", () => {
+    const broken = confirmed({ type: "service", source: "loom" });
+    const other = confirmed({ type: "service", source: "loom" });
+    const topic = hub.flows.topicOf(broken);
+    vi.spyOn(hub.flowRuns, "start").mockImplementationOnce(() => { throw new Error("Injected service failure"); });
+    expect(ask("loom", "First")).toBe(2);
+    hub.flowTriggers.tick();
+    expect(asked(runs(other)[0]!.ticket)).toEqual(["First"]);
+    hub.flowTriggers.tick();
+    expect(runs(broken)).toHaveLength(0);
+    expect(hub.conversations.entries(topic).filter((entry) => entry.kind === "notice" && entry.text.includes("Injected service failure"))).toHaveLength(1);
+    expect(ask("loom", "Second")).toBe(2);
+    hub.flowTriggers.tick();
+    expect(asked(runs(broken)[0]!.ticket)).toEqual(["Second"]);
   });
 
   it("starts a run for a service request and runs once more for requests that arrive during it", async () => {

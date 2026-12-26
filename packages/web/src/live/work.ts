@@ -11,7 +11,7 @@ export type LogItem =
       readonly output: string;
       readonly state: ToolState;
     }
-  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[] }
+  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[]; readonly waiting: boolean }
   | { readonly kind: "finished"; readonly key: string; readonly at: number; readonly pullRequest: number; readonly url: string; readonly report: GeneratedText }
   | {
       readonly kind: "delivered";
@@ -57,22 +57,22 @@ export function lastEventId(log: WorkLog): number {
   return log.events.at(-1)?.id ?? 0;
 }
 
-function hasEvent(events: readonly StoredWorkEvent[], id: number): boolean {
+function hasEvent(events: readonly StoredWorkEvent[], incoming: StoredWorkEvent): boolean {
+  const { id } = incoming;
   let low = 0;
   let high = events.length - 1;
   while (low <= high) {
     const middle = (low + high) >> 1;
-    const found = events[middle]?.id ?? 0;
-    if (found === id) {
-      return true;
-    }
-    if (found < id) {
+    const found = events[middle];
+    if (found === undefined) return false;
+    if (found.id === id) return (found.from ?? found.id) <= (incoming.from ?? id);
+    if (found.id < id) {
       low = middle + 1;
     } else {
       high = middle - 1;
     }
   }
-  return false;
+  return (events[low]?.from ?? Infinity) <= id;
 }
 
 function findFromEnd(items: readonly LogItem[], key: string): number {
@@ -141,7 +141,12 @@ function foldItems(items: readonly LogItem[], stored: StoredWorkEvent): readonly
         const found = items[index];
         if (found?.kind === "adoption") return replaced(items, index, { ...found, decision: decision.approved ? "approved" : "rejected", comment: decision.comment });
       }
-      return [...items, { kind: "message", key: `${attempt}:message:${event.id}`, at, from: event.from, text: event.text, attachments: event.attachments ?? [] }];
+      const key = `${attempt}:message:${event.id}`;
+      const waiting = event.waiting === true;
+      const index = findFromEnd(items, key);
+      const found = items[index];
+      if (found?.kind === "message") return replaced(items, index, { ...found, waiting });
+      return [...items, { kind: "message", key, at, from: event.from, text: event.text, attachments: event.attachments ?? [], waiting }];
     }
     case "finished":
       return [...items, { kind: "finished", key: `${attempt}:end:${stored.seq}`, at, pullRequest: event.pullRequest, url: event.url, report: event.report }];
@@ -171,7 +176,17 @@ function foldItems(items: readonly LogItem[], stored: StoredWorkEvent): readonly
 
 const endings = new Set(["finished", "delivered", "failed", "stopped", "settled"]);
 
-function fold(attempts: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
+function withoutMoved(attempts: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
+  const event = stored.event;
+  if (event.kind !== "message") return attempts;
+  return attempts.map((entry) => {
+    const moved = (item: LogItem) => item.kind === "message" && item.waiting && item.key === `${entry.attempt}:message:${event.id}`;
+    return entry.attempt < stored.attempt && entry.items.some(moved) ? { ...entry, items: entry.items.filter((item) => !moved(item)) } : entry;
+  });
+}
+
+function fold(known: readonly AttemptLog[], stored: StoredWorkEvent): readonly AttemptLog[] {
+  const attempts = withoutMoved(known, stored);
   const position = attempts.findIndex((entry) => entry.attempt === stored.attempt);
   const current: AttemptLog = attempts[position] ?? { attempt: stored.attempt, first: stored.at, items: [], ended: false };
   const items = foldItems(current.items, stored);
@@ -200,7 +215,7 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
   const fresh: StoredWorkEvent[] = [];
   const seen = new Set<number>();
   for (const event of incoming) {
-    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event.id)) {
+    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event)) {
       continue;
     }
     seen.add(event.id);
@@ -211,12 +226,20 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
   }
   fresh.sort((a, b) => a.id - b.id);
   const last = lastEventId(log);
-  if ((fresh[0]?.id ?? 0) > last) {
+  if (fresh.every((event) => (event.from ?? event.id) > last)) {
     let attempts = log.attempts;
     for (const event of fresh) {
       attempts = fold(attempts, event);
     }
     return { ticket: log.ticket, events: [...log.events, ...fresh], attempts };
   }
-  return rebuild(log.ticket, [...log.events, ...fresh].sort((a, b) => a.id - b.id));
+  const combined = [...log.events, ...fresh].sort((a, b) => a.id - b.id);
+  const kept: StoredWorkEvent[] = [];
+  let before = Infinity;
+  for (const event of combined.reverse()) {
+    if (event.id >= before) continue;
+    kept.push(event);
+    before = event.from ?? event.id;
+  }
+  return rebuild(log.ticket, kept.reverse());
 }

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type FlowDefinition, type FlowNode, type FlowTrigger, type FlowWatch, type HubToRunner, type MachineReport, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Hub } from "./hub.js";
 import { keySet, signingKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { startTestHub } from "./testing/http.js";
@@ -75,6 +75,22 @@ const end = (ticket: number, state: "delivered" | "stopped", text: string | null
 const folder = { type: "folder", path: "inputs", pattern: "????-??-??_*", items: "folders" } as const;
 
 describe("folder triggers", () => {
+  it("skips a broken completion and still processes the next completed run", () => {
+    const source = confirmed("Source", { type: "manual" });
+    const target = confirmed("Target", { type: "flow", flow: source, on: "end" });
+    const first = hub.flowRuns.start(source, {});
+    end(first.id, "stopped");
+    clock.advance(1);
+    const second = hub.flowRuns.start(source, {});
+    end(second.id, "stopped");
+    const outcome = vi.spyOn(hub.flowRuns, "outcome").mockImplementationOnce(() => { throw new Error("Broken completion"); });
+    hub.flowTriggers.tick();
+    expect(hub.flowRuns.list(target)).toHaveLength(1);
+    hub.flowTriggers.tick();
+    expect(outcome.mock.calls).toEqual([[first.id], [second.id]]);
+    expect(hub.conversations.entries(hub.flows.topicOf(target)).filter((entry) => entry.kind === "notice" && entry.text.includes("Broken completion"))).toHaveLength(1);
+  });
+
   it("reopens an archived topic and starts one folder-triggered run per item, one after another", async () => {
     const { watches, arrive } = connectRunner();
     const flow = confirmed("Drawings", folder);
