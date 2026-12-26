@@ -3174,9 +3174,7 @@ async function checkRowInsets(browser: Browser, url: string): Promise<void> {
 
 async function run(names: readonly ViewName[], widths: readonly Width[], mode: Mode, pageDir?: string, minimalIntegrations = false, remoteFixture = false): Promise<void> {
   const executablePath = chromiumExecutable();
-  const scratch = resolve(process.env.SUPERAGENT2_ARTIFACTS_DIR || tmpdir());
-  await mkdir(scratch, { recursive: true });
-  const data = await mkdtemp(join(scratch, "page-layout-"));
+  const data = await mkdtemp(join(tmpdir(), "page-layout-"));
   const push = names.includes("notifications") || (!minimalIntegrations && names.includes("settings"));
   const child = fork(fileURLToPath(new URL("cli.js", import.meta.url)), [
     "--port", "0", "--data", data, "--brain", "none", "--push", push ? "generated" : "none", "--layout-fixture",
