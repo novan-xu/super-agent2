@@ -16,6 +16,7 @@ export interface OpenMessage {
 }
 
 export interface WindowPage {
+  readonly url: string;
   readonly focused: boolean;
   readonly visibilityState: string;
 }
@@ -51,6 +52,11 @@ export function openMessage(url: string): OpenMessage {
   return { type: "open", url };
 }
 
-export function pickWindow<Page extends WindowPage>(pages: readonly Page[]): Page | undefined {
+function showsOneFile(url: string): boolean {
+  return new URL(url).hash.startsWith("#file-view=");
+}
+
+export function pickWindow<Page extends WindowPage>(all: readonly Page[]): Page | undefined {
+  const pages = all.filter((page) => !showsOneFile(page.url));
   return pages.find((page) => page.focused) ?? pages.find((page) => page.visibilityState === "visible") ?? pages[0];
 }
