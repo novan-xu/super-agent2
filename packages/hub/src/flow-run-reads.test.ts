@@ -73,9 +73,9 @@ describe("flow run reads", () => {
     const run = running.flowRuns.start(source, {});
     const insert = running.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
     const events: WorkEvent[] = [
-      { kind: "text", delta: "Working." },
+      { kind: "text", block: "1", delta: "Working." },
       { kind: "flow.node", node: "work", state: "running" },
-      { kind: "text", delta: "Still working." },
+      { kind: "text", block: "2", delta: "Still working." },
       { kind: "flow.node", node: "work", state: "done", note: "Surveyed." },
       { kind: "delivered", text: "Done.", files: [], report: { en: "Done.", zh: "完成。" } },
     ];
