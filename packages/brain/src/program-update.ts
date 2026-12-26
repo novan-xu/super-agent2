@@ -13,7 +13,7 @@ const programs = [
 ] as const;
 const interval = 6 * 60 * 60 * 1000;
 const imagePackages = "/usr/local/lib/node_modules";
-const installFolder = new RegExp(`^(?:${programs.map(({ name }) => name).join("|")})-.+-\\d+$`);
+const installFolder = new RegExp(`^(?:${programs.map(({ name }) => name).join("|")})-(.+)-\\d+$`);
 
 export interface ProgramLocations {
   readonly image?: string;
@@ -53,9 +53,9 @@ function activeVersion(bin: string, image: string, name: string, packageName: st
 
 function unusedInstalls(root: string): string[] {
   const linked = programs.flatMap(({ name }) => linkedExecutable(join(root, "bin"), name) ?? []);
-  return readdirSync(root)
-    .filter((entry) => installFolder.test(entry))
-    .map((entry) => resolve(root, entry))
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && valid(installFolder.exec(entry.name)?.[1]) !== null)
+    .map((entry) => resolve(root, entry.name))
     .filter((folder) => !linked.some((executable) => executable.startsWith(`${folder}${sep}`)));
 }
 

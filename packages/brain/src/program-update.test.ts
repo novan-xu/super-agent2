@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -51,20 +50,22 @@ describe("brain program updates", () => {
     say("a");
     const first = await program.next();
     const check = gate<string>();
+    const latest = vi.fn((name: string) => name === "@openai/codex" ? check.passed : Promise.resolve("1.0.0"));
     const download = gate<void>();
     const install = vi.fn(() => download.passed);
     const refresh = vi.fn();
     cleanups.push(startProgramUpdates({
       current: async () => "1.0.0",
-      latest: (name) => name === "@openai/codex" ? check.passed : Promise.resolve("1.0.0"),
+      latest,
       install,
     }, () => undefined, refresh));
+    await vi.waitFor(() => expect(latest).toHaveBeenCalledOnce());
     say("b");
-    await program.next();
+    await vi.waitFor(() => expect(program.handles[1]?.running).toBe(true));
     check.open("1.1.0");
     await vi.waitFor(() => expect(install).toHaveBeenCalledOnce());
     say("c");
-    await program.next();
+    await vi.waitFor(() => expect(program.handles[2]?.running).toBe(true));
     expect(refresh).not.toHaveBeenCalled();
     expect(first.handle).toMatchObject({ running: true, closed: false });
     download.open();
@@ -77,11 +78,13 @@ describe("brain program updates", () => {
     say("a");
     const first = await program.next();
     first.handle.finish();
-    const steps: ProgramUpdateSteps = { current: async () => "1.0.0", latest: async () => "1.0.0", install: vi.fn(async () => undefined) };
+    const check = gate<string>();
+    const steps: ProgramUpdateSteps = { current: async () => "1.0.0", latest: () => check.passed, install: vi.fn(async () => undefined) };
     const refresh = vi.fn();
     cleanups.push(startProgramUpdates(steps, () => undefined, refresh));
     say("b");
-    await program.next();
+    await vi.waitFor(() => expect(program.handles[1]?.running).toBe(true));
+    check.open("1.0.0");
     await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
     expect(steps.install).not.toHaveBeenCalled();
     expect(first.handle.closed).toBe(false);
@@ -130,6 +133,24 @@ symlinkSync("../@openai/codex/cli.js", join(stage, "node_modules", ".bin", "code
   const installs = async () => (await readdir(root)).filter((entry) => entry !== "bin").sort();
   return { root, image, imageAt, steps, start, installs };
 }
+
+it("only removes unused version directories at startup", async () => {
+  const { root, image, installs } = await installation();
+  const modules = join(root, "codex-1.2.0-2", "node_modules");
+  const target = join(modules, ".bin", "codex");
+  await mkdir(target, { recursive: true });
+  await mkdir(join(modules, "@openai", "codex"), { recursive: true });
+  await writeFile(join(modules, "@openai", "codex", "package.json"), JSON.stringify({ version: "1.2.0" }));
+  await mkdir(join(root, "bin"));
+  await symlink(target, join(root, "bin", "codex"), "junction");
+  await mkdir(join(root, "codex-1.1.0-1"));
+  await mkdir(join(root, "claude-backup-1"));
+  await writeFile(join(root, "dsh-1.0.0-1"), "");
+  const report = vi.fn();
+  await prepareProgramDirectory(root, report, image);
+  expect(report).not.toHaveBeenCalled();
+  expect(await installs()).toEqual(["claude-backup-1", "codex-1.2.0-2", "dsh-1.0.0-1"]);
+});
 
 describe.skipIf(process.platform === "win32")("installed brain programs", () => {
   it("keeps a program started before the switch working", async () => {
