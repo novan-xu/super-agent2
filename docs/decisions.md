@@ -5933,6 +5933,25 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — Refusals between paired installations (#797)
+
+- **Chosen:** The receiver acknowledges a message it cannot handle together with a refusal reason, announced by its own feature header, and the reason is saved on the delivery receipt.
+  SQLite errors that mean busy, locked, full or unreadable storage are retried, and every other failure skips the message.
+  Update requests are sent before all other queued messages.
+  An installation that predates refusals gets the acknowledgement alone.
+- **Why:** An older exchange rejects an unknown field, so the reason can only travel to an installation that announced support.
+  Holding the message for an older sender would block everything behind it, including the update that would repair it.
+- **Other options:** A second queue and exchange for updates; keeping the failed message and retrying it a few times before skipping it; a table of refusals with its own page.
+
+## 2026-12-25 — Open hand-offs and temporary read failures (#797)
+
+- **Chosen:** A hand-off whose peer is no longer paired ends with its own notice, and the pending tickets stay pending.
+  The hub checks this every 30 seconds and before a new hand-off, since the command line removes peers from outside the running hub.
+  A receiver refuses only on a definite answer from every account that has a token, and otherwise retries every 30 seconds without a limit.
+- **Why:** The sender cannot know whether the other installation received the hand-off, so the owner decides what to do with the tickets.
+  A retry limit would turn a long outage into a refusal.
+- **Other options:** A database trigger on peer removal, which would miss a local edition whose hub setting changed; refusing after a number of failed reads; releasing the hand-off from a tool the brain calls.
+
 ## 2026-12-25 — The seed's topic board keeps to current topics (#788)
 
 - **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
@@ -5961,6 +5980,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A refused request with nothing active bound to its source posts one notice per source in 24 hours, in a bound flow's topic or else in the flows conversation.
 - **Why** — The owner hears of a paused flow the same day without a notice for every retry.
 - **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
+
+## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
+
+- **Chosen** — A dated code is a ticket reference anywhere.
+  A short code counts only after `ticket` or `工单` and only when a ticket has it.
+  A push is retried after 1, 5 and 25 seconds, and the cards already open when the hub first records notifications count as notified.
+  The stored machine chat reasons stay as the fixed English strings, and the page translates them.
+- **Why** — Codes run from `aa` upwards each day, so `AI`, `is` and `an` are real codes, and reading a bare `AI` as a ticket would send ordinary messages about AI into that ticket's topic.
+  Seeding the record avoids pushing every open card again after the upgrade.
+  Translating on the page also covers the turns already stored.
+- **Other options** — Accept a bare code without a prefix when a ticket has it, as the issue suggested, or only in capitals.
+  Push every open card once after the upgrade.
+  Store Chinese reasons in the hub, which leaves older turns in English.
 
 ## 2026-12-25 — Which worker program failures make a provider unavailable (#785)
 

@@ -2,7 +2,7 @@ import { PushPayload } from "@super-agent2/protocol";
 import { decodeProtectedHeader, importJWK, jwtVerify } from "jose";
 import { describe, expect, it } from "vitest";
 import { createPushDevice, receivePush } from "./push-device.js";
-import { createPushSender, encryptPayload, generateVapidKeys, vapidProblem } from "./push.js";
+import { createPushSender, encryptPayload, generateVapidKeys, pushRetryDelays, vapidProblem } from "./push.js";
 import { TestClock } from "./testing/access.js";
 
 const payload: PushPayload = { title: "等你", body: "有一条命令等你确认", url: "/workbench?card=hold%3Aabc", tag: "hold:abc" };
@@ -129,13 +129,53 @@ describe("sending a push message", () => {
     [500, "failed"],
     [503, "failed"],
   ] as const)("reads status %i from the push service as %s", async (status, outcome) => {
-    const sender = createPushSender({ keys, fetch: recordingFetch(status), clock });
+    const sender = createPushSender({ keys, fetch: recordingFetch(status), clock, wait: () => Promise.resolve() });
     expect(await sender.send(target().target, payload)).toBe(outcome);
   });
 
   it("reports a push service that cannot be reached as a failure, not an error", async () => {
-    const sender = createPushSender({ keys, fetch: recordingFetch(new Error("unreachable")), clock });
+    const sender = createPushSender({ keys, fetch: recordingFetch(new Error("unreachable")), clock, wait: () => Promise.resolve() });
     expect(await sender.send(target().target, payload)).toBe("failed");
+  });
+
+  function scripted(...answers: (number | Error)[]) {
+    let calls = 0;
+    const pauses: number[] = [];
+    const fetcher: typeof fetch = () => {
+      const answer = answers[Math.min(calls, answers.length - 1)]!;
+      calls += 1;
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(new Response(null, { status: answer }));
+    };
+    const sender = createPushSender({ keys, fetch: fetcher, clock, wait: (milliseconds) => { pauses.push(milliseconds); return Promise.resolve(); } });
+    return { send: () => sender.send(target().target, payload), calls: () => calls, pauses };
+  }
+
+  it("retries an unreachable or failing push service with a growing pause until it answers", async () => {
+    const service = scripted(new Error("unreachable"), 503, 201);
+    expect(await service.send()).toBe("sent");
+    expect(service.calls()).toBe(3);
+    expect(service.pauses).toEqual(pushRetryDelays.slice(0, 2));
+  });
+
+  it("gives up after the last pause", async () => {
+    const service = scripted(500);
+    expect(await service.send()).toBe("failed");
+    expect(service.calls()).toBe(pushRetryDelays.length + 1);
+    expect(service.pauses).toEqual(pushRetryDelays);
+  });
+
+  it.each([400, 404, 410, 429])("does not retry status %i", async (status) => {
+    const service = scripted(status);
+    await service.send();
+    expect(service.calls()).toBe(1);
+  });
+
+  it("stops waiting to retry when the hub closes", async () => {
+    const stopping = new AbortController();
+    const sender = createPushSender({ keys, fetch: recordingFetch(503), clock, stopped: stopping.signal });
+    const sent = sender.send(target().target, payload);
+    stopping.abort();
+    expect(await sent).toBe("failed");
   });
 
   it("reports a subscription it cannot encrypt for as a failure", async () => {
