@@ -22,6 +22,7 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | Docker client settings | `/share/Container/superagent2/.docker` |
 | Copies of `authorized_keys` taken before a change | `/share/Container/superagent2/backups` |
 | Hub database | volume `superagent2-hub-data` (`hub.sqlite`) |
+| Archived work logs and command output | volume `superagent2-hub-data`, folder `archive`; part of the hub's data, never pruned, and not part of a release's database backup, see [Log archives](design.md#log-archives) |
 | Brain's token to the hub | volume `superagent2-brain-link`, made by the hub at its first start |
 | The owner's attachments | volume `superagent2-brain-link`, folder `attachments` (`HUB_ATTACHMENTS_DIR` for the hub, `BRAIN_ATTACHMENTS_DIR` for the brain, both `/var/lib/superagent2/link/attachments`); kept, never pruned, and not part of a release's database backup |
 | Hub's home folder (`known_hosts`, `gh` and `git` settings) | volume `superagent2-hub-home` |
@@ -97,23 +98,10 @@ It needs neither the hub nor the brain:
 5. starts the target release’s other default Compose services, then the hub and waits until `/health` answers with the new commit; starts the brain and waits until it is linked;
 6. on failure goes back: stops both, restores the database from the backup when the new hub left it at a higher migration than at the backup (the replaced files are kept), puts back the previous images, source and deploy files, starts them and checks them again.
 
-### Database backup and stopped time
-
-Before stopping anything, the script reads the highest migration applied to the database and the highest one in the new hub image.
-
-| The release | When the backup is taken | Record | Way back |
-| --- | --- | --- | --- |
-| Adds no migration | While the old hub runs; hub and brain stop only for the switch | `backup_kind=live` | The database is kept, with everything written since the backup |
-| Adds a migration | After hub and brain stopped, so it is the exact state before the migration | `backup_kind=stopped` | The backup is restored when the new hub migrated the database |
-
-`VACUUM INTO` gives a consistent copy of a database in WAL mode while the hub writes to it, but writes made after it began can be missing from the copy.
-A first release, or one whose migrations cannot be compared, takes the stopped backup.
-A release with `backup_kind=live` is never restored by the automatic way back.
-If the database of such a release is nevertheless at a higher migration than at the backup, the release ends `unrecovered`, and only `rollback --discard-newer-data` restores it.
-
-The release log states how long hub and brain were stopped, from the stop until their checks passed again, and the record holds it as `stopped_seconds`.
-After a way back it covers the whole time from the first stop.
-The installed script runs a release, so the first release with a change to these steps still follows the earlier ones.
+The database points to the files in the `archive` folder, so copy or move the two together.
+Going back to an earlier database leaves the files in place, and the next archive run uses them again.
+The first start after the first complete archive run compacts the database before the hub answers its health check, which the hub's log reports.
+A release waits about three minutes for that answer; if the compaction takes longer, the release goes back, and the version it goes back to starts without compacting.
 
 | Release exit | State | Action |
 | --- | --- | --- |
@@ -160,6 +148,24 @@ git archive --format=tar -o "superagent2-$C.tar" "$C"
 ssh novan-nas-maintenance "cat > /share/Container/superagent2/incoming/$C.tar" < "superagent2-$C.tar"
 ssh novan-nas-maintenance "bash /share/Container/superagent2/deploy.sh release $C --force"
 ```
+
+### Database backup and stopped time
+
+Before stopping anything, the script reads the highest migration applied to the database and the highest one in the new hub image.
+
+| The release | When the backup is taken | Record | Way back |
+| --- | --- | --- | --- |
+| Adds no migration | While the old hub runs; hub and brain stop only for the switch | `backup_kind=live` | The database is kept, with everything written since the backup |
+| Adds a migration | After hub and brain stopped, so it is the exact state before the migration | `backup_kind=stopped` | The backup is restored when the new hub migrated the database |
+
+`VACUUM INTO` gives a consistent copy of a database in WAL mode while the hub writes to it, but writes made after it began can be missing from the copy.
+A first release, or one whose migrations cannot be compared, takes the stopped backup.
+A release with `backup_kind=live` is never restored by the automatic way back.
+If the database of such a release is nevertheless at a higher migration than at the backup, the release ends `unrecovered`, and only `rollback --discard-newer-data` restores it.
+
+The release log states how long hub and brain were stopped, from the stop until their checks passed again, and the record holds it as `stopped_seconds`.
+After a way back it covers the whole time from the first stop.
+The installed script runs a release, so the first release with a change to these steps still follows the earlier ones.
 
 ## The routing model
 
@@ -292,7 +298,7 @@ Steps, once, in the Cloudflare dashboard (Zero Trust):
    In 设置 › 连接, create a source and save the displayed command and credentials immediately; the secret is shown only once.
    To revoke a source, use its 撤销 button; if Cloudflare deletion fails, the hub still refuses it and the token must also be deleted in Cloudflare.
    Send JSON to `/inbox/message` with `text` (up to 16,000 characters) and optional `title` and HTTP or HTTPS `link`.
-   A caller may provide `Idempotency-Key` for safe retries, and each source is limited to 60 new messages per minute per hub process.
+   A caller may provide `Idempotency-Key` for safe retries within 90 days, and each source is limited to 60 new messages per minute per hub process.
    Verify that an unauthenticated request is refused at Cloudflare, then use the displayed command and check 日常 and push notifications.
 
 To check, from a machine with no credentials: `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/runner/install` must not print 200 (Cloudflare refuses it before the hub sees it), and the same address opened in the owner's signed-in browser must not show a script either.
