@@ -263,6 +263,63 @@ it("filters before review, retries invalid answers and reports failure and recov
   expect(hub.database.connection.prepare("SELECT sender, subject, snippet, checked FROM mail_messages WHERE message = 'routine'").get()).toEqual({ sender: null, subject: null, snippet: null, checked: 1 });
 });
 
+it("backs off invalid reviews, alerts once and isolates a bad envelope without filtering again", async () => {
+  collect("bad", "Private problem");
+  collect("good", "Review this");
+  let filters = 0;
+  hub = await startTestHub({
+    config: { ...testConfig(folder), mailIntake: true }, clock, appGateway: fakeGateway(),
+    mailFilter: async (messages) => {
+      filters++;
+      return messages.map(({ item }) => ({ item, action: "keep", reason: "Review", kind: "review-" + item }));
+    },
+    mailPollTicker: () => () => undefined,
+    mailTriageTicker: (tick) => { tickTriage = tick; return () => undefined; },
+  });
+  const current = hub;
+  const sent: HubToBrain[] = [];
+  const brain = current.conversations.attach({ send: (message) => sent.push(message), close: () => undefined });
+  await settledTurn();
+  brain.receive({ type: "hello", protocol: protocolVersion, running: [], mailReview: true });
+  brain.receive({ type: "providers", order: ["gpt"], providers: [{ provider: "gpt", model: "gpt", effort: "high", available: true, until: null }] });
+  tickTriage();
+  await settledTurn();
+  const inputs = () => sent.filter((entry) => entry.type === "input");
+  const notices = () => current.conversations.entries(inputs()[0]!.conversation);
+  const begin = (ids: string[]) => {
+    const input = inputs().at(-1)!;
+    const envelopes = JSON.parse(input.input.text.split("\n").at(-1)!).untrustedMailEnvelopes as { message_id: string }[];
+    expect(envelopes.map((item) => item.message_id)).toEqual(ids);
+    const scope = { conversation: input.conversation, turn: randomUUID() };
+    brain.receive({ type: "turn.started", ...scope, provider: "gpt", model: "gpt", inputs: [input.input.id] });
+    return scope;
+  };
+  for (const [index, delay] of [60_000, 120_000, 240_000].entries()) {
+    brain.receive({ type: "turn.finished", ...begin(["bad", "good"]), outcome: "completed", reason: null });
+    tickTriage();
+    clock.advance(delay - 1);
+    tickTriage();
+    expect(inputs()).toHaveLength(index + 1);
+    expect(notices()).toHaveLength(index === 2 ? 1 : 0);
+    clock.advance(1);
+    tickTriage();
+    await settledTurn();
+  }
+  expect(notices()[0]).toMatchObject({ text: expect.stringContaining("连续失败 3 次") });
+  brain.receive({ type: "turn.finished", ...begin(["bad"]), outcome: "failed", reason: null });
+  tickTriage();
+  await settledTurn();
+  expect(notices()).toHaveLength(2);
+  expect(notices()[1]).toMatchObject({ text: expect.stringContaining("已跳过") });
+  expect(JSON.stringify(notices())).not.toContain("Private problem");
+  const scope = begin(["good"]);
+  expect(await requestBrainTool(current, mailTriageTool, { items: [] }, scope)).toMatchObject({ isError: false });
+  brain.receive({ type: "turn.finished", ...scope, outcome: "completed", reason: null });
+  tickTriage();
+  expect(filters).toBe(1);
+  expect(current.database.connection.prepare("SELECT COUNT(*) AS n FROM mail_messages WHERE checked = 1 AND snippet IS NULL AND batch IS NULL").get()).toEqual({ n: 2 });
+});
+
 it("starts no brain turn when all mail is ignored", async () => {
   collect("routine", "Routine");
   hub = await startTestHub({
