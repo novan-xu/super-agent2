@@ -13,6 +13,10 @@ export type WaitingRow = { readonly key: string } & (
   | { readonly kind: "start"; readonly card: StartCard; readonly batch: BoardBatch | undefined }
 );
 
+export function rowMark({ kind }: WaitingRow): "hold" | "approval" | "question" | "stuck" | "start" {
+  return kind === "check" || kind === "batch" ? "stuck" : kind;
+}
+
 export interface WaitingSources {
   readonly waiting: WaitingState;
   readonly tickets: readonly Ticket[];

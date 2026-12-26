@@ -9,7 +9,7 @@ import { canStartCard } from "../live/choice.js";
 import { ticketPhase } from "../live/phase.js";
 import { isWorkbenchHistoryTicket } from "../live/tickets.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
-import { type WaitingRow, waitingRows } from "../live/waiting-rows.js";
+import { rowMark, type WaitingRow, waitingRows } from "../live/waiting-rows.js";
 import { openTickets } from "../live/repository-summary.js";
 import { pagePath } from "../parts/app-path.js";
 import { Icon } from "../parts/icons.js";
@@ -203,7 +203,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
           action: text("chains.start"), execute: (source) => openStart(row.card, source) };
     }
   };
-  const needs = rows.map((row) => ({ key: row.key, kind: row.kind === "check" || row.kind === "batch" ? "stuck" : row.kind, ...needOf(row) }));
+  const needs = rows.map((row) => ({ key: row.key, kind: rowMark(row), ...needOf(row) }));
   const toggleHistory = () => {
     if (!history.current) return;
     history.current.open = !history.current.open;

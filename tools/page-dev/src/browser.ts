@@ -505,6 +505,7 @@ const flowApproval = '[data-card^="approval:"]:has(.flows-approval-images)';
 async function showFlowApproval(page: Page): Promise<void> {
   await showBoardCard(page, flowApproval);
   await loadImages(page.locator(`${flowApproval} .flows-approval-images img`));
+  await page.locator(flowApproval).evaluate((card) => card.scrollIntoView({ block: "center" }));
 }
 
 async function checkWaitingRows(page: Page, width: Width): Promise<void> {
