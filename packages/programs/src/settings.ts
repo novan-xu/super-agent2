@@ -14,6 +14,7 @@ export interface ProgramSettings {
   readonly client?: string;
   readonly codexConfig?: Readonly<Record<string, unknown>>;
   readonly processTree?: boolean;
+  readonly log?: (line: string) => void;
 }
 
 export function extraMcpVariable(index: number): string {
