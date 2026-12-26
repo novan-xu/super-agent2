@@ -2032,7 +2032,10 @@ const savedPreviews = (page: Page) => page.evaluate(() => {
 
 async function checkMediaPopup(page: Page, width: Width, opener: Locator): Promise<void> {
   const popup = page.locator("dialog.media-popup");
-  const place = () => page.evaluate(() => ({ url: location.href, scroll: [...document.querySelectorAll(".stream")].map((stream) => stream.scrollTop) }));
+  const place = () => page.evaluate(async () => {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return { url: location.href, scroll: [...document.querySelectorAll(".stream")].map((stream) => stream.scrollTop) };
+  });
   const before = await place();
   const reopen = async () => {
     await opener.scrollIntoViewIfNeeded();
