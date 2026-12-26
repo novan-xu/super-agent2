@@ -365,7 +365,7 @@ The repository rule is an instruction to the full-access program, not a filesyst
   If all slots are busy, waiting topics keep their inputs until a slot frees.
 - The next input resumes the saved session after a close or a restart of the brain, hub or NAS.
   When a program reports the session lost, the topic starts a replacement with the seed.
-  A provider taking over gets the same seed and uses its own saved session for that topic when available.
+  A provider taking over resumes its own saved session for that topic with what changed there, or starts a new session with the seed.
   The program still compacts its own context as it grows.
 
 The brain checks npm `latest` for Codex, Claude Code and dsh at startup and every six hours.
