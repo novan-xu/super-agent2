@@ -4565,7 +4565,7 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Other options:** Maintain a separate inventory of independently implemented page and brain handlers.
 
 - **Chosen:** Require a current owner turn for delegated writes, and preserve the originating browser session for device operations that need it.
-  Mark relayed messages as delegated, including to-do handoffs.
+  Mark relayed messages as delegated, including voice confirmations and to-do handoffs.
 - **Why:** The owner can ask the brain to relay a message without that message creating fresh authority for a later action.
 - **Other options:** Treat every message sent by a tool as a fresh owner message.
 
@@ -5933,6 +5933,25 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — Refusals between paired installations (#797)
+
+- **Chosen:** The receiver acknowledges a message it cannot handle together with a refusal reason, announced by its own feature header, and the reason is saved on the delivery receipt.
+  SQLite errors that mean busy, locked, full or unreadable storage are retried, and every other failure skips the message.
+  Update requests are sent before all other queued messages.
+  An installation that predates refusals gets the acknowledgement alone.
+- **Why:** An older exchange rejects an unknown field, so the reason can only travel to an installation that announced support.
+  Holding the message for an older sender would block everything behind it, including the update that would repair it.
+- **Other options:** A second queue and exchange for updates; keeping the failed message and retrying it a few times before skipping it; a table of refusals with its own page.
+
+## 2026-12-25 — Open hand-offs and temporary read failures (#797)
+
+- **Chosen:** A hand-off whose peer is no longer paired ends with its own notice, and the pending tickets stay pending.
+  The hub checks this every 30 seconds and before a new hand-off, since the command line removes peers from outside the running hub.
+  A receiver refuses only on a definite answer from every account that has a token, and otherwise retries every 30 seconds without a limit.
+- **Why:** The sender cannot know whether the other installation received the hand-off, so the owner decides what to do with the tickets.
+  A retry limit would turn a long outage into a refusal.
+- **Other options:** A database trigger on peer removal, which would miss a local edition whose hub setting changed; refusing after a number of failed reads; releasing the hand-off from a tool the brain calls.
+
 ## 2026-12-25 — The seed's topic board keeps to current topics (#788)
 
 - **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
@@ -5962,6 +5981,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — The owner hears of a paused flow the same day without a notice for every retry.
 - **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
 
+## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
+
+- **Chosen** — A dated code is a ticket reference anywhere.
+  A short code counts only after `ticket` or `工单` and only when a ticket has it.
+  A push is retried after 1, 5 and 25 seconds, and the cards already open when the hub first records notifications count as notified.
+  The stored machine chat reasons stay as the fixed English strings, and the page translates them.
+- **Why** — Codes run from `aa` upwards each day, so `AI`, `is` and `an` are real codes, and reading a bare `AI` as a ticket would send ordinary messages about AI into that ticket's topic.
+  Seeding the record avoids pushing every open card again after the upgrade.
+  Translating on the page also covers the turns already stored.
+- **Other options** — Accept a bare code without a prefix when a ticket has it, as the issue suggested, or only in capitals.
+  Push every open card once after the upgrade.
+  Store Chinese reasons in the hub, which leaves older turns in English.
+
 ## 2026-12-25 — Which worker program failures make a provider unavailable (#785)
 
 - **Chosen** — Antigravity's "empty conversation id" before any output is retried after 2, 4 and 8 seconds and then counts as an overload.
@@ -5983,6 +6015,20 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
 - **Why** — Probing every program that often would start many processes for no change.
 - **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.
+
+## 2026-12-25 — Windows cleanup judges programs by their executable (#799)
+
+- **Chosen** — On Windows a cache is busy only when its own program runs, judged by the executable name, or by the script, module or main class for node, Python, Java and other interpreters.
+  A folder also stays while a program runs from it.
+  Codex sessions are checked one file at a time by opening each old one for exclusive access, even while Codex runs.
+  Compressed sessions (`.jsonl.zst`) count as session logs on both desktop systems.
+  macOS keeps matching tool names against the whole process list.
+- **Why** — Matching words against every command line left npm, pnpm, pip, Electron, Chrome, Codex and Edge busy on every run.
+  npm, pnpm and pip mostly run inside node or Python, so executable names alone would delete a cache during an install.
+  The Codex desktop application keeps `codex.exe` running, and current Codex compresses old sessions, so a folder-wide check or the `.jsonl` suffix alone would free nothing.
+- **Other options** — Executable names alone, as the issue suggested, miss package managers that run inside interpreters.
+  Asking the Windows Restart Manager would name the process that holds a file, at the cost of native calls for every file.
+  Applying the narrower rule to macOS waits for evidence of the same problem there.
 
 ## 2026-12-25 — Design text matches the code, and unused tables go (#805)
 

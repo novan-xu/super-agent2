@@ -115,7 +115,7 @@ describe("dropping unused tables", () => {
   it("starts on a database that has them and keeps the old proposal links", async () => {
     seedBeforeFlows();
     const unused = ["light_task_proposals", "schedule_proposals"];
-    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 120) });
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 122) });
     const topic = "10000000-0000-4000-8000-000000000001";
     try {
       prior.connection.prepare("INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq) VALUES ('entry', ?, 1, 'text', '{}', 1, 1)").run(topic);

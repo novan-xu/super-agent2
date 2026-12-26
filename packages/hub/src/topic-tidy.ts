@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { ConversationService } from "./conversations.js";
 import type { HubDatabase } from "./database.js";
+import { ticketReferences } from "./ticket-codes.js";
 import { intervalTicker, type Ticker } from "./verification.js";
 
 const day = 24 * 60 * 60 * 1000;
@@ -17,6 +18,8 @@ export function createTopicTidy(options: {
   enabled?: boolean | undefined; ticker?: Ticker | undefined; report?: ((line: string) => void) | undefined;
 }) {
   const { connection } = options.database;
+  const ticketCodes = ticketReferences(connection);
+  const knownCode = (code: string) => ticketCodes.resolve(code) !== undefined;
   const [hour, minute] = (options.time ?? "05:00").split(":").map(Number);
   const cron = `${minute} ${hour} * * *`;
   const next = (at: number) => CronExpressionParser.parse(cron, { currentDate: new Date(at), tz: "America/New_York" }).next().getTime();
@@ -40,7 +43,7 @@ export function createTopicTidy(options: {
   const reportMerges = () => {
     for (const row of completed.all()) {
       const pair = z.object({ source: z.string(), destination: z.string() }).parse(row);
-      options.conversations.systemNotice(`Topics merged: ${pair.source} → ${pair.destination}.`);
+      options.conversations.topicsMerged(pair.source, pair.destination);
       forget.run(pair.source);
     }
   };
@@ -59,7 +62,7 @@ export function createTopicTidy(options: {
         }));
         return { text, stored, bigram: bigramVector(text) };
       }).filter(({ text }) => text.trim() !== "");
-      return { ...topic, texts, refs: referencesIn([topic.title, ...texts.map(({ text }) => text)].join("\n"), false) };
+      return { ...topic, texts, refs: referencesIn([topic.title, ...texts.map(({ text }) => text)].join("\n"), false, knownCode) };
     });
     const candidates: string[] = [];
     for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
