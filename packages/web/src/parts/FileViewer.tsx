@@ -9,6 +9,7 @@ import { PhoneMenuButton } from "./PhoneNavigation.js";
 import { sizeOf } from "../live/size.js";
 import { useFeature } from "../live/features.js";
 import { canDrawBytes, decodeText, delimiterOf, kindOf, parseTable, svgImage, type FileKind } from "./filekind.js";
+import { suspectSession } from "../hub/suspicion.js";
 import { Markdown } from "./Markdown.js";
 import { showPdf } from "./pdf.js";
 import "../styles/views/file-viewer.css";
@@ -48,7 +49,7 @@ function Content({ file, kind }: { file: ViewFile; kind: FileKind }) {
   useEffect(() => {
     if (kind !== "office") return;
     const abort = new AbortController();
-    void fetch(`${file.url}/preview`, { signal: abort.signal }).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(typeof body.message === "string" ? body.message : "Conversion failed."); } await response.body?.cancel(); setOfficeReady(true); }).catch(error => { if (!abort.signal.aborted) { setReason(error instanceof Error ? error.message : "Conversion failed."); setFailed(true); } });
+    void fetch(`${file.url}/preview`, { signal: abort.signal }).then(async response => { if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(typeof body.message === "string" ? body.message : "Conversion failed."); } await response.body?.cancel(); setOfficeReady(true); }).catch(error => { if (!abort.signal.aborted) { suspectSession(); setReason(error instanceof Error ? error.message : "Conversion failed."); setFailed(true); } });
     return () => abort.abort();
   }, [file.url, kind]);
   const [actual, setActual] = useState(false);
@@ -63,7 +64,7 @@ function Content({ file, kind }: { file: ViewFile; kind: FileKind }) {
       if (!canDrawBytes(bytes.length)) throw new Error("Too large");
       if (kind === "vector") { objectUrl = URL.createObjectURL(svgImage(bytes)); setData(objectUrl); }
       else setData(decodeText(bytes));
-    }).catch(() => { if (!abort.signal.aborted) setFailed(true); });
+    }).catch(() => { if (!abort.signal.aborted) { suspectSession(); setFailed(true); } });
     return () => { abort.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [file, kind]);
   const fail = useState(() => () => setFailed(true))[0];

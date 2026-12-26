@@ -1994,6 +1994,24 @@ The web page maps OpenBot's tokens onto its own names in `packages/web/src/style
 - Text on the frame, the panel, the surface, the selected row and pressed controls meets WCAG AA in both themes, so the light theme darkens OpenBot's muted text to `#5e5e63` and its readable text to black at 64%.
 - The accent colour picker changes only the accent tokens and never the neutral levels.
 
+## The live connection
+
+One WebSocket per pane carries live updates, and the page must notice when it carries nothing.
+
+- **Probe.**
+  The page sends `ping` when it is shown again, gains the focus, or has heard nothing for 25 seconds, and replaces the socket when no `pong` arrives within four seconds of the last message.
+  A connection that has not opened and spoken within 15 seconds is replaced too.
+  The page asks only a hub whose `hello` carries `answersPing`, because an older hub, such as a peer's, closes the socket on a message it does not know.
+- **Hub side.**
+  The hub pings every page socket every 15 seconds and drops one that has not answered by the next ping.
+- **Catching up.**
+  Each connection resumes topics, streams and tickets from what the page holds, and reads 灵感, 传输, the flow list, the open flow, its runs and its proposals again.
+  An edited flow keeps its draft and reports the newer revision.
+  传输 reads from the newest entry back to the oldest one it holds, so nothing is missing in between and entries deleted elsewhere disappear.
+  A reader who is not at the bottom keeps the first visible entry at the same place.
+- **Notice.**
+  A line above the page says 登录已过期 with 重新登录, 连接已断开，正在重新连接 after five seconds without a connection, or 有新版本 with 刷新, in that order of precedence.
+
 ## The app shell on the device
 
 The service worker keeps the app shell on the device, so opening or reloading the page paints the interface without waiting for the network.
@@ -2011,18 +2029,24 @@ The worker does not store API data, and the page paints its content from its own
 - A redirect, a refusal, an error, a page without the list or a missing file leaves the stored shell in place.
 - The files of the previous shell are kept until the next one replaces it, so a page opened before a deployment can still load its lazy chunks.
 - A deployment therefore reaches a launch one launch later at most.
-- An open page is never reloaded while it is shown.
-  It asks the worker about its build when it is hidden or shown and when its socket connects, and reloads when a hidden page becomes visible with a newer build waiting.
-  It waits while a text field holds text, a file is attached or a dialog is open.
+- The build writes a `page-build` hash of `index.html` into the page, and `/api/session` reports the hash of the page the hub serves.
+  The page compares the two after every connection, which every deployment causes.
+- When they differ, the worker first stores the new shell, and a page without a worker continues at once.
+- The page then reloads itself if it is shown and the owner has not touched it since it was shown or for five minutes.
+  A hidden page reloads when it is shown again.
+- It shows 有新版本 with 刷新 instead while the owner is using it, while a text field holds text, a file is attached, a dialog or an HTML preview is open, media plays, a question has a chosen answer, or a flow or setting has unsaved edits.
+- A build reloads itself at most once in a browser tab, so a reload that does not bring the new build cannot repeat.
 
 ### Expired Access session
 
 A stored shell loads after the Access session has expired, so the page checks `/api/session` without following redirects when its socket closes or a request fails.
-A redirect, a 401 or a 403 makes a top-level navigation to the current address marked `sign-in`, which the worker never answers, so Access shows its sign-in page.
-The page removes the mark after returning and does not repeat the navigation until it has connected again.
+A redirect, an HTML answer, a 401 or a 403 shows 登录已过期 and 重新登录, and the page stays as it is with its drafts.
+重新登录 makes a top-level navigation to the current address marked `sign-in`, which the worker never answers, so Access shows its sign-in page.
+The page removes the mark after returning.
+The notice disappears when the page connects again or finds that the owner has signed in elsewhere.
 A network failure or a server error keeps the shell and lets the socket retry.
 
-Remote control pages under `/remote/` are neither cached nor reloaded by these rules.
+Remote control pages under `/remote/` are not cached, and follow the same rules for the session and the build of the hub that serves them.
 The local edition serves the same page and worker over loopback, where the same rules apply.
 
 ## Local cache
@@ -2076,12 +2100,12 @@ The requests for the list, the ticket, its log and the history run at the same t
 - **Another hub.**
   Keys start with the path prefix the page is served under, so a page under `/remote/<name>/` never shows this hub's content or the reverse.
 - **Refused session.**
-  When the hub or Access refuses the owner's session, the page clears the cache before it leaves to sign in and writes nothing until it has connected again.
+  When the hub or Access refuses the owner's session, the page clears the cache and writes nothing until the session is accepted again.
 - **The owner's choice.**
   设置 → 外观 → 本机缓存 clears the cache of this device.
 
 Without IndexedDB, as in some private windows, the cache lives in memory only.
-Stale content has no banner of its own, and the connection status shows whether the page is up to date.
+Stale content has no banner of its own, and the connection status and the notice of a lost connection show whether the page is up to date.
 
 ## Stack
 

@@ -175,6 +175,158 @@ async function checkCachedLaunch(browser: Browser, url: string, fixture: LayoutF
   }
 }
 
+async function checkStalePage(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const post = async (path: string, body: unknown): Promise<unknown> => {
+    const response = await fetch(url + path, { method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(`POST ${path} failed with HTTP ${response.status}: ${await response.text()}`);
+    return response.json();
+  };
+  const topic = pagePath({ view: "code", conversation: fixture.codeTopic });
+  const open = async (width: Width, path: string) => {
+    const page = await browser.newPage({ viewport: viewports[width], isMobile: width === "phone", hasTouch: width === "phone", reducedMotion: "reduce", locale: "zh-CN", serviceWorkers: "block" });
+    page.setDefaultTimeout(30_000);
+    const link = { silent: false, offline: false, sockets: 0, drop: () => {} };
+    await page.routeWebSocket("**/ws", (socket) => {
+      link.sockets += 1;
+      if (link.offline) return void socket.close();
+      const own = link.sockets;
+      const passes = () => own > 1 || !link.silent;
+      const server = socket.connectToServer();
+      link.drop = () => void socket.close();
+      socket.onMessage((message) => { if (passes()) server.send(message); });
+      server.onMessage((message) => {
+        if (passes()) socket.send(message);
+      });
+    });
+    await page.route("**/api/**", (route) => link.offline ? route.abort() : route.fallback());
+    await page.goto(url + path);
+    await page.evaluate(() => { document.documentElement.dataset["opened"] = "once"; });
+    const reloaded = () => page.evaluate(() => document.documentElement.dataset["opened"] !== "once");
+    return { page, link, reloaded };
+  };
+  const notice = (page: Page, kind: string) => page.locator(`.page-notice[data-kind="${kind}"]`);
+  const within = async (page: Page, width: Width, targets: LayoutTargets) => {
+    const problems = await checkLayout(page, width, targets);
+    if (problems.length > 0) throw new Error(`Page notice at ${width}: ${problems.join("; ")}`);
+  };
+  const editor = (page: Page) => page.locator(".composer textarea:visible").first();
+
+  const replacesSilentConnection = async () => {
+    const slept = await open("phone", topic);
+    try {
+      await slept.page.locator(".chat-message.msg--me .msg-text").first().waitFor();
+      slept.link.silent = true;
+      await post(`/api/conversations/${fixture.codeTopic}/messages`, { text: "唤醒后的消息", attachments: [] });
+      await slept.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await slept.page.locator(".chat-message.msg--me .msg-text", { hasText: "唤醒后的消息" }).waitFor();
+      if (slept.link.sockets < 2 || await slept.reloaded()) throw new Error("A silent connection was not replaced in place");
+    } finally {
+      await slept.page.close();
+    }
+  };
+
+  const namesExpiredSignIn = async () => {
+    for (const width of ["phone", "desktop"] as const) {
+      const { page, reloaded } = await open(width, topic);
+      try {
+        await editor(page).fill("还没写完的草稿");
+        await page.route("https://access.example/**", (route) => route.abort());
+        await page.route("**/api/**", (route) => route.fulfill({ status: 302, headers: { location: "https://access.example/login" } }));
+        await page.locator(".composer-send:visible").first().click();
+        await notice(page, "expired").waitFor();
+        await within(page, width, { "sign-in button": ".page-notice button", composer: ".composer" });
+        if (await editor(page).inputValue() !== "还没写完的草稿" || await reloaded()) throw new Error(`The expired sign-in lost the draft at ${width}`);
+        await Promise.all([page.waitForRequest((request) => request.isNavigationRequest() && new URL(request.url()).searchParams.get("sign-in") === "1"), notice(page, "expired").locator("button").click()]);
+      } finally {
+        await page.close();
+      }
+    }
+  };
+
+  const catchesUpFlows = async () => {
+    const definition = (title: string) => ({ title, graph: { nodes: [{ id: "start", kind: "trigger", title: "开始", trigger: { type: "manual" } }], edges: [] } });
+    const { flow } = await post("/api/flows", { project: null, definition: definition("断线测试") }) as { flow: { id: string } };
+    const missed = await open("desktop", `/flows?flow=${flow.id}`);
+    try {
+      const revision = (number: number) => missed.page.getByRole("button", { name: `确认修订 ${number}`, exact: true });
+      await revision(1).waitFor();
+      missed.link.offline = true;
+      missed.link.drop();
+      await notice(missed.page, "lost").waitFor();
+      await within(missed.page, "desktop", { "connection notice": ".page-notice" });
+      await post(`/api/flows/${flow.id}/revisions`, { definition: definition("断线期间的修改"), basedOn: 1 });
+      if (await revision(2).isVisible()) throw new Error("The disconnected flow page already shows the new revision");
+      missed.link.offline = false;
+      await missed.page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await revision(2).waitFor();
+      if (await missed.reloaded()) throw new Error("The flow page reloaded instead of catching up");
+    } finally {
+      await missed.page.close();
+    }
+  };
+
+  const keepsTransferPlace = async () => {
+    await Promise.all(Array.from({ length: 105 }, (_, entry) => post("/api/transfer", { text: `互传记录 ${entry + 1}`, files: [], device: "desktop" })));
+    const transfer = await open("phone", pagePath({ view: "transfer" }));
+    try {
+      const { page } = transfer;
+      const entries = page.locator(".conv--transfer [data-seq]");
+      await entries.nth(49).waitFor();
+      await page.locator(".conv--transfer .stream-older").click();
+      await entries.nth(99).waitFor();
+      const place = () => page.evaluate(() => {
+        const stream = document.querySelector(".conv--transfer .stream")!;
+        const edge = stream.getBoundingClientRect().top;
+        const first = [...stream.querySelectorAll<HTMLElement>("[data-seq]")].find((entry) => entry.getBoundingClientRect().bottom > edge)!;
+        return { seq: first.dataset["seq"], top: Math.round(first.getBoundingClientRect().top - edge) };
+      });
+      await entries.nth(52).evaluate((entry) => entry.scrollIntoView({ block: "start" }));
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const before = await place();
+      await post("/api/transfer", { text: "刚到的互传", files: [], device: "desktop" });
+      await entries.filter({ hasText: "刚到的互传" }).waitFor({ state: "attached" });
+      const after = await place();
+      if (await entries.count() !== 101 || after.seq !== before.seq || Math.abs(after.top - before.top) > 1) {
+        throw new Error(`A new transfer entry moved the list from ${JSON.stringify(before)} to ${JSON.stringify(after)} with ${await entries.count()} entries`);
+      }
+    } finally {
+      await transfer.page.close();
+    }
+  };
+
+  const refreshesForNewBuild = async () => {
+    const newer = (page: Page) => page.route("**/api/session", (route) => route.fulfill({ json: { build: "0123456789abcdef" } }));
+    const connectAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("online")));
+    const idle = await open("phone", topic);
+    try {
+      await editor(idle.page).waitFor();
+      await newer(idle.page);
+      await Promise.all([idle.page.waitForEvent("load"), connectAgain(idle.page)]);
+      await notice(idle.page, "updated").waitFor();
+    } finally {
+      await idle.page.close();
+    }
+    for (const width of ["phone", "desktop"] as const) {
+      const { page, reloaded } = await open(width, topic);
+      try {
+        await editor(page).fill("还没写完的草稿");
+        await newer(page);
+        await connectAgain(page);
+        await notice(page, "updated").waitFor();
+        await within(page, width, { "refresh button": ".page-notice button", composer: ".composer" });
+        if (await reloaded() || await editor(page).inputValue() !== "还没写完的草稿") throw new Error(`A new build interrupted the draft at ${width}`);
+        await Promise.all([page.waitForEvent("load"), notice(page, "updated").locator("button").click()]);
+        if (await editor(page).inputValue() !== "还没写完的草稿") throw new Error(`The draft did not survive the refresh at ${width}`);
+      } finally {
+        await page.close();
+      }
+    }
+  };
+
+  const outcomes = await Promise.allSettled([replacesSilentConnection(), namesExpiredSignIn(), catchesUpFlows(), keepsTransferPlace(), refreshesForNewBuild()]);
+  for (const outcome of outcomes) if (outcome.status === "rejected") throw outcome.reason;
+}
+
 async function checkRepositoryMenu(page: Page): Promise<void> {
   await page.locator(".project-select-menu .project-select-list [role=menuitemradio]").nth(29).waitFor({ timeout: 20_000 }).catch(() => undefined);
   const problem = await page.evaluate(() => {
@@ -3436,6 +3588,7 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
         [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],
+        [(current: Browser) => checkStalePage(current, url, fixture), "A stale page reconnects, names an expired sign-in, catches up and refreshes for a new build"],
       ] as const;
       for (const [check, passed] of checks) {
         try {

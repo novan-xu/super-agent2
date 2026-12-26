@@ -223,8 +223,12 @@ export class PageController {
     this.socket.stop();
   }
 
-  reconnect(force: boolean): void {
-    this.socket.reconnect(force);
+  reconnect(): void {
+    this.socket.reconnect();
+  }
+
+  wake(): void {
+    this.socket.wake();
   }
 
   open(conversation: string | null, stream = false, scope?: TopicScope, focus?: string): void {

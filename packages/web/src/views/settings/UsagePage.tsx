@@ -1,6 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import { type ReactNode, useEffect, useState } from "react";
 import { z } from "zod";
+import { suspectSession } from "../../hub/suspicion.js";
 import { appPath } from "../../parts/app-path.js";
 import { ItemGroup, SettingsLinkRow, SettingsRow, SettingsSection } from "../../ui/Settings.js";
 import { Caption, FieldError, type PageContext, useDetailTitle } from "./common.js";
@@ -98,7 +99,11 @@ export function UsagePage({ page, detail, allowance }: { readonly page: PageCont
     void fetch(appPath("/api/brain/usage"), { signal: controller.signal, cache: "no-store" }).then(async (response) => {
       if (!response.ok) throw new Error("Usage request failed");
       setReport(UsageReport.parse(await response.json()));
-    }).catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      suspectSession();
+      setFailed(true);
+    });
     return () => controller.abort();
   }, []);
   const seedIndex = report?.seeds.findIndex((seed, index) => detail === seedDetail(seed, index)) ?? -1;

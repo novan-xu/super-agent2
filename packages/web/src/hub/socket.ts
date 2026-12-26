@@ -71,6 +71,12 @@ export function browserSocket(url: string, events: SocketEvents): SocketLike {
 
 export type Schedule = (run: () => void, delay: number) => () => void;
 
+const connectLimit = 15_000;
+
+const probeInterval = 25_000;
+
+const answerLimit = 4_000;
+
 export interface HubSocketOptions {
   readonly url: string;
   readonly create: (url: string, events: SocketEvents) => SocketLike;
@@ -98,6 +104,9 @@ export class HubSocket {
   private watchingTicket: number | null = null;
   private watchedTool: string | undefined;
   private running = false;
+  private answersPing = false;
+  private disarmGuard: (() => void) | undefined;
+  private probing = false;
 
   constructor(private readonly options: HubSocketOptions) {}
 
@@ -206,8 +215,15 @@ export class HubSocket {
     return this.options.resumeTicket?.(ticket) ?? 0;
   }
 
-  reconnect(force: boolean): void {
-    if (!this.running || (!force && this.socket !== undefined)) {
+  wake(): void {
+    if (!this.running) return;
+    if (this.socket === undefined) this.reconnect();
+    else if (this.socket.isOpen()) this.probe();
+    else this.awaitAnswer();
+  }
+
+  reconnect(): void {
+    if (!this.running) {
       return;
     }
     this.cancelRetry?.();
@@ -223,7 +239,37 @@ export class HubSocket {
     }
   }
 
+  private arm(run: () => void, delay: number): void {
+    this.disarmGuard?.();
+    this.disarmGuard = this.options.schedule(run, delay);
+  }
+
+  private probe(): void {
+    if (!this.answersPing || this.probing) return;
+    this.probing = true;
+    this.send({ type: "ping" });
+    this.awaitAnswer();
+  }
+
+  private awaitAnswer(): void {
+    this.arm(() => this.reconnect(), answerLimit);
+  }
+
+  private heard(): void {
+    if (this.probing) this.awaitAnswer();
+    else if (this.answersPing) this.arm(() => this.probe(), probeInterval);
+    else this.disarm();
+  }
+
+  private disarm(): void {
+    this.disarmGuard?.();
+    this.disarmGuard = undefined;
+    this.probing = false;
+  }
+
   private drop(): void {
+    this.disarm();
+    this.answersPing = false;
     const socket = this.socket;
     this.socket = undefined;
     if (socket !== undefined) {
@@ -264,6 +310,7 @@ export class HubSocket {
         if (this.socket !== socket || typeof data !== "string") {
           return;
         }
+        this.heard();
         let value: unknown;
         try {
           value = JSON.parse(data);
@@ -273,6 +320,15 @@ export class HubSocket {
         const parsed = ServerMessage.safeParse(value);
         if (parsed.success) {
           const message = parsed.data;
+          if (message.type === "pong") {
+            this.probing = false;
+            this.heard();
+            return;
+          }
+          if (message.type === "hello" && message.answersPing === true) {
+            this.answersPing = true;
+            this.heard();
+          }
           if (message.type === "stream.page" || message.type === "stream.entry") {
             const expected = this.streamScope === undefined ? undefined : this.streamSubscription;
             if (!this.watchingStream || message.subscription !== expected) {
@@ -284,6 +340,8 @@ export class HubSocket {
       },
       close: () => {
         if (this.socket === socket) {
+          this.disarm();
+          this.answersPing = false;
           this.socket = undefined;
           this.retry();
         }
@@ -296,6 +354,10 @@ export class HubSocket {
       return;
     }
     this.socket = socket;
+    this.arm(() => {
+      this.drop();
+      this.retry();
+    }, connectLimit);
   }
 
   private retry(): void {

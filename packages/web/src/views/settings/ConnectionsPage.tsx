@@ -4,6 +4,7 @@ import { type FormEvent, useCallback, useEffect, useId, useState } from "react";
 import { featureEnabled } from "../../live/features.js";
 import { type InboxCredentials, inboxTestCommand } from "../../live/inbox.js";
 import { availableNow, type ProviderRow, providerRows, subscriptionOf, workersOut } from "../../live/settings.js";
+import { suspectSession } from "../../hub/suspicion.js";
 import { appPath } from "../../parts/app-path.js";
 import { Icon } from "../../parts/icons.js";
 import { IconButton } from "../../ui/Button.js";
@@ -41,7 +42,7 @@ function useInboxSources(enabled: boolean): InboxSources {
     setSources(body.sources);
     setFailed(false);
   }, []);
-  useEffect(() => { if (enabled) void refresh().catch(() => setFailed(true)); }, [enabled, refresh]);
+  useEffect(() => { if (enabled) void refresh().catch(() => { suspectSession(); setFailed(true); }); }, [enabled, refresh]);
   return { sources, available: enabled && available, failed, refresh };
 }
 

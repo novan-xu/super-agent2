@@ -1,4 +1,4 @@
-import type { ServerMessage } from "@super-agent2/protocol";
+import { protocolVersion, type ServerMessage } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { HubSocket, type SocketEvents, type SocketLike, type SocketStatus } from "./socket.js";
 
@@ -39,6 +39,7 @@ class FakeSocket implements SocketLike {
 function harness(topicFrom: (conversation: string) => string | undefined = () => undefined) {
   const sockets: FakeSocket[] = [];
   const timers: { readonly run: () => void; readonly delay: number; cancelled: boolean }[] = [];
+  const guards: typeof timers = [];
   const statuses: SocketStatus[] = [];
   const messages: ServerMessage[] = [];
   let opens = 0;
@@ -51,7 +52,7 @@ function harness(topicFrom: (conversation: string) => string | undefined = () =>
     },
     schedule: (run, delay) => {
       const timer = { run, delay, cancelled: false };
-      timers.push(timer);
+      (delay <= 2000 ? timers : guards).push(timer);
       return () => {
         timer.cancelled = true;
       };
@@ -63,8 +64,18 @@ function harness(topicFrom: (conversation: string) => string | undefined = () =>
       opens += 1;
     },
   });
-  return { socket, sockets, timers, statuses, messages, opens: () => opens };
+  const pass = (delay: number) => {
+    const due = guards.filter((guard) => !guard.cancelled);
+    expect(due.map((guard) => guard.delay)).toEqual([delay]);
+    due[0]!.cancelled = true;
+    due[0]!.run();
+  };
+  return { socket, sockets, timers, statuses, messages, pass, opens: () => opens };
 }
+
+const hello = JSON.stringify({ type: "hello", protocol: protocolVersion, identity: { kind: "person", email: "owner@example.com", subject: "owner" }, answersPing: true });
+const pong = JSON.stringify({ type: "pong" });
+const pings = (socket: FakeSocket | undefined) => socket?.sent.filter((message) => (message as { type: string }).type === "ping").length;
 
 describe("HubSocket", () => {
   it("watches the open conversation back to the oldest loaded entry, again after every reconnection", () => {
@@ -140,19 +151,85 @@ describe("HubSocket", () => {
     expect(messages).toEqual([{ type: "brain", brain: { linked: true, model: null } }]);
   });
 
+  it("replaces an open socket that does not answer when the page is shown again", () => {
+    const { socket, sockets, statuses, pass } = harness();
+    socket.start();
+    socket.watch("c1");
+    sockets[0]?.open();
+    sockets[0]?.deliver(hello);
+    socket.wake();
+    socket.wake();
+    expect(pings(sockets[0])).toBe(1);
+    pass(4000);
+    expect(sockets[0]?.closed).toBe(true);
+    expect(statuses).toEqual(["connecting", "open", "connecting"]);
+    sockets[1]?.open();
+    expect(sockets[1]?.sent).toEqual([{ type: "watch", conversation: "c1", snapshot: true }]);
+  });
+
+  it("keeps a socket that answers and asks again after a quiet interval", () => {
+    const { socket, sockets, pass, messages } = harness();
+    socket.start();
+    sockets[0]?.open();
+    sockets[0]?.deliver(hello);
+    pass(25_000);
+    expect(pings(sockets[0])).toBe(1);
+    sockets[0]?.deliver(pong);
+    pass(25_000);
+    expect(pings(sockets[0])).toBe(2);
+    pass(4000);
+    expect(sockets).toHaveLength(2);
+    expect(messages.map(({ type }) => type)).toEqual(["hello"]);
+  });
+
+  it("does not take a message from before the sleep for an answer", () => {
+    const { socket, sockets, pass } = harness();
+    socket.start();
+    sockets[0]?.open();
+    sockets[0]?.deliver(hello);
+    socket.wake();
+    sockets[0]?.deliver(JSON.stringify({ type: "transfer.changed" }));
+    pass(4000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  it("never asks a hub that does not announce an answer", () => {
+    const { socket, sockets } = harness();
+    socket.start();
+    sockets[0]?.open();
+    sockets[0]?.deliver(JSON.stringify({ ...JSON.parse(hello) as object, answersPing: undefined }));
+    socket.wake();
+    expect(sockets).toHaveLength(1);
+    expect(pings(sockets[0])).toBe(0);
+  });
+
+  it("gives up on a connection that never opens or never speaks", () => {
+    const { socket, sockets, timers, statuses, pass } = harness();
+    socket.start();
+    pass(15_000);
+    expect(sockets[0]?.closed).toBe(true);
+    timers[0]?.run();
+    sockets[1]?.open();
+    pass(15_000);
+    expect(sockets[1]?.closed).toBe(true);
+    expect(statuses).toEqual(["connecting", "closed", "connecting", "open", "closed"]);
+    timers[1]?.run();
+    socket.wake();
+    pass(4000);
+    expect(sockets).toHaveLength(4);
+  });
+
   it("reconnects at once when asked, dropping a socket that may be dead", () => {
     const { socket, sockets, timers, statuses } = harness();
     socket.start();
     sockets[0]?.open();
-    socket.reconnect(false);
-    expect(sockets).toHaveLength(1);
-    socket.reconnect(true);
+    socket.reconnect();
     expect(sockets[0]?.closed).toBe(true);
     expect(sockets).toHaveLength(2);
     sockets[0]?.lose();
     expect(timers).toHaveLength(0);
     sockets[1]?.lose();
-    socket.reconnect(false);
+    socket.wake();
     expect(timers[0]?.cancelled).toBe(true);
     expect(sockets).toHaveLength(3);
     expect(statuses).toEqual(["connecting", "open", "connecting", "closed", "connecting"]);

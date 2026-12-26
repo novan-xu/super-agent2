@@ -1,18 +1,28 @@
+import { z } from "zod";
 import { signInParameter } from "../worker/shell-contract.js";
 
 const sessionPath = "/api/session";
 
-export type SessionState = "signed-in" | "signed-out" | "unreachable";
+const answerLimit = 10_000;
 
-export async function sessionState(request: (address: string, init: RequestInit) => Promise<Response>): Promise<SessionState> {
-  let response: Response;
+const SessionAnswer = z.object({ build: z.string().optional() });
+
+export type SessionState = { readonly state: "signed-in"; readonly build?: string | undefined } | { readonly state: "signed-out" | "unreachable" };
+
+type SessionRequest = (address: string, init: RequestInit) => Promise<Response>;
+
+export async function sessionState(request: SessionRequest): Promise<SessionState> {
   try {
-    response = await request(sessionPath, { cache: "no-store", credentials: "same-origin", redirect: "manual", headers: { accept: "application/json" } });
+    const response = await request(sessionPath, {
+      cache: "no-store", credentials: "same-origin", redirect: "manual", headers: { accept: "application/json" }, signal: AbortSignal.timeout(answerLimit),
+    });
+    if (response.type === "opaqueredirect" || response.redirected || response.status === 401 || response.status === 403) return { state: "signed-out" };
+    if (!response.ok) return { state: "unreachable" };
+    if (response.headers.get("content-type")?.startsWith("text/html") === true) return { state: "signed-out" };
+    return { state: "signed-in", build: SessionAnswer.parse(await response.json()).build };
   } catch {
-    return "unreachable";
+    return { state: "unreachable" };
   }
-  if (response.type === "opaqueredirect" || response.redirected || response.status === 401 || response.status === 403) return "signed-out";
-  return response.ok ? "signed-in" : "unreachable";
 }
 
 export function signInAddress(address: string): string {
@@ -29,30 +39,35 @@ export function arrivedBySignIn(address: string): string | undefined {
 }
 
 export interface SessionGuardOptions {
-  readonly request: (address: string, init: RequestInit) => Promise<Response>;
-  readonly signIn: () => void;
-  readonly signedIn?: boolean;
+  readonly request: SessionRequest;
+  readonly expired: (expired: boolean) => void;
+  readonly deployed: (build: string) => void;
 }
 
 export class SessionGuard {
   private checking: Promise<void> | undefined;
-  private held: boolean;
+  private expired = false;
 
-  constructor(private readonly options: SessionGuardOptions) {
-    this.held = options.signedIn === true;
-  }
+  constructor(private readonly options: SessionGuardOptions) {}
 
   check(): Promise<void> {
-    this.checking ??= sessionState(this.options.request).then((state) => {
+    this.checking ??= sessionState(this.options.request).then((session) => {
       this.checking = undefined;
-      if (state !== "signed-out" || this.held) return;
-      this.held = true;
-      this.options.signIn();
+      if (session.state === "unreachable") return;
+      this.settle(session.state === "signed-out");
+      if (session.state === "signed-in" && session.build !== undefined) this.options.deployed(session.build);
     });
     return this.checking;
   }
 
-  connected(): void {
-    this.held = false;
+  connected(): Promise<void> {
+    this.settle(false);
+    return this.check();
+  }
+
+  private settle(expired: boolean): void {
+    if (expired === this.expired) return;
+    this.expired = expired;
+    this.options.expired(expired);
   }
 }

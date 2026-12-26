@@ -300,6 +300,36 @@ it("reloads a completed sketch, highlights the brain's edits and keeps the owner
   expect(fake.calls.at(-1)).toBe("confirm 3");
 });
 
+it("shows the revision and the flows it missed after a reconnection", async () => {
+  const fake = fakeApi();
+  const definition: FlowDefinition = { title: "Flow", graph: { nodes: [{ id: "step", kind: "agent", title: "Plan", prompt: "Plan.", inputs: [], outputs: [] }], edges: [] } };
+  await fake.api.create("local:rhino", definition);
+  let reachable = true;
+  let lists = 0;
+  let runs = 0;
+  const api: FlowApi = {
+    ...fake.api,
+    all: async () => { lists += 1; return fake.api.all(); },
+    runs: async (...args) => { runs += 1; return fake.api.runs(...args); },
+    flow: async (...args) => reachable ? fake.api.flow(...args) : { ok: false, error: "network" },
+  };
+  const props = { projects, selected: "local:rhino", localProjects: [], machines: [], flow: id, api };
+  await act(async () => root.render(<FlowsView {...props} connections={1} />));
+  await settle();
+  expect(host.textContent).toContain(text("flows.confirm", { revision: 1 }));
+  const before = { lists, runs };
+  fake.brain({ ...definition, title: "Completed" });
+  reachable = false;
+  await act(async () => root.render(<FlowsView {...props} connections={2} />));
+  await settle();
+  expect(host.textContent).toContain(text("flows.confirm", { revision: 1 }));
+  reachable = true;
+  await act(async () => root.render(<FlowsView {...props} connections={3} />));
+  await settle();
+  expect(host.textContent).toContain(text("flows.confirm", { revision: 2 }));
+  expect({ lists, runs }).toEqual({ lists: before.lists + 2, runs: before.runs + 2 });
+});
+
 it("preserves a local edit made while a live revision is loading", async () => {
   const fake = fakeApi();
   const definition: FlowDefinition = { title: "Flow", graph: { nodes: [{ id: "step", kind: "agent", title: "Plan", prompt: "Plan.", inputs: [], outputs: [] }], edges: [] } };

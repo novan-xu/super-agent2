@@ -1,5 +1,5 @@
 import { PeerRelay, type PeerRelayOptions } from "./peer-relay.js";
-import { peerSocketPath, remotePageAsset } from "./peer-wire.js";
+import { peerSocketPath, peerWatchInterval, remotePageAsset, watchPeer } from "./peer-wire.js";
 import { renderHtml } from "./html-render.js";
 import { Previews, previewFile } from "./previews.js";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { type Duplex, Readable } from "node:stream";
 import {
   peerLinkPath,
   remotePath,
+  pageBuild,
   remotePeerRoute,
   remotePeerPrefix,
   allowancePrograms,
@@ -667,7 +668,8 @@ export function createHubServer(options: HubServerOptions): HubServer {
       return;
     }
     if (path === sessionPath && method === "GET") {
-      sendJson(response, 200, { protocol: protocolVersion, identity });
+      const build = pageBuild((await options.page?.("/"))?.body.toString("utf8") ?? "");
+      sendJson(response, 200, { protocol: protocolVersion, identity, ...(build === undefined ? {} : { build }) });
       return;
     }
     if (path === "/api/inbox/sources" || /^\/api\/inbox\/sources\/[0-9a-f-]+\/revoke$/.test(path)) {
@@ -1386,6 +1388,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
 
   const serveSocket = (client: WebSocket, identity: Identity): void => {
     ownerSockets.add(client);
+    watchPeer(client, undefined, (run, delay) => peerWatchInterval(run, options.heartbeatMilliseconds ?? delay));
     client.once("close", () => {
       ownerSockets.delete(client);
       options.defaults?.allowances?.presence(client, false);
@@ -1476,6 +1479,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
         message = ClientMessage.parse(binary ? undefined : JSON.parse(String(data)));
       } catch {
         client.close(1008, "invalid message");
+        return;
+      }
+      if (message.type === "ping") {
+        send({ type: "pong" });
         return;
       }
       if (message.type === "page.activity") {
@@ -1578,7 +1585,7 @@ export function createHubServer(options: HubServerOptions): HubServer {
         send({ type: "output", chunk });
       }
     });
-    send({ type: "hello", protocol: protocolVersion, identity });
+    send({ type: "hello", protocol: protocolVersion, identity, answersPing: true });
     const peers = peerRelay?.status();
     if (peers?.length) send({ type: "peers", peers: [...peers] });
     if (options.conversations !== undefined) send({ type: "brain", brain: options.conversations.brainStatus() });

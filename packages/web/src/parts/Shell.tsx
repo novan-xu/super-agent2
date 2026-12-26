@@ -108,6 +108,7 @@ export interface ShellProps {
   readonly fill: boolean;
   readonly subtitle?: string | null | undefined;
   readonly toast: Toast | null;
+  readonly notice?: ReactNode;
   readonly waiting: number;
   readonly settingsCount?: number;
   readonly hasPeers?: boolean;
@@ -212,6 +213,7 @@ export function Shell(props: ShellProps) {
   return (
     <>
       <div className="app">
+        {props.notice}
         {props.phone ? <PhoneNavigation pending={props.waiting + (props.settingsCount ?? 0)} drawer={(close) => <>
           <nav className="phone-drawer-nav" aria-label={text("navigation.main")}>
             {[...phoneDestinations, remote, ...foot].map((destination) => link(destination, "phone-drawer-link", <>

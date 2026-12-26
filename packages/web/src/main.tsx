@@ -35,7 +35,7 @@ import "./styles/annotations.css";
 
 document.title = text("app.name");
 
-const signedIn = prepareShell();
+prepareShell();
 
 const cache = new PageCache({
   store: browserStore(),
@@ -61,7 +61,7 @@ if (container) {
   const root = createRoot(container);
   void Promise.race([cache.load(openedKeys()), new Promise((resolve) => window.setTimeout(resolve, slowestCacheRead))]).then(() => root.render(
     <StrictMode>
-      <App signedIn={signedIn} cache={cache} />
+      <App cache={cache} />
     </StrictMode>,
   ));
 }

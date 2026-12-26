@@ -12,6 +12,7 @@ import { initialWaiting, type WaitingAction, type WaitingState, waitingReducer }
 
 export interface PageState {
   readonly status: SocketStatus;
+  readonly connections: number;
   readonly brain: BrainStatus;
   readonly list: readonly Conversation[];
   readonly repositories: readonly string[];
@@ -63,7 +64,7 @@ export type PageAction =
   | { readonly type: "history.more.failed"; readonly applied: string }
   | { readonly type: "settings"; readonly settings: SettingsSnapshot };
 
-export const initialPage: PageState = { status: "connecting", brain: { linked: false, model: null }, list: [], repositories: [], current: null, tool: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null, schedules: null };
+export const initialPage: PageState = { status: "connecting", connections: 0, brain: { linked: false, model: null }, list: [], repositories: [], current: null, tool: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null, schedules: null };
 
 function updatedBrain(current: BrainStatus, update: BrainStatus): BrainStatus {
   return current.linked === update.linked && current.model === update.model ? current : update;
@@ -115,7 +116,7 @@ function withStatus(current: ConversationState | null, status: SocketStatus): Co
 export function pageReducer(state: PageState, action: PageAction): PageState {
   switch (action.type) {
     case "status":
-      return action.status === state.status ? state : { ...state, status: action.status, current: withStatus(state.current, action.status), stream: state.stream.loading ? { ...state.stream, loading: false } : state.stream };
+      return action.status === state.status ? state : { ...state, status: action.status, connections: state.connections + (action.status === "open" ? 1 : 0), current: withStatus(state.current, action.status), stream: state.stream.loading ? { ...state.stream, loading: false } : state.stream };
     case "hydrate": {
       const { known } = action;
       const listed = state.list.length > 0 || known === undefined ? state : { ...state, list: action.list, brain: known.brain, repositories: known.repositories ?? [] };

@@ -6012,3 +6012,21 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — `React.lazy` with `Suspense`, as the issue suggested.
   A single cap on the entry, which leaves the total free to grow.
   Getting all first-load script under 615,000 bytes needs a smaller schema library, message catalogs split by view or validation that starts after the first screen, all outside this change.
+
+## 2026-12-25 — The page notices when it is stale (#779)
+
+- **Chosen** — The page probes its socket when it is shown and after 25 quiet seconds, and replaces it when nothing answers within four seconds.
+  This adds the heartbeat that the decision of 2026-11-17 on the page's live state listed as an option not taken.
+  An expired sign-in shows 登录已过期 with 重新登录 instead of leaving for the sign-in page at once, which replaces that part of the decision on the app shell (#761).
+  A page older than the deployed build reloads itself when it holds nothing unsent and the owner has not touched it since it was shown or for five minutes, and otherwise offers 刷新, which replaces the rule of #761 that a shown page never reloads.
+  The build is reported by `/api/session`, and the page asks for it after every connection.
+  A flow page and 传输 read again after every connection, and 传输 reads back to the oldest entry it holds.
+- **Why** — After a phone sleeps, a socket can look open and carry nothing, and neither the page nor the hub noticed.
+  Leaving at once for the sign-in page loses attachments and gives the owner no reason for the change.
+  Deployments happen almost daily, and an old page ignores messages it does not know.
+  A remote control page gets its files from this hub and its socket from the peer, so the build has to come from a request to this hub.
+  Merging only the newest page of 传输 would leave a gap after more than 50 missed entries and keep entries that were deleted elsewhere.
+- **Other options** — Reconnecting on every return to the page needs no probe, but reads every pane again each time.
+  The build in the socket's `hello` would save one small request, but names the wrong hub on a remote control page.
+  Reloading only a page that was hidden leaves a desktop page that is never hidden on the old build.
+  Always asking before a reload would need a tap almost every day.

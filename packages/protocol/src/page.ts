@@ -6,7 +6,7 @@ import { SettingsDetail, SettingsSection } from "./settings.js";
 import { TodoId, type TodoView } from "./todos.js";
 import { type PageView, pageViews } from "./page-paths.js";
 
-export { manifestPath, pageAssetsPath, pageIconsPath, type PageView, pageViews, serviceWorkerPath, themeScriptPath } from "./page-paths.js";
+export { manifestPath, pageAssetsPath, pageBuild, pageBuildName, pageIconsPath, type PageView, pageViews, serviceWorkerPath, themeScriptPath } from "./page-paths.js";
 
 export type PageRoute =
   | { readonly view: "home" }

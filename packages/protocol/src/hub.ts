@@ -62,6 +62,7 @@ export const Hello = z.object({
   type: z.literal("hello"),
   protocol: ProtocolVersion,
   identity: Identity,
+  answersPing: z.literal(true).optional(),
 });
 
 export type Hello = z.infer<typeof Hello>;
@@ -70,6 +71,7 @@ export const ServerMessage = z.discriminatedUnion("type", [
   Hello,
   z.object({ type: z.literal("peers"), peers: z.array(PeerStatus) }),
   z.object({ type: z.literal("transfer.changed") }),
+  z.object({ type: z.literal("pong") }),
   CommandUpdate,
   CommandOutput,
   ConversationUpdate,
@@ -101,5 +103,6 @@ export const ServerMessage = z.discriminatedUnion("type", [
 export type ServerMessage = z.infer<typeof ServerMessage>;
 
 export const PageActivity = z.object({ type: z.literal("page.activity"), visible: z.boolean(), idleMilliseconds: z.number().int().nonnegative() });
-export const ClientMessage = z.discriminatedUnion("type", [PageActivity, FollowCommand, UnfollowCommand, WatchConversation, UnwatchConversation, WatchStream, UnwatchStream, MarkTopicRead, ReadStreamPage, ReadTopicPage, WatchTool, UnwatchTool, WatchTicket, UnwatchTicket]);
+export const Ping = z.object({ type: z.literal("ping") });
+export const ClientMessage = z.discriminatedUnion("type", [Ping, PageActivity, FollowCommand, UnfollowCommand, WatchConversation, UnwatchConversation, WatchStream, UnwatchStream, MarkTopicRead, ReadStreamPage, ReadTopicPage, WatchTool, UnwatchTool, WatchTicket, UnwatchTicket]);
 export type ClientMessage = z.infer<typeof ClientMessage>;

@@ -25,6 +25,7 @@ import { FilePreviewPage, FilePreviewProvider, MediaPopup } from "./parts/FilePr
 import { storageOf } from "./parts/browser-storage.js";
 import { useAppearance } from "./parts/useAppearance.js";
 import { useNavigation } from "./parts/useNavigation.js";
+import { PageNotice } from "./parts/PageNotice.js";
 import { useShell } from "./parts/useShell.js";
 import { activeTab, closePreviewTab, type PageTab } from "./live/workspace.js";
 import { type Project, ticketTitle } from "./live/workspace-links.js";
@@ -87,16 +88,20 @@ function usePageController(showFailure: (failure: Failure) => void, primary: boo
 
   useEffect(() => {
     controller.start();
-    const online = () => controller.reconnect(true);
+    const online = () => controller.reconnect();
     const visible = () => {
       if (document.visibilityState === "visible") {
-        controller.reconnect(false);
+        controller.wake();
       }
     };
     window.addEventListener("online", online);
+    window.addEventListener("focus", visible);
+    window.addEventListener("pageshow", visible);
     document.addEventListener("visibilitychange", visible);
     return () => {
       window.removeEventListener("online", online);
+      window.removeEventListener("focus", visible);
+      window.removeEventListener("pageshow", visible);
       document.removeEventListener("visibilitychange", visible);
       controller.stop();
     };
@@ -184,7 +189,7 @@ function SecondaryPage({ showFailure, ...props }: SecondaryProps) {
   return <RoutedPage {...props} controller={controller} page={page} />;
 }
 
-export function App({ signedIn = false, cache: stored }: { readonly signedIn?: boolean; readonly cache?: PageCache }) {
+export function App({ cache: stored }: { readonly cache?: PageCache }) {
   const [cache] = useState(() => stored ?? new PageCache());
   const appearance = useAppearance();
   const now = useNow();
@@ -195,18 +200,12 @@ export function App({ signedIn = false, cache: stored }: { readonly signedIn?: b
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), toastDuration);
   }, []);
-  const shell = useShell(signedIn, cache);
-  const { failed } = shell;
-  const showFailure = useCallback((failure: Failure) => {
-    failed(failure);
-    showToast(failureText(failure));
-  }, [failed, showToast]);
+  const showFailure = useCallback((failure: Failure) => showToast(failureText(failure)), [showToast]);
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
   useEffect(() => preloadOnIntent(), []);
   const controller = usePageController(showFailure, true, cache);
   const page = useSyncExternalStore(controller.store.subscribe, controller.store.getState, () => initialPage);
-  const { status } = shell;
-  useEffect(() => status(page.status), [page.status, status]);
+  const { notice, act } = useShell(page.status, cache);
   const { desktop, standalone, phone, workspace, media, apply, open, shareProject, openBoardTicket, openPreview, showMedia, closeMedia, closePreview, backOnPhone, openPage, returnToWorkspace, closeTicket } = useNavigation();
   const selection = workspace.repository;
   const routeOf = useCallback((view: PageView) => destinationOf(view, selection), [selection]);
@@ -312,7 +311,8 @@ export function App({ signedIn = false, cache: stored }: { readonly signedIn?: b
     {standalone ? null : <div className="shell-host">
       <Shell phone={!desktop} route={address.route} preset={desktop && workspace.outside === undefined ? workspace.preset : undefined} ticketFrom={phone.origin ?? "tickets"}
         navigate={navigate} destinationOf={routeOf} hrefOf={hrefOf} fill={false}
-        toast={toast}
+        toast={notice === "expired" ? null : toast}
+        notice={<PageNotice kind={notice} act={act} />}
         waiting={page.waiting.cards.length + page.list.reduce((count, topic) => count + (topic.pendingQuestions?.length ?? 0), 0)} settingsCount={page.memory.suggestions.length} hasPeers={hasPeers} peers={page.peers ?? []}
         allowance={<AllowanceRings report={page.allowance} now={now} />}
         status={<HubStatus status={page.status} linked={page.brain.linked} model={page.brain.model} rail />}
@@ -323,7 +323,7 @@ export function App({ signedIn = false, cache: stored }: { readonly signedIn?: b
         <SecondaryPage {...routed} showFailure={showFailure} address={workspace.ticket.address} origin={workspace.ticket.origin} desktop popup />
       </FilePreviewProvider>
     </TicketPopup>}
-    {standalone ? previewPage : null}
+    {standalone ? <>{previewPage}<PageNotice kind={notice} act={act} floating /></> : null}
     {media === undefined ? null : <MediaPopup view={media} select={(index) => showMedia({ ...media, index })} close={closeMedia} />}
   </AnnotationHost></HiddenLevelsContext.Provider></FeatureContext.Provider>;
 }
@@ -724,7 +724,7 @@ function RoutedPage({ address, controller, cache, page, appearance, chooseAppear
       ) : route.view === "flows" ? (
         <>
           <FlowsView projects={workProjects} selected={flowRepository} localProjects={page.settings?.localProjects ?? []} machines={page.settings?.machines ?? []}
-            flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged}
+            flow={flowId} selectFlow={selectFlow} triggersOnly={route.view === "flows" && "filter" in route} selectProject={chooseFlowProject} followLinkedProject={explicitProject === undefined} topicChanged={setFlowTopic} update={page.flowsChanged} connections={page.connections}
             conversation={flowTopic === null ? null : <ConversationView key={flowTopic} brain={page.settings?.brain}
               phone={!desktop}
               mediaOpen={mediaOpen}

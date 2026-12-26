@@ -41,3 +41,69 @@ describe("the transfer page top", () => {
     expect(header.childElementCount).toBe(0);
   });
 });
+
+describe("a loaded transfer list", () => {
+  const entries = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => ({ seq: first + index, text: `entry ${first + index}`, device: "phone", at: 1, files: [] }));
+
+  function serve(stored: { seq: number }[]) {
+    const state = { stored, asked: [] as (number | undefined)[], failing: false };
+    vi.stubGlobal("fetch", vi.fn(async (address: string) => {
+      const before = new URL(address, "http://hub").searchParams.get("before");
+      state.asked.push(before === null ? undefined : Number(before));
+      if (state.failing) throw new TypeError("offline");
+      const older = state.stored.filter(({ seq }) => before === null || seq < Number(before));
+      return new Response(JSON.stringify({ items: older.slice(-50), more: older.length > 50 }), { status: 200 });
+    }));
+    return state;
+  }
+
+  const seqs = () => [...host.querySelectorAll<HTMLElement>("[data-seq]")].map((entry) => Number(entry.dataset["seq"]));
+  const range = (first: number, last: number) => entries(first, last).map(({ seq }) => seq);
+  const older = () => host.querySelector<HTMLButtonElement>(".stream-older");
+  const changed = () => act(async () => { window.dispatchEvent(new Event("transfer.changed")); });
+
+  async function openHundred(state: ReturnType<typeof serve>) {
+    await act(async () => root.render(<TransferView />));
+    await act(async () => older()!.click());
+    expect(seqs()).toEqual(range(51, 150));
+    state.asked.length = 0;
+  }
+
+  it("keeps what is loaded when an entry arrives, and still offers older ones", async () => {
+    const state = serve(entries(1, 150));
+    await openHundred(state);
+    state.stored.push(...entries(151, 151));
+    await changed();
+    expect(seqs()).toEqual(range(51, 151));
+    expect(older()).not.toBeNull();
+    state.stored.push(...entries(152, 152));
+    await changed();
+    expect(seqs()).toEqual(range(51, 152));
+  });
+
+  it("leaves no gap after missing more than a page, and drops entries deleted elsewhere", async () => {
+    const state = serve(entries(1, 150));
+    await openHundred(state);
+    state.stored = [...entries(1, 59), ...entries(61, 270)];
+    await changed();
+    expect(seqs()).toEqual([...range(51, 59), ...range(61, 270)]);
+  });
+
+  it("keeps the list when a refresh fails", async () => {
+    const state = serve(entries(1, 150));
+    await openHundred(state);
+    state.failing = true;
+    await changed();
+    expect(seqs()).toEqual(range(51, 150));
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+  });
+
+  it("falls back to the newest page when everything loaded was deleted", async () => {
+    const state = serve(entries(1, 60));
+    await act(async () => root.render(<TransferView />));
+    expect(seqs()).toEqual(range(11, 60));
+    state.stored = entries(1, 10);
+    await changed();
+    expect(seqs()).toEqual(range(1, 10));
+  });
+});

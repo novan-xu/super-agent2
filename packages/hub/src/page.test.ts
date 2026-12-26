@@ -72,6 +72,14 @@ describe("the page", () => {
     }
   });
 
+  it("reports the build it serves with the session, read anew each time", async () => {
+    const running = await start();
+    const session = async () => (await call(running, "/api/session")).json() as Promise<{ build?: string }>;
+    expect((await session()).build).toBeUndefined();
+    writeFileSync(join(pageDir, "index.html"), indexHtml.replace("</head>", '<meta name="page-build" content="0123456789abcdef"></head>'));
+    expect((await session()).build).toBe("0123456789abcdef");
+  });
+
   it("serves the built assets with their type, for good", async () => {
     const running = await start();
     const response = await call(running, "/assets/index-abc123.js");

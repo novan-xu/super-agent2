@@ -46,7 +46,7 @@ export type PeerSocket = Pick<WebSocket, "on" | "once" | "terminate" | "ping" | 
 
 export type PeerWatchTimer = (tick: () => void, milliseconds: number) => () => void;
 
-const peerWatchInterval: PeerWatchTimer = (tick, milliseconds) => {
+export const peerWatchInterval: PeerWatchTimer = (tick, milliseconds) => {
   const timer = setInterval(tick, milliseconds);
   timer.unref();
   return () => clearInterval(timer);
