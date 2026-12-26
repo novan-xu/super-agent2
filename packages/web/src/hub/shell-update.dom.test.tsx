@@ -1,54 +1,104 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { watchShellUpdates } from "./shell-update.js";
 
-function setup() {
-  const sent: unknown[] = [];
-  let listener: ((event: { readonly data: unknown }) => void) | undefined;
-  let reloads = 0;
-  const watch = watchShellUpdates({
-    worker: {
-      ready: Promise.resolve({ active: { postMessage: (message: unknown) => sent.push(message) } }),
-      addEventListener: (_type, next) => { listener = next; },
-      removeEventListener: () => { listener = undefined; },
-    },
-    page: document,
-    entry: "/assets/index-a.js",
-    reload: () => { reloads += 1; },
-  });
-  const show = async (state: "visible" | "hidden") => {
-    Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
-    document.dispatchEvent(new Event("visibilitychange"));
-    await Promise.resolve();
-  };
-  return { watch, sent, show, reloads: () => reloads, stale: () => listener?.({ data: { type: "shell.stale" } }) };
+let stop = () => {};
+
+function show(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+  document.dispatchEvent(new Event("visibilitychange"));
 }
 
-let stop = () => {};
+function setup({ worker = false, reloads = true } = {}) {
+  const sent: unknown[] = [];
+  const offers: boolean[] = [];
+  let listener: ((event: { readonly data: unknown }) => void) | undefined;
+  const reload = vi.fn(() => reloads);
+  const updates = watchShellUpdates({
+    worker: worker ? {
+      controller: { postMessage: (message) => sent.push(message) },
+      addEventListener: (_type, next) => { listener = next; },
+      removeEventListener: () => { listener = undefined; },
+    } : undefined,
+    page: document,
+    build: "old",
+    schedule: (run, delay) => {
+      const timer = setTimeout(run, delay);
+      return () => clearTimeout(timer);
+    },
+    reload,
+    offer: (offered) => offers.push(offered),
+  });
+  stop = updates.stop;
+  return { updates, sent, offers, reload, stale: () => listener?.({ data: { type: "shell.stale" } }) };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  show("visible");
+});
 
 afterEach(() => {
   stop();
   document.body.innerHTML = "";
+  vi.useRealTimers();
 });
 
-describe("a new version waiting for an open page", () => {
-  it("is asked for when the page is hidden or shown", async () => {
-    const page = setup();
-    stop = page.watch.stop;
-    await page.show("hidden");
-    await page.show("visible");
-    expect(page.sent).toEqual([{ type: "shell.check", entry: "/assets/index-a.js" }, { type: "shell.check", entry: "/assets/index-a.js" }]);
-    expect(page.reloads()).toBe(0);
+describe("a page older than the deployed build", () => {
+  it("does nothing while the builds match", () => {
+    const { updates, offers, reload } = setup();
+    updates.deployed("old");
+    expect(reload).not.toHaveBeenCalled();
+    expect(offers).toEqual([false]);
   });
 
-  it("is applied only when a hidden page becomes visible again", async () => {
-    const page = setup();
-    stop = page.watch.stop;
-    page.stale();
-    expect(page.reloads()).toBe(0);
-    await page.show("hidden");
-    expect(page.reloads()).toBe(0);
-    await page.show("visible");
-    expect(page.reloads()).toBe(1);
+  it("reloads at once when the owner has not touched it since it was shown", () => {
+    const { updates, reload } = setup();
+    updates.deployed("new");
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("waits until the worker holds the new build, asking again if the worker could not fetch it", () => {
+    const { updates, sent, reload, stale } = setup({ worker: true });
+    updates.deployed("new");
+    vi.advanceTimersByTime(60_000);
+    expect(sent).toEqual([{ type: "shell.check", entry: "old" }, { type: "shell.check", entry: "old" }]);
+    expect(reload).not.toHaveBeenCalled();
+    stale();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("offers the button while the owner is using it and reloads after five idle minutes", () => {
+    const { updates, offers, reload } = setup();
+    document.dispatchEvent(new Event("pointerdown"));
+    updates.deployed("new");
+    expect(offers).toEqual([true]);
+    vi.advanceTimersByTime(4 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("reloads a hidden page only when it is shown again", () => {
+    const { updates, reload } = setup();
+    show("hidden");
+    updates.deployed("new");
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(reload).not.toHaveBeenCalled();
+    show("visible");
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
+  it("only offers the button when a reload has not helped before", () => {
+    const { updates, offers } = setup({ reloads: false });
+    updates.deployed("new");
+    expect(offers).toEqual([true]);
+  });
+
+  it("withdraws the button when the deployment is rolled back to this build", () => {
+    const { updates, offers } = setup({ reloads: false });
+    updates.deployed("new");
+    updates.deployed("old");
+    expect(offers).toEqual([true, false]);
   });
 
   it.each([
@@ -56,17 +106,19 @@ describe("a new version waiting for an open page", () => {
     ["a filled field", '<input value="name">'],
     ["an attached file", '<div class="composer-attachment"></div>'],
     ["an open dialog", "<dialog open></dialog>"],
-  ])("waits while the page holds %s", async (_name, markup) => {
-    const page = setup();
-    stop = page.watch.stop;
+    ["unsaved edits", '<div data-unsaved=""></div>'],
+    ["a chosen answer", '<div class="question-card"><input type="radio" checked></div>'],
+    ["an open HTML preview", "<iframe></iframe>"],
+  ])("offers the button while the page holds %s", (_name, markup) => {
     document.body.innerHTML = markup;
-    page.stale();
-    await page.show("hidden");
-    await page.show("visible");
-    expect(page.reloads()).toBe(0);
+    const { updates, offers, reload } = setup();
+    updates.deployed("new");
+    show("hidden");
+    show("visible");
+    expect(reload).not.toHaveBeenCalled();
+    expect(offers.at(-1)).toBe(true);
     document.body.innerHTML = "<textarea></textarea>";
-    await page.show("hidden");
-    await page.show("visible");
-    expect(page.reloads()).toBe(1);
+    vi.advanceTimersByTime(60_000);
+    expect(reload).toHaveBeenCalledOnce();
   });
 });

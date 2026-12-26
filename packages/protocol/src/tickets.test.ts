@@ -115,6 +115,9 @@ describe("ticket states", () => {
     expect(canMoveTicket("code", "verifying", "working")).toBe(true);
     expect(canMoveTicket("code", "verifying", "merged")).toBe(true);
     expect(canMoveTicket("task", "working", "delivered")).toBe(true);
+    expect(canMoveTicket("task", "waiting", "delivered", true)).toBe(true);
+    expect(canMoveTicket("task", "waiting", "delivered")).toBe(false);
+    expect(canMoveTicket("code", "waiting", "delivered", true)).toBe(false);
   });
 
   it("refuses moves the table does not list", () => {

@@ -1,5 +1,7 @@
+import { useComposerDraft } from "../live/composer.js";
 import { switchMachineEngine } from "../hub/api.js";
 import { BrainPicker } from "./BrainPicker.js";
+import { HeldTurn, type HeldActions } from "./HeldTurn.js";
 import type { BrainChoice, BrainSettings, MachineChat, MachineEngine } from "@super-agent2/protocol";
 import { AnnotationTray } from "../parts/annotations/AnnotationTray.js";
 import { annotationMessage, useTray, readTray, writeTray } from "../live/annotations.js";
@@ -11,14 +13,14 @@ import { awaitingTopics, isWaiting, openTickets, summarize } from "../live/repos
 import type { Project } from "../live/workspace-links.js";
 import type { Ticket, ToolEntry } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
-import { type Conversation, type ConversationEntry, type ReviewedStreamDestination, type StreamEntry as StreamRecord, type StreamPreview, type StreamPreviewRequest, type TopicScope, quotePreview, topicInScope } from "@super-agent2/protocol";
+import { type Conversation, type ConversationEntry, type ReviewedStreamDestination, type StreamEntry as StreamRecord, type StreamPreview, type StreamPreviewRequest, type TopicScope, quotePreview, topicInScope, type Turn } from "@super-agent2/protocol";
 import { type ReactNode, type KeyboardEvent, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SocketStatus } from "../hub/socket.js";
 import { type ConversationState, isWorking, shownEntries } from "../live/conversation.js";
 import { combinedStreamItems, streamItems } from "../live/stream.js";
 import { topicScopeKey } from "../live/topic-scope.js";
-import { type DraftDestination, loadComposerDraft, saveComposerDraft, sendAttempt } from "../live/drafts.js";
+import { type DraftDestination, sendAttempt } from "../live/drafts.js";
 import { useTopicReading } from "../live/topic-reading.js";
 import type { TopicStreamState } from "../live/topic-stream.js";
 import { AttachButton, PendingList, useAttachments } from "../parts/Attachments.js";
@@ -42,7 +44,8 @@ import { TopicPaneDivider } from "./TopicPaneDivider.js";
 import { type ProjectCreation, type ProjectItem, RepositoryTabs, transferRow } from "./ProjectTabs.js";
 import { projectLabel } from "./ProjectSelect.js";
 import { shortRepositoryName } from "./RepositoryFilter.js";
-import { newTopicOption, NewTopicDialog, TopicActionButton, TopicActionDialog, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
+import { TopicActionDialog } from "./TopicActionDialog.js";
+import { newTopicOption, NewTopicDialog, TopicActionButton, type TopicActions, type TopicEdit, titleOf } from "./TopicActions.js";
 
 const nearBottom = 48;
 const previewDelay = 250;
@@ -85,13 +88,8 @@ interface QuotePreview {
 }
 
 export function TopicComposer({ brain, topicChoice, working, canStop, send, stop, draftKey, quote, clearQuote, routing, phone = false, destinationSlot }: ComposerProps) {
-  const [saved] = useState(() => loadComposerDraft(draftKey));
-  const [brainChoice, setBrainChoice] = useState(saved.brainChoice);
-  const [draft, setDraft] = useState(saved.text);
-  const [choice, setChoice] = useState(saved.destination);
-  const [attempt, setAttempt] = useState(saved.attempt);
+  const { draft: { text: draft, brainChoice, destination: choice, attempt }, sending, begin, update } = useComposerDraft(draftKey);
   const [preview, setPreview] = useState<StreamPreview>();
-  const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const editedCaret = useRef<number | undefined>(undefined);
   const rows = useComposerRows(draftKey);
@@ -117,7 +115,7 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
       void getPreview({ scope, text: message, attachmentNames: JSON.parse(attachmentNames) as string[] }, leaving.signal).then((result) => {
         if (!leaving.signal.aborted && result !== undefined) {
           setPreview(result);
-          if (choice === null) setChoice(undefined);
+          if (choice === null) update({ destination: undefined });
         }
       });
     };
@@ -126,9 +124,9 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
       leaving.abort();
       clearTimeout(timer);
     };
-  }, [attachmentNames, choice, empty, getPreview, message, routeDraft, scope, sending, status]);
+  }, [update, attachmentNames, choice, empty, getPreview, message, routeDraft, scope, sending, status]);
 
-  const compact = phone || attaching.items.length === 0 && quote === undefined && !routeDraft;
+  const compact = phone || !attaching.lost && attaching.items.length === 0 && quote === undefined && !routeDraft;
 
   useLayoutEffect(() => {
     const element = field.current;
@@ -164,14 +162,7 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
     }
   }, [quote]);
 
-  useEffect(() => {
-    saveComposerDraft(draftKey, { text: draft, destination: choice, brainChoice, attempt, ...(quote === undefined ? {} : { quote }) });
-  }, [attempt, brainChoice, choice, draft, draftKey, quote]);
-
-  const updateDraft = useCallback((value: string) => {
-    setDraft(value);
-    saveComposerDraft(draftKey, { text: value, destination: choice, brainChoice, attempt, ...(quote === undefined ? {} : { quote }) });
-  }, [attempt, brainChoice, choice, draftKey, quote]);
+  const updateDraft = useCallback((value: string) => update({ text: value }), [update]);
 
   useEffect(() => {
     const element = field.current;
@@ -201,40 +192,32 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
     const selected = destination === undefined ? undefined : {
       ...(destination.topic === null ? { newTopic: true as const } : { topic: destination.topic }), proposal: destination.proposal,
     };
-    setSending(true);
+    const finish = begin();
     setAnnotationError(false);
     const pending = await attaching.settle();
     let attachments = pending;
     if (pending && groups.length) {
       try { attachments = await annotatedAttachments(draftKey, groups.filter(group => group.kind === "image"), pending); }
-      catch { setAnnotationError(true); setSending(false); return; }
+      catch { setAnnotationError(true); finish(false); return; }
     }
     let sent: boolean | "stale" = false;
     if (attachments !== undefined) {
       const current = sendAttempt(attempt, JSON.stringify([message, attachments, quote?.id ?? null, choice == null ? null : choice.topic ?? newTopicOption, brainChoice]));
-      setAttempt(current);
-      saveComposerDraft(draftKey, { text: draft, destination: choice, brainChoice, attempt: current, ...(quote === undefined ? {} : { quote }) });
+      update({ attempt: current });
       sent = await send(message, attachments, quote?.id, selected, current.id, ...(brainChoice === undefined ? [] : [brainChoice]));
     }
-    setSending(false);
+    finish(sent === true);
     if (sent === "stale") {
       setPreview(undefined);
-      setChoice(null);
+      update({ destination: null });
     } else if (sent) {
-      setDraft("");
-      setBrainChoice(undefined);
-      setChoice(undefined);
       setPreview(undefined);
-      setAttempt(undefined);
       attaching.clear();
       if (groups.length) writeTray(draftKey, readTray(draftKey).filter(current =>
         !groups.some(sentGroup => sentGroup.source === current.source && sentGroup.marks === current.marks)));
-      if (quote !== undefined) {
-        clearQuote(quote.id);
-      }
     }
     field.current?.focus();
-  }, [attaching, attempt, brainChoice, choice, clearQuote, destination, draft, draftKey, empty, groups, message, quote, send, sending]);
+  }, [begin, update, attaching, attempt, brainChoice, choice, destination, draftKey, empty, groups, message, quote, send, sending]);
 
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (!sendsOnEnter(event)) {
@@ -246,7 +229,7 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
 
   const chooseDestination = (topic: Conversation | null) => {
     if (destination === undefined) return;
-    setChoice({ topic: topic?.id ?? null, title: topic?.title ?? null, proposal: destination.proposal });
+    update({ destination: { topic: topic?.id ?? null, title: topic?.title ?? null, proposal: destination.proposal } });
   };
   const unavailable = destination?.topic != null && !targets.some(({ id }) => id === destination.topic);
   const extras = <>
@@ -265,7 +248,7 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
     <div className="composer-wrap">
       {groups.length > 0 && <AnnotationTray draftKey={draftKey} groups={groups} disabled={sending} />}
       {annotationError && <span role="alert" className="ann-send-error">{text("annotation.failed")}</span>}
-      {phone && (quote !== undefined || attaching.items.length > 0) ? <div className="composer-extras">{extras}</div> : null}
+      {phone && (quote !== undefined || attaching.lost || attaching.items.length > 0) ? <div className="composer-extras">{extras}</div> : null}
       {phone && routeDraft && destinationSlot != null ? createPortal(
         <Menu label={text("conversation.destination")} className="phone-destination-menu"
           trigger={(props) => {
@@ -334,9 +317,9 @@ export function TopicComposer({ brain, topicChoice, working, canStop, send, stop
           ) : null}
           <span className="spacer" />
           <div className="composer-primary-actions">
-            {brain && <BrainPicker brain={brain} choice={brainChoice === undefined ? inherited ?? null : brainChoice} change={setBrainChoice} disabled={sending} />}
+            {brain && <BrainPicker brain={brain} choice={brainChoice === undefined ? inherited ?? null : brainChoice} change={value => update({ brainChoice: value })} disabled={sending} />}
             {working && canStop && empty && !sending ? (
-              <button className="composer-action composer-stop" type="button" aria-label={text("composer.stop")} title={text("composer.stop")} onClick={stop}>
+              <button className="composer-action composer-stop" type="button" aria-label={text("composer.stop")} title={text("composer.stop")} onClick={() => stop()}>
                 <Icon name="stop" />
               </button>
             ) : <button className="composer-action composer-send" type="submit" aria-label={text("composer.send")} title={text("composer.send")} aria-busy={sending || undefined} disabled={empty || sending}>
@@ -399,11 +382,31 @@ export interface ConversationViewProps {
   readonly topicActions: TopicActions;
   readonly send: ComposerSend;
   readonly previewStream?: PreviewStream;
-  readonly stop: () => void;
+  readonly stop: (conversation?: string) => void;
+  readonly held?: HeldActions;
   readonly loadOlder: () => void;
   readonly tool?: ToolEntry | null;
   readonly openTool?: (tool: ToolEntry | null) => void;
   readonly now: number;
+}
+
+function streamTopics(stream: TopicStreamState | null, list: readonly Conversation[], current: Conversation | undefined): ReadonlyMap<string, TopicHeading> {
+  const found = new Map<string, TopicHeading>(stream?.entries.map(({ topic }) => [topic.id, topic]));
+  for (const topic of list) found.set(topic.id, topic);
+  if (current !== undefined) found.set(current.id, current);
+  return found;
+}
+
+function turnsInScope(turns: readonly Turn[], topics: ReadonlyMap<string, TopicHeading>, scope: TopicScope): readonly Turn[] {
+  return turns.filter((turn) => {
+    const topic = topics.get(turn.conversation);
+    return topic !== undefined && topicInScope(topic, scope);
+  });
+}
+
+function soleWorkingTopic(stream: TopicStreamState, topics: ReadonlyMap<string, TopicHeading>, scope: TopicScope): string | undefined {
+  const working = new Set(turnsInScope(stream.turns, topics, scope).filter((turn) => turn.state === "running" && turn.waitingUntil === undefined).map((turn) => turn.conversation));
+  return working.size === 1 ? [...working][0] : undefined;
 }
 
 export function ConversationView(props: ConversationViewProps) {
@@ -446,25 +449,16 @@ export function ConversationView(props: ConversationViewProps) {
     picker.current?.close();
     open(id);
   };
-  const [quotes, setQuotes] = useState<Readonly<Record<string, QuotePreview | undefined>>>(() => ({
-    [draftKey]: loadComposerDraft(draftKey).quote,
-  }));
-  useEffect(() => {
-    setQuotes((all) => ({ ...all, [draftKey]: loadComposerDraft(draftKey).quote }));
-  }, [draftKey]);
+  const { draft: { quote }, update } = useComposerDraft(draftKey);
+  const soleWorking = useMemo(() => conversation !== null || stream === null ? undefined
+    : soleWorkingTopic(stream, streamTopics(stream, list, state?.conversation), scope), [conversation, stream, list, state?.conversation, scope]);
   const working = state !== null && isWorking(state);
   const clearQuote = useCallback((id: string) => {
-    setQuotes((all) => {
-      if (all[draftKey]?.id !== id) return all;
-      saveComposerDraft(draftKey, { ...loadComposerDraft(draftKey), quote: undefined });
-      return { ...all, [draftKey]: undefined };
-    });
-  }, [draftKey]);
+    if (quote?.id === id) update({ quote: undefined });
+  }, [quote, update]);
   const selectQuote = useCallback((entry: VisibleEntry) => {
-    const quote = { conversation: entry.conversation, id: entry.id, text: previewOf(entry) };
-    setQuotes((all) => ({ ...all, [draftKey]: quote }));
-    saveComposerDraft(draftKey, { ...loadComposerDraft(draftKey), quote });
-  }, [draftKey]);
+    update({ quote: { conversation: entry.conversation, id: entry.id, text: previewOf(entry) } });
+  }, [update]);
 
   const send = useCallback(
     async (message: string, attachments: readonly string[], quotedMessage?: string, destination?: ReviewedStreamDestination, id?: string, brainChoice?: BrainChoice | null) => {
@@ -562,9 +556,9 @@ export function ConversationView(props: ConversationViewProps) {
         {props.transferContent === undefined ? <>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry} quoteTopic={conversation}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} tool={props.tool} openTool={props.openTool} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
-          move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} />
-        {blocked ? <div className="machine-blocked" role="status">{blocked}</div> : <TopicComposer key={draftKey} brain={machine ? undefined : props.brain} topicChoice={selected?.brainChoice} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
-          quote={quotes[draftKey]} clearQuote={clearQuote} phone={browser?.phone ?? props.phone ?? false} destinationSlot={destinationSlot}
+          move={props.topicActions.move} openEdit={openEdit} stop={props.stop} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} brain={props.brain} held={props.held} />
+        {blocked ? <div className="machine-blocked" role="status">{blocked}</div> : <TopicComposer key={draftKey} brain={machine ? undefined : props.brain} topicChoice={selected?.brainChoice} working={working || soleWorking !== undefined} canStop={conversation !== null || soleWorking !== undefined} send={send} stop={() => props.stop(soleWorking)} draftKey={draftKey}
+          quote={quote} clearQuote={clearQuote} phone={browser?.phone ?? props.phone ?? false} destinationSlot={destinationSlot}
           routing={conversation === null && props.previewStream !== undefined ? {
             scope, topics: filtered, status: props.status, preview: props.previewStream,
           } : undefined} />}
@@ -573,7 +567,8 @@ export function ConversationView(props: ConversationViewProps) {
       <TopicPicker {...listRows} dialog={picker} topics={filtered} heading={browser === undefined ? text("conversation.picker") : text("conversation.pickerIn", { project: scopeName })}
         create={browser === undefined || !online ? undefined : () => { picker.current?.close(); setCreating(true); }} />
       {creating && browser !== undefined ? <NewTopicDialog create={browser.create} done={() => setCreating(false)} /> : null}
-      {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)} />}
+      {edit === null ? null : <TopicActionDialog edit={edit} list={list} actions={props.topicActions} done={() => setEdit(null)}
+        now={now} awaiting={awaiting} repositoryLabel={browser?.repositoryLabel} />}
     </div>
   );
 }
@@ -635,6 +630,8 @@ interface TopicStreamProps {
   readonly stopTicket?: (ticket: number) => Promise<boolean>;
   readonly startChains?: ((keys: readonly string[], fingerprints: Readonly<Record<string, string>>) => void) | undefined;
   readonly answerHold?: ((key: string, verdict: Verdict) => void) | undefined;
+  readonly brain?: BrainSettings | undefined;
+  readonly held?: HeldActions | undefined;
   readonly streamKey: string;
   readonly focusEntry?: string | undefined;
   readonly state: ConversationState | null;
@@ -652,6 +649,7 @@ interface TopicStreamProps {
   readonly selectQuote: (entry: VisibleEntry) => void;
   readonly move: TopicActions["move"];
   readonly openEdit: (topic: TopicEdit) => void;
+  readonly stop?: ((conversation: string) => void) | undefined;
   readonly repositoryLabel?: ((repository: string) => string) | undefined;
 }
 
@@ -683,7 +681,7 @@ function rendered(scroller: HTMLElement, entry: string): HTMLElement | null {
   return scroller.querySelector<HTMLElement>(`[data-entry="${CSS.escape(entry)}"]`);
 }
 
-export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, tool = null, openTool, quoteTopic, selectQuote, move, openEdit, waiting, tickets, startChains, answerHold, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
+export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, tool = null, openTool, quoteTopic, selectQuote, move, openEdit, waiting, tickets, startChains, answerHold, stopTicket, stop, brain, held, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const mediaScrollTop = useRef<number | null>(null);
   const restoredScroll = useRef<{ readonly top: number; applied: number } | null>(null);
@@ -691,14 +689,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
   const focused = useRef<string | undefined>(undefined);
   const [submittedQuestions, setSubmittedQuestions] = useState<ReadonlySet<string>>(() => new Set());
   const current = state?.conversation;
-  const topics = useMemo(() => {
-    const found = new Map(stream?.entries.map(({ topic }) => [topic.id, topic]));
-    for (const topic of list) {
-      found.set(topic.id, topic);
-    }
-    if (current !== undefined) found.set(current.id, current);
-    return found;
-  }, [stream, list, current]);
+  const topics = useMemo(() => streamTopics(stream, list, current), [stream, list, current]);
   const entries = useMemo(() => stream === null ? state === null ? [] : shownEntries(state) : stream.entries.flatMap(({ entry, topic }) =>
     topicInScope(topics.get(topic.id) ?? topic, scope) ? [entry] : []), [state, stream, topics, scope]);
   const previews = useMemo(() => new Map(entries.flatMap((entry) => entry.kind === "tool" ? [] : [[entry.id, entry] as const])), [entries]);
@@ -714,11 +705,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
     if (stream === null) {
       return state === null ? [] : streamItems(state, now, submittedQuestions);
     }
-    const turns = stream.turns.filter((turn) => {
-      const topic = topics.get(turn.conversation);
-      return topic !== undefined && topicInScope(topic, scope);
-    });
-    return combinedStreamItems(entries, turns, now, submittedQuestions);
+    return combinedStreamItems(entries, turnsInScope(stream.turns, topics, scope), now, submittedQuestions);
   }, [state, stream, entries, topics, scope, now, submittedQuestions]);
   const thisYear = new Date(now).getFullYear();
   const loaded = stream === null ? state : stream;
@@ -873,9 +860,11 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
           const canSplit = joined && entry.seq === latestOwner.get(entry.conversation) && !olderOwners.has(entry.id);
           const match = entry?.kind === "owner" ? entry.possibleMatch : undefined;
           const source = entry?.kind === "owner" && entry.quotedMessage !== undefined ? previews.get(entry.quotedMessage) : undefined;
+          if (item.kind === "held" && held !== undefined) return <div key={item.key} className="stream-item"><HeldTurn conversation={item.conversation} until={item.until} now={now} brain={brain} actions={held} topic={id === undefined ? undefined : topicLabel(id)} /></div>;
           if (entry?.kind === "chains" && waiting !== undefined && startChains !== undefined) return <div key={item.key} data-entry={entry.id} className="stream-item"><ConversationChains entry={entry} waiting={waiting} tickets={tickets ?? []} start={startChains} stop={stopTicket} /></div>;
           if (entry?.kind === "hold" && waiting !== undefined && answerHold !== undefined) return <div key={item.key} data-entry={entry.id} className="stream-item"><ConversationHold entry={entry} waiting={waiting} answer={answerHold} /></div>;
-          return <div key={item.key} data-entry={entry?.id} className="stream-item"><StreamEntry item={item} thisYear={thisYear} topic={id === undefined ? undefined : topicLabel(id)}
+          const stopping = item.kind === "status" && stop !== undefined ? item.topic : undefined;
+          return <div key={item.key} data-entry={entry?.id} className={stopping === undefined ? "stream-item" : "stream-item stream-working"}><StreamEntry item={item} thisYear={thisYear} topic={id === undefined ? undefined : topicLabel(id)}
             openedTool={tool !== null && tool.conversation === statusTopic ? tool : null} openTool={openTool}
             onQuestionSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))}
             quote={entry === undefined || (quoteTopic != null && quoteTopic !== entry.conversation) || entry.kind === "question" || entry.kind === "chains" || entry.kind === "hold"
@@ -889,7 +878,11 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
               <button className="possible-match ui-text-truncate" type="button" onClick={() => void move(entry.conversation, entry.id, match)}>
                 {text("conversation.possibleMatch", { topic: titleOf(topics.get(match)) })}
               </button>
-            )} /></div>;
+            )} />
+            {stopping === undefined ? null : <button className="ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button stream-stop" type="button"
+              aria-label={text("conversation.stopTopic", { topic: titleOf(topics.get(stopping)) })} title={text("conversation.stopTopic", { topic: titleOf(topics.get(stopping)) })}
+              onClick={() => stop?.(stopping)}><Icon name="stop" size={14} /></button>}
+          </div>;
         })}
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { foldedText, isInHistory, newerPosition, normalisedQuery, positionOf, searchTerms, type Ticket, type TicketHistory, ticketProject } from "@super-agent2/protocol";
+import { foldedText, stopOutcome, isInHistory, newerPosition, normalisedQuery, positionOf, searchTerms, type Ticket, type TicketHistory, ticketProject } from "@super-agent2/protocol";
 
 export type HistoryStatus = "idle" | "loading" | "ready" | "failed";
 
@@ -134,7 +134,7 @@ export function needsCatchUp(state: HistoryState, ticket: Ticket): boolean {
   );
 }
 
-export type HistoryAppearance = "merged" | "delivered" | "awaitingReview" | "stopped";
+export type HistoryAppearance = "merged" | "delivered" | "awaitingReview" | ReturnType<typeof stopOutcome>;
 
 export interface HistoryLine {
   readonly how: HistoryAppearance;
@@ -149,7 +149,7 @@ export function historyLine(ticket: Ticket): HistoryLine {
     return { how: ticket.state, reason: null };
   }
   const reason = ticket.stopReason === null ? "" : ticket.stopReason.zh.trim();
-  return { how: "stopped", reason: reason === "" ? null : reason };
+  return { how: stopOutcome(ticket), reason: reason === "" ? null : reason };
 }
 
 function excerpt(text: string, at: number, length: number): string {

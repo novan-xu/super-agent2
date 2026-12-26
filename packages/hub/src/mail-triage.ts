@@ -14,7 +14,9 @@ import { intervalTicker, type Ticker } from "./verification.js";
 export const mailSummaryMilliseconds = 30 * 60_000;
 export const mailTriageTool = "report_mail_triage";
 const batchSize = 20;
-const retryDelay = 60_000;
+function retryDelay(failures: number): number {
+  return Math.min(60 * 60_000, 60_000 * 2 ** Math.min(failures - 1, 6));
+}
 
 const ShortLine = z.string().trim().min(1).max(300);
 const Action = z.strictObject({
@@ -36,6 +38,7 @@ export const mailTriageDefinition = {
 };
 
 const Message = z.object({
+  review_group: z.string().nullable(), review_failures: z.number(),
   id: z.number(), mailbox: z.string(), message: z.string(), label: z.string(),
   provider_link: z.string().nullable(), received_at: z.number(), group_count: z.number(), group_start: z.number().nullable(), group_end: z.number().nullable(), sender: z.string(), subject: z.string(), snippet: z.string(),
 });
@@ -107,14 +110,15 @@ export function createMailTriage(options: MailTriageOptions) {
   const storeResult = db.prepare("UPDATE mail_review_batch SET result = ?, provider = ? WHERE id = ? RETURNING id");
   const remove = db.prepare("DELETE FROM mail_review_batch WHERE id = ?");
   const pending = db.prepare(`SELECT m.*, c.label FROM mail_messages m JOIN mail_cursors c ON m.mailbox = c.mailbox
-    WHERE c.active = 1 AND m.checked = 0 AND m.batch IS NULL ORDER BY m.received_at, m.id LIMIT ?`);
+    WHERE c.active = 1 AND m.checked = 0 AND m.batch IS NULL
+    ORDER BY m.review_group IS NULL, m.received_at, m.id LIMIT ?`);
   const assign = db.prepare("UPDATE mail_messages SET batch = ? WHERE id = ?");
-  const members = db.prepare("SELECT id FROM mail_messages WHERE batch = ?");
+  const members = db.prepare("SELECT id, review_failures, provider_link FROM mail_messages WHERE batch = ? ORDER BY received_at, id");
   const messageOf = db.prepare("SELECT 1 FROM mail_messages WHERE batch = ? AND mailbox = ? AND message = ?");
   const setGroup = db.prepare("UPDATE mail_messages SET group_count = ?, group_start = ?, group_end = ? WHERE id = ?");
-  const clearBatch = db.prepare("UPDATE mail_messages SET batch = NULL WHERE batch = ?");
+  const requeue = db.prepare("UPDATE mail_messages SET batch = NULL, review_group = ?, review_failures = ? WHERE id = ?");
   const wipePrompt = db.prepare("UPDATE conversation_entries SET prompt = NULL WHERE id = ?");
-  const classify = db.prepare("UPDATE mail_messages SET checked = 1, action = ?, urgent = ?, snippet = NULL, batch = NULL WHERE id = ?");
+  const classify = db.prepare("UPDATE mail_messages SET checked = 1, action = ?, urgent = ?, snippet = NULL, batch = NULL, review_group = NULL WHERE id = ?");
   const clearDetails = db.prepare("UPDATE mail_messages SET sender = NULL, subject = NULL, provider_link = NULL, action = NULL, urgent = 0 WHERE id = ?");
   const markReminded = db.prepare("UPDATE mail_messages SET action = NULL, urgent = 0, provider_link = NULL, reminded_at = ? WHERE id = ?");
   const reminders = db.prepare(`SELECT mailbox, message AS message_id, sender, subject, received_at, reminded_at, group_count
@@ -153,15 +157,33 @@ export function createMailTriage(options: MailTriageOptions) {
     };
   };
 
+  const retryReview = (batch: string) => {
+    const rows = members.all(batch).map((row) => Message.pick({ id: true, review_failures: true, provider_link: true }).parse(row));
+    const first = rows[0];
+    if (!first) return;
+    const failures = first.review_failures + 1;
+    if (failures >= 3 && rows.length === 1) {
+      classify.run(null, 0, first.id);
+      clearDetails.run(first.id);
+      setRetry.run(0);
+      return writeNotice(text(failures === 3 ? "mail.reviewSingleFailed" : "mail.reviewSkipped") + mailLink(first.provider_link));
+    }
+    const split = failures >= 3 ? Math.ceil(rows.length / 2) : rows.length;
+    const other = randomUUID();
+    rows.forEach(({ id }, index) => requeue.run(index < split ? batch : other, failures, id));
+    setRetry.run(clock.now() + retryDelay(failures));
+    return failures === 3 ? writeNotice(text("mail.reviewFailed")) : undefined;
+  };
+
   const checkFinished = () => {
     const batch = Batch.optional().parse(batchRow.get());
     if (batch === undefined || batch.taken === 0 || batch.outcome === "running") return;
-    mailTransaction(db, () => {
+    const publish = mailTransaction(db, () => {
+      let notice: (() => void) | undefined;
       const result = batch.outcome === "completed" && batch.provider !== null && batch.provider === batch.final_provider && batch.result !== null
         ? Result.safeParse(JSON.parse(batch.result)).data : undefined;
       if (result === undefined) {
-        clearBatch.run(batch.id);
-        setRetry.run(clock.now() + retryDelay);
+        notice = retryReview(batch.id);
       } else {
         const actions = new Map(result.items.map((item) => [item.id, item]));
         for (const row of members.all(batch.id)) {
@@ -174,7 +196,9 @@ export function createMailTriage(options: MailTriageOptions) {
       }
       wipePrompt.run(batch.id);
       remove.run(batch.id);
+      return notice;
     });
+    publish?.();
   };
 
   const publishSummary = () => {
@@ -202,11 +226,29 @@ export function createMailTriage(options: MailTriageOptions) {
     }
   };
 
+  const startReview = (selected: z.infer<typeof Message>[]) => {
+    const review = randomUUID();
+    conversations.writeMailReview(review, mailTopic(), prompt(selected));
+    start.run(review);
+    for (const message of selected) {
+      setGroup.run(message.group_count, message.group_start, message.group_end, message.id);
+      assign.run(review, message.id);
+    }
+    return review;
+  };
+
   const dispatch = async () => {
     const filterStatus = z.object({ filter_failures: z.number(), filter_retry_at: z.number(), filter_notified: z.number() }).parse(filterState.get());
     if (filtering || closed || !conversations.mailReviewReady() || batchRow.get() !== undefined || state().retry_at > clock.now() || filterStatus.filter_retry_at > clock.now()) return;
     const messages = pending.all(batchSize).map((row) => Message.parse(row));
-    if (messages.length === 0) return;
+    const first = messages[0];
+    if (!first) return;
+    if (first.review_group !== null) {
+      const group = messages.filter((message) => message.review_group === first.review_group);
+      const review = mailTransaction(db, () => startReview(group));
+      conversations.deliverMailReview(review);
+      return;
+    }
     filtering = true;
     try {
       const envelopes = messages.map(({ id, label, sender, subject, snippet }) => ({ item: id, mailbox: label, sender, subject, snippet }));
@@ -230,13 +272,7 @@ export function createMailTriage(options: MailTriageOptions) {
         if (filterStatus.filter_notified) publish = writeNotice(text("mail.filterRecovered"));
         setFilterState.run(0, 0, 0);
         if (selected.length > 0 && conversations.mailReviewReady() && batchRow.get() === undefined) {
-          review = randomUUID();
-          conversations.writeMailReview(review, mailTopic(), prompt(selected));
-          start.run(review);
-          for (const message of selected) {
-            setGroup.run(message.group_count, message.group_start, message.group_end, message.id);
-            assign.run(review, message.id);
-          }
+          review = startReview(selected);
         }
       });
       publish?.();
@@ -247,7 +283,7 @@ export function createMailTriage(options: MailTriageOptions) {
       const failures = filterStatus.filter_failures + 1;
       const notified = filterStatus.filter_notified || Number(failures >= 3);
       const publish = mailTransaction(db, () => {
-        setFilterState.run(failures, clock.now() + Math.min(60 * 60_000, 60_000 * 2 ** Math.min(failures - 1, 6)), notified);
+        setFilterState.run(failures, clock.now() + retryDelay(failures), notified);
         return !filterStatus.filter_notified && notified ? writeNotice(text("mail.filterFailed")) : undefined;
       });
       publish?.();

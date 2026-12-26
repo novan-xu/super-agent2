@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { OpenOptions, ProgramEvent, ProgramHandle, ProgramListener, ProgramSettings, PromptImage, SteerResult, WorkerAdapter } from "@super-agent2/programs";
+import type { BackgroundWork, OpenOptions, ProgramEvent, ProgramHandle, ProgramListener, ProgramSettings, PromptImage, SteerResult, WorkerAdapter } from "@super-agent2/programs";
 import { endsWork, type RunnerToHub, type RunnerWorkEvent, type TaskAssignment, type WorkEngine, type WorkEvent, type WorkTask } from "@super-agent2/protocol";
 import { afterEach, beforeEach } from "vitest";
 import { createGit, type ProcessRunner, runProcess } from "../git.js";
@@ -47,6 +47,7 @@ export class FakeHandle implements ProgramHandle {
   readonly images: (readonly PromptImage[])[] = [];
   closed = false;
   running = false;
+  background: () => BackgroundWork | null = () => null;
 
   constructor(
     readonly fake: FakePrograms,

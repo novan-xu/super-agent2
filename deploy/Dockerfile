@@ -3,9 +3,10 @@ ENV CI=true
 RUN npm install --global pnpm@12.18.0
 WORKDIR /app
 COPY . .
-RUN --mount=type=cache,id=superagent2-pnpm-store,target=/pnpm-store pnpm install --frozen-lockfile --store-dir /pnpm-store
+ARG PNPM_STORE_ID=superagent2-pnpm-store
+RUN --mount=type=cache,id=${PNPM_STORE_ID},sharing=locked,target=/pnpm-store pnpm install --frozen-lockfile --store-dir /pnpm-store
 RUN pnpm --filter "@super-agent2/hub..." --filter "@super-agent2/brain..." --filter "@super-agent2/web..." build
-RUN --mount=type=cache,id=superagent2-pnpm-store,target=/pnpm-store pnpm install --frozen-lockfile --prod --store-dir /pnpm-store
+RUN --mount=type=cache,id=${PNPM_STORE_ID},sharing=locked,target=/pnpm-store pnpm install --frozen-lockfile --prod --store-dir /pnpm-store
 
 FROM node:24.14.1-bookworm-slim AS routing-model
 ARG ROUTING_MODEL=Xenova/bge-small-zh-v1.5
@@ -41,7 +42,7 @@ RUN arch="$(dpkg --print-architecture)" \
 RUN git config --system credential.https://github.com.helper "!/usr/local/bin/gh auth git-credential" \
  && printf 'node ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/node \
  && chmod 0440 /etc/sudoers.d/node \
- && mkdir -p /var/lib/superagent2/hub /var/lib/superagent2/link /share/Container/superagent2/projects /home/node/.ssh \
+ && mkdir -p /var/lib/superagent2/backups /var/lib/superagent2/hub /var/lib/superagent2/link /share/Container/superagent2/projects /home/node/.ssh \
  && chmod 0700 /home/node/.ssh \
  && chown -R node:node /var/lib/superagent2 /share/Container/superagent2 /home/node
 COPY --from=routing-model /models /opt/superagent2/models
@@ -65,7 +66,7 @@ RUN mkdir -p /home/node/.codex /home/node/.claude /home/node/.dsh /home/node/wor
 COPY --from=build /app /app
 USER node
 WORKDIR /app/packages/brain
-ENV NODE_ENV=production HOME=/home/node CLAUDE_CONFIG_DIR=/home/node/.claude DISABLE_AUTOUPDATER=1
+ENV NODE_ENV=production HOME=/home/node CLAUDE_CONFIG_DIR=/home/node/.claude DISABLE_AUTOUPDATER=1 BRAIN_CONTROL_SOCKET=/tmp/superagent2-brain.sock
 ARG SUPERAGENT2_REVISION=
 ENV SUPERAGENT2_REVISION=${SUPERAGENT2_REVISION}
 CMD ["node", "dist/main.js"]

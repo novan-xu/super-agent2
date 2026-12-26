@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, Refusal, roundCap, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
+import { type FlowGraph, type FlowRun, type HubToRunner, type MachineReport, protocolVersion, PushPayload, readingBudget, Refusal, roundCap, startingEngineTable, type WorkEvent } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { storeTopic } from "./conversations.js";
 import { handOffLark } from "./flow-lark.js";
@@ -12,6 +12,7 @@ import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestCl
 import { attachBrain, requestBrainTool, startOwnerTurn } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
 import { defaultTopicArchiveMilliseconds } from "./topic-corrections.js";
+import { createWorkerSilence } from "./worker-silence.js";
 
 const mac: MachineReport = {
   hostname: "mac", platform: "darwin", arch: "arm64", release: "1", user: "owner", slots: { total: 2, free: 2 },
@@ -193,6 +194,18 @@ describe("flow runs", () => {
     expect(conversationOf(run.ticket)).toEqual(before);
   });
 
+  it("stops a run at the runner's limit without another guided round and shows the last check output", async () => {
+    const { show } = connectRunner();
+    const run = await startRun(confirmedFlow());
+    tickWork();
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "Started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "check", state: "failed", note: "Missing heading." });
+    show(run.ticket, 1, { kind: "failed", failure: "task-failed", flowLimitReached: true, reason: `Failed after 3 returns. ${"x".repeat(4000)} Missing heading.` });
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "stopped", round: 0 });
+    expect(hub.flowRuns.failureNotice(run.ticket)).not.toBeNull();
+    expect(conversationOf(run.ticket).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("Missing heading.") });
+  });
+
   it("posts the failure reason and the completed steps when a run fails", async () => {
     const { show } = connectRunner();
     const run = await startRun(confirmedFlow());
@@ -204,8 +217,30 @@ describe("flow runs", () => {
     expect(hub.tickets.get(run.ticket)?.state).toBe("stopped");
     expect(conversationOf(run.ticket).at(-1)).toMatchObject({
       kind: "notice", ticket: run.ticket,
-      text: "任务「运行流程：Letter」未能完成。\n失败原因：Check check failed: No greeting.\n已完成的步骤：\ndraft: Drafted the letter.",
+      text: "任务「运行流程：Letter」未能完成。\n同一步骤因同一原因连续第 1 次失败。\n失败原因：Check check failed: No greeting.\n已完成的步骤：\ndraft: Drafted the letter.",
     });
+  });
+
+  it("counts consecutive failures by node and normalized reason across runs until success", async () => {
+    const flow = confirmedFlow();
+    const { show } = connectRunner();
+    const fail = async (node: string, note: string) => {
+      const run = await startRun(flow);
+      tickWork();
+      hub.database.connection.prepare("UPDATE tickets SET round = ? WHERE id = ?").run(roundCap, run.ticket);
+      show(run.ticket, 1, { kind: "flow.node", node, state: "failed", note });
+      show(run.ticket, 1, { kind: "failed", failure: "task-failed", reason: note });
+      return conversationOf(run.ticket).at(-1);
+    };
+    expect(await fail("draft", "STOP 1\nfirst")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
+    expect(await fail("draft", "stop 2\nsecond")).toMatchObject({ text: expect.stringContaining("连续第 2 次失败") });
+    expect(await fail("draft", "STOP 3")).toMatchObject({ text: expect.stringContaining("连续第 3 次失败。建议暂停") });
+    expect(await fail("draft", "Missing file")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
+    expect(await fail("check", "Missing file")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
+    const done = await startRun(flow);
+    tickWork();
+    show(done.ticket, 1, { kind: "delivered", text: "Done", files: [], report: { en: "Done", zh: "完成" } });
+    expect(await fail("check", "Missing file")).toMatchObject({ text: expect.stringContaining("连续第 1 次失败") });
   });
 
   it("hands off only explicit Lark nodes once, even if the bot removes the file before a retry", async () => {
@@ -480,6 +515,31 @@ describe("flow runs", () => {
     expect(hub.tickets.list()).toEqual([]);
   });
 
+  it("excludes undecided approvals from silence notices even after another worker event", async () => {
+    const { show } = connectRunner();
+    const run = await startRun(confirmedFlow());
+    tickWork();
+    const notices: number[] = [];
+    const silence = createWorkerSilence(hub.database, clock, hub.tickets, (ticket) => notices.push(ticket), () => undefined, () => readingBudget("gpt"), {
+      online: (machine) => hub.runners.report(machine) !== undefined,
+      lastSeen: (machine) => hub.machines.get(machine)?.lastSeenAt ?? null,
+    });
+    silence.connected("mac");
+    const id = "00000000-0000-4000-8000-0000000000aa";
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "Started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
+    show(run.ticket, 1, { kind: "flow.approval", id, node: "review", title: "Review", summary: "Read it.", images: [] });
+    show(run.ticket, 1, { kind: "session", session: "thread-a" });
+    clock.advance(21 * 60_000);
+    silence.check();
+    expect(notices).toEqual([]);
+    hub.flowRuns.decide(run.ticket, id, { approved: true });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "approved" });
+    clock.advance(21 * 60_000);
+    silence.check();
+    expect(notices).toEqual([run.ticket]);
+  });
+
   it("records node states, pauses at an approval with a notice, and sends the owner's decision to the worker once", async () => {
     const flow = confirmedFlow();
     const { sent, show } = connectRunner();
@@ -493,8 +553,16 @@ describe("flow runs", () => {
       show(run.ticket, 1, { kind: "flow.node", node, state, ...(node === "draft" && state === "done" ? { outputs: { draft: "Hello" } } : {}) });
     }
     const approval = "00000000-0000-4000-8000-0000000000aa";
-    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [] });
+    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "letter.png", data: `data:image/png;base64,${Buffer.from("letter").toString("base64")}` }] });
     stop();
+    expect(hub.tickets.get(run.ticket)?.approval).toEqual({ kind: "flow", id: approval, title: "Review" });
+    const waiting = ((await (await call("GET", "/api/waiting")).json()) as { cards: unknown[] }).cards;
+    expect(waiting).toEqual([expect.objectContaining({ kind: "approval", key: `approval:${approval}`, request: {
+      type: "flow", id: approval, flow, title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "letter.png", mediaType: "image/png", size: 6 }],
+    } })]);
+    const image = await call("GET", `/api/tickets/${run.ticket}/approvals/${approval}/images/0`);
+    expect([image.status, image.headers.get("content-type"), await image.text()]).toEqual([200, "image/png", "letter"]);
+    expect((await call("GET", `/api/tickets/${run.ticket}/approvals/${approval}/images/1`)).status).toBe(404);
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((id) => id === flow)).toBe(true);
     const listed = ((await (await call("GET", `/api/flows/${flow}/runs`)).json()) as { runs: FlowRun[] }).runs;
@@ -509,6 +577,41 @@ describe("flow runs", () => {
     expect(decided.status).toBe(200);
     expect(((await decided.json()) as { run: FlowRun }).run.approval).toMatchObject({ decision: "rejected", comment: "Make it warmer." });
     expect(sent.filter((message) => message.type === "work.message").map((message) => message.type === "work.message" ? message.text : "")).toEqual([`[flow-approval ${approval}] rejected: Make it warmer.`]);
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${approval}`, { approved: true })).status).toBe(409);
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "working" });
+    expect(hub.tickets.get(run.ticket)?.approval).toBeUndefined();
+    expect(hub.waiting.cards()).toEqual([]);
+  });
+
+  it("forwards approval to the runner and clears the row before the node continues", async () => {
+    const flow = confirmedFlow();
+    const { sent, show } = connectRunner();
+    const run = await startRun(flow);
+    tickWork();
+    const id = "00000000-0000-4000-8000-0000000000ad";
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
+    show(run.ticket, 1, { kind: "flow.approval", id, node: "review", title: "Review", summary: "Read it.", images: [] });
+    expect(hub.waiting.cards()).toMatchObject([{ key: `approval:${id}` }]);
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${id}`, { approved: true })).status).toBe(200);
+    expect(sent).toContainEqual(expect.objectContaining({ type: "work.message", text: `[flow-approval ${id}] approved` }));
+    expect(hub.waiting.cards()).toEqual([]);
+    expect(hub.tickets.get(run.ticket)?.approval).toBeUndefined();
+  });
+
+  it("drops an approval that a later attempt no longer waits for", async () => {
+    const flow = confirmedFlow();
+    const { show } = connectRunner();
+    const run = await startRun(flow);
+    tickWork();
+    const approval = "00000000-0000-4000-8000-0000000000ac";
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
+    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.", images: [] });
+    expect(hub.waiting.cards().map(({ key }) => key)).toEqual([`approval:${approval}`]);
+    hub.database.connection.prepare("INSERT INTO ticket_attempts (ticket_id, attempt, machine, engine, model, effort, state, created_at) VALUES (?, 2, 'mac', 'codex', 'model', 'low', 'running', 0)").run(run.ticket);
+    expect(hub.waiting.cards()).toEqual([]);
+    expect(hub.flowRuns.run(run.ticket)?.approval).toBeNull();
     expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${approval}`, { approved: true })).status).toBe(409);
   });
 

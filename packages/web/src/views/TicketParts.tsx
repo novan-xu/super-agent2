@@ -69,10 +69,13 @@ export function problemLines(problem: TicketProblem, now: number): readonly stri
   switch (problem.kind) {
     case "waits":
       return [problem.before.map((entry) => entry.title ?? (entry.code ?? text("ticket.missing"))).join("、")];
+    case "deploymentWaiting":
     case "pinnedWaiting":
     case "beginFailed":
       return [problem.reason];
     case "queued":
+      if (problem.offlineSince === null) return [text("ticket.queuedNeverSeen", { machine: problem.machine })];
+      if (problem.offlineSince !== undefined) return [text("ticket.queuedOffline", { machine: problem.machine, time: momentOf(problem.offlineSince, now) })];
       return [problem.reason ?? text("ticket.queuedOn", { machine: problem.machine })];
     case "providerWaiting":
       return withReason(text("ticket.waitsForProvider"), problem.reason);

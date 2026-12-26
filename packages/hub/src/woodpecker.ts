@@ -46,6 +46,7 @@ export interface Pipeline {
 }
 
 export interface WoodpeckerApi {
+  restart(repository: number, number: number): Promise<number>;
   repository(repository: string): Promise<WoodpeckerRepository | null>;
   pipelines(repository: number, pullRequest: number, page: number): Promise<PipelineSummary[]>;
   pipeline(repository: number, number: number): Promise<Pipeline>;
@@ -127,9 +128,10 @@ export function createWoodpeckerApi(options: WoodpeckerApiOptions): WoodpeckerAp
   const server = options.server.replace(/\/+$/, "");
   const timeout = options.timeoutMilliseconds ?? 60_000;
 
-  const send = async (path: string): Promise<Response> => {
+  const send = async (path: string, method = "GET"): Promise<Response> => {
     try {
       return await options.fetch(`${server}${path}`, {
+        method,
         headers: { authorization: `Bearer ${options.token}`, accept: "application/json" },
         signal: AbortSignal.timeout(timeout),
       });
@@ -151,6 +153,21 @@ export function createWoodpeckerApi(options: WoodpeckerApiOptions): WoodpeckerAp
   };
 
   return {
+    restart: async (repository, number) => {
+      const path = `/api/repos/${repository}/pipelines/${number}`;
+      const response = await send(path, "POST");
+      if (response.status === 204) {
+        throw new ForgeError(`Woodpecker filtered out the restart of pipeline #${number}`, response.status);
+      }
+      if (!response.ok) {
+        throw new ForgeError(`Woodpecker answered ${response.status} to restarting pipeline #${number}`, response.status);
+      }
+      const parsed = z.looseObject({ number: z.number().int().positive() }).safeParse(await response.json().catch(() => undefined));
+      if (!parsed.success) {
+        throw new ForgeError(`Woodpecker answered the restart of pipeline #${number} in an unexpected shape`, null);
+      }
+      return parsed.data.number;
+    },
     repository: async (repository) => {
       const path = `/api/repos/lookup/${RepositoryName.parse(repository)}`;
       const response = await send(path);

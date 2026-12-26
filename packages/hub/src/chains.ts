@@ -1,3 +1,5 @@
+import { createDeploymentOrder, isDeployment } from "./deployment-order.js";
+import type { GitHubApi } from "./github-api.js";
 import type { Batches } from "./batches.js";
 import { ticketProject, ticketReference } from "@super-agent2/protocol";
 import { createHash } from "node:crypto";
@@ -19,6 +21,7 @@ import {
   findCycle,
   fitsForm,
   hasStartPins,
+  holdsIssues,
   isComplete,
   type MachineChoice,
   noOwnerChoice,
@@ -39,10 +42,12 @@ import {
   type StartCard,
   startGaps,
   type Ticket,
+  type TicketWait,
   type TicketIssue,
   type TicketKind,
   type ScreenshotReport,
   unmetWaits,
+  waitingBatch,
   waitEdges,
   waitsForProvider,
 } from "@super-agent2/protocol";
@@ -58,6 +63,7 @@ import type { TicketTurn } from "./ticket-versions.js";
 export interface ChainSpec {
   readonly urgent?: boolean;
   readonly phone?: boolean | undefined;
+  readonly pen?: boolean | undefined;
   readonly name: string;
   readonly repository: string;
   readonly issues: readonly number[];
@@ -77,6 +83,7 @@ export interface IssueDifficulty {
 
 export interface DefaultsSpec extends MachineSettings {
   readonly phone?: boolean | undefined;
+  readonly pen?: boolean | undefined;
   readonly ticket: number;
   readonly kind: TicketKind;
   readonly issues?: readonly IssueDifficulty[] | undefined;
@@ -101,7 +108,7 @@ export interface ArrangedChain {
 }
 
 export type ArrangeOutcome =
-  | { readonly ok: true; readonly chains: readonly ArrangedChain[]; readonly joined: readonly number[] }
+  | { readonly ok: true; readonly chains: readonly ArrangedChain[]; readonly joined: readonly number[]; readonly deferred: readonly number[] }
   | { readonly ok: false; readonly reason: string };
 
 export type TicketOutcome = { readonly ok: true; readonly ticket: Ticket; readonly began: readonly Ticket[] } | { readonly ok: false; readonly reason: string };
@@ -151,6 +158,7 @@ export interface Chains {
 }
 
 export interface ChainsOptions {
+  readonly forge?: (repository: string) => GitHubApi;
   readonly batches?: Batches;
   readonly database: HubDatabase;
   readonly clock: Clock;
@@ -293,6 +301,7 @@ function described(ticket: Ticket): string {
 export function createChains(options: ChainsOptions): Chains {
   const { tickets, clock, batches } = options;
   const { connection } = options.database;
+  const deployments = createDeploymentOrder(options.database, options.forge ?? (() => { throw new Error("GitHub is unavailable"); }));
   const scheduled = scheduleAccess(options.database);
   const owner = options.ownerEmail.toLowerCase();
   const tell: Tell = options.tell ?? (() => undefined);
@@ -363,7 +372,7 @@ export function createChains(options: ChainsOptions): Chains {
   const occupied = (ticket: Ticket): boolean => options.contributor?.occupant(ticket) !== undefined;
 
   const beginningChoice = (ticket: Ticket, find: (id: number) => Ticket | undefined): StartChoice => {
-    const last = ticket.closingBatch && find(ticket.closingBatch.lastLane)?.work;
+    const last = ticket.closingBatch && ticket.repairs === null && find(ticket.closingBatch.lastLane)?.work;
     const preferred = last && defaults.resolve(ticket, { machine: last.machine, engine: last.engine, model: last.model, effort: last.effort });
     return preferred && chosenRun(preferred) ? preferred : defaults.resolve(ticket);
   };
@@ -418,8 +427,13 @@ export function createChains(options: ChainsOptions): Chains {
           if (ticket.state !== "waiting" || !readyToBegin(ticket, index)) return false;
           if (!ticket.lane) return true;
           const batch = batches?.get(ticket.lane.batch);
+          if (batch?.state === "open" && !batch.ready) batches?.wake(batch.code);
           return batch?.state === "open" && batch.ready === 1;
-        }).map((ticket) => ticket.id);
+        });
+        const order = deployments.order(index, ready, (task) => {
+          const tracked = task.then(advance).finally(() => running.delete(tracked));
+          running.add(tracked);
+        });
         if (ready.length === 0) {
           continue;
         }
@@ -427,10 +441,30 @@ export function createChains(options: ChainsOptions): Chains {
         const free = (name: string) => (options.freeSlots?.(name) ?? Infinity) - (reserved.get(name) ?? 0);
         const notices: { ticket: Ticket; choice: StartChoice; reason: string; machines: MachineChoice[] }[] = [];
         const moves: { ticket: Ticket; choice: StartChoice }[] = [];
+        const blocked: { ticket: Ticket; reason: string }[] = [];
         const began = tickets.change((writes) =>
-          ready.filter((id) => {
+          ready.map((ticket) => ticket.id).filter((id) => {
             const ticket = writes.get(id);
             if (ticket?.state !== "waiting" || occupied(ticket)) {
+              return false;
+            }
+            const deployment = order.get(id);
+            if (deployment?.kind === "wait") {
+              if (deployment.checking && ticket.startBlock?.deployment) return false;
+              const key = `start_block:${id}`;
+              const block = JSON.stringify({ ...deployment.reason, deployment: true });
+              if (selectBlock.get(key)?.["value"] !== block) {
+                saveBlock.run(key, block, clock.now());
+                writes.touched(id);
+                if (deployment.notify) blocked.push({ ticket, reason: deployment.reason.en });
+              }
+              return false;
+            }
+            if (deployment?.kind === "skip") {
+              deleteBlock.run(`start_block:${id}`);
+              writes.setCommit(id, deployment.commit);
+              writes.setReport(id, deployment.report);
+              writes.move(id, "delivered", deployment.report);
               return false;
             }
             if (lostProvider(ticket) || (ticket.chosenAt === null && (ticket.lane || ticket.closingBatch || ticket.deploys || ticket.directDelivery !== undefined || ticket.scheduleRun !== undefined || hasStartPins(ticket) || ticket.startBlock != null))) {
@@ -485,11 +519,16 @@ export function createChains(options: ChainsOptions): Chains {
               if (run.by.movedFrom !== undefined) moves.push({ ticket, choice });
             }
             if (ticket.startBlock != null) deleteBlock.run(`start_block:${id}`);
+            if (deployment && ticket.commit === null) writes.setCommit(id, deployment.commit);
             writes.move(id, "working");
             insertBegin.run(id, clock.now());
             return true;
           }),
         );
+        for (const { ticket, reason } of blocked) {
+          tell(ticket.id, text("notice.deploymentOrder", { ticket: ticket.code }),
+            `[hub] Deployment ticket ${ticketReference(ticket)} is waiting. ${reason} Check the history before arranging a fix. The hub retries unavailable comparisons automatically.`);
+        }
         for (const notice of notices) {
           const offered = notice.machines.map((machine) => offeredBy(machine, notice.choice));
           tell(notice.ticket.id, text("notice.ticketBeginFailed", { ticket: notice.ticket.code }),
@@ -535,7 +574,7 @@ export function createChains(options: ChainsOptions): Chains {
   const startLateLane = (ticket: Ticket) => {
     if (ticket.lane && ticket.state === "pending" && ticket.difficultyReason !== null && ticket.platform !== null && ticket.difficulty !== null) {
       const batch = batches?.get(ticket.lane.batch);
-      if (batch && batch.started_at !== null) {
+      if (ticket.lane.late && batch && batch.started_at !== null) {
         tickets.change((writes) => writes.move(ticket.id, "waiting"));
       }
     }
@@ -547,7 +586,7 @@ export function createChains(options: ChainsOptions): Chains {
       if (ticket.repairedBy === null) {
         tellStopped(ticket);
       }
-      if (options.contributor !== undefined) queueMicrotask(advance);
+      if (options.contributor !== undefined || isDeployment(ticket)) queueMicrotask(advance);
       return;
     }
     if (ticket.state === "merged" || ticket.state === "delivered" || ticket.state === "waiting") {
@@ -557,6 +596,7 @@ export function createChains(options: ChainsOptions): Chains {
 
   const unsubscribeDefaults = defaults.subscribe?.(() => queueMicrotask(advance));
   const retry = setInterval(() => {
+    deployments.retry();
     if (hasUnchosenWaiting.get() !== undefined) advance();
   }, 30_000);
   retry.unref();
@@ -656,7 +696,7 @@ export function createChains(options: ChainsOptions): Chains {
               lookup.set(before.id, before);
             }
           }
-          if (readyToBegin(ticket, lookup) && !occupied(ticket)) {
+          if (!isDeployment(ticket) && readyToBegin(ticket, lookup) && !occupied(ticket)) {
             writes.move(id, "working");
             insertBegin.run(id, clock.now());
             now.push(id);
@@ -830,7 +870,8 @@ export function createChains(options: ChainsOptions): Chains {
         return refuse(`ticket ${reference} needs a difficulty`);
       }
       if (reviewing && (spec.kind !== ticket.kind || spec.platform !== ticket.platform || difficulty !== ticket.difficulty
-        || (spec.ownerEngine !== undefined && spec.ownerEngine !== ticket.enginePin) || (spec.phone && !ticket.phone))) {
+        || (spec.ownerEngine !== undefined && spec.ownerEngine !== ticket.enginePin) || (spec.phone !== undefined && spec.phone !== !!ticket.phone)
+        || (spec.pen !== undefined && spec.pen !== !!ticket.pen))) {
         return refuse(`only the machine choice may change for waiting ticket ${reference}`);
       }
       statements.set(spec.ticket, {
@@ -853,11 +894,12 @@ export function createChains(options: ChainsOptions): Chains {
           if (writes.get(id)?.state !== "pending") {
             throw new TicketError(`Ticket ${tickets.reference(id) ?? "(unavailable)"} is no longer pending`);
           }
-          if (spec.phone) writes.requirePhone(id);
+          writes.requirements(id, spec);
           writes.pins(id, spec);
           writes.state(id, statement);
           batches?.attach(writes, id);
         }
+        batches?.settle(writes, [...statements.keys()].filter((id) => writes.get(id)?.state === "pending"));
       }, turn);
     } catch (error) {
       if (error instanceof TicketError) {
@@ -920,7 +962,13 @@ export function createChains(options: ChainsOptions): Chains {
         named.set(key, spec.name);
         const ticket = holder.get(key);
         if (ticket === undefined) {
-          const started = tickets.forIssue(spec.repository, number).find((found) => found.state !== "stopped");
+          const started = tickets.forIssue(spec.repository, number).find(holdsIssues);
+          if (started?.lane?.undelivered !== undefined) {
+            const closing = tickets.reference(batches?.get(started.lane.batch)?.closing_ticket ?? 0) ?? "(unavailable)";
+            return refuse(
+              `issue ${spec.repository}#${number} is on lane ticket ${ticketReference(started)} of batch ${started.lane.batch}, which stopped before reaching the default branch. Continue it with open_repair_ticket for ticket ${closing}, or call abandon_batch for ticket ${closing} and arrange the issues again`,
+            );
+          }
           if (started !== undefined) {
             return refuse(
               `issue ${spec.repository}#${number} is on ticket ${ticketReference(started)}, which is ${started.state}. A started chain is closed: file the later work as a new issue and arrange it after ticket ${ticketReference(started)}`,
@@ -1061,34 +1109,31 @@ export function createChains(options: ChainsOptions): Chains {
       );
     }
     const chainIds = new Set(idOf.values());
-    const outsideWaits = new Map<number, WaitToSet[]>();
+    const outsideWaits = new Map<number, TicketWait[]>();
     for (const ticket of list) {
-      if (ticket.state !== "pending" || chainIds.has(ticket.id) || sources.has(ticket.id)) {
+      if ((ticket.state !== "pending" && ticket.state !== "waiting") || chainIds.has(ticket.id) || sources.has(ticket.id)) {
         continue;
       }
-      if (!ticket.waits.some((wait) => sources.has(wait.ticket))) {
+      if (!ticket.waits.some((wait) => !wait.waived && sources.has(wait.ticket))) {
         continue;
       }
-      const waits: WaitToSet[] = [];
+      const waits = new Map<number, TicketWait>();
       for (const wait of ticket.waits) {
-        const source = sources.get(wait.ticket);
-        if (source === undefined) {
-          waits.push({ ticket: wait.ticket, deployment: wait.deployment });
-        } else {
-          for (const target of targets(source)) {
-            waits.push({ ticket: target, deployment: wait.deployment });
-          }
+        const source = wait.waived ? undefined : sources.get(wait.ticket);
+        for (const target of source ? targets(source) : [wait.ticket]) {
+          const previous = waits.get(target);
+          if (previous && !previous.waived && (wait.waived || previous.deployment)) continue;
+          waits.set(target, { ticket: target, deployment: wait.deployment, waived: wait.waived });
         }
       }
-      outsideWaits.set(ticket.id, waits);
+      outsideWaits.set(ticket.id, [...waits.values()]);
     }
     const graph: ChainNode[] = [];
     for (const ticket of list) {
       if (sources.has(ticket.id)) {
         continue;
       }
-      const rewired = outsideWaits.get(ticket.id);
-      const waits = rewired === undefined ? ticket.waits : rewired.map((wait) => ({ ...wait, waived: false }));
+      const waits = outsideWaits.get(ticket.id) ?? ticket.waits;
       graph.push({ id: ticket.id, state: ticket.state, deployedAt: ticket.deployedAt, localBuild: ticket.localBuild, waits });
     }
     for (const spec of specs) {
@@ -1104,7 +1149,7 @@ export function createChains(options: ChainsOptions): Chains {
       const nameOf = (id: number) => specs.find((spec) => idOf.get(spec.name) === id)?.name;
       return refuse(`it has a cycle: ${cycle.map((id) => (nameOf(id) === undefined ? `ticket ${tickets.reference(id) ?? "(unavailable)"}` : `chain ${nameOf(id) ?? ""}`)).join(" waits for ")}`);
     }
-    let written: { chains: Map<string, number>; joined: number[] };
+    let written: { chains: Map<string, number>; joined: number[]; deferred: number[] };
     try {
       written = tickets.change((writes) => {
         const real = new Map<string, number>();
@@ -1140,7 +1185,7 @@ export function createChains(options: ChainsOptions): Chains {
             }
           }
           for (const source of plan.pins) writes.inheritPins(id, source);
-          if (spec.phone) writes.requirePhone(id);
+          writes.requirements(id, spec);
           writes.pins(id, plan);
           writes.describe(id, plan);
           real.set(spec.name, id);
@@ -1157,16 +1202,11 @@ export function createChains(options: ChainsOptions): Chains {
         }
         for (const [id, waits] of outsideWaits) {
           writes.setWaits(id, waits.map((wait) => ({ ticket: actual(wait.ticket), deployment: wait.deployment })));
+          for (const wait of waits) if (wait.waived) writes.waive(id, wait.ticket);
         }
         for (const spec of specs) {
           const id = real.get(spec.name);
           if (id !== undefined) batches?.attach(writes, id, spec.urgent);
-        }
-        for (const id of real.values()) {
-          const lane = writes.get(id);
-          if (lane?.lane && lane.waits.some((wait) => wait.deployment && !wait.waived && writes.get(wait.ticket)?.lane?.batch === lane.lane?.batch)) {
-            throw new TicketError("A lane cannot wait for its own batch to deploy. Arrange it in a later batch.");
-          }
         }
         const joined: number[] = [];
         for (const source of sources.values()) {
@@ -1177,7 +1217,13 @@ export function createChains(options: ChainsOptions): Chains {
           writes.join(source.id, into, { en: `Joined into ticket ${tickets.reference(into) ?? "(unavailable)"} by an arrangement`, zh: text("ticket.reason.joined", { ticket: writes.get(into)?.code ?? "?" }) });
           joined.push(source.id);
         }
-        return { chains: real, joined };
+        const nameOf = (id: number) => {
+          const name = specs.find((spec) => real.get(spec.name) === id)?.name;
+          return name === undefined ? `ticket ${tickets.reference(id) ?? "(unavailable)"}` : `chain ${name}`;
+        };
+        const arranged = [...real.values()];
+        const deferred = batches?.settle(writes, [...arranged, ...outsideWaits.keys()], nameOf) ?? [];
+        return { chains: real, joined, deferred: deferred.filter((id) => !arranged.includes(id)) };
       }, turn);
     } catch (error) {
       if (error instanceof TicketError) {
@@ -1193,6 +1239,7 @@ export function createChains(options: ChainsOptions): Chains {
         return ticket === undefined ? [] : [{ name: spec.name, ticket }];
       }),
       joined: written.joined,
+      deferred: written.deferred,
     };
   };
 
@@ -1224,7 +1271,10 @@ export function createChains(options: ChainsOptions): Chains {
             : `Ticket ${ticketReference(ticket)} is ${ticket.state} and is not waiting.`,
       };
     }
-    const stopped = ticket.waits.filter((wait) => !wait.waived && tickets.get(wait.ticket)?.state === "stopped").map((wait) => wait.ticket);
+    const stopped = ticket.waits.filter((wait) => {
+      const before = tickets.get(wait.ticket);
+      return !wait.waived && (before?.state === "stopped" || (wait.deployment && before?.lane?.undelivered !== undefined));
+    }).map((wait) => wait.ticket);
     if (stopped.length === 0) {
       return { ok: false, reason: `Nothing ticket ${tickets.reference(id) ?? "(unavailable)"} waits for has stopped; it begins by itself when what it waits for has merged or is done.` };
     }
@@ -1259,7 +1309,7 @@ export function createChains(options: ChainsOptions): Chains {
             fingerprint,
             before: unmetWaits(ticket, index).flatMap((wait) => {
               const before = index.get(wait.ticket);
-              return before === undefined ? [] : [{ id: before.id, title: before.title, repository: ticketProject(before), state: before.state }];
+              return before === undefined ? [] : [{ id: before.id, title: before.title, repository: ticketProject(before), state: before.state, waitingBatch: waitingBatch(wait, before, ticket) }];
             }),
             startable: canStartAlone(ticket, listIndex),
             choice: defaults.resolve(ticket),

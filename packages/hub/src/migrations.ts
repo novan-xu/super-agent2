@@ -2134,6 +2134,171 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 123, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
+  {
+    version: 124,
+    sql: `
+      ALTER TABLE flow_runs ADD COLUMN failure_key TEXT;
+      ALTER TABLE flow_runs ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mail_messages ADD COLUMN review_group TEXT;
+      ALTER TABLE mail_messages ADD COLUMN review_failures INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 125,
+    sql: `
+      ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
+      CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
+    `,
+  },
+  {
+    version: 126,
+    sql: `
+      WITH prompts AS (
+        SELECT f.id AS flow, json_extract(node.value, '$.prompt') AS prompt
+        FROM flows f JOIN flow_revisions r ON r.flow = f.id AND r.revision = f.confirmed_revision, json_each(r.definition, '$.graph.nodes') node
+        WHERE json_extract(node.value, '$.kind') = 'agent' AND json_extract(node.value, '$.executor') = 'brain'
+      )
+      UPDATE schedules SET fields = json_set(fields, '$.instruction', (SELECT prompt FROM prompts WHERE flow = schedules.id))
+      WHERE state <> 'deleted' AND EXISTS (SELECT 1 FROM prompts WHERE flow = schedules.id AND prompt <> json_extract(schedules.fields, '$.instruction'));
+    `,
+  },
+  {
+    version: 127,
+    sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+    `,
+  },
+  { version: 128, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
+  {
+    version: 129,
+    sql: `
+      ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
+  {
+    version: 130,
+    sql: `
+      CREATE TABLE local_project_declarations (
+        project TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        declared TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
+  { version: 131, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
+  {
+    version: 132,
+    sql: `
+      ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
+      CREATE TABLE log_archives (
+        source TEXT NOT NULL CHECK (source IN ('ticket', 'command')),
+        owner TEXT NOT NULL,
+        first_id INTEGER NOT NULL,
+        last_id INTEGER NOT NULL,
+        first_attempt INTEGER,
+        last_attempt INTEGER,
+        file TEXT NOT NULL,
+        rows INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        archived_at INTEGER NOT NULL,
+        PRIMARY KEY (source, owner, last_id)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE ticket_log_compactions (
+        ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id),
+        through_id INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE storage_upkeep (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        completed_at INTEGER NOT NULL
+      ) STRICT;
+      ALTER TABLE peer_receipts ADD COLUMN received_at INTEGER;
+      ALTER TABLE inbox_idempotency ADD COLUMN received_at INTEGER;
+    `,
+    backfill: (connection, _timeZone, now) => {
+      connection.prepare("UPDATE peer_receipts SET received_at = ?").run(now);
+      connection.prepare("UPDATE inbox_idempotency SET received_at = coalesce((SELECT created_at FROM conversation_entries e WHERE e.id = inbox_idempotency.entry), ?)").run(now);
+    },
+  },
+  {
+    version: 133,
+    sql: `
+      CREATE INDEX ticket_work_events_for_flows ON ticket_work_events (ticket_id, attempt, seq)
+        WHERE json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals');
+    `,
+  },
+  {
+    version: 134,
+    sql: `
+      ALTER TABLE program_sessions ADD COLUMN turn_seen TEXT;
+      ALTER TABLE program_sessions ADD COLUMN entries_seen INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE program_sessions ADD COLUMN entries_offered INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE program_sessions ADD COLUMN tickets_seen TEXT NOT NULL DEFAULT '{}';
+      ALTER TABLE program_sessions ADD COLUMN tickets_offered TEXT NOT NULL DEFAULT '{}';
+      UPDATE program_sessions SET entries_seen = through, entries_offered = through, turn_seen = (
+        SELECT e.turn_id FROM conversation_entries e JOIN turns t ON t.id = e.turn_id
+        WHERE e.conversation_id = program_sessions.conversation_id AND e.seq <= program_sessions.through AND e.taken IS NULL
+        ORDER BY e.seq DESC LIMIT 1
+      );
+    `,
+  },
+  {
+    version: 135,
+    sql: `CREATE INDEX ticket_work_events_by_approval ON ticket_work_events (ticket_id, id)
+      WHERE json_extract(event, '$.kind') IN ('flow.approval', 'adoption.plan');`,
+  },
+  {
+    version: 136,
+    sql: `
+      UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL, stall_since = NULL
+      WHERE state <> 'merged' AND ticket_id IN (SELECT id FROM tickets WHERE state = 'stopped');
+      CREATE VIEW ticket_outcomes AS
+        SELECT id, ended_at, CASE
+          WHEN state <> 'stopped' THEN state
+          WHEN joined_into IS NOT NULL OR stop_reason_en LIKE 'Joined into ticket %' OR stop_reason_en LIKE 'Joined ticket %' THEN 'joined'
+          WHEN stop_reason_en LIKE 'Superseded%' OR stop_reason_en LIKE 'Replaced by %' THEN 'superseded'
+          ELSE 'stopped'
+        END AS outcome FROM tickets WHERE ended_at IS NOT NULL;
+      CREATE TRIGGER stop_ticket_verification AFTER UPDATE OF state ON tickets WHEN NEW.state = 'stopped' BEGIN
+        UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL, stall_since = NULL
+        WHERE ticket_id = NEW.id AND state <> 'merged';
+      END;
+    `,
+  },
+  {
+    version: 137,
+    sql: `
+      ALTER TABLE batches ADD COLUMN abandoned_at INTEGER;
+      ALTER TABLE batches ADD COLUMN stop_told INTEGER REFERENCES tickets(id);
+      UPDATE batches SET closing_ticket = (
+        WITH RECURSIVE lineage(id, depth) AS (
+          SELECT batches.closing_ticket, 0
+          UNION ALL SELECT r.ticket_id, l.depth + 1 FROM ticket_repairs r JOIN lineage l ON r.repairs = l.id
+        ) SELECT id FROM lineage ORDER BY depth DESC LIMIT 1
+      ) WHERE state = 'stopped' AND closing_ticket IS NOT NULL;
+      UPDATE batches SET stop_told = coalesce(
+        (SELECT id FROM tickets WHERE id = closing_ticket AND state = 'stopped'),
+        (SELECT repairs FROM ticket_repairs WHERE ticket_id = closing_ticket)
+      ) WHERE state = 'stopped' AND closing_ticket IS NOT NULL;
+      UPDATE batches SET state = 'closing' WHERE state = 'stopped'
+        AND closing_ticket IN (SELECT id FROM tickets WHERE state NOT IN ('merged', 'stopped'));
+    `,
+  },
+  {
+    version: 138,
+    sql: `
+      CREATE TABLE verification_reruns (
+        ticket_id INTEGER NOT NULL REFERENCES tickets (id),
+        head TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (ticket_id, head)
+      ) STRICT;
+      ${ticketVersionTriggers("verification_reruns")}
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

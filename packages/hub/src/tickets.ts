@@ -60,6 +60,7 @@ import {
   isLocalProjectId, projectLevel, TicketWorkstream,
 } from "@super-agent2/protocol";
 import { z } from "zod";
+import { createApprovals } from "./approvals.js";
 import type { Clock } from "./clock.js";
 import { storeTopic } from "./conversations.js";
 import type { HubDatabase } from "./database.js";
@@ -224,7 +225,7 @@ export interface TicketWrites {
   topic(id: number): string;
   activateFlowTopic(topic: string, project: string | undefined): boolean;
   open(request: TicketToOpen): number;
-  requirePhone(id: number): void;
+  requirements(id: number, spec: { phone?: boolean | undefined; pen?: boolean | undefined }): void;
   setIssues(id: number, issues: readonly TicketIssue[]): void;
   describe(id: number, description: TicketDescription): void;
   setWaits(id: number, waits: readonly WaitToSet[]): void;
@@ -263,6 +264,7 @@ export interface TicketWrites {
 }
 
 export interface TicketService {
+  awaitingApproval(): Ticket[];
   announce(ids: readonly number[]): void;
   readonly versions: Pick<ReturnType<typeof createTicketVersions>, "requireActive" | "seen" | "trackStart">;
   open(request: TicketToOpen, turn?: TicketTurn): Ticket;
@@ -684,15 +686,28 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const selectTicketTopic = connection.prepare("SELECT c.id FROM tickets AS t JOIN conversations AS c ON c.id = t.conversation_id WHERE t.id = ?");
   const updateTicketTopic = connection.prepare("UPDATE tickets SET conversation_id = ? WHERE id = ?");
   const selectIssues = connection.prepare("SELECT * FROM ticket_issues WHERE ticket_id = ? ORDER BY position");
-  const selectWaits = connection.prepare("SELECT waits_for, deployment, waived_at FROM ticket_waits WHERE ticket_id = ? ORDER BY waits_for");
+  const selectWaits = connection.prepare(`SELECT w.waits_for, w.deployment, w.waived_at, l.batch, c.state IS 'merged' AS batch_merged
+    FROM ticket_waits w LEFT JOIN batch_lanes l ON l.ticket_id = w.waits_for AND l.merged_sha IS NOT NULL
+    LEFT JOIN batches b ON b.code = l.batch LEFT JOIN tickets c ON c.id = b.closing_ticket
+    WHERE w.ticket_id = ? ORDER BY w.waits_for`);
   const selectStartBlock = connection.prepare("SELECT value FROM hub_settings WHERE key = ?");
   const selectClosing = connection.prepare("SELECT code, last_lane AS lastLane FROM batches WHERE closing_ticket = ?");
-  const selectLane = connection.prepare("SELECT batch, late, previous_base, merged_sha FROM batch_lanes WHERE ticket_id = ?");
+  const selectAbandoned = connection.prepare("SELECT code FROM batches WHERE closing_ticket = ? AND abandoned_at IS NOT NULL");
+  const replaceClosing = connection.prepare("UPDATE batches SET closing_ticket = ?, state = 'closing', error = NULL WHERE closing_ticket = ?");
+  const selectLane = connection.prepare(`SELECT l.batch, l.late, l.previous_base, l.merged_sha, c.state IS 'merged' AS batch_merged,
+    CASE WHEN l.merged_sha IS NULL THEN NULL WHEN b.abandoned_at IS NOT NULL THEN 'abandoned' WHEN c.state = 'stopped' THEN 'stopped' END AS undelivered,
+    (SELECT count(*) FROM batches earlier WHERE earlier.repository = b.repository AND (earlier.created_at, earlier.rowid) <= (b.created_at, b.rowid)) AS number
+    FROM batch_lanes l JOIN batches b ON b.code = l.batch LEFT JOIN tickets c ON c.id = b.closing_ticket WHERE l.ticket_id = ?`);
+  const batchFollowers = connection.prepare(`SELECT DISTINCT w.ticket_id FROM batch_lanes l JOIN ticket_waits w ON w.waits_for = l.ticket_id
+    JOIN tickets t ON t.id = w.ticket_id WHERE l.batch = ? AND w.waived_at IS NULL AND t.state IN ('pending','waiting')`);
   const selectBegin = connection.prepare("SELECT failure FROM ticket_begins WHERE ticket_id = ? AND failed_at IS NOT NULL AND done_at IS NULL");
   const selectMoves = connection.prepare("SELECT * FROM ticket_moves WHERE ticket_id = ? ORDER BY seq");
   const selectAttempt = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
   const selectAttempts = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt");
   const selectVerification = connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = ?");
+  const selectRerun = connection.prepare(
+    "SELECT r.data FROM ticket_verifications v JOIN verification_reruns r ON r.ticket_id = v.ticket_id AND r.head = v.head WHERE v.ticket_id = ?",
+  );
   const deleteVerification = connection.prepare("DELETE FROM ticket_verifications WHERE ticket_id = ?");
   const selectPullRequests = connection.prepare("SELECT * FROM ticket_pull_requests WHERE ticket_id = ? ORDER BY seq");
   const insertPullRequest = connection.prepare(
@@ -795,13 +810,16 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     "UPDATE tickets SET round = 0, free_retry = 0, stuck_at = NULL, stuck_round = NULL, stuck_from = NULL, stuck_failure = NULL, stuck_detail = NULL, stuck_where_en = NULL, stuck_where_zh = NULL WHERE id = ?",
   );
 
+  const approvals = createApprovals(options.database);
+  const selectAwaiting = connection.prepare("SELECT id FROM tickets WHERE state = 'working' AND light = 'transfer' ORDER BY id");
+
   const toTicket = (row: unknown): Ticket => {
     const value = TicketRow.parse(row);
     const issues = selectIssues.all(value.id).map((entry) => {
       const issue = IssueRow.parse(entry);
       return {
-        ...(issue.phone || mentionsPhone(issue.title_en, issue.summary_en, issue.title_zh, issue.summary_zh) ? { phone: true as const } : {}),
-        ...(issue.pen || mentionsPen(issue.title_en, issue.summary_en) ? { pen: true as const } : {}),
+        ...(issue.phone ? { phone: true as const } : {}),
+        ...(issue.pen ? { pen: true as const } : {}),
         repository: issue.repository,
         number: issue.number,
         url: issue.url,
@@ -811,7 +829,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     });
     const waits = selectWaits.all(value.id).map((entry) => {
       const wait = WaitRow.parse(entry);
-      return { ticket: wait.waits_for, reference: references.get(wait.waits_for), deployment: wait.deployment === 1, waived: wait.waived_at !== null };
+      return {
+        ticket: wait.waits_for, reference: references.get(wait.waits_for), deployment: wait.deployment === 1, waived: wait.waived_at !== null,
+        ...(entry["batch"] === null ? {} : { integrated: { batch: entry["batch"], batchMerged: entry["batch_merged"] === 1 } }),
+      };
     });
     const lane = selectLane.get(value.id);
     const begin = selectBegin.get(value.id);
@@ -825,19 +846,21 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const repaired = selectRepairedBy.get(value.id);
     const repairs = repairing === undefined ? null : RepairRow.parse(repairing).repairs;
     const repairedBy = repaired === undefined ? null : IdRow.parse(repaired).ticket_id;
+    const approval = value.state === "working" && value.light === "transfer" ? approvals.pending(value.id) : undefined;
     return Ticket.parse({
       id: value.id,
       closingBatch: selectClosing.get(value.id),
       ...(lane === undefined ? {} : { lane: {
-        batch: lane["batch"], late: lane["late"] === 1,
+        batch: lane["batch"], number: lane["number"], batchMerged: lane["batch_merged"] === 1, late: lane["late"] === 1,
         previousBase: lane["previous_base"] ?? undefined, merged: lane["merged_sha"] ?? undefined,
+        undelivered: lane["undelivered"] ?? undefined,
       } }),
       code: value.code,
       codeDate: value.code_date,
       form: value.form,
       directDelivery: value.light ?? undefined,
-      ...(value.platform !== "android" && (task?.phone || issues.some((issue) => issue.phone) || mentionsPhone(value.title_en, value.summary_en, value.title_zh, value.summary_zh)) ? { phone: true } : {}),
-      ...(task?.pen || issues.some((issue) => issue.pen) || mentionsPen(value.title_en, value.summary_en) ? { pen: true } : {}),
+      ...(value.platform !== "android" && (task?.phone || issues.some((issue) => issue.phone)) ? { phone: true } : {}),
+      ...(task?.pen || issues.some((issue) => issue.pen) ? { pen: true } : {}),
       repository: value.repository,
       ...(value.project === null ? {} : { project: value.project }),
       ...(value.workstream === null ? {} : { workstream: value.workstream }),
@@ -875,7 +898,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       decisions,
       report: pair(value.report_en, value.report_zh),
       work: attempt === undefined ? null : workStatusOf(attempt),
-      verification: verification === undefined ? null : verificationOf(verification),
+      ...(approval === undefined ? {} : { approval }),
+      verification: verification === undefined ? null : verificationOf(verification, (selectRerun.get(value.id)?.["data"] as string | undefined) ?? null),
       round: value.round,
       freeRetry: value.free_retry === 1,
       stuck: stuckOf(value),
@@ -952,8 +976,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     for (const listener of listeners) {
       try {
         listener(ticket);
-      } catch {
-        continue;
+      } catch (error) {
+        console.error(`Listener failed for ticket ${ticketReference(ticket)}`, error);
       }
     }
   };
@@ -1038,8 +1062,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     }
     const value = TaskRow.parse(row);
     return {
-      ...(value.phone || mentionsPhone(value.task) ? { phone: true as const } : {}),
-      ...(value.pen || mentionsPen(value.task) ? { pen: true as const } : {}),
+      ...(value.phone ? { phone: true as const } : {}),
+      ...(value.pen ? { pen: true as const } : {}),
       task: value.task,
       materials: z.array(TaskMaterial).parse(JSON.parse(value.materials)),
       commitRef: value.commit_ref,
@@ -1153,8 +1177,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       insertIssues(id, request.issues);
       if (request.task !== undefined) {
         insertTask.run(id, request.task.task.trim(), JSON.stringify(request.task.materials), request.task.commitRef ?? null, request.task.deploys === true ? 1 : 0, request.task.localBuild === true ? 1 : 0,
-          request.task.pen || request.task.materials.some((item) => mentionsPen(item.name, item.source, item.text)) ? 1 : 0,
-          request.task.phone || request.task.materials.some((item) => mentionsPhone(item.name, item.source, item.text)) ? 1 : 0);
+          (request.task.pen ?? (mentionsPen(request.task.task) || request.task.materials.some((item) => mentionsPen(item.name, item.source, item.text)))) ? 1 : 0,
+          (request.task.phone ?? (mentionsPhone(request.task.task) || request.task.materials.some((item) => mentionsPhone(item.name, item.source, item.text)))) ? 1 : 0);
       }
       for (const before of new Set(request.waitsFor ?? [])) {
         insertWait.run(id, before, 0);
@@ -1191,9 +1215,11 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         return topic;
       },
       open,
-      requirePhone: (id) => {
+      requirements: (id, spec) => {
+        if (spec.phone === undefined && spec.pen === undefined) return;
         const table = existing(id).form === "task" ? "ticket_tasks" : "ticket_issues";
-        connection.prepare(`UPDATE ${table} SET phone = 1 WHERE ticket_id = ? AND phone = 0`).run(id);
+        connection.prepare(`UPDATE ${table} SET phone = COALESCE(?, phone), pen = COALESCE(?, pen) WHERE ticket_id = ?`).run(
+          spec.phone === undefined ? null : Number(spec.phone), spec.pen === undefined ? null : Number(spec.pen), id);
         touch(id);
       },
       setIssues: (id, issues) => {
@@ -1252,6 +1278,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
         if (selectRepairedBy.get(id) !== undefined) {
           throw new TicketError(`Ticket ${ticketReference(old)} already has a repair ticket`);
         }
+        const abandoned = selectAbandoned.get(id);
+        if (abandoned !== undefined) {
+          throw new TicketError(`Batch ${String(abandoned["code"])} of ticket ${ticketReference(old)} was abandoned, so its work goes on in the tickets that replaced its lanes`);
+        }
         if (!hasRemainingWork(old)) {
           throw new TicketError(`Every issue of ticket ${ticketReference(old)} is closed, so nothing remains to repair`);
         }
@@ -1279,7 +1309,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           platform: old.platform ?? undefined,
           requiredMachine: old.machinePinned === true ? undefined : old.requiredMachine,
           deploymentTargets: old.deploymentTargets,
-          ...(task === undefined ? {} : { task: { phone: task.phone, pen: task.pen, task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
+          ...(task === undefined ? {} : { task: { phone: !!task.phone, pen: !!task.pen, task: task.task, materials: task.materials, commitRef: task.commitRef, deploys: task.deploys, localBuild: task.localBuild } }),
         }, writes.topic(id));
         writes.inheritPins(repair, old);
         if (task?.commit !== undefined && task.commit !== null) {
@@ -1307,6 +1337,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
           raw.stuck_where_zh,
         );
         writes.redirectWaits(id, repair);
+        replaceClosing.run(repair, id);
         touch(id);
         touch(repair);
         return repair;
@@ -1334,12 +1365,18 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       },
       move: (id, to, reason) => {
         const current = existing(id);
-        if (!canMoveTicket(current.form, current.state, to)) {
+        if (!canMoveTicket(current.form, current.state, to, current.deploys)) {
           throw new TicketError(`Ticket ${ticketReference(current)} is ${current.state} and cannot become ${to}`);
         }
         const now = clock.now();
         updateState.run(to, now, id, current.state);
         recordMove(id, current.state, to, reason, now);
+        if (to === "merged" && current.lane) {
+          for (const row of selectRedirected.all(id)) touched.add(Number(row["ticket_id"]));
+        }
+        if (to === "merged" && current.closingBatch) {
+          for (const row of batchFollowers.all(current.closingBatch.code)) touched.add(Number(row["ticket_id"]));
+        }
         if (to === "stopped" && reason !== undefined) {
           updateStopReason.run(reason.en, reason.zh, id);
         }
@@ -1709,8 +1746,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       if (ticket === undefined) continue;
       try {
         options.ended?.(ticket, end);
-      } catch {
-        continue;
+      } catch (error) {
+        console.error(`End callback failed for ticket ${ticketReference(ticket)}`, error);
       }
     }
     return result;
@@ -1756,7 +1793,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       const older = before === undefined ? "" : " AND (t.ended_at < ? OR (t.ended_at = ? AND t.id < ?))";
       const matching = terms.map(() => ` AND (${searchedText}) LIKE ? ESCAPE '${escapeCharacter}'`).join("");
       const rows = connection
-        .prepare(`SELECT t.id AS id FROM tickets t WHERE t.ended_at IS NOT NULL AND t.joined_into IS NULL AND t.state IN (${states})${older}${matching} ORDER BY t.ended_at DESC, t.id DESC LIMIT ?`)
+        .prepare(`SELECT t.id AS id FROM tickets t WHERE t.ended_at IS NOT NULL AND t.state IN (${states})${older}${matching} ORDER BY t.ended_at DESC, t.id DESC LIMIT ?`)
         .all(...finishedTicketStates, ...(before === undefined ? [] : [before.endedAt, before.endedAt, before.id]), ...terms.map(likePattern), limit + 1);
       const found = rows.flatMap((row) => {
         const ticket = get(FoundRow.parse(row).id);
@@ -1847,6 +1884,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       return result;
     },
     change,
+    awaitingApproval: () => selectAwaiting.all().flatMap((row) => {
+      const ticket = get(Number(row["id"]));
+      return ticket?.approval === undefined ? [] : [ticket];
+    }),
     announce: (ids) => {
       for (const id of ids) {
         const ticket = get(id);

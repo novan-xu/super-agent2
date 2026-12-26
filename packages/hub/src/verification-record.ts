@@ -1,4 +1,4 @@
-import { ChangeLevel, FailedStep, TicketVerification, VerificationRule, VerificationState, VerificationWait, VerifiedPipeline, VerifiedWorkflow } from "@super-agent2/protocol";
+import { ChangeLevel, FailedStep, TicketVerification, VerificationRerun, VerificationRule, VerificationState, VerificationWait, VerifiedPipeline, VerifiedWorkflow } from "@super-agent2/protocol";
 import { z } from "zod";
 
 export const VerificationRow = z.object({
@@ -34,6 +34,10 @@ export const VerificationRow = z.object({
   wait_since: z.number().int().nullable(),
   notice_key: z.string().nullable(),
   notice_count: z.number().int(),
+  stall_entry: z.number().int().nullable(),
+  stall_since: z.number().int().nullable(),
+  stall_count: z.number().int(),
+  return_streaks: z.string(),
 });
 export type VerificationRow = z.infer<typeof VerificationRow>;
 
@@ -63,6 +67,14 @@ export function logsOf(row: VerificationRow): StepLog[] {
   return parsedList(row.logs, StepLog);
 }
 
+export function returnStreaksOf(row: VerificationRow): Partial<Record<string, number>> {
+  try {
+    return z.record(z.string(), z.number().int()).catch({}).parse(JSON.parse(row.return_streaks));
+  } catch {
+    return {};
+  }
+}
+
 export function closedIssuesOf(row: VerificationRow): number[] {
   return parsedList(row.closed_issues, z.number().int());
 }
@@ -71,9 +83,21 @@ export function closesOf(row: VerificationRow): number[] | null {
   return row.closes === null ? null : parsedList(row.closes, z.number().int());
 }
 
-export function verificationOf(raw: unknown): TicketVerification {
+function parsedRerun(text: string | null): VerificationRerun | undefined {
+  if (text === null) {
+    return undefined;
+  }
+  try {
+    return VerificationRerun.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+export function verificationOf(raw: unknown, rerun: string | null = null): TicketVerification {
   const row = VerificationRow.parse(raw);
   return TicketVerification.parse({
+    rerun: parsedRerun(rerun),
     head: row.head,
     level: ChangeLevel.nullable().catch(null).parse(row.level),
     rule: VerificationRule.nullable().catch(null).parse(row.rule),

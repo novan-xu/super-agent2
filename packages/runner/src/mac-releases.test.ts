@@ -74,8 +74,8 @@ describe("macOS vendor releases", () => {
     for (const change of [{ team: "OTHER" }, { identifier: "com.waterrun.dshu" }, { channel: "test" }, { feed: ag }, { feed: `${dsh}feeds/mac-x64/` }]) {
       expect(classify(change).source.kind).toBe("none");
     }
-    expect(classify({ writable: false }).unsupported).toContain("current user cannot replace");
-    expect(classifyMac([{ ...bundles[2]!, feed: "https://example.org/" }], undefined, [], "arm64")[0]?.unsupported).toContain("manifest");
+    expect(classify({ writable: false }).unsupported?.reason).toContain("current user cannot replace");
+    expect(classifyMac([{ ...bundles[2]!, feed: "https://example.org/" }], undefined, [], "arm64")[0]?.unsupported?.reason).toContain("manifest");
   });
 
   it("rejects archives outside each vendor's release directory", async () => {

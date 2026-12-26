@@ -1,7 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants, createWriteStream, existsSync } from "node:fs";
-import { access, cp, lstat, mkdtemp, readdir, readFile, rename, rm } from "node:fs/promises";
+import { access, cp, lstat, mkdtemp, readdir, readFile, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, win32 } from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -9,7 +9,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ProgramId } from "@super-agent2/protocol";
 import { z } from "zod";
 import { gt, valid } from "semver";
+import { discard, move, present, RestoreFailed, shortError } from "./program-restore.js";
 import { macRelease, macVendorProblem, macVendors, type MacRelease } from "./mac-releases.js";
+import { explain, type Explanation, UpdateError } from "./update-reason.js";
 import { browserHelpers, claudeRoute, storeProducts, storeRoute, unnamedRelease, type WindowsRouteTools } from "./windows-app-routes.js";
 
 export { unnamedRelease };
@@ -29,7 +31,7 @@ export interface DesktopApp {
   readonly version: string | null;
   readonly open: boolean;
   readonly route: string | null;
-  readonly unsupported?: string;
+  readonly unsupported?: Explanation;
   readonly location: string;
   readonly executable: string;
   readonly identity: string;
@@ -64,10 +66,10 @@ export interface AppSystem {
 }
 
 export const dshuFeed = "https://github.com/Water-Run/deepseek-harness-uncensored/releases/latest/download/";
-const selfUpdating = (name: string) => `${name} updates itself; open it on this machine so that its own updater runs`;
-const storeReason = "No confirmed Microsoft Store product for this ChatGPT package; open the Store's library on this machine to update it now";
-const machineWide = (name: string) => `${name} is installed for all users, so updating it needs administrator rights; update it on this machine`;
-const unknownDsh = (publisher: string) => `Unrecognised DeepSeek Harness build${publisher === "" ? "" : ` from ${publisher}`}; update it from its own source`;
+const selfUpdating = (name: string) => explain("selfUpdating", { name });
+const storeReason = explain("storeUnconfirmed");
+const machineWide = (name: string) => explain("machineWide", { name });
+const unknownDsh = (publisher: string) => publisher === "" ? explain("unknownHarness") : explain("unknownHarnessFrom", { publisher });
 const installTimeout = 30 * 60 * 1000;
 const quitTimeout = 60_000;
 
@@ -195,7 +197,7 @@ export function classifyWindows(raw: unknown, feedOf: (folder: string) => string
     const feed = known && folder !== "" ? feedOf(folder) : undefined;
     const reason = !known ? unknownDsh(dshu.publisher ?? "")
       : dshu.hive !== "user" ? machineWide(dshu.name)
-      : feed !== dshuFeed ? "Its update source is not the project's own GitHub releases; update it from its own source" : undefined;
+      : feed !== dshuFeed ? explain("foreignFeed") : undefined;
     apps.push({
       program: "dsh", name: dshu.name, version: dshu.version ?? null, open: folder !== "" && openIn(inventory.processes, folder),
       route: known ? "GitHub releases (Water-Run)" : null, ...(reason === undefined ? {} : { unsupported: reason }),
@@ -246,7 +248,7 @@ export function classifyMac(bundles: readonly MacBundle[], brew: string | undefi
     const base = { program: definition.program, name, version: bundle.version, open: bundle.open, location: bundle.path, executable: bundle.path, identity: bundle.identifier };
     const vendor = macVendors[definition.program];
     if (bundle.writable === false) {
-      apps.push({ ...base, route: null, unsupported: `The current user cannot replace ${bundle.path} in its Applications folder`, source: { kind: "none" } });
+      apps.push({ ...base, route: null, unsupported: explain("notReplaceable", { path: bundle.path }), source: { kind: "none" } });
     } else if (definition.cask !== undefined && brew !== undefined && casks.includes(definition.cask) && bundle.identifier !== macVendors.codex.id) {
       apps.push({ ...base, route: `Homebrew cask ${definition.cask}`, source: { kind: "cask", brew, cask: definition.cask } });
     } else if (bundle.identifier === vendor.id && name === definition.name) {
@@ -292,14 +294,14 @@ export function caskVersion(json: string): string | null {
 async function download(system: AppSystem, url: string, path: string, sha512?: string, redirect: "follow" | "error" = "follow") {
   const hash = sha512 === undefined ? undefined : createHash("sha512");
   const response = await system.fetch(url, { redirect, signal: AbortSignal.timeout(installTimeout) });
-  if (!response.ok || response.body === null) throw new Error(`Download failed (HTTP ${response.status})`);
+  if (!response.ok || response.body === null) throw new UpdateError("downloadHttp", { status: String(response.status) });
   await pipeline(response.body, async function* (chunks: AsyncIterable<Uint8Array>) {
     for await (const chunk of chunks) {
       hash?.update(chunk);
       yield chunk;
     }
   }, createWriteStream(path, { flags: "wx", mode: 0o700 }));
-  if (sha512 !== undefined && hash?.digest("base64") !== sha512) throw new Error("The download does not match its published checksum");
+  if (sha512 !== undefined && hash?.digest("base64") !== sha512) throw new UpdateError("checksum");
 }
 
 async function swapFolder(location: string, backup: string, replace: () => Promise<void>, verify: () => Promise<void>) {
@@ -309,17 +311,30 @@ async function swapFolder(location: string, backup: string, replace: () => Promi
     await verify();
   } catch (error) {
     try {
-      await rm(location, { recursive: true, force: true });
-      await rename(backup, location);
+      if (await present(location)) await move(location, join(dirname(backup), "failed"));
+      await move(backup, location);
     } catch (recovery) {
-      throw new Error(`${String(error)}; restoring the previous version failed, a copy is kept at ${backup}: ${String(recovery)}`);
+      throw new RestoreFailed(error, recovery, backup);
     }
     throw error;
   }
 }
 
+async function withWorkFolder(location: string, work: (folder: string) => Promise<void>): Promise<void> {
+  const folder = await mkdtemp(join(dirname(location), ".sa2-update-"));
+  let kept = false;
+  try {
+    await work(folder);
+  } catch (error) {
+    kept = error instanceof RestoreFailed;
+    throw error;
+  } finally {
+    if (!kept) await discard(folder);
+  }
+}
+
 const elevationProblem = (error: unknown) => /sudo|password|administrator|elevat|0x8A150056|access is denied/i.test(String(error))
-  ? new Error("The update needs administrator rights; update it on this machine") : error;
+  ? new UpdateError("needsAdmin") : error;
 
 export function newerVersion(installed: string, latest: string): boolean {
   if (valid(installed) && valid(latest)) return gt(latest, installed);
@@ -345,7 +360,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
   const brewPath = () => ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].find((path) => system.exists(path));
   const brewEnv = { HOMEBREW_NO_AUTO_UPDATE: "1", HOMEBREW_NO_ENV_HINTS: "1", NONINTERACTIVE: "1" };
   let brewUpdated = 0;
-  const adminRefused = new Map<ProgramId, { readonly version: string | null; readonly reason: string }>();
+  const adminRefused = new Map<ProgramId, { readonly version: string | null; readonly reason: Explanation }>();
   const detect = async (): Promise<DesktopApp[]> => {
     if (!mac) {
       const output = await powershell(system, inventoryScript);
@@ -393,47 +408,41 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
   const installMac = async (app: DesktopApp, release: MacRelease) => {
     await stillClosed(app);
     const vendor = app.source.kind === "mac" ? macVendors[app.program] : undefined;
-    const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-    const backup = join(folder, "previous.app");
-    let recovering = false;
-    try {
+    await withWorkFolder(app.location, async (folder) => {
+      const backup = join(folder, "previous.app");
       const file = join(folder, "download.zip");
       await download(system, release.url, file, release.sha512, vendor ? "error" : "follow");
       const unpacked = join(folder, "new");
       await system.run("/usr/bin/ditto", ["-x", "-k", file, unpacked], { timeout: installTimeout });
       const bundles = (await readdir(unpacked, { withFileTypes: true })).filter((item) => item.isDirectory() && item.name.endsWith(".app"));
-      if (bundles.length !== 1) throw new Error("Expected one application in the download");
+      if (bundles.length !== 1) throw new UpdateError("notOneApp");
       const fresh = join(unpacked, bundles[0]!.name);
-      if (await plist(fresh, "CFBundleIdentifier") !== app.identity) throw new Error("The download is a different app");
-      if (await plist(fresh, "CFBundleShortVersionString") !== release.version) throw new Error("The download is not the advertised version");
+      if (await plist(fresh, "CFBundleIdentifier") !== app.identity) throw new UpdateError("differentApp");
+      if (await plist(fresh, "CFBundleShortVersionString") !== release.version) throw new UpdateError("unadvertisedVersion");
       const before = await team(app.location);
-      if (vendor && (app.identity !== vendor.id || before !== vendor.team)) throw new Error("The installed app's publisher changed");
+      if (vendor && (app.identity !== vendor.id || before !== vendor.team)) throw new UpdateError("publisherChanged");
       if (before !== undefined) {
         await system.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", fresh], { timeout: installTimeout });
-        if (await team(fresh) !== before) throw new Error("The download is not signed by the installed app's publisher");
+        if (await team(fresh) !== before) throw new UpdateError("downloadSigner");
         await system.run("/usr/sbin/spctl", ["--assess", "--type", "execute", fresh], { timeout: installTimeout });
       }
       if (!(await lstat(app.location)).isDirectory() || await plist(app.location, "CFBundleIdentifier") !== app.identity ||
-          await plist(app.location, "CFBundleShortVersionString") !== app.version) throw new Error("The installed app changed during the download");
+          await plist(app.location, "CFBundleShortVersionString") !== app.version) throw new UpdateError("appChanged");
       await stillClosed(app);
       await rename(app.location, backup);
       try {
         await rename(fresh, app.location);
-        if (await plist(app.location, "CFBundleShortVersionString") !== release.version) throw new Error("The new app cannot be read");
+        if (await plist(app.location, "CFBundleShortVersionString") !== release.version) throw new UpdateError("unreadableApp");
       } catch (error) {
-        recovering = true;
         try {
           if (system.exists(app.location)) await rename(app.location, join(folder, "failed.app"));
           await rename(backup, app.location);
-          recovering = false;
         } catch (recovery) {
-          throw new Error(`Restoring the previous version failed, a copy is kept at ${backup}: ${String(recovery)}`);
+          throw new RestoreFailed(error, recovery, backup);
         }
         throw error;
       }
-    } finally {
-      if (!recovering) await rm(folder, { recursive: true, force: true });
-    }
+    });
   };
   const route = (app: DesktopApp): DesktopAppRoute | undefined => {
     const source = app.source;
@@ -446,7 +455,7 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
           return release.version;
         },
         install: async () => {
-          if (!release) throw new Error("No release was found in the update feed");
+          if (!release) throw new UpdateError("noFeedRelease");
           await installMac(app, release);
         },
       };
@@ -473,24 +482,25 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
         install: async () => {
           await stillClosed(app);
           const before = await team(app.location);
-          if (before === undefined) throw new Error(`${app.name} is not signed by a known team, so it is not replaced`);
-          const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-          try {
+          if (before === undefined) throw new UpdateError("unknownTeam", { name: app.name });
+          await withWorkFolder(app.location, async (folder) => {
             const backup = join(folder, basename(app.location));
             await system.run("/usr/bin/ditto", [app.location, backup], { timeout: installTimeout });
             try {
               await system.run(source.brew, ["upgrade", "--cask", "--greedy", source.cask], { timeout: installTimeout, env: brewEnv }).catch((error: unknown) => { throw elevationProblem(error); });
               await system.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.location]);
               const after = await team(app.location);
-              if (after !== before) throw new Error(`The new version is signed by ${after ?? "nobody"} instead of ${before}`);
+              if (after !== before) throw after === undefined ? new UpdateError("signedByNobody", { before }) : new UpdateError("signedBy", { after, before });
             } catch (error) {
-              if (system.exists(app.location)) await rename(app.location, join(folder, "failed"));
-              await rename(backup, app.location);
+              try {
+                if (system.exists(app.location)) await rename(app.location, join(folder, "failed"));
+                await rename(backup, app.location);
+              } catch (recovery) {
+                throw new RestoreFailed(error, recovery, backup);
+              }
               throw error;
             }
-          } finally {
-            await rm(folder, { recursive: true, force: true });
-          }
+          });
         },
       };
     }
@@ -501,19 +511,16 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
         install: async () => {
           await stillClosed(app);
           const before = await signer(app.executable);
-          if (before === "") throw new Error(`${app.name} is not signed by its publisher, so it is not replaced`);
-          const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-          try {
+          if (before === "") throw new UpdateError("unsigned", { name: app.name });
+          await withWorkFolder(app.location, async (folder) => {
             await swapFolder(app.location, join(folder, "previous"), async () => {
               await system.run("winget", ["upgrade", ...args, "--silent", "--scope", "user", "--accept-package-agreements"], { timeout: installTimeout })
                 .catch((error: unknown) => { throw elevationProblem(error); });
             }, async () => {
               const after = await signer(app.executable);
-              if (after !== before) throw new Error(`The new version is signed by ${after || "nobody"} instead of ${before}`);
+              if (after !== before) throw after === "" ? new UpdateError("signedByNobody", { before }) : new UpdateError("signedBy", { after, before });
             });
-          } finally {
-            await rm(folder, { recursive: true, force: true });
-          }
+          });
         },
       };
     }
@@ -523,29 +530,26 @@ export function createDesktopApps(system: AppSystem): DesktopApps | undefined {
     return {
       latest: async () => {
         const response = await system.fetch(`${source.url}${feed}`, { signal: AbortSignal.timeout(30_000) });
-        if (!response.ok) throw new Error(`The update feed answered HTTP ${response.status}`);
+        if (!response.ok) throw new UpdateError("feedHttp", { status: String(response.status) });
         release = parseFeed(await response.text(), pick);
         return release?.version ?? null;
       },
       install: async () => {
-        if (release === undefined) throw new Error("No release was found in the update feed");
+        if (release === undefined) throw new UpdateError("noFeedRelease");
         const chosen = release;
         if (mac) return installMac(app, { ...chosen, url: `${source.url}${chosen.file}` });
         await stillClosed(app);
-        const folder = await mkdtemp(join(dirname(app.location), ".sa2-update-"));
-        try {
+        await withWorkFolder(app.location, async (folder) => {
           const file = join(folder, chosen.file);
           await download(system, `${source.url}${chosen.file}`, file, chosen.sha512);
           const before = await signer(app.executable);
-          if (before !== "" && await signer(file) !== before) throw new Error("The installer is not signed by the installed app's publisher");
+          if (before !== "" && await signer(file) !== before) throw new UpdateError("installerSigner");
           await swapFolder(app.location, join(folder, "previous"), async () => {
             await system.run(file, ["/S", "/currentuser", "--updated"], { timeout: installTimeout });
           }, async () => {
-            if (!system.exists(app.executable)) throw new Error("The installer did not leave a working app");
+            if (!system.exists(app.executable)) throw new UpdateError("brokenInstall");
           });
-        } finally {
-          await rm(folder, { recursive: true, force: true });
-        }
+        });
       },
     };
   };

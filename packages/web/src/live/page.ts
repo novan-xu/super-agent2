@@ -4,7 +4,7 @@ import { type ConversationState, emptyConversation, openWindow, receive, receive
 import { type HistoryState, initialHistory, moreFailed, moreStarted, pageFailed, receiveEnded, receiveMore, receivePage, startLoading, typeQuery } from "./history.js";
 import { mergeConversations, upsertConversation } from "./list.js";
 import { initialMemory, type MemoryState, receiveMemories } from "./memory.js";
-import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveLatestWork, receiveMissing, receiveTicketChange, receiveWorkPage } from "./detail.js";
+import { type DetailState, openDetail, receiveDetail as receiveTicketDetail, receiveDetailWork, receiveFailed, receiveLatestWork, receiveMissing, receiveTicketChange, receiveWorkPage, retryDetail } from "./detail.js";
 import { receiveTool } from "./opened-tool.js";
 import { initialTickets, receiveTicket, receiveTickets, type TicketsState } from "./tickets.js";
 import { initialTopicStream, receiveStream, type TopicStreamState } from "./topic-stream.js";
@@ -12,6 +12,7 @@ import { initialWaiting, type WaitingAction, type WaitingState, waitingReducer }
 
 export interface PageState {
   readonly status: SocketStatus;
+  readonly connections: number;
   readonly brain: BrainStatus;
   readonly list: readonly Conversation[];
   readonly repositories: readonly string[];
@@ -51,6 +52,8 @@ export type PageAction =
   | { readonly type: "ticket.latest"; readonly page: WorkEventList; readonly after: number }
   | { readonly type: "ticket.detail"; readonly detail: TicketDetail }
   | { readonly type: "ticket.missing"; readonly ticket: number }
+  | { readonly type: "ticket.failed"; readonly ticket: number }
+  | { readonly type: "ticket.retry"; readonly ticket: number }
   | { readonly type: "ticket.work"; readonly events: readonly StoredWorkEvent[] }
   | { readonly type: "ticket.page"; readonly page: WorkEventList }
   | { readonly type: "ticket.paging"; readonly paging: "loading" | "failed" }
@@ -63,7 +66,7 @@ export type PageAction =
   | { readonly type: "history.more.failed"; readonly applied: string }
   | { readonly type: "settings"; readonly settings: SettingsSnapshot };
 
-export const initialPage: PageState = { status: "connecting", brain: { linked: false, model: null }, list: [], repositories: [], current: null, tool: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null, schedules: null };
+export const initialPage: PageState = { status: "connecting", connections: 0, brain: { linked: false, model: null }, list: [], repositories: [], current: null, tool: null, topicRedirect: null, streaming: false, streamKey: "", stream: initialTopicStream, waiting: initialWaiting, tickets: initialTickets, detail: null, history: initialHistory, memory: initialMemory, settings: null, allowance: null, schedules: null };
 
 function updatedBrain(current: BrainStatus, update: BrainStatus): BrainStatus {
   return current.linked === update.linked && current.model === update.model ? current : update;
@@ -115,7 +118,7 @@ function withStatus(current: ConversationState | null, status: SocketStatus): Co
 export function pageReducer(state: PageState, action: PageAction): PageState {
   switch (action.type) {
     case "status":
-      return action.status === state.status ? state : { ...state, status: action.status, current: withStatus(state.current, action.status), stream: state.stream.loading ? { ...state.stream, loading: false } : state.stream };
+      return action.status === state.status ? state : { ...state, status: action.status, connections: state.connections + (action.status === "open" ? 1 : 0), current: withStatus(state.current, action.status), stream: state.stream.loading ? { ...state.stream, loading: false } : state.stream };
     case "hydrate": {
       const { known } = action;
       const listed = state.list.length > 0 || known === undefined ? state : { ...state, list: action.list, brain: known.brain, repositories: known.repositories ?? [] };
@@ -161,6 +164,10 @@ export function pageReducer(state: PageState, action: PageAction): PageState {
       return withDetail(state, state.detail === null ? null : receiveTicketDetail(state.detail, action.detail));
     case "ticket.missing":
       return withDetail(state, state.detail?.id === action.ticket ? receiveMissing(state.detail) : state.detail);
+    case "ticket.failed":
+      return withDetail(state, state.detail?.id === action.ticket ? receiveFailed(state.detail) : state.detail);
+    case "ticket.retry":
+      return withDetail(state, state.detail?.id === action.ticket ? retryDetail(state.detail) : state.detail);
     case "ticket.work":
       return withDetail(state, state.detail === null ? null : receiveDetailWork(state.detail, action.events));
     case "ticket.page":

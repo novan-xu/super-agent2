@@ -1,7 +1,7 @@
-import type { WaitingCard } from "@super-agent2/protocol";
+import type { ChoiceChange, StuckAnswer, WaitingCard } from "@super-agent2/protocol";
 import type { Failure } from "../hub/api.js";
 
-export type Verdict = "release" | "refuse" | "resume" | "give-up";
+export type Verdict = "release" | "refuse" | "resume" | "give-up" | "approve" | "return";
 
 export type CardStep = "idle" | "sending";
 
@@ -9,6 +9,15 @@ export interface CardUse {
   readonly step: CardStep;
   readonly verdict: Verdict | null;
   readonly failure: Failure | null;
+}
+
+export interface CardActions {
+  stop(ticket: number): Promise<boolean>;
+  answer(key: string, verdict: Verdict): void;
+  start(keys: readonly string[], fingerprints?: Readonly<Record<string, string>>): void;
+  choose(key: string, change: ChoiceChange): void;
+  answerStuck(key: string, answer: StuckAnswer, words: string): void;
+  readonly answerApproval: (key: string, approved: boolean, comment: string) => void;
 }
 
 export interface WaitingState {
@@ -39,10 +48,6 @@ export function cardOf(state: WaitingState, key: string): WaitingCard | undefine
   return state.cards.find((card) => card.key === key);
 }
 
-export function waitingCount(state: WaitingState): number {
-  return state.cards.length;
-}
-
 export function canAnswer(state: WaitingState, key: string): boolean {
   if (cardOf(state, key) === undefined) {
     return false;
@@ -69,6 +74,8 @@ function fingerprintOf(card: WaitingCard): string {
   switch (card.kind) {
     case "hold":
       return card.hold.fingerprint;
+    case "approval":
+      return card.request.id;
     case "start":
       return card.fingerprint;
     case "stuck":

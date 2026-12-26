@@ -11,6 +11,7 @@ old_codex_volume=superagent-brain-codex-home
 releases_kept=5
 hub_tries=90
 brain_tries=60
+drain_default=300
 
 say() {
   printf '%s %s deploy: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$instance" "$*" >&2
@@ -43,6 +44,10 @@ if [ -z "$hub_port" ]; then
   hub_port=18180
 fi
 [[ "$hub_port" =~ ^[0-9]+$ ]] || fail "HUB_PORT $hub_port is not a port"
+
+drain_seconds=${SUPERAGENT2_DRAIN_SECONDS:-$(setting DRAIN_SECONDS)}
+drain_seconds=${drain_seconds:-$drain_default}
+[[ "$drain_seconds" =~ ^(0|[1-9][0-9]{0,4})$ ]] || fail "the drain wait $drain_seconds is not a number of seconds from 0 to 99999"
 
 export SUPERAGENT2_LARK_INBOX=
 if [ "$instance" = superagent2 ] && [ -d /share/Container/lark-notify/inbox ]; then
@@ -77,6 +82,16 @@ compose_with() {
 compose() {
   [ -f "$root/compose.yaml" ] || fail "there is no $root/compose.yaml; put deploy/compose.yaml there first"
   compose_with "$root/compose.yaml" "$@"
+}
+
+ensure_volumes() {
+  local existing name
+  existing=$(docker_cli volume ls --format '{{.Name}}') || return 1
+  for name in hub-data hub-backups hub-home brain-link brain-codex brain-claude brain-dsh brain-programs brain-workspace; do
+    if ! grep -qxF -- "$project-$name" <<< "$existing"; then
+      docker_cli volume create "$project-$name" > /dev/null || return 1
+    fi
+  done
 }
 
 own_path() {
@@ -125,6 +140,24 @@ github_token() {
   printf '%s' "$value"
 }
 
+check_target() {
+  local previous=$1 commit=$2 force=$3 token
+  if [ "$force" = --force ]; then
+    say "forcing $commit without an ancestry check"
+    return 0
+  fi
+  [ -d "$root/src" ] || return 0
+  [[ "$previous" =~ ^[0-9a-f]{40}$ ]] || return 1
+  [ "$previous" != "$commit" ] || return 0
+  token=$(github_token) || return 1
+  printf 'header = "Authorization: Bearer %s"\n' "$token" | curl --fail --silent --show-error --max-time 60 --config - \
+    --header "User-Agent: superagent2-deploy" "https://api.github.com/repos/$repository/compare/$previous...$commit?per_page=1" |
+    docker_cli run --rm -i --network none --entrypoint node "$project-hub:current" -e '
+      const comparison = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+      if (comparison.status !== "ahead") process.exit(1);
+    '
+}
+
 fetch_source() {
   local commit=$1 target=$2
   own_path "$target"
@@ -160,14 +193,26 @@ fetch_source() {
 }
 
 build_images() {
-  local source=$1 commit=$2 file
+  local source=$1 commit=$2 dir=$3 file attempt
   file="$source/deploy/compose.yaml"
   if ! parameterised "$file"; then
     say "the compose file of $commit is from before this script; building with $root/compose.yaml"
     file="$root/compose.yaml"
   fi
   say "building $project-hub:$commit and $project-brain:$commit from $source while the running version goes on"
-  SUPERAGENT2_SOURCE=$source SUPERAGENT2_TAG=$commit SUPERAGENT2_REVISION=$commit compose_with "$file" build hub brain
+  set -- build
+  for attempt in 1 2 3; do
+    if [ "$attempt" = 3 ]; then
+      say "using a fresh pnpm store for the final build"
+      set -- build --build-arg "PNPM_STORE_ID=$project-pnpm-store-${dir##*/}"
+    fi
+    say "build attempt $attempt of 3"
+    if SUPERAGENT2_SOURCE=$source SUPERAGENT2_TAG=$commit SUPERAGENT2_REVISION=$commit compose_with "$file" "$@" hub brain >> "$dir/build.log" 2>&1; then
+      return 0
+    fi
+    say "build attempt $attempt failed"
+  done
+  return 1
 }
 
 database_level() {
@@ -184,6 +229,7 @@ database_level() {
         process.exit(0);
       }
       const database = new DatabaseSync("/data/hub.sqlite");
+      database.exec("PRAGMA busy_timeout = 30000");
       const row = database.prepare("SELECT COALESCE(MAX(version), 0) AS level FROM migrations").get();
       if (mode === "backup") {
         database.exec("VACUUM INTO \x27/backup/hub.sqlite\x27");
@@ -191,6 +237,29 @@ database_level() {
       database.close();
       process.stdout.write(String(row.level));
     ' "$mode" 2> /dev/null
+}
+
+highest_migration() {
+  local image=$1
+  own_name "$image"
+  docker_cli run --rm --name "$project-database" --network none --entrypoint node "$image" -e '
+    import("/app/packages/hub/dist/migrations.js").then(({ migrations }) => {
+      process.stdout.write(String(Math.max(...migrations.map((migration) => migration.version))));
+    });
+  ' 2> /dev/null
+}
+
+adds_no_migration() {
+  local image=$1 target=$2 dir=$3 applied highest
+  applied=$(database_level "$image" "$dir" read) || applied=
+  [ "$applied" != none ] || return 1
+  highest=$(highest_migration "$target") || highest=
+  if ! [[ "$applied" =~ ^[0-9]+$ && "$highest" =~ ^[0-9]+$ ]]; then
+    say "cannot compare the migrations of the database and of the release, so the release is treated as adding one"
+    return 1
+  fi
+  say "the database is at migration $applied and the release goes up to $highest"
+  [ "$highest" -le "$applied" ]
 }
 
 restore_database() {
@@ -201,14 +270,14 @@ restore_database() {
     --entrypoint sh "$image" -c '
       set -e
       [ -s /backup/hub.sqlite ]
+      cp /backup/hub.sqlite /data/hub.sqlite.restoring
       mkdir -p /backup/replaced
       for name in hub.sqlite hub.sqlite-wal hub.sqlite-shm; do
         if [ -e "/data/$name" ]; then
           cp -p "/data/$name" "/backup/replaced/$name"
-          rm -f "/data/$name"
         fi
       done
-      cp /backup/hub.sqlite /data/hub.sqlite.restoring
+      rm -f /data/hub.sqlite-wal /data/hub.sqlite-shm
       mv /data/hub.sqlite.restoring /data/hub.sqlite
     '
 }
@@ -265,8 +334,49 @@ healthy() {
   say "the brain is linked to the hub"
 }
 
+drain_brain() {
+  local dir=${1:-} answer outcome turns remaining
+  if [ "$drain_seconds" -eq 0 ]; then
+    outcome="the wait is set to 0, so running brain turns were not waited for"
+  elif ! hub_answers ""; then
+    outcome="the hub does not answer, so running brain turns could not report and were not waited for"
+  else
+    draining=yes
+    say "drain: the brain starts no new turn; waiting up to ${drain_seconds}s for the running ones to end"
+    if answer=$(docker_cli exec "$project-brain" node dist/drain-cli.js "$drain_seconds" 2>&1) &&
+      [[ "$answer" =~ turns=([0-9]+)\ remaining=([0-9]+) ]]; then
+      turns=${BASH_REMATCH[1]} remaining=${BASH_REMATCH[2]}
+      if [ "$remaining" -eq 0 ]; then
+        outcome="waited for $turns running brain turn(s), and none is still running"
+      else
+        outcome="waited ${drain_seconds}s for $turns running brain turn(s); the wait ran out with $remaining still running"
+      fi
+    else
+      outcome="the brain could not be asked to wait for its running turns: $(tail -n 1 <<< "$answer")"
+    fi
+  fi
+  say "drain: $outcome"
+  [ -z "$dir" ] || record_set "$dir" drain "$outcome"
+}
+
+resume_brain() {
+  docker_cli exec "$project-brain" node dist/drain-cli.js resume > /dev/null 2>&1 || true
+}
+
+stop_services() {
+  drain_brain "${1:-}"
+  services_stopped=yes
+  stopped_since=${stopped_since:-$SECONDS}
+  stopped_until=
+  if ! compose stop brain hub; then
+    resume_brain
+    return 1
+  fi
+}
+
 start_services() {
-  local expected=$1 services service running
+  local expected=$1 services service running attempt missing
+  ensure_volumes || return 1
   services=$(compose config --services) || return 1
   for service in $services; do
     case "$service" in hub | brain) continue ;; esac
@@ -284,60 +394,95 @@ start_services() {
     return 1
   fi
   say "the brain is linked to the hub"
-  running=$(compose ps --services --status running) || return 1
-  for service in $services; do
-    if ! printf '%s\n' "$running" | grep -qxF -- "$service"; then
-      say "the service $service is not running"
-      return 1
+  for attempt in 1 2 3; do
+    missing=
+    if running=$(compose ps --services --status running); then
+      for service in $services; do
+        if ! grep -qxF -- "$service" <<< "$running"; then
+          missing="the service $service is not running"
+          break
+        fi
+      done
+      [ -n "$missing" ] || return 0
+    else
+      missing="Compose could not list the running services"
     fi
+    say "service check $attempt of 3: $missing"
+    [ "$attempt" = 3 ] || sleep 2
   done
+  return 1
 }
 
 start_installed_services() {
   local expected=$1
   if grep -qE '^[[:space:]]*start-services\)' "$root/deploy.sh"; then
-    bash "$root/deploy.sh" start-services "$expected"
+    bash "$root/deploy.sh" start-services "$expected" || return 1
   else
     say "the installed deploy.sh has no start-services entry point; using this script to start it"
-    start_services "$expected"
+    start_services "$expected" || return 1
   fi
+  stopped_until=$SECONDS
 }
 
 record_set() {
-  local file="$1/state" key=$2 value
-  value=$(printf '%s' "$3" | tr '\n\r\t' '   ')
+  local file="$1/state" key=$2 value=$3 line
   {
-    grep -v "^$key=" "$file" 2> /dev/null || true
-    printf '%s=%s\n' "$key" "$value"
+    while IFS= read -r line; do
+      [[ "$line" = "$key="* ]] || printf '%s\n' "$line"
+    done < "$file"
+    printf '%s=%s\n' "$key" "${value//[$'\n\r\t']/ }"
   } > "$file.next"
   mv "$file.next" "$file"
 }
 
 record_get() {
+  local line
   [ -f "$1/state" ] || return 0
-  sed -n "s/^$2=//p" "$1/state" | tail -n 1
-}
-
-release_alive() {
-  local pid
-  pid=$(record_get "$1" pid)
-  [ -n "$pid" ] || return 0
-  [ -r "/proc/$pid/cmdline" ] && tr '\0' ' ' < "/proc/$pid/cmdline" | grep -q 'run-release'
-}
-
-running_release() {
-  local dir
-  for dir in "$root"/releases/*; do
-    [ -d "$dir" ] || continue
-    if [ "$(record_get "$dir" state)" = running ] && release_alive "$dir"; then
-      basename -- "$dir"
+  while IFS= read -r line; do
+    if [[ "$line" = "$2="* ]]; then
+      printf '%s\n' "${line#*=}"
       return 0
     fi
-  done
+  done < "$1/state"
+}
+
+lock="$root/.deploy.lock"
+
+unlock_deployment() {
+  rmdir "$lock"
+}
+
+lock_deployment() {
+  mkdir "$lock" 2> /dev/null || fail "another release or rollback holds $lock"
+  trap unlock_deployment EXIT
+}
+
+release_result() {
+  local state=$1
+  case "$state" in
+    succeeded) return 0 ;;
+    unchanged) return 10 ;;
+    rolled-back) return 11 ;;
+    unrecovered) return 12 ;;
+    *) fail "unknown release state $state" ;;
+  esac
+}
+
+report_stopped_time() {
+  local dir=$1 seconds
+  [ -n "${stopped_since:-}" ] || return 0
+  if [ -n "${stopped_until:-}" ]; then
+    seconds=$((stopped_until - stopped_since))
+    record_set "$dir" stopped_seconds "$seconds"
+    say "the hub and brain were stopped for $seconds s"
+  else
+    say "the hub and brain were told to stop $((SECONDS - stopped_since)) s ago and have not passed their checks since"
+  fi
 }
 
 finish() {
   local dir=$1 result=$2 reason=$3
+  report_stopped_time "$dir"
   record_set "$dir" reason "$reason"
   record_set "$dir" ended "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   record_set "$dir" step done
@@ -346,22 +491,26 @@ finish() {
 }
 
 prune() {
-  local keep=0 dir name
+  local keep=0 dir name current previous state pinned=
+  current=$(revision_of "$root/src")
+  previous=$(revision_of "$root/src.previous")
   if [ -d "$root/releases" ]; then
     for name in $(ls -1t "$root/releases"); do
       dir="$root/releases/$name"
       [ -d "$dir" ] || continue
-      if [ "$(record_get "$dir" state)" = running ]; then
-        continue
+      state=$(record_get "$dir" state)
+      [ "$state" != running ] || continue
+      if [ -z "$pinned" ] && { [ "$state" = succeeded ] || [ "$state" = unrecovered ]; } &&
+        [ "$(record_get "$dir" commit)" = "$current" ] && [ -s "$dir/hub.sqlite" ]; then
+        pinned=$dir
       fi
       keep=$((keep + 1))
+      [ "$dir" != "$pinned" ] || continue
       [ "$keep" -gt "$releases_kept" ] || continue
       remove_tree "$dir"
     done
   fi
-  local current previous image tag
-  current=$(revision_of "$root/src")
-  previous=$(revision_of "$root/src.previous")
+  local image tag
   for image in "$project-hub" "$project-brain"; do
     own_name "$image"
     for tag in $(docker_cli image ls --format '{{.Tag}}' "$image" 2> /dev/null || true); do
@@ -372,7 +521,9 @@ prune() {
 }
 
 start_running() {
-  start_services "" || true
+  if start_services ""; then
+    stopped_until=$SECONDS
+  fi
 }
 
 install_deploy_files() {
@@ -402,28 +553,50 @@ restore_deploy_files() {
   fi
 }
 
+restore_needed() {
+  local before=$1 after=$2 kind=$3 mode=$4
+  [ -n "$before" ] && [ "$before" != none ] || return 1
+  if [ -z "$after" ]; then
+    [ "$kind" != live ] || [ "$mode" = confirmed ]
+    return
+  fi
+  [ "$after" = none ] || [ "$after" -gt "$before" ]
+}
+
 go_back() {
-  local dir=$1 commit=$2 previous=$3 why=$4 image
+  local dir=$1 previous=$2 why=$3 mode=$4 image
   record_set "$dir" step rollback
   say "going back to ${previous:-the previous version}: $why"
   for image in "$project-hub" "$project-brain"; do
     docker_cli image inspect "$image:previous" > /dev/null 2>&1 || {
-      finish "$dir" failed "$why There are no previous images to go back to, so nothing was rolled back."
+      finish "$dir" unrecovered "$why There are no previous images to go back to, so nothing was rolled back."
       return 0
     }
   done
-  compose stop brain hub || true
-  local before after database
+  if ! stop_services "$dir"; then
+    finish "$dir" unrecovered "$why Could not stop both services safely."
+    return 0
+  fi
+  local before after database kind taken="just before the switch"
   before=$(record_get "$dir" backup_level)
+  kind=$(record_get "$dir" backup_kind)
+  [ "$kind" != live ] || taken="while the old hub ran"
   after=$(database_level "$project-hub:previous" "$dir" read || true)
-  if [ -n "$before" ] && [ "$before" != none ] && { [ -z "$after" ] || [ "$after" = none ] || [ "$after" -gt "$before" ]; }; then
+  if restore_needed "$before" "$after" "$kind" "$mode"; then
+    if [ "$mode" = manual ] || [ ! -s "$dir/hub.sqlite" ] || { [ "$kind" = live ] && [ "$mode" != confirmed ]; }; then
+      start_running
+      finish "$dir" unrecovered "$why Cannot restore without a backup and permission to discard newer data."
+      return 0
+    fi
     if restore_database "$project-hub:previous" "$dir"; then
-      database="The database was restored from the backup taken just before the switch (migration $before), because the new hub had left it at ${after:-an unreadable state}; the replaced files are kept in $dir/replaced."
+      database="The database was restored from the backup taken $taken (migration $before), because the new hub had left it at ${after:-an unreadable state}; the replaced files are kept in $dir/replaced."
     else
-      database="The database could not be restored from $dir/hub.sqlite."
+      start_running
+      finish "$dir" unrecovered "$why The database could not be restored from $dir/hub.sqlite."
+      return 0
     fi
   else
-    database="The database was kept as it was, since the new hub added no migration to it."
+    database="The database was kept as it was, since the release added no migration to it."
   fi
   say "$database"
   for image in "$project-hub" "$project-brain"; do
@@ -444,9 +617,14 @@ go_back() {
 }
 
 release() {
-  local dir=$1 commit=$2 previous level image
+  local dir=$1 commit=$2 previous level image kind=stopped how="with the hub stopped"
   previous=$(revision_of "$root/src")
   record_set "$dir" previous "$previous"
+  record_set "$dir" step compare
+  if ! check_target "$previous" "$commit" "$(record_get "$dir" force)"; then
+    finish "$dir" unchanged "Cannot verify that $commit descends from $previous. Refusing the release without --force."
+    return 0
+  fi
   record_set "$dir" step fetch
   if ! fetch_source "$commit" "$root/src.next"; then
     remove_tree "$root/src.next"
@@ -454,33 +632,59 @@ release() {
     return 0
   fi
   record_set "$dir" step build
-  if ! build_images "$root/src.next" "$commit" >> "$dir/build.log" 2>&1; then
+  if ! build_images "$root/src.next" "$commit" "$dir"; then
     tail -n 30 "$dir/build.log" >&2 || true
     remove_tree "$root/src.next"
     finish "$dir" unchanged "The images of $commit could not be built (see $dir/build.log); the running version was not touched."
     return 0
   fi
   say "built the images of $commit"
+  if ! ensure_volumes; then
+    finish "$dir" unchanged "Could not prepare the instance volumes before stopping services."
+    return 0
+  fi
   record_set "$dir" step backup
-  say "stopping $project-hub and $project-brain to back up the hub's database"
-  compose stop brain hub || true
   if docker_cli image inspect "$project-hub:current" > /dev/null 2>&1; then
     image="$project-hub:current"
   else
     image="$project-hub:$commit"
   fi
-  if ! docker_cli volume inspect "$project-hub-data" > /dev/null 2>&1; then
-    level=none
-  elif ! level=$(database_level "$image" "$dir" backup); then
-    say "the database could not be backed up; starting the running version again"
-    start_running
+  if adds_no_migration "$image" "$project-hub:$commit" "$dir"; then
+    kind=live
+    how="while the hub ran"
+    say "the release adds no migration; backing up the hub's database while it runs"
+  else
+    say "stopping $project-hub and $project-brain to back up the hub's database"
+    if ! stop_services "$dir"; then
+      start_running
+      finish "$dir" unchanged "Could not stop both services for backup. Nothing was switched."
+      return 0
+    fi
+  fi
+  record_set "$dir" backup_kind "$kind"
+  record_set "$dir" backup_time "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  if ! level=$(database_level "$image" "$dir" backup); then
     remove_tree "$root/src.next"
-    finish "$dir" unchanged "The hub's database could not be backed up, so nothing was switched; the running version was started again."
+    if [ "$kind" = live ]; then
+      finish "$dir" unchanged "The hub's database could not be backed up, so nothing was switched; the running version was not touched."
+    else
+      say "the database could not be backed up; starting the running version again"
+      start_running
+      finish "$dir" unchanged "The hub's database could not be backed up, so nothing was switched; the running version was started again."
+    fi
     return 0
   fi
   [ ! -f "$dir/hub.sqlite" ] || chmod 0600 "$dir/hub.sqlite"
   record_set "$dir" backup_level "$level"
   say "backed up the hub's database at migration $level to $dir/hub.sqlite"
+  if [ "$kind" = live ]; then
+    say "stopping $project-hub and $project-brain to switch"
+    if ! stop_services "$dir"; then
+      start_running
+      finish "$dir" unchanged "Could not stop both services for the switch. Nothing was switched."
+      return 0
+    fi
+  fi
   record_set "$dir" step switch
   for image in "$project-hub" "$project-brain"; do
     own_name "$image"
@@ -494,36 +698,79 @@ release() {
     mv "$root/src" "$root/src.previous"
   fi
   mv "$root/src.next" "$root/src"
+  record_set "$dir" switched yes
   install_deploy_files "$root/src"
   say "starting $project-hub and $project-brain at $commit"
   record_set "$dir" step health
   if start_installed_services "$commit"; then
-    finish "$dir" succeeded "The hub at $commit answers its health check on 127.0.0.1:$hub_port and the brain is linked to it. The hub's database was backed up at migration $level before the switch."
+    finish "$dir" succeeded "The hub at $commit answers its health check on 127.0.0.1:$hub_port and the brain is linked to it. The hub's database was backed up at migration $level $how, before the switch."
     return 0
   fi
-  go_back "$dir" "$commit" "$previous" "The new version $commit did not come up with all its services running and its hub and brain healthy."
+  go_back "$dir" "$previous" "The new version $commit did not come up with all its services running and its hub and brain healthy." automatic
 }
 
 run_release() {
   local dir=$1
   own_path "$dir"
-  record_set "$dir" pid "$$"
-  trap stopped_release EXIT
+  [ "$dir" = "$root/releases/$(cat "$root/latest-release")" ] && [ -d "$lock" ] &&
+    [ "$(record_get "$dir" state)" = running ] && mkdir "$dir/started" || fail "not a pending release"
   release_dir=$dir
-  set +e
+  trap stopped_release EXIT
+  trap 'exit 143' TERM
+  record_set "$dir" pid "$$"
   release "$dir" "$(record_get "$dir" commit)"
-  set -e
   prune || true
 }
 
 stopped_release() {
-  local dir=${release_dir:-}
-  [ -n "$dir" ] || return 0
-  [ "$(record_get "$dir" state)" = running ] || return 0
-  case "$(record_get "$dir" step)" in
-    fetch | build | backup) finish "$dir" unchanged "The release script stopped unexpectedly at step $(record_get "$dir" step), before anything was switched; see $dir/log." ;;
-    *) finish "$dir" unrecovered "The release script stopped unexpectedly at step $(record_get "$dir" step); see $dir/log." ;;
-  esac
+  trap '' TERM
+  set +e
+  local dir=$release_dir step result reason
+  if [ "$(record_get "$dir" state)" = running ]; then
+    step=$(record_get "$dir" step)
+    reason="The release script stopped unexpectedly at step $step."
+    case "$step" in
+      start | compare | fetch | build | backup) result=unchanged ;;
+      *) result=unrecovered ;;
+    esac
+    [ "${draining:-}" != yes ] || resume_brain
+    if [ "${services_stopped:-}" = yes ]; then
+      say "attempting to restart the current images after interruption"
+      if start_services ""; then
+        stopped_until=$SECONDS
+        reason="$reason Restarted the current images and verified health."
+      else
+        reason="$reason Tried to restart the current images but could not verify health."
+      fi
+    fi
+    finish "$dir" "$result" "$reason See $dir/log."
+  fi
+  if [ -s "$dir/result" ]; then
+    unlock_deployment
+    return
+  fi
+  record_get "$dir" state > "$dir/result.next"
+  unlock_deployment
+  mv "$dir/result.next" "$dir/result"
+}
+
+step_wait() {
+  [ "$#" -eq 1 ] && [[ "$1" =~ ^manual-[0-9]+-[a-f0-9]+-[0-9]+$ ]] || fail "wait takes a release id"
+  local dir="$root/releases/$1" line pid
+  [ -f "$dir/log" ] && [ -f "$dir/state" ] || fail "no release $1"
+  exec 3< "$dir/log"
+  while [ ! -s "$dir/result" ]; do
+    while IFS= read -r line <&3; do printf '%s\n' "$line" >&2; done
+    pid=$(record_get "$dir" pid)
+    pid=${pid:-${launcher_pid:-}}
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2> /dev/null && [ ! -s "$dir/result" ]; then
+      fail "release $1 stopped without a result; inspect $dir"
+    fi
+    sleep 1
+  done
+  while IFS= read -r line <&3; do printf '%s\n' "$line" >&2; done
+  exec 3<&-
+  release_result "$(cat "$dir/result")"
 }
 
 new_record() {
@@ -538,45 +785,72 @@ new_record() {
   record_set "$dir" started "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   record_set "$dir" step start
   record_set "$dir" state running
+  printf '%s\n' "$id" > "$root/latest-release.next"
+  mv "$root/latest-release.next" "$root/latest-release"
 }
 
 step_release() {
-  [ "$#" -eq 1 ] || fail "release takes a commit"
+  [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --force ]; } || fail "release takes <commit> [--force]"
   valid_commit "$1"
-  local busy dir
-  busy=$(running_release)
-  [ -z "$busy" ] || fail "release $busy is still running"
-  dir="$root/releases/manual-$(date -u +%Y%m%d%H%M%S)-${1:0:12}"
-  new_record "$dir" "$(basename -- "$dir")" "$1"
+  lock_deployment
+  local id dir launcher_pid
+  id="manual-$(date -u +%Y%m%d%H%M%S)-${1:0:12}-$$"
+  dir="$root/releases/$id"
+  new_record "$dir" "$id" "$1"
+  record_set "$dir" force "${2:-}"
   install -m 0700 "$script" "$dir/deploy.sh"
-  say "releasing $1 in the foreground; the record is $dir"
-  SUPERAGENT2_ROOT=$root bash "$dir/deploy.sh" run-release "$dir" 2>&1 | tee "$dir/log" >&2
-  say "result: $(record_get "$dir" state): $(record_get "$dir" reason)"
-  [ "$(record_get "$dir" state)" = succeeded ]
+  : > "$dir/log"
+  trap '' HUP
+  trap - EXIT
+  (
+    if command -v setsid > /dev/null; then
+      exec setsid bash "$dir/deploy.sh" run-release "$dir"
+    fi
+    exec bash "$dir/deploy.sh" run-release "$dir"
+  ) < /dev/null >> "$dir/log" 2>&1 &
+  launcher_pid=$!
+  trap - HUP
+  say "releasing $1 as $id; reconnect with deploy.sh wait $id"
+  step_wait "$id"
 }
 
 step_rollback() {
-  [ -d "$root/src.previous" ] || fail "there is no $root/src.previous to go back to"
-  local current dir found=
+  [ "$#" -eq 0 ] || { [ "$#" -eq 1 ] && [ "$1" = --discard-newer-data ]; } || fail "rollback takes [--discard-newer-data]"
+  lock_deployment
+  local id dir current previous before after backup_time mode=manual
+  [ -s "$root/latest-release" ] || fail "no verified release record to roll back"
+  read -r id < "$root/latest-release"
+  dir="$root/releases/$id"
+  own_path "$dir"
+  case "$(record_get "$dir" state)" in
+    unchanged | rolled-back | succeeded) say "nothing needs rolling back after $id"; return 0 ;;
+    unrecovered) ;;
+    *) fail "no unrecovered release to roll back" ;;
+  esac
   current=$(revision_of "$root/src")
-  for dir in $(ls -1td "$root"/releases/* 2> /dev/null || true); do
-    if [ "$(record_get "$dir" commit)" = "$current" ] && [ "$(record_get "$dir" state)" = succeeded ]; then
-      found=$dir
-      break
-    fi
-  done
-  dir="$root/releases/manual-$(date -u +%Y%m%d%H%M%S)-rollback"
-  new_record "$dir" "$(basename -- "$dir")" "$current"
-  if [ -n "$found" ] && [ -s "$found/hub.sqlite" ]; then
-    cp -p "$found/hub.sqlite" "$dir/hub.sqlite"
-    record_set "$dir" backup_level "$(record_get "$found" backup_level)"
-    say "the backup taken before $current was switched in is $found/hub.sqlite"
-  else
-    say "no backup taken before $current was switched in was found; the database is kept as it is"
+  previous=$(revision_of "$root/src.previous")
+  [ "$(record_get "$dir" switched)" = yes ] && [ -n "$current" ] && [ "$current" = "$(record_get "$dir" commit)" ] &&
+    [ -n "$previous" ] && [ "$previous" = "$(record_get "$dir" previous)" ] || fail "cannot verify the switch or the previous version"
+  if hub_answers "$current" && brain_linked; then
+    say "the running version is healthy; nothing needs rolling back"
+    return 0
   fi
-  record_set "$dir" pid "$$"
-  go_back "$dir" "$current" "$(revision_of "$root/src.previous")" "Went back by hand from $current."
-  say "result: $(record_get "$dir" state): $(record_get "$dir" reason)"
+  before=$(record_get "$dir" backup_level)
+  backup_time=$(record_get "$dir" backup_time)
+  [[ "$before" =~ ^[0-9]+$ ]] && [ -n "$backup_time" ] || fail "cannot verify the pre-switch migration level and backup time"
+  after=$(database_level "$project-hub:current" "$dir" read || true)
+  if ! [[ "$after" =~ ^[0-9]+$ ]] || [ "$after" -gt "$before" ]; then
+    [ -s "$dir/hub.sqlite" ] || fail "no backup for $id at migration $before; refusing rollback"
+    say "restoring the backup taken at $backup_time will discard all writes from $backup_time through $(date -u +%Y-%m-%dT%H:%M:%SZ) and until services stop"
+    [ "${1:-}" = --discard-newer-data ] || fail "rollback requires --discard-newer-data"
+    mode=confirmed
+  fi
+  release_dir=$dir
+  trap stopped_release EXIT
+  trap 'exit 143' TERM
+  record_set "$dir" state running
+  go_back "$dir" "$previous" "Manual rollback from $current." "$mode"
+  [ "$(record_get "$dir" state)" = rolled-back ]
 }
 
 copy_value() {
@@ -671,6 +945,7 @@ step_codex_login() {
   own_name "$project-brain-codex"
   say "about to copy the Codex login (auth.json only) from volume $old_codex_volume, mounted read-only, into volume $project-brain-codex"
   docker_cli volume inspect "$old_codex_volume" > /dev/null || fail "volume $old_codex_volume does not exist"
+  ensure_volumes
   compose run --rm --no-deps --name "$project-codex-login-copy" \
     --volume "$old_codex_volume:/old:ro" \
     --entrypoint bash brain -c '
@@ -690,6 +965,7 @@ step_codex_login() {
 step_up() {
   say "about to start $project-hub and $project-brain, the hub on 127.0.0.1:$hub_port"
   mkdir -p "$root/projects"
+  ensure_volumes
   compose up -d hub brain
 }
 
@@ -719,15 +995,16 @@ step_deauthorize() {
 
 step_stop() {
   say "about to stop $project-hub and $project-brain, keeping their containers, volumes and images"
-  compose stop brain hub
+  stop_services || fail "could not stop both services"
 }
 
 step_status() {
   compose --profile tunnel ps -a
   say "running: $(revision_of "$root/src") (before it: $(revision_of "$root/src.previous"))"
-  local dir
-  for dir in $(ls -1td "$root"/releases/* 2> /dev/null | head -n "$releases_kept" || true); do
-    say "release $(basename -- "$dir"): $(record_get "$dir" state) at step $(record_get "$dir" step): $(record_get "$dir" reason)"
+  local dir id
+  for id in $(ls -1t "$root/releases" 2> /dev/null | head -n "$releases_kept" || true); do
+    dir="$root/releases/$id"
+    say "release $id: $(record_get "$dir" state) at step $(record_get "$dir" step): $(record_get "$dir" reason)"
   done
 }
 
@@ -755,9 +1032,12 @@ usage() {
   cat >&2 << 'USAGE'
 usage: bash /share/Container/<instance>/deploy.sh <step> [arguments]
 a release, run on the NAS by a person or by a worker over their own sign-in:
-  release <commit>         fetch, build while the old version runs, back up the database, switch, check, and go back on failure
-  rollback                 go back to the previous version, restoring the database backed up before the current one
+  release <commit> [--force]  fetch, build while the old version runs, back up the database, switch, check, and go back on failure
+  wait <id>                follow the release log and return its original exit code
+  rollback [--discard-newer-data]  recover an unrecovered switch
   status                   the containers, the running commit and the latest releases
+release, rollback and stop first wait for running brain turns, up to 300 seconds;
+set SUPERAGENT2_DRAIN_SECONDS, or DRAIN_SECONDS in instance.env, to change that (0 does not wait)
 first deployment and upkeep:
   secrets, codex-login, up, health, stop, takeover, giveback
   deauthorize              remove the key an earlier version let the hub sign in to the NAS host with
@@ -772,7 +1052,8 @@ main() {
   [ "$#" -gt 0 ] && shift
   case "$step" in
     release) step_release "$@" ;;
-    rollback) step_rollback ;;
+    wait) step_wait "$@" ;;
+    rollback) step_rollback "$@" ;;
     status) step_status ;;
     run-release) run_release "$@" ;;
     start-services) [ "$#" -eq 1 ] || fail "start-services takes an expected commit"; start_services "$1" ;;

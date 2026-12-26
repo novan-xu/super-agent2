@@ -73,6 +73,21 @@ it("may reload again for a later build", async () => {
   expect(reload).toHaveBeenCalledTimes(2);
 });
 
+it("offers a manual reload when another pane holds a draft and a chunk is gone", async () => {
+  const draft = document.createElement("textarea");
+  draft.value = "Unsent message";
+  document.body.append(draft);
+  try {
+    const { open } = await loadPage();
+    const host = await open(gone);
+    expect(reload).not.toHaveBeenCalled();
+    expect(host.querySelector("[role=alert] button")).not.toBeNull();
+    expect(draft.value).toBe("Unsent message");
+  } finally {
+    draft.remove();
+  }
+});
+
 it("does not reload while offline", async () => {
   vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
   const { open } = await loadPage();

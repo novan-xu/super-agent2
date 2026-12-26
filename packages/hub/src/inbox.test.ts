@@ -110,7 +110,7 @@ describe("inbox", () => {
     const topic = hub.conversations.list().find((item) => item.title === "shortcut")!;
     expect(hub.conversations.entries(topic.id)).toEqual([expect.objectContaining({ id: entry.id, kind: "notice", source: "shortcut", text: "Report\n\nhello\n\nhttps://example.com" })]);
     expect(hub.conversations.topics.recent(topic.id, Number.MAX_SAFE_INTEGER, 10).messages).toEqual([expect.objectContaining({ id: entry.id, preview: "[shortcut] Report" })]);
-    expect(hub.conversations.topics.search("hello", topic.id, Number.MAX_SAFE_INTEGER, 10).messages).toEqual([expect.objectContaining({ id: entry.id })]);
+    expect((await hub.conversations.topics.search("hello", topic.id, Number.MAX_SAFE_INTEGER, 10)).messages).toEqual([expect.objectContaining({ id: entry.id })]);
     expect(hub.database.connection.prepare("SELECT count(*) AS n FROM turns").get()?.["n"]).toBe(0);
     await hub.push?.idle();
     expect(JSON.parse(receivePush(device, pushes[0]!))).toMatchObject({ title: "shortcut", body: "hello", url: `/conversations/${topic.id}?scope=daily` });
@@ -375,7 +375,7 @@ describe("inbox MCP transfers", () => {
       const { result } = await response.json() as { result: { tools: { name: string }[] } };
       return result.tools.map(({ name }) => name);
     };
-    expect(await list(background.turn)).not.toContain("transfer_read");
+    expect(await list(background.turn)).toContain("transfer_read");
     expect(await requestBrainTool(hub, "transfer_lookup", lookup)).toHaveProperty("isError", true);
     expect(await requestBrainTool(hub, "transfer_read", read, background)).toHaveProperty("isError", true);
     brain.receive({ type: "turn.finished", ...background, outcome: "completed", reason: null });

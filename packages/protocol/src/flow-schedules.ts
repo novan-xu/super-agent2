@@ -51,7 +51,7 @@ export function scheduleOfDefinition(definition: FlowDefinition, project: string
   return {
     title: definition.title,
     ...(output?.kind === "output" && output.destination.type === "lark" ? { lark: { title: output.destination.title, channel: output.destination.channel } } : {}),
-    instruction: step.prompt.slice(0, 12_000),
+    instruction: step.prompt,
     ...(repository === undefined ? {} : { repository }),
     ...(step.machine === undefined ? {} : { machine: step.machine }),
     recurrence,

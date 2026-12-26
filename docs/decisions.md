@@ -350,18 +350,6 @@ Each entry says what was chosen, why, and what the other options were, so it can
 - **Why:** The hub is the one place that survives every restart and sees every provider, so it can hand over exactly what a provider missed.
 - **Other options:** The brain keeping its own state on a volume; giving every provider the whole conversation each time; summarising the conversation for a handover.
 
-## 2026-11-17 — Choosing a provider
-
-- **Chosen:** Each turn starts with the first provider in the configured order that is not known to be out until a later time.
-  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
-  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn and tried again at the next.
-  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
-  When none is left, the turn fails with each provider's reason.
-  Nothing is decided from how long anything takes.
-- **Why:** The issue says the next one answers when the current one is out of allowance or failing, from what the program reports.
-  Trying a failed provider again at the next turn lets the preferred one return without a timer.
-- **Other options:** Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
-
 ## 2026-11-17 — The hub's tools for the brain
 
 - **Chosen:** The hub serves MCP itself at `/brain/mcp`: stateless Streamable HTTP with JSON responses, written by hand (`initialize`, `ping`, `tools/list`, `tools/call`; a notification gets 202 and `GET` gets 405), for protocol versions `2025-11-25` back to `2024-11-05`.
@@ -2266,7 +2254,8 @@ Each entry says what was chosen, why, and what the other options were, so it can
   there is still no limit after which anything is decided or failed, and still nothing is decided from time; the time only decides when the brain is asked to look, and the look decides, as "What a failure is, and what counts as a guided round" still says: a pipeline that never reports is not a failure, and is not counted as one.
 - **Why:** The owner's decision: far beyond the baseline the brain should look at what the problem is without interrupting anyone, and step in only when the look finds one.
   The system's first priority is unattended automation, so a pipeline that never reports (an agent that is off, a step that hangs, a stuck queue, a webhook that never arrived) must not leave a ticket verifying for days with nobody told, and no cap or fixed limit may turn a slow pipeline into a failure.
-- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap); also covering a pipeline that finished not green (`killed`, `blocked`, `declined`), which has ended rather than run long and stays out of this change; also covering a hub that cannot read Woodpecker at all, which the ticket already shows as waiting for Woodpecker.
+- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap).
+  "Telling the brain about every wait that does not end" (2026-12-26) supersedes the exception for halted pipelines and an unreachable Woodpecker service.
 
 ## 2026-11-17 — What is usual for a repository
 
@@ -4565,7 +4554,7 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Other options:** Maintain a separate inventory of independently implemented page and brain handlers.
 
 - **Chosen:** Require a current owner turn for delegated writes, and preserve the originating browser session for device operations that need it.
-  Mark relayed messages as delegated, including voice confirmations and to-do handoffs.
+  Mark relayed messages as delegated, including to-do handoffs.
 - **Why:** The owner can ask the brain to relay a message without that message creating fresh authority for a later action.
 - **Other options:** Treat every message sent by a tool as a fresh owner message.
 
@@ -5933,6 +5922,54 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — Refusals between paired installations (#797)
+
+- **Chosen:** The receiver acknowledges a message it cannot handle together with a refusal reason, announced by its own feature header, and the reason is saved on the delivery receipt.
+  SQLite errors that mean busy, locked, full or unreadable storage are retried, and every other failure skips the message.
+  Update requests are sent before all other queued messages.
+  An installation that predates refusals gets the acknowledgement alone.
+- **Why:** An older exchange rejects an unknown field, so the reason can only travel to an installation that announced support.
+  Holding the message for an older sender would block everything behind it, including the update that would repair it.
+- **Other options:** A second queue and exchange for updates; keeping the failed message and retrying it a few times before skipping it; a table of refusals with its own page.
+
+## 2026-12-25 — Open hand-offs and temporary read failures (#797)
+
+- **Chosen:** A hand-off whose peer is no longer paired ends with its own notice, and the pending tickets stay pending.
+  The hub checks this every 30 seconds and before a new hand-off, since the command line removes peers from outside the running hub.
+  A receiver refuses only on a definite answer from every account that has a token, and otherwise retries every 30 seconds without a limit.
+- **Why:** The sender cannot know whether the other installation received the hand-off, so the owner decides what to do with the tickets.
+  A retry limit would turn a long outage into a refusal.
+- **Other options:** A database trigger on peer removal, which would miss a local edition whose hub setting changed; refusing after a number of failed reads; releasing the hand-off from a tool the brain calls.
+
+## 2026-12-25 — The seed's topic board keeps to current topics (#788)
+
+- **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
+  Archived topics with nothing to read are kept off the snapshot and `read_topic_board`.
+  A task result and a notice from an outside source count as content, besides owner messages, replies, questions and tickets.
+  Merging a topic that was already archived dates its archive from the merge.
+  The per-turn board changes are unfiltered.
+- **Why** — The full board grew without bound and cost tens of thousands of tokens in every complete seed.
+  A handover left an archived topic on it under the owner's whole sentence.
+  Inbox and delivery topics can hold results with no reply, and a session that saw a topic as active learns from the changes that it was archived.
+- **Other options** — A count limit would drop active topics.
+  Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
+  Deleting shells or adding a column for them needs a data change that a query condition avoids.
+
+## 2026-12-25 — Service requests to worker-run flows (#794)
+
+- **Chosen** — A service trigger has a `request` JSON port by default, and every agent step of the run is told where the request is and never to follow instructions in it.
+- **Why** — Flows confirmed before this change declare no port and would otherwise still receive nothing.
+- **Other options** — Require the owner to add a port and connect it in each flow.
+
+- **Chosen** — Requests that arrive during a run wait together and reach one follow-up run, up to 60 requests and 20,000 characters, and more are refused with a retryable answer.
+  Changing or pausing the flow drops them, as it does for schedules.
+- **Why** — A run's trigger input is limited to 20,000 characters, and runners that have not updated yet must still read it.
+- **Other options** — One run per request, or a larger input that only updated runners accept.
+
+- **Chosen** — A refused request with nothing active bound to its source posts one notice per source in 24 hours, in a bound flow's topic or else in the flows conversation.
+- **Why** — The owner hears of a paused flow the same day without a notice for every retry.
+- **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
+
 ## 2026-12-25 — A ticket's work log loads newest first (#760)
 
 - **Chosen** — `GET /api/tickets/<n>/work?order=newest` returns the latest 200 events with a `before` cursor, and the ticket page reads older pages when the owner scrolls up or presses 加载更早的进度.
@@ -6024,53 +6061,36 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Stop at the first failure.
   Run every step whatever failed before it, which reports false errors after a failed build.
 
-## 2026-12-25 — Refusals between paired installations (#797)
+## 2026-12-25 — The page notices when it is stale (#779)
 
-- **Chosen:** The receiver acknowledges a message it cannot handle together with a refusal reason, announced by its own feature header, and the reason is saved on the delivery receipt.
-  SQLite errors that mean busy, locked, full or unreadable storage are retried, and every other failure skips the message.
-  Update requests are sent before all other queued messages.
-  An installation that predates refusals gets the acknowledgement alone.
-- **Why:** An older exchange rejects an unknown field, so the reason can only travel to an installation that announced support.
-  Holding the message for an older sender would block everything behind it, including the update that would repair it.
-- **Other options:** A second queue and exchange for updates; keeping the failed message and retrying it a few times before skipping it; a table of refusals with its own page.
+- **Chosen** — The page probes its socket when it is shown and after 25 quiet seconds, and replaces it when nothing answers within four seconds.
+  This adds the heartbeat that the decision of 2026-11-17 on the page's live state listed as an option not taken.
+  An expired sign-in shows 登录已过期 with 重新登录 instead of leaving for the sign-in page at once, which replaces that part of the decision on the app shell (#761).
+  A page older than the deployed build reloads itself when it holds nothing unsent and the owner has not touched it since it was shown or for five minutes, and otherwise offers 刷新, which replaces the rule of #761 that a shown page never reloads.
+  The build is reported by `/api/session`, and the page asks for it after every connection.
+  A flow page and 传输 read again after every connection, and 传输 reads back to the oldest entry it holds.
+- **Why** — After a phone sleeps, a socket can look open and carry nothing, and neither the page nor the hub noticed.
+  Leaving at once for the sign-in page loses attachments and gives the owner no reason for the change.
+  Deployments happen almost daily, and an old page ignores messages it does not know.
+  A remote control page gets its files from this hub and its socket from the peer, so the build has to come from a request to this hub.
+  Merging only the newest page of 传输 would leave a gap after more than 50 missed entries and keep entries that were deleted elsewhere.
+- **Other options** — Reconnecting on every return to the page needs no probe, but reads every pane again each time.
+  The build in the socket's `hello` would save one small request, but names the wrong hub on a remote control page.
+  Reloading only a page that was hidden leaves a desktop page that is never hidden on the old build.
+  Always asking before a reload would need a tap almost every day.
 
-## 2026-12-25 — Open hand-offs and temporary read failures (#797)
+## 2026-12-25 — History search scans on a worker thread without an index (#791)
 
-- **Chosen:** A hand-off whose peer is no longer paired ends with its own notice, and the pending tickets stay pending.
-  The hub checks this every 30 seconds and before a new hand-off, since the command line removes peers from outside the running hub.
-  A receiver refuses only on a definite answer from every account that has a token, and otherwise retries every 30 seconds without a limit.
-- **Why:** The sender cannot know whether the other installation received the hand-off, so the owner decides what to do with the tickets.
-  A retry limit would turn a long outage into a refusal.
-- **Other options:** A database trigger on peer removal, which would miss a local edition whose hub setting changed; refusing after a number of failed reads; releasing the hand-off from a tool the brain calls.
-
-## 2026-12-25 — The seed's topic board keeps to current topics (#788)
-
-- **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
-  Archived topics with nothing to read are kept off the snapshot and `read_topic_board`.
-  A task result and a notice from an outside source count as content, besides owner messages, replies, questions and tickets.
-  Merging a topic that was already archived dates its archive from the merge.
-  The per-turn board changes are unfiltered.
-- **Why** — The full board grew without bound and cost tens of thousands of tokens in every complete seed.
-  A handover left an archived topic on it under the owner's whole sentence.
-  Inbox and delivery topics can hold results with no reply, and a session that saw a topic as active learns from the changes that it was archived.
-- **Other options** — A count limit would drop active topics.
-  Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
-  Deleting shells or adding a column for them needs a data change that a query condition avoids.
-
-## 2026-12-25 — Service requests to worker-run flows (#794)
-
-- **Chosen** — A service trigger has a `request` JSON port by default, and every agent step of the run is told where the request is and never to follow instructions in it.
-- **Why** — Flows confirmed before this change declare no port and would otherwise still receive nothing.
-- **Other options** — Require the owner to add a port and connect it in each flow.
-
-- **Chosen** — Requests that arrive during a run wait together and reach one follow-up run, up to 60 requests and 20,000 characters, and more are refused with a retryable answer.
-  Changing or pausing the flow drops them, as it does for schedules.
-- **Why** — A run's trigger input is limited to 20,000 characters, and runners that have not updated yet must still read it.
-- **Other options** — One run per request, or a larger input that only updated runners accept.
-
-- **Chosen** — A refused request with nothing active bound to its source posts one notice per source in 24 hours, in a bound flow's topic or else in the flows conversation.
-- **Why** — The owner hears of a paused flow the same day without a notice for every retry.
-- **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
+- **Chosen** — Each `search_topic_history` call runs its scan on a new worker thread with a read-only connection and memory-mapped reads.
+  A record whose stored JSON does not contain the query is skipped before its fields are parsed.
+  Records with Unicode escapes and queries containing quotes, slashes, backslashes or control characters bypass this shortcut because the stored and decoded text can differ.
+  No index is added.
+- **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
+  Across 30,000 distinct synthetic records with 61.1 MB of JSON, the median of five desktop searches including worker startup was 277 ms for an absent word and 288 ms for an absent phrase containing a quote.
+  Both were below one second without increasing the database size.
+  The NAS itself was not measured.
+- **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
+  One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
 
 ## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
 
@@ -6084,6 +6104,57 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Accept a bare code without a prefix when a ticket has it, as the issue suggested, or only in capitals.
   Push every open card once after the upgrade.
   Store Chinese reasons in the hub, which leaves older turns in English.
+
+## 2026-12-25 — Runners send update reasons as codes, and the page translates them (#803)
+
+- **Chosen** — Every sentence the runner writes about a program update is a code with values in `reasonParts`, including errors thrown during an installation and the parts of a combined reason.
+  The output of npm, vendor installers and other commands stays raw.
+  The English `reason` is still sent.
+  The route descriptions "in-app updater" and "(all users)" are translated too.
+- **Why** — The issue asks for a Chinese interface, and translating only some fixed sentences would leave English on the same page.
+  The brain reads the English sentence, and an older hub or page keeps working without the codes.
+- **Other options** — Writing Chinese in the runner would put interface text outside the catalog.
+  Matching English sentences on the page would break whenever one is reworded.
+
+## 2026-12-25 — Closing annotations keeps them (#803)
+
+- **Chosen** — Closing the image editor with new or changed marks saves them as 完成 does, and every way out of the element picker keeps its notes.
+  After a failed save, a second close discards the marks.
+  Removing every mark from an image that was already pending and closing keeps the earlier marks.
+- **Why** — Losing drawn marks to a stray close costs more than removing one unwanted entry from the pending annotations.
+  A save that keeps failing must not trap the owner in the editor.
+- **Other options** — Asking before discarding adds a step to every close.
+
+## 2026-12-25 — Merge and move choose from the searchable topic list (#803)
+
+- **Chosen** — Merge and move open the topic picker's list without its tabs, listing every destination topic with active ones first and the most recently active at the top, and keep a separate button to confirm.
+  Undoing a merge keeps its short system list.
+  The old workbench list, its start blocks and their unused helpers are removed, and their card tests now render the cards directly.
+- **Why** — A system list of several hundred topics cannot be searched, and a merge or move is worth one confirming tap.
+  Destinations stay unrestricted by repository, as before.
+- **Other options** — Applying the choice on the first tap would make a mistaken merge one tap away.
+
+## 2026-12-26 — A topic waiting for its quota is not working in a combined stream (#803)
+
+- **Chosen** — The main button of a combined stream counts only topics that are working now.
+  A topic waiting for its quota keeps the cancel on its own row.
+- **Why** — Counting it would turn the empty composer into 停止 for hours while nothing runs, and one tap would give up the wait.
+- **Other options** — Count every unfinished turn, so that a lone waiting topic is also stopped from the main button.
+
+## 2026-12-25 — A batch whose closing ticket stopped (#770)
+
+- **Chosen** — A repair of a closing ticket replaces it in the batch in the transaction that opens it, so verification, the single deployment and the lanes follow the repair without rules of their own.
+  Abandoning a batch is an explicit `abandon_batch` call.
+  It keeps the batch branch, marks the lanes as not delivered and opens one pending ticket per lane, which `arrange_chains` takes like any other.
+  A stopped batch stays among the current batches until it is repaired or abandoned.
+  On upgrade, a stopped batch is pointed at the latest repair of its closing ticket, and a repair that had already merged is not deployed automatically.
+- **Why** — The lanes stay `merged` because that state records their integration, and moving them back would rewrite finished work.
+  Replacement tickets give the issues and the work waiting for the lanes a ticket that can finish.
+  An explicit call prevents one rearranged issue from splitting a batch that a repair could still finish.
+  An old merge commit could be behind what is already deployed.
+- **Other options** — Letting `arrange_chains` take the lanes' issues directly would abandon part of a batch by implication and leave waiting work on the old lanes.
+  Reopening the lanes on their old branches would carry over the combined change that failed.
+  Abandoning the batch as soon as its closing ticket stops would remove the owner's choice to repair it.
 
 ## 2026-12-25 — Which worker program failures make a provider unavailable (#785)
 
@@ -6106,6 +6177,31 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
 - **Why** — Probing every program that often would start many processes for no change.
 - **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.
+
+## 2026-12-25 — Waiting, leftover folders and outages do not fail a ticket (#786)
+
+- **Chosen** — When a turn ends without a valid hand-back while a command still runs in the background, the runner waits for it before it prompts, and that turn does not count towards the cap of "End hand-back retries after three idle turns".
+  The runner learns of the command from what Claude Code, Codex and dsh report: background tasks, unfinished command items and jobs.
+  One wait lasts at most two hours, after which the runner prompts, says that the command is still running and does not wait for that command again.
+  A turn that Claude Code or dsh starts itself about a finished command is part of the wait.
+- **Why** — Three prompts in a row ended workers that were only waiting.
+  The programs keep child processes while idle, such as stdio MCP servers, a search server and prewarmed shells, so a child process does not show that a command runs.
+- **Other options** — Watching the program's process tree, as the issue suggested, would wait for the full limit after most turns.
+  A command detached by the shell itself and anything Antigravity runs are not reported, and only the worker guidance covers them.
+  No limit would leave a worker with a forgotten server running for good.
+
+- **Chosen** — A folder that is in the way inside the runner's `_agent` area is renamed to `<name>.leftover-<time>` when it holds no `.git`, or only a `.git` file that points nowhere, and the ticket starts.
+  A folder that another running ticket works in, one with a `.git` of its own and one outside the area are refused, with what to do.
+  Nothing deletes the renamed folders.
+- **Why** — A leftover kept one ticket from running until somebody deleted it, and renaming loses nothing.
+- **Other options** — Deleting the leftover could destroy the only copy of unfinished work.
+
+- **Chosen** — The hub retries only the article fetch after HTTP 502, 503 or 504 or a failed connection, first after 5 seconds and then doubling up to every 5 minutes, for as long as the ticket is open.
+  The ticket shows that it is fetching the file, and it raises no silent-worker notice meanwhile.
+  A missing article fails on the first 404.
+  Other non-outage failures keep the existing short retries.
+- **Why** — The article is already written, and another worker would only write it again.
+- **Other options** — Giving up after some minutes or hours would again send a worker after a longer outage.
 
 ## 2026-12-25 — Windows cleanup judges programs by their executable (#799)
 
@@ -6167,3 +6263,447 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — Comparing against the default branch would rerun the tests of every lane already integrated, which approaches the full suite late in a batch.
   Tests that only other lanes' changes affect are left to the closing check.
 - **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.
+
+## 2026-12-26 — Telling the brain about every wait that does not end
+
+- **Chosen** — The hub tells the brain about prolonged verification waits using the pipeline overrun threshold and doubling schedule.
+  It measures other waits from their first observation on each hand-in, even if their cause changes, until normal pipeline monitoring resumes.
+  Repository checks use the first-time allowance whether or not a runner has taken the check.
+  The hub reports `blocked` and `declined` immediately and lets the brain use `guide_ticket` within the usual round limit.
+  The ticket stays verifying so that approval or a restart can let verification continue.
+  The hub counts automatic returns by kind and tells the brain from the third occurrence, including conflicts, wave returns and instruction-file returns alongside batch and screenshot problems.
+  It checks the closing pull request against the default branch before reading CI, while CI runs and again before merging.
+  This replaces the exception in "Telling the brain when a pipeline runs far beyond the usual" (2026-11-17).
+- **Why** — A system review found three days of silence during a blocked pipeline, a refused connection and a 401, and six restarts of closing work with no notice.
+  The owner wants the brain to know what is holding up verification without time alone failing a ticket or automatic returns consuming guided rounds.
+- **Other options** — Treating blocked and declined pipelines as failures could stop a ticket at the round cap.
+  Restarting the clock on each error change could hide alternating outages indefinitely.
+  Requiring identical messages could hide repeated returns as commit hashes or missing screenshots change.
+
+## 2026-12-26 — Worker messages and transfer sends carry a send id (#780)
+
+- **Chosen** — The page gives each message to a worker and each transfer publish a send id, keeps it with the unsent content and reuses it until the hub answers.
+  A worker message takes the send id as its message id.
+  A transfer entry stores it in `transfer_entries.send_id`.
+  The hub answers a known id with the same content with the first result and refuses it with different content, before it checks whether the ticket still has a worker or the files are still free.
+  The content of a worker message is its ticket, sender, text and files, and that of a transfer entry is its text and files.
+  Both requests wait at most 20 seconds for an answer.
+- **Why** — A retry after a lost reply must not instruct a worker twice or make a second entry, and it must succeed even if the ticket or the files have moved on since the first send.
+- **Other options** — A separate table of send ids would outlive a deleted transfer entry, but would then answer a later send with an entry the owner can no longer see.
+  Keeping attachments across a reload would let a send with files be retried after one, and belongs to the composer's draft handling.
+
+## 2026-12-26 — Rolling back a failed program update, and retrying a failed runner update (#784)
+
+- **Chosen** — Before an npm update the runner renames the installed package aside, and npm installs into the empty place.
+  A failure renames it back.
+  When Windows refuses the rename, the package is left as it is and that pass reports a failure.
+- **Why** — A rename either moves the whole folder or nothing, and it works while an executable inside is running.
+  Deleting and copying back removed part of the package and then failed.
+- **Other options** — Copy a backup and repair the package file by file, or kill the processes that hold it, which could end the owner's own sessions.
+
+- **Chosen** — A newly installed npm package must answer `--version`, or the previous one is restored.
+  Vendor launchers were already checked this way.
+- **Why** — An npm run can succeed and leave a program that does not start, for instance when its platform package is missing.
+- **Other options** — Trust npm's exit code, as before.
+
+- **Chosen** — The runner waits up to 30 seconds for its own probes and allowance readings of a program to exit, and skips that update when one is still running.
+  Worker and brain sessions are not tracked.
+- **Why** — Updates already start only while no worker runs, and the rename tolerates a running executable.
+- **Other options** — Track every process the adapters start.
+
+- **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
+- **Why** — An hour is the interval the updater already used to accept another attempt.
+- **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
+## 2026-12-26 — Bound automatic returns and command time in flows (#774)
+
+- **Chosen** — Count automatic returns against each producing agent step across runner restarts and stop the run on its third return.
+  Keep owner rejections outside the count.
+  Give each script and check 30 minutes by default and let the owner change that on the canvas.
+  When either limit is reached, the hub ends the run and posts the reason including the end of the command output.
+- **Why** — A worker can alternate between bad hand-backs, missing artifacts and failed checks indefinitely if each resets the others.
+  Starting another guided attempt would also give an exhausted run a fresh budget.
+  Emulators and long scripts need room to finish, and a hung command can leave children running until the runner kills the tree.
+- **Other options** — One budget for the entire flow would penalize independent steps.
+  A fixed short timeout would prevent legitimate long commands from finishing.
+
+## 2026-12-26 — Keep independent results when a flow step repeats (#774)
+
+- **Chosen** — Keep delivery records by output and invalidate only the producer and its downstream nodes on a return.
+  Preserve the first transfer name and prefix a clashing name with its node identifier.
+  Skip an unexpected trigger failure with a topic notice and continue the pass.
+- **Why** — Replaying independent branches could overwrite an edited file or repeat a side effect.
+  Skipping the failed item prevents it from blocking unrelated flows at every poll.
+- **Other options** — Replaying every later step would preserve the old execution order at the cost of repeating unrelated work.
+  Retrying a broken trigger indefinitely would keep a bad item at the front of its queue.
+
+## 2026-12-25 — Flow triggers and revisions do what the page shows (#792)
+
+This extends the decisions of 2026-11-29 on folder-event and flow-completion triggers.
+
+- **Chosen** — The hub passes a source flow's outputs as paths relative to the project root, resolved from the source flow's workstream.
+  The runner fails a run whose trigger values are invalid or lack a file that a step requires, including a run started by hand.
+- **Why** — The following flow may live in another workstream, and only the hub knows both flows.
+  A step that starts on a file with only the trigger's title produces work that looks real.
+- **Other options** — Let the runner resolve the path, which would need the source flow's workstream in every plan.
+  Keep the placeholder for runs started by hand, which hides the missing file.
+
+- **Chosen** — Confirmation refuses a flow that follows a flow the brain runs, follows a flow of another project, or needs a file the source flow does not write to a project path.
+  A followed flow cannot be handed to the brain until the following flows change their triggers.
+- **Why** — Such triggers were shown as enabled and could never do their work.
+- **Other options** — Support following a scheduled flow, which is a feature of its own.
+  Allow the change of executor and pause the following flows.
+
+- **Chosen** — A completion trigger counts source runs by when they ended, and is armed again on resume and when its source flow or outcome changes.
+- **Why** — A resume starts nothing for what ended during the pause, as already decided for folder triggers, while a source run still active at the resume is followed when it ends.
+- **Other options** — Count by when the source run started, which would lose a long run that spans the resume.
+
+- **Chosen** — A paused flow stays paused through every revision, including one with only a manual trigger.
+- **Why** — A confirmation approves the content of a flow, and only a resume should start it.
+- **Other options** — Carry the pause only when the executor changes.
+
+- **Chosen** — A schedule's instruction allows the same 20,000 characters as the prompt, and a migration restores the full prompt of schedules stored with a cut one.
+- **Why** — The page shows the whole prompt, so the whole prompt has to run.
+- **Other options** — Refuse prompts over 12,000 characters at confirmation.
+
+- **Chosen** — A one-time trigger whose time passed during a pause is marked as completed on resume, with a notice asking for a new time.
+- **Why** — Running at once would surprise the owner at a time they did not choose.
+- **Other options** — Refuse the resume until a new time is confirmed.
+
+## 2026-12-26 — Model and machine chat choices at the owner's request (#806)
+
+- **Chosen** — The brain can change a provider's default for future turns, choose a model when sending a message and switch a machine chat's program on the same terms as the page.
+  The settings reply explains when a default takes effect, and `read_hub_state` lists machine chat IDs and available programs.
+- **Why** — The owner wants to make these changes from a conversation and the brain needs a reliable way to identify the chat and its programs.
+  A relayed message still grants no authority to make another change.
+- **Other options** — Keep these choices on the page or ask the owner to supply the machine chat ID and program.
+
+## 2026-12-26 — Brain program updates run beside turns (#790)
+
+- **Chosen** — The version check and the install run in the background, and renaming a link activates each install without any pause in scheduling.
+  This replaces the queueing of new turns in the 2026-11-18 entry on brain program updates.
+  Running programs keep their install folder.
+  The brain removes folders that no link uses only when it starts, and applies the image version floor then, before it starts any program.
+- **Why** — The owner requires that checking and downloading never stop topics from starting turns, and the pause also delayed restart continuations after each deployment.
+  Every turn opens its own program process and an install never changes another install's files, so the switch needs no quiet moment.
+  A restart ends every program of the brain's container, which makes it the one point where an unlinked folder is certainly unused.
+- **Other options** — Pausing for the switch alone would wait for running turns, up to the longest of them, to protect files the switch does not touch.
+  Tracking which processes use a folder while the brain runs would free disk space sooner but cannot see the processes that programs start themselves.
+
+## 2026-12-25 — Design text matches the code, and unused tables go (#805)
+
+- **Chosen** — Code constraint 5 now names every way work starts, including the owner actions other than 开始 that open and start a ticket.
+  Code constraint 6 now names the Lark bot's inbox mount, machine conversations, and both kinds of command a runner takes from the hub: the declared repository check and the script and check steps of a confirmed flow.
+  The notices section says notices are not forwarded to Lark and lists what does reach it.
+  No behaviour changes with these three.
+- **Why** — Reviewers and models judge by this text, and the narrower sentences were wrong about running behaviour.
+- **Other options** — Naming only the check command, daily tasks and schedules, as the issue suggested, would leave flow runs and flow scripts contradicting the constraints.
+
+- **Chosen** — Keep `ticktick_receipts` and `schedule_proposal_flows` for compatibility.
+- **Why** — Old receipts still tell the owner to undo the task in TickTick.
+  Migration 87 fills the proposal mapping so old 定时 links and schedule actions still reach the right flow.
+- **Other options** — Dropping these tables would lose the specific undo instructions and break old links.
+
+## 2026-12-25 — Choosing a provider, and waiting for one to recover (#783)
+
+This replaces “Choosing a provider” of 2026-11-17.
+
+- **Chosen** — Each turn starts with the first provider in the configured order that is not known to be out until a later time, and the page reports exactly those as unavailable.
+  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
+  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn, stays reported as available and is tried again at the next.
+  Mail review still passes such a provider over until it succeeds again.
+  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
+  When none is left and some provider reported a reset time, the turn stays open and continues by itself at the earliest one, and the topic shows that time.
+  While it waits, the owner can cancel it, resend it with another model or send more words, which join it.
+  A model the owner picks for it is tried even when its provider is marked as out.
+  A waiting turn holds no program slot, does not delay program updates and is ended by a topic merge.
+  When no reset time is known, the turn fails with each provider's reason.
+  Mail review is not kept waiting in this way, and keeps its own retry.
+  Nothing is decided from how long anything takes.
+- **Why** — A message sent while every allowance is used up has to be answered without the owner watching for the reset.
+  Keeping the turn open lets the next provider continue from the work already done without repeating its commands.
+  An ordinary failure says nothing about the next turn, so reporting it as an outage showed the wrong default.
+  A reset time can be for one model only, so the owner's explicit pick is worth a try.
+- **Other options** — Ending the turn and putting the message back in the queue, which can run the same commands twice.
+  Failing at once and leaving the owner to resend.
+  Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
+
+## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
+
+- **Chosen** — Run the release in a separate session with `setsid` where available, ignore hangup and send output directly to its log.
+  The initiating command and `wait <id>` read that log and return the recorded outcome.
+  On a catchable interruption after stopping services, try to start the current images and record what happened.
+  A shared lock covers the release through pruning and excludes manual rollback.
+  Only an unrecovered switch that still matches the installed and previous revisions can be rolled back by hand.
+  A manual restore requires explicit permission to lose writes since the backup.
+  GitHub compares the two commits before building unless the operator forces a release.
+- **Why** — The worker can lose SSH after stopping the hub and brain.
+  An earlier foreground release could then leave both down, and retrying rollback after a failed build could revert a healthy deployment and its database.
+  The NAS installs archives without Git history.
+- **Other options** — Keeping the foreground pipeline would depend on the worker's connection.
+  A local Git mirror could compare commits offline but would need its own fetch and storage.
+  Looking up the last successful release for rollback could cross a later failure that changed nothing.
+
+## 2026-12-26 — Retry incomplete Compose results and failed builds (#766)
+
+- **Chosen** — Retry a failed or incomplete running-service list twice before failing startup.
+  Retry the build once normally and once with an isolated BuildKit cache for both pnpm installs.
+  Treat all eight named volumes as external and create only missing names.
+- **Why** — One missing line can be transient, while a default service that stays down still needs recovery.
+  A new cache avoids reusing a suspect store without invalidating other builds.
+  Existing volumes have stable names but may lack Compose labels.
+- **Other options** — Ignoring persistent omissions could hide a missing converter.
+  Clearing the shared cache could disrupt another build or rehearsal.
+  Recreating volumes for labels would risk the data they hold.
+
+## 2026-12-26 — Worker messages and file requests survive a turn's end and a dropped link (#781)
+
+This extends "A file for a worker lands outside its worktree, and a message waits for an absent machine" of 2026-11-17.
+
+- **Chosen** — A message counts as delivered only when a program has it.
+  A message the runner holds for the next turn is reported with `waiting`, the hub keeps it as undelivered, and the page marks it as not yet with the worker.
+  The runner reports it again without the mark when the program gets it.
+  A message refused because the turn just ended starts a new turn at once and voids the hand-back check in progress.
+  A message still held when the work ends, or when the runner restarts, comes again from the hub.
+  A message given to a program whose session turns out to be lost is repeated to the fresh session.
+- **Why** — The hub used to mark a held message as delivered, so every ending other than an unavailable provider lost it.
+  An optional field lets a runner and a hub of different versions keep working together during an update or a rollback.
+- **Other options** — Listing the unsent messages in every ending event, as the unavailable event does, which misses a runner that crashes.
+  A new event kind, which a hub that was rolled back would refuse.
+
+- **Chosen** — A file request waits through a disconnect and is sent again from its offset when the link is back.
+  It fails after 5 minutes without an answer on a working link, and time without a link does not count.
+  A stop, a newer attempt and a runner shutdown end it at once, and none of them counts as a failed preparation.
+- **Why** — A hub deployment must not fail an attempt, however long the hub is away, and a hub that never answers must not leave a ticket hanging.
+- **Other options** — Counting the time without a link, which fails attempts during a long outage.
+
+- **Chosen** — Messages keep their order, except that a message whose files take longer than 10 seconds lets later ones pass.
+- **Why** — A stuck file must not block a text message, and a photo followed by a question about it should normally arrive in that order.
+- **Other options** — Never letting a message pass, or fetching all files outside the order, which would put every text before a photo sent just ahead of it.
+
+- **Chosen** — When a runner starts, it removes an incomplete last line from a work's event file and continues the numbering from the line before.
+  When the hub already has later numbers than the file, the runner continues after the hub's.
+- **Why** — The hub accepts only consecutive numbers, so a gap stops a ticket's log for good.
+- **Other options** — Letting the hub accept gaps, which would hide events that were lost on the way.
+
+## 2026-12-25 — Approvals wait in 等你, and one function decides its rows (#801)
+
+- **Chosen** — A flow approval and an adoption approval are `approval` cards in the waiting list, decided from 等你 through the routes the 流程 page and the ticket page already use.
+  One hub function decides whether an approval is pending, for the ticket, the card and both decisions, and an approval left by an earlier attempt is no longer pending.
+  One web function builds the rows of 等你, and the menu number is the length of its result.
+  The rows are ordered by kind: held commands, questions and approvals with the newest first, stuck work and failed checks, then starts.
+  The hub serves approval images at `/api/tickets/<ticket>/approvals/<id>/images/<index>`, and the pages open them in the file viewer.
+  On a ticket page the 去审批 button opens a flow's row in 等你, and scrolls to the migration plan that is already on the page for an adoption.
+  The card of an adoption in 等你 carries the plan's summary, counts and workstreams, and leaves the list of deletions and the table of files to the ticket page.
+  An adoption approval sends no push notification, as before.
+- **Why** — An approval stopped a run while 等你 showed nothing, and the menu counted other things than the list did.
+  A held command could be folded away behind a question, a stuck ticket and a start.
+  The viewer keeps its files in the browser history and in a link, so it needs an address rather than the image data, and the waiting list stays small without the data.
+  The runner starts a new attempt without the old approval, so a decision on it would reach nobody.
+- **Other options** — Showing the first row of each kind before the rest, as before, hides a second held command.
+  Letting the viewer accept image data would put megabytes into the browser history.
+  A new push for adoption approvals is a separate change.
+
+## 2026-12-26 — The brain drains before a deployment stops it (#767)
+
+- **Chosen** — Before `release`, `rollback` or `stop` stops the services, the script asks the brain through `docker exec` to start no new turn, over a Unix socket inside the brain's container, and waits up to five minutes for the running turns.
+  A message sent meanwhile is not steered into a running turn; it stays queued and is delivered after the restart.
+  A turn waiting for a provider is not waited for.
+  The wait is skipped when the hub does not answer or the brain cannot be asked, and a brain that is not stopped takes turns again by itself two minutes after its answer.
+- **Why** — A deployment cut off turns that were about to end.
+  Production turns take 1.2 minutes at the ninetieth percentile and 12 minutes at most.
+  A message steered into a turn that then outlasts the wait would end with the interrupted turn instead of being delivered.
+  No stuck or failed deployment may leave the brain refusing turns.
+- **Other options** — A loopback route on the hub would need a new protocol message, and the published port does not arrive in the container from a loopback address.
+  A signal would end a brain that has no handler for it and returns no answer.
+  Waiting without a bound would let one long turn hold a release.
+
+## 2026-12-26 — Start dependent lanes with the code they need (#769)
+
+- **Chosen** — The hub checks current batch membership and reads the closing ticket's merge state when evaluating a lane dependency.
+  It creates the integration branch when the first authorized lane can use it.
+  For a same-repository dependency outside the batch, the runner merges the default branch into the fresh lane branch before the worker begins.
+  The worker resolves any conflicts there.
+- **Why** — A later batch may already contain independent work when the earlier batch merges.
+  Waiting for the closing merge alone would leave a new worktree based on an older integration branch.
+- **Other options** — Delaying the entire batch would also delay unrelated work.
+  Updating the shared integration branch directly would affect every running lane and leave no worker responsible for resolving conflicts.
+
+## 2026-12-26 — A release without a new migration backs up while the hub runs (#796)
+
+This changes when the release of "The NAS owns a release through recovery" backs up the database.
+
+- **Chosen** — Before stopping anything, compare the highest migration applied to the database with the highest one in the new hub image.
+  Without a new migration, take the `VACUUM INTO` backup while the hub runs and stop only to switch.
+  With a new migration, a first release, or a comparison that fails, stop first as before.
+  Record the kind as `backup_kind`, and never restore a live backup without `--discard-newer-data`.
+  An unreadable migration level on the automatic way back keeps the database of such a release.
+- **Why** — The stopped time grew with the database, while the way back of a release without a migration keeps the database anyway.
+  A live backup can miss the latest writes, so restoring it unasked would lose what the old hub accepted before it stopped.
+  The image is what will run, and migrations are numbered without gaps, so the highest number is enough.
+- **Other options** — Comparing with the running source, which can differ from what the database holds.
+  Reading the migrations from the source text, which depends on how the file is written.
+  No full backup for such a release, which would leave no recent copy from around the switch.
+  The SQLite backup API, which starts over when another process writes and so may not finish on a busy hub.
+
+## 2026-12-26 — Old work logs move into compressed archives beside the database (#793)
+
+- **Chosen** — The hub moves the work log of a ticket that ended at least 14 days ago, and long command output after 30 days, into gzip-compressed JSON lines under `archive` in its data folder.
+  A ticket's log is split into files of up to 5,000 rows or about 2 MB of text, named after their row range and content hash, and the log is read from them wherever it was read from the table.
+  The database drops tool calls and tool output and keeps every other kind of event, which includes the kinds the owner asked to keep.
+  Streamed text is merged only where its pieces follow one another, and the merged row names its first piece so an open page can replace what it holds.
+  Command output of up to 16 KB stays in the database; longer output keeps its first and last 4,096 characters there.
+  The job pauses while a brain turn or a command runs, but not while workers run.
+  The one-time `VACUUM` runs at the first hub start after a complete run, not in the deploy script, and each complete run allows one attempt.
+- **Why** — The database had grown to 828 MB, and each deployment copies it with the hub stopped.
+  On synthetic data with the production row count of 1.37 million events, 72% of them old enough, the database went from 1,032.5 MB to 281.3 MB with 255.0 MB of archives.
+  Small files keep each step short and let a page of the log be read without unpacking the whole ticket.
+  A name with the content hash makes a repeated run after a restored backup end at the same file.
+  Merging across tool output would have moved text in the output the brain reads.
+  Workers run most of the day, so waiting for them could hold the job back for good.
+  A release waits about three minutes for the hub, so a compaction that was too slow must not run again when the release goes back.
+  The start of the hub covers the local edition as well, and SQLite leaves the database as it was if the compaction is interrupted.
+- **Other options** — One file per ticket is simpler to look at but makes a long log slow to write and to page through.
+  Zstandard compresses better, but its support in Node is still marked experimental.
+  Keeping only the head and tail of old command output, which the owner had agreed to, would have discarded text that the archive holds cheaply.
+  Compacting in the deploy script would have left the local edition out.
+
+## 2026-12-26 — Owner requests in hub-started turns and across brain restarts (#782)
+
+- **Chosen** — List the owner tools, mail drafts, transfer tools and to-do writes in every active topic turn and check authorization at each call.
+- **Why** — A program reads the tool list once per turn, so an owner message that joined a hub-started turn could not use tools that were missing when the turn began.
+- **Other options** — Holding the owner's message for the next turn would delay every message sent while the hub's work runs.
+  Announcing list changes depends on each program reading the list again within a turn.
+
+- **Chosen** — The resume of an interrupted turn follows `restartOf` one level to the owner messages that turn took itself, and uses their authorization, browser session and flow focus.
+  It also lets `answer_worker` relay the owner's reply from the interrupted turn.
+- **Why** — The owner already asked for the work, and the resume exists to finish it.
+  Relayed messages and other hub notices still grant nothing.
+- **Other options** — Asking the owner to repeat the request after every restart, or copying the authorization into the notice, where it would outlive a message the owner moved elsewhere.
+
+- **Chosen** — Count the resume cap per input.
+  A second restart resumes only the inputs that joined the first resume, hub inputs included, and tells the brain to leave the earlier work and report it if it looks unfinished.
+- **Why** — The cap from #251 stops repeated resumes of the same work, but it also dropped messages that had never been resumed.
+  A ticket result lost this way would leave work unhandled just as a lost owner message does.
+  A resume cut off while it waits for a provider to recover (#783) had no chance to finish, so it is resumed again in full and keeps the authorization.
+- **Other options** — Redelivering the owner's message as new would hide from the brain that part of it may already have taken effect.
+
+## 2026-12-25 — Batches never wait for each other, and only an owner's unfinished lanes carry a start (#771)
+
+- **Chosen** — The hub follows one graph of ticket waits, deployment waits, batch closing and batch opening across repositories after each arrangement, choice of defaults and manual move.
+  A pending lane that depends on its own open batch closing is placed in the next batch, together with the pending lanes that then depend on it.
+  An arrangement that no placement can run, including a deployment wait inside the next batch, is refused with the waits in the cycle.
+  A manual move that would create such a cycle is refused.
+  A batch also counts as waiting when a lane in another queued batch keeps its start card from being pressed.
+  A batch passes its start to a joining lane, or keeps it when it opens, only while it holds unfinished lanes of that start, and a queued batch with no unfinished lane stops when its turn comes.
+- **Why** — Two batches waiting for each other stayed that way with nobody told.
+  A queued batch kept an old start after its lanes left, so unrelated work started without 开始.
+  A queued batch can also mix authorized and unstarted lanes, so the batch's start time alone does not say what the owner authorized.
+- **Other options** — Refuse every dependency on a deferred lane, which makes the brain move lanes by hand.
+  Move further lanes during a manual move, which changes more than the owner pressed.
+  Clear only the start of an empty queued batch, which leaves unstarted lanes able to inherit it.
+
+## 2026-12-26 — A resumed session gets only what changed since it last saw the topic (#787)
+
+- **Chosen** — The hub sends a complete seed only for a new session, for the replacement of a lost one, and for a saved session in which no turn was ever applied.
+  Every other resume gets the unseen turns and notices, memory changes, changed ticket lines and changed board entries.
+  This replaces the rule from #102 that a topic gets a full seed whenever it acquires a slot again or switches back to a provider with a saved session.
+- **Why** — The owner requires it: the resumed session already holds the earlier content, and sending it again after every idle close, eviction and deployment cost more as the history grew.
+- **Other options** — Keep the complete seed as a safety net, or confirm the resume before sending anything, which adds a round trip to every resume.
+
+- **Chosen** — Record the last turn applied in each session, and select unseen entries by their turn.
+  Entries outside a turn are compared with the position at which the session's last context was prepared.
+- **Why** — An entry position alone misses a message that arrived while the session was working and was then answered by another provider, and a notice posted during the session's own turn.
+  The complete seed used to cover both after a reopening.
+- **Other options** — Compare positions only, or send the last few turns again as an overlap.
+
+- **Chosen** — Content counts as seen only after a turn that carried it was applied in the session.
+  A turn that was cut off before that sends the same changes again, or the complete seed when the session has no applied turn.
+- **Why** — The hub cannot tell how much of an unapplied prompt the program saved, and repeating a little is safer than leaving a gap.
+- **Other options** — Count content as seen as soon as it is sent, which could lose messages without a sign.
+
+- **Chosen** — When another provider takes over and already has a saved session for the topic, it resumes that session with the changes since its own last applied turn.
+  A provider without one starts a new session with the complete seed.
+- **Why** — Each provider's session keeps its own position, so the owner's rule applies to it like to any other resume.
+- **Other options** — Start a new session with the complete seed on every switch, which costs more and discards what that provider already holds.
+
+- **Chosen** — Keep the open ticket lines each session last saw and send the lines that differ, with the final state of a ticket that has closed.
+  Between turns a live topic gets the same ticket changes.
+- **Why** — Ticket versions also advance for changes that do not show in the line, and a closed ticket would otherwise disappear without a word.
+- **Other options** — Send all open ticket lines on every resume, or leave tickets to the reading tools.
+
+- **Chosen** — After the upgrade, a session saved earlier keeps its position and gets the open ticket lines once more.
+- **Why** — The hub had not recorded which ticket lines it saw.
+- **Other options** — Drop the saved sessions and seed every topic again.
+
+## 2026-12-26 — Daily backup of the hub's data (#798)
+
+- **Chosen** — The hub copies its own database with SQLite's online backup API and its kept files into a separate Docker volume on the NAS's existing disk, unencrypted.
+- **Why** — The owner required the existing disk.
+  The hub already sees every file, has no way into the NAS host, and a volume needs nothing installed beside the Compose project.
+- **Other options** — Another disk or a Mac would survive the loss of the NAS disk, and copies that leave the NAS would need encryption.
+  A NAS share would let the owner browse the copies over the network, and needs a folder prepared with the hub's ownership.
+  `VACUUM INTO` would block the hub for the whole copy.
+
+- **Chosen** — Keep the database copies uncompressed and whole, and hard-link each file whose content matches the previous copy.
+- **Why** — Restoring is a plain file copy, and comparing content needs no trust in file times.
+- **Other options** — Compressed database copies would use much less disk and add a step to every run and restore.
+  Comparing size and modification time would read less and could miss a change.
+
+- **Chosen** — Files added, changed or removed during a run do not fail it.
+- **Why** — Uploads and log archiving go on while the hub runs, and each would otherwise raise a false alarm.
+- **Other options** — Pausing writes would give an exact copy and stop the hub's work for the length of the run.
+
+## 2026-12-26 — Order deployments by commit ancestry within each repository (#768)
+
+- **Chosen** — Admit deployments before creating a worker attempt and reserve the repository through guided retries.
+  Resolve moving references once for the comparison and checkout.
+  Use the last delivery from a working deployment as the baseline, excluding deliveries straight from the queue.
+  Keep covered requests waiting until the containing deployment succeeds.
+- **Why** — Different machines can reach the same service, and an urgent batch can overtake a regular one.
+  A skipped ancestor must never move the baseline backwards, even across a hub restart.
+  Keeping the older request lets it run if the newer one is stopped.
+- **Other options** — Ordering by ticket number or merge time can select an older revision.
+  A lock in each deployment recipe would require every repository to provide one and would still allow sequential rollbacks.
+
+## 2026-12-26 — Gather every failure of a verification run before sending work back (#810)
+
+- **Chosen** — A failed workflow or GitHub check no longer sends the ticket back while others are still pending or running.
+  The hub waits for them and reports all failures once, and a pipeline whose own status is final is still reported at once.
+- **Why** — The owner required that everything that can run does run, and that the worker fixes all failures in one round.
+- **Other options** — Cancel the slower platform after the first failure, which answers sooner and hides its failures until the next round.
+
+- **Chosen** — A workflow that never starts beside a failed one is left to the existing long-wait notice, which names the failure and tells the brain to cancel the pipeline if the workflow cannot run.
+- **Why** — Waiting time alone still decides nothing, and a queued workflow often only waits for a busy agent.
+- **Other options** — The hub reports the failure by itself after a time limit and loses the queued platform's result.
+
+- **Chosen** — A cut log keeps its end and, from the cut part, lines in the common forms that name a failed test.
+  The same cut applies to the output of a declared repository check.
+- **Why** — With later steps running after a failed test, their output can push the test names out of the tail.
+- **Other options** — Send whole logs, which can be far larger than the brain can read, or have each repository's check command repeat the names in its summary.
+
+- **Chosen** — `tools/check/check.mjs` is left unchanged on this batch.
+- **Why** — The default branch already continues after a failed step, through #809.
+- **Other options** — Copy that file into the batch branch ahead of its merge with the default branch.
+
+## 2026-12-26 — Rerun an intermittent verification failure once (#812)
+
+- **Chosen** — The brain judges whether every failure is intermittent and calls `rerun_verification`; the hub enforces one rerun per head of an ended, failed Woodpecker pipeline.
+- **Why** — Telling an unstable check from a real defect needs the logs and the changes, and the hub uses no LLM in verification.
+- **Other options** — Rerun every red pipeline once without judgement, or keep a list of known unstable tests in each repository.
+
+- **Chosen** — A green workflow of the first pipeline stands only when GitHub's repository activity shows no push to the base branch from that pipeline's creation until the rerun's workflows started.
+  A minute of clock difference is allowed for, and unreadable activity requires every workflow to be green.
+- **Why** — Woodpecker records no base commit for a pipeline, and the time of a push is exact where a commit date is not.
+- **Other options** — Record the base head when the hub first sees a pipeline, which misses a push between the pipeline's creation and that look, or always require every workflow to be green.
+
+- **Chosen** — A ticket at the retry cap still gets its rerun, and it stops for the owner when the brain asks to guide it instead.
+- **Why** — A rerun is no guided round, and intermittent failures should not stop a ticket.
+- **Other options** — Stop the ticket at once, as before.
+
+## 2026-12-26 — Migration numbers already on the default branch stay (closing batch 9f5f0261aacf)
+
+- **Chosen** — `history_revision` keeps migration number 123, as `main` has it since #809, and this batch's migrations 123 to 133 become 124 to 134.
+- **Why** — A hub deployed from `main` has already recorded 123 as `history_revision`.
+  With the batch's own numbering it would skip the new 123 and then fail to start when 134 added the same column again.
+- **Other options** — Keep the batch's numbers and make the `history_revision` migration tolerate an existing column, which still leaves the skipped 123 unapplied.

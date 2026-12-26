@@ -1,10 +1,11 @@
+import { sendAttempt } from "../live/drafts.js";
 import { providerNoteText, text } from "@super-agent2/catalog";
-import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { type AdoptionDecision, cardKey, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { Component, type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, hasOlderWork, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
 import { useHiddenLevels } from "../live/features.js";
-import { loadComposerDraft, saveComposerDraft } from "../live/drafts.js";
+import { useComposerDraft } from "../live/composer.js";
 import { draftOptions, draftUnavailable, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, type ReassignDraft, reassignChange, reassignMachines } from "../live/reassign.js";
 import type { LogItem } from "../live/work.js";
 import { AttachButton, PendingList, SentAttachments, useAttachments } from "../parts/Attachments.js";
@@ -29,10 +30,11 @@ const halfLayoutUnit = 1 / 128;
 export interface TicketActions {
   stop(ticket: number): Promise<boolean>;
   reassign(ticket: number, change: ChoiceChange): Promise<boolean>;
-  message(ticket: number, text: string, attachments?: readonly string[]): Promise<boolean>;
+  message(ticket: number, text: string, attachments?: readonly string[], id?: string): Promise<boolean>;
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
   decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
   reassignOptions(ticket: number): Promise<ReassignOptions | undefined>;
+  retry(ticket: number): void;
   loadOlder(): void;
 }
 
@@ -47,6 +49,7 @@ export interface TicketViewProps {
   readonly back: () => void;
   readonly ticketHref: (ticket: number) => string;
   readonly openTicket: (ticket: number) => void;
+  readonly openApproval?: (card: string) => void;
   readonly now: number;
 }
 
@@ -57,7 +60,7 @@ function githubRepository(repository: string): string {
 const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: { readonly item: Exclude<LogItem, { readonly kind: "tool" }>; readonly live: boolean; readonly last: boolean; readonly ticket: Ticket; readonly actions: TicketActions }) {
   switch (item.kind) {
     case "adoption":
-      return <AdoptionCard item={item} live={live} decide={(plan, decision) => actions.decideAdoption(ticket.id, plan, decision)} />;
+      return <AdoptionCard item={item} live={ticket.approval?.id === item.id} decide={(plan, decision) => actions.decideAdoption(ticket.id, plan, decision)} />;
     case "text":
       return <TextBody text={item.text} live={live && last} />;
     case "message":
@@ -66,6 +69,7 @@ const WorkItem = memo(function WorkItem({ item, live, last, ticket, actions }: {
           <span className="work-msg-who">
             <strong>{text(`timeline.from.${item.from}`)}</strong>
             <span className="num">{clockOf(item.at)}</span>
+            {item.waiting ? <span>{text("timeline.messageWaiting")}</span> : null}
           </span>
           {item.text === "" ? null : <div className="msg-text work-msg-text"><Markdown text={item.text} preserveBreaks /></div>}
           <SentAttachments attachments={item.attachments} />
@@ -499,7 +503,7 @@ function Actions({ ticket, actions }: { readonly ticket: Ticket; readonly action
   );
 }
 
-function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly actions: TicketActions; readonly now: number }) {
+function Panel({ ticket, known, actions, openApproval, now }: { readonly openApproval: () => void; readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly actions: TicketActions; readonly now: number }) {
   const repository = ticketProject(ticket);
   const [open, setOpen] = useState(false);
   const phase = ticketPhase(ticket);
@@ -525,6 +529,7 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
           </button>
         </div>
         {problem === null ? null : <ProblemBox problem={problem} now={now} />}
+        {ticket.approval === undefined ? null : <button className="ui-button ui-button-variant-default ui-button-size-sm panel-approval" type="button" onClick={openApproval}><Icon name="check" />{text("ticket.openApproval")}</button>}
         <dl className="kv">
           {machine === null || engine === null ? null : (
             <>
@@ -561,6 +566,18 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
                 <a className="mono" href={verification.pipeline.url} target="_blank" rel="noreferrer">
                   {`#${verification.pipeline.number}`}
                 </a>
+              </dd>
+            </>
+          )}
+          {verification?.rerun === undefined ? null : (
+            <>
+              <dt>{text("ticket.rerun")}</dt>
+              <dd>
+                {text(`verification.rerun.${verification.rerun.state}`)}
+                <div>{chineseOf(verification.rerun.reason)}</div>
+                {verification.rerun.checks.map((check) => (
+                  <div key={check} className="mono">{check}</div>
+                ))}
               </dd>
             </>
           )}
@@ -690,12 +707,11 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
   );
 }
 
-function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[]) => Promise<boolean> }) {
+function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[], id: string) => Promise<boolean> }) {
   const draftKey = `ticket:${ticket}`;
-  const [draft, setDraft] = useState(() => loadComposerDraft(draftKey).text);
-  const [sending, setSending] = useState(false);
+  const { draft: { text: draft, attempt }, sending, update, begin } = useComposerDraft(draftKey);
   const field = useRef<HTMLTextAreaElement>(null);
-  const attaching = useAttachments(String(ticket));
+  const attaching = useAttachments(draftKey);
   const empty = draft.trim() === "" && attaching.items.length === 0;
 
   useLayoutEffect(() => {
@@ -706,21 +722,21 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
     }
   }, [draft]);
 
-  useEffect(() => {
-    saveComposerDraft(draftKey, { text: draft });
-  }, [draft, draftKey]);
-
   const submit = async () => {
     const message = draft.trim();
     if (empty || sending) {
       return;
     }
-    setSending(true);
+    const finish = begin();
     const attachments = await attaching.settle();
-    const sent = attachments === undefined ? false : await send(message, attachments);
-    setSending(false);
+    let sent = false;
+    if (attachments !== undefined) {
+      const current = sendAttempt(attempt, JSON.stringify([message, attachments]));
+      update({ attempt: current });
+      sent = await send(message, attachments, current.id);
+    }
+    finish(sent);
     if (sent) {
-      setDraft("");
       attaching.clear();
     }
     field.current?.focus();
@@ -752,11 +768,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
           rows={1}
           value={draft}
           aria-label={text("ticket.reply")}
-          onChange={(event) => {
-            const value = event.target.value;
-            setDraft(value);
-            saveComposerDraft(draftKey, { text: value });
-          }}
+          onChange={(event) => update({ text: event.target.value })}
           onKeyDown={keyDown}
           onPaste={attaching.paste}
         />
@@ -768,7 +780,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
   );
 }
 
-export function TicketView({ detail, known, actions, origin, popup = false, backHref, backLabel, back, ticketHref, openTicket, now }: TicketViewProps) {
+export function TicketView({ detail, known, actions, origin, popup = false, backHref, backLabel, back, ticketHref, openTicket, openApproval, now }: TicketViewProps) {
   const entries = useMemo(() => (detail === null ? [] : timeline(detail)), [detail]);
   const following = useRef(false);
   const [ends, setEnds] = useState({ top: true, bottom: true });
@@ -881,15 +893,33 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
     setEnds({ top: main.scrollTop <= 1, bottom: main.scrollHeight - main.scrollTop - main.clientHeight <= 1 });
   };
 
+  const showApproval = () => {
+    const approval = ticket?.approval;
+    if (approval === undefined) return;
+    const plan = approval.kind === "adoption" && list.current?.querySelector('.adoption-card[data-state="pending"]');
+    if (plan) {
+      following.current = false;
+      plan.scrollIntoView({ block: "start" });
+    } else {
+      openApproval?.(cardKey("approval", approval.id));
+    }
+  };
+
   const send = useCallback(
-    async (message: string, attachments: readonly string[]) => {
+    async (message: string, attachments: readonly string[], sendId: string) => {
       if (ticket === null) {
         return false;
       }
       following.current = true;
-      return actions.message(ticket.id, message, attachments);
+      return actions.message(ticket.id, message, attachments, sendId);
     },
     [actions, ticket],
+  );
+
+  const retry = detail?.failed !== true ? null : (
+    <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => actions.retry(detail.id)}>
+      {text("read.retry")}
+    </button>
   );
 
   const backLink = popup ? null : (
@@ -907,7 +937,17 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
           <div className="empty">
             <strong>{text("ticket.missing")}</strong>
           </div>
-        ) : null}
+        ) : retry === null ? (
+          <div className="empty" role="status">
+            <strong>{text("read.loading")}</strong>
+          </div>
+        ) : (
+          <div className="empty" role="alert">
+            <Icon name="alert" />
+            <strong>{text("read.failed")}</strong>
+            {retry}
+          </div>
+        )}
       </div>
     );
   }
@@ -947,6 +987,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
       <div className="detail">
         <div className="detail-main">
           <HoldPlace before={detail.before} measure={holdPlace} />
+          {retry === null ? null : (
+            <div className="reason ticket-unread" role="alert">
+              <strong>{text("read.failed")}</strong>
+              {retry}
+            </div>
+          )}
           <Decisions ticket={ticket} review={actions.review} />
           <UiScreenshots reports={ticket.pullRequests.flatMap((pull) => pull.screenshots === undefined || pull.state === "closed" ? [] :
             [{ ticket: ticket.id, pullRequest: pull.number, images: pull.screenshots.images }])} />
@@ -967,7 +1013,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
           {offers.reply ? <Reply key={ticket.id} ticket={ticket.id} send={send} /> : null}
         </div>
         <div className="detail-side">
-          <Panel ticket={ticket} known={known} actions={actions} now={now} />
+          <Panel ticket={ticket} known={known} actions={actions} openApproval={showApproval} now={now} />
           {ends.top && ends.bottom ? null : (
             <div className="ticket-jump" role="group" aria-label={text("ticket.timeline")}>
               <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" title={text("ticket.jumpTop")} disabled={ends.top} onClick={() => jump("top")}>

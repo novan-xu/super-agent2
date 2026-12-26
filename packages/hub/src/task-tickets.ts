@@ -432,17 +432,21 @@ export function createTaskTickets(options: TaskTicketsOptions): TaskTickets {
     const candidates = selectUndeployed.all(repository).map((row) => UndeployedRow.parse(row));
     const notes: string[] = [];
     const direct = chainsBefore(ticket, tickets.get).filter((before) => before.state === "merged" && before.deployedAt === null);
-    const deployed: number[] = direct.map((before) => before.id);
-    const included = (candidate: z.infer<typeof UndeployedRow>) => candidate.merge_commit === commit || deployed.includes(candidate.id);
+    for (const before of direct) {
+      const merge = finalMergeCommit(before);
+      if (merge !== null && !candidates.some((candidate) => candidate.id === before.id)) {
+        candidates.push({ id: before.id, merge_commit: merge });
+      }
+    }
+    const deployed: number[] = [];
+    const included = (candidate: z.infer<typeof UndeployedRow>) => candidate.merge_commit === commit;
     const gitHub = commit !== null && candidates.some((candidate) => !included(candidate)) ? gitHubFor(repository) : undefined;
     for (const candidate of candidates) {
       if (closed) {
         return;
       }
       if (included(candidate)) {
-        if (!deployed.includes(candidate.id)) {
-          deployed.push(candidate.id);
-        }
+        deployed.push(candidate.id);
         continue;
       }
       if (commit === null || gitHub === undefined) {

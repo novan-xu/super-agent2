@@ -34,7 +34,7 @@ it("leaves unrelated work alone and fails preparation before opening a marked fl
   expect(pen).not.toHaveBeenCalled();
   const flow = FlowRunPlan.parse({ flow: "00000000-0000-4000-8000-000000000001", revision: 1, project: null,
     definition: { title: "Design", graph: { edges: [], nodes: [{ id: "draw", kind: "agent", title: "Draw", prompt: "Draw it", requirements: ["pen"], inputs: [], outputs: [] }] } } });
-  works.receive({ type: "work.task", task: writingTask(12, { flow }) });
+  works.receive({ type: "work.task", task: writingTask(12, { flow, pen: true }) });
   await works.idle();
   expect(await ended(12)).toMatchObject({ kind: "failed", failure: "prepare", report: { zh: expect.stringContaining("请保存文档") } });
   expect(programs.handles).toHaveLength(1);
@@ -45,7 +45,7 @@ it("includes the offline fallback in both the light task brief and its report", 
     version: async () => "2.0.1", running: async () => "2.0.1",
     latest: async () => undefined, documents: vi.fn(), stage: vi.fn(), quit: vi.fn(), start: vi.fn(),
   }) });
-  works.receive({ type: "work.task", task: writingTask(13, { light: true, task: "Open design.pen." }) });
+  works.receive({ type: "work.task", task: writingTask(13, { light: true, pen: true, task: "Open design.pen." }) });
   await works.idle();
   const handle = programs.last();
   expect(handle.prompts[0]).toContain("Using Pen 2.0.1");
@@ -54,17 +54,17 @@ it("includes the offline fallback in both the light task brief and its report", 
   expect(await ended(13)).toMatchObject({ kind: "delivered", report: { zh: expect.stringContaining("无法确认 Pen 最新版本") } });
 });
 
-it("rechecks open issue bodies at launch for edits since filing", async () => {
+it("honors the stored Pen requirement even when issue text mentions Pen", async () => {
   const pen = vi.fn(() => { throw new Error("Pen unavailable"); });
   const readClosedIssues = readClosedIssuesWith(async (_command, args) => {
-    expect(args).toContain("state,body");
+    expect(args).toContain("state");
     return { code: 0, stdout: JSON.stringify({ state: "OPEN", body: "Use Pen.app." }), stderr: "" };
   }, "gh");
   const works = start({ pen, readClosedIssues });
   works.receive({ type: "work.start", task: task(14) });
   await works.idle();
-  expect(await ended(14)).toMatchObject({ kind: "failed", failure: "prepare", reason: "Pen unavailable" });
-  expect(programs.handles).toHaveLength(0);
+  expect(pen).not.toHaveBeenCalled();
+  expect(programs.handles).toHaveLength(1);
 });
 
 it("releases Pen only after a stopped worker has closed", async () => {

@@ -15,15 +15,17 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | --- | --- |
 | Deploy script and Compose file | `/share/Container/superagent2/deploy.sh` and `compose.yaml`, installed from `deploy/` of each release; the ones before it in `deploy.previous/` |
 | Source of the running version | `/share/Container/superagent2/src` (its commit in `src/.revision`); the one before it in `src.previous` |
-| Releases | `/share/Container/superagent2/releases/<id>/`: `state` (what the release did, line by line), `log`, `build.log`, `hub.sqlite` (the database backed up just before the switch) and, after a rollback that restored it, `replaced/` (the database files the failed version left). The newest five are kept. `<id>` is `manual-<time>-<commit>`; `d<deployment>-<commit>` are releases an earlier hub started |
+| Releases | `/share/Container/superagent2/releases/<id>/`: `state` (what the release did, line by line), `log`, `build.log`, `hub.sqlite` (the release's [database backup](#database-backup-and-stopped-time)) and, after a rollback that restored it, `replaced/` (the database files the failed version left). The newest five and the backup for the installed version are kept. `<id>` is `manual-<time>-<commit>-<pid>`; `d<deployment>-<commit>` are releases an earlier hub started |
 | Uploaded archives | `/share/Container/superagent2/incoming/<commit>.tar`, used instead of GitHub when present |
 | Secrets | `/share/Container/superagent2/secrets`: `hub.env`, `brain.env`, `tunnel.env`, `work-sources/` |
 | Project folders | `/share/Container/superagent2/projects`, mounted at the same path in the hub; the only place the lock lets a delete run unasked |
 | Docker client settings | `/share/Container/superagent2/.docker` |
 | Copies of `authorized_keys` taken before a change | `/share/Container/superagent2/backups` |
 | Hub database | volume `superagent2-hub-data` (`hub.sqlite`) |
+| Archived work logs and command output | volume `superagent2-hub-data`, folder `archive`; part of the hub's data, never pruned, part of the [daily backup](#daily-hub-backups) but not of a release's database backup, see [Log archives](design.md#log-archives) |
+| Daily backups | volume `superagent2-hub-backups`, see [Daily hub backups](#daily-hub-backups) |
 | Brain's token to the hub | volume `superagent2-brain-link`, made by the hub at its first start |
-| The owner's attachments | volume `superagent2-brain-link`, folder `attachments` (`HUB_ATTACHMENTS_DIR` for the hub, `BRAIN_ATTACHMENTS_DIR` for the brain, both `/var/lib/superagent2/link/attachments`); kept, never pruned, and not part of a release's database backup |
+| The owner's attachments | volume `superagent2-brain-link`, folder `attachments` (`HUB_ATTACHMENTS_DIR` for the hub, `BRAIN_ATTACHMENTS_DIR` for the brain, both `/var/lib/superagent2/link/attachments`); kept, never pruned, part of the [daily backup](#daily-hub-backups) but not of a release's database backup |
 | Hub's home folder (`known_hosts`, `gh` and `git` settings) | volume `superagent2-hub-home` |
 | Codex, Claude Code and `dsh` logins and sessions | volumes `superagent2-brain-codex`, `superagent2-brain-claude`, `superagent2-brain-dsh` |
 | Personal app gateway login | shares `superagent2-brain-codex` with the brain, mounted at `/home/node/.codex` in both containers |
@@ -33,6 +35,10 @@ Every path the script deletes or moves is checked to be inside its own folder an
 | Topic routing decisions | table `routing_decisions` of `hub.sqlite` |
 | The hub on the NAS itself | `http://127.0.0.1:18180` (only `/health` answers without the front door; it names the running commit) |
 
+Compose treats all nine named volumes as external.
+The script lists the instance volumes and creates only missing names before first use.
+Existing volumes keep their names, data and labels, and Compose no longer expects its own creation labels.
+
 Docker is `/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker`.
 To look at the project by hand:
 
@@ -41,6 +47,80 @@ bash /share/Container/superagent2/deploy.sh status
 ```
 
 It lists the containers, the running and previous commits and the latest releases with how each ended.
+
+## Daily hub backups
+
+The hub backs up its database and the files it keeps once a day into the volume `superagent2-hub-backups`, mounted at `HUB_BACKUP_DIR`.
+The volume is on the same NAS disk as the live data.
+It protects against damaged or deleted live data, but not against the loss of that disk.
+The copies are not encrypted, so restrict access to them as to the live data.
+The deployment creates the volume and the compose file mounts it; there is no job to install on the NAS.
+A hub without `HUB_BACKUP_DIR` makes no backups.
+
+The hub checks at its start and every hour that the current UTC day has a finished copy, and makes it while it keeps running.
+A failed run is logged and tried again an hour later.
+The owner gets a notice in the System topic on the first failure of each day, so a backup that keeps failing is reported daily.
+
+Each copy is a folder named after its day.
+`hub/` holds `hub.sqlite` and the hub's data folder, including delivered files, transfer files and log archives, and `attachments/` holds the owner's attachments.
+The preview cache is left out.
+The database is taken first as one consistent snapshot, so a file written during the run can be in the copy without its record, and a file removed during the run can be missing.
+A copy gets its date only when it is finished; `.pending` is an unfinished one.
+
+The latest seven copies are kept, and behind them the newest copy of each of four earlier weeks, a week starting on Monday.
+A file that has not changed since the previous copy is a hard link to it, so never edit a file inside a copy.
+The database is copied whole every time.
+Allow twelve times the database's size, counting the copy in progress, plus the kept files once and whatever was removed or changed within the history.
+With the 828 MB database measured on 2026-12-25, before log archiving, that is about 10 GB for the database copies.
+
+To get back a single file, copy it out of a day's folder, for example with `docker cp superagent2-hub:/var/lib/superagent2/backups/<day>/attachments/<id> .`.
+
+### Restore a daily copy
+
+On the NAS, list the completed days and choose one that the installed hub version can open.
+
+```sh
+docker=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
+"$docker" exec superagent2-hub ls /var/lib/superagent2/backups
+```
+
+Set `day` in the block below and run it on the NAS.
+It stops the hub and the brain, keeps the current data, including any WAL files, in a new recovery volume, and replaces the hub's data and the attachments with that day's copy.
+Make sure the disk has room for the extra volume.
+For another instance, use its container and volume names and its `deploy.sh`.
+
+```sh
+(
+  set -eu
+  day=2026-12-25
+  docker=/share/CACHEDEV1_DATA/.qpkg/container-station/bin/docker
+  saved=superagent2-recovery-$(date +%s)
+  echo "$saved"
+  "$docker" stop superagent2-brain superagent2-hub
+  "$docker" run --rm --network none --user root \
+    -v superagent2-hub-backups:/copies:ro -v superagent2-hub-data:/data \
+    -v superagent2-brain-link:/link -v "$saved:/saved" \
+    --entrypoint sh superagent2-hub:current -ec '
+      cd "/copies/$1"
+      test -s hub/hub.sqlite
+      test -d attachments
+      mkdir /saved/hub
+      cp -a /data/. /saved/hub/
+      if test -d /link/attachments; then cp -a /link/attachments /saved/; fi
+      find /data -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+      rm -rf /link/attachments
+      cp -a hub/. /data/
+      cp -a attachments /link/
+      chown -R node:node /data /link/attachments
+    ' restore "$day"
+  "$docker" start superagent2-hub superagent2-brain
+  bash /share/Container/superagent2/deploy.sh health
+)
+```
+
+If the block stops on an error, leave both services stopped until the data is complete again, from the chosen copy or from the recovery volume.
+Afterwards check the hub's health, open an attachment and download a delivered file, and only then remove the recovery volume.
+The brain's token stays in place.
 
 ## How Super Agent is deployed
 
@@ -73,31 +153,68 @@ By hand, on the NAS, with the full commit id:
 bash /share/Container/superagent2/deploy.sh release <commit>
 ```
 
-It runs in the foreground, prints each step and ends with its result.
+Release and rollback share an exclusive lock in the instance folder.
+The script compares the running and requested commits through GitHub because the installed source is an archive without Git history.
+It allows the same commit or a descendant and refuses an older, divergent or unverifiable target before building.
+Use `release <commit> --force` only for an intentional override, including an uploaded commit that GitHub cannot compare.
+The command prints a release ID and follows a detached process on the NAS.
+If SSH drops, reconnect and run `bash /share/Container/superagent2/deploy.sh wait <id>` to replay the log, follow the same release and return its original exit code.
+Use `status` to find the ID if needed and check the commit in the record before acting.
+If a rollback has installed a script without `wait`, run `SUPERAGENT2_ROOT=/share/Container/superagent2 bash /share/Container/superagent2/releases/<id>/deploy.sh wait <id>`.
+A catchable termination after stopping services makes the script try to start the current images and record the result.
+Power loss or a hard kill can leave `.deploy.lock` behind.
+Check the recorded PID, log, containers and installed files before manually clearing a stale lock.
 It needs neither the hub nor the brain:
 
 1. fetches the commit from GitHub with `GITHUB_TOKEN_NOVAN_XU` from `secrets/hub.env` (or unpacks `incoming/<commit>.tar`, if one was uploaded) into `src.next`;
 2. builds both images, tagged with the commit, while the old version keeps running;
-3. stops hub and brain, and backs up the hub's database into the release's folder with SQLite's `VACUUM INTO`;
-4. switches: the old images become `previous`, the new ones `current`, `src` becomes `src.previous`, and the release's `deploy.sh` and `compose.yaml` are installed;
+3. compares the migrations and backs up the hub's database into the release's folder with SQLite's `VACUUM INTO`, as [below](#database-backup-and-stopped-time); a release that stops for the backup first waits for the [running brain turns](#running-brain-turns);
+4. stops hub and brain the same way, if the backup did not already, and switches: the old images become `previous`, the new ones `current`, `src` becomes `src.previous`, and the release's `deploy.sh` and `compose.yaml` are installed;
 5. starts the target release’s other default Compose services, then the hub and waits until `/health` answers with the new commit; starts the brain and waits until it is linked;
-6. on failure goes back: stops both, restores the database from the backup when the new hub left it at a higher migration than the previous hub knows (the replaced files are kept), puts back the previous images, source and deploy files, starts them and checks them again.
+6. on failure goes back: waits for running brain turns again, stops both, restores the database from the backup when the new hub left it at a higher migration than at the backup (the replaced files are kept), puts back the previous images, source and deploy files, starts them and checks them again.
 
-To go back to the version before the running one:
+The database points to the files in the `archive` folder, so copy or move the two together.
+Going back to an earlier database leaves the files in place, and the next archive run uses them again.
+The first start after the first complete archive run compacts the database before the hub answers its health check, which the hub's log reports.
+A release waits about three minutes for that answer; if the compaction takes longer, the release goes back, and the version it goes back to starts without compacting.
+
+| Release exit | State | Action |
+| --- | --- | --- |
+| 0 | `succeeded` | Check health |
+| 10 | `unchanged` | Nothing switched, investigate the failure |
+| 11 | `rolled-back` | The previous version recovered, check health |
+| 12 | `unrecovered` | Inspect the record and check health before attempting rollback |
+
+Other errors such as a busy lock or a lost connection do not authorize a rollback.
+Only for an unrecovered switch, run the following command on the NAS.
 
 ```sh
 bash /share/Container/superagent2/deploy.sh rollback
 ```
 
-It finds the release that switched the running version in, restores the database backed up then if the running hub added migrations since, and starts the previous images and source.
+Rollback does nothing after a success, an unchanged release or an automatic recovery, or if the current hub and brain are healthy again.
+It requires the latest release to identify the current and previous revisions and confirm that it switched them.
+With no new migrations it keeps the live database, with everything written since the backup.
+If the migration level advanced or cannot be read, the script prints the backup time and the interval of writes that would be lost.
+Restoring drops every write since that backup from the live database, including work received after the switch.
+Only with explicit approval for that loss, run `deploy.sh rollback --discard-newer-data`.
+The replaced files stay under `replaced/` in the release folder until pruned.
+A missing required backup stops recovery even with the flag.
 To only start or stop what is there:
 `deploy.sh up`, `deploy.sh stop`, and `deploy.sh health` to check.
+`stop` waits for [running brain turns](#running-brain-turns) first.
 
 Release and rollback invoke the installed version’s internal `start-services <commit>` entry point after switching deploy files.
 Keep that entry point compatible in future versions.
 For older versions without it, the invoking script starts the default Compose services itself.
-Startup fails if any default service is not running.
-An already installed script from before this mechanism cannot use it until a release has installed this version; that first release still uses the old script’s startup logic.
+The release log records each build attempt and `build.log` holds their combined output.
+A failed build gets one retry with the usual pnpm store, then a final attempt with a fresh cache ID for this release.
+The two install steps lock the store while they use it.
+No build attempt stops the running version.
+After the hub and brain pass their checks, startup checks the default services with Compose up to three times, two seconds apart.
+One incomplete answer can recover, but a service still missing on the last check fails startup.
+The installed script launches each release, so the first upgrade from an older script still uses its release logic.
+Detachment, exit codes and rollback guards apply to releases launched by the updated script.
 
 To release a commit that is not on GitHub, upload its archive first.
 From a clone, with `C` the commit:
@@ -105,8 +222,49 @@ From a clone, with `C` the commit:
 ```sh
 git archive --format=tar -o "superagent2-$C.tar" "$C"
 ssh novan-nas-maintenance "cat > /share/Container/superagent2/incoming/$C.tar" < "superagent2-$C.tar"
-ssh novan-nas-maintenance "bash /share/Container/superagent2/deploy.sh release $C"
+ssh novan-nas-maintenance "bash /share/Container/superagent2/deploy.sh release $C --force"
 ```
+
+### Database backup and stopped time
+
+Before stopping anything, the script reads the highest migration applied to the database and the highest one in the new hub image.
+
+| The release | When the backup is taken | Record | Way back |
+| --- | --- | --- | --- |
+| Adds no migration | While the old hub runs; hub and brain stop only for the switch | `backup_kind=live` | The database is kept, with everything written since the backup |
+| Adds a migration | After hub and brain stopped, so it is the exact state before the migration | `backup_kind=stopped` | The backup is restored when the new hub migrated the database |
+
+`VACUUM INTO` gives a consistent copy of a database in WAL mode while the hub writes to it, but writes made after it began can be missing from the copy.
+A first release, or one whose migrations cannot be compared, takes the stopped backup.
+A release with `backup_kind=live` is never restored by the automatic way back.
+If the database of such a release is nevertheless at a higher migration than at the backup, the release ends `unrecovered`, and only `rollback --discard-newer-data` restores it.
+
+The release log states how long hub and brain were stopped, from the stop until their checks passed again, and the record holds it as `stopped_seconds`.
+After a way back it covers the whole time from the first stop.
+The installed script runs a release, so the first release with a change to these steps still follows the earlier ones.
+
+## Running brain turns
+
+`release`, `rollback` (including the one a failed release makes) and `stop` do not cut off a brain turn that is about to end.
+Before they stop the services they run `node dist/drain-cli.js <seconds>` in the brain's container, which reaches the brain over the Unix socket named by `BRAIN_CONTROL_SOCKET`.
+The brain then starts no new turn and adds no message to a running one, and answers when no turn is running and their ends have been sent to the hub, or when the wait runs out.
+The services are stopped either way.
+The wait is not part of the stopped time the release states.
+Messages sent meanwhile stay queued in the hub and are delivered after the restart.
+A turn that outlasts the wait is recorded as interrupted, as any turn cut off by a restart.
+A turn that is waiting for a provider is not running and is not waited for.
+
+The wait is 300 seconds.
+To change it for one command set `SUPERAGENT2_DRAIN_SECONDS`, and for every command of an instance set `DRAIN_SECONDS` in its `instance.env`; 0 does not wait.
+
+```sh
+SUPERAGENT2_DRAIN_SECONDS=900 bash /share/Container/superagent2/deploy.sh release <commit>
+```
+
+The release log says on its `drain:` lines how many turns were waited for and whether the wait ran out, and the release's `state` keeps the same sentence as `drain=`.
+The script goes straight on to stop the services when the hub does not answer, or when the brain cannot be asked, as with a brain from before this step or one that is not running.
+If the services are not stopped after all, the script tells the brain to take turns again, and a brain that hears nothing does so by itself two minutes after its answer.
+A release runs the script installed before it, so the first release that carries this step does not wait.
 
 ## The routing model
 
@@ -163,7 +321,7 @@ This version is released by hand once, as above, from the running version, which
   A runner of the previous version still holding a writing worker finishes it under the old version first.
 - For Super Agent to deploy itself, the Mac mini's runner must be named `mac-mini` (or `target` changed), and the account it runs as must reach the NAS with `ssh novan-nas-maintenance` without a prompt.
 - `secrets/brain.env` and `secrets/hub.env` need no change.
-  `NAS_SSH_*`, `HUB_CREDENTIAL_PATHS` and any deployment settings an older hub was given are ignored.
+  `NAS_SSH_*` and any deployment settings an older hub was given are ignored.
 
 ## Updating the live system to the version without an open route
 
@@ -239,7 +397,7 @@ Steps, once, in the Cloudflare dashboard (Zero Trust):
    In 设置 › 连接, create a source and save the displayed command and credentials immediately; the secret is shown only once.
    To revoke a source, use its 撤销 button; if Cloudflare deletion fails, the hub still refuses it and the token must also be deleted in Cloudflare.
    Send JSON to `/inbox/message` with `text` (up to 16,000 characters) and optional `title` and HTTP or HTTPS `link`.
-   A caller may provide `Idempotency-Key` for safe retries, and each source is limited to 60 new messages per minute per hub process.
+   A caller may provide `Idempotency-Key` for safe retries within 90 days, and each source is limited to 60 new messages per minute per hub process.
    Verify that an unauthenticated request is refused at Cloudflare, then use the displayed command and check 日常 and push notifications.
 
 To check, from a machine with no credentials: `curl -sS -o /dev/null -w '%{http_code}\n' https://<host>/runner/install` must not print 200 (Cloudflare refuses it before the hub sees it), and the same address opened in the owner's signed-in browser must not show a script either.

@@ -11,6 +11,7 @@ import {
   type DeliveredFile,
   defaultMachine,
   type FetchAttachment,
+  fetchingArticleReason,
   type FilePart,
   filePartBytes,
   finishedTicketStates,
@@ -29,6 +30,7 @@ import {
   detachedReason,
   needsPhone,
   noPhoneReason,
+  offlineQueueReason,
   phoneBusyPrefix,
   phoneQueueReason,
   type ProgramId,
@@ -51,7 +53,7 @@ import {
   type WorkTask,
 } from "@super-agent2/protocol";
 import { z } from "zod";
-import { fetchArticle, isAgentWringWriting, uniqueArticleName } from "./agent-wring.js";
+import { type ArticleWait, fetchArticle, isAgentWringWriting, uniqueArticleName } from "./agent-wring.js";
 import { chosenRun, type Tell } from "./chains.js";
 import type { Clock } from "./clock.js";
 import type { Delivery } from "./conversations.js";
@@ -69,6 +71,7 @@ import type { AttachmentStore } from "./attachments.js";
 import { mergedCommitFor, short } from "./task-tickets.js";
 import { createWorkerMessages } from "./worker-messages.js";
 import { createWorkerSilence } from "./worker-silence.js";
+import { createWorkLog, WorkLogRow } from "./work-log.js";
 import { switchOf, type TicketService, type TicketWork, type TicketWrites } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { intervalTicker, type Ticker } from "./verification.js";
@@ -79,6 +82,7 @@ export type WorkRunners = Pick<Runners, "bindWork" | "sendWork" | "report" | "on
 export interface WorkServiceOptions {
   readonly budget?: (topic: string | null) => ReadingBudget;
   readonly extraMcp?: readonly import("@super-agent2/protocol").ExtraMcpServer[];
+  readonly articleWait?: ArticleWait;
   readonly accountOf?: (repository: string) => GitHubAccount;
   readonly verifiesHead?: (repository: string) => Promise<boolean>;
   readonly contributor?: (repository: string) => boolean;
@@ -200,7 +204,7 @@ export interface WorkService extends TicketWork {
   reassign(ticket: Ticket): void;
   again(ticket: number, note: string, reason?: GeneratedText, round?: GuidedRound, turn?: TicketTurn): WorkOutcome;
   onward(ticket: number, merged: MergedPiece): WorkOutcome;
-  message(ticket: number, text: string, from: WorkSender, attachments?: readonly Attachment[], turn?: TicketTurn): MessageOutcome;
+  message(ticket: number, text: string, from: WorkSender, attachments?: readonly Attachment[], turn?: TicketTurn, sendId?: string): MessageOutcome;
   queueWorkerAnswer(ticket: number, text: string): (() => void) | undefined;
   answerWorkerQuestion(ticket: number, turn: TicketTurn): MessageOutcome;
   events(ticket: number, after?: number, limit?: number): StoredWorkEvent[];
@@ -238,8 +242,6 @@ const Attempt = z.object({
   ended_at: z.number().int().nullable(),
 });
 type Attempt = z.infer<typeof Attempt>;
-
-const EventRow = z.object({ id: z.number().int(), ticket_id: z.number().int(), attempt: z.number().int(), seq: z.number().int(), at: z.number().int(), event: z.string() });
 
 const CountRow = z.object({ count: z.number().int() });
 
@@ -293,7 +295,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const tell: Tell = options.tell ?? (() => undefined);
   const log = options.log ?? (() => undefined);
   const budget = options.budget ?? (() => readingBudget("gpt"));
-  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, options.silenceMinutes);
+  const selectLastSeen = connection.prepare("SELECT last_seen_at FROM machines WHERE name = ?");
+  const lastSeen = (machine: string): number | null => z.object({ last_seen_at: z.number().int().nullable() }).optional().parse(selectLastSeen.get(machine))?.last_seen_at ?? null;
+  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, {
+    online: (machine) => runners.report(machine) !== undefined,
+    lastSeen,
+  }, options.silenceMinutes);
   const followUps = createFollowUpRecords(options.database);
   const suffix = options.branchSuffix ?? (() => randomBytes(2).toString("hex"));
   const listeners = new Set<WorkListener>();
@@ -308,11 +315,13 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   let closed = false;
 
   const selectAttempt = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? AND attempt = ?");
+  const flowRun = connection.prepare("SELECT 1 FROM flow_runs WHERE ticket = ?");
   const selectLatest = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
   const selectMachines = connection.prepare("SELECT DISTINCT machine FROM ticket_attempts WHERE ticket_id = ?");
   const selectQueued = connection.prepare(
     "SELECT a.* FROM ticket_attempts a WHERE a.state = 'queued' AND a.attempt = (SELECT MAX(attempt) FROM ticket_attempts b WHERE b.ticket_id = a.ticket_id) ORDER BY a.created_at, a.ticket_id",
   );
+  const releasePhone = connection.prepare("UPDATE ticket_attempts SET phone_serial = NULL WHERE unreachable_since IS NOT NULL AND machine <> ? AND phone_serial = ? AND state IN ('preparing', 'running') RETURNING ticket_id");
   const activePhone = connection.prepare("SELECT ticket_id FROM ticket_attempts WHERE phone_serial IS NOT NULL AND state IN ('preparing', 'running') LIMIT 1");
   const selectActiveOn = connection.prepare("SELECT * FROM ticket_attempts WHERE machine = ? AND state IN ('preparing', 'running')");
   const selectActive = connection.prepare("SELECT * FROM ticket_attempts WHERE state IN ('preparing', 'running')");
@@ -337,6 +346,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   );
   const selectTicketMessages = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'message' ORDER BY id");
   const updateState = connection.prepare("UPDATE ticket_attempts SET state = ? WHERE ticket_id = ? AND attempt = ?");
+  const markFetching = connection.prepare("UPDATE ticket_attempts SET reason = ? WHERE ticket_id = ? AND attempt = ?");
   const probingChecks = new Set<string>();
   const setVerification = connection.prepare("UPDATE ticket_attempts SET check_mode_known = 1, verified_branch = ? WHERE ticket_id = ? AND attempt = ?");
   const deferPhoneWork = connection.prepare("UPDATE ticket_attempts SET state = 'queued', phone_serial = NULL, started_at = CASE WHEN last_seq = 0 THEN NULL ELSE started_at END, unreachable_since = NULL WHERE ticket_id = ? AND attempt = ? AND machine = ? AND state IN ('preparing', 'running')");
@@ -361,8 +371,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const markAllUnreachable = connection.prepare("UPDATE ticket_attempts SET unreachable_since = ? WHERE state IN ('preparing', 'running') AND unreachable_since IS NULL");
   const clearUnreachable = connection.prepare("UPDATE ticket_attempts SET unreachable_since = NULL WHERE machine = ? AND unreachable_since IS NOT NULL");
   const insertEvent = connection.prepare("INSERT OR IGNORE INTO ticket_work_events (ticket_id, attempt, seq, at, event, received_at) VALUES (?, ?, ?, ?, ?, ?)");
-  const selectEvents = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND id > ? ORDER BY id LIMIT ?");
-  const selectBefore = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND id < ? ORDER BY id DESC LIMIT ?");
+  const workLog = createWorkLog(options.database, log);
   const selectRecent = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND attempt = ? ORDER BY id DESC LIMIT ?");
   const selectCleanupFailure = connection.prepare(
     "SELECT 1 FROM ticket_work_events e JOIN ticket_attempts a ON a.ticket_id = e.ticket_id AND a.attempt = e.attempt WHERE e.ticket_id = ? AND a.machine = ? AND json_extract(e.event, '$.kind') = 'cleanup' AND json_extract(e.event, '$.state') = 'failed' LIMIT 1",
@@ -397,17 +406,17 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const storedOf = (row: unknown): StoredWorkEvent | undefined => {
-    const value = EventRow.parse(row);
+    const value = WorkLogRow.parse(row);
     const event = WorkEvent.safeParse(JSON.parse(value.event));
     if (!event.success) {
       return undefined;
     }
-    return StoredWorkEvent.parse({ id: value.id, ticket: value.ticket_id, attempt: value.attempt, seq: value.seq, at: value.at, event: event.data });
+    return StoredWorkEvent.parse({ id: value.id, ticket: value.ticket_id, attempt: value.attempt, seq: value.seq, at: value.at, ...(value.first_id === null ? {} : { from: value.first_id }), event: event.data });
   };
 
   const runningTool = (ticket: number, attempt: number, before: number, finished: ReadonlySet<string>): StoredWorkEvent | undefined => {
     const ended = new Set(finished);
-    for (const row of selectBefore.iterate(ticket, before, workPageScan)) {
+    for (const row of workLog.before(ticket, before, workPageScan)) {
       const stored = storedOf(row);
       if (stored === undefined) continue;
       if (stored.attempt !== attempt) return undefined;
@@ -424,8 +433,8 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     let scanned = 0;
     let more = false;
     let running = false;
-    for (const row of selectBefore.iterate(ticket, cursor, workPageScan + 1)) {
-      const { id } = EventRow.parse(row);
+    for (const row of workLog.before(ticket, cursor, workPageScan + 1)) {
+      const { id } = row;
       if (id <= after) break;
       const stored = storedOf(row);
       const event = stored?.event;
@@ -459,7 +468,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const outputOf = (ticket: number, attempt: number, limit: number): string => {
-    const rows = selectRecent.all(ticket, attempt, defaultEventLimit).reverse();
+    const rows = workLog.recent(ticket, attempt, defaultEventLimit);
     const parts: string[] = [];
     const streamed = new Map<string, string>();
     for (const row of rows) {
@@ -585,6 +594,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     const followUp = followUpContext(ticket);
     const session = attempt.session ?? attempt.resume_session;
     const contributor = isContributor(ticket) ? { pullRequest: waveOf(ticket)?.pullRequest ?? null } : undefined;
+    const mergeDefault = ticket.lane && ticket.waits.some((wait) => {
+      if (wait.waived) return false;
+      const before = tickets.get(wait.ticket);
+      return before?.form === "code" && before.repository?.toLowerCase() === ticket.repository?.toLowerCase()
+        && before.lane?.batch !== ticket.lane?.batch;
+    });
     return {
       ticket: ticket.id,
       ...(ticket.pen ? { pen: true as const } : {}),
@@ -616,6 +631,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
       ...(ticket.lane ? { integrationBranch: ticket.lane.previousBase ?? `batch/${ticket.lane.batch}` } : {}),
+      ...(mergeDefault ? { mergeDefault: true } : {}),
       ...(ticket.closingBatch ? { batchClose: { pullRequest: ticket.pullRequest } } : {}),
       ...(!ticket.lane && !ticket.closingBatch && contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
       ...(contributor === undefined ? {} : { contributor }),
@@ -767,8 +783,10 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     return defaultMachine(ticket.platform ?? "any", attempt.engine, available, attempt.model, attempt.effort);
   };
 
-  const usbQueueReason = (ticket: Ticket, machine: string, attached: boolean): string | null => {
-    if (!attached) return ticket.ownerChoice.machine !== null || requiredMachineFor(ticket) !== null ? detachedReason(machine) : noPhoneReason;
+  const usbQueueReason = (ticket: Ticket, machine: string, serial: string | undefined): string | null => {
+    if (!serial) return ticket.ownerChoice.machine !== null || requiredMachineFor(ticket) !== null ? detachedReason(machine) : noPhoneReason;
+    const released = releasePhone.get(machine, serial);
+    if (released) tickets.change((writes) => writes.touched(Number(released.ticket_id)));
     const occupied = activePhone.get();
     return occupied ? phoneBusyPrefix + tickets.reference(Number(occupied.ticket_id)) : null;
   };
@@ -808,19 +826,21 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (report !== undefined && !acceptsTicket(ticket, report.platform)) continue;
       const loaded = report?.load?.high === true;
       const device = usb ? attachedPhone(report) : undefined;
-      const usbReason = usb ? usbQueueReason(ticket, attempt.machine, device !== undefined) : null;
+      const usbReason = usb ? usbQueueReason(ticket, attempt.machine, device?.serial) : null;
       const phoneReason = ticket.platform === "android"
         ? phoneQueueReason(attempt.machine, runners.onBattery(attempt.machine) ? "battery" : report?.phoneAdmission)
         : null;
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
-      const reason = usbReason ?? (missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
-        ? holdReason(ticket, holder)
-        : loaded ? loadQueueReason(attempt.machine) : phoneReason);
+      const held = holder === undefined ? null : holdReason(ticket, holder);
+      const blocker = usbReason ?? (report === undefined ? held ?? phoneReason
+        : missingPen ? `${attempt.machine} has not reported Pen installed.`
+          : held ?? (loaded ? loadQueueReason(attempt.machine) : phoneReason));
+      const reason = blocker ?? (report === undefined ? offlineQueueReason(attempt.machine, lastSeen(attempt.machine)) : null);
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (reason !== null) continue;
+      if (blocker !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));
@@ -1053,7 +1073,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const firstAttempt = (ticket: Ticket) => {
-    if (ticket.closingBatch) {
+    if (ticket.closingBatch && ticket.repairs === null) {
       const source = latestOf(ticket.closingBatch.lastLane);
       const resumeSession = source && source.machine === ticket.machine && source.engine === ticket.engine
         ? source.session ?? source.resume_session : null;
@@ -1248,6 +1268,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     };
     void (async () => {
       if (!current()) return;
+      touch(id, () => markFetching.run(fetchingArticleReason, id, attempt));
       const delivered = [...event.files];
       const names = new Set(delivered.map(file => file.name));
       try {
@@ -1255,7 +1276,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         if (agentWring === undefined) throw new Error("No worker MCP server named Agent_wring is configured.");
         for (const product of event.products) {
           const part = delivered.length;
-          const file = await fetchArticle(agentWring, product, signal, (offset, bytes) => files.append(id, attempt, part, offset, bytes));
+          const file = await fetchArticle(agentWring, product, signal, (offset, bytes) => files.append(id, attempt, part, offset, bytes), options.articleWait);
           delivered.push({ ...file, name: uniqueArticleName(file.name, names) });
         }
       } catch (error) {
@@ -1385,7 +1406,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     ((): void => {
       id = Number(insertEvent.run(attempt.ticket_id, attempt.attempt, message.seq, message.at, JSON.stringify(event), receivedAt).lastInsertRowid);
       updateSeq.run(message.seq, attempt.ticket_id, attempt.attempt);
-      if (event.kind === "message") {
+      if (event.kind === "message" && event.waiting !== true) {
         messages.delivered(attempt.ticket_id, event.id);
         if (event.from === "brain") options.workerQuestions?.workerMessaged(attempt.ticket_id, attempt.attempt);
       }
@@ -1401,13 +1422,19 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         case "flow.proposals":
         case "flow.artifacts": {
           const ticket = writes.get(attempt.ticket_id);
-          if (ticket !== undefined && current) publish = options.flowEvent?.(ticket, attempt.attempt, event);
+          if (ticket !== undefined && current) {
+            publish = options.flowEvent?.(ticket, attempt.attempt, event);
+            if (event.kind === "flow.approval") writes.touched(ticket.id);
+          }
           return;
         }
         case "adoption.plan":
         case "adoption.adopted": {
           const ticket = writes.get(attempt.ticket_id);
-          if (ticket !== undefined && current) publish = options.adoptionEvent?.(ticket, attempt.attempt, event);
+          if (ticket !== undefined && current) {
+            publish = options.adoptionEvent?.(ticket, attempt.attempt, event);
+            if (event.kind === "adoption.plan") writes.touched(ticket.id);
+          }
           return;
         }
         case "question": {
@@ -1595,7 +1622,11 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         const ticket = tickets.get(attempt.ticket_id);
         const now = attemptOf(attempt.ticket_id, attempt.attempt);
         if (ticket !== undefined && now !== undefined && !isFinal(ticket)) {
-          failed(ticket, now, told.failure, told.reason, told.report);
+          if (event.kind === "failed" && event.flowLimitReached && event.failure === "task-failed" && flowRun.get(ticket.id)) {
+            tickets.stop(ticket.id, { en: event.reason, zh: text("notice.lightTaskFailed") });
+          } else {
+            failed(ticket, now, told.failure, told.reason, told.report);
+          }
         }
       }
       if (handedOver || event.kind === "lane" || event.kind === "finished" || event.kind === "settled" || event.kind === "delivered" || event.kind === "failed" || event.kind === "stopped" || event.kind === "unavailable" || recoveredMark) {
@@ -2271,7 +2302,14 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     },
   });
 
-  const message = (id: number, body: string, from: WorkSender, attachments: readonly Attachment[] = [], turn?: TicketTurn, record?: () => void): MessageOutcome => {
+  const message = (id: number, body: string, from: WorkSender, attachments: readonly Attachment[] = [], turn?: TicketTurn, sendId?: string, record?: () => void): MessageOutcome => {
+    const sent = sendId === undefined ? undefined : messages.find(sendId);
+    if (sent !== undefined) {
+      const stored = sent.message.attachments ?? [];
+      const same = sent.message.ticket === id && sent.message.from === from && sent.message.text === body
+        && stored.length === attachments.length && stored.every((attachment, index) => attachment.id === attachments[index]?.id);
+      return same ? { ok: true, id: sent.message.id, delivered: sent.delivered } : { ok: false, reason: "This send id already belongs to a different message" };
+    }
     const latest = latestOf(id);
     const state = tickets.get(id)?.state;
     const active = latest !== undefined && isActive(latest.state);
@@ -2279,7 +2317,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     if (latest === undefined || (!active && !between)) {
       return { ok: false, reason: `Ticket ${tickets.reference(id) ?? "(unavailable)"} has no running worker` };
     }
-    const message: WorkMessageToRunner = { type: "work.message", ticket: id, attempt: latest.attempt, id: randomUUID(), from, text: body, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }) };
+    const message: WorkMessageToRunner = { type: "work.message", ticket: id, attempt: latest.attempt, id: sendId ?? randomUUID(), from, text: body, ...(attachments.length === 0 ? {} : { attachments: [...attachments] }) };
     tickets.change(() => {
       options.attachments?.grant(id, attachments);
       messages.add(message);
@@ -2396,12 +2434,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       const answer = options.workerQuestions?.answer(id, turn);
       if (answer === undefined) return { ok: false, reason: "There is no unanswered question for this ticket with a newer owner answer in this topic turn." };
       tickets.versions.seen(turn, id);
-      const result = message(id, answer.text, "owner", answer.attachments, turn, answer.record);
+      const result = message(id, answer.text, "owner", answer.attachments, turn, undefined, answer.record);
       if (result.ok) options.announceQuestion?.(answer.entry);
       return result;
     },
     events: (ticket, after = 0, limit = defaultEventLimit) =>
-      selectEvents.all(ticket, after, limit).flatMap((row) => {
+      workLog.page(ticket, after, limit).flatMap((row) => {
         const stored = storedOf(row);
         return stored === undefined ? [] : [stored];
       }),

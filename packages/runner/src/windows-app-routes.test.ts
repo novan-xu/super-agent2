@@ -234,7 +234,7 @@ describe("Claude from its own release feed", () => {
     const { apps, packages } = machine({ add: { state: "error", reason: "Deployment failed with HRESULT: 0x80073D28" } });
     await expect(apps.route(await find(apps, "Claude"))!.install()).rejects.toThrow("administrator rights");
     const refused = await find(apps, "Claude");
-    expect(refused.unsupported).toContain("administrator rights");
+    expect(refused.unsupported?.reason).toContain("administrator rights");
     expect(apps.route(refused)).toBeUndefined();
     packages.Claude!.version = "19.60000.0.0";
     expect((await find(apps, "Claude")).unsupported).toBeUndefined();

@@ -21,3 +21,9 @@ export function isPagePath(path: string): boolean {
   const [view, detail, ...rest] = trimmed.split("/").slice(1);
   return view !== undefined && rest.length === 0 && (pageViews as readonly string[]).includes(view) && (detail === undefined || viewsWithDetail.includes(view));
 }
+
+export const pageBuildName = "page-build";
+
+export function pageBuild(html: string): string | undefined {
+  return new RegExp(`<meta name="${pageBuildName}" content="([a-f0-9]{16,64})">`).exec(html)?.[1];
+}

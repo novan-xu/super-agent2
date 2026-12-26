@@ -10,6 +10,7 @@ import {
   type Difficulty,
   finishedStates,
   GeneratedText,
+  holdsIssues,
   type GitHubAccount,
   gitHubAccounts,
   type Platform,
@@ -301,7 +302,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
   };
 
   const liveTicket = (repository: string, number: number): Ticket | undefined =>
-    tickets.forIssue(repository, number).find((ticket) => ticket.state !== "stopped");
+    tickets.forIssue(repository, number).find(holdsIssues);
 
   const openFor = (
     request: { readonly phone?: boolean; readonly pen?: boolean; readonly repository: string; readonly kind: TicketKind; readonly difficulty?: Difficulty | undefined; readonly platform?: Platform | undefined; readonly conversation?: string | undefined },
@@ -387,7 +388,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
         records.found(key, created.value);
         return { ok: true, issue: created.value, created: true };
       });
-      return filed.ok ? openFor({ ...request, phone: request.phone || mentionsPhone(request.body), pen: request.pen || mentionsPen(request.body) }, filed.issue, title.data, summary.data, filed.created, turn) : filed;
+      return filed.ok ? openFor({ ...request, phone: request.phone ?? mentionsPhone(request.body), pen: request.pen ?? mentionsPen(request.body) }, filed.issue, title.data, summary.data, filed.created, turn) : filed;
     },
     open: async (request, turn) => {
       const problem = checkCommon(request.repository, request.kind);
@@ -417,7 +418,7 @@ export function createIssueFiler(options: IssueFilerOptions): IssueFiler {
       if (!title.success) {
         return failed("The Chinese title must be Chinese");
       }
-      return openFor({ ...request, phone: request.phone || mentionsPhone(read.value.body), pen: request.pen || mentionsPen(read.value.body) }, read.value, title.data, summary.data, false, turn);
+      return openFor({ ...request, phone: request.phone ?? mentionsPhone(read.value.body), pen: request.pen ?? mentionsPen(read.value.body) }, read.value, title.data, summary.data, false, turn);
     },
   };
 }

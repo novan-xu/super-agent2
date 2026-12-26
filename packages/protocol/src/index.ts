@@ -1,4 +1,5 @@
 export * from "./extra-mcp.js";
+export * from "./failure-excerpt.js";
 export * from "./access.js";
 export * from "./allowance.js";
 export * from "./attachments.js";
@@ -49,6 +50,5 @@ export * from "./work.js";
 export * from "./ui-screenshots.js";
 export * from "./questions.js";
 
-export * from "./live-events.js";
 export * from "./peers.js";
 export * from "./machine-chat.js";

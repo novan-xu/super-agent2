@@ -64,7 +64,12 @@ Write document prose one sentence per line; `pnpm check` enforces this for Markd
   Follow the repository's instructions to run its check command and fix any failures.
   Check commands and hooks can select quick mode from `SUPERAGENT2_HUB_VERIFIES=1`.
   Report which mode ran.
+  When a check fails, let it finish, list every failure and every step that did not run, and then fix them together.
+  While fixing, rerun only the affected steps, and run the required check once at the end.
+  The same holds for a failure the brain sends back: fix everything it lists in one round.
   The repository's own conventions and instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, its scripts and its CI configuration) are usually the best guide to how things are done there.
+- Run a long command such as a build or a test run in the foreground, or wait for it to finish before you end your turn.
+  Ending the turn hands the work back, so do not leave a command running in the background that you still need.
 - The machine is the owner's own computer, so keep your load light.
   Your session runs at below-normal priority, and your tools inherit it.
   `SUPERAGENT2_MAX_TEST_WORKERS` holds the largest number of parallel test workers to use.

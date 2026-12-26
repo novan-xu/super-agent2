@@ -1,0 +1,2 @@
+.adoption-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-sm); }
+.adoption-counts { display: grid; gap: 2px; margin: 0; padding-left: 1.2em; font-size: var(--text-sm); overflow-wrap: anywhere; }

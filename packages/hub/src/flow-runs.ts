@@ -1,4 +1,7 @@
 import {
+  failureKey,
+  firstFailureLine,
+  FlowNodeEvent,
   flowUsesPen,
   flowUsesPhone,
   type FlowApprovalDecision,
@@ -23,9 +26,11 @@ import {
 } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { z } from "zod";
+import { createApprovals } from "./approvals.js";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused, type Flows } from "./flows.js";
+import { clip } from "./reports.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import type { TicketService } from "./tickets.js";
 
@@ -33,6 +38,10 @@ const RunRow = z.object({ ticket: z.number().int(), flow: z.string(), revision: 
 type RunRow = z.infer<typeof RunRow>;
 const EventRow = z.object({ attempt: z.number().int(), event: z.string() });
 const DecisionRow = z.object({ id: z.string(), approved: z.number().int(), comment: z.string().nullable() });
+
+export const flowWorkEvents = `FROM ticket_work_events INDEXED BY ticket_work_events_for_flows
+  WHERE ticket_id = ? AND json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals')`;
+export const listedRuns = 50;
 
 export type FlowMessage = (ticket: number, text: string, turn?: TicketTurn) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
@@ -45,6 +54,7 @@ interface FlowRunOptions {
   readonly message: FlowMessage;
   readonly history?: ((flow: string) => string) | undefined;
   readonly modules?: ((definition: FlowDefinition) => ModuleBundle[]) | undefined;
+  readonly outputPath?: ((project: string, workstream: string | undefined, path: string) => string | undefined) | undefined;
 }
 
 interface RunView {
@@ -64,12 +74,14 @@ export interface FlowRuns {
   decide(ticket: number, approval: string, decision: FlowApprovalDecision, turn?: TicketTurn): FlowRun;
   active(flow: string): boolean;
   outcome(ticket: number): FlowRunOutcome | undefined;
+  failureNotice(ticket: number): string | null;
   endedDetail(ticket: Ticket): string | null;
 }
 
 export interface FlowRunOutcome {
   readonly reference: string;
   readonly state: string;
+  readonly endedAt: number | null;
   readonly text: string | null;
   readonly outputs: Readonly<Record<string, string>>;
 }
@@ -80,19 +92,29 @@ const stepKinds: readonly FlowNode["kind"][] = ["agent", "script", "check", "app
 const endedReasonCharacters = 2000;
 const endedStepCharacters = 500;
 
-export function createFlowRuns({ database, clock, flows, tickets, machines, message, history, modules }: FlowRunOptions): FlowRuns {
+export function createFlowRuns({ database, clock, flows, tickets, machines, message, history, modules, outputPath = (_project, _workstream, path) => path }: FlowRunOptions): FlowRuns {
   const { connection } = database;
+  const approvals = createApprovals(database);
   const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
   const activeRows = `FROM flow_runs r JOIN tickets t ON t.id = r.ticket
     WHERE r.flow = ? AND t.state IN (${openTicketStates.map(() => "?").join(", ")})`;
   const selectActive = connection.prepare(`SELECT t.code, t.code_date AS codeDate ${activeRows} ORDER BY r.created_at DESC, r.ticket DESC LIMIT 1`);
-  const selectRuns = connection.prepare(`SELECT * FROM (SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT 50)
+  const selectRuns = connection.prepare(`SELECT * FROM (SELECT * FROM flow_runs WHERE flow = ? ORDER BY created_at DESC, ticket DESC LIMIT ${listedRuns})
     UNION SELECT r.* ${activeRows} ORDER BY created_at DESC, ticket DESC`);
   const activeTicket = (flow: string) => selectActive.get(flow, ...openTicketStates);
   const resumedBy = connection.prepare("SELECT ticket FROM flow_runs WHERE resume_of = ? LIMIT 1");
-  const selectEvents = connection.prepare("SELECT attempt, event FROM ticket_work_events WHERE ticket_id = ? ORDER BY attempt, seq");
-  const selectDelivered = connection.prepare("SELECT event FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') = 'delivered' ORDER BY attempt DESC, seq DESC LIMIT 1");
+  const selectEvents = connection.prepare(`SELECT attempt, event ${flowWorkEvents} AND json_extract(event, '$.kind') <> 'delivered' ORDER BY attempt, seq`);
+  const selectDelivered = connection.prepare(`SELECT event ${flowWorkEvents} AND json_extract(event, '$.kind') = 'delivered' ORDER BY attempt DESC, seq DESC LIMIT 1`);
+  const lastFailure = connection.prepare(`SELECT event ${flowWorkEvents} AND attempt = ?
+    AND json_extract(event, '$.kind') = 'flow.node' AND json_extract(event, '$.state') = 'failed' ORDER BY seq DESC LIMIT 1`);
+  const previousRun = connection.prepare("SELECT failure_key, failure_count FROM flow_runs WHERE flow = ? AND ticket < ? ORDER BY ticket DESC LIMIT 1");
+  const recordFailure = connection.prepare("UPDATE flow_runs SET failure_key = ?, failure_count = ? WHERE ticket = ?");
+  const failureNotice = (ticket: number) => {
+    const count = selectRun.get(ticket)?.["failure_count"];
+    if (typeof count !== "number" || count < 1) return null;
+    return text("flows.run.failureCount", { count }) + (count >= 3 ? text("flows.run.repairSuggestion") : "");
+  };
   const selectDecision = connection.prepare("SELECT id, approved, comment FROM flow_approvals WHERE id = ?");
   const insertDecision = connection.prepare("INSERT INTO flow_approvals (id, ticket, approved, comment, decided_at) VALUES (?, ?, ?, ?, ?)");
 
@@ -151,7 +173,9 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
     let approval: FlowRunApproval | null = null;
     if (view.approval !== undefined) {
       const decision = DecisionRow.optional().parse(selectDecision.get(view.approval.id));
-      approval = { ...view.approval, decision: decision === undefined ? null : decision.approved === 1 ? "approved" : "rejected", comment: decision?.comment ?? null };
+      if (decision !== undefined || approvals.latest(row.ticket) !== undefined) {
+        approval = { ...view.approval, decision: decision === undefined ? null : decision.approved === 1 ? "approved" : "rejected", comment: decision?.comment ?? null };
+      }
     }
     return {
       ticket: row.ticket,
@@ -168,8 +192,6 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       resumable: ticket.state === "stopped" && resumedBy.get(row.ticket) === undefined,
     };
   };
-
-  const pendingApproval = (run: FlowRun) => run.approval !== null && run.approval.decision === null && run.nodes[run.approval.node] === "waiting" && run.state === "working";
 
   return {
     start: (flow, given, resumeOf) => tickets.change((writes) => {
@@ -247,6 +269,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       };
     },
     flowOf: (ticket) => rowOf(ticket)?.flow,
+    failureNotice,
     endedDetail: (ticket) => {
       const row = rowOf(ticket.id);
       const definition = row === undefined ? undefined : flows.revision(row.flow, row.revision)?.definition;
@@ -261,8 +284,18 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const done = definition.graph.nodes.filter((node) => stepKinds.includes(node.kind) && states[node.id] === "done")
         .map((node) => notes[node.id] === undefined ? node.id : `${node.id}: ${notes[node.id]!.slice(0, endedStepCharacters)}`);
       const reason = ticket.work?.state === "failed" ? ticket.work.reason : null;
+      const failed = ticket.work?.state === "failed" ? lastFailure.get(ticket.id, ticket.work.attempt) : undefined;
+      if (failed !== undefined) {
+        const event = FlowNodeEvent.parse(JSON.parse(z.string().parse(failed["event"])));
+        const key = failureKey(event.node, firstFailureLine([event.note ?? "", reason ?? ""]));
+        const previous = previousRun.get(row.flow, ticket.id);
+        const count = previous?.["failure_key"] === key ? Number(previous["failure_count"]) + 1 : 1;
+        recordFailure.run(key, count, ticket.id);
+      }
+      const notice = failureNotice(ticket.id);
       const lines = [
-        ...(reason === null ? [] : [text("flows.run.endedReason", { reason: reason.slice(0, endedReasonCharacters) })]),
+        ...(notice === null ? [] : [notice]),
+        ...(reason === null ? [] : [text("flows.run.endedReason", { reason: clip(reason, endedReasonCharacters) })]),
         ...(done.length === 0 ? [] : [text("flows.run.endedSteps"), ...done]),
       ];
       return lines.length === 0 ? null : lines.join("\n");
@@ -274,8 +307,14 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       if (row === undefined || found === undefined || definition === undefined) return undefined;
       const delivered = EventRow.pick({ event: true }).optional().parse(selectDelivered.get(ticket));
       const text = delivered === undefined ? null : DeliveredText.safeParse(JSON.parse(delivered.event)).data?.text ?? null;
-      const outputs = Object.fromEntries(definition.graph.nodes.flatMap((node) => node.kind === "output" && node.destination.type === "project-path" ? [[node.id, node.destination.path]] : []));
-      return { reference: ticketReference(found), state: found.state, text, outputs };
+      const project = found.project;
+      const outputs = Object.fromEntries(definition.graph.nodes.flatMap((node) => {
+        if (node.kind !== "output" || node.destination.type !== "project-path") return [];
+        const { path } = node.destination;
+        const placed = project !== undefined && isLocalProjectId(project) ? outputPath(project, definition.workstream, path) : path;
+        return placed === undefined ? [] : [[node.id, placed]];
+      }));
+      return { reference: ticketReference(found), state: found.state, endedAt: found.endedAt, text, outputs };
     },
     list: (flow) => selectRuns.all(flow, flow, ...openTicketStates).flatMap((raw) => {
       const run = runOf(RunRow.parse(raw));
@@ -290,11 +329,12 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const row = rowOf(ticket);
       const run = row === undefined ? undefined : runOf(row);
       if (run === undefined) throw new FlowRefused("There is no such run.", "not_found");
-      if (run.approval?.id !== approval || !pendingApproval(run)) throw new FlowRefused("This approval is no longer waiting.", "conflict");
+      if (run.state !== "working" || approvals.pending(ticket)?.id !== approval) throw new FlowRefused("This approval is no longer waiting.", "conflict");
       const sent = message(ticket, flowApprovalText(approval, decision), turn);
       if (!sent.ok) throw new FlowRefused(sent.reason, "conflict");
       insertDecision.run(approval, ticket, decision.approved ? 1 : 0, decision.comment ?? null, clock.now());
       flows.announce(run.flow);
+      tickets.announce([ticket]);
       return runOf(row!)!;
     },
   };

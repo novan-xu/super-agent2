@@ -10,7 +10,7 @@ export type LogItem =
       readonly input: string;
       readonly state: ToolState;
     }
-  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[] }
+  | { readonly kind: "message"; readonly key: string; readonly at: number; readonly from: WorkSender; readonly text: string; readonly attachments: readonly Attachment[]; readonly waiting: boolean }
   | { readonly kind: "finished"; readonly key: string; readonly at: number; readonly pullRequest: number; readonly url: string; readonly report: GeneratedText }
   | {
       readonly kind: "delivered";
@@ -56,22 +56,22 @@ export function lastEventId(log: WorkLog): number {
   return log.events.at(-1)?.id ?? 0;
 }
 
-function hasEvent(events: readonly StoredWorkEvent[], id: number): boolean {
+function hasEvent(events: readonly StoredWorkEvent[], incoming: StoredWorkEvent): boolean {
+  const { id } = incoming;
   let low = 0;
   let high = events.length - 1;
   while (low <= high) {
     const middle = (low + high) >> 1;
-    const found = events[middle]?.id ?? 0;
-    if (found === id) {
-      return true;
-    }
-    if (found < id) {
+    const found = events[middle];
+    if (found === undefined) return false;
+    if (found.id === id) return (found.from ?? found.id) <= (incoming.from ?? id);
+    if (found.id < id) {
       low = middle + 1;
     } else {
       high = middle - 1;
     }
   }
-  return false;
+  return (events[low]?.from ?? Infinity) <= id;
 }
 
 interface Draft {
@@ -137,7 +137,10 @@ function apply(draft: Draft, stored: StoredWorkEvent): void {
         put(draft, { ...plan, decision: decision.approved ? "approved" : "rejected", comment: decision.comment });
         return;
       }
-      put(draft, { kind: "message", key: `${attempt}:message:${event.id}`, at, from: event.from, text: event.text, attachments: event.attachments ?? [] });
+      const key = `${attempt}:message:${event.id}`;
+      const before = found(draft, key, "message");
+      const waiting = event.waiting === true;
+      put(draft, before === undefined ? { kind: "message", key, at, from: event.from, text: event.text, attachments: event.attachments ?? [], waiting } : { ...before, waiting });
       return;
     }
     case "finished":
@@ -191,11 +194,23 @@ function foldAttempt(current: AttemptLog | undefined, attempt: number, events: r
   return { attempt, first, items, ended: draft.ended };
 }
 
+function mergeRanges(known: readonly StoredWorkEvent[], fresh: readonly StoredWorkEvent[]): StoredWorkEvent[] {
+  const combined = [...known, ...fresh].sort((a, b) => b.id - a.id || (a.from ?? a.id) - (b.from ?? b.id));
+  const kept: StoredWorkEvent[] = [];
+  let before = Infinity;
+  for (const event of combined) {
+    if (event.id >= before) continue;
+    kept.push(event);
+    before = event.from ?? event.id;
+  }
+  return kept.reverse();
+}
+
 export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]): WorkLog {
   const fresh: StoredWorkEvent[] = [];
   const seen = new Set<number>();
   for (const event of incoming) {
-    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event.id)) {
+    if (event.ticket !== log.ticket || seen.has(event.id) || hasEvent(log.events, event)) {
       continue;
     }
     seen.add(event.id);
@@ -205,12 +220,23 @@ export function receiveWork(log: WorkLog, incoming: readonly StoredWorkEvent[]):
     return log;
   }
   fresh.sort((a, b) => a.id - b.id);
-  const rebuild = (fresh[0]?.id ?? 0) < lastEventId(log);
-  const events = rebuild ? [...log.events, ...fresh].sort((a, b) => a.id - b.id) : [...log.events, ...fresh];
+  const last = lastEventId(log);
+  const rebuild = fresh.some((event) => (event.from ?? event.id) <= last);
+  const events = rebuild ? mergeRanges(log.events, fresh) : [...log.events, ...fresh];
   const attempts = new Map(log.attempts.map((attempt) => [attempt.attempt, attempt]));
   for (const attempt of new Set(fresh.map((event) => event.attempt))) {
     const own = (rebuild ? events : fresh).filter((event) => event.attempt === attempt);
     attempts.set(attempt, foldAttempt(attempts.get(attempt), attempt, own, rebuild));
+  }
+  if (attempts.size > 1 && (rebuild || fresh.some(({ event }) => event.kind === "message"))) {
+    const latest = new Map<string, number>();
+    for (const { event, attempt } of rebuild ? events : fresh) {
+      if (event.kind === "message") latest.set(event.id, Math.max(attempt, latest.get(event.id) ?? 0));
+    }
+    for (const [attempt, entry] of attempts) {
+      const items = entry.items.filter((item) => item.kind !== "message" || !item.waiting || (latest.get(item.key.slice(`${attempt}:message:`.length)) ?? 0) <= attempt);
+      if (items.length !== entry.items.length) attempts.set(attempt, { ...entry, items });
+    }
   }
   return { ticket: log.ticket, events, attempts: [...attempts.values()].sort((a, b) => a.attempt - b.attempt) };
 }

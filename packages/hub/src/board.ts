@@ -1,4 +1,5 @@
-import { type BoardActivity, type BoardBatch, type BoardUpdate, type Ticket, unmetWaits } from "@super-agent2/protocol";
+import { text } from "@super-agent2/catalog";
+import { type BoardActivity, type BoardBatch, type BoardUpdate, type Ticket, unmetWaits, waitingBatch } from "@super-agent2/protocol";
 import type { HubDatabase } from "./database.js";
 import type { TicketService } from "./tickets.js";
 
@@ -8,7 +9,8 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
     FROM batches b
   ), ranked AS (
     SELECT b.*, c.state AS closing, c.deployed_at, d.state AS deployment,
-      CASE WHEN b.state IN ('stopped','deployed') OR c.deployed_at IS NOT NULL OR
+      CASE WHEN b.state = 'deployed' OR c.deployed_at IS NOT NULL OR
+        (b.state = 'stopped' AND (c.state IS NOT 'stopped' OR b.abandoned_at IS NOT NULL)) OR
         (c.state = 'merged' AND (coalesce(v.deployment, 0) = 0 OR d.state IN ('delivered','stopped')))
         THEN 1 ELSE 0 END AS finished
     FROM numbered b LEFT JOIN tickets c ON b.closing_ticket = c.id
@@ -33,6 +35,7 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
   function update(ticket: Ticket) {
     if (ticket.stuck?.where) return ticket.stuck.where.zh;
     if (ticket.startBlock) return ticket.startBlock.zh;
+    if (ticket.approval) return text("flows.run.approvalPush", { node: ticket.approval.title ?? text("adoption.title") });
     if (ticket.state === "working") {
       const question = pending.get(ticket.id);
       if (question) return String(question["prompt"]);
@@ -56,19 +59,24 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
         const ticket = tickets.get(Number(item["ticket_id"]))!;
         return [ticket.id, ticket];
       }));
-      const lanes = [...index.values()].map((ticket) => ({
-        id: ticket.id, title: ticket.title.zh, state: ticket.state, late: ticket.lane!.late,
-        waits: unmetWaits(ticket, index).map((wait) => wait.ticket).filter((id) => index.has(id)),
-        issues: ticket.issues.map((issue) => ({ number: issue.number, title: issue.title.zh, merged: !!ticket.lane?.merged })),
-        machine: ticket.work?.machine ?? ticket.machine ?? ticket.ownerChoice.machine ?? ticket.requiredMachine ?? ticket.brainMachine?.name ?? null,
-        engine: ticket.work?.engine ?? ticket.engine ?? ticket.ownerChoice.engine ?? ticket.enginePin ?? ticket.brainEngine,
-        update: update(ticket),
-      }));
+      const lanes = [...index.values()].map((ticket) => {
+        const waits = unmetWaits(ticket, index);
+        const waitingBatches = new Set(waits.flatMap((wait) => waitingBatch(wait, index.get(wait.ticket), ticket) ?? []));
+        return {
+          id: ticket.id, title: ticket.title.zh, state: ticket.state, late: ticket.lane!.late,
+          waits: waits.map((wait) => wait.ticket).filter((id) => index.has(id)),
+          ...(waitingBatches.size ? { waitingBatches: [...waitingBatches] } : {}),
+          issues: ticket.issues.map((issue) => ({ number: issue.number, title: issue.title.zh, merged: !!ticket.lane?.merged })),
+          machine: ticket.work?.machine ?? ticket.machine ?? ticket.ownerChoice.machine ?? ticket.requiredMachine ?? ticket.brainMachine?.name ?? null,
+          engine: ticket.work?.engine ?? ticket.engine ?? ticket.ownerChoice.engine ?? ticket.enginePin ?? ticket.brainEngine,
+          update: update(ticket),
+        };
+      });
       const issues = lanes.flatMap((lane) => lane.issues);
       return {
         code, number: Number(row["ordinal"]), repository: String(row["repository"]), title: JSON.parse(String(row["title"])).zh,
         urgent: !!row["urgent"], stage, finished: !!row["finished"],
-        blocked: !!row["error"] || closer?.state === "stuck" || closer?.verification?.state === "failed" || row["deployment"] === "stuck"
+        blocked: !!row["error"] || (stage === "stopped" && !row["finished"]) || closer?.state === "stuck" || closer?.verification?.state === "failed" || row["deployment"] === "stuck"
           || (stage === "running" && lanes.every((lane) => ["stuck", "merged", "stopped", "waiting"].includes(lane.state)) && lanes.some((lane) => lane.state === "stuck")),
         closer: closer?.id ?? null, deployment: row["deployment_ticket"] as number | null,
         deploymentState: row["deployment"] as Ticket["state"] | null,

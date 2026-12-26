@@ -9,6 +9,8 @@ type Lane = BoardBatch["lanes"][number];
 const stages = ["running", "closing", "verifying", "merged", "deployed"] as const;
 export const batchName = (batch: BoardBatch) => text("board.batch", { n: batch.number });
 export const laneName = (batch: BoardBatch, id: number) => text("board.lane", { n: batch.lanes.findIndex((lane) => lane.id === id) + 1 });
+export const undelivered = (batch: BoardBatch) => batch.stage === "stopped" && !batch.finished
+  ? text("board.undelivered", { lanes: batch.lanes.flatMap((lane, index) => lane.state === "merged" ? [index + 1] : []).join("、") }) : undefined;
 const stateName = (batch: BoardBatch) => batch.blocked ? text("board.blocked") : text(`board.stage.${batch.stage}`);
 const fraction = (batch: BoardBatch) => text("board.progress", { merged: batch.merged, total: batch.total });
 
@@ -41,15 +43,17 @@ function MoveLane({ lane, batch }: { lane: Lane; batch: BoardBatch }) {
 }
 
 interface DetailProps {
+  queueNotes: ReadonlyMap<number, string>;
   batch: BoardBatch;
   open: (id: number, source: HTMLElement) => void;
   selected: number | undefined;
 }
 
-function LaneRow({ lane, batch, open, selected }: DetailProps & { lane: Lane }) {
+function LaneRow({ queueNotes, lane, batch, open, selected }: DetailProps & { lane: Lane }) {
+  const note = queueNotes.get(lane.id) ?? lane.update;
   const wait = lane.waits.map((id) => text("board.wait", { n: batch.lanes.findIndex((item) => item.id === id) + 1 })).join("、");
   const state = lane.state === "stuck" ? text("board.blocked") : lane.state === "merged" ? text("board.integrated")
-    : lane.state === "working" ? text("board.stage.running") : wait || text(`ticket.phase.${lane.state}`);
+    : queueNotes.has(lane.id) ? text("ticket.phase.queued") : lane.state === "working" ? text("board.stage.running") : wait || text(`ticket.phase.${lane.state}`);
   const where = [lane.machine, engineName(lane.engine)].filter(Boolean).join(" · ");
   const active = lane.issues.find((issue) => !issue.merged);
   return <section className="batch-lane wb-slot" data-ticket={lane.id} data-state={lane.state}>
@@ -71,29 +75,32 @@ function LaneRow({ lane, batch, open, selected }: DetailProps & { lane: Lane }) 
       })}
       {(batch.stage === "pending" || batch.stage === "running") && lane.state !== "merged" && lane.state !== "stopped" && <MoveLane batch={batch} lane={lane} />}
     </div>
-    <div className="batch-line batch-note"><span className="board-cut" title={lane.update ?? undefined}>{lane.update ?? wait}</span><span>{where}</span></div>
+    {lane.waitingBatches?.map((code) => <div key={code} className="batch-note">{text("board.waitBatch", { batch: code })}</div>)}
+    <div className="batch-line batch-note"><span className="board-cut" title={note ?? undefined}>{note ?? wait}</span><span>{where}</span></div>
   </section>;
 }
 
-export function BatchDetail({ batch, open, selected }: DetailProps) {
+export function BatchDetail({ queueNotes, batch, open, selected }: DetailProps) {
   const primary = batch.deployment ?? batch.closer ?? batch.lanes[0]!.id;
+  const stopped = undelivered(batch);
   return <article className="board-panel batch-detail">
     <button type="button" className="batch-line batch-heading" onClick={(event) => open(primary, event.currentTarget)}>
       <strong>{batchName(batch)}</strong><b className="board-cut" title={batch.title}>{batch.title}</b>
       <span className="board-tag batch-state" data-state={batch.blocked ? "stuck" : batch.stage}>{stateName(batch)}</span><Icon name="arrowUpRight" />
     </button>
-    <div className="batch-line batch-total">{fraction(batch)}<Progress batch={batch} /></div>
+    <div className="batch-line batch-total" data-state={stopped ? "stuck" : "merged"}>{stopped ?? <>{fraction(batch)}<Progress batch={batch} /></>}</div>
     <div className="batch-line batch-track">
       {stages.map((stage, index) => <Fragment key={stage}>
         {index > 0 && <Icon name="chev" />}
         <span aria-current={batch.stage === stage ? "step" : undefined} data-past={stages.findIndex((item) => item === batch.stage) > index}>{text(`board.stage.${stage}`)}</span>
       </Fragment>)}
     </div>
-    {batch.lanes.map((lane) => <LaneRow key={lane.id} lane={lane} batch={batch} open={open} selected={selected} />)}
+    {batch.lanes.map((lane) => <LaneRow queueNotes={queueNotes} key={lane.id} lane={lane} batch={batch} open={open} selected={selected} />)}
   </article>;
 }
 
 export function BatchRow({ batch, label, active, select }: { batch: BoardBatch; label: string; active: boolean; select: () => void }) {
+  const stopped = undelivered(batch);
   return <button type="button" className="batch-row" data-state={batch.blocked ? "stuck" : batch.stage} aria-expanded={active} onClick={select}>
     <span className="batch-line">
       <strong className="board-cut" title={batch.repository}>{label}</strong>
@@ -101,13 +108,14 @@ export function BatchRow({ batch, label, active, select }: { batch: BoardBatch; 
       <span>{batchName(batch)}</span><b>{stateName(batch)}</b><Icon name="chev" />
     </span>
     <span className="batch-line batch-summary">
-      <Progress batch={batch} /><span>{batch.merged} / {batch.total}</span><span className="board-cut">{summary(batch)}</span>
+      {stopped ?? <><Progress batch={batch} /><span>{batch.merged} / {batch.total}</span><span className="board-cut">{summary(batch)}</span></>}
     </span>
   </button>;
 }
 
 export function PastBatch({ batch, label, open }: Pick<DetailProps, "batch" | "open"> & { label: string }) {
   const result = batch.deploymentState === "stopped" ? text("board.deployStopped")
+    : batch.stage === "stopped" && batch.closer !== null ? text("board.abandoned")
     : batch.stage === "merged" ? text("board.noDeploy") : stateName(batch);
   return <div className="past-batch">
     <button type="button" onClick={(event) => open(batch.closer ?? batch.lanes[0]!.id, event.currentTarget)}>

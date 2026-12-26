@@ -15,6 +15,7 @@ import { openDatabase } from "./database.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import type { Hub } from "./hub.js";
 import { migrations } from "./migrations.js";
+import { healthPath } from "./server.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
 import { fakeTarget, testCredentials } from "./testing/commands.js";
@@ -241,6 +242,87 @@ describe("continuing after a brain restart", () => {
     expect(secondHub.conversations.entries(conversation).filter((entry) => entry.kind === "notice")).toHaveLength(1);
   });
 
+  it("resumes each input at most once and authorizes only what the interrupted turn took from the owner", async () => {
+    const hub = await start();
+    const service = hub.conversations;
+    const { id: conversation } = service.create();
+    const resumeOf = (messages: HubToBrain[]) => messages.flatMap((message) => message.type === "input" && message.input.source === "hub" ? [message.input] : []);
+    const begin = (brain: ReturnType<typeof connect>, turn: string, inputs: string[]) =>
+      brain.link.receive({ type: "turn.started", conversation, turn, provider: "gpt", model: "test", inputs });
+
+    const first = connect(hub);
+    const original = service.send(conversation, "Check the deployment status")!;
+    begin(first, "original", [original.id]);
+
+    const second = connect(hub);
+    const [resume] = resumeOf(second.messages);
+    expect(resume!.text).toContain("keeps the authorization");
+    const later = service.send(conversation, "Also rename this topic")!;
+    begin(second, "resume", [resume!.id, later.id]);
+    expect(service.ownerAppTurn(conversation, "resume")).toBe(true);
+
+    const third = connect(hub);
+    const [next, ...others] = resumeOf(third.messages);
+    expect(others).toEqual([]);
+    expect(next!.text).toContain("Owner message:\nAlso rename this topic");
+    expect(next!.text).toContain("has had its one resume");
+    expect(next!.text).not.toContain(original.text);
+    const ticket = openTicket(hub, conversation);
+    service.tell(ticket.id, "A result arrived", "Read the ticket result.");
+    const result = resumeOf(third.messages).at(-1)!;
+    begin(third, "second-resume", [next!.id, result.id]);
+    expect(service.ownerAppTurn(conversation, "second-resume")).toBe(true);
+
+    const fourth = connect(hub);
+    const [hubOnly, ...rest] = resumeOf(fourth.messages);
+    expect(rest).toEqual([]);
+    expect(hubOnly!.text).toContain("Hub input:\nRead the ticket result.");
+    expect(hubOnly!.text).not.toContain("Also rename this topic");
+    expect(hubOnly!.text).not.toContain("keeps the authorization");
+    begin(fourth, "third-resume", [hubOnly!.id]);
+    expect(service.ownerAppTurn(conversation, "third-resume")).toBe(false);
+
+    expect(connect(hub).messages.filter((message) => message.type === "input")).toEqual([]);
+  });
+
+  it("resumes a waiting resume again with the owner's authorization", async () => {
+    const hub = await start();
+    const service = hub.conversations;
+    const { id: conversation } = service.create();
+    const resume = (turn: string) => {
+      const brain = connect(hub);
+      const inputs = brain.messages.flatMap((message) => message.type === "input" ? [message.input] : []);
+      expect(inputs).toMatchObject([{ source: "hub", text: expect.stringContaining("keeps the authorization") }]);
+      brain.link.receive({ type: "turn.started", conversation, turn, provider: "gpt", model: "test", inputs: [inputs[0]!.id] });
+      expect(service.ownerAppTurn(conversation, turn)).toBe(true);
+      brain.link.receive({ type: "text", conversation, turn, block: "reply", delta: "Working on it." });
+      return (until: number | null) => brain.link.receive({ type: "turn.waiting", conversation, turn, until });
+    };
+
+    const request = service.send(conversation, "Rename this topic")!;
+    connect(hub).link.receive({ type: "turn.started", conversation, turn: "original", provider: "gpt", model: "test", inputs: [request.id] });
+    resume("resume")(clock.now() + 3_600_000);
+    resume("waited")(clock.now() + 3_600_000);
+    resume("waited-again");
+    expect(connect(hub).messages.filter((message) => message.type === "input")).toEqual([]);
+  });
+
+  it("grants a resume nothing when the interrupted turn held only a relayed message", async () => {
+    const hub = await start();
+    const service = hub.conversations;
+    const { id: conversation } = service.create();
+    const first = connect(hub);
+    const sent = await service.sendOwner({ conversation, text: "Refresh the allowance", attachments: [], delegated: true });
+    if (!sent.ok) throw new Error("The relayed message was not stored");
+    const relayed = sent.item.entry;
+    first.link.receive({ type: "turn.started", conversation, turn: "relayed", provider: "gpt", model: "test", inputs: [relayed.id] });
+    const second = connect(hub);
+    const resume = second.messages.find((message) => message.type === "input")!.input;
+    expect(resume.text).not.toContain("keeps the authorization");
+    second.link.receive({ type: "turn.started", conversation, turn: "resume", provider: "gpt", model: "test", inputs: [resume.id] });
+    expect(service.ownerAppTurn(conversation, "resume")).toBe(false);
+  });
+
   it.each(["acknowledged", "lost acknowledgment", "offline"] as const)("skips an owner stop when it is %s", async (stop) => {
     const hub = await start();
     const service = hub.conversations;
@@ -373,7 +455,7 @@ describe("the hub's tools for the brain", () => {
     const list = (await (await mcp(running, { jsonrpc: "2.0", id: 3, method: "tools/list" })).json()) as {
       result: { tools: { name: string; description: string }[] };
     };
-    expect(list.result.tools.map((tool) => tool.name)).toEqual(["run_command", "read_command", "stop_command", "read_quote", "set_topic_repository", "set_topic_title", "archive_topics", "merge_topics", "handover", "file_issue", "open_ticket", "open_task_ticket", "answer_worker", "list_tickets", "read_ticket", "list_ticket_files", "read_ticket_file", "message_worker", "record_decision", "stop_ticket", "open_repair_ticket", "follow_up_ticket", "propose_schedule", "list_schedules", "pause_schedule", "resume_schedule", "delete_schedule", "read_flow", "propose_flow_revision", "move_lane_to_next_batch", "arrange_chains", "report_deployment", "proceed_ticket", "set_engine_row", "read_allowance", "recheck_machines", "choose_defaults", "merge_ticket", "guide_ticket", "describe_stuck", "remember", "recall", "forget", "ask_owner", "withdraw_question", "list_open_questions", "read_topic_board", "read_topic_history", "search_topic_history", "read_seed_material"]);
+    expect(list.result.tools.map((tool) => tool.name)).toEqual(["run_command", "read_command", "stop_command", "read_quote", "set_topic_repository", "set_topic_title", "archive_topics", "merge_topics", "handover", "file_issue", "open_ticket", "open_task_ticket", "answer_worker", "list_tickets", "read_ticket", "list_ticket_files", "read_ticket_file", "message_worker", "record_decision", "stop_ticket", "open_repair_ticket", "follow_up_ticket", "propose_schedule", "list_schedules", "pause_schedule", "resume_schedule", "delete_schedule", "read_flow", "propose_flow_revision", "move_lane_to_next_batch", "abandon_batch", "arrange_chains", "report_deployment", "proceed_ticket", "set_engine_row", "read_allowance", "recheck_machines", "choose_defaults", "rerun_verification", "merge_ticket", "guide_ticket", "describe_stuck", "remember", "recall", "forget", "ask_owner", "withdraw_question", "list_open_questions", "read_topic_board", "read_topic_history", "search_topic_history", "read_seed_material"]);
     expect(list.result.tools[0]?.description).toContain("in the hub container");
     expect(await (await mcp(running, { jsonrpc: "2.0", id: 4, method: "resources/list" })).json()).toMatchObject({ error: { code: -32601 } });
     expect((await mcp(running, undefined, "GET")).status).toBe(405);
@@ -436,6 +518,16 @@ describe("conversations for the page", () => {
     expect(running.conversations.list()).toContainEqual(expect.objectContaining({
       id: conversation.id, preview: { text: "Ready for review", at: expect.any(Number), incoming: expect.any(Number), unread: 1, awaitingAnswer: false },
     }));
+    running.conversations.writePromptNotice("marked-preview", conversation.id, `Freed **14 GiB**, see [the log](https://example.com/${"long/".repeat(80)})\n\n- run \`pnpm check\``);
+    expect(running.conversations.get(conversation.id)?.preview?.text).toBe("Freed 14 GiB, see the log run pnpm check");
+  });
+
+  it("keeps Markdown characters in attachment names within the preview limit", async () => {
+    const { conversations } = await start();
+    const { id } = conversations.create();
+    const name = "**notes**" + "文".repeat(250);
+    conversations.send(id, "", [{ id: "a".repeat(32), name, size: 1, mediaType: "text/plain" }]);
+    expect(conversations.get(id)?.preview?.text).toBe(name.slice(0, 240));
   });
 
   it("refuses a message that is empty, not JSON, or for a conversation that does not exist", async () => {
@@ -1465,6 +1557,103 @@ describe("topic context", () => {
     expect(result?.tickets).toEqual([{ own: true, line: expect.stringContaining(`ticket ${ticketReference(own)} `) }, { own: false, line: expect.stringContaining(`ticket ${ticketReference(foreign)} `) }]);
   });
 
+  it("gives a saved session only the turns, notices and tickets it has not seen", async () => {
+    const running = await start();
+    const db = running.database.connection;
+    const topic = running.conversations.create().id;
+    const own = openTicket(running, topic);
+    const foreign = openTicket(running);
+    const { link, prepare } = connected(running);
+    const texts = (prepared: ReturnType<typeof prepare>) => prepared.changes?.turns.flat().map((item) => "text" in item ? item.text : item.name);
+    const begin = (turn: string, provider: "gpt" | "claude", input: string) =>
+      link.receive({ type: "turn.started", conversation: topic, turn, provider, model: "model", inputs: [input] });
+    const end = (turn: string, answer: string, applied = true) => {
+      link.receive({ type: "text", conversation: topic, turn, block: "answer", delta: answer });
+      link.receive({ type: "turn.finished", conversation: topic, turn, outcome: applied ? "completed" : "interrupted", reason: null, applied });
+    };
+    const notice = (id: string, hidden: number) => db.prepare(`INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, hidden, stream_seq)
+      VALUES (?, ?, (SELECT max(seq) + 1 FROM conversation_entries WHERE conversation_id = ?), 'notice', ?, 1, ?, (SELECT max(stream_seq) + 1 FROM conversation_entries))`)
+      .run(id, topic, topic, JSON.stringify({ text: id }), hidden);
+
+    const first = running.conversations.send(topic, "First request")!;
+    begin("one", "gpt", first.id);
+    const opening = prepare(topic, false, [first.id]);
+    expect(opening.seed?.tickets).toHaveLength(2);
+    expect(opening).not.toHaveProperty("changes");
+    link.receive({ type: "session", conversation: topic, provider: "gpt", session: "saved" });
+    const queued = running.conversations.send(topic, "Queued request")!;
+    notice("Posted during the first turn", 0);
+    notice("Hidden notice", 1);
+    end("one", "First answer");
+
+    const unchanged = prepare(topic, false, [queued.id]);
+    expect(unchanged).toMatchObject({ session: "saved", history: [], memory: null, changes: { summary: "", olderTurns: 0, tickets: [] } });
+    expect(unchanged).not.toHaveProperty("seed");
+    expect(texts(unchanged)).toEqual(["Posted during the first turn"]);
+
+    begin("two", "claude", queued.id);
+    end("two", "Second answer");
+    db.prepare("UPDATE tickets SET state = 'working' WHERE id = ?").run(own.id);
+    db.prepare("UPDATE tickets SET state = 'stopped' WHERE id = ?").run(foreign.id);
+    const third = running.conversations.send(topic, "Third request")!;
+    begin("three", "gpt", third.id);
+    const behind = prepare(topic, false, [third.id]);
+    expect(texts(behind)).toEqual(["Queued request", "Posted during the first turn", "Second answer"]);
+    expect(behind.changes?.tickets).toEqual([
+      { own: true, line: expect.stringContaining(`ticket ${ticketReference(own)} [working]`) },
+      { own: false, line: expect.stringContaining(`ticket ${ticketReference(foreign)} [stopped]`) },
+    ]);
+    end("three", "Partial answer", false);
+
+    const fourth = running.conversations.send(topic, "Fourth request")!;
+    begin("four", "gpt", fourth.id);
+    const retried = prepare(topic, false, [fourth.id]);
+    expect(texts(retried)).toEqual(["Queued request", "Posted during the first turn", "Second answer", "Third request", "Partial answer"]);
+    expect(retried.changes?.tickets).toHaveLength(2);
+    end("four", "Fourth answer");
+    expect(prepare(topic, false).changes).toEqual({ summary: "", olderTurns: 0, boardOmitted: 0, turns: [], tickets: [] });
+  });
+
+  it("seeds a saved session again until a turn that carried the seed has been applied", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    running.memories.add("Write dates in full.");
+    const { link, prepare, finish } = connected(running);
+    const first = running.conversations.send(topic, "First request")!;
+    link.receive({ type: "turn.started", conversation: topic, turn: "one", provider: "gpt", model: "model", inputs: [first.id] });
+    prepare(topic, false, [first.id]);
+    link.receive({ type: "session", conversation: topic, provider: "gpt", session: "saved" });
+    link.receive({ type: "turn.finished", conversation: topic, turn: "one", outcome: "interrupted", reason: null, applied: false });
+    const again = prepare(topic, false);
+    expect(again).toMatchObject({ session: "saved", seed: { turns: [[{ text: "First request" }]] }, memory: { first: true } });
+    expect(again).not.toHaveProperty("changes");
+    finish(topic, "two", "", "Second answer");
+    const resumed = prepare(topic, false);
+    expect(resumed).toMatchObject({ session: "saved", changes: { turns: [] }, memory: null });
+    expect(resumed).not.toHaveProperty("seed");
+  });
+
+  it("summarizes only unseen turns when a saved session is more than 50 turns behind", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    const { link, prepare, finish } = connected(running);
+    const first = running.conversations.send(topic, "Seen request")!;
+    prepare(topic, false, [first.id]);
+    link.receive({ type: "session", conversation: topic, provider: "gpt", session: "saved" });
+    finish(topic, "seen", first.id, "Seen answer");
+    for (let index = 1; index <= 52; index += 1) {
+      const entry = running.conversations.send(topic, `Request ${index}`)!;
+      const turn = `turn-${index}`;
+      link.receive({ type: "turn.started", conversation: topic, turn, provider: "claude", model: "model", inputs: [entry.id] });
+      link.receive({ type: "text", conversation: topic, turn, block: "answer", delta: `Result ${index}` });
+      link.receive({ type: "turn.finished", conversation: topic, turn, outcome: "completed", reason: null });
+    }
+    const changes = prepare(topic, false).changes;
+    expect(changes).toMatchObject({ olderTurns: 2, summary: "- Request: Request 1 — Result 1\n- Request: Request 2 — Result 2" });
+    expect(changes?.turns).toHaveLength(50);
+    expect(changes?.turns[0]).toMatchObject([{ text: "Request 3" }, { text: "Result 3" }]);
+  });
+
   it("tracks board changes by revision and resets the saved destination session on merge", async () => {
     const running = await start();
     const reader = running.conversations.create().id;
@@ -1474,7 +1663,7 @@ describe("topic context", () => {
     expect(prepare(reader, true).board?.map(({ id }) => id)).toEqual([writer, reader]);
     link.receive({ type: "session", conversation: reader, provider: "gpt", session: "saved" });
     finish(reader, "reader-1", read?.id ?? "", "");
-    expect(prepare(reader, false).board).toEqual([expect.objectContaining({ id: reader, status: "Turn completed" })]);
+    expect(prepare(reader, false).board).toEqual([expect.objectContaining({ id: reader, status: "" })]);
 
     const write = running.conversations.send(writer, "Other topic");
     finish(writer, "writer-1", write?.id ?? "", "Completed the release.\nSupporting details.");
@@ -1511,12 +1700,45 @@ describe("topic context", () => {
     }
     addTool("bare-search", "search_topic_history", "launch query", "");
     const search = (before = Number.MAX_SAFE_INTEGER, limit = 2) => running.conversations.topics.search("launch", topic, before, limit);
-    const first = search();
+    const first = await search();
     expect(first.messages.map(({ id }) => id)).toEqual(["ticket", "command"]);
     expect(first.before).not.toBeNull();
-    expect(search(first.before!).messages.map(({ id }) => id)).toEqual([owner.id]);
-    expect(search(Number.MAX_SAFE_INTEGER, 10).messages.map(({ id }) => id)).toEqual(["ticket", "command", owner.id]);
+    expect((await search(first.before!)).messages.map(({ id }) => id)).toEqual([owner.id]);
+    expect((await search(Number.MAX_SAFE_INTEGER, 10)).messages.map(({ id }) => id)).toEqual(["ticket", "command", owner.id]);
     expect(running.conversations.topics.recent(topic, Number.MAX_SAFE_INTEGER, 1).messages[0]?.id).toBe("bare-search");
+  });
+
+  it("answers another request while a search over a large history is still running", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    running.database.connection.prepare(`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 30000)
+      INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq)
+      SELECT 'bulk-' || n, ?, n, 'text', json_object('text', n || hex(zeroblob(1000)), 'unsearched', 'needle'), 1, n FROM numbers`).run(topic);
+    let finished = false;
+    const search = running.conversations.topics.search("needle", null, Number.MAX_SAFE_INTEGER, 10).finally(() => {
+      finished = true;
+    });
+    expect((await fetch(`${base(running)}${healthPath}`)).status).toBe(200);
+    expect(finished).toBe(false);
+    expect(await search).toEqual({ messages: [], before: null });
+  });
+
+  it("searches literal text, including what the stored record escapes", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    const text = 'Open "C:\\temp\\Notes" now,\nthen check the 日期 field';
+    const entry = running.conversations.send(topic, text)!;
+    const found = async (query: string) => (await running.conversations.topics.search(query, topic, Number.MAX_SAFE_INTEGER, 10)).messages.map(({ id }) => id);
+    for (const query of ["日期", 'c:\\TEMP\\notes', '"C:', "now,\nthen", "CHECK THE"]) {
+      expect(await found(query), query).toEqual([entry.id]);
+    }
+    for (const query of ["期日", 'C:\\\\temp', "now,\\nthen", '"text"']) {
+      expect(await found(query), query).toEqual([]);
+    }
+    running.database.connection.prepare("UPDATE conversation_entries SET body = ? WHERE id = ?")
+      .run(String.raw`{"text":"\u65e5\u671f\/time"}`, entry.id);
+    expect(await found("日期")).toEqual([entry.id]);
+    expect(await found("/time")).toEqual([entry.id]);
   });
 
   it("exposes board, archived history, search and complete omitted records through MCP", async () => {
@@ -1837,7 +2059,7 @@ describe("topic corrections and archive policy", () => {
     expect(service.get(system)).toMatchObject({ system: true, topicState: "active" });
     expect(service.list()).toContainEqual(expect.objectContaining({ id: idle, topicState: "archived" }));
     expect(running.tickets.get(ticket.id)?.conversation).toBe(idle);
-    expect(service.topics.search("searchable", idle, Number.MAX_SAFE_INTEGER, 5).messages[0]?.id).toBe(owner.id);
+    expect((await service.topics.search("searchable", idle, Number.MAX_SAFE_INTEGER, 5)).messages[0]?.id).toBe(owner.id);
     expect(db.prepare("SELECT topic_summary FROM turns WHERE id = ?").get("idle-turn")?.["topic_summary"]).toContain("Saved reply");
 
     const routed = await service.sendToStream(undefined, "Something new", []);
@@ -2603,7 +2825,7 @@ it("keeps machine topics outside brain routing, preserves sessions and hands rep
   const ordinary = conversations.create("Ordinary");
   expect(conversations.merge(id, ordinary.id).ok).toBe(false);
   expect(conversations.merge(ordinary.id, id).ok).toBe(false);
-  expect(conversations.topics.search("Windows", null, Number.MAX_SAFE_INTEGER, 10).messages).toEqual([]);
+  expect((await conversations.topics.search("Windows", null, Number.MAX_SAFE_INTEGER, 10)).messages).toEqual([]);
   expect(conversations.topics.board().some((topic) => topic.id === id)).toBe(false);
   expect(conversations.stream().entries).toEqual([]);
   conversations.send(id, "edition?");

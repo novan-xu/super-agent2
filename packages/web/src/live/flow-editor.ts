@@ -26,7 +26,7 @@ export interface FlowEditor {
 }
 
 export type FlowEditAction =
-  | { readonly type: "load"; readonly definition: FlowDefinition }
+  | { readonly type: "load"; readonly definition: FlowDefinition; readonly restored?: boolean }
   | { readonly type: "add"; readonly kind: FlowPaletteKind; readonly title: string; readonly position?: FlowPosition }
   | { readonly type: "insert"; readonly node: FlowNode; readonly center: FlowPosition }
   | { readonly type: "drag"; readonly node: string; readonly position: FlowPosition }
@@ -81,7 +81,8 @@ export function editorOf(definition: FlowDefinition): FlowEditor {
 export function nodeHeight(node: FlowNode): number {
   if (node.kind === "relay") return relaySize;
   const lines = nodeText(node).split("\n").reduce((count, line) => count + Math.max(1, Math.ceil(line.length / 36)), 0);
-  return headerHeight + Math.max((Math.max(flowInputs(node).length, flowOutputs(node).length) + 1) * portHeight, lines * 18 + 12) + 30;
+  const hint = node.kind === "trigger" && node.trigger.type === "folder" ? 40 : 0;
+  return headerHeight + Math.max((Math.max(flowInputs(node).length, flowOutputs(node).length) + 1) * portHeight, lines * 18 + 12 + hint) + 30;
 }
 
 export function layoutOf(graph: FlowGraph, measured?: ReadonlyMap<string, number>): ReadonlyMap<string, FlowPosition> {
@@ -206,7 +207,7 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
   const { graph } = state.draft;
   switch (action.type) {
     case "load":
-      return editorOf(action.definition);
+      return { ...editorOf(action.definition), dirty: action.restored === true };
     case "add": {
       const id = uniqueId(graph, action.kind);
       const lowest = Math.max(0, ...[...layoutOf(graph).entries()].map(([node, position]) => position.y + nodeHeight(graph.nodes.find((item) => item.id === node)!)));

@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { activeWorkStates, detachedReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { activeWorkStates, stopOutcome, detachedReason, fetchingArticleReason, noPhoneReason, parseOfflineQueueReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, waitingBatch, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -9,8 +9,10 @@ export const ticketPhases = [
   "starting",
   "queued",
   "providerWaiting",
+  "approval",
   "preparing",
   "running",
+  "fetching",
   "unreachable",
   "failed",
   "halted",
@@ -21,6 +23,8 @@ export const ticketPhases = [
   "merged",
   "delivered",
   "awaitingReview",
+  "joined",
+  "superseded",
   "stopped",
 ] as const;
 export type TicketPhase = (typeof ticketPhases)[number];
@@ -35,8 +39,10 @@ export const phaseLooks: Readonly<Record<TicketPhase, { readonly tone: Tone; rea
   starting: { tone: "mute", live: false },
   queued: { tone: "mute", live: false },
   providerWaiting: { tone: "warn", live: false },
+  approval: { tone: "warn", live: false },
   preparing: { tone: "ok", live: true },
   running: { tone: "ok", live: true },
+  fetching: { tone: "info", live: true },
   unreachable: { tone: "warn", live: false },
   failed: { tone: "bad", live: false },
   halted: { tone: "mute", live: false },
@@ -47,6 +53,8 @@ export const phaseLooks: Readonly<Record<TicketPhase, { readonly tone: Tone; rea
   merged: { tone: "ok", live: false },
   delivered: { tone: "info", live: false },
   awaitingReview: { tone: "info", live: false },
+  joined: { tone: "mute", live: false },
+  superseded: { tone: "mute", live: false },
   stopped: { tone: "mute", live: false },
 };
 
@@ -61,9 +69,11 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
     case "pending":
     case "stuck":
     case "merged":
-    case "stopped":
       return ticket.state;
+    case "stopped":
+      return stopOutcome(ticket);
     case "working": {
+      if (ticket.approval !== undefined) return "approval";
       const work = ticket.work;
       if (ticket.beginFailure !== null && work === null) {
         return "beginFailed";
@@ -78,6 +88,9 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
           return "providerWaiting";
         case "preparing":
         case "running":
+          if (work.reason === fetchingArticleReason) {
+            return "fetching";
+          }
           if (work.unreachableSince !== null) {
             return "unreachable";
           }
@@ -94,8 +107,8 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
 export type TicketProblem =
   | { readonly kind: "waits"; readonly before: readonly { readonly id: number; readonly code: string | null; readonly title: string | null; readonly state: Ticket["state"] | null }[] }
   | { readonly kind: "beginFailed"; readonly reason: string }
-  | { readonly kind: "queued"; readonly machine: string; readonly reason?: string }
-  | { readonly kind: "providerWaiting" | "pinnedWaiting"; readonly reason: string }
+  | { readonly kind: "queued"; readonly machine: string; readonly reason?: string; readonly offlineSince?: number | null }
+  | { readonly kind: "providerWaiting" | "pinnedWaiting" | "deploymentWaiting"; readonly reason: string }
   | { readonly kind: "unreachable"; readonly machine: string; readonly since: number }
   | { readonly kind: "failed"; readonly failure: WorkFailure; readonly reason: string }
   | { readonly kind: "stopped"; readonly reason: string }
@@ -104,7 +117,7 @@ export type TicketProblem =
   | { readonly kind: "conflicted"; readonly reason: string | null }
   | { readonly kind: "stuck"; readonly round: number; readonly failure: LoopFailureKind; readonly where: string | null; readonly detail: string };
 
-export function queueReason(work: Ticket["work"]): string | null {
+function queueReason(work: Ticket["work"]): string | null {
   if (work?.state !== "queued" || work.reason === null) return null;
   if (work.reason === noPhoneReason) return text("ticket.usbMissing");
   if (work.reason === detachedReason(work.machine)) return text("ticket.usbDetached", { machine: work.machine });
@@ -121,9 +134,12 @@ export function ticketProblem(ticket: Ticket, known: ReadonlyMap<number, Ticket>
   const work = ticket.work;
   switch (phase) {
     case "waiting": {
+      if (ticket.startBlock?.deployment) return { kind: "deploymentWaiting", reason: ticket.startBlock.zh };
       const before = unmetWaits(ticket, known).map((wait) => {
         const found = known.get(wait.ticket);
-        return { id: wait.ticket, code: found?.code ?? wait.reference?.split("-")[0] ?? null, title: found === undefined ? null : found.title.zh, state: found?.state ?? null };
+        const batch = waitingBatch(wait, found, ticket);
+        const title = batch ? text("board.waitBatch", { batch }) : found?.title.zh ?? null;
+        return { id: wait.ticket, code: found?.code ?? wait.reference?.split("-")[0] ?? null, title, state: found?.state ?? null };
       });
       if (before.length === 0 && ticket.startBlock != null) {
         return { kind: ticket.startBlock.provider ? "providerWaiting" : "beginFailed", reason: ticket.startBlock.zh };
@@ -136,6 +152,8 @@ export function ticketProblem(ticket: Ticket, known: ReadonlyMap<number, Ticket>
       return { kind: "beginFailed", reason: ticket.beginFailure ?? "" };
     case "queued": {
       if (!work) return null;
+      const offline = work.reason === null ? null : parseOfflineQueueReason(work.machine, work.reason);
+      if (offline !== null) return { kind: "queued", machine: work.machine, offlineSince: offline.since };
       const reason = queueReason(work);
       return { kind: "queued", machine: work.machine, ...(reason === null ? {} : { reason }) };
     }
@@ -176,36 +194,8 @@ export interface PanelOffers {
 export function panelOffers(ticket: Ticket): PanelOffers {
   const open = ticket.state === "waiting" || ticket.state === "working" || ticket.state === "verifying";
   const work = ticket.work;
-  const reachable = work !== null && ((activeWorkStates.includes(work.state) && work.unreachableSince === null) || work.state === "unavailable");
+  const reachable = work !== null && ((activeWorkStates.includes(work.state) && work.unreachableSince === null && work.reason !== fetchingArticleReason) || work.state === "unavailable");
   return { stop: open || ticket.state === "pending", reassign: open, reply: (ticket.state === "working" || ticket.state === "verifying") && reachable };
-}
-
-export interface TicketGroup {
-  readonly key: string;
-  readonly repository: string | null;
-  readonly tickets: readonly Ticket[];
-}
-
-export function ticketGroups(open: readonly Ticket[]): TicketGroup[] {
-  const groups = new Map<string, { repository: string | null; tickets: Ticket[] }>();
-  for (const ticket of open) {
-    if (ticket.state === "pending") {
-      continue;
-    }
-    const repository = ticketProject(ticket);
-    const key = repository === null ? "tasks" : `repository:${repository.toLowerCase()}`;
-    const group = groups.get(key) ?? { repository, tickets: [] };
-    group.tickets.push(ticket);
-    groups.set(key, group);
-  }
-  return [...groups.entries()]
-    .map(([key, group]) => ({ key, repository: group.repository, tickets: group.tickets }))
-    .sort((a, b) => {
-      if (a.repository === null || b.repository === null) {
-        return a.repository === null ? (b.repository === null ? 0 : 1) : -1;
-      }
-      return a.repository.toLowerCase() < b.repository.toLowerCase() ? -1 : a.repository.toLowerCase() > b.repository.toLowerCase() ? 1 : 0;
-    });
 }
 
 export function kindKey(ticket: Pick<Ticket, "kind" | "deploys">): "ticket.kind.deploy" | `ticket.kind.${Ticket["kind"]}` {

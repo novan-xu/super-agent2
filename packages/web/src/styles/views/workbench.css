@@ -95,6 +95,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .board-toggle { margin-left: auto; display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: var(--text-xs); }
 .board-needs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .board-need { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; text-align: left; align-items: center; gap: 10px 6px; background: var(--surface); border-radius: 12px; padding: 12px; border: 1px solid var(--border-soft); }
+.board-need[data-key^="batch:"] span { white-space: normal; }
 .board-need strong { grid-column: 1 / -1; }
 .board-need span { color: var(--fg-2); }
 .board-need b { background: var(--accent-soft); color: var(--meta); padding: 9px 16px; border-radius: 11px; font-weight: 550; }
@@ -125,7 +126,7 @@ dialog.wb-dialog::backdrop { backdrop-filter: blur(4px); }
 .batch-heading { text-align: left; width: 100%; font-size: var(--text-lg); }
 .batch-heading strong { font-size: var(--text-base); }
 .batch-heading .ui-icon { margin-left: auto; color: var(--muted); }
-.batch-total { color: var(--success); font-weight: 550; margin: 14px 0; gap: 16px; }
+.batch-total { color: var(--tone); font-weight: 550; margin: 14px 0; gap: 16px; }
 .batch-track { color: var(--muted); font-size: var(--text-xs); justify-content: space-between; gap: 2px; padding: 2px 0 16px; }
 .batch-track .ui-icon { width: 12px; }
 .batch-track span::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; margin-right: 6px; opacity: .45; }

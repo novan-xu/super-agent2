@@ -11,6 +11,7 @@ import { workPageEvents, workPageScan } from "./work.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { testCredentials } from "./testing/commands.js";
 import { fakeForge, fakeGitHubBase, fakeWoodpeckerServer } from "./testing/forge.js";
+import { createStorageUpkeep } from "./storage-upkeep.js";
 import { startTestHub } from "./testing/http.js";
 
 const sandbox = "novan-xu/super-agent-sandbox";
@@ -115,6 +116,36 @@ function event(runner: RunnerLink, ticket: number, seq: number, body: WorkEvent,
 }
 
 describe("a ticket's worker for the page and the brain", () => {
+  it("shows the page and the brain the same log before and after it is archived", async () => {
+    const { running, ticket, runner } = await start();
+    const script: WorkEvent[] = [
+      { kind: "phase", phase: "started", detail: "" },
+      { kind: "text", block: "a", delta: "Looking around" },
+      { kind: "tool.started", call: "1", name: "shell", input: "ls" },
+      { kind: "tool.output", call: "1", delta: "streamed output" },
+      { kind: "tool.finished", call: "1", output: null, ok: true },
+      { kind: "tool.started", call: "2", name: "shell", input: "cat" },
+      { kind: "tool.finished", call: "2", output: "final output", ok: false },
+    ];
+    script.forEach((body, index) => event(runner, ticket.id, index + 1, body));
+    running.tickets.stop(ticket.id, { en: "Not needed", zh: "不需要了" });
+    const read = async () => ({
+      newest: await (await owner(running, `/api/tickets/${ticket.id}/work?order=newest&limit=3`)).json(),
+      log: WorkEventList.parse(await (await owner(running, `/api/tickets/${ticket.id}/work`)).json()),
+      report: (await callBrainTool(running, "read_ticket", { ticket: ticket.code })).text,
+    });
+    const before = await read();
+    expect(before.log.events).toHaveLength(script.length);
+    expect(before.report).toContain("streamed output");
+    expect(before.report).toContain("final output");
+    clock.advance(14 * 24 * 60 * 60_000);
+    const upkeep = createStorageUpkeep({ database: running.database, clock, ticker: () => () => undefined, report: (line) => { throw new Error(line); } });
+    await upkeep.sweep();
+    await upkeep.close();
+    expect(running.database.connection.prepare("SELECT count(*) AS count FROM ticket_work_events WHERE event LIKE '%output%\"%streamed%' OR event LIKE '%final output%'").get()?.["count"]).toBe(0);
+    expect(await read()).toEqual(before);
+  });
+
   it("assigns quick mode for a declared check and refuses to merge if the promised gate disappears", async () => {
     const forge = fakeForge();
     forge.file(sandbox, "HEAD", checkFile, '{"command":"pnpm check"}');
@@ -371,6 +402,34 @@ describe("a ticket's worker for the page and the brain", () => {
     const long = "Keep every greeting. ".repeat(10_000);
     expect((await post(running, `/api/tickets/${ticket.id}/messages`, { text: long })).status).toBe(202);
     expect(sent.some((message) => message.type === "work.message" && message.text === long.trim())).toBe(true);
+  });
+
+  it("delivers a resent worker message once, and refuses its send id for different content", async () => {
+    const { running, ticket, sent } = await start();
+    const send = (body: unknown, target = ticket.id) => post(running, `/api/tickets/${target}/messages`, body);
+    const messages = () => sent.filter((message) => message.type === "work.message");
+    const id = "4f0c1d2e-3b4a-4c5d-8e6f-708192a3b4c5";
+    const made = await post(running, "/api/attachments", { name: "a.txt", size: 0, mediaType: "text/plain" });
+    const { attachment } = (await made.json()) as { attachment: { id: string } };
+    const body = { id, text: "Use the short greeting", attachments: [attachment.id] };
+    const first = await send(body);
+    const second = await send(body);
+    expect([first.status, second.status]).toEqual([202, 202]);
+    expect([await first.json(), await second.json()]).toEqual([{ id }, { id }]);
+    expect(messages()).toMatchObject([{ id, text: "Use the short greeting", attachments: [{ id: attachment.id }] }]);
+    expect((await send({ ...body, text: "Use the long greeting" })).status).toBe(409);
+    expect((await send({ ...body, attachments: [] })).status).toBe(409);
+    expect((await send({ id: "not-an-id", text: "hi" })).status).toBe(400);
+    const summary = { en: "Wave", zh: "挥手" };
+    const other = running.tickets.open({ repository: sandbox, issues: [{ repository: sandbox, number: 4, url: `https://github.com/${sandbox}/issues/4`, title: summary, summary }], title: summary, summary, kind: "feature" });
+    expect((await send(body, other.id)).status).toBe(409);
+    expect((await post(running, `/api/tickets/${ticket.id}/stop`, {})).status).toBe(202);
+    const after = await send(body);
+    expect(after.status).toBe(202);
+    expect(await after.json()).toEqual({ id });
+    expect((await send({ text: "Another" })).status).toBe(409);
+    expect(messages()).toHaveLength(1);
+    expect(running.database.connection.prepare("SELECT count(*) AS n FROM worker_messages").get()).toMatchObject({ n: 1 });
   });
 
   it("lets the brain message the worker and read its output with the ticket", async () => {

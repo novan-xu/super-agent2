@@ -58,7 +58,7 @@ function answer(body: string, type: string, status = 200): Served {
 
 function deployment(version: string, lazy: readonly string[] = [`/assets/lazy-${version}.js`]): Deployment {
   const files = [`/assets/index-${version}.js`, "/assets/shared.css", "/theme.js?v=abc", ...lazy];
-  const html = `<!doctype html><head>${shellFilesTag(files)}</head><script type="module" src="/assets/index-${version}.js"></script>`;
+  const html = `<!doctype html><head>${shellFilesTag(files)}<meta name="page-build" content="build-${version}"></head><script type="module" src="/assets/index-${version}.js"></script>`;
   return { html, files: new Map(files.map((file) => [file, answer(file, file.endsWith(".css") ? "text/css" : "text/javascript")])) };
 }
 
@@ -226,7 +226,10 @@ describe("the cached shell", () => {
   it("tells a page running an older build that a new one is waiting", async () => {
     await install();
     expect(await check("/assets/index-a.js")).toEqual([]);
+    expect(await check("build-a")).toEqual([]);
     deploy(deployment("b"));
+    expect(await check("build-a")).toEqual([{ type: shellStaleType }]);
+    expect(await check("build-b")).toEqual([]);
     expect(await check("/assets/index-a.js")).toEqual([{ type: shellStaleType }]);
     expect(await check("/assets/index-b.js")).toEqual([]);
     expect(await check("/assets/index-a.js", `${origin}/remote/laptop/`)).toEqual([]);

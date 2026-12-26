@@ -27,6 +27,7 @@ export interface ContributorWaves {
   end(id: number, state: Exclude<WaveState, "open">): void;
   setApproved(id: number, approved: boolean): void;
   tellOnce(id: number, key: string): boolean;
+  clearConflict(id: number): void;
 }
 
 const WaveRow = z.object({
@@ -90,11 +91,16 @@ export function createContributorWaves(database: HubDatabase, clock: Clock): Con
     setApproved: (id, approved) => {
       setApproved.run(Number(approved), id);
     },
+    clearConflict: (id) => {
+      const wave = waveOf(selectOne.get(id));
+      const remaining = wave.told.filter((key) => !key.startsWith("conflict:"));
+      if (remaining.length !== wave.told.length) setTold.run(JSON.stringify(remaining), id);
+    },
     tellOnce: (id, key) => {
       const row = selectOne.get(id);
       if (row === undefined) return false;
       const wave = waveOf(row);
-      if (wave.told.includes(key)) return false;
+      if (wave.told.includes(key) || (key.startsWith("conflict:") && wave.told.some((old) => old.startsWith(key + ":")))) return false;
       setTold.run(JSON.stringify([...wave.told, key]), id);
       return true;
     },
@@ -122,14 +128,13 @@ export function judgeChecks(runs: readonly CheckRun[], statuses: readonly Commit
       .map((run) => ({ name: run.name, conclusion: run.conclusion ?? "", url: run.url })),
     ...statuses.filter((status) => failingStatuses.includes(status.state)).map((status) => ({ name: status.context, conclusion: status.state, url: status.url })),
   ];
-  if (failed.length > 0) {
-    return { kind: "red", failed, reason: `GitHub checks failed: ${failed.map((check) => `${check.name} (${check.conclusion})`).join(", ")}` };
-  }
   const running = [
     ...runs.filter((run) => run.status !== "completed").map((run) => `${run.name} (${run.status})`),
     ...statuses.filter((status) => status.state === "pending").map((status) => `${status.context} (pending)`),
   ];
-  if (running.length > 0) return { kind: "waiting", reason: `Waiting for GitHub checks: ${running.join(", ")}` };
+  const broken = `GitHub checks failed: ${failed.map((check) => `${check.name} (${check.conclusion})`).join(", ")}`;
+  if (running.length > 0) return { kind: "waiting", reason: `${failed.length === 0 ? "" : `${broken}. Every failure is reported together once the others end. `}Waiting for GitHub checks: ${running.join(", ")}` };
+  if (failed.length > 0) return { kind: "red", failed, reason: broken };
   const passed = new Set([
     ...runs.filter((run) => run.conclusion !== null && passingConclusions.includes(run.conclusion)).map((run) => run.name),
     ...statuses.filter((status) => status.state === "success").map((status) => status.context),
@@ -235,7 +240,10 @@ export function createWaveWatch(options: WaveWatchOptions): { poll(): Promise<vo
     if (options.closed()) return;
     if (pull.merged) {
       const issues = ticketsOf(wave).flatMap((ticket) => ticket.issues.map((issue) => issue.number));
-      const states = await Promise.all([...new Set(issues)].map(async (number) => [number, (await gitHub.issue(wave.repository, number).catch(() => null))?.state ?? "unknown"] as const));
+      const states = await Promise.all([...new Set(issues)].map(async (number) => [number, (await gitHub.issue(wave.repository, number).catch((error) => {
+        console.error(`Issue #${number} lookup failed for tickets ${wave.tickets.join(", ")}`, error);
+        return null;
+      }))?.state ?? "unknown"] as const));
       if (options.closed()) return;
       waves.end(wave.id, "merged");
       const closed = states.filter(([, state]) => state === "closed").map(([number]) => `#${number}`);
@@ -255,6 +263,7 @@ export function createWaveWatch(options: WaveWatchOptions): { poll(): Promise<vo
       ]);
       return;
     }
+    if (pull.mergeable === true) waves.clearConflict(wave.id);
     const reviews = latestReviews(await gitHub.reviews(wave.repository, wave.pullRequest));
     const approved = reviews.some((review) => review.state === "APPROVED");
     if (approved !== wave.approved) waves.setApproved(wave.id, approved);
@@ -269,7 +278,7 @@ export function createWaveWatch(options: WaveWatchOptions): { poll(): Promise<vo
       ]);
     }
     if (pull.mergeable === false) {
-      say(wave, `conflict:${pull.head}:${pull.baseHead ?? pull.base}`, text("notice.waveConflict", { pull: wave.pullRequest, base: pull.base }), [
+      say(wave, `conflict:${pull.head}`, text("notice.waveConflict", { pull: wave.pullRequest, base: pull.base }), [
         `[hub] ${capital(waveWords(wave))} conflicts with ${pull.base} at ${pull.head}.`,
         `Tell the owner in Chinese; when they agree, open a code ticket for ${wave.repository} to merge ${pull.base} into ${wave.branch} and resolve the conflict. It joins this wave.`,
       ]);
@@ -282,8 +291,8 @@ export function createWaveWatch(options: WaveWatchOptions): { poll(): Promise<vo
         if (options.closed()) return;
         try {
           await watch(wave);
-        } catch {
-          continue;
+        } catch (error) {
+          console.error(`Contributor poll failed for tickets ${wave.tickets.join(", ")} (${pullLink(wave)})`, error);
         }
       }
     },

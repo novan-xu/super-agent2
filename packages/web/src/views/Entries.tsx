@@ -260,6 +260,8 @@ export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move,
         return <ToolStatus tool={item.tool} opened={openedTool} open={openTool} topic={topic} />;
       }
       return <LiveStatus tool={item.tool} idle={text("brain.thinking")} topic={topic} />;
+    case "held":
+      return null;
     case "ended":
       return <Ended turn={item.turn} topic={topic} />;
     case "entry": {

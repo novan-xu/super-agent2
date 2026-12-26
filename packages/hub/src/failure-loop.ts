@@ -1,5 +1,5 @@
 import type { Batches } from "./batches.js";
-import { readingBudget, type ReadingBudget, ticketReference } from "@super-agent2/protocol";
+import { failureExcerpt, readingBudget, type ReadingBudget, ticketReference } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import {
   capReached,
@@ -19,7 +19,7 @@ import {
 } from "@super-agent2/protocol";
 import type { AccessVerifier, OwnerProof } from "./access.js";
 import type { Tell } from "./chains.js";
-import { chainProgress, decisionReport, loopFailureWords as failureWords, repairReport, tail } from "./reports.js";
+import { chainProgress, decisionReport, loopFailureWords as failureWords, repairReport } from "./reports.js";
 import { TicketError, type TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import type { VerificationService } from "./verification.js";
@@ -29,6 +29,7 @@ export interface FailureReport {
   readonly ticket: number;
   readonly failure: LoopFailure;
   readonly evidence: string;
+  readonly rerun?: "open" | "used";
 }
 
 export type LoopOutcome = { readonly ok: true; readonly ticket: Ticket; readonly round?: TicketRound | undefined } | { readonly ok: false; readonly reason: string };
@@ -70,7 +71,7 @@ export const refusalWords: Readonly<Record<GuidanceRefusal, string>> = {
   closed: "it is not working or verifying, so it has no failure to guide",
   stuck: "it is stopped for the owner, and only the owner's answer on its card in 等你 can resume it",
   running: "its worker is still running; send it a message with message_worker instead",
-  "nothing-failed": "nothing has failed: a guided round answers a failure the hub reported",
+  "nothing-failed": "nothing has failed and no pipeline is blocked or declined",
   cap: `it has had ${roundCap} guided rounds without passing, the cap; only the owner can give it more`,
 };
 
@@ -81,11 +82,23 @@ export const ownerGaveUpReason = { en: "The owner gave it up after its guided ro
 const everyTicket = 100_000;
 
 const retryAdvice = [
-  "Find the decisive error. Use read_ticket and inspect the code if the evidence is unclear.",
-  "In guide_ticket, quote the key error, explain its cause and give the worker a concrete change and a command to check it, in English with a Chinese copy.",
+  "List every failure in the evidence, not only the first: read the log of each failed workflow, group failures that share a cause, and say which steps did not run and why. Use read_ticket and inspect the code if the evidence is unclear.",
+  "In guide_ticket, give the worker one set of changes that covers all of them: for each cause, quote the key error, explain it, and give a concrete change and a command to check it, in English with a Chinese copy.",
   "For an external failure, explain it and retry the same work. If a failure repeats, look for a different cause.",
   "Leave the fix to the worker and keep the checks intact. Record a decision if your advice changes the scope or approach.",
 ];
+
+export function rerunAdvice(rerun: FailureReport["rerun"]): string[] {
+  if (rerun === undefined) return [];
+  if (rerun === "used") {
+    return ["This head has had its one rerun, so rerun_verification refuses it. These failures go back to the worker: guide on all of them."];
+  }
+  return [
+    "First sort every failure into intermittent or caused by the changes. A failure is intermittent when its check passed in an earlier pipeline of this pull request, or has nothing to do with what the pull request changes.",
+    "These never count as intermittent: a type, build, comment, markup or sentence check failure; a test the changes added or edited that has not passed before; and a check that already failed on a rerun.",
+    "If every failure is intermittent, call rerun_verification with the ticket, the failed checks and your reason in English and Chinese, instead of guide_ticket. It restarts the pipeline once and counts no guided round. If any failure is caused by the changes, call guide_ticket and cover all of them.",
+  ];
+}
 
 function described(ticket: Ticket): string {
   return `ticket ${ticketReference(ticket)} (${ticket.title.en})`;
@@ -99,7 +112,10 @@ export function workerNote(ticket: Ticket, failure: LoopFailure, guidance: Gener
     ticket.form === "task"
       ? "Start again from what is in your folders, and hand back as before."
       : `Continue on the same branch ${ticket.branch ?? ""}, from what is already there; push your changes and hand back${ticket.pullRequest === null ? "" : ` the same pull request #${ticket.pullRequest}`} as before.`;
-  return [head, `The last attempt failed: ${failureWords[failure.kind]}.`, failure.detail === "" ? "" : `What the hub recorded: ${failure.detail}`, "The brain's guidance:", guidance.en, back]
+  const result = ticket.state === "verifying" && ticket.verification?.waiting === "halted"
+    ? "The pipeline stopped before verification could finish."
+    : `The last attempt failed: ${failureWords[failure.kind]}.`;
+  return [head, result, failure.detail === "" ? "" : `What the hub recorded: ${failure.detail}`, "The brain's guidance:", guidance.en, back]
     .filter((line) => line !== "")
     .join("\n");
 }
@@ -123,7 +139,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     const limit = (options.budget?.(ticket.conversation) ?? readingBudget("gpt")).report;
     if (failure.kind === "workflow" || failure.kind === "check") {
       const logs = options.verification?.()?.logs(ticket.id) ?? [];
-      return logs.flatMap((log) => [failure.kind === "check" ? "The repository check output ends with:" : `The log of workflow ${log.workflow}, step ${log.step}, ends with:`, tail(log.log || "(empty)", limit)]).join("\n");
+      return logs.flatMap((log) => [failure.kind === "check" ? "The repository check output ends with:" : `The log of workflow ${log.workflow}, step ${log.step}, ends with:`, failureExcerpt(log.log || "(empty)", limit)]).join("\n");
     }
     const output = options.work()?.output(ticket.id, limit) ?? "";
     return output === "" ? "" : `The worker's output ends with:\n${output}`;
@@ -167,7 +183,8 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     if (ticket === undefined || (ticket.state !== "working" && ticket.state !== "verifying")) {
       return;
     }
-    if (capReached(ticket.round, report.failure.kind, ticket.freeRetry)) {
+    const capped = capReached(ticket.round, report.failure.kind, ticket.freeRetry);
+    if (capped && report.rerun !== "open") {
       if (ticket.directDelivery !== undefined) {
         tickets.stop(ticket.id, { en: `Task failed after its guided rounds: ${report.failure.detail}`, zh: text("notice.lightTaskFailed") });
       } else {
@@ -176,7 +193,9 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
       return;
     }
     const next = nextRound(ticket, report.failure);
-    const counting = next.counted
+    const counting = capped
+      ? `It has had ${ticket.round} guided rounds, the cap. A rerun is no round, so it is still open for intermittent failures. If any failure is caused by the changes, call guide_ticket: it starts no round and stops the ticket for the owner.`
+      : next.counted
       ? `Guided rounds so far: ${ticket.round} of ${roundCap}. Your guidance starts round ${next.round}${next.round === roundCap ? ", the last: if it fails too, the hub stops the ticket for the owner" : ""}.`
       : `This failure is the machine's, not the worker's, so your guidance starts a retry that is not counted as a guided round (still ${ticket.round} of ${roundCap}). A second failure of the machine in a row is counted.`;
     const verifying = report.failure.kind === "workflow" || report.failure.kind === "check";
@@ -190,6 +209,7 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
         `[hub] ${described(ticket)} failed: ${failureWords[report.failure.kind]}.`,
         report.evidence,
         counting,
+        ...rerunAdvice(report.rerun),
         ...providerBlock,
         ...routing(ticket),
         ...retryAdvice,
@@ -206,6 +226,11 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
       return { ok: false, reason: `There is no ticket ${tickets.reference(id) ?? "(unavailable)"}.` };
     }
     const refusal = guidanceRefusal(ticket);
+    const capped = loopFailureOf(ticket);
+    if (refusal === "cap" && capped !== null && ticket.state === "verifying" && ticket.verification?.state === "failed") {
+      stick(ticket, { ticket: id, failure: capped, evidence: evidenceOf(ticket, capped) });
+      return { ok: false, reason: `Ticket ${ticketReference(ticket)} has had ${roundCap} guided rounds without passing, the cap, so the hub stopped it for the owner.` };
+    }
     if (refusal !== null) {
       return { ok: false, reason: `Ticket ${ticketReference(ticket)} cannot have a guided round: ${refusalWords[refusal]}.` };
     }
@@ -254,6 +279,12 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     const stuck = ticket.stuck;
     const words = given.request.words?.trim() ?? "";
     if (given.request.answer === "give-up") {
+      if (ticket.pullRequest !== null) {
+        const refreshed = await options.verification?.()?.refreshMerge(ticket);
+        const current = tickets.get(ticket.id);
+        if (current?.state === "merged" || current?.state === "delivered") return { ok: true, ticket: current };
+        if (!refreshed || current?.state !== "stuck" || current.stuck?.at !== stuck.at || current.pullRequest !== ticket.pullRequest) return { ok: false, error: "conflict" };
+      }
       const gave = tickets.giveUp(ticket.id, ownerGaveUpReason, words, turn);
       if (!gave.ok) {
         return { ok: false, error: gave.error === "not_found" ? "not_found" : "conflict" };

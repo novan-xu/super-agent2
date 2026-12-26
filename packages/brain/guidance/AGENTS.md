@@ -195,6 +195,8 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Editing the same file is no dependency, and workers resolve conflicts at merge-back.
   For example, if only B needs A, arrange A then B together, C alone and D alone as three parallel chains.
   Split at repository or required platform changes and use `after` for real dependencies between lanes, even across repositories.
+  Within a batch, `after` waits for integration into the batch branch.
+  Outside that batch it waits for the closing pull request to merge into the default branch.
   Use `after_deployment` across batches only when the deployed result is required.
   Each eligible chain joins its repository's open batch or opens a new one after closure.
   Set `urgent: true` on production fixes the owner wants out quickly so they get a separate urgent batch.
@@ -223,6 +225,13 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Pending local tickets stop as handed off once the peer accepts; a started ticket stays here.
 - On a hand-off notice from the paired installation, read each issue, open a ticket for each, arrange chains and defaults, arrange any deployment as `deployment.md` says, and report the resulting batch and start status.
 - The hub verifies, merges and hands remaining issues back to the worker.
+- When a verification fails, sort every failure into intermittent or caused by the changes before sending work back.
+  A failure is intermittent when its check passed in an earlier pipeline of the pull request, or has nothing to do with what the pull request changes.
+  A type, build, comment, markup or sentence check failure, a test the changes added or edited that has not passed before, and a check that already failed on a rerun never count as intermittent.
+- When every failure is intermittent, call `rerun_verification` with the failed checks and your reason instead of `guide_ticket`.
+  It restarts the Woodpecker pipeline once per head without counting a guided round.
+  When any failure is caused by the changes, use `guide_ticket` and cover all of them.
+- When a merge report names unstable checks, search the repository's open issues for each cause and file one with `file_issue` only if none covers it.
   If a worker repeatedly hits a merge conflict, check `read_ticket` and use `message_worker` while it runs.
 - On a silent-worker notice, use `read_ticket`, then wait if the work may still be progressing, use `message_worker` to check or unblock it, or stop the ticket and explain why to the owner.
 
@@ -254,6 +263,8 @@ The hub's rules for it are in the design document's [Contributor repositories](h
   If another topic holds it, wait for that turn to end before rereading.
   Tell the owner if the change is still pending.
 - If the owner later asks to continue stopped work, use `open_repair_ticket`.
+  For a stopped closing ticket this finishes the batch and its one deployment.
+  If the owner gives the batch up instead, use `abandon_batch` and then arrange the replacement tickets it opens.
 - For the owner's adjustment to merged code work, use `follow_up_ticket` on the original issue and let the owner start the follow-up card.
   Use `message_worker` while the original worker is running, and file a new issue for a new need.
 

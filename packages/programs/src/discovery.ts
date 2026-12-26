@@ -16,6 +16,7 @@ export interface CaptureOptions {
 export interface Prober {
   find(executable: string): string | undefined;
   capture(path: string, args: readonly string[], options?: CaptureOptions): Promise<string>;
+  settled?(path: string): Promise<void>;
 }
 
 export interface ProgramDefinition {
@@ -272,6 +273,7 @@ export interface SystemProberOptions {
   readonly platform?: NodeJS.Platform;
   readonly cwd: string;
   readonly limitMilliseconds?: number;
+  readonly exitLimitMilliseconds?: number;
 }
 
 function quoted(value: string): string {
@@ -322,8 +324,25 @@ function failureDiagnostic(output: string): string {
 export function systemProber(options: SystemProberOptions): Prober {
   const platform = options.platform ?? process.platform;
   const limit = options.limitMilliseconds ?? 120000;
+  const running = new Map<string, Set<Promise<void>>>();
+  const track = (path: string, gone: Promise<void>) => {
+    const processes = running.get(path) ?? new Set<Promise<void>>();
+    running.set(path, processes.add(gone));
+    void gone.then(() => {
+      processes.delete(gone);
+      if (processes.size === 0) running.delete(path);
+    });
+  };
   return {
     find: (executable) => findExecutable(executable, options.environment, platform),
+    settled: async (path) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const overdue = new Promise<"overdue">((resolve) => { timer = setTimeout(() => resolve("overdue"), options.exitLimitMilliseconds ?? 30_000); });
+      let processes = running.get(path);
+      while (processes !== undefined && await Promise.race([Promise.all(processes), overdue]) !== "overdue") processes = running.get(path);
+      clearTimeout(timer);
+      if (running.has(path)) throw new Error("Still waiting for " + path + " to exit");
+    },
     capture: (path, args, captureOptions = {}) =>
       new Promise((resolve, reject) => {
         mkdirSync(options.cwd, { recursive: true });
@@ -337,6 +356,11 @@ export function systemProber(options: SystemProberOptions): Prober {
           windowsHide: true,
           stdio: ["pipe", "pipe", "pipe"],
         });
+        let killed = Promise.resolve();
+        track(path, new Promise<void>((gone) => {
+          child.once("close", () => gone());
+          child.once("error", () => { if (child.pid === undefined) gone(); });
+        }).then(() => killed));
         const chunks: Buffer[] = [];
         const errors: Buffer[] = [];
         let settled = false;
@@ -349,7 +373,7 @@ export function systemProber(options: SystemProberOptions): Prober {
           clearTimeout(timer);
           const output = Buffer.concat(chunks).toString("utf8");
           if (child.exitCode === null && child.pid !== undefined) {
-            void killTree(child.pid, platform);
+            killed = killTree(child.pid, platform);
           }
           if (error === undefined) {
             resolve(output);

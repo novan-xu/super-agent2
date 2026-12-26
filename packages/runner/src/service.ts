@@ -28,6 +28,7 @@ import { MachineStorage } from "./storage.js";
 import { createLocalProjectReaches, type PathProbe, systemDeclaredReader, systemPathProbe } from "./local-projects.js";
 import { changeLocalProject, scaffoldLocalProject } from "./local-project-scaffold.js";
 import { createWorks, type WorkMessage, type Works, type WorksOptions } from "./works.js";
+import { explain } from "./update-reason.js";
 
 export interface RunnerServiceOptions {
   readonly checkSignIn?: boolean;
@@ -278,7 +279,8 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       log(`Load limits: ${limits.lowPriority ? "below-normal priority" : "normal priority"}, ${limits.testWorkerPercent}% of the cores for tests, ${limits.heavyJobs} heavy job(s) at a time`);
     },
     setLocalProjects: (projects) => { void localProjects.set(projects); },
-    setFlowWatches: (watches) => folderWatches?.set(watches),
+    setFlowWatches: (message) => folderWatches?.set(message.watches, message.unresolved),
+    flowArrived: (ack) => folderWatches?.acknowledge(ack),
     scaffold: (request) => startProject(async () => {
       log(`Scaffolding the local project ${request.project.id} at ${request.project.path}`);
       const result = await scaffoldLocalProject(request.project, { platform });
@@ -311,7 +313,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
         bound?.send({ type: "check.reply", id: request.id, result: { state: "unavailable", reason: "Android runners do not offer repository checks" } });
       } else checks.receive(request);
     },
-    works: () => ({ held: works.held, disconnected: () => { void chat.stop(); works.disconnected(); }, receive }),
+    works: () => ({ held: works.held, connected: works.connected, disconnected: () => { void chat.stop(); works.disconnected(); }, receive }),
     ...(options.connect === undefined ? {} : { connect: options.connect }),
     ...(options.retryDelay === undefined ? {} : { retryDelay: options.retryDelay }),
     onEvent: (event) => {
@@ -345,11 +347,13 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       restart: options.restart ?? (() => undefined),
       log,
       now,
+      paused: onBattery,
     });
   }
   const prober = options.prober ?? systemProber({ platform, environment: options.environment, cwd: files.probe });
   const definitions = programDefinitions(config.models);
   let probing = false;
+  let starting = !onBattery();
   const checkSignIn = options.checkSignIn
     ? async (id: ProgramReport["id"], path: string, version: string | null) => {
       if (phone && (id === "dsh" || id === "antigravity")) return { signedIn: null, reason: "This program's sign-in check is disabled on Android" };
@@ -407,9 +411,9 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     settings: null,
     ...(attendance === undefined ? {} : { attendance }),
     history: programHistoryFile(join(files.home, "program-updates.json"), log),
-    ...(phone ? { unsupported: "Android runners do not update programs; update them in Termux" } : {}),
+    ...(phone ? { unsupported: explain("android") } : {}),
     now,
-    busy: () => busy() + (chat.busy() || cleaning() || probing ? 1 : 0),
+    busy: () => busy() + (chat.busy() || cleaning() || probing || starting ? 1 : 0),
     report: () => programs,
     changed: () => {
       if (reportSoon) return;
@@ -454,10 +458,10 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     probeLog.write(`Could not list the programs: ${message}`);
     log(`Could not list the programs: ${message}`);
   };
-  const probed = onBattery() ? Promise.resolve() : probe("runner start").then(() => { programUpdater?.check(); void programUpdater?.detect(); }).catch((error: unknown) => {
+  const probed = onBattery() ? Promise.resolve() : probe("runner start").finally(() => { starting = false; }).then(() => { programUpdater?.check(); void programUpdater?.detect(); }).catch((error: unknown) => {
     failed(error);
     scheduleRetry(true);
-  });
+  }).then(() => programUpdater?.changed());
   backgroundProbe = (reason) => {
     if (closed) return;
     if (updatingPrograms || probing) {
@@ -507,7 +511,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     const source = programs.find((entry) => entry.id === program);
     void readAllowance(prober, programs, now, program).then(async (reading) => {
       if (closed) return;
-      if (reading.problem && source?.path && source.signedIn && program !== "antigravity" && checkSignIn) {
+      if (reading.problem && source?.path && source.signedIn && program !== "antigravity" && checkSignIn && !updatingPrograms) {
         const account = await checkSignIn(program, source.path, source.version);
         if (account?.signedIn === false) reading.problem = "signed out";
       }
@@ -577,6 +581,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     close: async () => {
       closed = true;
       ready = false;
+      updater?.close();
       applyLoadLimits(undefined);
       clearInterval(loadTimer);
       clearInterval(timer);

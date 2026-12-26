@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import { artifactsVariable, MachineStorage } from "./storage.js";
-import { withClone } from "./workplace.js";
+import { createRemovals } from "./removals.js";
+import { checkWorktreePath, withClone, workPaths } from "./workplace.js";
 import { token, scratch, remote, programs, git, start, task, events, repository, home, writingTask } from "./testing/works.js";
 
 describe("a worker on the runner", () => {
@@ -217,20 +218,71 @@ describe("a worker on the runner", () => {
     expect(readFileSync(join(sameName, "keep"), "utf8")).toBe("owner file");
   });
 
-  it("clones an absent checkout and leaves an unrelated directory at a worktree path alone", async () => {
+  it("clones an absent checkout and moves a leftover directory at a worktree path aside", async () => {
     const projects = join(realpathSync(scratch), "Projects");
     const managed = join(projects, "_agent", "super-agent-sandbox");
     const occupied = join(managed, "t53");
     mkdirSync(occupied, { recursive: true });
     writeFileSync(join(occupied, "keep.txt"), "owner file");
+    const logged: string[] = [];
+    const works = start({ storage: () => ({ projectsDir: projects }), log: (line) => logged.push(line) });
+    works.receive({ type: "work.start", task: task(53) });
+    await programs.prompted(1);
+    expect(programs.last().options.workspace).toBe(occupied);
+    expect(readFileSync(join(occupied, "README.md"), "utf8")).toContain("sandbox");
+    const aside = readdirSync(managed).filter((name) => name.startsWith("t53.leftover-"));
+    expect(aside).toEqual([expect.stringMatching(/^t53\.leftover-\d{4}-\d{2}-\d{2}T\d{6}$/)]);
+    expect(readFileSync(join(managed, aside[0]!, "keep.txt"), "utf8")).toBe("owner file");
+    expect(logged).toContain(`Moved a leftover folder aside to ${join(managed, aside[0]!)}`);
+    expect(events(53).find(({ event }) => event.kind === "phase" && event.phase === "prepared")?.event).toMatchObject({ detail: expect.stringContaining("Moved a leftover folder aside") });
+    expect(readFileSync(join(projects, "super-agent-sandbox", "README.md"), "utf8")).toContain("sandbox");
+  });
+
+  it("moves aside a task folder left behind, a dead worktree pointer and a registered folder without one", async () => {
+    const projects = join(realpathSync(scratch), "Projects");
+    const agent = join(projects, "_agent");
+    mkdirSync(join(agent, "_tasks", "t58"), { recursive: true });
+    writeFileSync(join(agent, "_tasks", "t58", "notes.txt"), "earlier result");
+    const dead = join(agent, "super-agent-sandbox", "t59");
+    mkdirSync(dead, { recursive: true });
+    writeFileSync(join(dead, ".git"), `gitdir: ${join(scratch, "gone")}\n`);
+    const works = start({ storage: () => ({ projectsDir: projects }) });
+    works.receive({ type: "work.task", task: writingTask(58) });
+    await programs.prompted(1);
+    works.receive({ type: "work.start", task: task(59) });
+    await programs.changed.until(() => programs.handles.length === 2 && programs.last().prompts.length === 1);
+    expect(readdirSync(join(agent, "_tasks")).some((name) => name.startsWith("t58.leftover-"))).toBe(true);
+    expect(readFileSync(join(dead, "README.md"), "utf8")).toContain("sandbox");
+    await works.close();
+    rmSync(join(dead, ".git"));
+    const restarted = start({ storage: () => ({ projectsDir: projects }) });
+    restarted.receive({ type: "work.start", task: task(59, { attempt: 2 }) });
+    await programs.changed.until(() => programs.handles.length === 3 && programs.last().prompts.length === 1);
+    expect(programs.last().options.workspace).toBe(dead);
+    expect(existsSync(join(dead, ".git"))).toBe(true);
+  });
+
+  it("leaves a folder outside the runner's area alone and says why", async () => {
+    const outside = join(scratch, "elsewhere", "t53");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "keep.txt"), "owner file");
+    const clone = join(scratch, "seed");
+    const paths = { ...workPaths(home, repository, 53), clone, worktree: outside, shared: true as const };
+    await expect(checkWorktreePath(git(clone), paths, createRemovals(home))).rejects.toThrow(/already occupied.*outside the runner's _agent folder.*delete the folder, then try again/);
+    expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("owner file");
+  });
+
+  it("leaves a directory with a checkout of its own at a worktree path alone and says what to do", async () => {
+    const projects = join(realpathSync(scratch), "Projects");
+    const managed = join(projects, "_agent", "super-agent-sandbox");
+    const occupied = join(managed, "t53");
+    mkdirSync(join(occupied, ".git"), { recursive: true });
+    writeFileSync(join(occupied, "keep.txt"), "owner file");
     const works = start({ storage: () => ({ projectsDir: projects }) });
     works.receive({ type: "work.start", task: task(53) });
-    works.receive({ type: "work.start", task: task(54) });
     await works.idle();
-    expect(events(53).at(-1)?.event).toMatchObject({ kind: "failed", failure: "prepare", reason: expect.stringContaining("already occupied") });
-    expect(programs.handles).toHaveLength(1);
-    expect(programs.last().options.workspace).toBe(join(managed, "t54"));
-    expect(readFileSync(join(projects, "super-agent-sandbox", "README.md"), "utf8")).toContain("sandbox");
+    expect(events(53).at(-1)?.event).toMatchObject({ kind: "failed", failure: "prepare", reason: expect.stringMatching(/already occupied.*move or delete the folder, then try again/) });
+    expect(programs.handles).toHaveLength(0);
     works.receive({ type: "work.stop", ticket: 53, save: false, remove: true, reportCleanup: true });
     await works.idle();
     expect(events(53).at(-1)?.event).toMatchObject({ kind: "cleanup", state: "failed", path: occupied, reason: expect.stringContaining("already occupied") });

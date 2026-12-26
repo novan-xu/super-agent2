@@ -43,7 +43,7 @@ import type { PushWait } from "./push.js";
 import { flowRunPayload, lightPayload, questionPayload, schedulePayload, ticketPayload, topicAddress } from "./push-payloads.js";
 import { gitHubRelease } from "./release.js";
 import { createHubServer, type HubServer, ownerStopReason } from "./server.js";
-import { createWaiting, type Waiting } from "./waiting.js";
+import { approvalCards, createWaiting, type Waiting } from "./waiting.js";
 import { createMachineStore, type MachineStore } from "./machines.js";
 import { createRunners, type Runners } from "./runners.js";
 import { type Environment, fixedTargets, localTarget, type Target } from "./targets.js";
@@ -55,7 +55,7 @@ import { createStartDefaults, type StartDefaults, type SubscriptionAdjustment } 
 import { createWorkService, deliveredText, type WorkService } from "./work.js";
 import { createTicketFiles } from "./files.js";
 import { createTaskTransfer } from "./transfer.js";
-import { isAgentWringWriting } from "./agent-wring.js";
+import { type ArticleWait, isAgentWringWriting } from "./agent-wring.js";
 import { createTaskTickets, type LocalInstallation, type TaskTickets } from "./task-tickets.js";
 import { createWorkerQuestions } from "./worker-questions.js";
 import { createSchedules, type Schedules } from "./schedules.js";
@@ -83,15 +83,18 @@ import { createProjectRepositories, type ProjectRepositories } from "./project-r
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
 import { contributorOccupant, createContributorWaves } from "./contributor.js";
 import { describeMove, type RepositoryMove } from "./repository-moves.js";
-import { createLocalProjects, declaredOn, type LocalProjects, projectWatchPath } from "./local-projects.js";
+import { createLocalProjects, declaredOn, lastDeclared, type LocalProjects, projectOutputPath, projectWatchPath } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
 import type { ModelLoader } from "./topic-routing.js";
 import { createSettings, type Settings } from "./settings.js";
 import { createInbox } from "./inbox.js";
 import { createTransferTools } from "./transfer-tools.js";
+import { scheduleBackups } from "./backups.js";
 import { createHealthNotices } from "./health-notices.js";
+import { createStorageUpkeep, reclaimSpace } from "./storage-upkeep.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import { createWorkRequestServer } from "./work-requests.js";
+import { createApprovals } from "./approvals.js";
 import { createLocalProjectAdoptions, type LocalProjectAdoptions } from "./local-project-adoptions.js";
 
 export interface HubOptions {
@@ -122,6 +125,7 @@ export interface HubOptions {
   readonly verificationTicker?: Ticker;
   readonly workTicker?: Ticker;
   readonly workSchedule?: (drain: () => void) => void;
+  readonly articleWait?: ArticleWait;
   readonly scheduleTicker?: Ticker;
   readonly todoReminderTicker?: Ticker;
   readonly tickTickTicker?: Ticker;
@@ -129,6 +133,7 @@ export interface HubOptions {
   readonly tickTickGateway?: TickTickGateway;
   readonly healthTicker?: Ticker;
   readonly topicTidyTicker?: Ticker;
+  readonly storageTicker?: Ticker;
   readonly verificationPollMilliseconds?: number;
   readonly serviceTokens?: AccessServiceTokens;
   readonly inboxServiceTokens?: AccessServiceTokens;
@@ -206,6 +211,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const features = configuredFeatures({ config, environment, appGateway: appGateway !== undefined, mailIntake: mailEnabled, inboxSources: options.inboxServiceTokens !== undefined, extraMcp });
   const { enabled } = features;
   const database = openDatabase({ dataDir: config.dataDir, clock, ...(config.ticketTimeZone === undefined ? {} : { ticketTimeZone: config.ticketTimeZone }) });
+  reclaimSpace(database, options.report ?? ((line) => process.stderr.write(`${line}\n`)));
   const accessVerifier = config.accessTeam === undefined ? undefined : (team => {
     const keys = createKeyCache({ source: options.keySource ?? fetchKeySource(team), clock });
     return (audience: string | undefined) => audience === undefined ? undefined : createAccessVerifier({ team, audience, keys, clock });
@@ -222,6 +228,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const peerReport = options.report ?? ((line: string) => { process.stderr.write(`${line}\n`); });
   const peerQueue = nas === undefined && peerStore === undefined ? undefined
     : createPeerQueue(database, () => flowPeers().map(({ id }) => id), {
+      clock,
       delivered: (target, payload) => peerFlows.delivered(target, payload),
       refused: (target, payload, reason) => {
         if (payload.kind === "flow-copy") return peerFlows.refused(target, payload, reason);
@@ -251,6 +258,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   let server: HubServer;
   let chains: Chains;
   let schedules: Schedules;
+  let storage: ReturnType<typeof createStorageUpkeep> | undefined;
   let topicTidy: ReturnType<typeof createTopicTidy> | undefined;
   let mailIntake: ReturnType<typeof createMailIntake> | undefined;
   let mailTriage: MailTriage | undefined;
@@ -323,8 +331,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     if (end !== "stopped" || flow === undefined && ticket.scheduleRun === undefined) return;
     const body = text("push.run.stopped", { reason: ticket.stopReason?.zh ?? text("notice.lightTaskStopped") });
     const topic = ticket.conversation === null ? undefined : conversations.get(ticket.conversation);
-    if (flow !== undefined) push.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, body, flow, ticket.id));
-    else if (topic !== undefined) push.notify("schedules", lightPayload(ticket, body, topicAddress(topic, `light-ended-${ticket.id}`)));
+    if (flow !== undefined) {
+      const notice = flowRuns.failureNotice(ticket.id);
+      push.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, notice === null ? body : `${notice}${body}`, flow, ticket.id));
+    } else if (topic !== undefined) push.notify("schedules", lightPayload(ticket, body, topicAddress(topic, `light-ended-${ticket.id}`)));
   };
   const tickets = createTicketService({
     database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id),
@@ -381,12 +391,18 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       write: (entry, topic, title, revision, changes, prompt) => conversations.writePromptNotice(entry, topic, text("flows.completionNotice", { title, revision, changes }), prompt, "hub"),
       publish: (entry) => conversations.publishPromptNotice(entry),
     },
-    confirmed: (flow, definition) => {
+    confirmed: (flow, definition, previous) => {
+      const paused = schedules?.status(flow.id)?.state === "paused" || flowTriggers?.paused(flow.id) === true;
       const fields = scheduleOfDefinition(definition, flow.project);
       if (fields !== undefined) {
+        const followers = previous !== undefined && isBrainFlow(previous.graph) ? [] : flowTriggers?.followers(flow.id) ?? [];
+        if (followers.length > 0) {
+          const message = `The brain cannot run this flow while other flows start after it: ${followers.map((title) => JSON.stringify(title)).join(", ")}. Change their triggers first.`;
+          throw new FlowRefused(message, "invalid", [{ rule: "brain-flow", message }]);
+        }
         const existed = schedules.exists(flow.id);
         try {
-          schedules.apply(flow.id, fields, flow.topic);
+          schedules.apply(flow.id, fields, flow.topic, paused);
         } catch (error) {
           if (error instanceof ScheduleRefused) throw new FlowRefused(error.message, "invalid", [{ rule: "brain-flow", message: error.message }]);
           throw error;
@@ -399,7 +415,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         }
       } else {
         schedules?.remove(flow.id);
-        flowTriggers?.sync(flow.id, definition);
+        flowTriggers?.sync(flow.id, definition, { previous, paused });
       }
       queueMicrotask(() => schedules?.changed());
     },
@@ -423,6 +439,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     database, clock, flows, tickets, machines: () => runners.statuses(),
     history: (flow) => flowProposals?.history(flow) ?? "{}",
     modules: (definition) => moduleLibrary?.bundles(definition) ?? [],
+    outputPath: (project, workstream, path) => {
+      const found = localProjects.active(project);
+      return projectOutputPath(found === undefined ? undefined : lastDeclared(found, runners.statuses()), workstream, path);
+    },
     message: (ticket, body, turn) => {
       const outcome = work?.message(ticket, body, "owner", [], turn);
       return outcome === undefined ? { ok: false, reason: "No worker can be reached." } : outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
@@ -432,12 +452,16 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const proposals = flowProposals;
   flowTriggers = createFlowTriggers({
     database, clock, runs: () => flowRuns, definition: (id) => flows.confirmed(id)?.definition,
+    latest: (id) => {
+      const found = flows.get(id);
+      return found === undefined ? undefined : flows.revision(id, found.confirmedRevision ?? found.latestRevision)?.definition;
+    },
     notice: (flow, notice) => {
       const found = flows.get(flow);
       if (found === undefined || conversations === undefined) return;
       const id = newId();
-      conversations.writePromptNotice(id, flows.topicOf(flow), notice.kind === "skipped"
-        ? text("flows.trigger.skipped", { flow: found.title, trigger: notice.trigger })
+      conversations.writePromptNotice(id, flows.topicOf(flow), notice.kind !== "refused"
+        ? text(`flows.trigger.${notice.kind}`, { flow: found.title, trigger: notice.trigger })
         : text("flows.trigger.refused", { flow: found.title, trigger: notice.trigger, reason: notice.reason }));
       conversations.publishPromptNotice(id);
     },
@@ -446,7 +470,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     workstreamOf: (flow) => flows.confirmed(flow)?.definition.workstream,
     watchPath: (project, workstream, source, path) => {
       const found = localProjects.active(project);
-      const declared = found === undefined ? undefined : declaredOn(found, runners.statuses());
+      const declared = found === undefined ? undefined : localProjects.lastDeclared(found, runners.statuses());
       return projectWatchPath(declared, workstream, source, path);
     },
     projectPath: (project) => localProjects.active(project)?.path,
@@ -458,9 +482,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   runners.setFlowWatches(
     (machine) => {
       const allowed = new Set(localProjectTargets(localProjects.list(), machine).map((target) => target.id));
-      return triggers.watches().filter((watch) => allowed.has(watch.project));
+      return triggers.watches(allowed);
     },
-    (_machine, arrival) => { triggers.arrive(arrival); },
+    (_machine, arrival) => triggers.arrive(arrival),
   );
   const flowAction = (flow: string, action: FlowTriggerAction): boolean => {
     if (flows.get(flow) === undefined) return false;
@@ -559,6 +583,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       targets,
       credentials,
       gate: options.gate ?? lock?.gate ?? allowEverything,
+      report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
     });
     const routingModels = config.routingModels;
     conversations = createConversationService({
@@ -645,6 +670,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         ...(config.workerSilenceMinutes === undefined ? {} : { silenceMinutes: config.workerSilenceMinutes }),
         ...(options.localInstallation === undefined ? {} : { pauseLocalWork: () => taskTickets?.pausesLocalWork() === true }),
         schedule: options.workSchedule ?? scheduleWorkDrain,
+        ...(options.articleWait === undefined ? {} : { articleWait: options.articleWait }),
         log: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
         tell: told.tell,
         deliver: told.deliver,
@@ -730,20 +756,23 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         told.taskProgress(event);
       });
     }
+    const forge = (repository: string) => {
+      const found = credentials(accountOf(repository));
+      if (!found.ok) throw new Error(found.reason);
+      const token = found.credentials["GH_TOKEN"];
+      if (!token) throw new Error(`No GitHub token for ${repository}`);
+      return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
+    };
     chains = createChains({
+      forge,
       ...(options.ticketWork ? {} : { batches: createBatches({
-        database, tickets, clock, contributor,
-        forge: (repository) => {
-          const found = credentials(accountOf(repository));
-          if (!found.ok) throw new Error(found.reason);
-          const token = found.credentials["GH_TOKEN"];
-          if (!token) throw new Error(`No GitHub token for ${repository}`);
-          return createGitHubApi({ fetch: options.forgeFetch ?? fetch, token, ...(options.gitHubBase === undefined ? {} : { base: options.gitHubBase }) });
-        },
+        database, tickets, clock, contributor, forge,
         deploy: (ticket) => taskTickets.deployBatch(ticket),
         deploymentBlocked: (ticket, reason) => told.tell(ticket.id, text("notice.batchDeploymentBlocked", { ticket: ticket.code }),
           `[hub] Ticket ${ticketReference(ticket)} merged but its automatic deployment could not start. ${reason} The hub will retry. Report the blocker and do not open a duplicate deployment.`),
         retry: (id, note) => work?.again(id, note).ok ?? false,
+        tell: told.tell,
+        ...(config.workerSilenceMinutes === undefined ? {} : { stallMinutes: config.workerSilenceMinutes }),
         report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
       }) }),
       database,
@@ -912,8 +941,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       defaults.changed();
       current.changed();
     });
+    const approvals = createApprovals(database);
     waiting = createWaiting({
-      commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards(),
+      commands, lock, tickets, starts: () => listed.cards(), stuck: () => failures.cards(), approvals: approvalCards(tickets, approvals),
       project: (command) => conversations.commandProject(command),
       projects: (changed) => conversations.subscribe((event) => {
         if (event.type === "conversation" || (event.type === "entry" && event.entry.kind === "hold")) changed();
@@ -951,6 +981,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       admit: ownerOnly(ownerEmail),
       conversations,
       waiting,
+      approvals,
       schedules,
       todos,
       tools: createToolServer({
@@ -1085,6 +1116,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     });
     topicTidy = createTopicTidy({ database, clock, conversations, time: config.topicTidyTime, enabled: config.topicTidyEnabled,
       ticker: options.topicTidyTicker, report: options.report ?? ((line) => process.stderr.write(`${line}\n`)) });
+    const runningTurn = database.connection.prepare("SELECT 1 FROM turns WHERE state = 'running' LIMIT 1");
+    storage = createStorageUpkeep({
+      database, clock, ticker: options.storageTicker,
+      idle: () => !commands.hasRunning() && runningTurn.get() === undefined,
+      report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
+    });
     const warn = () => {
       try {
         admin.warnExpiring();
@@ -1112,6 +1149,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       void mailIntake?.poll().catch(() => options.report?.("Mail intake: storage failure"));
     });
     mailIntake?.start();
+    const stopBackups = config.backupDir === undefined ? undefined : scheduleBackups(
+      { data: config.dataDir, attachments: config.attachmentsDir ?? attachmentsFolder(config.dataDir), destination: config.backupDir },
+      () => clock.now(),
+      options.report ?? ((line) => process.stderr.write(`${line}\n`)),
+      () => {
+        const message = text("notice.backupFailed");
+        const result = conversations.writeHealthNotice(message);
+        conversations.publishHealthNotice(result);
+        if (result.topics[0] !== undefined) push?.health(message, result.topics[0], "backup", result.entries[0]);
+      },
+    );
     return {
       database,
       commands,
@@ -1149,11 +1197,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       server: server.server,
       ...(workRequestAddress === undefined ? {} : { workRequestAddress }),
       close: async () => {
+        const pendingBackup = stopBackups?.();
         peerHandoffs?.close();
         taskTickets.close();
         const pendingCommands = commands.close();
         const pendingSync = tickTickSync?.close();
         const pendingReminders = todoReminders?.close();
+        const pendingStorage = storage?.close();
         topicTidy?.close();
         mailIntake?.close();
         mailTriage?.close();
@@ -1186,6 +1236,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           await chains.idle();
           waiting.close();
           await pendingReminders;
+          await pendingStorage;
+          await pendingBackup;
           await push?.close();
           conversations.close();
           database.close();
@@ -1198,6 +1250,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     const pendingCommands = commands.close();
     const pendingSync = tickTickSync?.close();
     const pendingReminders = todoReminders?.close();
+    const pendingStorage = storage?.close();
     closePeer?.();
     topicTidy?.close();
     mailIntake?.close();
@@ -1220,6 +1273,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     chains.close();
     waiting.close();
     await pendingReminders;
+    await pendingStorage;
     await push?.close();
     conversations.close();
     database.close();

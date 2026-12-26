@@ -108,9 +108,13 @@ export type AdoptionPlanCard = z.infer<typeof AdoptionPlanCard>;
 
 const decisionPattern = /^\[adoption-plan ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\] (approved|rejected)(?:: ([\s\S]*))?$/;
 
+export function adoptionDecisionPrefix(id: string): string {
+  return `[adoption-plan ${id}] `;
+}
+
 export function adoptionDecisionText(id: string, decision: AdoptionDecision): string {
   const comment = decision.comment?.trim() ?? "";
-  return `[adoption-plan ${id}] ${decision.approved ? "approved" : "rejected"}${comment === "" ? "" : `: ${comment}`}`;
+  return `${adoptionDecisionPrefix(id)}${decision.approved ? "approved" : "rejected"}${comment === "" ? "" : `: ${comment}`}`;
 }
 
 export function parseAdoptionDecision(text: string): { readonly id: string; readonly approved: boolean; readonly comment: string } | undefined {

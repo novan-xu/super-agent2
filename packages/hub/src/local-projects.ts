@@ -7,7 +7,7 @@ import {
   localProjectMachines,
   localProjectPrefix,
   type LocalProjectChangeRequest,
-  type LocalProjectDeclared,
+  LocalProjectDeclared,
   type LocalProjectReporter,
   type LocalProjectTarget,
   type ProjectChangeResult,
@@ -38,6 +38,7 @@ export interface LocalProjects {
   change(id: string, change: LocalProjectChange): LocalProjectOutcome;
   deactivate(id: string): LocalProjectOutcome;
   machinesFor(id: string, machines: readonly LocalProjectReporter[]): string[];
+  lastDeclared(project: LocalProject, statuses: readonly MachineStatus[]): LocalProjectDeclared | undefined;
   subscribe(listener: () => void): () => void;
 }
 
@@ -77,6 +78,9 @@ export function createLocalProjects(database: HubDatabase, clock: Clock): LocalP
   const selectOne = connection.prepare("SELECT * FROM local_projects WHERE id = ?");
   const insert = connection.prepare("INSERT INTO local_projects (id, name, path, machines, active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)");
   const update = connection.prepare("UPDATE local_projects SET name = ?, path = ?, machines = ?, active = ?, updated_at = ? WHERE id = ?");
+  const keepDeclared = connection.prepare(`INSERT INTO local_project_declarations (project, path, declared) VALUES (?, ?, ?)
+    ON CONFLICT (project) DO UPDATE SET path = excluded.path, declared = excluded.declared WHERE path <> excluded.path OR declared <> excluded.declared`);
+  const keptDeclared = connection.prepare("SELECT declared FROM local_project_declarations WHERE project = ? AND path = ?");
   const openTickets = connection.prepare(
     `SELECT count(*) AS count FROM tickets WHERE project = ? COLLATE NOCASE AND state IN (${openTicketStates.map(() => "?").join(", ")})`,
   );
@@ -158,6 +162,15 @@ export function createLocalProjects(database: HubDatabase, clock: Clock): LocalP
       const project = get(id);
       return project === undefined ? [] : localProjectMachines(project, machines);
     },
+    lastDeclared: (project, statuses) => {
+      const declared = declaredOn(project, statuses);
+      if (declared !== undefined) {
+        keepDeclared.run(project.id, project.path, JSON.stringify(declared));
+        return declared;
+      }
+      const kept = keptDeclared.get(project.id, project.path);
+      return kept === undefined ? undefined : LocalProjectDeclared.parse(JSON.parse(z.object({ declared: z.string() }).parse(kept).declared));
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => {
@@ -178,6 +191,22 @@ export function declaredOn(project: Pick<LocalProject, "id" | "path" | "machines
     if (declared !== undefined) return declared;
   }
   return undefined;
+}
+
+export function lastDeclared(project: Pick<LocalProject, "id" | "path" | "machines" | "active">, statuses: readonly MachineStatus[]): LocalProjectDeclared | undefined {
+  const current = declaredOn(project, statuses);
+  if (current !== undefined) return current;
+  for (const status of statuses) {
+    const declared = status.report?.localProjects?.find((reach) => reach.id === project.id && reach.path === project.path)?.declared;
+    if (declared !== undefined) return declared;
+  }
+  return undefined;
+}
+
+export function projectOutputPath(declared: LocalProjectDeclared | undefined, workstream: string | undefined, path: string): string | undefined {
+  const known = declared === undefined ? [] : knownWorkstreams(declared);
+  const named = workstream === projectLevel ? undefined : workstream;
+  return projectWatchPath(declared, named ?? (known.length === 1 ? known[0]!.id : undefined), undefined, path);
 }
 
 export function projectWatchPath(declared: LocalProjectDeclared | undefined, workstream: string | undefined, source: string | undefined, path: string): string | undefined {

@@ -517,3 +517,44 @@ it("keeps a topic's saved level that the owner hides as its current value", asyn
   await submit();
   expect(send.mock.lastCall?.[5]).toBeUndefined();
 });
+
+it("shows as the default the model the next turn will use", async () => {
+  const state = (provider: "gpt" | "claude", model: string, until: number | null, failed?: true) =>
+    ({ provider, model, effort: "high", available: until === null, until, ...(failed ? { failed } : {}) });
+  const brain = (gpt: number | null, claude: number | null, failed?: true) => ({ linked: true, order: ["gpt" as const, "claude" as const], providers: [
+    state("gpt", "gpt-6.3-astra", gpt, failed), state("claude", "claude-opus-5-6", claude),
+  ] });
+  const pill = () => host.querySelector(".brain-pill")?.textContent;
+  const send = vi.fn<Props["send"]>().mockResolvedValue(false);
+  const later = Date.now() + 3_600_000;
+  await render(async () => undefined, send, { routing: undefined, brain: brain(null, null, true) });
+  expect(pill()).toContain("GPT-6.3 Astra");
+  await render(async () => undefined, send, { routing: undefined, brain: brain(later, null) });
+  expect(pill()).toContain("Claude Opus 5.6");
+  await render(async () => undefined, send, { routing: undefined, brain: brain(later + 1, later) });
+  expect(pill()).toContain("Claude Opus 5.6");
+});
+
+describe("edits during delivery", () => {
+  it.each([
+    ["First then more", " then more"],
+    ["Replacement", "Replacement"],
+    ["Edited First", "Edited First"],
+  ])("keeps %s across a remount while awaiting the response", async (edited, expected) => {
+    const result = Promise.withResolvers<boolean>();
+    const send = vi.fn<Props["send"]>().mockReturnValue(result.promise);
+    const preview = vi.fn<Preview>();
+    await render(preview, send, { routing: undefined });
+    await type("First");
+    await submit();
+    await act(async () => root.render(null));
+    await render(preview, send, { routing: undefined });
+    expect(sendButton().disabled).toBe(true);
+    await type(edited);
+    await act(async () => result.resolve(true));
+    expect(field().value).toBe(expected);
+    await act(async () => root.render(null));
+    await render(preview, send, { routing: undefined });
+    expect(field().value).toBe(expected);
+  });
+});

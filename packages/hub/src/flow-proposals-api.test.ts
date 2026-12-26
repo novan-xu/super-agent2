@@ -24,6 +24,7 @@ const graph: FlowGraph = {
     { id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } },
     { id: "brief", kind: "input", title: "Brief", source: { type: "owner", ask: "What should it say?" }, outputs: [{ name: "brief", kind: "text" }] },
     { id: "draft", kind: "agent", title: "Draft", prompt: "Draft it.", inputs: [{ name: "brief", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
+    { id: "pack", kind: "script", title: "Pack", command: "pack", inputs: [], outputs: [] },
     { id: "check", kind: "check", title: "Check", command: "node tools/check.mjs", pass: { exitCode: 0 }, inputs: [{ name: "draft", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
     { id: "review", kind: "approval", title: "Review", summary: "Read it.", inputs: [{ name: "draft", kind: "text" }], outputs: [{ name: "draft", kind: "text" }] },
     { id: "tell", kind: "output", title: "Tell", destination: { type: "topic" }, inputs: [{ name: "draft", kind: "text" }] },
@@ -119,6 +120,8 @@ describe("consolidation proposals", () => {
     const run = await startRun(letter);
     tickWork();
     show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "draft", state: "failed", note: "No draft" });
+    show(run.ticket, 1, { kind: "flow.node", node: "pack", state: "failed", note: "STOP marker" });
     show(run.ticket, 1, { kind: "flow.node", node: "check", state: "failed", note: "Line 3 is longer than 80 characters\nmore output" });
     show(run.ticket, 1, { kind: "flow.node", node: "check", state: "done" });
     show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
@@ -133,7 +136,11 @@ describe("consolidation proposals", () => {
     expect(history).toMatchObject({
       project: "local:rhino", since: null,
       approvals: [{ flow: letter, run: run.reference, node: "review", decision: "rejected", comment: "Add the greeting." }],
-      failures: [{ flow: letter, run: run.reference, failure: { check: "Letter/check", key: failureKey("Letter/check", "Line 3 is longer than 80 characters"), line: "Line 3 is longer than 80 characters" } }],
+      failures: [
+        { failure: { check: "Letter/draft", line: "No draft" } },
+        { failure: { check: "Letter/pack", line: "STOP marker" } },
+        { flow: letter, run: run.reference, failure: { check: "Letter/check", key: failureKey("Letter/check", "Line 3 is longer than 80 characters"), line: "Line 3 is longer than 80 characters" } },
+      ],
     });
     expect(history.flows.map((item) => item.title).sort()).toEqual(["Letter", "整理"]);
     tickWork();

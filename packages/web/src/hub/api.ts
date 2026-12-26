@@ -2,6 +2,7 @@ import {
   AttachmentUpload,
   attachmentsPath,
   ticketFileResource,
+  approvalImageResource,
   type ChainStartItem,
   type ChoiceChange,
   CommandResponse,
@@ -10,6 +11,7 @@ import {
   ConversationResponse,
   type DecisionReview,
   EntryResponse,
+  type FlowApprovalDecision,
   ReassignOptions,
   type MachineAllowance,
   type MachineLoadSettings,
@@ -71,6 +73,7 @@ import { z } from "zod";
 
 const AdoptionDecided = z.object({ decision: z.object({ id: z.string(), approved: z.boolean() }) });
 import { appPath } from "../parts/app-path.js";
+import { suspectSession } from "./suspicion.js";
 
 export type Failure = Refusal["error"] | "network" | "timeout";
 
@@ -83,7 +86,18 @@ export interface SendAttempt {
   readonly flowFocus?: FlowFocus | undefined;
 }
 
-export async function call<T>(path: string, schema: z.ZodType<T>, body?: unknown, method: "POST" | "PUT" | "DELETE" = "POST", signal?: AbortSignal): Promise<Answer<T>> {
+type Method = "POST" | "PUT" | "DELETE";
+
+function noticed<T>(answer: Answer<T>, signal?: AbortSignal): Answer<T> {
+  if (!answer.ok && (answer.error === "network" || answer.error === "forbidden") && signal?.aborted !== true) suspectSession();
+  return answer;
+}
+
+export async function call<T>(path: string, schema: z.ZodType<T>, body?: unknown, method: Method = "POST", signal?: AbortSignal): Promise<Answer<T>> {
+  return noticed(await ask(path, schema, body, method, signal), signal);
+}
+
+async function ask<T>(path: string, schema: z.ZodType<T>, body: unknown, method: Method, signal: AbortSignal | undefined): Promise<Answer<T>> {
   let response: Response;
   try {
     response = await fetch(
@@ -142,6 +156,8 @@ export function historyPath(page: HistoryRequest): string {
 export const switchMachineEngine = (id: string, engine: import("@super-agent2/protocol").MachineEngine | null) =>
   call(`${conversationPath(id)}/engine`, ConversationResponse, { engine });
 
+export const flowApprovalPath = (ticket: number, approval: string) => `/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`;
+
 export const hubApi = {
   moveLane: (ticket: number, batch: string) => call(`/api/tickets/${ticket}/next-batch`, z.object({ batch: z.string() }), { batch }),
   rearrange: (repository: string | null | undefined) => call("/api/workbench/rearrange", ConversationResponse, { repository }),
@@ -161,6 +177,7 @@ export const hubApi = {
   undoTopicMerge: (source: string, destination: string) => call(`${conversationPath(source)}/undo-merge`, ConversationResponse, { destination }),
   moveMessage: (source: string, message: string, destination: TopicMove["destination"]) => call(`${conversationPath(source)}/move`, ConversationResponse, { message, destination }),
   interrupt: (id: string) => call(`${conversationPath(id)}/interrupt`, ConversationResponse, {}),
+    retryWaiting: (id: string, brainChoice: import("@super-agent2/protocol").BrainChoice) => call(`${conversationPath(id)}/retry`, ConversationResponse, { brainChoice }),
   release: (id: string, fingerprint: string) => call(`${commandPath(id)}/release`, CommandResponse, { fingerprint }),
   refuse: (id: string, fingerprint: string) => call(`${commandPath(id)}/refuse`, CommandResponse, { fingerprint }),
   tickets: (scope: "open" | "all" = "open") => call(`/api/tickets?scope=${scope}`, TicketList),
@@ -168,10 +185,11 @@ export const hubApi = {
   ticket: (id: number, revision?: string) => call(`/api/tickets/${id}${revision === undefined ? "" : `?revision=${encodeURIComponent(revision)}`}`, z.union([Unchanged, TicketDetail])),
   work: (id: number, after: number) => call(`/api/tickets/${id}/work?after=${after}`, WorkEventList),
   workPage: (id: number, before: number | null, after?: number) => call(`/api/tickets/${id}/work?order=newest${before === null ? "" : `&before=${before}`}${after === undefined ? "" : `&after=${after}`}`, WorkEventList),
-  messageWorker: (id: number, text: string, attachments: readonly string[] = []) => call(`/api/tickets/${id}/messages`, WorkerMessageResponse, { text, attachments }),
+  messageWorker: (ticket: number, text: string, attachments: readonly string[] = [], { id, signal }: Pick<SendAttempt, "id" | "signal"> = {}) =>
+    call(`/api/tickets/${ticket}/messages`, WorkerMessageResponse, { id, text, attachments }, "POST", signal),
   createAttachment: (name: string, size: number, mediaType: string) => call(attachmentsPath, AttachmentUpload, { name, size, mediaType }),
   uploadState: (id: string) => call(`${attachmentResource(id)}/upload`, AttachmentUpload),
-  uploadPart: (id: string, offset: number, part: Blob) => uploadPart(id, offset, part),
+  uploadPart: async (id: string, offset: number, part: Blob) => noticed(await uploadPart(id, offset, part)),
   stopTicket: (id: number) => call(`/api/tickets/${id}/stop`, TicketResponse, {}),
   answerStuck: (id: number, request: StuckAnswerRequest) => call(`/api/tickets/${id}/answer`, TicketResponse, request),
   reviewDecision: (id: number, decision: number, review: DecisionReview) => call(`/api/tickets/${id}/decisions/${decision}`, TicketResponse, review),
@@ -205,6 +223,7 @@ export const hubApi = {
   addRepositoryProject: (request: RepositoryProject) => call("/api/repositories", RepositoryProjectAdded, request),
   createLocalProject: (request: LocalProjectCreate) => call("/api/local-projects", LocalProjectCreateReply, request),
   decideAdoption: (ticket: number, plan: string, decision: AdoptionDecision) => call(`/api/tickets/${ticket}/adoption/${plan}`, AdoptionDecided, decision),
+  decideFlowApproval: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(flowApprovalPath(ticket, approval), z.looseObject({}), decision),
   setFlowPinned: (project: FlowPinChange["project"], pinned: boolean) => call("/api/flows/pin", SettingsSnapshot, { project, pinned }),
   setFlowOrder: (projects: FlowOrderChange["projects"]) => call("/api/flows/order", SettingsSnapshot, { projects }),
   setAlias: (repository: string, alias: string | null) => call("/api/repositories/alias", SettingsSnapshot, { repository, alias }),
@@ -249,6 +268,10 @@ async function uploadPart(id: string, offset: number, part: Blob): Promise<Answe
   }
   const refusal = Refusal.safeParse(value);
   return { ok: false, error: refusal.success ? refusal.data.error : "network" };
+}
+
+export function approvalImagePath(ticket: number, approval: string, index: number): string {
+  return appPath(approvalImageResource(ticket, approval, index));
 }
 
 export function ticketFilePath(ticket: number, name: string): string {

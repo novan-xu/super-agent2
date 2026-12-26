@@ -3,6 +3,7 @@ import { defaultPushCategorySettings, type PageRoute, type SettingsSnapshot } fr
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { holdsUnsentWork } from "../hub/shell-update.js";
 import { settingsSnapshot } from "../live/fixtures.js";
 import type { PushPhase } from "../live/push.js";
 import { type SettingsActions, SettingsView } from "./SettingsView.js";
@@ -147,6 +148,31 @@ it("updates all machines or one, and quits an open app only after confirmation",
   await reopen("old");
   expect(button(text("machine.update"))?.disabled).toBe(true);
   expect(host.querySelector(".machine-updates")?.textContent).toContain(text("machine.update.outdatedHelp"));
+});
+
+it("shows the runner's fixed reasons in Chinese and keeps the output of commands as it is", async () => {
+  const entry = { kind: "cli" as const, version: "1.0.0", available: null, at };
+  const report = {
+    hostname: "mac", platform: "darwin" as const, release: "1", arch: "arm64", user: "owner", slots: { total: 1, free: 1 }, programs: [], allowances: [],
+    programUpdates: { state: "idle" as const, requested: null, finished: null, at: null, entries: [
+      { ...entry, program: "claude" as const, name: "Claude Code", state: "unsupported" as const, route: null,
+        reason: "Android runners do not update programs; update them in Termux", reasonParts: [{ code: "android" as const }] },
+      { ...entry, program: "codex" as const, name: "Codex", state: "failed" as const, route: "npm",
+        reason: "npm ERR! network; the previous version was kept", reasonParts: [{ code: "previousKept" as const }, { raw: "npm ERR! network" }] },
+      { ...entry, program: "dsh" as const, name: "dsh", state: "failed" as const, route: "in-app updater",
+        reason: "Could not check for an update: The update feed answered HTTP 500", reasonParts: [{ code: "checkFailed" as const }, { code: "feedHttp" as const, values: { status: "500" } }] },
+      { ...entry, program: "antigravity" as const, name: "Antigravity CLI", state: "failed" as const, route: null, reason: "a reason from an older runner" },
+    ] },
+  };
+  await show({ view: "settings", section: "machines", detail: "mac" }, settingsSnapshot({ machines: [{ ...machine, report }] }));
+  const shown = host.querySelector(".machine-updates")!.textContent!;
+  expect(shown).toContain("安卓执行器不更新程序，请在 Termux 里更新");
+  expect(shown).toContain("npm ERR! network；已保留原版本");
+  expect(shown).toContain("无法检查更新：更新地址返回 HTTP 500");
+  expect(shown).toContain(text("machine.update.route", { route: text("machine.update.route.inApp") }));
+  expect(shown).toContain("a reason from an older runner");
+  expect(shown).not.toContain("Android runners");
+  expect(shown).not.toContain("previous version was kept");
 });
 
 it("shows automatic updates with their switches, the open-app choice and each machine's last check", async () => {
@@ -415,4 +441,16 @@ it("shows the levels each provider reports and applies a change to the visible o
   expect(actions.setHiddenLevels).toHaveBeenCalledWith({ provider: "gpt", hidden: ["persistent"] });
   await act(async () => groups[1]!.querySelectorAll<HTMLInputElement>('input[role="switch"]')[3]!.click());
   expect(actions.setHiddenLevels).toHaveBeenLastCalledWith({ provider: "claude", hidden: ["max"] });
+});
+
+it("holds back an automatic reload while a command that is shown once is on the page", async () => {
+  const added = { name: "laptop", command: "install --token once", system: "macos" as const };
+  const actions = actionsWith({ addMachine: vi.fn(async () => added) });
+  await show({ view: "settings", section: "machines", detail: "+new" }, settingsSnapshot(), actions);
+  const name = host.querySelector<HTMLInputElement>("form input:not([type=radio])")!;
+  await type(name, "laptop");
+  await act(async () => host.querySelector("form")!.requestSubmit());
+  expect(host.textContent).toContain(added.command);
+  name.remove();
+  expect(holdsUnsentWork(document)).toBe(true);
 });

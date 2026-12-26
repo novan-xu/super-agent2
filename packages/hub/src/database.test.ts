@@ -19,6 +19,55 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
+  it.each([122, 125, 126, 127])("preserves an existing verification wait and its pipeline notices on upgrade from version %i", (from) => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= from) });
+    try {
+      prior.connection.exec(`
+        INSERT INTO tickets (id, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
+          VALUES (1, 'fix', 'Title', 'Title', 'Summary', 'Summary', 'verifying', 0, 0, 'aa', '2026-12-26');
+        INSERT INTO ticket_verifications (ticket_id, state, waiting, wait_since, notice_key, notice_count)
+          VALUES (1, 'waiting', 'workflows', 100, '1:abc:2', 3);
+      `);
+    } finally {
+      prior.close();
+    }
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = 1").get()).toMatchObject({
+        waiting: "workflows", wait_since: 100, notice_key: "1:abc:2", notice_count: 3,
+        stall_entry: null, stall_since: null, stall_count: 0, return_streaks: "{}",
+      });
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  it("keeps what a saved session has seen when upgrading", () => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 134) });
+    prior.connection.exec(`
+      INSERT INTO conversations (id, title, state, created_at, updated_at) VALUES ('topic', 'Topic', 'idle', 1, 1), ('fresh', 'Fresh', 'idle', 1, 1);
+      INSERT INTO turns (id, conversation_id, provider, model, state, started_at) VALUES
+        ('one', 'topic', 'gpt', 'm', 'completed', 1), ('two', 'topic', 'claude', 'm', 'completed', 2);
+      INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, taken, created_at, stream_seq) VALUES
+        ('a', 'topic', 1, 'owner', 'one', '{"text":"a"}', 1, 1, 1), ('queued', 'topic', 2, 'owner', 'two', '{"text":"b"}', 1, 1, 2),
+        ('c', 'topic', 3, 'text', 'one', '{"text":"c"}', NULL, 1, 3), ('d', 'topic', 4, 'text', 'two', '{"text":"d"}', NULL, 1, 4);
+      INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES ('topic', 'gpt', 'g', 3, 1), ('topic', 'claude', 'c', 4, 1), ('fresh', 'gpt', 'f', 0, 1);
+    `);
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT session, turn_seen, entries_seen, entries_offered FROM program_sessions ORDER BY rowid").all()).toEqual([
+        { session: "g", turn_seen: "one", entries_seen: 3, entries_offered: 3 },
+        { session: "c", turn_seen: "two", entries_seen: 4, entries_offered: 4 },
+        { session: "f", turn_seen: null, entries_seen: 0, entries_offered: 0 },
+      ]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it.each([true, false])("seeds the existing pc checkout once, preserving saved folders (%s)", (saved) => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 118) });
@@ -244,6 +293,29 @@ describe("applyMigrations", () => {
     ]);
   });
 
+  it("points a stopped batch at the open repair of its closing ticket", () => {
+    using connection = new DatabaseSync(":memory:");
+    const clock = new TestClock();
+    applyMigrations(connection, migrations.filter(({ version }) => version < 137), clock);
+    const ticket = connection.prepare(`INSERT INTO tickets (id, form, repository, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
+      VALUES (?, 'code', 'org/one', 'feature', 'Close', '收尾', 'Close', '收尾', ?, 1, 1, ?, '2026-12-25')`);
+    const states = ["stopped", "stopped", "pending", "stopped", "stopped", "merged"];
+    states.forEach((state, index) => ticket.run(index + 1, state, `a${"abcdef"[index]}`));
+    const repair = connection.prepare("INSERT INTO ticket_repairs (ticket_id, repairs, opened_by, words, opened_at) VALUES (?, ?, 'owner', '', 1)");
+    for (const [id, repairs] of [[2, 1], [3, 2], [6, 5]] as const) repair.run(id, repairs);
+    const batch = connection.prepare("INSERT INTO batches (code, repository, title, urgent, state, created_at, closing_ticket) VALUES (?, 'org/one', '{}', 0, 'stopped', 1, ?)");
+    for (const [code, closer] of [["open", 1], ["stopped", 4], ["merged", 5], ["empty", null]] as const) batch.run(code, closer);
+
+    applyMigrations(connection, migrations, clock);
+
+    expect(connection.prepare("SELECT code, state, closing_ticket, stop_told FROM batches ORDER BY rowid").all()).toEqual([
+      { code: "open", state: "closing", closing_ticket: 3, stop_told: 2 },
+      { code: "stopped", state: "stopped", closing_ticket: 4, stop_told: 4 },
+      { code: "merged", state: "stopped", closing_ticket: 6, stop_told: 5 },
+      { code: "empty", state: "stopped", closing_ticket: null, stop_told: null },
+    ]);
+  });
+
   it("adds schedule storage to a database that already has inbox sources", () => {
     using connection = new DatabaseSync(":memory:");
     const clock = new TestClock();
@@ -393,7 +465,13 @@ describe("applyMigrations", () => {
     const move = connection.prepare("INSERT INTO ticket_moves (ticket_id, seq, from_state, to_state, at) VALUES (?, ?, ?, ?, ?)");
     move.run(1, 1, "verifying", "merged", 500);
     move.run(2, 1, "pending", "stopped", 600);
+    applyMigrations(connection, migrations.filter(({ version }) => version < 136), clock);
+    connection.exec("INSERT INTO ticket_verifications (ticket_id, state, waiting) VALUES (2, 'waiting', 'github'), (3, 'checking', NULL)");
     applyMigrations(connection, migrations, clock);
+    expect(connection.prepare("SELECT ticket_id, state, waiting FROM ticket_verifications ORDER BY ticket_id").all()).toEqual([
+      { ticket_id: 2, state: "stopped", waiting: null },
+      { ticket_id: 3, state: "checking", waiting: null },
+    ]);
     const rows = connection.prepare("SELECT id, ended_at, joined_into FROM tickets ORDER BY id").all();
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { id: 1, ended_at: 500, joined_into: null },

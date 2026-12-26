@@ -1,12 +1,14 @@
+import { fetchingArticleReason } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { ticket, verification, workStatus } from "./fixtures.js";
-import { panelOffers, phaseLooks, ticketGroups, ticketPhase, ticketProblem, whereOf } from "./phase.js";
+import { panelOffers, phaseLooks, ticketPhase, ticketProblem, whereOf } from "./phase.js";
 
 const none = new Map();
 
 describe("what a ticket's row and panel say", () => {
   it("names the state of the worker, not only the ticket's", () => {
     expect(ticketPhase(ticket(1, { state: "working" }))).toBe("starting");
+    expect(ticketPhase(ticket(1, { state: "working", work: workStatus(), approval: { kind: "adoption", id: "00000000-0000-4000-8000-000000000001" } }))).toBe("approval");
     expect(ticketPhase(ticket(1, { state: "delivered", form: "code" }))).toBe("awaitingReview");
     expect(ticketPhase(ticket(1, { state: "delivered", form: "task" }))).toBe("delivered");
     expect(ticketPhase(ticket(1, { state: "working", beginFailure: "boom" }))).toBe("beginFailed");
@@ -18,6 +20,12 @@ describe("what a ticket's row and panel say", () => {
     expect(ticketPhase(ticket(1, { state: "working", work: workStatus({ state: "stopped" }) }))).toBe("halted");
     expect(ticketPhase(ticket(1, { state: "waiting" }))).toBe("waiting");
     expect(ticketPhase(ticket(1, { state: "verifying", work: workStatus({ state: "finished" }) }))).toBe("verifying");
+  });
+
+  it("says the hub is fetching the file, with no worker left to reply to", () => {
+    const fetching = ticket(1, { state: "working", work: workStatus({ reason: fetchingArticleReason, unreachableSince: 5 }) });
+    expect(ticketPhase(fetching)).toBe("fetching");
+    expect(panelOffers(ticket(1, { state: "working", work: workStatus({ reason: fetchingArticleReason }) }))).toEqual({ stop: true, reassign: true, reply: false });
   });
 
   it("says a ticket waits for a provider when its program was unavailable and nothing could take over", () => {
@@ -32,10 +40,22 @@ describe("what a ticket's row and panel say", () => {
     const moving = Object.entries(phaseLooks)
       .filter(([, look]) => look.live)
       .map(([phase]) => phase);
-    expect(moving).toEqual(["preparing", "running"]);
+    expect(moving).toEqual(["preparing", "running", "fetching"]);
     expect(phaseLooks.failed.tone).toBe("bad");
     expect(phaseLooks.beginFailed.tone).toBe("bad");
     expect(phaseLooks.unreachable.tone).toBe("warn");
+  });
+
+  it("shows the deployment queue reason even when the merged prerequisite is outside the visible list", () => {
+    const waiting = ticket(1, { state: "waiting", waits: [{ ticket: 2, deployment: false, waived: false }],
+      startBlock: { deployment: true, en: "Waiting for another deployment", zh: "等待同一仓库的部署结束" } });
+    expect(ticketProblem(waiting, none)).toEqual({ kind: "deploymentWaiting", reason: "等待同一仓库的部署结束" });
+  });
+
+  it("distinguishes a last seen time from a machine that never connected", () => {
+    const problem = (reason: string) => ticketProblem(ticket(1, { state: "working", work: workStatus({ state: "queued", machine: "pc", reason }) }), none);
+    expect(problem("Waiting for pc, offline since 2026-12-25T00:00:00.000Z.")).toEqual({ kind: "queued", machine: "pc", offlineSince: Date.UTC(2026, 11, 25) });
+    expect(problem("Waiting for pc, which has never connected.")).toMatchObject({ offlineSince: null });
   });
 
   it("shows the Chinese reason when a waiting ticket cannot begin", () => {
@@ -84,6 +104,13 @@ describe("what a ticket's row and panel say", () => {
     expect(ticketProblem(ticket(1, { state: "verifying", verification: verification({ state: "checking", waiting: null }) }), none)).toBeNull();
   });
 
+  it("names the batch even after the integrated lane leaves the open ticket list", () => {
+    const wait = { ticket: 1, deployment: false, waived: false, integrated: { batch: "abc123", batchMerged: false } };
+    const waiting = ticket(2, { state: "waiting", lane: { batch: "next", late: false }, waits: [wait] });
+    expect(ticketProblem(waiting, none)).toMatchObject({ kind: "waits", before: [{ title: "等批次 abc123 合并到默认分支" }] });
+    expect(ticketProblem({ ...waiting, lane: { batch: "abc123", late: false } }, none)).toEqual({ kind: "waits", before: [] });
+  });
+
   it("lists what a waiting ticket still waits for, by title when it is known", () => {
     const first = ticket(1, { state: "working", title: { en: "A", zh: "甲" } });
     const waiting = ticket(3, {
@@ -112,21 +139,6 @@ describe("what a ticket's row and panel say", () => {
     for (const state of ["merged", "delivered", "stopped"] as const) {
       expect(panelOffers(ticket(1, { state, work: workStatus() }))).toEqual({ stop: false, reassign: false, reply: false });
     }
-  });
-
-  it("groups open tickets by repository in name order, writing last, and leaves pending ones to their cards", () => {
-    const groups = ticketGroups([
-      ticket(1, { state: "working", repository: "novan-xu/b" }),
-      ticket(2, { state: "working", kind: "writing", repository: null, issues: [] }),
-      ticket(3, { state: "working", repository: "novan-xu/a" }),
-      ticket(4, { state: "pending", repository: "novan-xu/c" }),
-      ticket(5, { state: "waiting", repository: "novan-xu/b" }),
-    ]);
-    expect(groups.map((group) => [group.repository, group.tickets.map((entry) => entry.id)])).toEqual([
-      ["novan-xu/a", [3]],
-      ["novan-xu/b", [1, 5]],
-      [null, [2]],
-    ]);
   });
 
   it("says where the work runs, from the worker when there is one", () => {

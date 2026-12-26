@@ -2,7 +2,7 @@ import { text as catalogText } from "@super-agent2/catalog";
 import type { Ticket, TicketMove } from "@super-agent2/protocol";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { type DetailState, openDetail, receiveDetail, receiveDetailWork } from "../live/detail.js";
+import { type DetailState, openDetail, receiveDetail, receiveDetailWork, receiveFailed, receiveTicketChange, retryDetail } from "../live/detail.js";
 import { ticket, verification, workEvent, workStatus } from "../live/fixtures.js";
 import { type TicketActions, TicketView } from "./TicketView.js";
 
@@ -12,7 +12,7 @@ const actions: TicketActions = {
   message: () => Promise.resolve(true),
   review: () => Promise.resolve(true),
   decideAdoption: () => Promise.resolve(true),
-  reassignOptions: () => Promise.resolve(undefined),
+  reassignOptions: () => Promise.resolve(undefined), retry: () => undefined,
   loadOlder: () => undefined,
 };
 
@@ -244,6 +244,10 @@ describe("a ticket's detail", () => {
     expect(text(red)).toContain("|验证没通过|");
     expect(red).toContain("check-windows 的 check 没通过");
     expect(text(render(detailOf(running)))).not.toContain("|验证|");
+    expect(text(red)).not.toContain("|重跑|");
+    const rerun = { state: "running" as const, original: 7, pipeline: 8, checks: ["check-windows: loopback test"], reason: { en: "A loopback reset", zh: "回环连接重置" } };
+    const again = { ...waiting, verification: verification({ waiting: "workflows", rerun }) };
+    expect(text(render(detailOf(again)))).toContain("|重跑|进行中|回环连接重置|check-windows: loopback test|");
   });
 
   it("shows the guided round when there is one, and none when there is not", () => {
@@ -321,5 +325,22 @@ describe("a ticket's detail", () => {
     expect(html.match(/aria-label="可以"/g)).toHaveLength(1);
     expect(html).toContain('placeholder="意见"');
     expect(render(detailOf(running))).not.toContain("决定");
+  });
+});
+
+describe("a ticket that has not been read", () => {
+  it("says it is reading, then that the read failed with a retry, and shows the ticket once it arrives", () => {
+    const opened = openDetail(1);
+    expect(render(opened)).toContain(catalogText("read.loading"));
+    const failed = receiveFailed(opened);
+    expect(render(failed)).toContain(catalogText("read.failed"));
+    expect(render(failed)).toContain(catalogText("read.retry"));
+    expect(render(retryDetail(failed))).toContain(catalogText("read.loading"));
+    const known = receiveTicketChange(failed, ticket(1));
+    expect(render(known)).toContain("工作 1");
+    expect(render(known)).toContain(catalogText("read.failed"));
+    const read = receiveDetail(known, { ticket: ticket(1), moves: [], attempts: [], rounds: [], switches: [] });
+    expect(render(read)).not.toContain(catalogText("read.failed"));
+    expect(receiveFailed(read)).toBe(read);
   });
 });

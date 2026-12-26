@@ -2,6 +2,7 @@ import { ExtraMcpServer } from "./extra-mcp.js";
 import { z } from "zod";
 import { Attachment, AttachmentId } from "./attachments.js";
 import { GitHubAccount } from "./commands.js";
+import { SendId } from "./conversations.js";
 import { Decision } from "./decisions.js";
 import { FlowProposalsEvent, ProjectEdit } from "./distillation.js";
 import { FlowApprovalEvent, FlowArtifactsEvent, FlowNodeEvent, FlowRunPlan } from "./flow-runs.js";
@@ -21,6 +22,8 @@ const Ticket = z.number().int().positive();
 const Attempt = z.number().int().positive();
 const Seq = z.number().int().positive();
 
+export const fetchingArticleReason = "Fetching the article from Agent_wring";
+
 export const workPhases = ["preparing", "prepared", "started", "resumed", "turn", "checking", "saving", "removed"] as const;
 export const WorkPhase = z.enum(workPhases);
 export type WorkPhase = z.infer<typeof WorkPhase>;
@@ -32,6 +35,10 @@ export type WorkFailure = z.infer<typeof WorkFailure>;
 export const filePartBytes = 8 * 1024 * 1024;
 
 const TextFiles = z.object({ en: z.string().min(1), zh: z.string().min(1) });
+
+export function approvalImageResource(ticket: number, approval: string, index: number): string {
+  return `/api/tickets/${ticket}/approvals/${approval}/images/${index}`;
+}
 
 export function ticketFileResource(ticket: number, name: string): string {
   return `/api/tickets/${ticket}/files/${encodeURIComponent(name).replaceAll("(", "%28").replaceAll(")", "%29")}`;
@@ -79,6 +86,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
     text: z.string(),
     attachments: z.array(Attachment).optional(),
     delivery: z.enum(["steered", "queued"]),
+    waiting: z.literal(true).optional(),
   }),
   z.object({
     kind: z.literal("finished"),
@@ -106,7 +114,7 @@ export const WorkEvent = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("lane"), head: HeadCommit, report: GeneratedText, decisions: z.array(Decision) }),
   z.object({ kind: z.literal("settled") }),
-  z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional() }),
+  z.object({ kind: z.literal("failed"), failure: WorkFailure, reason: z.string(), report: GeneratedText.optional(), flowLimitReached: z.literal(true).optional() }),
   z.object({ kind: z.literal("stopped"), saved: z.boolean(), detail: z.string() }),
   z.object({ kind: z.literal("cleanup"), state: z.enum(["failed", "reused"]), path: z.string(), reason: z.string() }),
   FlowNodeEvent,
@@ -187,6 +195,7 @@ export const WorkTask = z.object({
   extraMcp: z.array(ExtraMcpServer).optional(),
   batchClose: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
   integrationBranch: z.string().regex(/^batch\/[a-z0-9-]+$/).optional(),
+  mergeDefault: z.literal(true).optional(),
   hubVerifies: z.literal(true).optional(),
   contributor: z.object({ pullRequest: z.number().int().positive().nullable() }).optional(),
 });
@@ -345,6 +354,7 @@ export const StoredWorkEvent = z.object({
   attempt: Attempt,
   seq: Seq,
   at: z.number().int(),
+  from: z.number().int().positive().optional(),
   event: WorkEvent,
 });
 export type StoredWorkEvent = z.infer<typeof StoredWorkEvent>;
@@ -370,6 +380,7 @@ export type UnwatchTicket = z.infer<typeof UnwatchTicket>;
 
 export const WorkerMessage = z
   .strictObject({
+    id: SendId.optional(),
     text: z.string().trim(),
     attachments: z.array(AttachmentId).default([]),
   })

@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { GeneratedText } from "./generated.js";
 
 export const verificationRules = ["documentation", "workflows", "check", "no-check", "none", "skipped", "outside", "github-checks"] as const;
 export const VerificationRule = z.enum(verificationRules);
 export type VerificationRule = z.infer<typeof VerificationRule>;
 
-export const verificationStates = ["checking", "waiting", "failed", "conflict", "merging", "merged"] as const;
+export const verificationStates = ["checking", "waiting", "failed", "conflict", "merging", "merged", "stopped"] as const;
 export const VerificationState = z.enum(verificationStates);
 export type VerificationState = z.infer<typeof VerificationState>;
 
@@ -32,8 +33,26 @@ export type FailedStep = z.infer<typeof FailedStep>;
 export const VerifiedPipeline = z.object({
   number: z.number().int().positive(),
   url: z.string(),
+  status: z.string().optional(),
 });
 export type VerifiedPipeline = z.infer<typeof VerifiedPipeline>;
+
+export function pipelineNeedsDecision(status: string | undefined): status is "blocked" | "declined" {
+  return status === "blocked" || status === "declined";
+}
+
+export const rerunStates = ["requested", "running", "passed", "failed"] as const;
+export const RerunState = z.enum(rerunStates);
+export type RerunState = z.infer<typeof RerunState>;
+
+export const VerificationRerun = z.object({
+  state: RerunState,
+  original: z.number().int().positive(),
+  pipeline: z.number().int().positive().nullable(),
+  checks: z.array(z.string()),
+  reason: GeneratedText,
+});
+export type VerificationRerun = z.infer<typeof VerificationRerun>;
 
 export const TicketVerification = z.object({
   head: z.string().nullable(),
@@ -50,6 +69,7 @@ export const TicketVerification = z.object({
   skipReason: z.string().nullable(),
   conflictReturns: z.number().int().nonnegative(),
   checkedAt: z.number().int().nullable(),
+  rerun: VerificationRerun.optional(),
 });
 export type TicketVerification = z.infer<typeof TicketVerification>;
 

@@ -9,7 +9,9 @@ import { demoTargetName } from "./harness.js";
 
 export interface LayoutFixture {
   readonly ticket: number;
+  readonly replyTicket: number;
   readonly adoption: number;
+  readonly approval: number;
   readonly blocked: number;
   readonly codeTopic: string;
   readonly longTopic: { readonly id: string; readonly messages: number; readonly early: string };
@@ -182,7 +184,7 @@ async function seedTransfer(url: string, icon: Buffer): Promise<void> {
   await sent.body?.cancel();
 }
 
-function seedFlows(hub: Hub, project: string, destination: string): void {
+function seedFlows(hub: Hub, project: string, destination: string, icon: Buffer): number {
   const confirmed: FlowGraph = {
     nodes: [
       { id: "start", kind: "trigger", title: "每周一早上", trigger: { type: "cron", cron: "0 8 * * 1" } },
@@ -231,7 +233,7 @@ function seedFlows(hub: Hub, project: string, destination: string): void {
       kind: "flow.node", node, state: "done", ...(node === "analyze" ? { note: "已汇总温湿度记录并生成图表。" } : {}),
     })),
     { kind: "flow.node", node: "review", state: "waiting" },
-    { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", writeBacks: [{ target: "V:\\Greenhouse\\Reports\\Weekly inspection.pdf", size: 147520 }], images: [] },
+    { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", writeBacks: [{ target: "V:\\Greenhouse\\Reports\\Weekly inspection.pdf", size: 147520 }], images: ["humidity.png", "temperature.png"].map((name) => ({ name, data: `data:image/png;base64,${icon.toString("base64")}` })) },
   ];
   const insert = hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
   events.forEach((event, index) => insert.run(run.id, index + 1, Date.now(), JSON.stringify(event)));
@@ -249,6 +251,7 @@ function seedFlows(hub: Hub, project: string, destination: string): void {
   seedProposals(hub, project, weekly.id, insert);
   seedModules(hub, project);
   seedFolderTriggers(hub, project, weekly.id);
+  return run.id;
 }
 
 function seedFolderTriggers(hub: Hub, project: string, weekly: string): void {
@@ -538,8 +541,15 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   hub.runners.setStorage("mac-mini", { projectsDir: "/Users/demo/Projects", artifactsDir: "/Volumes/Workspace/Artifacts", repositoryLocations });
   const machine = hub.machines.get("mac-mini");
   if (machine === undefined) throw new Error("Could not seed the layout machine");
+  let replyTicket = 0;
+  let replySequence = 1;
   const link = hub.runners.attach(machine, {
     send: (message) => {
+      if (message.type === "work.message" && message.ticket === replyTicket) {
+        replySequence += 1;
+        link.receive({ type: "work.event", ticket: message.ticket, attempt: message.attempt, seq: replySequence, at: now,
+          event: { kind: "message", id: message.id, from: message.from, text: message.text, delivery: "steered" } });
+      }
       if (message.type !== "machine.input") return;
       const { conversation, turn } = message;
       link.receive({ type: "machine.event", event: { type: "text", conversation, turn, block: "1", delta: "上次清理释放了 **14 GiB**，可用空间从 24 GiB 增加到 38 GiB。\n\n- npm 缓存释放了 5 GiB\n- 代码签名副本释放了 9 GiB\n- Playwright 最近用过，缓存已保留" } });
@@ -574,12 +584,12 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
       ] },
       entries: [
         { kind: "cli", program: "claude", name: "Claude Code", version: "2.4.1", available: "2.4.1", state: "updated", reason: null, route: "Claude Code native", at: now - 20 * 60_000, updated: { from: "2.4.0", to: "2.4.1", at: now - 20 * 60_000, automatic: false } },
-        { kind: "cli", program: "codex", name: "Codex", version: "0.98.0", available: "0.99.1", state: "failed", reason: "npm ERR! network request to registry.npmjs.org failed; the previous version was kept", route: "npm", at: now - 21 * 60_000 },
-        { kind: "cli", program: "dsh", name: "dsh", version: "1.6.0", available: null, state: "unsupported", reason: "Unrecognised installation channel; if bundled with DeepSeek Harness Desktop, update through the desktop application", route: null, at: now - 21 * 60_000 },
+        { kind: "cli", program: "codex", name: "Codex", version: "0.98.0", available: "0.99.1", state: "failed", reason: "npm ERR! network request to registry.npmjs.org failed; the previous version was kept", reasonParts: [{ code: "previousKept" }, { raw: "npm ERR! network request to registry.npmjs.org failed" }], route: "npm", at: now - 21 * 60_000 },
+        { kind: "cli", program: "dsh", name: "dsh", version: "1.6.0", available: null, state: "unsupported", reason: "Unrecognised installation channel at /opt/homebrew/bin/dsh; if bundled with DeepSeek Harness Desktop, update through the desktop application", reasonParts: [{ code: "unrecognisedHarness", values: { path: "/opt/homebrew/bin/dsh" } }], route: null, at: now - 21 * 60_000 },
         { kind: "app", program: "claude", name: "Claude", version: "1.3.2", available: "1.3.4", state: "queued", reason: null, route: "Homebrew cask claude", open: true, at: null },
         { kind: "app", program: "codex", name: "ChatGPT", version: "1.2026.346", available: "1.2026.352", state: "waiting", reason: null, route: "Homebrew cask chatgpt", open: true, at: now - 20 * 60_000 },
         { kind: "app", program: "antigravity", name: "Antigravity", version: "2.43.0", available: "2.43.0", state: "current", reason: null, route: "Homebrew cask antigravity", open: false, at: now - 20 * 60_000, updated: { from: "2.41.1", to: "2.43.0", at: now - 3 * 3600_000, automatic: true } },
-        { kind: "app", program: "dsh", name: "DeepSeek Harness Uncensored", version: "2026.12.16.2", available: null, state: "unsupported", reason: "Unrecognised DeepSeek Harness build; update it from its own source", route: null, open: false, at: now - 20 * 60_000 },
+        { kind: "app", program: "dsh", name: "DeepSeek Harness Uncensored", version: "2026.12.16.2", available: null, state: "unsupported", reason: "Unrecognised DeepSeek Harness build; update it from its own source", reasonParts: [{ code: "unknownHarness" }], route: null, open: false, at: now - 20 * 60_000 },
       ],
     },
   };
@@ -599,7 +609,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
     })),
     programUpdates: { state: "idle", requested: null, finished: null, at: null, entries: (["codex", "claude", "dsh"] as const).map((program) => ({
       kind: "cli" as const, program, name: program, version: null, available: null, state: "unsupported" as const,
-      reason: "Android runners do not update programs; update them in Termux", route: null, at: null,
+      reason: "Android runners do not update programs; update them in Termux", reasonParts: [{ code: "android" as const }], route: null, at: null,
     })) },
     storage: { projectsDir: { path: "/data/data/com.termux/files/home/.superagent2/repos" }, artifactsDir: { path: "/data/data/com.termux/files/home/.superagent2/artifacts" } },
   } });
@@ -664,6 +674,7 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const reviewTitle = { en: "Review the daily garden notes", zh: "整理每日花园记录" };
   const review = hub.tickets.open({ form: "task", kind: "writing", repository: null, project: repositories[0], issues: [], title: reviewTitle, summary: reviewTitle, conversation: code, task: { task: reviewTitle.en, materials: [] } });
   hub.tickets.move(review.id, "working");
+  replyTicket = review.id;
   hub.database.connection.prepare("INSERT INTO ticket_attempts (ticket_id, attempt, machine, engine, model, effort, state, created_at, started_at, last_seq) VALUES (?, 1, 'mac-mini', 'claude', ?, ?, 'running', ?, ?, 0)")
     .run(review.id, claude.model, claude.effort, now, now);
   const startCard = open(repositories[0], { en: "Review the greenhouse checklist", zh: "复核温室巡检表" }, [], true);
@@ -694,10 +705,9 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const greenhouse = hub.localProjects.create({ name: "温室控制", path: "V:\\Greenhouse\\Control" });
   hub.localProjects.create({ name: "苗圃规划", path: "V:\\Nursery\\Planning" });
   for (const project of [repositories[0], repositories[1], repositories[2], repositories[5]]) hub.flowProjects.setPinned(project, true);
-  if (greenhouse.ok) {
-    hub.flowProjects.setPinned(greenhouse.project.id, true);
-    seedFlows(hub, greenhouse.project.id, hub.tickets.topic(inspection)!);
-  }
+  if (!greenhouse.ok) throw new Error(greenhouse.reason);
+  hub.flowProjects.setPinned(greenhouse.project.id, true);
+  const approval = seedFlows(hub, greenhouse.project.id, hub.tickets.topic(inspection)!, icon);
 
   const db = hub.database.connection;
   const seedBatch = (code: string, repository: string, zh: string, lanes: number[], urgent = false) => {
@@ -752,5 +762,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(blocked);
   hub.tickets.move(blocked, "waiting");
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, adoption, blocked, codeTopic: code, longTopic: { id: longTopic, messages: readings.length * 2, early: readings[20]! }, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, replyTicket, adoption, approval, blocked, codeTopic: code, longTopic: { id: longTopic, messages: readings.length * 2, early: readings[20]! }, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }

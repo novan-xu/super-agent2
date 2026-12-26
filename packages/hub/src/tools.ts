@@ -265,6 +265,7 @@ const MessageWorkerArguments = z.object({ ticket: TicketReference, text: z.strin
 const ChainArgument = z.object({
   urgent: z.boolean().optional(),
   phone: z.boolean().optional(),
+  pen: z.boolean().optional(),
   name: z.string().trim().min(1).max(100),
   repository: RepositoryName,
   issues: z.array(z.number().int().positive()).min(1),
@@ -288,8 +289,11 @@ const StuckArguments = z.object({ ticket: TicketReference, where: GeneratedText 
 
 const MergeArguments = z.object({ ticket: TicketReference, reason: z.string().trim().min(1) });
 
+const RerunArguments = z.object({ ticket: TicketReference, checks: z.array(z.string().trim().min(1)).min(1), reason: GeneratedText });
+
 const DefaultsArgument = z.object({
   phone: z.boolean().optional(),
+  pen: z.boolean().optional(),
   ticket: TicketReference,
   kind: TicketKind,
   issues: z.array(z.object({ number: z.number().int().positive(), difficulty: Difficulty })).optional(),
@@ -406,8 +410,8 @@ function loopDefinitions() {
   return [
     {
       name: "guide_ticket",
-      title: "Guide a failed ticket's worker into another round",
-      description: "Retry a failed ticket with guidance. Use message_worker while its worker is still running.",
+      title: "Guide a ticket's worker into another round",
+      description: "Retry a failed ticket or a ticket with a blocked or declined pipeline. Use message_worker while its worker is still running.",
       inputSchema: {
         type: "object",
         properties: {
@@ -452,6 +456,21 @@ function loopText(outcome: LoopOutcome, done: (ticket: string) => string): ToolR
 
 function verificationDefinitions() {
   return [
+    {
+      name: "rerun_verification",
+      title: "Run an intermittent verification failure once more",
+      description: "Restart the failed Woodpecker pipeline of a verifying ticket when every failure is intermittent. It works once per head, after the pipeline has ended, and counts no guided round. Use guide_ticket when any failure is caused by the changes.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          ticket: ticketCodeSchema("The ticket whose verification failed"),
+          checks: { type: "array", items: { type: "string" }, minItems: 1, description: "Each failed check or test with its workflow, in English" },
+          reason: generatedSchema("reason why these failures are intermittent"),
+        },
+        required: ["ticket", "checks", "reason"],
+        additionalProperties: false,
+      },
+    },
     {
       name: "merge_ticket",
       title: "Merge a ticket with the verification rules skipped",
@@ -562,6 +581,7 @@ function defaultsDefinitions() {
                 reason: generatedSchema("one-line reason for the chain's difficulty"),
                 platform: { type: "string", enum: [...platforms], description: "The platform the work needs" },
                 phone: phoneRequirement,
+                pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
                 ...pinArguments,
               },
               required: ["ticket", "kind", "reason", "platform"],
@@ -605,6 +625,16 @@ function chainDefinitions(batches?: Batches) {
         required: ["ticket"],
         additionalProperties: false,
       },
+    }, {
+      name: "abandon_batch",
+      title: "Abandon a batch whose closing ticket stopped",
+      description: "Use only when the owner gives up the batch instead of repairing it. Opens a fresh pending ticket for each integrated lane's open issues and moves waiting work to it. The batch branch is kept. Then arrange the new tickets.",
+      inputSchema: {
+        type: "object",
+        properties: { ticket: ticketCodeSchema("The batch's stopped closing ticket, or its latest stopped repair") },
+        required: ["ticket"],
+        additionalProperties: false,
+      },
     }] : []),
     {
       name: "arrange_chains",
@@ -639,6 +669,7 @@ function chainDefinitions(batches?: Batches) {
                 summary: generatedSchema("one or two sentence chain summary"),
                 kind: { type: "string", enum: [...codeKinds], description: "The chain's kind, if not its first ticket's" },
                 phone: phoneRequirement,
+                pen: { type: "boolean", description: "Requires the Pen desktop app (pen.dev)" },
                 ...startChoices,
               },
               required: ["name", "repository", "issues"],
@@ -664,7 +695,7 @@ function chainDefinitions(batches?: Batches) {
     {
       name: "proceed_ticket",
       title: "Let a waiting ticket go ahead",
-      description: "Drop all stopped prerequisites of a waiting ticket. Other prerequisites still apply.",
+      description: "Drop all stopped prerequisites of a waiting ticket, including deployments of lanes whose batch stopped. Other prerequisites still apply.",
       inputSchema: {
         type: "object",
         properties: { ticket: ticketCodeSchema("The waiting ticket") },
@@ -689,6 +720,9 @@ function arrangedText(outcome: ArrangeOutcome, reference: TicketService["referen
   });
   if (outcome.joined.length > 0) {
     lines.push(`Closed as joined into other chains: ${outcome.joined.map((id) => `ticket ${reference(id) ?? "(unavailable)"}`).join(", ")}.`);
+  }
+  if (outcome.deferred.length > 0) {
+    lines.push(`Moved to the next batch because of what they wait for: ${outcome.deferred.map((id) => `ticket ${reference(id) ?? "(unavailable)"}`).join(", ")}.`);
   }
   if (outcome.chains.some(({ ticket }) => ticket.lane)) lines.push("Tell the owner in Chinese which batch each lane joined and report its start status.");
   if (outcome.chains.some(({ ticket }) => !ticket.lane)) lines.push(scheduled
@@ -1044,7 +1078,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
     }) };
   };
 
-  const definitions = (gateway: AppGateway | undefined, appWrites: boolean, ownerTransfer: boolean) => {
+  const definitions = (gateway: AppGateway | undefined, transfers: boolean) => {
     return [
       {
         name: "run_command",
@@ -1142,8 +1176,8 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
       { name: "list_open_questions", title: "List unanswered question cards", description: "List unanswered question cards across topics, newest first, with card and topic IDs. Use the before cursor to find older cards.", inputSchema: z.toJSONSchema(OpenQuestionsArguments, { io: "input" }) },
       ...topicDefinitions(),
       ...(gateway && options.mailTriage ? [{ name: "mail_reminders", description: "Find recent mail reminders by mailbox, sender and subject. Pass before as a reminded_at timestamp in milliseconds for older results.", inputSchema: z.toJSONSchema(ReminderArguments) }] : []),
-      ...(gateway === undefined ? [] : appDefinitions(gateway, appWrites)),
-      ...(ownerTransfer ? transferToolDefinitions : []),
+      ...(gateway === undefined ? [] : appDefinitions(gateway)),
+      ...(transfers ? transferToolDefinitions : []),
     ];
   };
 
@@ -1484,7 +1518,12 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         if (!parsed.success) return invalid(parsed.error);
         const action = name === "pause_schedule" ? "pause" : name === "resume_schedule" ? "resume" : "delete";
         tools.schedules.requireOwner(writeTurn());
+        const wasPaused = action === "resume" && tools.flows?.get(parsed.data.schedule)?.triggers.some((item) => item.state === "paused");
         if (tools.flowAction?.(parsed.data.schedule, action) !== true) return { text: `There is no schedule or flow ${parsed.data.schedule}.`, isError: true };
+        const triggers = wasPaused ? tools.flows?.get(parsed.data.schedule)?.triggers ?? [] : [];
+        if (triggers.length > 0 && triggers.every((item) => item.state === "completed")) {
+          return { text: `Schedule ${parsed.data.schedule}: its time passed while it was paused, so it did not run and is now completed. Ask the owner for a new time.` };
+        }
         return { text: `Schedule ${parsed.data.schedule}: ${action} applied.` };
       }
       case "answer_worker":
@@ -1737,6 +1776,25 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         }
         return loopText(tools.loop.describe(resolve(parsed.data.ticket), parsed.data.where, writeTurn()), (ticket) => `The card of ticket ${ticket} now says where it is stuck. It waits for the owner.`);
       }
+      case "rerun_verification": {
+        if (tools.verification === undefined) {
+          return undefined;
+        }
+        const parsed = RerunArguments.safeParse(raw);
+        if (!parsed.success) {
+          return invalid(parsed.error);
+        }
+        const outcome = await tools.verification.rerun(resolve(parsed.data.ticket), { checks: parsed.data.checks, reason: parsed.data.reason }, writeTurn());
+        if (!outcome.ok) {
+          return { text: `No rerun was started: ${outcome.reason}`, isError: true };
+        }
+        const decides = outcome.passed.length === 0
+          ? "Every workflow has to pass."
+          : outcome.baseMoved
+            ? "The base branch has moved since that pipeline, so every workflow has to pass."
+            : `${outcome.passed.join(", ")} passed there and stays passed while the base branch does not move.`;
+        return { text: `Pipeline #${outcome.pipeline} reruns #${outcome.original} of ticket ${ticketReference(outcome.ticket)}; no guided round is counted. ${decides} The hub merges if it passes and tells you if it fails.\n${ticketLine(outcome.ticket)}` };
+      }
       case "merge_ticket": {
         if (tools.verification === undefined) {
           return undefined;
@@ -1767,6 +1825,17 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
         tickets.versions.trackStart(turn, [id]);
         return { text: `Moved ticket ${tickets.reference(id)} to batch/${code} (${batches.get(code)?.state}).` };
       }
+      case "abandon_batch": {
+        if (!batches) return undefined;
+        const parsed = TicketArgument.safeParse(raw);
+        if (!parsed.success) return invalid(parsed.error);
+        const { code, replaced } = batches.abandon(resolve(parsed.data.ticket), writeTurn());
+        return { text: [
+          `Abandoned batch ${code}. Its lanes never reached the default branch. Their code stays on branch batch/${code}.`,
+          ...replaced.map(({ lane, ticket }) => `Ticket ${ticketReference(ticket)} replaces lane ${ticketReference(lane)}: ${ticket.issues.map((issue) => `#${issue.number}`).join(", ")}.`),
+          replaced.length === 0 ? "No open issue remained, so no ticket was opened." : "Arrange the new tickets with arrange_chains and choose_defaults, or stop the ones the owner no longer wants.",
+        ].join("\n") };
+      }
       case "arrange_chains": {
         const chainsGiven = z.object({ chains: z.array(z.unknown()) }).safeParse(raw);
         for (const chain of chainsGiven.success ? chainsGiven.data.chains : []) {
@@ -1783,6 +1852,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
             parsed.data.chains.map((chain) => ({
               ...(chain.urgent === undefined ? {} : { urgent: chain.urgent }),
               phone: chain.phone,
+              pen: chain.pen,
               name: chain.name,
               repository: chain.repository,
               issues: chain.issues,
@@ -2057,7 +2127,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           available: () => !aborted.aborted && conversations.brainReady(),
         };
         const ticketResult =
-          topicCall(conversations.topics, options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation, budget.page) ??
+          (await topicCall(conversations.topics, options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation, budget.page)) ??
           (options.memories === undefined ? undefined : memoryCall(options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation)) ??
           (await ticketCall(parsed.data.name, parsed.data.arguments ?? {}, scope, budget).catch((error: unknown) => {
             if (error instanceof TicketWriteRefused || error instanceof TicketError || error instanceof ScheduleRefused) {
@@ -2090,14 +2160,13 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           return gateway === undefined || options.mailTriage === undefined ? []
             : [...appDefinitions(gateway).filter(({ name }) => name === "mail_read"), mailTriageDefinition];
         }
-        const owner = ownerTurn(conversation, turn, aborted);
         const active = providerFor(conversation, turn, aborted) !== undefined;
-        const peers = owner && options.tickets !== undefined ? options.handoffs?.peers() ?? [] : [];
-        return [...definitions(gateway, appWritesFor(conversation, turn, aborted) !== undefined, options.transferTools !== undefined && owner),
+        const peers = active && options.tickets !== undefined ? options.handoffs?.peers() ?? [] : [];
+        return [...definitions(gateway, options.transferTools !== undefined && active),
           ...(active && conversation !== undefined && conversations.needsClassification(conversation) ? [classifyTopicDefinition] : []),
-          ...(owner ? ownerActions?.definitions ?? [] : []),
+          ...(active ? ownerActions?.definitions ?? [] : []),
           ...(peers.length > 0 ? [handoffDefinition(peers)] : []),
-          ...(options.todoTools !== undefined && active ? todoDefinitions(owner) : [])];
+          ...(options.todoTools !== undefined && active ? todoDefinitions() : [])];
       },
       call: (id, params) => call(id, params, conversation, turn, aborted, ownerActions),
     }),

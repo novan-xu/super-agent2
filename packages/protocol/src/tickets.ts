@@ -44,7 +44,7 @@ export type Platform = z.infer<typeof Platform>;
 
 export const ticketMoves: Readonly<Record<TicketState, readonly TicketState[]>> = {
   pending: ["waiting", "working", "stopped"],
-  waiting: ["working", "stopped"],
+  waiting: ["working", "delivered", "stopped"],
   working: ["verifying", "merged", "delivered", "stuck", "stopped"],
   verifying: ["working", "merged", "delivered", "stuck", "stopped"],
   stuck: ["working", "verifying", "stopped"],
@@ -72,7 +72,8 @@ export function isOpenTicket(state: TicketState): boolean {
   return openTicketStates.includes(state);
 }
 
-export function canMoveTicket(form: TicketForm, from: TicketState, to: TicketState): boolean {
+export function canMoveTicket(form: TicketForm, from: TicketState, to: TicketState, deploys = false): boolean {
+  if (from === "waiting" && to === "delivered") return form === "task" && deploys;
   if (to === "delivered") return from === (form === "code" ? "verifying" : "working");
   return ticketMoves[from].includes(to) && !statesOutsideForm[form].includes(to);
 }
@@ -97,6 +98,7 @@ export type TicketIssue = z.infer<typeof TicketIssue>;
 export const TicketWait = z.object({
   ticket: TicketId,
   reference: TicketReference.optional(),
+  integrated: z.object({ batch: z.string(), batchMerged: z.boolean() }).optional(),
   deployment: z.boolean(),
   waived: z.boolean(),
 });
@@ -208,6 +210,10 @@ export function hasRemainingWork(ticket: ChainProgress & { readonly form: Ticket
   return ticket.form === "task" || openIssueNumbers(ticket).length > 0;
 }
 
+export function holdsIssues(ticket: Pick<Ticket, "state" | "lane">): boolean {
+  return ticket.state !== "stopped" && ticket.lane?.undelivered !== "abandoned";
+}
+
 export const repairOpeners = ["owner", "brain"] as const;
 export const RepairOpener = z.enum(repairOpeners);
 export type RepairOpener = z.infer<typeof RepairOpener>;
@@ -227,13 +233,23 @@ export const CommitRef = z
 export const TaskDeliveryMode = z.enum(["transfer", "agent_wring"]);
 export type TaskDeliveryMode = z.infer<typeof TaskDeliveryMode>;
 
+export const TicketApproval = z.object({
+  kind: z.enum(["flow", "adoption"]),
+  id: z.uuid(),
+  title: z.string().optional(),
+});
+export type TicketApproval = z.infer<typeof TicketApproval>;
+
 export const Ticket = z.object({
   closingBatch: z.object({ code: z.string(), lastLane: TicketId }).optional(),
   lane: z.object({
     batch: z.string(),
+    number: z.number().int().positive().optional(),
+    batchMerged: z.boolean().optional(),
     late: z.boolean(),
     previousBase: z.string().optional(),
     merged: z.string().optional(),
+    undelivered: z.enum(["stopped", "abandoned"]).optional(),
   }).optional(),
   pen: z.literal(true).optional(),
   phone: z.literal(true).optional(),
@@ -279,6 +295,7 @@ export const Ticket = z.object({
   decisions: z.array(TicketDecision).default([]),
   report: GeneratedText.nullable(),
   work: WorkStatus.nullable(),
+  approval: TicketApproval.optional(),
   verification: TicketVerification.nullable(),
   round: z.number().int().nonnegative(),
   freeRetry: z.boolean(),
@@ -288,7 +305,7 @@ export const Ticket = z.object({
   deployedAt: z.number().int().nullable(),
   beginFailure: z.string().nullable(),
   startBlock: z.object({
-    en: z.string(), zh: z.string(), provider: z.literal(true).optional(), pinned: z.literal(true).optional(),
+    en: z.string(), zh: z.string(), deployment: z.literal(true).optional(), provider: z.literal(true).optional(), pinned: z.literal(true).optional(),
     review: z.object({ machine: z.string(), since: z.number(), notified: z.boolean() }).optional(),
   }).nullable().optional(),
   stopReason: GeneratedText.nullable(),
@@ -399,6 +416,7 @@ export const BoardBatch = z.object({
     late: z.boolean(),
     state: TicketState,
     waits: z.array(TicketId),
+    waitingBatches: z.array(z.string()).optional(),
     issues: z.array(z.object({ number: IssueNumber, title: z.string(), merged: z.boolean() })),
     machine: z.string().nullable(),
     engine: ProgramId.nullable(),

@@ -1,3 +1,4 @@
+import { checkComposers } from "./composer-check.js";
 import { fork } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -10,6 +11,7 @@ import { chromium, errors, type Browser, type ElementHandle, type Locator, type 
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
+import { checkReadStates } from "./read-states-check.js";
 import { checkComposerButtonsInside, checkComposerKeyboard, showSimulatedKeyboard } from "./keyboard-fixture.js";
 
 const viewports = { phone: { width: 390, height: 844 }, desktop: { width: 1440, height: 900 } } as const;
@@ -44,7 +46,7 @@ interface View {
 const composer = {
   composer: ".composer",
   "message field": ".composer textarea",
-  "send button": ".composer button[type=submit]",
+  "primary button": ".composer .composer-action",
 };
 const conversation = { ...composer, "conversation toolbar": ".conv-toolbar, .conversation-header", "owner bubbles": ".chat-message.msg--me .msg-text", "brain bubbles": ".chat-message.msg--brain .msg-text", "wide image": ".att-image img", "code block": ".markdown-code .scroll-edges-view:has(> pre)", "table": ".markdown-table .scroll-edges-view:has(> table)" };
 const canvas = { "workbench canvas": ".wb-canvas", "workbench toolbar": ".wb-toolbar-bar", "workbench actions": ".wb-toolbar button", "ticket cards": ".wb-card" };
@@ -222,6 +224,163 @@ async function checkCachedLaunch(browser: Browser, url: string, fixture: LayoutF
   }
 }
 
+async function checkStalePage(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const post = async (path: string, body: unknown): Promise<unknown> => {
+    const response = await fetch(url + path, { method: "POST", headers: { origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (!response.ok) throw new Error(`POST ${path} failed with HTTP ${response.status}: ${await response.text()}`);
+    return response.json();
+  };
+  const topic = pagePath({ view: "code", conversation: fixture.codeTopic });
+  const open = async (width: Width, path: string) => {
+    const page = await browser.newPage({ viewport: viewports[width], isMobile: width === "phone", hasTouch: width === "phone", reducedMotion: "reduce", locale: "zh-CN", serviceWorkers: "block" });
+    page.setDefaultTimeout(30_000);
+    const link = { silent: false, offline: false, sockets: 0, drop: () => {} };
+    await page.routeWebSocket("**/ws", (socket) => {
+      link.sockets += 1;
+      if (link.offline) return void socket.close();
+      const own = link.sockets;
+      const passes = () => own > 1 || !link.silent;
+      const server = socket.connectToServer();
+      link.drop = () => void socket.close();
+      socket.onMessage((message) => { if (passes()) server.send(message); });
+      server.onMessage((message) => {
+        if (passes()) socket.send(message);
+      });
+    });
+    await page.route("**/api/**", (route) => link.offline ? route.abort() : route.fallback());
+    await page.goto(url + path);
+    await page.evaluate(() => { document.documentElement.dataset["opened"] = "once"; });
+    const reloaded = () => page.evaluate(() => document.documentElement.dataset["opened"] !== "once");
+    return { page, link, reloaded };
+  };
+  const notice = (page: Page, kind: string) => page.locator(`.page-notice[data-kind="${kind}"]`);
+  const within = async (page: Page, width: Width, targets: LayoutTargets) => {
+    const problems = await checkLayout(page, width, targets);
+    if (problems.length > 0) throw new Error(`Page notice at ${width}: ${problems.join("; ")}`);
+  };
+  const editor = (page: Page) => page.locator(".composer textarea:visible").first();
+
+  const replacesSilentConnection = async () => {
+    const slept = await open("phone", topic);
+    try {
+      await slept.page.locator(".chat-message.msg--me .msg-text").first().waitFor();
+      slept.link.silent = true;
+      await post(`/api/conversations/${fixture.codeTopic}/messages`, { text: "唤醒后的消息", attachments: [] });
+      await slept.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await slept.page.locator(".chat-message.msg--me .msg-text", { hasText: "唤醒后的消息" }).waitFor();
+      if (slept.link.sockets < 2 || await slept.reloaded()) throw new Error("A silent connection was not replaced in place");
+    } finally {
+      await slept.page.close();
+    }
+  };
+
+  const namesExpiredSignIn = async () => {
+    for (const width of ["phone", "desktop"] as const) {
+      const { page, reloaded } = await open(width, topic);
+      try {
+        await editor(page).fill("还没写完的草稿");
+        await page.route("https://access.example/**", (route) => route.abort());
+        await page.route("**/api/**", (route) => route.fulfill({ status: 302, headers: { location: "https://access.example/login" } }));
+        await page.locator(".composer-send:visible").first().click();
+        await notice(page, "expired").waitFor();
+        await within(page, width, { "sign-in button": ".page-notice button", composer: ".composer" });
+        if (await editor(page).inputValue() !== "还没写完的草稿" || await reloaded()) throw new Error(`The expired sign-in lost the draft at ${width}`);
+        await Promise.all([page.waitForRequest((request) => request.isNavigationRequest() && new URL(request.url()).searchParams.get("sign-in") === "1"), notice(page, "expired").locator("button").click()]);
+      } finally {
+        await page.close();
+      }
+    }
+  };
+
+  const catchesUpFlows = async () => {
+    const definition = (title: string) => ({ title, graph: { nodes: [{ id: "start", kind: "trigger", title: "开始", trigger: { type: "manual" } }], edges: [] } });
+    const { flow } = await post("/api/flows", { project: null, definition: definition("断线测试") }) as { flow: { id: string } };
+    const missed = await open("desktop", `/flows?flow=${flow.id}`);
+    try {
+      const revision = (number: number) => missed.page.getByRole("button", { name: `确认修订 ${number}`, exact: true });
+      await revision(1).waitFor();
+      missed.link.offline = true;
+      missed.link.drop();
+      await notice(missed.page, "lost").waitFor();
+      await within(missed.page, "desktop", { "connection notice": ".page-notice" });
+      await post(`/api/flows/${flow.id}/revisions`, { definition: definition("断线期间的修改"), basedOn: 1 });
+      if (await revision(2).isVisible()) throw new Error("The disconnected flow page already shows the new revision");
+      missed.link.offline = false;
+      await missed.page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await revision(2).waitFor();
+      if (await missed.reloaded()) throw new Error("The flow page reloaded instead of catching up");
+    } finally {
+      await missed.page.close();
+    }
+  };
+
+  const keepsTransferPlace = async () => {
+    for (let entry = 1; entry <= 105; entry += 1) {
+      await post("/api/transfer", { text: `互传记录 ${entry}`, files: [], device: "desktop" });
+    }
+    const transfer = await open("phone", pagePath({ view: "transfer" }));
+    try {
+      const { page } = transfer;
+      const entries = page.locator(".conv--transfer [data-seq]");
+      await entries.nth(49).waitFor();
+      await page.locator(".conv--transfer .stream-older").click();
+      await entries.nth(99).waitFor();
+      const place = () => page.evaluate(() => {
+        const stream = document.querySelector(".conv--transfer .stream")!;
+        const edge = stream.getBoundingClientRect().top;
+        const first = [...stream.querySelectorAll<HTMLElement>("[data-seq]")].find((entry) => entry.getBoundingClientRect().bottom > edge)!;
+        return { seq: first.dataset["seq"], top: Math.round(first.getBoundingClientRect().top - edge) };
+      });
+      await entries.nth(52).evaluate((entry) => entry.scrollIntoView({ block: "start" }));
+      await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const before = await place();
+      await post("/api/transfer", { text: "刚到的互传", files: [], device: "desktop" });
+      await entries.filter({ hasText: "刚到的互传" }).waitFor({ state: "attached" });
+      const after = await place();
+      if (await entries.count() !== 101 || after.seq !== before.seq || Math.abs(after.top - before.top) > 1) {
+        throw new Error(`A new transfer entry moved the list from ${JSON.stringify(before)} to ${JSON.stringify(after)} with ${await entries.count()} entries`);
+      }
+    } finally {
+      await transfer.page.close();
+    }
+  };
+
+  const refreshesForNewBuild = async () => {
+    const newer = (page: Page) => page.route("**/api/session", (route) => route.fulfill({ json: { build: "0123456789abcdef" } }));
+    const connectAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("online")));
+    const idle = await open("phone", topic);
+    try {
+      await editor(idle.page).waitFor();
+      await newer(idle.page);
+      await Promise.all([idle.page.waitForEvent("load"), connectAgain(idle.page)]);
+      await notice(idle.page, "updated").waitFor();
+    } finally {
+      await idle.page.close();
+    }
+    for (const width of ["phone", "desktop"] as const) {
+      const { page, reloaded } = await open(width, topic);
+      try {
+        await editor(page).fill("还没写完的草稿");
+        await newer(page);
+        await connectAgain(page);
+        await notice(page, "updated").waitFor();
+        await within(page, width, { "refresh button": ".page-notice button", composer: ".composer" });
+        if (await reloaded() || await editor(page).inputValue() !== "还没写完的草稿") throw new Error(`A new build interrupted the draft at ${width}`);
+        await Promise.all([page.waitForEvent("load"), notice(page, "updated").locator("button").click()]);
+        if (await editor(page).inputValue() !== "还没写完的草稿") throw new Error(`The draft did not survive the refresh at ${width}`);
+      } finally {
+        await page.close();
+      }
+    }
+  };
+
+  await replacesSilentConnection();
+  await namesExpiredSignIn();
+  await catchesUpFlows();
+  await keepsTransferPlace();
+  await refreshesForNewBuild();
+}
+
 async function checkRepositoryMenu(page: Page): Promise<void> {
   await page.locator(".project-select-menu .project-select-list [role=menuitemradio]").nth(29).waitFor({ timeout: 20_000 }).catch(() => undefined);
   const problem = await page.evaluate(() => {
@@ -245,6 +404,50 @@ async function renderFlowList(scope: Page | Locator): Promise<void> {
   const list = scope.locator(".flows-list");
   await list.locator(".flows-item").first().waitFor({ state: "attached" });
   await list.screenshot();
+}
+
+async function checkFlowDraft(page: Page): Promise<void> {
+  const field = page.locator('.flow-node[data-node="analyze"] textarea.flow-node-content');
+  const original = await field.inputValue();
+  const draft = original + " Include the weekly totals.";
+  await field.fill(draft);
+  await page.locator(".flows-item", { hasText: "苗床浇水提醒" }).click();
+  await field.waitFor({ state: "detached" });
+  await page.locator(".flows-item", { hasText: "温室巡检周报" }).click();
+  const restored = page.locator(".flows-status").getByText("已恢复未保存的草稿");
+  await restored.waitFor();
+  if (await field.inputValue() !== draft) throw new Error("Switching flows lost the draft");
+  await page.reload();
+  await restored.waitFor();
+  if (await field.inputValue() !== draft) throw new Error("Reloading lost the flow draft");
+  await page.locator(".flows-status").getByRole("button", { name: "放弃草稿" }).click();
+  await restored.waitFor({ state: "detached" });
+  if (await field.inputValue() !== original) throw new Error("Discard did not restore the saved flow");
+}
+
+async function checkQuestionDraft(page: Page, url: string, fixture: LayoutFixture): Promise<void> {
+  const board = page.url();
+  const conversation = url + pagePath({ view: "code", conversation: fixture.codeTopic });
+  await page.goto(conversation);
+  const card = page.locator(".stream .question-card").filter({ hasText: "下一步核对哪份记录？" });
+  const note = "Compare both weeks";
+  await card.getByRole("radio", { name: "归档记录" }).check();
+  await card.getByRole("textbox").fill(note);
+  await page.goto(url + pagePath({ view: "flows" }));
+  await page.locator(".flows-list").waitFor();
+  await page.goto(conversation);
+  const verify = async (target: Locator) => {
+    if (await target.getByRole("textbox").inputValue() !== note || !await target.getByRole("radio", { name: "归档记录" }).isChecked()) {
+      throw new Error("The question lost its note or selection");
+    }
+  };
+  await verify(card);
+  const id = await card.evaluate((element) => element.closest("[data-entry]")?.getAttribute("data-entry"));
+  await card.getByRole("link").click();
+  const selector = `.wb-question[data-card="question:${id}"]`;
+  await page.locator(selector).waitFor();
+  await verify(page.locator(selector));
+  await page.goto(board);
 }
 
 async function checkFlowCanvas(page: Page): Promise<void> {
@@ -571,11 +774,39 @@ async function showBoardCard(page: Page, selector: string): Promise<void> {
   const key = await card.getAttribute("data-card");
   if (key && !await card.isVisible()) {
     const trigger = page.locator(`.board-need[data-key="${key}"]`);
-    if (!await trigger.count()) await page.locator(".board-toggle").click();
-    await trigger.click();
+    const folded = page.locator('.board-toggle[aria-expanded="false"]');
+    const deadline = Date.now() + 20_000;
+    do {
+      if (await folded.count()) await folded.click();
+    } while (!await trigger.click({ timeout: 1_000 }).then(() => true, () => false) && Date.now() < deadline);
   }
   await card.waitFor();
   await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
+}
+
+const flowApproval = '[data-card^="approval:"]:has(.flows-approval-images)';
+
+async function showFlowApproval(page: Page): Promise<void> {
+  await showBoardCard(page, flowApproval);
+  await loadImages(page.locator(`${flowApproval} .flows-approval-images img`));
+  await page.locator(flowApproval).evaluate((card) => card.scrollIntoView({ block: "center" }));
+}
+
+async function checkWaitingRows(page: Page, width: Width): Promise<void> {
+  const rows = page.locator(".board-need");
+  await rows.first().waitFor();
+  if (await rows.count() !== 3 || await rows.first().getAttribute("data-kind") !== "hold") throw new Error("The folded list does not start with the held command");
+  await page.locator(".board-toggle").click();
+  const kinds = await rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-kind")));
+  if (kinds.filter((kind) => kind === "approval").length !== 2) throw new Error(`Expected a flow and an adoption approval: ${kinds.join(", ")}`);
+  const drawer = width === "phone" ? await openPhoneDrawer(page) : undefined;
+  const badge = await page.locator(drawer ? `${phoneDrawer} a[href="/tickets"] .phone-drawer-badge` : '.side a[href="/tickets"] .rail-badge').textContent();
+  if (badge !== String(kinds.length)) throw new Error(`The menu shows ${badge} for ${kinds.length} waiting rows`);
+  if (drawer) {
+    await drawer.locator(".phone-drawer-close").click();
+    await drawer.waitFor({ state: "hidden" });
+  }
+  await page.locator(".board-toggle").click();
 }
 
 async function dragSelection(page: Page, width: Width, start: { x: number; y: number }, end: { x: number; y: number }, hold?: Locator) {
@@ -852,9 +1083,22 @@ const views = {
     ready: '[data-card^="hold:"]',
     targets: { "held command": '[data-card^="hold:"]', "hold actions": '[data-card^="hold:"] .card-actions' },
     prepare: async (page) => {
-      await page.locator('.board-need[data-kind="question"]').first().waitFor();
+      await page.locator('.board-need[data-kind="approval"]').first().waitFor();
       await showBoardCard(page, '[data-card^="hold:"]');
     },
+  },
+  "workbench-approval": {
+    route: { view: "tickets" },
+    ready: flowApproval,
+    targets: { "approval rows": '.board-need[data-kind="approval"]', "flow approval": flowApproval, "approval images": `${flowApproval} .flows-approval-images a`, "approval content link": `${flowApproval} .approval-content`, "approval actions": `${flowApproval} .card-actions .ui-button` },
+    prepare: showFlowApproval,
+  },
+  "approval-image": {
+    route: { view: "tickets" },
+    ready: flowApproval,
+    targets: {},
+    prepare: showFlowApproval,
+    after: (page) => showFile(page, page.locator(`${flowApproval} .flows-approval-images a`).first(), "image"),
   },
   "workbench-stuck": {
     route: { view: "tickets" },
@@ -1040,6 +1284,11 @@ const views = {
     targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button" },
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
     desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
+  },
+  "ticket-approval": {
+    route: ({ approval }) => ({ view: "ticket", ticket: approval }),
+    ready: ".panel-approval",
+    targets: { "ticket title": ".dhead h2", "ticket state": ".meta-row .status", "approval button": ".panel-approval" },
   },
   "ticket-reassign": {
     route: ({ blocked }) => ({ view: "ticket", ticket: blocked }),
@@ -1603,7 +1852,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   const singleRow = async () => {
     await composer.evaluate(applyAnimations);
     const [form, input, attach, send] = await Promise.all([
-      composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-send").boundingBox(),
+      composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-action").boundingBox(),
     ]);
     if (!form || !input || !attach || !send || form.height !== 44 || attach.height < 32 || send.height < 32
       || Math.abs(attach.y + attach.height / 2 - input.y - input.height / 2) > 1
@@ -2754,6 +3003,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && (name === "code" || name === "transfer" && phone)) await checkComposerKeyboard(page, phone);
     if (mode.kind === "check" && name === "workbench-canvas") {
+      await checkWaitingRows(page, width);
       await checkBatches(page, width);
       await checkTicketFilter(page, fixture);
       await checkBoardProjects(page);
@@ -2770,6 +3020,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && name === "flows-canvas" && !phone) {
       await page.locator(".flow-hud-zoom output").waitFor();
+      await checkFlowDraft(page);
       await checkFlowCanvas(page);
       await checkConversationStream(page, page.locator(".flows-chat .stream"), width, false);
     }
@@ -2867,7 +3118,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         "preview filename": ".fv-header strong",
         "preview actions": ".fv-header button, .fv-header a",
       }));
-      if (mode.kind === "check" && issues.length === 0) await checkFilePreview(page, width, name as FileViewName, fixture);
+      if (mode.kind === "check" && issues.length === 0 && name !== "approval-image") await checkFilePreview(page, width, name as FileViewName, fixture);
     }
     if (mode.kind === "check" && name === "workbench-hold" && issues.length === 0) {
       const command = page.locator('[data-card^="hold:"]');
@@ -2899,6 +3150,8 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       }
     }
     if (mode.kind === "check" && name === "workbench-question" && issues.length === 0 && !phone) {
+      await checkQuestionDraft(page, url, fixture);
+      await showBoardCard(page, ".wb-question:has(.question-prompt-custom-input:only-child)");
       const workerQuestion = page.locator(".wb-question").filter({ hasText: "花园周报发给谁？" });
       await workerQuestion.getByRole("textbox").fill("养护小组");
       await workerQuestion.getByRole("button", { name: "提交" }).click();
@@ -2930,6 +3183,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       if (box === null || box.x < 0 || box.x + box.width > viewports[width].width) throw new Error("The conversation hold card actions leave the viewport");
     }
     if (mode.kind === "check") {
+      if (phone && name === "ticket") await checkComposers(page, url, fixture);
       if (issues.length > 0) throw new Error(issues.join("\n"));
       process.stdout.write(`Layout passed for ${name} at ${width} (${viewports[width].width}px)\n`);
     } else {
@@ -2962,14 +3216,25 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         await page.mouse.move(head.x + head.width / 2 - 8, head.y + head.height / 2 + 2, { steps: 3 });
         await page.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
       }
+      if (name === "workbench-question") {
+        const question = page.locator(".wb-question:visible").filter({ has: page.getByRole("radio") });
+        await question.getByRole("radio", { name: "归档记录" }).check();
+        await question.getByRole("textbox").fill("对比上周的灌溉记录");
+        await page.reload();
+        await showBoardCard(page, ".wb-question:has(input[type=radio])");
+      }
       if (name === "flows-canvas" && !phone) {
-        const table = page.locator(".stream .chat-message .msg-text table").first();
+        const field = page.locator('.flow-node[data-node="analyze"] textarea.flow-node-content');
+        await field.fill(await field.inputValue() + " 对比上周的记录。");
+        await page.reload();
+        await page.locator(".flows-status").getByText("已恢复未保存的草稿").waitFor();
+        const table = page.locator(".flows-chat .stream .chat-message .msg-text .scroll-edges-view").filter({ has: page.locator("table") }).first();
         await table.evaluate((element) => {
           const stream = element.closest(".stream")!;
           const bubble = element.closest(".msg-text")!;
           stream.scrollTop += bubble.getBoundingClientRect().bottom - stream.getBoundingClientRect().bottom + 24;
         });
-        if (!phone) await table.hover();
+        await table.hover();
       }
       if (name === "remote-conversation") {
         const delivery = page.locator(".stream .delivery").first();
@@ -3430,9 +3695,61 @@ async function checkRowInsets(browser: Browser, url: string): Promise<void> {
   if (problems.length > 0) throw new Error(`Row insets:\n${[...new Set(problems)].join("\n")}`);
 }
 
+async function checkLostReplies(browser: Browser, url: string, fixture: LayoutFixture): Promise<void> {
+  const page = await browser.newPage({ viewport: viewports.desktop, reducedMotion: "reduce", locale: "zh-CN", timezoneId: "UTC", serviceWorkers: "block" });
+  page.setDefaultTimeout(15_000);
+  const dropFirstReply = async (pattern: string) => {
+    let dropped = false;
+    await page.route(pattern, async (route) => {
+      if (route.request().method() !== "POST" || dropped) return route.continue();
+      dropped = true;
+      const accepted = await route.fetch();
+      if (!accepted.ok()) return route.fulfill({ response: accepted });
+      await route.abort("connectionreset");
+    });
+  };
+  const sendTwice = async (form: Locator, text: string, what: string) => {
+    const field = form.locator("textarea");
+    const button = form.locator("button[type=submit]:not([disabled])");
+    await field.fill(text);
+    const lost = page.waitForEvent("requestfailed", (request) => request.method() === "POST");
+    await button.click();
+    await lost;
+    await button.waitFor();
+    if (await field.inputValue() !== text) throw new Error(`${what} lost its unsent text with the reply`);
+    await button.click();
+    await page.waitForFunction((element) => (element as HTMLTextAreaElement).value === "", await field.elementHandle());
+    await page.reload();
+  };
+  const once = async (found: Locator, what: string) => {
+    await found.first().waitFor();
+    const count = await found.count();
+    if (count !== 1) throw new Error(`A resend after a lost reply left ${count} copies of ${what}`);
+  };
+  const note = "回复丢失后重发的内容";
+  try {
+    await dropFirstReply(`**/api/tickets/${fixture.replyTicket}/messages`);
+    await page.goto(url + pagePath({ view: "ticket", ticket: fixture.replyTicket }));
+    await sendTwice(page.locator(".steer"), note, "The worker message");
+    await once(page.locator(".timeline .work-msg-text").getByText(note, { exact: true }), "the worker message");
+    await dropFirstReply("**/api/transfer");
+    await page.goto(url + pagePath({ view: "transfer" }));
+    const composerForm = page.locator(".conv--transfer .composer");
+    await composerForm.locator('input[type="file"]').setInputFiles({ name: "resend.txt", mimeType: "text/plain", buffer: Buffer.from("resend") });
+    await composerForm.locator('.composer-attachment[data-upload="done"]').waitFor();
+    await sendTwice(composerForm, note, "The transfer entry");
+    const entry = page.locator(".conv--transfer .stream article").filter({ hasText: note });
+    await once(entry, "the transfer entry");
+    await once(entry.locator(".msg-files a[download]"), "its file");
+  } finally {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.close();
+  }
+}
+
 async function run(names: readonly ViewName[], widths: readonly Width[], mode: Mode, pageDir?: string, minimalIntegrations = false, remoteFixture = false): Promise<void> {
   const executablePath = chromiumExecutable();
-  const scratch = resolve(process.env.SUPERAGENT2_ARTIFACTS_DIR || tmpdir());
+  const scratch = process.platform === "win32" ? tmpdir() : resolve(process.env.SUPERAGENT2_ARTIFACTS_DIR || tmpdir());
   await mkdir(scratch, { recursive: true });
   const data = await mkdtemp(join(scratch, "page-layout-"));
   const push = names.includes("notifications") || (!minimalIntegrations && names.includes("settings"));
@@ -3496,6 +3813,9 @@ async function run(names: readonly ViewName[], widths: readonly Width[], mode: M
         [(current: Browser) => checkShellRows(current, url, fixture), "Header rows, topic rows, the board toolbar and the narrow composer passed at 1280px and 1920px"],
         [(current: Browser) => checkRowInsets(current, url), "Repository and topic rows keep equal insets at 100% and 125% scale"],
         [(current: Browser) => checkPanePages(current, url), "灵感 and 流程 passed in every split-pane width at 1280px and 1920px"],
+        [(current: Browser) => checkStalePage(current, url, fixture), "A stale page reconnects, names an expired sign-in, catches up and refreshes for a new build"],
+        [(current: Browser) => checkLostReplies(current, url, fixture), "A worker message and a transfer entry resent after a lost reply each arrived once"],
+        [(current: Browser) => checkReadStates(current, url, fixture), "Failed reads, retries, the start card, model selects and long history names passed"],
       ] as const;
       for (const [check, passed] of checks) {
         try {

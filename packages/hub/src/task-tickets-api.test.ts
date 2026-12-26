@@ -401,7 +401,7 @@ describe("a deployment arranged with the work it deploys", () => {
     const card = (await cards(running)).find((entry) => entry.ticket.id === ticket.id);
     expect((await ownerPost(running, chainStartPath, { chains: [{ ticket: ticket.id, fingerprint: card?.fingerprint }] })).status).toBe(202);
     await running.chains.idle();
-    expect(tasksSent(pc.sent, ticket.id)[0]?.task.checkout).toEqual({ repository, account: "novan-xu", commit: null, ref: "main" });
+    expect(tasksSent(pc.sent, ticket.id)[0]?.task.checkout).toEqual({ repository, account: "novan-xu", commit: "head1", ref: null });
     event(pc.link, ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
     event(pc.link, ticket.id, 1, { kind: "delivered", outcome: "failed", commit: "head1", text: null, files: [{ name: "deploy.log", size: 3, mediaType: "text/plain" }], report: { en: "The service did not come up; rolled back.", zh: "服务没起来，已回滚。" } });
     expect(current(running, ticket.id)).toMatchObject({ state: "working", commit: "head1", report: { zh: "服务没起来，已回滚。" }, work: { state: "failed", failure: "task-failed", reason: "The service did not come up; rolled back." } });
@@ -414,6 +414,116 @@ describe("a deployment arranged with the work it deploys", () => {
     expect(current(running, ticket.id)).toMatchObject({ state: "working", round: 1, work: { attempt: 2 } });
     expect(tasksSent(pc.sent, ticket.id)[1]?.task).toMatchObject({ attempt: 2, checkout: { commit: "head1" } });
     expect(tasksSent(pc.sent, ticket.id)[1]?.task.note).toContain("Check the port before deploying.");
+  });
+});
+
+describe("ordering deployment tasks", () => {
+  const first = "1".repeat(40);
+  const second = "2".repeat(40);
+  const third = "3".repeat(40);
+
+  async function deploy({ running, conversation }: Started, commit: string, repo = repository) {
+    const opened = await running.taskTickets.open({ ...deploymentRequest, kind: "operation", repository: repo, materials: [], commit, conversation });
+    if (!opened.ok) throw new Error(opened.reason);
+    const ticket = opened.ticket;
+    await stated(running, [ticket]);
+    const card = running.chains.cards().find((item) => item.ticket.id === ticket.id)!;
+    expect(await running.chains.starter.start({ assertion: await assertion({ key, clock }), chains: [{ ticket: ticket.id, fingerprint: card.fingerprint }] })).toMatchObject({ ok: true });
+    await running.chains.idle();
+    return current(running, ticket.id);
+  }
+
+  async function finish({ running, runners }: Started, ticket: Ticket) {
+    const active = current(running, ticket.id);
+    expect(active.work?.state).toBe("preparing");
+    event(runners.get(active.machine!)!.link, ticket.id, 1, { kind: "delivered", commit: active.commit!, text: null, files: [], report: ticket.summary });
+    await running.taskTickets.idle();
+    await running.chains.idle();
+    await running.taskTickets.idle();
+  }
+
+  it("delivers a contained merge without a worker, releases after_deployment and keeps the newer baseline after restart", async () => {
+    const started = await start();
+    const { running, runners, conversation } = started;
+    const history = forge.repository(repository).mainline;
+    const before = chain(running, conversation, 11);
+    const after = chain(running, conversation, 12);
+    const request = await running.taskTickets.open({ ...deploymentRequest, kind: "operation", materials: [], after: [before.id], conversation });
+    if (!request.ok) throw new Error(request.reason);
+    const task = request.ticket;
+    expect(running.chains.arranger.arrange([
+      { name: "before", repository, issues: [11] },
+      { name: "after", repository, issues: [12], after: ["before"], afterDeployment: true },
+    ])).toMatchObject({ ok: true });
+    await stated(running, [before, after, task]);
+    const card = running.chains.cards().find((item) => item.ticket.id === before.id)!;
+    expect(await running.chains.starter.start({ assertion: await assertion({ key, clock }), chains: [{ ticket: before.id, fingerprint: card.fingerprint }] })).toMatchObject({ ok: true });
+    history.push("merge-of-feature", second, third);
+    await finish(started, await deploy(started, third));
+    expect(current(running, after.id).state).toBe("waiting");
+    forge.file(repository, "feature", deploymentFile, JSON.stringify(recipe));
+    await merge(running, runners, before, 51, "feature");
+    await running.taskTickets.idle();
+    await running.chains.idle();
+    expect(current(running, before.id).deployedAt).not.toBeNull();
+    expect(current(running, task.id)).toMatchObject({ state: "delivered", work: null, deployedAt: expect.any(Number), report: { zh: expect.stringContaining("跳过") } });
+    expect(running.tickets.moves(task.id).at(-1)).toMatchObject({ from: "waiting", to: "delivered", reason: { zh: expect.stringContaining("已包含") } });
+    expect(current(running, after.id).state).toBe("working");
+    for (const { sent } of runners.values()) expect(tasksSent(sent, task.id)).toHaveLength(0);
+    await running.close();
+    const rebooted = await start();
+    expect(await deploy(rebooted, second)).toMatchObject({ state: "delivered", work: null });
+    expect(await deploy(rebooted, third)).toMatchObject({ state: "delivered", work: null });
+  });
+
+  it("runs the containing queued commit first and only then delivers its ancestor", async () => {
+    const started = await start();
+    const { running, runners } = started;
+    forge.repository(repository).mainline.push(first, second, third);
+    const active = await deploy(started, first);
+    const older = await deploy(started, second);
+    const newer = await deploy(started, third);
+    expect([older.state, newer.state]).toEqual(["waiting", "waiting"]);
+    await finish(started, active);
+    expect(current(running, newer.id)).toMatchObject({ state: "working", commit: third });
+    expect(current(running, older.id)).toMatchObject({ state: "waiting", deployedAt: null, work: null });
+    await finish(started, newer);
+    expect(current(running, older.id)).toMatchObject({ state: "delivered", deployedAt: expect.any(Number), work: null });
+    expect(tasksSent(runners.get("pc")!.sent, older.id)).toHaveLength(0);
+  });
+
+  it("keeps repositories independent and reconsiders a covered ticket when the newer deployment stops", async () => {
+    const started = await start();
+    const { running } = started;
+    forge.repository(repository).mainline.push(first, second, third);
+    const active = await deploy(started, first);
+    const other = await deploy(started, first, "novan-xu/other");
+    expect(other.work?.state).toBe("preparing");
+    await finish(started, other);
+    const older = await deploy(started, second);
+    const newer = await deploy(started, third);
+    await finish(started, active);
+    expect(running.tickets.stop(newer.id, newer.title)).toMatchObject({ ok: true });
+    await running.chains.idle();
+    expect(current(running, older.id)).toMatchObject({ state: "working", deployedAt: null, commit: second });
+  });
+
+  it.each([
+    ["unknown", "无法确认", "GitHub could not confirm the deployment order"],
+    ["diverged", "历史分叉", "commits have diverged"],
+  ])("waits and notifies the brain on an %s GitHub comparison", async (relation, reason, message) => {
+    if (relation === "diverged") {
+      const original = forge.fetch;
+      vi.spyOn(forge, "fetch").mockImplementation((input, init) => String(input).includes("/compare/")
+        ? Promise.resolve(Response.json({ status: relation })) : original(input, init));
+    }
+    const started = await start();
+    const { running, conversation } = started;
+    forge.repository(repository).mainline.push(first);
+    await finish(started, await deploy(started, first));
+    const blocked = await deploy(started, second);
+    expect(blocked).toMatchObject({ state: "waiting", work: null, startBlock: { zh: expect.stringContaining(reason) } });
+    expect(JSON.stringify(running.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE conversation_id = ?").all(conversation))).toContain(message);
   });
 });
 
@@ -518,7 +628,7 @@ describe("a deployment with several eligible machines", () => {
     expect(tasksSent(airRunner.sent, automatic.id)).toHaveLength(1);
     expect(tasksSent(airRunner.sent, manual.id)).toHaveLength(0);
     expect(tasksSent(pcRunner.sent, automatic.id)).toHaveLength(0);
-    expect(current(running, manual.id).work).toMatchObject({ machine: "pc", state: "queued" });
+    expect(current(running, manual.id)).toMatchObject({ machine: "pc", state: "waiting", work: null, startBlock: { deployment: true } });
   });
 });
 

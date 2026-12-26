@@ -98,6 +98,7 @@ export interface GitHubApi {
   fastForward(repository: string, branch: string, sha: string): Promise<boolean>;
   commit(repository: string, ref: string): Promise<string | null>;
   compare(repository: string, base: string, head: string): Promise<Comparison>;
+  pushes(repository: string, branch: string): Promise<{ times: number[]; complete: boolean }>;
   mergeMethods(repository: string): Promise<MergeMethods>;
   merge(repository: string, number: number, sha: string, method: MergeMethod): Promise<MergeAnswer>;
   issue(repository: string, number: number): Promise<IssueState | null>;
@@ -150,6 +151,8 @@ const StatusJson = z.looseObject({ status: z.string() });
 const FileContentJson = z.looseObject({ type: z.string(), content: z.string().optional(), encoding: z.string().optional() });
 
 const CommitJson = z.looseObject({ sha: z.string() });
+const activityPageSize = 100;
+const ActivityJson = z.array(z.looseObject({ timestamp: z.iso.datetime({ offset: true }) }));
 
 const EntryJson = z.looseObject({ name: z.string(), type: z.string() });
 const TagJson = z.looseObject({ name: z.string(), commit: z.looseObject({ sha: z.string() }) });
@@ -474,6 +477,10 @@ export function createGitHubApi(options: GitHubApiOptions): GitHubApi {
       const parsed = StatusJson.safeParse(await response.json());
       const status = parsed.success ? parsed.data.status : "";
       return status === "ahead" || status === "behind" || status === "identical" || status === "diverged" ? status : "unknown";
+    },
+    pushes: async (repository, branch) => {
+      const listed = await read(`${repo(repository)}/activity?ref=${encodeURIComponent(`refs/heads/${branch}`)}&per_page=${activityPageSize}`, ActivityJson);
+      return { times: listed.map((entry) => Date.parse(entry.timestamp)), complete: listed.length < activityPageSize };
     },
     tags: async (repository) => {
       const tags: { name: string; commit: string }[] = [];

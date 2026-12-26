@@ -1,4 +1,4 @@
-import { adoptionDecisionText, type AdoptionPlan } from "@super-agent2/protocol";
+import { adoptionDecisionText, type AdoptionPlan, type StoredWorkEvent } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import { workEvent } from "./fixtures.js";
 import { emptyLog, lastEventId, receiveWork } from "./work.js";
@@ -78,6 +78,20 @@ describe("a worker's log", () => {
     ]);
   });
 
+  it("marks a message as waiting until the worker has it, in the same attempt or a later one", () => {
+    const waiting = receiveWork(emptyLog(1), [workEvent(1, { kind: "message", id: "m1", from: "owner", text: "Use tabs", delivery: "queued", waiting: true })]);
+    expect(waiting.attempts[0]?.items).toMatchObject([{ kind: "message", text: "Use tabs", waiting: true }]);
+    const given = receiveWork(waiting, [workEvent(2, { kind: "message", id: "m1", from: "owner", text: "Use tabs", delivery: "steered" })]);
+    expect(given.attempts[0]?.items).toMatchObject([{ kind: "message", text: "Use tabs", waiting: false }]);
+    const moved = receiveWork(waiting, [
+      workEvent(2, { kind: "failed", failure: "program", reason: "exit 1" }),
+      workEvent(3, { kind: "message", id: "m1", from: "owner", text: "Use tabs", delivery: "steered" }, { attempt: 2, seq: 1 }),
+    ]);
+    const newest = receiveWork(emptyLog(1), moved.events.slice(2));
+    expect(receiveWork(newest, moved.events.slice(0, 2))).toEqual(moved);
+    expect(moved.attempts.map((attempt) => attempt.items.map((item) => item.kind === "message" ? item.waiting : item.kind))).toEqual([["failed"], [false]]);
+  });
+
   it("shows an adoption plan as a card and folds the owner's decision into it instead of a message", () => {
     const plan: AdoptionPlan = {
       summary: { en: "One workstream.", zh: "一条工作线。" }, workstreams: [{ id: "stone", name: "Stone", path: "02_Stone" }],
@@ -140,5 +154,19 @@ describe("a worker's log", () => {
     ]);
     const next = receiveWork(log, [workEvent(3, { kind: "text", block: "b", delta: "b" })]);
     expect(next.attempts[0]?.items[0]).toBe(log.attempts[0]?.items[0]);
+  });
+});
+
+describe("text the hub has merged", () => {
+  it("replaces the pieces a page already holds", () => {
+    const piece = (id: number, delta: string, from?: number): StoredWorkEvent => ({ id, ticket: 1, attempt: 1, seq: id, at: id, ...(from === undefined ? {} : { from }), event: { kind: "text", block: "a", delta } });
+    const partial = receiveWork(emptyLog(1), [piece(1, "one "), piece(2, "two ")]);
+    const merged = receiveWork(partial, [piece(4, "one two three four", 1)]);
+    expect(merged.events.map((event) => event.id)).toEqual([4]);
+    expect(merged.attempts[0]?.items).toEqual([{ kind: "text", key: "1:text:a", at: 4, text: "one two three four" }]);
+    expect(receiveWork(merged, [piece(3, "three"), piece(4, " four")])).toBe(merged);
+    const live = receiveWork(partial, [piece(4, "four")]);
+    expect(receiveWork(live, merged.events)).toEqual(merged);
+    expect(receiveWork(partial, [piece(3, "three")]).events.map((event) => event.id)).toEqual([1, 2, 3]);
   });
 });
