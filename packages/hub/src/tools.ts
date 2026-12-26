@@ -2062,7 +2062,7 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           available: () => !aborted.aborted && conversations.brainReady(),
         };
         const ticketResult =
-          topicCall(conversations.topics, options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation, budget.page) ??
+          (await topicCall(conversations.topics, options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation, budget.page)) ??
           (options.memories === undefined ? undefined : memoryCall(options.memories, parsed.data.name, parsed.data.arguments ?? {}, conversation)) ??
           (await ticketCall(parsed.data.name, parsed.data.arguments ?? {}, scope, budget).catch((error: unknown) => {
             if (error instanceof TicketWriteRefused || error instanceof TicketError || error instanceof ScheduleRefused) {
