@@ -1,9 +1,11 @@
 import { useImageEditor } from "./annotations/AnnotationHost.js";
 import { useFilePreview } from "./FilePreview.js";
 import { kindOf, text } from "@super-agent2/catalog";
-import { type Attachment, isNativeImage } from "@super-agent2/protocol";
-import { type ClipboardEvent, type DragEvent, useCallback, useEffect, useRef, useState } from "react";
+import { Attachment, isNativeImage } from "@super-agent2/protocol";
+import { type ClipboardEvent, type DragEvent, useCallback, useMemo, useSyncExternalStore } from "react";
 import { attachmentPath, hubApi } from "../hub/api.js";
+import { remoteName } from "./app-path.js";
+import { z } from "zod";
 import { sizeOf } from "../live/size.js";
 import { nameOf, upload, type UploadApi } from "../live/upload.js";
 import { Icon } from "./icons.js";
@@ -13,7 +15,7 @@ export type PendingState = "uploading" | "done" | "failed";
 
 export interface Pending {
   readonly key: string;
-  readonly file: File;
+  readonly file: File | Pick<File, "size" | "type">;
   readonly name: string;
   readonly preview: string | null;
   readonly id: string | null;
@@ -22,6 +24,7 @@ export interface Pending {
 }
 
 export interface Attaching {
+  readonly lost?: boolean;
   readonly items: readonly Pending[];
   add(files: Iterable<File>): void;
   remove(key: string): void;
@@ -40,102 +43,118 @@ function previewOf(file: File): string | null {
 }
 
 function release(item: Pending): void {
-  if (item.preview !== null && typeof URL.revokeObjectURL === "function") {
+  if (item.preview?.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
     URL.revokeObjectURL(item.preview);
   }
 }
 
-export function useAttachments(draft: string, api: UploadApi = hubApi): Attaching {
-  const [all, setAll] = useState<Readonly<Record<string, readonly Pending[]>>>({});
-  const current = useRef(all);
-  current.current = all;
-  const running = useRef(new Map<string, Promise<string | null>>());
-  const items = all[draft] ?? [];
+const savedFiles = z.object({ updated: z.number(), files: z.array(Attachment), incomplete: z.boolean() });
+const queues = new Map<string, ReturnType<typeof createQueue>>();
 
-  const change = useCallback(
-    (key: string, update: (item: Pending) => Pending) => {
-      setAll((before) => {
-        const next: Record<string, readonly Pending[]> = {};
-        for (const [name, list] of Object.entries(before)) {
-          next[name] = list.map((item) => (item.key === key ? update(item) : item));
-        }
-        return next;
-      });
-    },
-    [],
-  );
+function restore(key: string, path: (id: string) => string) {
+  const items: Pending[] = [];
+  if (remoteName() !== undefined) return { items, lost: false };
+  try {
+    const value = localStorage.getItem(key);
+    if (!value) return { items, lost: false };
+    const saved = savedFiles.parse(JSON.parse(value));
+    if (Date.now() - saved.updated > 30 * 24 * 60 * 60 * 1000) return { items, lost: true };
+    for (const { id, name, size, mediaType } of saved.files) {
+      const image = ["image", "vector"].includes(kindOf({ name, mime: mediaType }));
+      items.push({ key: `a${++counter}`, file: { size, type: mediaType }, name, preview: image ? path(id) : null, id, received: size, state: "done" });
+    }
+    return { items, lost: saved.incomplete };
+  } catch { return { items, lost: true }; }
+}
 
-  const find = (key: string): Pending | undefined => Object.values(current.current).flat().find((item) => item.key === key);
+function createQueue(key: string, api: UploadApi, path: (id: string) => string) {
+  let state = restore(key, path);
+  const running = new Map<string, Promise<string | null>>();
+  const listeners = new Set<() => void>();
 
-  const start = useCallback(
-    (item: Pending): Promise<string | null> => {
-      const known = running.current.get(item.key);
-      if (known !== undefined) {
-        return known;
-      }
-      change(item.key, (value) => ({ ...value, state: "uploading" }));
-      const task = upload(item.file, item.name, api, item.id, (id, received) => change(item.key, (value) => ({ ...value, id, received }))).then((outcome) => {
-        running.current.delete(item.key);
-        change(item.key, (value) => ({ ...value, id: outcome.id ?? value.id, state: outcome.ok ? "done" : "failed" }));
-        return outcome.ok ? outcome.id : null;
-      });
-      running.current.set(item.key, task);
-      return task;
-    },
-    [api, change],
-  );
+  function publish(items: Pending[], persist = true) {
+    state = { items, lost: state.lost && !persist };
+    if (persist && remoteName() === undefined) {
+      const files = items.flatMap(({ state, id, name, file }) => state === "done" && id
+        ? [{ id, name, size: file.size, mediaType: file.type || "application/octet-stream" }] : []);
+      try {
+        if (items.length) localStorage.setItem(key, JSON.stringify({ updated: Date.now(), files, incomplete: files.length < items.length }));
+        else localStorage.removeItem(key);
+      } catch { state.lost = items.length > 0; }
+    }
+    for (const listener of listeners) listener();
+    if (!items.length && !listeners.size) queues.delete(key);
+  }
 
-  const add = useCallback(
-    (files: Iterable<File>) => {
-      const now = Date.now();
-      const added = [...files].map((file, index): Pending => {
-        counter += 1;
-        return { key: `a${counter}`, file, name: nameOf(file, index, now), preview: previewOf(file), id: null, received: 0, state: "uploading" };
-      });
-      if (added.length === 0) {
-        return;
-      }
-      setAll((before) => ({ ...before, [draft]: [...(before[draft] ?? []), ...added] }));
-      for (const item of added) {
-        void start(item);
-      }
-    },
-    [draft, start],
-  );
+  function change(item: Pending, patch: Partial<Pending>, persist = false) {
+    if (state.items.some(value => value.key === item.key)) {
+      publish(state.items.map(value => value.key === item.key ? { ...value, ...patch } : value), persist);
+    }
+  }
 
-  const remove = useCallback(
-    (key: string) => {
-      setAll((before) => {
-        const list = before[draft] ?? [];
-        list.filter((item) => item.key === key).forEach(release);
-        return { ...before, [draft]: list.filter((item) => item.key !== key) };
-      });
-    },
-    [draft],
-  );
-
-  const retry = useCallback(
-    (key: string) => {
-      const item = find(key);
-      if (item !== undefined && item.state === "failed") {
-        void start(item);
-      }
-    },
-    [start],
-  );
-
-  const settle = useCallback(async (): Promise<string[] | undefined> => {
-    const list = current.current[draft] ?? [];
-    const ids = await Promise.all(list.map((item) => (item.state === "done" ? Promise.resolve(item.id) : start(item))));
-    return ids.every((id): id is string => id !== null) ? ids : undefined;
-  }, [draft, start]);
-
-  const clear = useCallback(() => {
-    setAll((before) => {
-      (before[draft] ?? []).forEach(release);
-      return { ...before, [draft]: [] };
+  function start(item: Pending): Promise<string | null> {
+    const known = running.get(item.key);
+    if (known) return known;
+    if (!("slice" in item.file)) return Promise.resolve(item.id);
+    change(item, { state: "uploading" });
+    const task = upload(item.file, item.name, api, item.id, (id, received) => change(item, { id, received })).then(outcome => {
+      running.delete(item.key);
+      change(item, { id: outcome.id, state: outcome.ok ? "done" : "failed" }, true);
+      return outcome.ok ? outcome.id : null;
     });
-  }, [draft]);
+    running.set(item.key, task);
+    return task;
+  }
+
+  function add(files: Iterable<File>) {
+    const now = Date.now();
+    const added = [...files].map((file, index): Pending => ({
+      key: `a${++counter}`, file, name: nameOf(file, index, now), preview: previewOf(file), id: null, received: 0, state: "uploading",
+    }));
+    if (!added.length) return;
+    publish([...state.items, ...added]);
+    for (const item of added) void start(item);
+  }
+
+  function remove(keys: Set<string>) {
+    state.items.filter(item => keys.has(item.key)).forEach(release);
+    publish(state.items.filter(item => !keys.has(item.key)));
+  }
+
+  const queue = {
+    snapshot: () => state,
+    subscribe(listener: () => void) {
+      queues.set(key, queue);
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size && !state.items.length) queues.delete(key);
+      };
+    },
+    add, remove, start,
+  };
+  return queue;
+}
+
+export function useAttachments(draft: string, api: UploadApi = hubApi, path = attachmentPath): Attaching {
+  const queue = useMemo(() => {
+    const key = `super-agent2:pending:${JSON.stringify([remoteName(), draft])}`;
+    const value = queues.get(key) ?? createQueue(key, api, path);
+    if (typeof window !== "undefined") queues.set(key, value);
+    return value;
+  }, [draft, api, path]);
+  const { items, lost } = useSyncExternalStore(queue.subscribe, queue.snapshot, queue.snapshot);
+  const { add, start } = queue;
+  const remove = (key: string) => queue.remove(new Set([key]));
+  const retry = (key: string) => {
+    const item = items.find(item => item.key === key);
+    if (item?.state === "failed") void start(item);
+  };
+  const settle = async () => {
+    const ids = await Promise.all(items.map(item => item.state === "done" ? item.id : start(item)));
+    return ids.every((id): id is string => id !== null) ? ids : undefined;
+  };
+  const clear = () => queue.remove(new Set(items.map(item => item.key)));
 
   const paste = useCallback(
     (event: ClipboardEvent) => {
@@ -165,14 +184,7 @@ export function useAttachments(draft: string, api: UploadApi = hubApi): Attachin
     [add],
   );
 
-  useEffect(
-    () => () => {
-      Object.values(current.current).flat().forEach(release);
-    },
-    [],
-  );
-
-  return { items, add, remove, retry, settle, clear, paste, drop, over };
+  return { items, lost, add, remove, retry, settle, clear, paste, drop, over };
 }
 
 export function AttachButton({ add, className = "ui-button ui-button-variant-ghost ui-button-size-icon-sm ui-icon-button" }: { readonly add: (files: Iterable<File>) => void; readonly className?: string }) {
@@ -198,11 +210,12 @@ export function AttachButton({ add, className = "ui-button ui-button-variant-gho
 
 export function PendingList({ attaching, draftKey }: { readonly attaching: Attaching; readonly draftKey?: string }) {
   const editImage = useImageEditor();
-  if (attaching.items.length === 0) {
+  if (!attaching.lost && attaching.items.length === 0) {
     return null;
   }
   return (
     <div className="composer-attachments">
+      {attaching.lost && <span role="status" className="field-err">{text("attach.lost")}</span>}
       {attaching.items.map((item) => {
         const share = item.state === "done" || item.file.size === 0 ? 1 : Math.min(1, item.received / item.file.size);
         return (

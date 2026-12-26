@@ -517,3 +517,27 @@ it("keeps a topic's saved level that the owner hides as its current value", asyn
   await submit();
   expect(send.mock.lastCall?.[5]).toBeUndefined();
 });
+
+describe("edits during delivery", () => {
+  it.each([
+    ["First then more", " then more"],
+    ["Replacement", "Replacement"],
+    ["Edited First", "Edited First"],
+  ])("keeps %s across a remount while awaiting the response", async (edited, expected) => {
+    const result = Promise.withResolvers<boolean>();
+    const send = vi.fn<Props["send"]>().mockReturnValue(result.promise);
+    const preview = vi.fn<Preview>();
+    await render(preview, send, { routing: undefined });
+    await type("First");
+    await submit();
+    await act(async () => root.render(null));
+    await render(preview, send, { routing: undefined });
+    expect(sendButton().disabled).toBe(true);
+    await type(edited);
+    await act(async () => result.resolve(true));
+    expect(field().value).toBe(expected);
+    await act(async () => root.render(null));
+    await render(preview, send, { routing: undefined });
+    expect(field().value).toBe(expected);
+  });
+});

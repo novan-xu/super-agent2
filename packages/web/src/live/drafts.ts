@@ -12,7 +12,7 @@ export type SendAttempt = z.infer<typeof SendAttempt>;
 export interface ComposerDraft {
   readonly text: string;
   readonly brainChoice?: BrainChoice | null | undefined;
-  readonly quote?: { readonly conversation?: string; readonly id: string; readonly text: string };
+  readonly quote?: { readonly conversation?: string; readonly id: string; readonly text: string } | undefined;
   readonly destination?: DraftDestination | null | undefined;
   readonly attempt?: SendAttempt | undefined;
 }
@@ -50,7 +50,11 @@ function readAll(now: number): DraftMap {
 }
 
 export function loadComposerDraft(key: string, now = Date.now()): ComposerDraft {
-  return readAll(now)[key]?.draft ?? { text: "" };
+  const draft = readAll(now)[key]?.draft;
+  if (!draft && key === "transfer") {
+    try { return { text: storage()?.getItem("transfer.draft") ?? "" }; } catch {}
+  }
+  return draft ?? { text: "" };
 }
 
 export function saveComposerDraft(key: string, draft: ComposerDraft, now = Date.now()): void {
@@ -61,6 +65,7 @@ export function saveComposerDraft(key: string, draft: ComposerDraft, now = Date.
   else all[key] = { updatedAt: now, draft };
   try {
     target.setItem(storageKey, JSON.stringify(all));
+    if (key === "transfer") target.removeItem("transfer.draft");
   } catch {}
 }
 

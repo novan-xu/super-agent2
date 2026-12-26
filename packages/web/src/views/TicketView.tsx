@@ -4,7 +4,7 @@ import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useM
 import { type DetailState, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
 import { useHiddenLevels } from "../live/features.js";
-import { loadComposerDraft, saveComposerDraft } from "../live/drafts.js";
+import { useComposerDraft } from "../live/composer.js";
 import { draftOptions, draftUnavailable, draftWithEffort, draftWithEngine, draftWithMachine, draftWithModel, initialDraft, type ReassignDraft, reassignChange, reassignMachines } from "../live/reassign.js";
 import type { LogItem } from "../live/work.js";
 import { AttachButton, PendingList, SentAttachments, useAttachments } from "../parts/Attachments.js";
@@ -662,10 +662,9 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
 
 function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[]) => Promise<boolean> }) {
   const draftKey = `ticket:${ticket}`;
-  const [draft, setDraft] = useState(() => loadComposerDraft(draftKey).text);
-  const [sending, setSending] = useState(false);
+  const { draft: { text: draft }, sending, update, begin } = useComposerDraft(draftKey);
   const field = useRef<HTMLTextAreaElement>(null);
-  const attaching = useAttachments(String(ticket));
+  const attaching = useAttachments(draftKey);
   const empty = draft.trim() === "" && attaching.items.length === 0;
 
   useLayoutEffect(() => {
@@ -676,21 +675,16 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
     }
   }, [draft]);
 
-  useEffect(() => {
-    saveComposerDraft(draftKey, { text: draft });
-  }, [draft, draftKey]);
-
   const submit = async () => {
     const message = draft.trim();
     if (empty || sending) {
       return;
     }
-    setSending(true);
+    const finish = begin();
     const attachments = await attaching.settle();
     const sent = attachments === undefined ? false : await send(message, attachments);
-    setSending(false);
+    finish(sent);
     if (sent) {
-      setDraft("");
       attaching.clear();
     }
     field.current?.focus();
@@ -722,11 +716,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
           rows={1}
           value={draft}
           aria-label={text("ticket.reply")}
-          onChange={(event) => {
-            const value = event.target.value;
-            setDraft(value);
-            saveComposerDraft(draftKey, { text: value });
-          }}
+          onChange={(event) => update({ text: event.target.value })}
           onKeyDown={keyDown}
           onPaste={attaching.paste}
         />
