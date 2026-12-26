@@ -5981,6 +5981,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — The owner hears of a paused flow the same day without a notice for every retry.
 - **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
 
+## 2026-12-25 — History search scans on a worker thread without an index (#791)
+
+- **Chosen** — Each `search_topic_history` call runs its scan on a new worker thread with a read-only connection and memory-mapped reads.
+  A record whose stored JSON does not contain the query is skipped before its fields are parsed.
+  Records with Unicode escapes and queries containing quotes, slashes, backslashes or control characters bypass this shortcut because the stored and decoded text can differ.
+  No index is added.
+- **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
+  Across 30,000 distinct synthetic records with 61.1 MB of JSON, the median of five desktop searches including worker startup was 277 ms for an absent word and 288 ms for an absent phrase containing a quote.
+  Both were below one second without increasing the database size.
+  The NAS itself was not measured.
+- **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
+  One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
+
 ## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
 
 - **Chosen** — A dated code is a ticket reference anywhere.
@@ -6015,6 +6028,31 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
 - **Why** — Probing every program that often would start many processes for no change.
 - **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.
+
+## 2026-12-25 — Waiting, leftover folders and outages do not fail a ticket (#786)
+
+- **Chosen** — When a turn ends without a valid hand-back while a command still runs in the background, the runner waits for it before it prompts, and that turn does not count towards the cap of "End hand-back retries after three idle turns".
+  The runner learns of the command from what Claude Code, Codex and dsh report: background tasks, unfinished command items and jobs.
+  One wait lasts at most two hours, after which the runner prompts, says that the command is still running and does not wait for that command again.
+  A turn that Claude Code or dsh starts itself about a finished command is part of the wait.
+- **Why** — Three prompts in a row ended workers that were only waiting.
+  The programs keep child processes while idle, such as stdio MCP servers, a search server and prewarmed shells, so a child process does not show that a command runs.
+- **Other options** — Watching the program's process tree, as the issue suggested, would wait for the full limit after most turns.
+  A command detached by the shell itself and anything Antigravity runs are not reported, and only the worker guidance covers them.
+  No limit would leave a worker with a forgotten server running for good.
+
+- **Chosen** — A folder that is in the way inside the runner's `_agent` area is renamed to `<name>.leftover-<time>` when it holds no `.git`, or only a `.git` file that points nowhere, and the ticket starts.
+  A folder that another running ticket works in, one with a `.git` of its own and one outside the area are refused, with what to do.
+  Nothing deletes the renamed folders.
+- **Why** — A leftover kept one ticket from running until somebody deleted it, and renaming loses nothing.
+- **Other options** — Deleting the leftover could destroy the only copy of unfinished work.
+
+- **Chosen** — The hub retries only the article fetch after HTTP 502, 503 or 504 or a failed connection, first after 5 seconds and then doubling up to every 5 minutes, for as long as the ticket is open.
+  The ticket shows that it is fetching the file, and it raises no silent-worker notice meanwhile.
+  A missing article fails on the first 404.
+  Other non-outage failures keep the existing short retries.
+- **Why** — The article is already written, and another worker would only write it again.
+- **Other options** — Giving up after some minutes or hours would again send a worker after a longer outage.
 
 ## 2026-12-25 — Windows cleanup judges programs by their executable (#799)
 
@@ -6111,6 +6149,39 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
 - **Why** — An hour is the interval the updater already used to accept another attempt.
 - **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
+## 2026-12-25 — Flow triggers and revisions do what the page shows (#792)
+
+This extends the decisions of 2026-11-29 on folder-event and flow-completion triggers.
+
+- **Chosen** — The hub passes a source flow's outputs as paths relative to the project root, resolved from the source flow's workstream.
+  The runner fails a run whose trigger values are invalid or lack a file that a step requires, including a run started by hand.
+- **Why** — The following flow may live in another workstream, and only the hub knows both flows.
+  A step that starts on a file with only the trigger's title produces work that looks real.
+- **Other options** — Let the runner resolve the path, which would need the source flow's workstream in every plan.
+  Keep the placeholder for runs started by hand, which hides the missing file.
+
+- **Chosen** — Confirmation refuses a flow that follows a flow the brain runs, follows a flow of another project, or needs a file the source flow does not write to a project path.
+  A followed flow cannot be handed to the brain until the following flows change their triggers.
+- **Why** — Such triggers were shown as enabled and could never do their work.
+- **Other options** — Support following a scheduled flow, which is a feature of its own.
+  Allow the change of executor and pause the following flows.
+
+- **Chosen** — A completion trigger counts source runs by when they ended, and is armed again on resume and when its source flow or outcome changes.
+- **Why** — A resume starts nothing for what ended during the pause, as already decided for folder triggers, while a source run still active at the resume is followed when it ends.
+- **Other options** — Count by when the source run started, which would lose a long run that spans the resume.
+
+- **Chosen** — A paused flow stays paused through every revision, including one with only a manual trigger.
+- **Why** — A confirmation approves the content of a flow, and only a resume should start it.
+- **Other options** — Carry the pause only when the executor changes.
+
+- **Chosen** — A schedule's instruction allows the same 20,000 characters as the prompt, and a migration restores the full prompt of schedules stored with a cut one.
+- **Why** — The page shows the whole prompt, so the whole prompt has to run.
+- **Other options** — Refuse prompts over 12,000 characters at confirmation.
+
+- **Chosen** — A one-time trigger whose time passed during a pause is marked as completed on resume, with a notice asking for a new time.
+- **Why** — Running at once would surprise the owner at a time they did not choose.
+- **Other options** — Refuse the resume until a new time is confirmed.
 
 ## 2026-12-26 — Model and machine chat choices at the owner's request (#806)
 

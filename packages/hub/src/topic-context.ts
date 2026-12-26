@@ -1,6 +1,8 @@
+import { join } from "node:path";
 import { type HistoryItem, openTicketStates, seedBoardArchiveDays, ticketReference, TopicBoardEntry, type TopicSeed, type TurnOutcome } from "@super-agent2/protocol";
 import { z } from "zod";
-import type { HubDatabase } from "./database.js";
+import { databaseFileName, type HubDatabase } from "./database.js";
+import { scanOffThread } from "./history-search.js";
 import { historyLookupTools } from "./topic-tools.js";
 
 const BoardRow = TopicBoardEntry.extend({ revision: z.number().int(), recent: z.number(), shell: z.number() });
@@ -26,7 +28,7 @@ function itemText(item: HistoryItem): string {
   return item.text || (item.kind === "owner" ? item.attachments.map((attachment) => attachment.name).join(", ") : "");
 }
 
-export function createTopicContext({ connection }: HubDatabase, itemOf: (row: unknown) => HistoryItem, resolve: (topic: string) => string) {
+export function createTopicContext({ connection, dataDir }: HubDatabase, itemOf: (row: unknown) => HistoryItem, resolve: (topic: string) => string) {
   const selectBoard = connection.prepare(
     `SELECT id, title, repository, topic_state AS state, board_status AS status, merged_into AS mergedInto, board_revision AS revision,
       topic_state = 'active' OR coalesce(archived_at, 0) >= ? AS recent,
@@ -72,11 +74,10 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
     `SELECT * FROM conversation_entries WHERE conversation_id = ? AND stream_seq < ? AND ${outsideMachines} ORDER BY stream_seq DESC LIMIT ?`,
   );
   const searchable = ["text", "name", "input", "output", "title.en", "title.zh", "report.en", "report.zh", "attachments"].map((field) => `coalesce(json_extract(body, '$.${field}'), '')`).join(" || char(10) || ");
-  const selectMatches = connection.prepare(
-    `SELECT * FROM conversation_entries WHERE stream_seq < ? AND ${outsideMachines} AND (? IS NULL OR conversation_id = ?)
+  const selectMatches = `SELECT * FROM conversation_entries WHERE stream_seq < ? AND ${outsideMachines} AND (? IS NULL OR conversation_id = ?)
+      AND (? IS NULL OR instr(lower(body), lower(?)) > 0 OR instr(body, '\\u') > 0)
       AND (kind <> 'tool' OR coalesce(json_extract(body, '$.name'), '') NOT IN (SELECT value FROM json_each(?)))
-      AND instr(lower(${searchable}), lower(?)) > 0 ORDER BY stream_seq DESC LIMIT ?`,
-  );
+      AND instr(lower(${searchable}), lower(?)) > 0 ORDER BY stream_seq DESC LIMIT ?`;
   const excludedTools = JSON.stringify(historyLookupTools.flatMap((name) => [name, `mcp__hub__${name}`]));
 
   const turnSummary = (turn: string, outcome: string) => {
@@ -186,9 +187,11 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
       return row === undefined ? undefined : { id, item: itemOf(row) };
     },
     recent: (topic: string, before: number, limit: number) => references(selectRecent.all(resolve(topic), before, limit + 1), limit),
-    search: (query: string, topic: string | null, before: number, limit: number) => {
+    search: async (query: string, topic: string | null, before: number, limit: number) => {
       const id = topic === null ? null : resolve(topic);
-      return references(selectMatches.all(before, id, id, excludedTools, query, limit + 1), limit);
+      const storedVerbatim = /[\u0000-\u001f"\\/]/u.test(query) ? null : query;
+      const parameters = [before, id, id, storedVerbatim, storedVerbatim, excludedTools, query, limit + 1];
+      return references(await scanOffThread({ filename: join(dataDir, databaseFileName), sql: selectMatches, parameters }), limit);
     },
   };
 }

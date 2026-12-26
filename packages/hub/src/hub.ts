@@ -55,7 +55,7 @@ import { createStartDefaults, type StartDefaults, type SubscriptionAdjustment } 
 import { createWorkService, deliveredText, type WorkService } from "./work.js";
 import { createTicketFiles } from "./files.js";
 import { createTaskTransfer } from "./transfer.js";
-import { isAgentWringWriting } from "./agent-wring.js";
+import { type ArticleWait, isAgentWringWriting } from "./agent-wring.js";
 import { createTaskTickets, type LocalInstallation, type TaskTickets } from "./task-tickets.js";
 import { createWorkerQuestions } from "./worker-questions.js";
 import { createSchedules, type Schedules } from "./schedules.js";
@@ -83,7 +83,7 @@ import { createProjectRepositories, type ProjectRepositories } from "./project-r
 import { createRepositoryAccounts, type RepositoryAccounts } from "./repositories.js";
 import { contributorOccupant, createContributorWaves } from "./contributor.js";
 import { describeMove, type RepositoryMove } from "./repository-moves.js";
-import { createLocalProjects, declaredOn, type LocalProjects, projectWatchPath } from "./local-projects.js";
+import { createLocalProjects, declaredOn, lastDeclared, type LocalProjects, projectOutputPath, projectWatchPath } from "./local-projects.js";
 import { bgeSmallZh, modelScorer } from "@super-agent2/routing";
 import type { ModelLoader } from "./topic-routing.js";
 import { createSettings, type Settings } from "./settings.js";
@@ -122,6 +122,7 @@ export interface HubOptions {
   readonly verificationTicker?: Ticker;
   readonly workTicker?: Ticker;
   readonly workSchedule?: (drain: () => void) => void;
+  readonly articleWait?: ArticleWait;
   readonly scheduleTicker?: Ticker;
   readonly todoReminderTicker?: Ticker;
   readonly tickTickTicker?: Ticker;
@@ -383,12 +384,18 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       write: (entry, topic, title, revision, changes, prompt) => conversations.writePromptNotice(entry, topic, text("flows.completionNotice", { title, revision, changes }), prompt, "hub"),
       publish: (entry) => conversations.publishPromptNotice(entry),
     },
-    confirmed: (flow, definition) => {
+    confirmed: (flow, definition, previous) => {
+      const paused = schedules?.status(flow.id)?.state === "paused" || flowTriggers?.paused(flow.id) === true;
       const fields = scheduleOfDefinition(definition, flow.project);
       if (fields !== undefined) {
+        const followers = previous !== undefined && isBrainFlow(previous.graph) ? [] : flowTriggers?.followers(flow.id) ?? [];
+        if (followers.length > 0) {
+          const message = `The brain cannot run this flow while other flows start after it: ${followers.map((title) => JSON.stringify(title)).join(", ")}. Change their triggers first.`;
+          throw new FlowRefused(message, "invalid", [{ rule: "brain-flow", message }]);
+        }
         const existed = schedules.exists(flow.id);
         try {
-          schedules.apply(flow.id, fields, flow.topic);
+          schedules.apply(flow.id, fields, flow.topic, paused);
         } catch (error) {
           if (error instanceof ScheduleRefused) throw new FlowRefused(error.message, "invalid", [{ rule: "brain-flow", message: error.message }]);
           throw error;
@@ -401,7 +408,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         }
       } else {
         schedules?.remove(flow.id);
-        flowTriggers?.sync(flow.id, definition);
+        flowTriggers?.sync(flow.id, definition, { previous, paused });
       }
       queueMicrotask(() => schedules?.changed());
     },
@@ -425,6 +432,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     database, clock, flows, tickets, machines: () => runners.statuses(),
     history: (flow) => flowProposals?.history(flow) ?? "{}",
     modules: (definition) => moduleLibrary?.bundles(definition) ?? [],
+    outputPath: (project, workstream, path) => {
+      const found = localProjects.active(project);
+      return projectOutputPath(found === undefined ? undefined : lastDeclared(found, runners.statuses()), workstream, path);
+    },
     message: (ticket, body, turn) => {
       const outcome = work?.message(ticket, body, "owner", [], turn);
       return outcome === undefined ? { ok: false, reason: "No worker can be reached." } : outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
@@ -434,12 +445,16 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const proposals = flowProposals;
   flowTriggers = createFlowTriggers({
     database, clock, runs: () => flowRuns, definition: (id) => flows.confirmed(id)?.definition,
+    latest: (id) => {
+      const found = flows.get(id);
+      return found === undefined ? undefined : flows.revision(id, found.confirmedRevision ?? found.latestRevision)?.definition;
+    },
     notice: (flow, notice) => {
       const found = flows.get(flow);
       if (found === undefined || conversations === undefined) return;
       const id = newId();
-      conversations.writePromptNotice(id, flows.topicOf(flow), notice.kind === "skipped"
-        ? text("flows.trigger.skipped", { flow: found.title, trigger: notice.trigger })
+      conversations.writePromptNotice(id, flows.topicOf(flow), notice.kind !== "refused"
+        ? text(`flows.trigger.${notice.kind}`, { flow: found.title, trigger: notice.trigger })
         : text("flows.trigger.refused", { flow: found.title, trigger: notice.trigger, reason: notice.reason }));
       conversations.publishPromptNotice(id);
     },
@@ -647,6 +662,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         ...(config.workerSilenceMinutes === undefined ? {} : { silenceMinutes: config.workerSilenceMinutes }),
         ...(options.localInstallation === undefined ? {} : { pauseLocalWork: () => taskTickets?.pausesLocalWork() === true }),
         schedule: options.workSchedule ?? scheduleWorkDrain,
+        ...(options.articleWait === undefined ? {} : { articleWait: options.articleWait }),
         log: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
         tell: told.tell,
         deliver: told.deliver,

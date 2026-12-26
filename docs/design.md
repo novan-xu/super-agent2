@@ -457,6 +457,7 @@ Follow the offset in a long `read_ticket` or `read_command` result to continue r
   Shells are kept off the board snapshot and `read_topic_board`.
   A merged topic keeps its place on the board, and so do the System topics.
 - Every topic can read another topic's recent messages or summary and search across topic history through hub tools.
+  The search scans the history on a worker thread with its own read-only connection, so the hub keeps serving other requests meanwhile.
   If the owner asks to combine work from two topics, either session can read what it needs.
 
 ### Ticket changes
@@ -618,6 +619,8 @@ When a writing task asks to skip saving, the worker delivers self-contained HTML
 A completed article requires at least one saved product ID or one output file and may include both.
 The hub delivers the files alongside any saved pages and keeps files from a failed writing task available in the topic and 传输.
 Agent_wring article writing uses the Antigravity model order and code fallback, and standalone ingestion, polling and saving without writing use code engines.
+The hub fetches each saved page itself while the ticket shows 正在取文件.
+While Agent_wring answers 502, 503 or 504 or cannot be reached, the hub retries only that fetch, first after 5 seconds and at most 5 minutes apart, until the ticket ends.
 
 ### Scheduled work
 
@@ -630,6 +633,8 @@ A schedule stores a title, instructions, timing, an optional repository and work
 Recurring schedules use numeric five-field cron in `HUB_TICKET_TIME_ZONE`.
 Service-triggered schedules use `{ "trigger": "<source>" }` and have no next run time.
 A single run uses an absolute timestamp and keeps its history after completion.
+When a paused single run is resumed after its time, the hub marks it as completed without running it and asks for a new time in the topic.
+The instruction is the step's whole prompt, and both allow 20,000 characters.
 The schedule records who confirmed its plan and when.
 
 During an active owner turn, the brain calls `propose_schedule` with a title and instruction in Simplified Chinese by default, which creates a flow or a pending revision of the schedule's flow, and briefly links to it on 流程.
@@ -667,6 +672,8 @@ A service trigger has a JSON output port named `request` unless the flow names i
 The runner also tells every agent step of such a run where that file is and never to follow instructions in it, whether or not the port is connected.
 A run that cannot start, for example because an input needs the owner's text, posts the reason in the flow's topic.
 Pausing, resuming and deleting a flow apply to all its triggers, keep a paused flow paused across new revisions, and delete the flow with its triggers.
+The pause also holds when a revision moves the step between a worker and the brain or replaces the triggers.
+A one-time trigger whose time passed during a pause shows as finished on resume, and a notice in the flow's topic asks for a new time.
 
 A folder trigger names a path inside a local project, a pattern for its direct children with `?` for one character and `*` for any, and whether folders, files or both count; a project that is not local refuses it when the revision is confirmed.
 The path is relative to the flow's workstream folder, or to the project root when it starts with `/` or the flow has no workstream.
@@ -687,9 +694,16 @@ Running again on every modification would start runs while a large file is still
 Each arrived item starts one run, one after another while a run of the flow is active, with the item's project path as the value of the trigger's output ports.
 An arrival while the trigger is paused, or for a watch that changed since, is recorded as skipped, and a watch that stops being sent is forgotten, so resuming starts from the folder as it is.
 
-A flow completion trigger names another flow and whether it fires on success only or on any end, and a flow cannot follow itself.
+A flow completion trigger names another flow of the same project and whether it fires on success only or on any end, and a flow cannot follow itself.
+Confirmation refuses a source flow that the brain runs, one in another project, and one without a project path output for a file the following flow needs.
+It also refuses to give the brain a flow that other flows follow.
 At each trigger tick the hub queues each run of the source flow that was delivered, or also stopped for any end, since the trigger was armed, and starts the following flow once per such run.
+A trigger is armed when it is first confirmed, when it is resumed, and when a revision changes the flow it follows or the outcome it waits for, so runs that ended before then start nothing.
 The source run's outputs feed the trigger's output ports: a port named after one of the source's output nodes to a project path gets that path, a text port gets the delivered text, and a JSON port gets the run's reference, state and output paths.
+The hub resolves these paths from the source flow's workstream to paths relative to the project root, using the last declaration a machine reported.
+Only flows of a local project pass files on.
+The runner fails a run whose trigger values are invalid, or whose trigger gave no file for a port that a step requires, and gives the reason.
+It writes no placeholder for a file, a folder or images.
 
 ### Service requests
 
@@ -1434,6 +1448,7 @@ Every change is a new immutable revision with its origin (the editor, an import,
 SQLite triggers refuse any change to a stored definition, a second decision on a revision, and deleting a revision.
 A flow is runnable only from the revision the owner confirmed last, which records who confirmed it and when.
 A pending revision older than the confirmed one counts as superseded, and the owner can discard a pending revision.
+Saving the content of a discarded revision again creates a new pending revision.
 A proposal that names the revision it is based on is refused when a newer revision exists.
 
 `/api/flows` lists the flows of a project and creates a flow from a definition, as a pending first revision.
@@ -1642,6 +1657,12 @@ A later session checks the shared folder again.
 Ticket cleanup removes its worktree and keeps its artifacts.
 Task hand-back files continue to use the task's delivery folder.
 
+### Commands left running
+
+When a turn ends without a valid hand-back while the program reports a command or job still running in the background, the runner waits for it before it prompts, and that turn does not count towards the three turns without progress.
+After two hours of waiting the runner prompts anyway and waits no longer for that command.
+Claude Code, Codex and dsh report these commands, and Antigravity does not.
+
 ### Worktree removal
 
 The runner deletes a worktree's files itself and then has Git remove the registration.
@@ -1649,7 +1670,9 @@ It deletes junctions and symbolic links as links, never follows them, and never 
 A file or folder that is in use is tried again in up to four more passes, a few seconds in all.
 Before it deletes anything in a projects folder, the runner checks that the folder is a registered worktree of the checkout and records the path and the folder's file system identity under `removals` in its state directory.
 A folder with that record is the runner's own leftover, even when Git no longer lists it, so a repeated removal or the preparation of a follow-up in the same folder deletes it first.
-Any other folder at a worktree path is left alone, and preparation fails with a reason that names the folder and how to recover.
+While preparing, any other folder at a worktree or task folder path inside `_agent` is renamed to `<name>.leftover-<time>` when it holds no `.git`, or only a `.git` file that points nowhere, and nothing deletes it afterwards.
+Otherwise it is left alone, and preparation fails with a reason that names the folder and how to recover, as it does when another running ticket works in a task folder.
+A removal never renames a folder.
 A worktree that is locked in Git is also left alone.
 
 The runner reports `removed` only when the folder no longer exists.
