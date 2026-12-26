@@ -2266,7 +2266,8 @@ Each entry says what was chosen, why, and what the other options were, so it can
   there is still no limit after which anything is decided or failed, and still nothing is decided from time; the time only decides when the brain is asked to look, and the look decides, as "What a failure is, and what counts as a guided round" still says: a pipeline that never reports is not a failure, and is not counted as one.
 - **Why:** The owner's decision: far beyond the baseline the brain should look at what the problem is without interrupting anyone, and step in only when the look finds one.
   The system's first priority is unattended automation, so a pipeline that never reports (an agent that is off, a step that hangs, a stuck queue, a webhook that never arrived) must not leave a ticket verifying for days with nobody told, and no cap or fixed limit may turn a slow pipeline into a failure.
-- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap); also covering a pipeline that finished not green (`killed`, `blocked`, `declined`), which has ended rather than run long and stays out of this change; also covering a hub that cannot read Woodpecker at all, which the ticket already shows as waiting for Woodpecker.
+- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap).
+  Pipelines that ended without going green and a Woodpecker the hub cannot read were left out here; "Telling the brain about every wait that does not end" (2026-12-25) covers them.
 
 ## 2026-11-17 — What is usual for a repository
 
@@ -5932,3 +5933,18 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — Telling the brain about every wait that does not end
+
+- **Chosen:** Every wait that keeps a ticket verifying is told to the brain with the threshold and doubling of the pipeline overrun notice, counted from the first check that found the wait, for that hand-in and head.
+  A change of cause does not restart the count, and seeing the pipeline run or queued again ends it.
+  A repository check uses the first-time allowance, and its earlier single notice is folded into this one.
+  A `blocked` or `declined` pipeline is told at once, and `guide_ticket` accepts any ticket whose pipeline stopped without going green; that round counts like any other.
+  The ticket stays verifying, so approving or restarting the pipeline still merges it.
+  Returns that count as no guided round are counted by kind, and the brain is told from the third in a row; this includes conflicts, wave returns and instruction-file returns besides stale bases and screenshots.
+  Screenshot returns are counted together whatever exactly was wrong with them.
+  A closing hand-in's base is compared before CI is read, and at every check while CI runs.
+  This replaces the exception in "Telling the brain when a pipeline runs far beyond the usual" (2026-11-17).
+- **Why:** The owner's requirements: no ticket sits in `verifying` for long without the brain being told why, a blocked or declined pipeline is reported at once and can be acted on, repeated uncounted returns are reported, and waiting time alone never fails a ticket.
+  A system review found three days of silence behind a blocked pipeline, a refused connection and a 401, and six restarts of closing work with no notice.
+- **Other options:** Turning `blocked` and `declined` into failures, which would report them through the failure loop but could stop a ticket at the round cap and belongs to the judgement of red and green; counting each cause's wait separately, which a flapping error would never reach; counting returns as guided rounds, which the owner's design excludes; counting screenshot returns only when the wording of the problem repeats.
