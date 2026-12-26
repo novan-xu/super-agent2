@@ -6144,3 +6144,23 @@ This extends the decisions of 2026-11-29 on folder-event and flow-completion tri
 - **Chosen** — A one-time trigger whose time passed during a pause is marked as completed on resume, with a notice asking for a new time.
 - **Why** — Running at once would surprise the owner at a time they did not choose.
 - **Other options** — Refuse the resume until a new time is confirmed.
+
+## 2026-12-26 — Model and machine chat choices at the owner's request (#806)
+
+- **Chosen** — The brain can change a provider's default for future turns, choose a model when sending a message and switch a machine chat's program on the same terms as the page.
+  The settings reply explains when a default takes effect, and `read_hub_state` lists machine chat IDs and available programs.
+- **Why** — The owner wants to make these changes from a conversation and the brain needs a reliable way to identify the chat and its programs.
+  A relayed message still grants no authority to make another change.
+- **Other options** — Keep these choices on the page or ask the owner to supply the machine chat ID and program.
+
+## 2026-12-26 — Brain program updates run beside turns (#790)
+
+- **Chosen** — The version check and the install run in the background, and renaming a link activates each install without any pause in scheduling.
+  This replaces the queueing of new turns in the 2026-11-18 entry on brain program updates.
+  Running programs keep their install folder.
+  The brain removes folders that no link uses only when it starts, and applies the image version floor then, before it starts any program.
+- **Why** — The owner requires that checking and downloading never stop topics from starting turns, and the pause also delayed restart continuations after each deployment.
+  Every turn opens its own program process and an install never changes another install's files, so the switch needs no quiet moment.
+  A restart ends every program of the brain's container, which makes it the one point where an unlinked folder is certainly unused.
+- **Other options** — Pausing for the switch alone would wait for running turns, up to the longest of them, to protect files the switch does not touch.
+  Tracking which processes use a folder while the brain runs would free disk space sooner but cannot see the processes that programs start themselves.
