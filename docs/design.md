@@ -1620,9 +1620,16 @@ The runner reserves all slots during cleanup, defers incoming work and waits for
 Android never runs cleanup.
 
 The platform list in `packages/runner/src/cleanup-targets.ts` limits removal to known package and build caches, browser caches, disposable signing clones, Lark update staging, aged logs and temporary files, and retired runner folders.
-The runner checks processes and open paths with macOS lsof, respects Windows deletion failures, rejects linked roots and ancestors and never follows directory links when removing trees.
+The runner rejects linked roots and ancestors and never follows directory links when removing trees.
+On macOS it matches each target's tool names against the process list and takes open paths from lsof.
+On Windows a target is in use only when its own program runs, judged by the executable name.
+For an interpreter such as node, Python or Java, the script, module or main class it runs counts instead, so a mere word in a command line never does.
+A cache folder also stays while a program runs from inside it or an interpreter was given a path into it.
+Codex keeps running all day in its desktop application, so on Windows each old session is checked by opening it for exclusive access, and only a session that another handle holds stays.
+Other Windows cache files get the same check.
+The runner log names the process or open file behind every target skipped as busy or open.
 It prunes uv weekly and cleans its cache under space pressure.
-Playwright browsers must be unused for 14 days, Codex session logs older than 30 days, and temporary entries older than seven days.
+Playwright browsers must be unused for 14 days, Codex session logs, compressed or not, older than 30 days, and temporary entries older than seven days.
 Only recognized runner scratch names and Windows temporary files ending in `.tmp` qualify in the temporary directory.
 Before removing an `_agent` folder, the runner requires confirmation for this run that the machine worked on the ticket and all tickets sharing the folder have finished.
 Git must recognize the worktree, and it must be unlocked and without local changes.
