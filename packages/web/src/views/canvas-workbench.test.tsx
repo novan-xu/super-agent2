@@ -131,7 +131,7 @@ describe("workbench canvas", () => {
   });
 
   it("counts exactly what waits for the owner, and shows no waiting list when nothing does", () => {
-    const show = (waiting: typeof initialWaiting) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} waiting={waiting} />);
+    const show = (waiting: typeof initialWaiting) => renderToStaticMarkup(<TestBoard {...props} tickets={[]} waiting={waiting} />);
     expect(show(initialWaiting)).not.toContain("wb-owner");
     expect(show({ ...initialWaiting, known: true })).not.toContain("wb-owner");
     const html = show({ ...initialWaiting, known: true, cards: [holdCard("a1"), holdCard("b2", { at: 2000 })] });
