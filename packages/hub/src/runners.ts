@@ -25,7 +25,7 @@ import {
   type FetchAttachment,
   type LocalProjectTarget,
   type FlowArrival,
-  type FlowWatch,
+  type SetFlowWatches,
   type LocalProjectChangeRequest,
   type ProjectChangeResult,
   type ScaffoldResult,
@@ -78,7 +78,7 @@ export interface Runners {
   setAllowanceMode(machine: string, mode: Machine["allowanceMode"]): boolean;
   setStorage(machine: string, storage: StorageSettings): boolean;
   setLocalProjects(source: (machine: string) => LocalProjectTarget[]): void;
-  setFlowWatches(source: (machine: string) => FlowWatch[], arrived: (machine: string, arrival: FlowArrival) => void): void;
+  setFlowWatches(source: (machine: string) => FlowWatchList, arrived: (machine: string, arrival: FlowArrival) => boolean): void;
   flowWatchesChanged(): void;
   scaffold(machine: string, project: ScaffoldTarget): Promise<ScaffoldResult | undefined>;
   changeProject(machine: string, project: LocalProjectTarget, change: LocalProjectChangeRequest): Promise<ProjectChangeResult | undefined>;
@@ -94,6 +94,8 @@ export interface Runners {
   subscribe(listener: () => void): () => void;
   close(): void;
 }
+
+export type FlowWatchList = Omit<SetFlowWatches, "type">;
 
 export interface RunnersOptions {
   readonly machines: MachineStore;
@@ -112,6 +114,7 @@ interface Link {
   readonly machine: Machine;
   readonly connection: RunnerConnection;
   report: MachineReport | undefined;
+  watches?: string;
   readonly load: ReturnType<typeof monitorMachineLoad>;
 }
 
@@ -128,8 +131,8 @@ export function createRunners(options: RunnersOptions): Runners {
   let localProjects: ((machine: string) => LocalProjectTarget[]) | undefined;
   const scaffolds = new Map<string, { name: string; finish: (result?: ScaffoldResult) => void }>();
   const changes = new Map<string, { name: string; finish: (result?: ProjectChangeResult) => void }>();
-  let flowWatches: ((machine: string) => FlowWatch[]) | undefined;
-  let arrivals: ((machine: string, arrival: FlowArrival) => void) | undefined;
+  let flowWatches: ((machine: string) => FlowWatchList) | undefined;
+  let arrivals: ((machine: string, arrival: FlowArrival) => boolean) | undefined;
   const sendStorage = (link: Link, settings: StorageSettings) => {
     const storage = link.report?.storage;
     if (!storage) return;
@@ -145,9 +148,20 @@ export function createRunners(options: RunnersOptions): Runners {
   const unsupportedLocation = (name: string, repository: string) =>
     links.get(name)?.report?.storage?.repositoryLocations === undefined &&
     repositoryLocation(machines.active(name)?.storage ?? {}, repository) !== undefined;
+  const sendWatches = (link: Link) => {
+    if (flowWatches === undefined || link.report?.localProjects === undefined) return;
+    const message: HubToRunner = { type: "flow.watches", ...flowWatches(link.machine.name) };
+    const text = JSON.stringify(message);
+    if (link.watches === text) return;
+    link.watches = text;
+    link.connection.send(message);
+  };
+  const flowWatchesChanged = () => {
+    for (const link of links.values()) sendWatches(link);
+  };
   const sendProjects = (link: Link) => {
     if (localProjects !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "projects.set", projects: localProjects(link.machine.name) });
-    if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
+    sendWatches(link);
   };
   const tellWork = (body: (link: WorkLink) => void) => {
     if (work === undefined) {
@@ -399,11 +413,7 @@ export function createRunners(options: RunnersOptions): Runners {
       arrivals = arrived;
       for (const link of links.values()) sendProjects(link);
     },
-    flowWatchesChanged: () => {
-      for (const link of links.values()) {
-        if (flowWatches !== undefined && link.report?.localProjects !== undefined) link.connection.send({ type: "flow.watches", watches: flowWatches(link.machine.name) });
-      }
-    },
+    flowWatchesChanged,
     setAllowanceMode: (name, mode) => {
       if (!machines.setAllowanceMode(name, mode)) return false;
       if (mode === "off") stopAllowances(name);
@@ -461,6 +471,7 @@ export function createRunners(options: RunnersOptions): Runners {
             const previous = (link.report ?? previousReport)?.storage?.cleanup;
             const request = cleanup?.running;
             const sendFolders = request !== undefined && link.report?.storage?.cleanup?.running !== request;
+            const declarationsChanged = JSON.stringify(report.localProjects ?? []) !== JSON.stringify(link.report?.localProjects ?? []);
             link.report = report;
             machines.seen(machine.name, report);
             if (message.type === "report" && message.refreshId !== undefined) {
@@ -474,6 +485,7 @@ export function createRunners(options: RunnersOptions): Runners {
               sendAutoUpdate(link);
               sendProjects(link);
             }
+            if (declarationsChanged) flowWatchesChanged();
             if (report.platform === "darwin" || report.platform === "win32") {
               if (sendFolders && options.retiredFolders) {
                 connection.send({ type: "storage.retired", run: request, tickets: options.retiredFolders(machine.name) });
@@ -530,7 +542,7 @@ export function createRunners(options: RunnersOptions): Runners {
             return;
           }
           if (message.type === "flow.arrival") {
-            arrivals?.(machine.name, message);
+            if (arrivals?.(machine.name, message)) connection.send({ type: "flow.arrival.ack", key: message.key, item: message.item });
             return;
           }
           tellWork((bound) => bound.attachment?.(machine.name, message));
