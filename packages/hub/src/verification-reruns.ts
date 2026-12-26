@@ -62,7 +62,8 @@ export function passedWorkflows(pipeline: Pipeline): string[] {
 }
 
 export function pipelineEnded(pipeline: Pipeline): boolean {
-  return pipelineNeedsDecision(pipeline.status) || (!runningStates.has(pipeline.status) && !pipeline.workflows.some((workflow) => runningStates.has(workflow.state)));
+  return pipelineNeedsDecision(pipeline.status) || failedStates.has(pipeline.status)
+    || (!runningStates.has(pipeline.status) && !pipeline.workflows.some((workflow) => runningStates.has(workflow.state)));
 }
 
 export function onlyFailedDecide(pipeline: Pipeline, passed: readonly string[]): Pipeline {

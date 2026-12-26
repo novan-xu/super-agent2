@@ -25,6 +25,7 @@ These rules apply to everyone working in the repository.
 - Every repository has one command that runs every check, for example `pnpm check`, `make check` or `just check`.
 - It runs the type or static checks, the tests, the build, the zero-comment check, the sentence-per-line check, and any other static check the project needs.
 - The same command runs locally and in CI.
+- It runs every step whose prerequisites passed and ends with a summary, so that one run shows all problems.
 - Run it before opening a pull request.
 - It exits with a non-zero code when anything fails, and names the file and line where it can.
 

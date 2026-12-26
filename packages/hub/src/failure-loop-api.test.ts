@@ -260,7 +260,7 @@ describe("the failure loop, unattended", () => {
     expect(told?.prompt).toContain("FAIL src/greet.test.ts: expected hello, got hi");
     expect(told?.prompt).toMatch(/\[the first \d+ of \d+ characters are cut; this is the end, where the failure is\]/);
     expect(told?.prompt).toContain("Your guidance starts round 1");
-    expect(told?.prompt).toContain("In guide_ticket, quote the key error, explain its cause");
+    expect(told?.prompt).toContain("In guide_ticket, give the worker one set of changes that covers all of them");
     expect(told?.prompt).toContain("keep the checks intact");
 
     const guided = await callBrainTool(running, "guide_ticket", { ticket: ticket.code, guidance: guidance(1) }, conversation);

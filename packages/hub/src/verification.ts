@@ -8,6 +8,7 @@ import {
   type ClosedChainIssue,
   deploymentFile,
   type FailedStep,
+  failureExcerpt,
   GeneratedText,
   mergedIssueNumbers,
   openIssueNumbers,
@@ -35,7 +36,7 @@ import { createFollowUpRecords } from "./follow-ups.js";
 import { createGitHubApi, type ChangedFile, type Fetch, ForgeError, type GitHubApi, type MergeMethod, type MergeMethods, type PullRequestState } from "./github-api.js";
 import { type FailureReport, rerunAdvice } from "./failure-loop.js";
 import { createPipelineTimes, durationChinese, durationWords, defaultFirstAllowanceMinutes, noticesDue, overrunFactor, thresholdOf, usualMinimum } from "./pipeline-times.js";
-import { decisionReport, tail } from "./reports.js";
+import { decisionReport } from "./reports.js";
 import type { TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { invalidUiConfig, screenshotProblem, touchesUi, uiPaths } from "./ui-verification.js";
@@ -137,7 +138,7 @@ export type FailedAt = FailedStep & { readonly stepId: number | null };
 
 export type Evidence =
   | { readonly kind: "green"; readonly workflows: readonly VerifiedWorkflow[] }
-  | { readonly kind: "red"; readonly workflows: readonly VerifiedWorkflow[]; readonly failed: readonly FailedAt[]; readonly reason: string }
+  | { readonly kind: "red"; readonly workflows: readonly VerifiedWorkflow[]; readonly failed: readonly FailedAt[]; readonly skipped: readonly string[]; readonly reason: string }
   | { readonly kind: "waiting"; readonly wait: VerificationWait; readonly workflows: readonly VerifiedWorkflow[]; readonly reason: string };
 
 export function workflowName(path: string): string {
@@ -196,7 +197,8 @@ export function judge(head: string, expected: readonly string[], pipeline: Pipel
     return { kind: "waiting", wait: "pipeline", workflows: [], reason: `Pipeline #${pipeline.number} ran commit ${short(pipeline.commit)}, not the head ${short(head)}` };
   }
   const failed = pipeline.workflows.filter((workflow) => failedStates.has(workflow.state));
-  if (failed.length > 0 || failedStates.has(pipeline.status)) {
+  const unfinished = pipeline.workflows.filter((workflow) => runningStates.has(workflow.state));
+  if (failedStates.has(pipeline.status) || (failed.length > 0 && (unfinished.length === 0 || pipelineNeedsDecision(pipeline.status)))) {
     const steps = failed.flatMap((workflow): FailedAt[] => {
       const broken = workflow.steps.filter((step) => failedStates.has(step.state));
       return broken.length === 0
@@ -210,7 +212,10 @@ export function judge(head: string, expected: readonly string[], pipeline: Pipel
       const name = step.workflow === "" ? "the pipeline" : step.step === "" ? `workflow ${step.workflow}` : `workflow ${step.workflow}, step ${step.step}`;
       return `${name}${state === "killed" ? " was killed" : step.step === "" ? ` ${state}` : ""}${step.exitCode === null ? "" : ` (exit code ${step.exitCode})`}`;
     });
-    return { kind: "red", workflows, failed: listed, reason: `Pipeline #${pipeline.number} on ${short(head)} failed: ${said.join("; ")}${pipeline.errors === null ? "" : `. Errors: ${pipeline.errors}`}` };
+    const skipped = pipeline.workflows.flatMap((workflow) => workflow.state === "skipped"
+      ? [`workflow ${workflow.name}`]
+      : workflow.steps.filter((step) => step.state === "skipped").map((step) => `workflow ${workflow.name}, step ${step.name}`));
+    return { kind: "red", workflows, failed: listed, skipped, reason: `Pipeline #${pipeline.number} on ${short(head)} failed: ${said.join("; ")}${pipeline.errors === null ? "" : `. Errors: ${pipeline.errors}`}` };
   }
   if (pipelineNeedsDecision(pipeline.status)) {
     const ended = pipeline.status === "blocked" ? "is blocked until somebody approves it in Woodpecker" : "was declined in Woodpecker and will not run";
@@ -223,9 +228,9 @@ export function judge(head: string, expected: readonly string[], pipeline: Pipel
   if (pipeline.workflows.length === 0) {
     return { kind: "waiting", wait: runningStates.has(pipeline.status) ? "workflows" : "halted", workflows, reason: `Pipeline #${pipeline.number} on ${short(head)} has no workflow yet (${pipeline.status})` };
   }
-  const unfinished = pipeline.workflows.filter((workflow) => runningStates.has(workflow.state));
   if (unfinished.length > 0 || runningStates.has(pipeline.status)) {
-    return { kind: "waiting", wait: "workflows", workflows, reason: `Pipeline #${pipeline.number} on ${short(head)} is ${pipeline.status}` };
+    const known = failed.length === 0 ? "" : `. Already failed: ${failed.map((workflow) => `workflow ${workflow.name}`).join(", ")}. Every failure is reported together once the other workflows end`;
+    return { kind: "waiting", wait: "workflows", workflows, reason: `Pipeline #${pipeline.number} on ${short(head)} is ${pipeline.status}${known}` };
   }
   const notGreen = pipeline.workflows.filter((workflow) => workflow.state !== "success");
   if (notGreen.length > 0 || pipeline.status !== "success") {
@@ -253,6 +258,7 @@ type Outcome = { readonly kind: "none"; readonly reason: string; readonly filter
   readonly pipeline: VerifiedPipeline;
   readonly workflows: readonly VerifiedWorkflow[];
   readonly failed: readonly FailedStep[];
+  readonly skipped: readonly string[];
   readonly logs: readonly StepLog[];
   readonly reason: string;
 } | { readonly kind: "waiting"; readonly wait: VerificationWait; readonly reason: string; readonly pipeline: VerifiedPipeline | null; readonly workflows: readonly VerifiedWorkflow[]; readonly detail?: Pipeline };
@@ -487,7 +493,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       `Pull request #${ticket.pullRequest ?? 0} in ${ticket.repository ?? ""}${row.head === null ? "" : `, head ${row.head}`}, branch ${ticket.branch ?? "(none)"}.`,
       `What holds it (${kind}): ${row.reason ?? "no reason was recorded"}`,
       ...(kind === "check" && ticket.repository !== null ? checkContext(ticket.repository, id) : []),
-      "Nothing is decided from the time: the ticket stays verifying, nothing failed and no guided round is counted. The hub keeps checking and goes on by its rules as soon as the cause is gone.",
+      "Nothing is decided from the time: the ticket stays verifying and no guided round is counted. The hub keeps checking and goes on by its rules as soon as the cause is gone.",
       `Find the cause and use the smallest fix. A sign-in, setting or outage that you cannot repair is for the owner.${kind === "halted" && pipelineNeedsDecision(ticket.verification?.pipeline?.status) ? " Ask the owner about approval or call guide_ticket if the worker needs to make a change." : ""} Use merge_ticket only if the owner asks to skip the rules, and stop_ticket if the work cannot be done.`,
       "Tell the owner briefly in Chinese what it waits for.",
       `If it still waits, the hub tells you again at ${durationWords(threshold * 2 ** due)} of waiting.`,
@@ -557,6 +563,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       return;
     }
     save(ticket.id, { notice_key: key, notice_count: due });
+    const failed = outcome.detail?.workflows.filter((workflow) => failedStates.has(workflow.state)) ?? [];
     const basis =
       usual.milliseconds === null
         ? `The hub has no usual time for ${repository} yet (${usual.samples} green pipeline${usual.samples === 1 ? "" : "s"} recorded, ${usualMinimum} needed), so it uses a first-time allowance of ${durationWords(firstAllowance)}; it tells you when a wait reaches that, and again at each doubling.`
@@ -566,7 +573,12 @@ export function createVerification(options: VerificationOptions): VerificationSe
       `Pull request #${ticket.pullRequest ?? 0} in ${repository}, head ${head}, branch ${ticket.branch ?? "(none)"}${outcome.pipeline === null ? "" : `; pipeline ${outcome.pipeline.url}`}.`,
       ...woodpeckerSays(outcome.detail, waited, now),
       basis,
-      "Nothing is decided from the time: the ticket stays verifying, nothing failed, no guided round is counted, and nothing was cancelled or restarted. The hub keeps checking by itself and merges by its rules when the pipeline is green.",
+      ...(failed.length === 0
+        ? ["Nothing is decided from the time: the ticket stays verifying, nothing failed, no guided round is counted, and nothing was cancelled or restarted. The hub keeps checking by itself and merges by its rules when the pipeline is green."]
+        : [
+          `Already failed: ${failed.map((workflow) => `workflow ${workflow.name}`).join(", ")}. The hub reports every failure together, with the log of each failed workflow, once the other workflows end; until then no guided round can start, and nothing was cancelled or restarted.`,
+          "If a remaining workflow cannot run, for example because no agent can pick it up, and you cannot repair that, cancel the pipeline with POST /api/repos/<id>/pipelines/<number>/cancel: the hub then reports the failure at once.",
+        ]),
       "Use run_command on hub to inspect steps, logs and agents without interrupting the pipeline. Use WOODPECKER_SERVER with Authorization: Bearer $WOODPECKER_TOKEN. The link identifies the repository and pipeline numbers.",
       "Read /api/repos/<id>/pipelines/<number> for steps, /api/repos/<id>/logs/<number>/<step id> for base64 log lines, or /api/agents for agent status.",
       "Leave a progressing pipeline alone. Look for offline agents, stalled steps or queues, or a missing webhook if the head has no pipeline. Use the smallest fix, such as restarting a stuck pipeline through Woodpecker (the hub follows the newest one), messaging a running worker who can push, or telling the owner if only they can fix it.",
@@ -731,20 +743,17 @@ export function createVerification(options: VerificationOptions): VerificationSe
       if (evidence.kind === "waiting") {
         return { kind: "waiting", wait: evidence.wait, reason: evidence.reason, pipeline: shown, workflows: evidence.workflows, detail: pipeline };
       }
-      if (runningStates.has(judged.status)) {
-        return { kind: "waiting", wait: "workflows", reason: `${evidence.reason}; the other workflows are still running`, pipeline: shown, workflows: evidence.workflows, detail: pipeline };
-      }
       const logs: StepLog[] = [];
       for (const step of evidence.failed) {
         let log = "";
         if (step.stepId !== null) {
           try {
-            log = tail(await woodpecker.log(known.id, pipeline.number, step.stepId), logLimit);
+            log = failureExcerpt(await woodpecker.log(known.id, pipeline.number, step.stepId), logLimit);
           } catch (error) {
             log = `(the log could not be read: ${reasonOf(error)})`;
           }
         } else if (pipeline.errors !== null) {
-          log = tail(pipeline.errors, logLimit);
+          log = failureExcerpt(pipeline.errors, logLimit);
         }
         logs.push({ workflow: step.workflow, step: step.step, exitCode: step.exitCode, log });
       }
@@ -753,6 +762,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
         pipeline: shown,
         workflows: evidence.workflows,
         failed: evidence.failed.map((step) => ({ workflow: step.workflow, step: step.step, exitCode: step.exitCode })),
+        skipped: evidence.skipped,
         logs,
         reason: evidence.reason,
       };
@@ -1227,7 +1237,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
 
     const failed = (reason: string, logs: StepLog[] = []) => {
       const evidence = [`Pull request #${pull.number} in ${repository}, head ${pull.head}.`, reason,
-        ...logs.map(({ log }) => `The repository check output ends with:\n${tail(log || "(empty)", budget(ticket.conversation).report)}`)].join("\n");
+        ...logs.map(({ log }) => `The repository check output ends with:\n${failureExcerpt(log || "(empty)", budget(ticket.conversation).report)}`)].join("\n");
       const notice = text("notice.verificationFailed", { ticket: ticket.code });
       save(id, { rule: "check", state: "failed", waiting: null, reason, logs: JSON.stringify(logs), ...unwatched });
       reportOnce(ticket, `check-failed:${entry}:${pull.head}`, { ticket: id, failure: { kind: "check", detail: reason }, evidence }, notice, `[hub] ${described(ticket)} failed its repository check.\n${evidence}`);
@@ -1548,6 +1558,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
           const logged = (logs: readonly StepLog[], where: string) =>
             logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}${log.exitCode === null ? "" : ` (exit code ${log.exitCode})`}${where}, ends with:`, log.log || "(empty)"]);
           const details = [
+            ...(outcome.skipped.length === 0 ? [] : [`Did not run: ${outcome.skipped.join("; ")}.`]),
             ...(rerun === undefined ? logged(outcome.logs, "") : [
               `Pipeline #${outcome.pipeline.number} was the rerun of pipeline #${rerun.record.original} on the same head, asked for because: ${rerun.record.reason.en} (${rerun.record.checks.join("; ")}). It failed again.`,
               ...logged(rerun.record.logs, ` in pipeline #${rerun.record.original}`),

@@ -128,14 +128,13 @@ export function judgeChecks(runs: readonly CheckRun[], statuses: readonly Commit
       .map((run) => ({ name: run.name, conclusion: run.conclusion ?? "", url: run.url })),
     ...statuses.filter((status) => failingStatuses.includes(status.state)).map((status) => ({ name: status.context, conclusion: status.state, url: status.url })),
   ];
-  if (failed.length > 0) {
-    return { kind: "red", failed, reason: `GitHub checks failed: ${failed.map((check) => `${check.name} (${check.conclusion})`).join(", ")}` };
-  }
   const running = [
     ...runs.filter((run) => run.status !== "completed").map((run) => `${run.name} (${run.status})`),
     ...statuses.filter((status) => status.state === "pending").map((status) => `${status.context} (pending)`),
   ];
-  if (running.length > 0) return { kind: "waiting", reason: `Waiting for GitHub checks: ${running.join(", ")}` };
+  const broken = `GitHub checks failed: ${failed.map((check) => `${check.name} (${check.conclusion})`).join(", ")}`;
+  if (running.length > 0) return { kind: "waiting", reason: `${failed.length === 0 ? "" : `${broken}. Every failure is reported together once the others end. `}Waiting for GitHub checks: ${running.join(", ")}` };
+  if (failed.length > 0) return { kind: "red", failed, reason: broken };
   const passed = new Set([
     ...runs.filter((run) => run.conclusion !== null && passingConclusions.includes(run.conclusion)).map((run) => run.name),
     ...statuses.filter((status) => status.state === "success").map((status) => status.context),
