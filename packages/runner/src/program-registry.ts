@@ -6,6 +6,7 @@ import type { ProgramProbe } from "./programs.js";
 export const doubtHoldMilliseconds = 30 * 60 * 1000;
 export const retryBaseMilliseconds = 60 * 1000;
 export const retryLongestMilliseconds = 15 * 60 * 1000;
+export const signInRecheckMilliseconds = 5 * 60 * 1000;
 
 export interface Settled {
   readonly programs: ProgramReport[];
@@ -42,6 +43,19 @@ export function settlePrograms(
     return carried;
   });
   return { programs, problems, kept, retry: problems.length > 0 || !programs.some(programIsConfigured) };
+}
+
+export function signedOutPrograms(programs: readonly ProgramReport[]): ProgramId[] {
+  return programs.filter((program) => program.installed && program.signedIn === false).map((program) => program.id);
+}
+
+export function signedInAgain(programs: readonly ProgramReport[], probes: readonly ProgramProbe[]): ProgramReport[] {
+  return probes
+    .filter(({ report, doubt }) => doubt === null && programIsConfigured(report) && report.models.length > 0 && signedOutPrograms(programs).includes(report.id))
+    .map(({ report }) => {
+      const update = programs.find((entry) => entry.id === report.id && entry.path === report.path)?.update;
+      return update === undefined ? report : { ...report, update };
+    });
 }
 
 export function retryDelay(attempt: number, base = retryBaseMilliseconds, longest = retryLongestMilliseconds): number {
