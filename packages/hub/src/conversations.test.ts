@@ -1216,8 +1216,97 @@ describe("topic context", () => {
       link.receive({ type: "text", conversation, turn, block: "answer", delta: answer });
       link.receive({ type: "turn.finished", conversation, turn, outcome: "completed", reason: null });
     };
-    return { link, prepare, finish };
+    return { link, sent, prepare, finish };
   }
+
+  async function readBoard(running: Hub) {
+    let text = "";
+    for (let offset: number | null = 0; offset !== null;) {
+      const reply = await requestBrainTool(running, "read_topic_board", { offset, length: 200 });
+      expect(reply.isError).toBe(false);
+      const page = JSON.parse(reply.text) as { text: string; nextOffset: number | null };
+      text += page.text;
+      offset = page.nextOffset;
+    }
+    return (JSON.parse(text) as { id: string }[]).map(({ id }) => id);
+  }
+
+  it("seeds only active and recently archived or merged topics and counts the rest", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link, sent, prepare, finish } = connected(running);
+    const db = running.database.connection;
+    const day = 24 * hour;
+    const talk = (title: string) => {
+      const id = service.create(title).id;
+      const message = service.send(id, title);
+      finish(id, `turn-${title}`, message?.id ?? "", "Done.");
+      return id;
+    };
+    const archive = (id: string) => expect(service.archive(id).ok).toBe(true);
+    const merge = (source: string, destination: string) => {
+      expect(service.merge(source, destination).ok).toBe(true);
+      const id = sent.findLast((message) => message.type === "topic.gates")?.pending[0]?.merge ?? "";
+      link.receive({ type: "topic.paused", conversation: source, merge: id });
+      link.receive({ type: "topic.paused", conversation: destination, merge: id });
+      expect(db.prepare("SELECT merged_into FROM conversations WHERE id = ?").get(source)).toEqual({ merged_into: destination });
+    };
+    const reader = talk("Reader");
+    const longArchived = talk("Long archived");
+    const longMerged = talk("Long merged");
+    const revived = talk("Archived long ago and merged now");
+    archive(longArchived);
+    archive(revived);
+    merge(longMerged, reader);
+    clock.advance(1);
+    const recentlyArchived = talk("Archived at the limit");
+    archive(recentlyArchived);
+    clock.advance(7 * day);
+    merge(revived, reader);
+    const active = talk("Active");
+    const unused = service.create("Active and unused").id;
+    const shell = service.create("Empty shell").id;
+    service.writePromptNotice("moved-away", shell, "This message moved elsewhere.");
+    archive(shell);
+    const inbox = service.create("Inbox alert").id;
+    service.writePromptNotice("alert", inbox, "The disk is nearly full.", undefined, "monitor");
+    archive(inbox);
+    const ticketed = service.create("Ticket only").id;
+    openTicket(running, ticketed);
+    db.prepare("UPDATE conversations SET topic_state = 'archived', updated_at = ? WHERE id = ?").run(clock.now(), ticketed);
+    expect(service.rename(longArchived, "Changed last").ok).toBe(true);
+
+    const listed = [reader, recentlyArchived, revived, active, unused, inbox, ticketed];
+    const request = service.send(reader, "Read the board");
+    const snapshot = prepare(reader, true);
+    expect(snapshot.board?.map(({ id }) => id).sort()).toEqual([...listed].sort());
+    expect(snapshot.seed?.boardOmitted).toBe(2);
+    expect((await readBoard(running)).sort()).toEqual([...listed, longArchived, longMerged].sort());
+
+    link.receive({ type: "session", conversation: reader, provider: "gpt", session: "saved" });
+    finish(reader, "read", request?.id ?? "", "Read.");
+    expect(prepare(reader, false).board?.map(({ id }) => id)).toEqual([reader]);
+  });
+
+  it("keeps the empty shell a handover leaves behind off the seed board and read_topic_board", async () => {
+    const running = await start();
+    const service = running.conversations;
+    const { link, prepare } = connected(running);
+    const routed = (await service.sendToStream(undefined, "Please carry this whole sentence over to the other topic", []))!;
+    const source = routed.topic.id;
+    const destination = service.create("Destination").id;
+    const turn = { conversation: source, turn: "handover-turn" };
+    link.receive({ type: "turn.started", ...turn, inputs: [routed.entry.id], provider: "gpt", model: "model" });
+    link.receive({ type: "tool.started", ...turn, call: "handover", name: "handover", input: "{}" });
+    expect(service.handover(source, turn.turn, destination, routed.entry.id).ok).toBe(true);
+    link.receive({ type: "turn.finished", ...turn, outcome: "interrupted", reason: null });
+    expect(service.get(source)).toMatchObject({ topicState: "archived", title: "Please carry this whole sentence over to the other topic" });
+
+    const snapshot = prepare(destination, true);
+    expect(snapshot.board?.map(({ id }) => id)).toEqual([destination]);
+    expect(snapshot.seed?.boardOmitted).toBe(0);
+    expect(await readBoard(running)).toEqual([destination]);
+  });
 
   it("replays legacy placements without allowing an automatic handover of ambiguous input", async () => {
     const earlier = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 37) });
