@@ -2142,7 +2142,14 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE mail_messages ADD COLUMN review_failures INTEGER NOT NULL DEFAULT 0;
     `,
   },
-  { version: 124, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
+  {
+    version: 124,
+    sql: `
+      ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
+      CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
+    `,
+  },
+  { version: 125, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

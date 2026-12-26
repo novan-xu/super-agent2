@@ -495,6 +495,11 @@ Two things follow:
 - GitHub carries no rule the owner's token cannot bypass.
   Merging with checks skipped is an ordinary operation.
 
+When the owner asks in the current message, the brain can set a provider's default model and effort, send a message with a chosen model and effort, or switch a machine chat's program.
+The new default applies from the next turn and leaves the running turn and explicit topic choices alone.
+A choice sent with a message stays on its topic until changed or cleared, just as on the page.
+The brain can look up machine chat IDs and available programs without sending commands to those machines.
+
 ## Ticket codes
 
 Code and task tickets share the same daily sequence of two lowercase letters, starting at `aa` and ending at `zz`.
@@ -968,6 +973,8 @@ The owner starts the received update on the receiving installation.
 
 Super Agent lists `mac-mini`, `macbook-air` and `pc`, whose workers run `deploy/deploy.sh release` on the NAS over SSH.
 The hub and the brain restart underneath the ticket; the worker goes on, its hand-back reaches the new hub, and the runner then moves to the new hub's version.
+A supervised runner records a failed preparation before cleanup and retries the requested version after an hour, even if the connection stays open.
+It logs locked folders and tries to remove them again on a later connection.
 
 ## Worker silence
 
@@ -1137,6 +1144,7 @@ This is the complete list.
 12. **Owner action parity.**
     The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
     Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
+    The registry test exercises each ungated write through both the page handler and the brain tool with the same valid input.
 13. **Instruction files in contributor repositories.**
     The owner explicitly required a contributor repository's `AGENTS.md` and `CLAUDE.md` to stay unchanged unless the owner agrees, enforced by code.
     Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.
@@ -2131,11 +2139,17 @@ A request during a program update waits for the update lock, and a recheck neith
 For an npm global installation whose resolved executable belongs to the expected package, it compares the installed version with the version npm's `latest` tag points to, even when that is a release candidate, and updates while the machine is idle.
 Versions compare in full semver order, so `0.3.0-rc.1` is older than `0.3.0-rc.4`, and other tags such as `alpha` and `next` are never installed.
 It reserves the machine during the check and installation, queues assignments that arrive meanwhile, and immediately probes and reports the programs again after an attempted installation.
-A backup of the package and executable is restored if npm fails.
+Before installation the runner waits for its probes and quota readers for that executable to exit.
+It saves the launchers and renames the package in place so that a locked executable cannot cause a partial deletion of the working copy.
+If npm fails or the new command cannot report its version, the runner logs the original error and restores the package and launchers.
+If a lock prevents recovery, the runner keeps the backup, reports its location and retries recovery on the next CLI update pass.
+An update that was interrupted is restored the same way on that pass.
+The runner removes leftover npm temporary folders for recognised packages once it can read the installed version.
 The runner also recognises custom npm prefixes, Claude Code native installations, the Codex standalone installation and the Antigravity CLI installed in its standard location.
 Claude Code follows its `latest` channel through `claude install latest`, which also records `autoUpdatesChannel: latest` in Claude's settings.
 A Codex installation in `~/.local/bin` or under `~/.codex` is standalone when `codex doctor --json` reports that no package manager manages it, and the runner then runs `codex update`.
 It invokes the vendor updater for these three, verifies that the resulting version is valid and not older than before, and restores the launcher on failure.
+The copy of that launcher stays next to it until the update succeeds or the launcher is restored.
 The vendor updater is checked while idle even when no new version is available.
 Installed programs are updated whether or not they are signed in.
 Installations without a verified safe updater are reported with their path.
