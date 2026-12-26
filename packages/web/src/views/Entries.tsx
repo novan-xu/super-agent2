@@ -232,6 +232,8 @@ export function StreamEntry({ item, thisYear, topic, quote, match, quoted, move,
       return <div className="day">{dayLabel(item.day, thisYear)} {clockOf(item.at)}</div>;
     case "status":
       return <LiveStatus tool={item.tool} idle={text("brain.thinking")} topic={topic} />;
+    case "held":
+      return null;
     case "ended":
       return <Ended turn={item.turn} topic={topic} />;
     case "entry": {
