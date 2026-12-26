@@ -35,6 +35,7 @@ let verification: VerificationService;
 let runners: Runners;
 let wire: { machine: string; message: HubToRunner }[];
 let told: Told[];
+let interruptNotice = false;
 let begun: number[];
 let sentBack: { readonly ticket: number; readonly note: string }[];
 let ticks: (() => void)[];
@@ -89,7 +90,13 @@ function open(): void {
       ticks.push(tick);
       return () => undefined;
     },
-    tell: (ticket, notice, prompt) => void told.push({ ticket, notice, prompt }),
+    tell: (ticket, notice, prompt) => {
+      if (interruptNotice) {
+        interruptNotice = false;
+        throw new Error("Crash before enqueue");
+      }
+      told.push({ ticket, notice, prompt });
+    },
     moved: (from, to) => void movedRepositories.push({ from, to }),
     sendBack: (ticket, note, reason) => {
       sentBack.push({ ticket, note });
@@ -934,7 +941,28 @@ describe("after the merge", () => {
     expect(forge.repository(repository).issues.get(94)).toBe("closed");
   });
 
-  it("finishes a pull request merged on GitHub outside the hub", async () => {
+  it("retries a notice after a crash between marking and enqueueing", async () => {
+    woodpeckerRepository();
+    verifying([93], 30, "o1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    forge.repository(repository).pulls.get(30)!.open = false;
+    interruptNotice = true;
+    await settle();
+    expect(told).toHaveLength(0);
+    await shut();
+    restart();
+    await poll();
+    expect(told).toHaveLength(1);
+  });
+
+  it("closes an ongoing verification when stopped", async () => {
+    woodpeckerRepository();
+    const ticket = verifying([93], 30, "o1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    await settle();
+    tickets.stop(ticket.id, { en: "Stopped", zh: "已停止" });
+    expect(current(ticket.id).verification).toMatchObject({ state: "stopped", waiting: null });
+  });
+
+  it.each(["verifying", "stuck", "working"] as const)("finishes a pull request merged outside the hub while %s", async (state) => {
     woodpeckerRepository();
     const ticket = verifying([93], 30, "o1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
     await settle();
@@ -944,6 +972,8 @@ describe("after the merge", () => {
     }
     pull.merged = true;
     pull.open = false;
+    if (state === "stuck") tickets.change((writes) => writes.stick(ticket.id, { kind: "workflow", detail: "failed" }));
+    if (state === "working") tickets.move(ticket.id, "working");
     pull.mergeCommit = "by-hand";
     await poll();
     expect(current(ticket.id).verification).toMatchObject({ rule: "outside", state: "merged", mergeCommit: "by-hand" });
@@ -1039,13 +1069,15 @@ describe("judging a pipeline", () => {
     expect(judge("abc", ["a"], { ...base, status: "error", errors: "config not found", workflows: [] }, ["a"])).toMatchObject({ kind: "red", failed: [{ workflow: "", step: "" }] });
   });
 
-  it("reports killed pipelines, workflows and steps as red", () => {
+  it("uses failed steps only to locate logs for failed workflows", () => {
     const step = { id: 42, name: "test", state: "killed", exitCode: null };
     const killed = { ...flow("check-windows", "killed"), steps: [step] };
     const result = judge("abc", ["check-windows"], { ...base, status: "killed", workflows: [killed] }, ["check-windows"]);
     expect(result).toMatchObject({ kind: "red", failed: [{ workflow: "check-windows", step: "test", stepId: 42 }], reason: expect.stringContaining("step test was killed") });
     expect(judge("abc", [], { ...base, status: "killed", workflows: [] }, [])).toMatchObject({ kind: "red", reason: expect.stringContaining("pipeline was killed") });
-    expect(judge("abc", [], { ...base, workflows: [{ ...killed, state: "success" }] }, [])).toMatchObject({ kind: "red", failed: [{ stepId: 42 }] });
+    const optional = { ...killed, state: "success", steps: [{ ...step, state: "failure" }] };
+    expect(judge("abc", ["check-windows"], { ...base, workflows: [optional] }, ["check-windows"]).kind).toBe("green");
+    expect(judge("abc", [], { ...base, workflows: [{ ...optional, state: "failure" }] }, [])).toMatchObject({ kind: "red", failed: [{ stepId: 42 }] });
     expect(judge("abc", [], { ...base, workflows: [flow("check", "killed")] }, [])).toMatchObject({ kind: "red", reason: expect.stringContaining("workflow check was killed") });
   });
 
