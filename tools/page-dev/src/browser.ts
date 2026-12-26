@@ -2695,13 +2695,13 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         await page.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
       }
       if (name === "flows-canvas" && !phone) {
-        const table = page.locator(".stream .chat-message .msg-text table").first();
+        const table = page.locator(".flows-chat .stream .chat-message .msg-text .scroll-edges-view").filter({ has: page.locator("table") }).first();
         await table.evaluate((element) => {
           const stream = element.closest(".stream")!;
           const bubble = element.closest(".msg-text")!;
           stream.scrollTop += bubble.getBoundingClientRect().bottom - stream.getBoundingClientRect().bottom + 24;
         });
-        if (!phone) await table.hover();
+        await table.hover();
       }
       if (name === "remote-conversation") {
         const delivery = page.locator(".stream .delivery").first();
