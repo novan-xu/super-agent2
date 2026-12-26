@@ -274,13 +274,21 @@ describe("watching the wave's pull request", () => {
     expect(sentBack).toEqual([]);
   });
 
-  it("tells about a conflict once per head and base", async () => {
+  it("tells about a conflict once per head until resolved", async () => {
     await delivered();
     const pull = forge.repository(repository).pulls.get(41);
     if (pull !== undefined) pull.mergeable = false;
     await poll();
-    await poll();
+    for (const base of ["next1", "next2", "next3"]) {
+      if (pull) pull.base = base;
+      await poll();
+    }
     expect(told).toEqual([expect.objectContaining({ prompt: expect.stringContaining("conflicts with main") })]);
+    if (pull) pull.mergeable = true;
+    await poll();
+    if (pull) pull.mergeable = false;
+    await poll();
+    expect(told).toHaveLength(2);
   });
 
   it("ends the wave when a human merges it, reports the closed issues, and starts the next wave fresh", async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { messages } from "@super-agent2/catalog";
 import { type HistoryPosition, positionOfCursor, type Ticket, ticketKinds, ticketStates } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { storeTopic } from "./conversations.js";
 import { type HubDatabase, openDatabase } from "./database.js";
 import { TestClock } from "./testing/access.js";
@@ -50,6 +50,32 @@ function request(number = 7, overrides: Partial<TicketToOpen> = {}): TicketToOpe
 const writing: Partial<TicketToOpen> = { kind: "writing", repository: null, issues: [] };
 
 describe("tickets", () => {
+  it("honors stored device flags across reads regardless of the title", () => {
+    const tickets = createTicketService({ database: open(), clock });
+    const ticket = tickets.open(issued(685, { en: "Route work that needs the USB-attached phone and allow importing .pen files", zh: "路由任务" }, { en: "Use the pencil icon", zh: "使用图标" }));
+    expect(ticket.phone).toBeUndefined();
+    expect(ticket.pen).toBeUndefined();
+    tickets.change((writes) => writes.requirements(ticket.id, { phone: true, pen: true }));
+    expect(tickets.get(ticket.id)).toMatchObject({ phone: true, pen: true });
+    tickets.change((writes) => writes.requirements(ticket.id, { phone: false, pen: false }));
+    expect(tickets.get(ticket.id)?.phone).toBeUndefined();
+    expect(tickets.get(ticket.id)?.pen).toBeUndefined();
+  });
+
+  it("logs listener and end callback failures with the ticket reference", () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const tickets = createTicketService({ database: open(), clock, ended: () => { throw new Error("end"); } });
+      tickets.subscribe(() => { throw new Error("listener"); });
+      const ticket = tickets.open(request());
+      end(tickets, ticket.id);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(ticketReference(ticket)), new Error("listener"));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(ticketReference(ticket)), new Error("end"));
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it("allocates codes across forms, wraps the last letter, and resets at local midnight", () => {
     const midnight = Date.parse("2026-07-19T04:00:00Z");
     clock = new TestClock(midnight - 1);
@@ -372,16 +398,21 @@ describe("the history", () => {
     expect(seen).toEqual([7, 6, 5, 4, 3, 2, 1]);
   });
 
-  it("does not list a ticket that was joined into another by an arrangement, but still has it", () => {
+  it("lists joined tickets separately from stopped work", () => {
     const tickets = createTicketService({ database: open(), clock });
     const kept = tickets.open(request(1));
     const absorbed = tickets.open(request(2));
     tickets.change((writes) => writes.join(absorbed.id, kept.id, { en: `Joined ticket ${kept.id} by an arrangement`, zh: "并入" }));
     expect(tickets.get(absorbed.id)).toMatchObject({ state: "stopped", joinedInto: kept.id, stopReason: { zh: "并入" } });
     expect(tickets.get(absorbed.id)?.endedAt).not.toBeNull();
-    expect(tickets.history().tickets).toEqual([]);
+    expect(tickets.history().tickets.map((ticket) => ticket.id)).toEqual([absorbed.id]);
     end(tickets, kept.id, "stopped");
-    expect(tickets.history().tickets.map((ticket) => ticket.id)).toEqual([kept.id]);
+    expect(tickets.history().tickets.map((ticket) => ticket.id).sort()).toEqual([kept.id, absorbed.id]);
+    const replaced = tickets.open(request(3));
+    tickets.stop(replaced.id, { en: "Superseded by another ticket", zh: "已被取代" });
+    expect(opened[0]?.connection.prepare("SELECT outcome, count(*) AS total FROM ticket_outcomes GROUP BY outcome ORDER BY outcome").all()).toEqual([
+      { outcome: "joined", total: 1 }, { outcome: "stopped", total: 1 }, { outcome: "superseded", total: 1 },
+    ]);
     expect(() => tickets.change((writes) => writes.join(kept.id, kept.id, { en: "x", zh: "x" }))).toThrow(/cannot join itself/);
   });
 

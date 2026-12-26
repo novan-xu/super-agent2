@@ -305,13 +305,28 @@ describe("work for a started ticket", () => {
     const first = working([21]);
     const second = working([22]);
     for (const ticket of [first, second]) {
-      tickets.change((writes) => writes.requirePhone(ticket.id));
+      tickets.change((writes) => writes.requirements(ticket.id, { phone: true }));
       work.begin(current(ticket.id));
     }
     expect(runners.of("work.start")).toMatchObject([{ task: { ticket: first.id, phoneSerial: "abc" } }]);
     expect(current(second.id).work).toMatchObject({ state: "queued", reason: `The phone is in use by ticket ${ticketReference(first)}` });
     emit("pc", first.id, 1, 1, { kind: "failed", failure: "program", reason: "boom" });
     expect(current(second.id).work).toMatchObject({ state: "preparing", phoneSerial: "abc" });
+  });
+
+  it.each(["abc", "other"])("checks the serial %s before ignoring an unreachable phone claim", (serial) => {
+    runners.connect("pc", 2);
+    const report = runners.report("pc")!;
+    vi.spyOn(runners, "report").mockImplementation((machine) => ({ ...report, phones: [{ serial: machine === "pc" ? "abc" : serial, state: "device", model: null }] }));
+    const first = working([21]);
+    tickets.change((writes) => writes.requirements(first.id, { phone: true }));
+    work.begin(current(first.id));
+    runners.drop("pc");
+    runners.connect("mac", 2);
+    const second = working([22], "mac");
+    tickets.change((writes) => writes.requirements(second.id, { phone: true }));
+    work.begin(current(second.id));
+    expect(current(second.id).work?.state).toBe(serial === "abc" ? "preparing" : "queued");
   });
 
   it("waits for a free slot on a full machine", () => {
