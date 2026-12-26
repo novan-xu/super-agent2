@@ -569,6 +569,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
       review: (ticket, decision, review) => controller.reviewDecision(ticket, decision, review),
       decideAdoption: (ticket, plan, decision) => controller.decideAdoption(ticket, plan, decision),
       reassignOptions: (ticket) => controller.reassignOptions(ticket),
+      loadOlder: () => void controller.loadOlderWork(),
     }),
     [controller],
   );

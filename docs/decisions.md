@@ -5933,6 +5933,22 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — A ticket's work log loads newest first (#760)
+
+- **Chosen** — `GET /api/tickets/<n>/work?order=newest` returns the latest 200 events with a `before` cursor, and the ticket page reads older pages when the owner scrolls up or presses 加载更早的进度.
+  Pages are cut by event id across attempts, start at the beginning of a text block, and stop after reading 2,000 stored events.
+  The page keeps the raw events it has and folds an attempt again when an older page brings events for it, reusing every item that did not change.
+  Tool output is left out of these pages, and the page no longer keeps it, because the ticket page has shown only the name and input of the running tool.
+  Off-screen items use `content-visibility` with their measured height, set after they have been laid out once.
+  A ticket always opens at its latest progress, and the rule that opened a ticket with undecided decisions at the top is removed, because it never took effect: the ticket was not loaded yet when it was evaluated.
+- **Why** — The largest log holds 54,718 events and 15.4 MiB, and the page read all of it, oldest first, before the latest progress was complete.
+  Folding again gives the same log as reading from the first event, whatever a page boundary splits, so the hub does not need to repair pairs of tool events.
+  Measuring an item before it may be skipped keeps the scroll position exact in browsers without scroll anchoring, such as Safari.
+- **Other options** — Cutting pages where no tool is open has no bound when a tool runs for a long time beside others.
+  Fetching tool output when an item is expanded has no use while the page has nothing to expand.
+  Removing off-screen items from the page would bound its elements too, but breaks the browser's find in page.
+  Hiding the timeline before the loaded page would keep one continuous log, but takes the filing, rounds and switches away until everything is loaded.
+
 ## 2026-12-25 — The service worker keeps the app shell on the device (#761)
 
 - **Chosen** — A navigation is answered with the stored `index.html`, which the worker refreshes in the background.
@@ -5947,4 +5963,3 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Caching lazy chunks on first use, as the issue preferred, saves the first download but leaves unopened views broken for one launch after a deployment.
   A precache list inside the worker ties each update to the worker's lifecycle, where a waiting worker survives reloads and an immediate takeover removes files an open page needs.
   Reloading an open page at once would interrupt the owner.
-
