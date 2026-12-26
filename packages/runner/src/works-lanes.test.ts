@@ -1,8 +1,39 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { workPaths } from "./workplace.js";
-import { repository, scratch, home, programs, git, start, task, ended, finishTurn, handBack } from "./testing/works.js";
+import { repository, scratch, home, programs, git, start, task, ended, events, finishTurn, handBack } from "./testing/works.js";
+
+it("includes both an already running batch and a later default branch merge after moving a leftover folder aside", async () => {
+  const seed = join(scratch, "seed");
+  const integrationBranch = "batch/ongoing";
+  const repo = git(seed);
+  await repo.must(["switch", "-c", integrationBranch], seed);
+  writeFileSync(join(seed, "README.md"), "integration\n");
+  await repo.must(["commit", "-am", "Integrate another lane"], seed);
+  await repo.must(["push", "origin", integrationBranch], seed);
+  await repo.must(["switch", "main"], seed);
+  writeFileSync(join(seed, "dependency.txt"), "available");
+  await repo.must(["add", "dependency.txt"], seed);
+  await repo.must(["commit", "-m", "Close the preceding batch"], seed);
+  await repo.must(["push", "origin", "main"], seed);
+  const projectsDir = join(scratch, "Projects");
+  const occupied = join(projectsDir, "_agent", "super-agent-sandbox", "t6");
+  mkdirSync(occupied, { recursive: true });
+  writeFileSync(join(occupied, "keep.txt"), "earlier work");
+  start({ storage: () => ({ projectsDir }) }).receive({ type: "work.start", task: task(6, { integrationBranch, mergeDefault: true }) });
+  const handle = await programs.prompted(1);
+  expect(events(6).find(({ event }) => event.kind === "phase" && event.phase === "prepared")?.event).toMatchObject({
+    detail: expect.stringContaining("Moved a leftover folder aside"),
+  });
+  expect(handle.settings.environment.SUPERAGENT2_CHECK_BASE).toBe(`refs/remotes/origin/${integrationBranch}`);
+  expect(handle.prompts[0]).toContain("both the default branch and the integration branch");
+  const cwd = handle.options.workspace;
+  expect(readFileSync(join(cwd, "README.md"), "utf8").trim()).toBe("integration");
+  expect(readFileSync(join(cwd, "dependency.txt"), "utf8")).toBe("available");
+  await repo.must(["merge-base", "--is-ancestor", "origin/main", "HEAD"], cwd);
+  await repo.must(["merge-base", "--is-ancestor", `origin/${integrationBranch}`, "HEAD"], cwd);
+});
 
 it("checks out the batch head, resumes after restart and resolves overlapping edits before handing back a quick-checked lane", async () => {
   const seed = join(scratch, "seed");

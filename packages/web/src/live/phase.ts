@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { activeWorkStates, detachedReason, fetchingArticleReason, noPhoneReason, parseOfflineQueueReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { activeWorkStates, detachedReason, fetchingArticleReason, noPhoneReason, parseOfflineQueueReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, waitingBatch, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -128,7 +128,9 @@ export function ticketProblem(ticket: Ticket, known: ReadonlyMap<number, Ticket>
     case "waiting": {
       const before = unmetWaits(ticket, known).map((wait) => {
         const found = known.get(wait.ticket);
-        return { id: wait.ticket, code: found?.code ?? wait.reference?.split("-")[0] ?? null, title: found === undefined ? null : found.title.zh, state: found?.state ?? null };
+        const batch = waitingBatch(wait, found, ticket);
+        const title = batch ? text("board.waitBatch", { batch }) : found?.title.zh ?? null;
+        return { id: wait.ticket, code: found?.code ?? wait.reference?.split("-")[0] ?? null, title, state: found?.state ?? null };
       });
       if (before.length === 0 && ticket.startBlock != null) {
         return { kind: ticket.startBlock.provider ? "providerWaiting" : "beginFailed", reason: ticket.startBlock.zh };

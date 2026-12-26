@@ -292,7 +292,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
           <StartCard card={activeStart} use={useOf(waiting, activeStart.key)} focused={false} inDialog
             start={() => start([activeStart])} choose={(change) => actions.choose(activeStart.key, change)} stop={actions.stop} />
           {activeStart.before.length === 0 ? null : <div className="wb-start-plan">
-            {activeStart.before.map((ticket) => <p key={ticket.id}>{text("conversation.chains.waits", { title: chineseOf(ticket.title) })}</p>)}
+            {activeStart.before.map((ticket) => <p key={ticket.id}>{ticket.waitingBatch ? text("board.waitBatch", { batch: ticket.waitingBatch }) : text("conversation.chains.waits", { title: chineseOf(ticket.title) })}</p>)}
           </div>}
           {later.length === 0 ? null : <div className="wb-start-plan">
             <h3>{text("chains.later")}</h3>
