@@ -62,6 +62,13 @@ const edit = (change: (graph: FlowGraph) => void): FlowGraph => {
 const node = (graph: FlowGraph, id: string) => graph.nodes.find((item) => item.id === id)!;
 
 describe("flow schemas", () => {
+  it("accepts only positive whole minutes that fit a command timer", () => {
+    for (const step of sampleGraph().nodes.filter((node) => node.kind === "script" || node.kind === "check")) {
+      expect(FlowNode.parse({ ...step, timeoutMinutes: 90 })).toMatchObject({ timeoutMinutes: 90 });
+      for (const timeoutMinutes of [-1, 0, 0.5, 36_000]) expect(FlowNode.safeParse({ ...step, timeoutMinutes }).success).toBe(false);
+    }
+  });
+
   it("uses one port contract on both sides of a relay and requires a typed, connected input to run", () => {
     const relay = { id: "junction", kind: "relay", title: "Relay", port: { name: "site", kind: "file" } } as const;
     const graph = sampleGraph();

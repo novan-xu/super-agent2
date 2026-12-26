@@ -71,7 +71,7 @@ export const defaultCommandRunner: CommandRunner = (command, cwd, env, signal) =
     };
     let child;
     try {
-      child = spawn(file, args, { cwd, env: limitedEnvironment({ ...env }), shell, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(file, args, { cwd, env: limitedEnvironment({ ...env }), shell, detached: signal !== undefined && process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       resolve({ code: null, output: error instanceof Error ? error.message : String(error) });
       return;
@@ -96,7 +96,10 @@ export const defaultCommandRunner: CommandRunner = (command, cwd, env, signal) =
     };
     signal?.addEventListener("abort", abort, { once: true });
     child.once("error", (error) => finish(null, error.message));
-    child.once("close", (code) => finish(signal?.aborted ? null : code, signal?.aborted ? "\nThe command was stopped" : ""));
+    child.once("close", (code) => {
+      if (signal?.aborted && child.pid !== undefined) ended();
+      else finish(code);
+    });
   });
 
 
