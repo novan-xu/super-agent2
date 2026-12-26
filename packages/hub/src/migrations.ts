@@ -2136,6 +2136,15 @@ export const migrations: readonly Migration[] = [
   {
     version: 123,
     sql: `
+      ALTER TABLE flow_runs ADD COLUMN failure_key TEXT;
+      ALTER TABLE flow_runs ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE mail_messages ADD COLUMN review_group TEXT;
+      ALTER TABLE mail_messages ADD COLUMN review_failures INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 124,
+    sql: `
       ALTER TABLE batches ADD COLUMN abandoned_at INTEGER;
       ALTER TABLE batches ADD COLUMN stop_told INTEGER REFERENCES tickets(id);
       UPDATE batches SET closing_ticket = (
