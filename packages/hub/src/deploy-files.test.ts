@@ -367,6 +367,7 @@ esac
     expect(restored.status, restored.stderr).toBe(0);
     expect(readData()).toEqual([102]);
     expect(readData(join(dir, "replaced"))).toEqual([102, 103]);
+    expect(command(["wait", basename(dir)]).status).toBe(12);
   });
 
   it("refuses to start the previous hub on a higher migration without a backup", () => {

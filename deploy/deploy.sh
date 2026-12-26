@@ -408,17 +408,17 @@ finish() {
 }
 
 prune() {
-  local keep=0 dir name current previous pinned=
+  local keep=0 dir name current previous state pinned=
   current=$(revision_of "$root/src")
   previous=$(revision_of "$root/src.previous")
   if [ -d "$root/releases" ]; then
     for name in $(ls -1t "$root/releases"); do
       dir="$root/releases/$name"
       [ -d "$dir" ] || continue
-      if [ "$(record_get "$dir" state)" = running ]; then
-        continue
-      fi
-      if [ -z "$pinned" ] && [ "$(record_get "$dir" commit)" = "$current" ] && [ -s "$dir/hub.sqlite" ]; then
+      state=$(record_get "$dir" state)
+      [ "$state" != running ] || continue
+      if [ -z "$pinned" ] && { [ "$state" = succeeded ] || [ "$state" = unrecovered ]; } &&
+        [ "$(record_get "$dir" commit)" = "$current" ] && [ -s "$dir/hub.sqlite" ]; then
         pinned=$dir
       fi
       keep=$((keep + 1))
@@ -629,11 +629,13 @@ stopped_release() {
     fi
     finish "$dir" "$result" "$reason See $dir/log."
   fi
-  unlock_deployment
-  if [ ! -s "$dir/result" ]; then
-    record_get "$dir" state > "$dir/result.next"
-    mv "$dir/result.next" "$dir/result"
+  if [ -s "$dir/result" ]; then
+    unlock_deployment
+    return
   fi
+  record_get "$dir" state > "$dir/result.next"
+  unlock_deployment
+  mv "$dir/result.next" "$dir/result"
 }
 
 step_wait() {
@@ -644,6 +646,7 @@ step_wait() {
   while [ ! -s "$dir/result" ]; do
     while IFS= read -r line <&3; do printf '%s\n' "$line" >&2; done
     pid=$(record_get "$dir" pid)
+    pid=${pid:-${launcher_pid:-}}
     if [ -n "$pid" ] && ! kill -0 "$pid" 2> /dev/null && [ ! -s "$dir/result" ]; then
       fail "release $1 stopped without a result; inspect $dir"
     fi
@@ -674,7 +677,7 @@ step_release() {
   [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --force ]; } || fail "release takes <commit> [--force]"
   valid_commit "$1"
   lock_deployment
-  local id dir
+  local id dir launcher_pid
   id="manual-$(date -u +%Y%m%d%H%M%S)-${1:0:12}-$$"
   dir="$root/releases/$id"
   new_record "$dir" "$id" "$1"
@@ -689,6 +692,7 @@ step_release() {
     fi
     exec bash "$dir/deploy.sh" run-release "$dir"
   ) < /dev/null >> "$dir/log" 2>&1 &
+  launcher_pid=$!
   trap - HUP
   say "releasing $1 as $id; reconnect with deploy.sh wait $id"
   step_wait "$id"
@@ -881,9 +885,10 @@ step_stop() {
 step_status() {
   compose --profile tunnel ps -a
   say "running: $(revision_of "$root/src") (before it: $(revision_of "$root/src.previous"))"
-  local dir
-  for dir in $(ls -1td "$root"/releases/* 2> /dev/null | head -n "$releases_kept" || true); do
-    say "release $(basename -- "$dir"): $(record_get "$dir" state) at step $(record_get "$dir" step): $(record_get "$dir" reason)"
+  local dir id
+  for id in $(ls -1t "$root/releases" 2> /dev/null | head -n "$releases_kept" || true); do
+    dir="$root/releases/$id"
+    say "release $id: $(record_get "$dir" state) at step $(record_get "$dir" step): $(record_get "$dir" reason)"
   done
 }
 
