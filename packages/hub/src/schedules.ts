@@ -9,6 +9,7 @@ import type { Chains } from "./chains.js";
 import type { Clock } from "./clock.js";
 import { storeTopic, type ConversationService } from "./conversations.js";
 import type { HubDatabase } from "./database.js";
+import type { FlowTriggers } from "./flow-triggers.js";
 import { ownerConfirmation } from "./owner-confirmation.js";
 import { TicketWriteRefused, type TicketTurn } from "./ticket-versions.js";
 import type { TicketService } from "./tickets.js";
@@ -36,7 +37,7 @@ const receiptLifetime = 7 * 24 * 60 * requestWindow;
 const requestsPerMinute = 60;
 const maxBatchRequests = 60;
 const maxBatchBytes = 48 * 1024;
-type WorkRequestResult = { id: string } | { error: "no_active_schedule" | "idempotency_conflict" | "rate_limited" | "queue_full" };
+type WorkRequestResult = { id: string } | { error: "no_active_schedule" | "idempotency_conflict" | "rate_limited" | "queue_full" | "too_large" };
 
 export interface FinishedRun {
   readonly id: string;
@@ -58,6 +59,7 @@ interface ScheduleOptions {
   readonly inbox?: string | undefined;
   readonly publicUrl?: string | undefined;
   readonly finished?: (run: FinishedRun) => void;
+  readonly flowRequests?: FlowTriggers["requestTargets"] | undefined;
 }
 
 export class ScheduleRefused extends Error {
@@ -89,7 +91,7 @@ function runPrompt(id: string, fields: ScheduleFields): string {
   ].join("\n");
 }
 
-export function createSchedules({ database, clock, conversations, tickets, chains, owner, ticker, report, inbox, publicUrl, finished: told }: ScheduleOptions) {
+export function createSchedules({ database, clock, conversations, tickets, chains, owner, ticker, report, inbox, publicUrl, finished: told, flowRequests }: ScheduleOptions) {
   const { connection, ticketTimeZone: timeZone } = database;
   const confirmation = ownerConfirmation(database);
   const selectAll = connection.prepare("SELECT * FROM schedules WHERE state <> 'deleted' ORDER BY confirmed_at DESC, rowid DESC");
@@ -355,9 +357,11 @@ export function createSchedules({ database, clock, conversations, tickets, chain
         const receipt = Receipt.optional().parse(findReceipt.get(source, key));
         if (receipt !== undefined) return receipt.body_hash === hash ? { id: receipt.id } : { error: "idempotency_conflict" };
         const schedules = triggerSchedules.all(source);
-        if (schedules.length === 0) return { error: "no_active_schedule" };
-        if (sourceLimit.get(source, now - requestWindow, requestsPerMinute - 1) !== undefined) return { error: "rate_limited" };
         const id = randomUUID();
+        const flows = flowRequests?.(source, { id, ...body });
+        if (schedules.length === 0 && !flows?.matched) return { error: "no_active_schedule" };
+        if (sourceLimit.get(source, now - requestWindow, requestsPerMinute - 1) !== undefined) return { error: "rate_limited" };
+        if (flows?.refused !== undefined) return { error: flows.refused };
         const batches = schedules.map((raw) => {
           const row = TriggerTarget.parse(raw);
           const previous = row.batch === null ? [] : TriggerBatch.parse(JSON.parse(row.batch)).requests;
@@ -366,6 +370,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
         });
         if (batches.some((batch) => batch.size > maxBatchRequests || Buffer.byteLength(batch.json) > maxBatchBytes)) return { error: "queue_full" };
         for (const batch of batches) queueTrigger.run(batch.schedule, now, batch.json);
+        flows?.queue();
         insertReceipt.run(source, key, id, hash, now);
         return { id };
       });

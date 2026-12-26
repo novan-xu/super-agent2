@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type FlowDetail, protocolVersion, PushPayload, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
+import { type FlowDetail, parseTriggerValue, protocolVersion, PushPayload, ScheduleHistory, ScheduleList, scheduleDefinition, startingEngineTable, ticketReference, untrustedServiceData, type BrainInput, type HubToRunner, type Schedule, type ScheduleFields } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BrainLink } from "./conversations.js";
 import type { Hub } from "./hub.js";
@@ -122,6 +122,29 @@ async function approve(proposal: string, edited?: ScheduleFields): Promise<Sched
   const schedule = hub.schedules.list().schedules.find(({ id }) => id === flow);
   if (schedule === undefined) throw new Error("The schedule was not activated");
   return schedule;
+}
+
+function createWorkerFlow(): string {
+  const flow = hub.flows.create(null, {
+    title: "Answer Loom",
+    graph: {
+      nodes: [
+        { id: "when", kind: "trigger", title: "Asked", trigger: { type: "service", source: "loom" } },
+        { id: "answer", kind: "agent", title: "Answer", prompt: "Answer the request.", inputs: [{ name: "asked", kind: "json" }], outputs: [{ name: "reply", kind: "text" }] },
+        { id: "tell", kind: "output", title: "Tell", destination: { type: "topic" }, inputs: [{ name: "reply", kind: "text" }] },
+      ],
+      edges: [{ from: { node: "when", port: "request" }, to: { node: "answer", port: "asked" } }, { from: { node: "answer", port: "reply" }, to: { node: "tell", port: "reply" } }],
+    },
+  });
+  hub.flows.confirm(flow.id, 1);
+  return flow.id;
+}
+
+async function flowStop(ticket: number): Promise<Response> {
+  const base = `http://127.0.0.1:${hub.address.port}`;
+  return fetch(`${base}/api/tickets/${ticket}/stop`, {
+    method: "POST", headers: { "Cf-Access-Jwt-Assertion": await assertion({ key, clock }), "content-type": "application/json", origin: base }, body: "{}",
+  });
 }
 
 function createSchedule(plan: ScheduleFields): string {
@@ -675,5 +698,69 @@ describe("service-triggered schedules", () => {
     expect(inputs).toHaveLength(2);
     expect((await workRequest("limited")).status).toBe(202);
     expect(inputs).toHaveLength(2);
+  });
+
+  it("starts one run of a worker flow per request key and gives it the request", async () => {
+    registerSource();
+    const flow = createWorkerFlow();
+    const first = await workRequest("ask-once");
+    expect(first.status).toBe(202);
+    const receipt = await first.json() as { id: string };
+    const repeated = await workRequest("ask-once");
+    expect(repeated.status).toBe(202);
+    expect(await repeated.json()).toEqual(receipt);
+    const conflict = await workRequest("ask-once", { body: { ...loomRequest, text: "Something else" } });
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toEqual({ error: "idempotency_conflict" });
+    hub.flowTriggers.tick();
+    const [run, ...others] = hub.flowRuns.list(flow);
+    expect(others).toEqual([]);
+    expect((await flowStop(run!.ticket)).status).toBe(202);
+    hub.flowTriggers.tick();
+    expect(hub.flowRuns.list(flow)).toHaveLength(1);
+    const value = parseTriggerValue(hub.flowRuns.plan(run!.ticket)!.inputs.when)?.request;
+    expect(value).toEqual({ json: { source: "loom", requests: [{ ...loomRequest, ...receipt }], notice: untrustedServiceData("loom") } });
+  });
+
+  it("limits the requests of a worker flow and bounds what waits for one run", async () => {
+    registerSource();
+    const flow = createWorkerFlow();
+    for (let index = 0; index < 60; index++) expect((await workRequest(`rate-${index}`)).status).toBe(202);
+    const limited = await workRequest("limited");
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: "rate_limited" });
+    expect(hub.flowRuns.list(flow)).toHaveLength(1);
+    expect((await flowStop(hub.flowRuns.list(flow)[0]!.ticket)).status).toBe(202);
+    hub.flowTriggers.tick();
+    expect(hub.flowRuns.list(flow)).toHaveLength(2);
+    clock.advance(minute);
+    const long = { kind: "ask", text: "x".repeat(4000) };
+    const statuses: number[] = [];
+    for (let index = 0; index < 6; index++) statuses.push((await workRequest(`long-${index}`, { body: long })).status);
+    expect(statuses).toEqual([202, 202, 202, 202, 429, 429]);
+    const full = await workRequest("long-4", { body: long });
+    expect(await full.json()).toEqual({ error: "queue_full" });
+    const huge = await workRequest("huge", { body: { kind: "ask", text: `.${"\u0001".repeat(3999)}` } });
+    expect(huge.status).toBe(413);
+  });
+
+  it("tells the owner once a day that requests to a paused flow are refused", async () => {
+    registerSource();
+    const flow = createWorkerFlow();
+    expect((await flowRequest(`/${flow}/pause`, "POST", {})).status).toBe(200);
+    const topic = hub.flows.topicOf(flow);
+    const refusals = () => hub.conversations.entries(topic).filter((entry) => entry.kind === "notice" && entry.text.includes("被拒绝"));
+    for (let index = 0; index < 11; index++) expect((await workRequest(`paused-${index}`)).status).toBe(409);
+    expect(refusals()).toMatchObject([{ text: expect.stringContaining("Answer Loom") }]);
+    await hub.close();
+    await start();
+    expect((await workRequest("after-restart")).status).toBe(409);
+    expect(refusals()).toHaveLength(1);
+    clock.advance(24 * 60 * minute);
+    expect((await workRequest("next-day")).status).toBe(409);
+    expect(refusals()).toHaveLength(2);
+    expect(refusals().at(-1)).toMatchObject({ text: expect.stringContaining("11 次") });
+    expect((await flowRequest(`/${flow}/resume`, "POST", {})).status).toBe(200);
+    expect((await workRequest("resumed")).status).toBe(202);
   });
 });

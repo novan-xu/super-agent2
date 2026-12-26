@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { FlowDefinition, FlowTrigger } from "@super-agent2/protocol";
+import { randomUUID } from "node:crypto";
+import { type FlowDefinition, type FlowTrigger, parseTriggerValue } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
@@ -52,6 +53,18 @@ async function post(path: string): Promise<Response> {
 }
 
 const runs = (flow: string) => hub.flowRuns.list(flow);
+
+function ask(source: string, words = "Organize."): number {
+  const targets = hub.flowTriggers.requestTargets(source, { id: randomUUID(), kind: "topic", text: words });
+  targets.queue();
+  return targets.matched;
+}
+
+function asked(ticket: number): string[] {
+  const value = parseTriggerValue(hub.flowRuns.plan(ticket)?.inputs["when-1"])?.request;
+  if (value === undefined || !("json" in value)) throw new Error("The run has no request");
+  return (value.json as { requests: { text: string }[] }).requests.map((request) => request.text);
+}
 
 describe("flow triggers", () => {
   it("starts a cron run in an archived topic once confirmed and skips while a run is active", async () => {
@@ -116,18 +129,38 @@ describe("flow triggers", () => {
 
   it("starts a run for a service request and runs once more for requests that arrive during it", async () => {
     const flow = confirmed({ type: "service", source: "loom" });
-    expect(hub.flowTriggers.request("other")).toBe(0);
-    expect(hub.flowTriggers.request("loom")).toBe(1);
+    expect(ask("other")).toBe(0);
+    expect(ask("loom", "First")).toBe(1);
     hub.flowTriggers.tick();
     expect(runs(flow)).toHaveLength(1);
-    expect(hub.flowTriggers.request("loom")).toBe(1);
-    expect(hub.flowTriggers.request("loom")).toBe(1);
+    expect(ask("loom", "Second")).toBe(1);
+    expect(ask("loom", "Third")).toBe(1);
     hub.flowTriggers.tick();
     expect(runs(flow)).toHaveLength(1);
+    expect(asked(runs(flow)[0]!.ticket)).toEqual(["First"]);
     expect((await post(`/api/tickets/${runs(flow)[0]!.ticket}/stop`)).status).toBe(202);
     hub.flowTriggers.tick();
     hub.flowTriggers.tick();
     expect(runs(flow)).toHaveLength(2);
+    expect(runs(flow).map((run) => asked(run.ticket))).toContainEqual(["Second", "Third"]);
+  });
+
+  it.each(["pause", "revision"])("drops requests still waiting after a %s", async (change) => {
+    const flow = confirmed({ type: "service", source: "loom" });
+    ask("loom", "First");
+    hub.flowTriggers.tick();
+    ask("loom", "Waiting");
+    if (change === "pause") {
+      expect((await post(`/api/flows/${flow}/pause`)).status).toBe(200);
+      expect(ask("loom")).toBe(0);
+      expect((await post(`/api/flows/${flow}/resume`)).status).toBe(200);
+    } else {
+      hub.flows.propose(flow, { ...definition({ type: "service", source: "loom" }), title: "Renamed" }, "editor");
+      hub.flows.confirm(flow, 2);
+    }
+    expect((await post(`/api/tickets/${runs(flow)[0]!.ticket}/stop`)).status).toBe(202);
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toHaveLength(1);
   });
 
   it("keeps a paused flow paused through revisions that change its executor or its triggers", () => {
