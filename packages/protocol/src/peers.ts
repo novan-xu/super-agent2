@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { remotePath } from "./page-paths.js";
 
 export const PeerName = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/);
 
 export const peerLinkPath = "/peer/link";
 export const peerTokenHeader = "x-super-agent2-peer-token";
-export const remotePath = "/remote";
+export { remotePath } from "./page-paths.js";
 
 export const PeerStatus = z.object({ name: PeerName, online: z.boolean() });
 export type PeerStatus = z.infer<typeof PeerStatus>;

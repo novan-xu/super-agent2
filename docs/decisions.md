@@ -5949,6 +5949,21 @@ Assuming a valid account from the installed executable could route a job to a si
   Removing off-screen items from the page would bound its elements too, but breaks the browser's find in page.
   Hiding the timeline before the loaded page would keep one continuous log, but takes the filing, rounds and switches away until everything is loaded.
 
+## 2026-12-25 — The service worker keeps the app shell on the device (#761)
+
+- **Chosen** — A navigation is answered with the stored `index.html`, which the worker refreshes in the background.
+  The build lists the shell's files in a meta tag of that page, and the worker stores all of them, lazy chunks included, before it switches to a new page.
+  The page detects an expired Access session and leaves for a marked address the worker does not answer.
+  A hidden page with a newer build waiting reloads when it is shown again, unless it holds typed text, an attached file or an open dialog.
+  The worker is built on its own as a classic script and takes page paths from a protocol module without schemas, which keeps it near 5 KB.
+- **Why** — The owner wants launch and refresh to feel instant on phone and desktop.
+  The hub drops the previous build's files on deployment, so a chunk fetched on demand could be gone while the stored page still needs it.
+  The whole build is about 2.4 MB compressed on the first visit, and file names carry content hashes, so a later deployment downloads only what changed.
+  Refreshing from `index.html` keeps updates independent of when the browser replaces the worker.
+- **Other options** — Caching lazy chunks on first use, as the issue preferred, saves the first download but leaves unopened views broken for one launch after a deployment.
+  A precache list inside the worker ties each update to the worker's lifecycle, where a waiting worker survives reloads and an immediate takeover removes files an open page needs.
+  Reloading an open page at once would interrupt the owner.
+
 ## 2026-12-25 — Topics open with a window of recent messages (#759)
 
 - **Chosen** — Opening a topic sends its latest 50 messages, extended to the start of a turn and capped at 100, over the WebSocket only.
