@@ -231,6 +231,19 @@ function workRequest(idempotencyKey: string, { source = "loom", token = loomToke
 }
 
 describe("scheduled work", () => {
+  it("reports a missed time only on the resume that completes the paused schedule", async () => {
+    const { link } = brain();
+    const topic = hub.conversations.create().id;
+    const schedule = createSchedule({ ...fields, recurrence: { at: clock.now() + minute } });
+    hub.flowAction(schedule, "pause");
+    clock.advance(minute);
+    const asking = turn(link, topic, owner(topic, "Resume the schedule."));
+    expect((await asking.call("resume_schedule", { schedule })).text).toContain("Ask the owner for a new time");
+    expect((await asking.call("resume_schedule", { schedule })).text).not.toContain("while it was paused");
+    asking.finish();
+    expect(hub.schedules.history(schedule)?.runs).toEqual([]);
+  });
+
   it("lets an authorized scheduled turn queue a topic merge and refuses it after a pause", async () => {
     const topic = hub.conversations.create().id;
     const { link, inputs } = brain();
@@ -462,6 +475,17 @@ describe("scheduled work", () => {
     expect(hub.schedules.history(revised.id)?.runs).toMatchObject([{ state: "cancelled" }]);
   });
 
+  it("runs a long prompt in full", () => {
+    const { inputs } = brain();
+    const instruction = `${"整理资料。".repeat(3_799)}Last.`;
+    expect(instruction).toHaveLength(19_000);
+    createSchedule({ ...fields, instruction, recurrence: { cron: "* * * * *" } });
+    const schedule = hub.schedules.list().schedules[0]!;
+    expect(schedule.instruction).toBe(instruction);
+    fire(schedule, inputs);
+    expect(inputs.at(-1)?.text).toContain(instruction);
+  });
+
   it.each(["completed", "interrupted"] as const)("continues the same scheduled run until the retry is %s", async (outcome) => {
     const first = brain();
     const id = createSchedule({ ...fields, recurrence: { at: clock.now() + minute } });
@@ -515,7 +539,18 @@ describe("scheduled work", () => {
     hub.schedules.tick();
     expect(inputs).toEqual([]);
     expect((await request(`/${created.id}/resume`, "POST", {})).status).toBe(200);
+    hub.schedules.tick();
+    expect(inputs).toEqual([]);
+    const missed = hub.schedules.list().schedules[0]!;
+    expect(missed).toMatchObject({ state: "completed", nextAt: null });
+    expect(hub.schedules.history(created.id)?.runs).toEqual([]);
+    expect(hub.conversations.entries(missed.topic).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("请选一个新时间") });
+    const again = await flowRequest(`/${created.id}/revisions`, "POST", { definition: scheduleDefinition({ ...plan, recurrence: { at: clock.now() + minute } }) });
+    expect(again.status).toBe(201);
+    expect((await flowRequest(`/${created.id}/revisions/4/confirm`, "POST", {})).status).toBe(200);
     const resumed = hub.schedules.list().schedules[0]!;
+    expect(resumed.state).toBe("active");
+    clock.advance(minute);
     hub.schedules.tick();
     const run = inputs.at(-1)?.scheduleRun;
     if (run === undefined) throw new Error("The resumed schedule did not run");

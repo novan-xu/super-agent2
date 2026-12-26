@@ -85,6 +85,24 @@ describe("moving schedules into flows", () => {
     expect(started.schedules.list().schedules.find(({ id }) => id === proposed.id)?.topic).toBe(flow.topic);
   });
 
+  it("restores the full prompt of a schedule that was stored with a cut one", async () => {
+    seedBeforeFlows();
+    const instruction = "整理资料。".repeat(3_000);
+    const id = "20000000-0000-4000-8000-000000000001";
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 119) });
+    try {
+      prior.connection.prepare("INSERT INTO flow_revisions (flow, revision, definition, origin, proposed_at, confirmed_at, confirmed_by) VALUES (?, 9, ?, 'editor', ?, ?, 'owner@example.com')")
+        .run(id, JSON.stringify(scheduleDefinition({ ...daily, instruction })), clock.now(), clock.now());
+      prior.connection.prepare("UPDATE flows SET confirmed_revision = 9 WHERE id = ?").run(id);
+      prior.connection.prepare("UPDATE schedules SET fields = ? WHERE id = ?").run(JSON.stringify({ ...daily, instruction: instruction.slice(0, 12_000) }), id);
+    } finally {
+      prior.close();
+    }
+    const started = await upgraded();
+    expect(started.schedules.list().schedules.find((schedule) => schedule.id === id)).toMatchObject({ ...daily, instruction, revision: 3 });
+    expect(started.schedules.list().schedules.find((schedule) => schedule.instruction === loom.instruction)).toMatchObject(loom);
+  });
+
   it("keeps the old proposal links working and runs the migrated schedule at its time", async () => {
     const { nextAt } = seedBeforeFlows();
     const started = await upgraded();
@@ -115,7 +133,7 @@ describe("dropping unused tables", () => {
   it("starts on a database that has them and keeps the old proposal links", async () => {
     seedBeforeFlows();
     const unused = ["light_task_proposals", "schedule_proposals"];
-    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 124) });
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= 125) });
     const topic = "10000000-0000-4000-8000-000000000001";
     try {
       prior.connection.prepare("INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq) VALUES ('entry', ?, 1, 'text', '{}', 1, 1)").run(topic);
