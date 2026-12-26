@@ -132,7 +132,9 @@ export function createSchedules({ database, clock, conversations, tickets, chain
   const recent = connection.prepare(`${runView} WHERE r.schedule = ? ORDER BY r.due_at DESC, r.rowid DESC LIMIT ?`);
   const finished = connection.prepare(`${runView} WHERE r.state = 'pending' AND t.state IN ('completed', 'failed', 'interrupted')`);
   const runTickets = connection.prepare(`SELECT id, title_zh AS title, light IS NOT NULL AS light, state FROM tickets
-    WHERE schedule_run = ? AND joined_into IS NULL ORDER BY id`);
+    WHERE schedule_run = ? AND NOT EXISTS (
+      SELECT 1 FROM ticket_outcomes o WHERE o.id = tickets.id AND o.outcome IN ('joined', 'superseded')
+    ) ORDER BY id`);
   const stagedLight = connection.prepare("SELECT id FROM tickets WHERE schedule_run = ? AND state = 'pending' AND light IS NOT NULL");
   const openRunTicket = connection.prepare(`SELECT 1 FROM tickets WHERE schedule_run = ? AND joined_into IS NULL AND state IN (${openTicketStates.map((state) => `'${state}'`).join(", ")}) LIMIT 1`);
   const pendingVisible = connection.prepare("SELECT id FROM tickets WHERE schedule_run = ? AND state = 'pending' AND light IS NULL");

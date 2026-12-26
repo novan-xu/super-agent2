@@ -2553,7 +2553,11 @@ The owner can choose another idle time, or to always wait until the app is close
 退出并更新 asks for confirmation, asks the app to quit normally, updates it and opens it again; if the app does not quit within a minute it stays running and the page says so.
 
 For desktop work that needs an Android phone over USB, set `phone: true` on an issue, task, chain or defaults statement, or include `phone` in a flow agent's requirements.
-The hub also detects adb device commands and references to using a phone over USB in issue bodies, tasks, materials and flow prompts.
+At creation, adb commands and instructions to use a phone over USB in issue bodies, tasks and materials supply a default when the flag is omitted.
+Flow prompts are checked separately.
+Titles and summaries do not set device requirements.
+Explicitly set `phone: false` or `pen: false` when filing, arranging chains or stating defaults to clear a requirement.
+An unreachable runner holds the phone until another runner reports the same serial.
 The requirement follows issues through chain changes and repairs.
 Tasks with `platform: "android"` run on the phone itself and keep their own admission rules.
 
@@ -2568,9 +2572,9 @@ Before accepting the assignment the runner probes again and returns it to the qu
 The worker receives the selected serial in `ANDROID_SERIAL`.
 
 For pen.dev work, the hub accepts `pen: true` when filing or importing issues and opening tasks.
-It also detects `pen.dev`, `Pen.app`, `.pen` and the pencil MCP server in issue and task text and materials.
+At creation, `pen.dev`, `Pen.app`, `.pen` and the pencil MCP server in issue bodies, tasks and materials supply a default when the flag is omitted.
 The requirement follows the issue through chain changes and repairs.
-The runner checks open issue bodies again at launch in case the instructions changed after filing.
+The runner uses the stored requirements at launch.
 An agent's `pen` requirement, tool or prompt marks the whole flow, including linked agent modules.
 The hub restricts dispatch to runners reporting a Pen installation in the system or user Applications folder on macOS or the per-user Programs folder on Windows.
 

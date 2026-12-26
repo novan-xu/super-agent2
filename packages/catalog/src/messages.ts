@@ -1145,6 +1145,8 @@ export const messages = {
   "ticket.phase.merged": "已合并",
   "ticket.phase.delivered": "已完成",
   "ticket.phase.awaitingReview": "等待审核",
+  "ticket.phase.joined": "已并入",
+  "ticket.phase.superseded": "已被取代",
   "ticket.phase.stopped": "已停止",
   "ticket.queuedOn": "等 {machine} 空出位置或上线",
   "ticket.usbMissing": "还没有机器通过数据线连接手机",

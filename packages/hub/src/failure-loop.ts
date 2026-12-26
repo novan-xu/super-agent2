@@ -257,6 +257,12 @@ export function createFailureLoop(options: FailureLoopOptions): FailureLoop {
     const stuck = ticket.stuck;
     const words = given.request.words?.trim() ?? "";
     if (given.request.answer === "give-up") {
+      if (ticket.pullRequest !== null) {
+        const refreshed = await options.verification?.()?.refreshMerge(ticket);
+        const current = tickets.get(ticket.id);
+        if (current?.state === "merged" || current?.state === "delivered") return { ok: true, ticket: current };
+        if (!refreshed || current?.state !== "stuck" || current.stuck?.at !== stuck.at || current.pullRequest !== ticket.pullRequest) return { ok: false, error: "conflict" };
+      }
       const gave = tickets.giveUp(ticket.id, ownerGaveUpReason, words, turn);
       if (!gave.ok) {
         return { ok: false, error: gave.error === "not_found" ? "not_found" : "conflict" };

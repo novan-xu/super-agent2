@@ -321,6 +321,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const selectQueued = connection.prepare(
     "SELECT a.* FROM ticket_attempts a WHERE a.state = 'queued' AND a.attempt = (SELECT MAX(attempt) FROM ticket_attempts b WHERE b.ticket_id = a.ticket_id) ORDER BY a.created_at, a.ticket_id",
   );
+  const releasePhone = connection.prepare("UPDATE ticket_attempts SET phone_serial = NULL WHERE unreachable_since IS NOT NULL AND machine <> ? AND phone_serial = ? AND state IN ('preparing', 'running') RETURNING ticket_id");
   const activePhone = connection.prepare("SELECT ticket_id FROM ticket_attempts WHERE phone_serial IS NOT NULL AND state IN ('preparing', 'running') LIMIT 1");
   const selectActiveOn = connection.prepare("SELECT * FROM ticket_attempts WHERE machine = ? AND state IN ('preparing', 'running')");
   const selectActive = connection.prepare("SELECT * FROM ticket_attempts WHERE state IN ('preparing', 'running')");
@@ -782,8 +783,10 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     return defaultMachine(ticket.platform ?? "any", attempt.engine, available, attempt.model, attempt.effort);
   };
 
-  const usbQueueReason = (ticket: Ticket, machine: string, attached: boolean): string | null => {
-    if (!attached) return ticket.ownerChoice.machine !== null || requiredMachineFor(ticket) !== null ? detachedReason(machine) : noPhoneReason;
+  const usbQueueReason = (ticket: Ticket, machine: string, serial: string | undefined): string | null => {
+    if (!serial) return ticket.ownerChoice.machine !== null || requiredMachineFor(ticket) !== null ? detachedReason(machine) : noPhoneReason;
+    const released = releasePhone.get(machine, serial);
+    if (released) tickets.change((writes) => writes.touched(Number(released.ticket_id)));
     const occupied = activePhone.get();
     return occupied ? phoneBusyPrefix + tickets.reference(Number(occupied.ticket_id)) : null;
   };
@@ -823,7 +826,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       if (report !== undefined && !acceptsTicket(ticket, report.platform)) continue;
       const loaded = report?.load?.high === true;
       const device = usb ? attachedPhone(report) : undefined;
-      const usbReason = usb ? usbQueueReason(ticket, attempt.machine, device !== undefined) : null;
+      const usbReason = usb ? usbQueueReason(ticket, attempt.machine, device?.serial) : null;
       const phoneReason = ticket.platform === "android"
         ? phoneQueueReason(attempt.machine, runners.onBattery(attempt.machine) ? "battery" : report?.phoneAdmission)
         : null;

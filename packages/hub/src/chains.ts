@@ -61,6 +61,7 @@ import type { TicketTurn } from "./ticket-versions.js";
 export interface ChainSpec {
   readonly urgent?: boolean;
   readonly phone?: boolean | undefined;
+  readonly pen?: boolean | undefined;
   readonly name: string;
   readonly repository: string;
   readonly issues: readonly number[];
@@ -80,6 +81,7 @@ export interface IssueDifficulty {
 
 export interface DefaultsSpec extends MachineSettings {
   readonly phone?: boolean | undefined;
+  readonly pen?: boolean | undefined;
   readonly ticket: number;
   readonly kind: TicketKind;
   readonly issues?: readonly IssueDifficulty[] | undefined;
@@ -834,7 +836,8 @@ export function createChains(options: ChainsOptions): Chains {
         return refuse(`ticket ${reference} needs a difficulty`);
       }
       if (reviewing && (spec.kind !== ticket.kind || spec.platform !== ticket.platform || difficulty !== ticket.difficulty
-        || (spec.ownerEngine !== undefined && spec.ownerEngine !== ticket.enginePin) || (spec.phone && !ticket.phone))) {
+        || (spec.ownerEngine !== undefined && spec.ownerEngine !== ticket.enginePin) || (spec.phone !== undefined && spec.phone !== !!ticket.phone)
+        || (spec.pen !== undefined && spec.pen !== !!ticket.pen))) {
         return refuse(`only the machine choice may change for waiting ticket ${reference}`);
       }
       statements.set(spec.ticket, {
@@ -857,7 +860,7 @@ export function createChains(options: ChainsOptions): Chains {
           if (writes.get(id)?.state !== "pending") {
             throw new TicketError(`Ticket ${tickets.reference(id) ?? "(unavailable)"} is no longer pending`);
           }
-          if (spec.phone) writes.requirePhone(id);
+          writes.requirements(id, spec);
           writes.pins(id, spec);
           writes.state(id, statement);
           batches?.attach(writes, id);
@@ -1148,7 +1151,7 @@ export function createChains(options: ChainsOptions): Chains {
             }
           }
           for (const source of plan.pins) writes.inheritPins(id, source);
-          if (spec.phone) writes.requirePhone(id);
+          writes.requirements(id, spec);
           writes.pins(id, plan);
           writes.describe(id, plan);
           real.set(spec.name, id);

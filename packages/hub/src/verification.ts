@@ -98,6 +98,7 @@ export interface VerificationService {
   verifiesHead(repository: string): Promise<boolean>;
   check(ticket: number): Promise<void>;
   poll(): Promise<void>;
+  refreshMerge(ticket: Ticket): Promise<boolean>;
   skip(ticket: number, reason: string, turn?: TicketTurn): Promise<SkipOutcome>;
   logs(ticket: number): StepLog[];
   waitedFor(ticket: number): WaitedFor | null;
@@ -186,7 +187,7 @@ export function judge(head: string, expected: readonly string[], pipeline: Pipel
   if (pipeline.commit !== head) {
     return { kind: "waiting", wait: "pipeline", workflows: [], reason: `Pipeline #${pipeline.number} ran commit ${short(pipeline.commit)}, not the head ${short(head)}` };
   }
-  const failed = pipeline.workflows.filter((workflow) => failedStates.has(workflow.state) || workflow.steps.some((step) => failedStates.has(step.state)));
+  const failed = pipeline.workflows.filter((workflow) => failedStates.has(workflow.state));
   if (failed.length > 0 || failedStates.has(pipeline.status)) {
     const steps = failed.flatMap((workflow): FailedAt[] => {
       const broken = workflow.steps.filter((step) => failedStates.has(step.state));
@@ -325,10 +326,12 @@ export function createVerification(options: VerificationOptions): VerificationSe
   const checks = createVerificationChecks(options.database, clock, options.runners, (id) => { void check(id); });
 
   const promisedCheck = connection.prepare("SELECT 1 FROM ticket_attempts WHERE ticket_id = ? AND verified_branch = ? LIMIT 1");
+  const stopped = connection.prepare("SELECT 1 FROM tickets WHERE id = ? AND state = 'stopped'");
   const selectRow = connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = ?");
   const deleteRow = connection.prepare("DELETE FROM ticket_verifications WHERE ticket_id = ?");
   const insertRow = connection.prepare("INSERT OR IGNORE INTO ticket_verifications (ticket_id, state) VALUES (?, 'checking')");
   const updateRow = connection.prepare(`UPDATE ticket_verifications SET ${columns.map((column) => `${column} = ?`).join(", ")} WHERE ticket_id = ?`);
+  const selectOutside = connection.prepare("SELECT id AS ticket_id FROM tickets WHERE state IN ('stuck', 'working') AND pull_request IS NOT NULL");
   const selectVerifying = connection.prepare("SELECT id AS ticket_id FROM tickets WHERE state = 'verifying' ORDER BY id");
   const selectSettling = connection.prepare(`
     SELECT t.id AS ticket_id FROM tickets t
@@ -351,6 +354,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
   };
 
   const write = (id: number, patch: Patch): boolean => {
+    if (stopped.get(id)) return false;
     insertRow.run(id);
     const current = rowOf(id);
     if (current === undefined) {
@@ -386,8 +390,11 @@ export function createVerification(options: VerificationOptions): VerificationSe
     if (closed || rowOf(ticket.id)?.told === key) {
       return;
     }
-    save(ticket.id, { told: key });
-    tell(ticket.id, notice, prompt);
+    tickets.change((writes) => {
+      if (!write(ticket.id, { told: key })) return;
+      tell(ticket.id, notice, prompt);
+      writes.touched(ticket.id);
+    });
   };
 
   const reportOnce = (ticket: Ticket, key: string, report: FailureReport, notice: string, prompt: string) => {
@@ -1532,12 +1539,38 @@ export function createVerification(options: VerificationOptions): VerificationSe
     return next;
   };
 
+  const refreshMerge = async (ticket: Ticket): Promise<boolean> => {
+    const { id, repository, pullRequest } = ticket;
+    if (repository === null || pullRequest === null || ticket.pullRequests.some((pull) => pull.number === pullRequest && pull.state === "merged")) return true;
+    try {
+      const gitHub = gitHubFor(repository);
+      if (typeof gitHub === "string") throw new Error(gitHub);
+      const pull = await gitHub.pullRequest(repository, pullRequest);
+      const current = tickets.get(id);
+      if (closed || current?.state !== ticket.state || current.pullRequest !== pullRequest || current.stuck?.at !== ticket.stuck?.at) return false;
+      if (!pull.merged) return true;
+      tickets.change((writes) => {
+        const resumed = current.state === "stuck" ? writes.resume(id, { en: "Merged on GitHub", zh: text("verification.merged.outside") }) : current;
+        if (resumed.state === "working") writes.move(id, "verifying");
+      });
+      await check(id);
+      return true;
+    } catch (error) {
+      console.error(`Cannot refresh pull request for ticket ${ticketReference(ticket)}`, error);
+      return false;
+    }
+  };
+
   const poll = async (): Promise<void> => {
     if (closed) {
       return;
     }
+    const outside = selectOutside.all().map((row) => tickets.get(IdRow.parse(row).ticket_id));
     const ids = [...selectVerifying.all(), ...selectUnreported.all(), ...selectSettling.all()].map((row) => IdRow.parse(row).ticket_id);
     await Promise.all([...new Set(ids)].map((id) => check(id)));
+    for (const ticket of outside) {
+      if (!closed && ticket && !isSettling(ticket)) await refreshMerge(ticket);
+    }
     if (!closed) checks.cancelRetired();
     if (!closed) await watch?.poll();
   };
@@ -1556,6 +1589,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
 
   return {
     check,
+    refreshMerge,
     poll,
     verifiesHead: async (repository) => {
       if (options.contributor?.(repository)) return false;

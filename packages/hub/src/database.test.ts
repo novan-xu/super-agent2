@@ -296,7 +296,7 @@ describe("applyMigrations", () => {
   it("points a stopped batch at the open repair of its closing ticket", () => {
     using connection = new DatabaseSync(":memory:");
     const clock = new TestClock();
-    applyMigrations(connection, migrations.filter(({ version }) => version < 136), clock);
+    applyMigrations(connection, migrations.filter(({ version }) => version < 137), clock);
     const ticket = connection.prepare(`INSERT INTO tickets (id, form, repository, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
       VALUES (?, 'code', 'org/one', 'feature', 'Close', '收尾', 'Close', '收尾', ?, 1, 1, ?, '2026-12-25')`);
     const states = ["stopped", "stopped", "pending", "stopped", "stopped", "merged"];
@@ -465,7 +465,13 @@ describe("applyMigrations", () => {
     const move = connection.prepare("INSERT INTO ticket_moves (ticket_id, seq, from_state, to_state, at) VALUES (?, ?, ?, ?, ?)");
     move.run(1, 1, "verifying", "merged", 500);
     move.run(2, 1, "pending", "stopped", 600);
+    applyMigrations(connection, migrations.filter(({ version }) => version < 136), clock);
+    connection.exec("INSERT INTO ticket_verifications (ticket_id, state, waiting) VALUES (2, 'waiting', 'github'), (3, 'checking', NULL)");
     applyMigrations(connection, migrations, clock);
+    expect(connection.prepare("SELECT ticket_id, state, waiting FROM ticket_verifications ORDER BY ticket_id").all()).toEqual([
+      { ticket_id: 2, state: "stopped", waiting: null },
+      { ticket_id: 3, state: "checking", waiting: null },
+    ]);
     const rows = connection.prepare("SELECT id, ended_at, joined_into FROM tickets ORDER BY id").all();
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { id: 1, ended_at: 500, joined_into: null },

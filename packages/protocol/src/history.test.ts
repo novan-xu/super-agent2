@@ -87,11 +87,11 @@ describe("the history's cursor", () => {
 });
 
 describe("which tickets are in the history", () => {
-  it("are those that ended, other than the ones joined into another", () => {
+  it("are those that ended, including the ones joined into another", () => {
     expect(isInHistory(base)).toBe(true);
     expect(isInHistory({ ...base, state: "delivered" })).toBe(true);
     expect(isInHistory({ ...base, state: "stopped" })).toBe(true);
-    expect(isInHistory({ ...base, state: "stopped", joinedInto: 2 })).toBe(false);
+    expect(isInHistory({ ...base, state: "stopped", joinedInto: 2 })).toBe(true);
     expect(isInHistory({ ...base, state: "working", endedAt: null })).toBe(false);
     expect(isInHistory({ ...base, endedAt: null })).toBe(false);
   });

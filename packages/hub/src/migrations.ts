@@ -2253,6 +2253,24 @@ export const migrations: readonly Migration[] = [
   {
     version: 136,
     sql: `
+      UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL, stall_since = NULL
+      WHERE state <> 'merged' AND ticket_id IN (SELECT id FROM tickets WHERE state = 'stopped');
+      CREATE VIEW ticket_outcomes AS
+        SELECT id, ended_at, CASE
+          WHEN state <> 'stopped' THEN state
+          WHEN joined_into IS NOT NULL OR stop_reason_en LIKE 'Joined into ticket %' OR stop_reason_en LIKE 'Joined ticket %' THEN 'joined'
+          WHEN stop_reason_en LIKE 'Superseded%' OR stop_reason_en LIKE 'Replaced by %' THEN 'superseded'
+          ELSE 'stopped'
+        END AS outcome FROM tickets WHERE ended_at IS NOT NULL;
+      CREATE TRIGGER stop_ticket_verification AFTER UPDATE OF state ON tickets WHEN NEW.state = 'stopped' BEGIN
+        UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL, stall_since = NULL
+        WHERE ticket_id = NEW.id AND state <> 'merged';
+      END;
+    `,
+  },
+  {
+    version: 137,
+    sql: `
       ALTER TABLE batches ADD COLUMN abandoned_at INTEGER;
       ALTER TABLE batches ADD COLUMN stop_told INTEGER REFERENCES tickets(id);
       UPDATE batches SET closing_ticket = (
