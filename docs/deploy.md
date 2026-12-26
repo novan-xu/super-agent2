@@ -326,8 +326,9 @@ The JSON body requires `kind` (a token of up to 64 letters, digits, underscores 
 The hub returns `202` with `{ "id": "<request-id>" }` once it stores the request.
 Retry a transient failure with the same key and body.
 For seven days after acceptance, a valid retry returns the original ID and a different body for the same key returns `409 idempotency_conflict`.
-Missing or invalid credentials and unknown sources receive `401`, and a new request without an active schedule for its source receives `409 no_active_schedule`.
-The hub returns `429` with `Retry-After: 60` above 60 new accepted requests in a rolling minute for the source, or if a matching schedule's pending batch would exceed 60 requests or 48 KiB of serialized data.
+Missing or invalid credentials and unknown sources receive `401`, and a new request without an active schedule or flow for its source receives `409 no_active_schedule`, which the hub also reports to the owner at most once a day.
+The hub returns `429` with `Retry-After: 60` above 60 new accepted requests in a rolling minute for the source, if a matching schedule's pending batch would exceed 60 requests or 48 KiB of serialized data, or if a matching worker flow's pending batch would exceed 60 requests or 20,000 characters.
+A request too large to fit in a worker flow's run by itself receives `413 too_large`.
 
 ## Service tokens and their lifetime
 
