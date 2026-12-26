@@ -59,6 +59,7 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
   const deleteFlow = connection.prepare("DELETE FROM flow_triggers WHERE flow = ?");
   const insert = connection.prepare("INSERT INTO flow_triggers (flow, node, state, next_at, pending_at, armed_at) VALUES (?, ?, ?, ?, NULL, ?)");
   const insertItem = connection.prepare("INSERT OR IGNORE INTO flow_trigger_items (flow, node, item, state, inputs, ticket, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)");
+  const knownItem = connection.prepare("SELECT 1 FROM flow_trigger_items WHERE flow = ? AND node = ? AND item = ?");
   const queuedItems = connection.prepare("SELECT * FROM flow_trigger_items WHERE state = 'queued' ORDER BY created_at, rowid");
   const markItem = connection.prepare("UPDATE flow_trigger_items SET state = ?, ticket = ? WHERE flow = ? AND node = ? AND item = ?");
   const activeRows = connection.prepare("SELECT * FROM flow_triggers WHERE state = 'active' ORDER BY rowid");
@@ -86,17 +87,29 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
   };
   const rowsOf = (flow: string) => selectFlow.all(flow).map((raw) => TriggerRow.parse(raw));
 
-  const fire = (flow: string, reason: string): boolean => {
-    const flowRuns = runs();
-    if (flowRuns === undefined) return false;
-    if (flowRuns.active(flow)) return false;
+  const refused = (flow: string, trigger: string, error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    if (!(error instanceof FlowRefused)) report(`Flow trigger ${flow}/${trigger} failed: ${reason}`);
     try {
-      flowRuns.start(flow, {});
-    } catch (error) {
-      if (!(error instanceof FlowRefused)) throw error;
-      notice(flow, { kind: "refused", trigger: reason, reason: error.message });
+      notice(flow, { kind: "refused", trigger, reason });
+    } catch (failure) {
+      report(`Could not post a trigger notice for ${flow}: ${String(failure)}`);
     }
-    return true;
+  };
+
+  const faults = new Map<string, string>();
+  const guard = (phase: string, raw: Record<string, unknown>, action: () => void) => {
+    const flow = String(raw.flow);
+    const node = String(raw.node ?? flow);
+    const key = `${phase}:${flow}:${node}`;
+    try {
+      action();
+      faults.delete(key);
+    } catch (error) {
+      const item = JSON.stringify([raw.item, raw.next_at, raw.pending_at]);
+      if (faults.get(key) !== item) refused(flow, node, error);
+      faults.set(key, item);
+    }
   };
 
   const portsOf = (node: TriggerNode, value: (port: NonNullable<TriggerNode["outputs"]>[number]) => FlowTriggerValue[string] | undefined): string => {
@@ -111,64 +124,75 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
   const completions = (now: number) => {
     const flowRuns = runs();
     if (flowRuns === undefined) return;
-    for (const raw of activeRows.all()) {
+    for (const raw of activeRows.all()) guard("completion", raw, () => {
       const row = TriggerRow.parse(raw);
       const node = nodesOf(row.flow).find((item) => item.id === row.node);
-      if (node === undefined || node.trigger.type !== "flow" || row.armed_at === null) continue;
+      if (node === undefined || node.trigger.type !== "flow" || row.armed_at === null) return;
       const wanted = node.trigger.on === "success" ? ["delivered"] : ["delivered", "stopped"];
       for (const run of [...flowRuns.list(node.trigger.flow)].reverse()) {
         if (run.createdAt < row.armed_at || !wanted.includes(run.state)) continue;
-        const outcome = flowRuns.outcome(run.ticket);
-        if (outcome === undefined) continue;
-        const inputs = portsOf(node, (port) => {
-          const path = outcome.outputs[port.name];
-          if (path !== undefined && (port.kind === "file" || port.kind === "folder" || port.kind === "images")) return { path };
-          if (port.kind === "text") return { text: (outcome.text ?? "").slice(0, 8000) };
-          if (port.kind === "json") return { json: { run: outcome.reference, state: outcome.state, outputs: outcome.outputs } };
-          return undefined;
-        });
-        insertItem.run(row.flow, row.node, `run:${run.ticket}`, "queued", inputs, now);
+        const key = `run:${run.ticket}`;
+        if (knownItem.get(row.flow, row.node, key)) continue;
+        try {
+          const outcome = flowRuns.outcome(run.ticket);
+          if (outcome === undefined) continue;
+          const inputs = portsOf(node, (port) => {
+            const path = outcome.outputs[port.name];
+            if (path !== undefined && (port.kind === "file" || port.kind === "folder" || port.kind === "images")) return { path };
+            if (port.kind === "text") return { text: (outcome.text ?? "").slice(0, 8000) };
+            if (port.kind === "json") return { json: { run: outcome.reference, state: outcome.state, outputs: outcome.outputs } };
+            return undefined;
+          });
+          insertItem.run(row.flow, row.node, key, "queued", inputs, now);
+        } catch (error) {
+          insertItem.run(row.flow, row.node, key, "skipped", "{}", now);
+          refused(row.flow, node.title, error);
+        }
       }
-    }
+    });
   };
 
   const startQueued = (started: Set<string>) => {
     const flowRuns = runs();
     if (flowRuns === undefined) return;
-    for (const raw of queuedItems.all()) {
+    for (const raw of queuedItems.all()) guard("queued", raw, () => {
       const item = ItemRow.parse(raw);
-      const row = rowsOf(item.flow).find((candidate) => candidate.node === item.node);
-      if (row === undefined) {
-        markItem.run("skipped", null, item.flow, item.node, item.item);
-        continue;
-      }
-      if (row.state !== "active" || started.has(item.flow) || flowRuns.active(item.flow)) continue;
-      const node = nodesOf(item.flow).find((candidate) => candidate.id === item.node);
-      started.add(item.flow);
+      let title = item.node;
       try {
+        const row = rowsOf(item.flow).find((candidate) => candidate.node === item.node);
+        if (row === undefined) {
+          markItem.run("skipped", null, item.flow, item.node, item.item);
+          return;
+        }
+        if (row.state !== "active" || started.has(item.flow) || flowRuns.active(item.flow)) return;
+        title = nodesOf(item.flow).find((candidate) => candidate.id === item.node)?.title ?? item.node;
+        started.add(item.flow);
         const ticket = flowRuns.start(item.flow, { [item.node]: item.inputs });
         markItem.run("started", ticket.id, item.flow, item.node, item.item);
       } catch (error) {
-        if (!(error instanceof FlowRefused)) throw error;
         markItem.run("skipped", null, item.flow, item.node, item.item);
-        notice(item.flow, { kind: "refused", trigger: node?.title ?? item.node, reason: error.message });
+        refused(item.flow, title, error);
       }
       changed(item.flow);
-    }
+    });
   };
 
-  const watches = (): FlowWatch[] => activeRows.all().flatMap((raw) => {
-    const row = TriggerRow.parse(raw);
-    const node = nodesOf(row.flow).find((item) => item.id === row.node);
-    if (node === undefined || node.trigger.type !== "folder") return [];
-    const project = projectOf?.(row.flow);
-    const root = project === null || project === undefined ? undefined : projectPath?.(project);
-    if (project === null || project === undefined || root === undefined) return [];
-    const path = watchPath(project, workstreamOf?.(row.flow), node.trigger.source, node.trigger.path);
-    if (path === undefined) return [];
-    const watch = { flow: row.flow, node: row.node, project, root, path, pattern: node.trigger.pattern, items: node.trigger.items };
-    return [{ ...watch, key: flowWatchKey(watch) }];
-  });
+  const watches = (): FlowWatch[] => {
+    const result: FlowWatch[] = [];
+    for (const raw of activeRows.all()) guard("watch", raw, () => {
+      const row = TriggerRow.parse(raw);
+      const node = nodesOf(row.flow).find((item) => item.id === row.node);
+      if (node === undefined || node.trigger.type !== "folder") return;
+      const project = projectOf?.(row.flow);
+      const root = project === null || project === undefined ? undefined : projectPath?.(project);
+      if (project === null || project === undefined || root === undefined) return;
+      const path = watchPath(project, workstreamOf?.(row.flow), node.trigger.source, node.trigger.path);
+      if (path === undefined) return;
+      const watch = { flow: row.flow, node: row.node, project, root, path, pattern: node.trigger.pattern, items: node.trigger.items };
+      result.push({ ...watch, key: flowWatchKey(watch) });
+    });
+    return result;
+  };
 
   const tick = () => {
     if (closed) return;
@@ -176,10 +200,10 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
     const started = new Set<string>();
     completions(now);
     startQueued(started);
-    for (const raw of due.all(now)) {
+    for (const raw of due.all(now)) guard("due", raw, () => {
       const row = TriggerRow.parse(raw);
       const node = nodesOf(row.flow).find((item) => item.id === row.node);
-      if (node === undefined) continue;
+      if (node === undefined) return;
       const timed = row.next_at !== null && row.next_at <= now;
       const busy = started.has(row.flow) || runs()?.active(row.flow) === true;
       if (timed) {
@@ -187,16 +211,24 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
         if (busy) {
           keepPending.run(next.next, next.state, row.flow, row.node);
           notice(row.flow, { kind: "skipped", trigger: node.title });
-          continue;
+          return;
         }
         advance.run(next.next, next.state, row.flow, row.node);
       } else {
-        if (busy) continue;
+        if (busy) return;
         advance.run(row.next_at, row.state, row.flow, row.node);
       }
-      if (fire(row.flow, node.title)) started.add(row.flow);
+      const flowRuns = runs();
+      if (flowRuns !== undefined) {
+        started.add(row.flow);
+        try {
+          flowRuns.start(row.flow, {});
+        } catch (error) {
+          refused(row.flow, node.title, error);
+        }
+      }
       changed(row.flow);
-    }
+    });
   };
 
   const poll = () => {
@@ -278,13 +310,13 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
     request: (source) => {
       let count = 0;
       const now = clock.now();
-      for (const raw of activeFlows.all()) {
+      for (const raw of activeFlows.all()) guard("request", raw, () => {
         const flow = z.object({ flow: z.string() }).parse(raw).flow;
         for (const node of nodesOf(flow)) {
           if (node.trigger.type !== "service" || node.trigger.source !== source) continue;
           if (markPending.run(now, flow, node.id).changes > 0) count += 1;
         }
-      }
+      });
       if (count > 0) queueMicrotask(poll);
       return count;
     },

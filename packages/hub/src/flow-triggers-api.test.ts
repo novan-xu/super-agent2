@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { FlowDefinition, FlowTrigger } from "@super-agent2/protocol";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Hub } from "./hub.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { startTestHub } from "./testing/http.js";
@@ -54,6 +54,25 @@ async function post(path: string): Promise<Response> {
 const runs = (flow: string) => hub.flowRuns.list(flow);
 
 describe("flow triggers", () => {
+  it.each(["queued", "due"])("skips a broken %s item once and starts another flow in the same pass", (source) => {
+    const once = { type: "once", at: clock.now() + minute } as const;
+    const broken = confirmed(source === "queued" ? { type: "folder", path: "inputs", items: "files", pattern: "*" } : once);
+    const other = confirmed(once);
+    if (source === "queued") {
+      hub.database.connection.prepare("INSERT INTO flow_trigger_items (flow, node, item, state, inputs, created_at) VALUES (?, 'when-1', 'a', 'queued', '{}', ?)").run(broken, clock.now());
+    }
+    const topic = hub.flows.topicOf(broken);
+    const start = vi.spyOn(hub.flowRuns, "start").mockImplementationOnce(() => { throw new Error("Injected start failure"); });
+    clock.advance(minute);
+    hub.flowTriggers.tick();
+    expect(start.mock.calls.map(([flow]) => flow)).toEqual([broken, other]);
+    expect(runs(other)).toHaveLength(1);
+    hub.flowTriggers.tick();
+    expect(runs(broken)).toHaveLength(0);
+    expect(hub.conversations.entries(topic).filter((entry) => entry.kind === "notice" && entry.text.includes("Injected start failure"))).toHaveLength(1);
+    if (source === "queued") expect(hub.database.connection.prepare("SELECT state FROM flow_trigger_items WHERE flow = ?").get(broken)).toMatchObject({ state: "skipped" });
+  });
+
   it("starts a cron run in an archived topic once confirmed and skips while a run is active", async () => {
     const nightly = definition({ type: "cron", cron: "*/10 * * * *" });
     nightly.graph.nodes = nightly.graph.nodes.map((node) => node.kind === "agent" ? { ...node, machine: "mac-mini" } : node);

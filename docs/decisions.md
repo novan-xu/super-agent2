@@ -5932,3 +5932,25 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-26 — Bound automatic returns and command time in flows (#774)
+
+- **Chosen** — Count automatic returns against each producing agent step across runner restarts and stop the run on its third return.
+  Keep owner rejections outside the count.
+  Give each script and check 30 minutes by default and let the owner change that on the canvas.
+  When either limit is reached, the hub ends the run and posts the reason including the end of the command output.
+- **Why** — A worker can alternate between bad hand-backs, missing artifacts and failed checks indefinitely if each resets the others.
+  Starting another guided attempt would also give an exhausted run a fresh budget.
+  Emulators and long scripts need room to finish, and a hung command can leave children running until the runner kills the tree.
+- **Other options** — One budget for the entire flow would penalize independent steps.
+  A fixed short timeout would prevent legitimate long commands from finishing.
+
+## 2026-12-26 — Keep independent results when a flow step repeats (#774)
+
+- **Chosen** — Keep delivery records by output and invalidate only the producer and its downstream nodes on a return.
+  Preserve the first transfer name and prefix a clashing name with its node identifier.
+  Skip an unexpected trigger failure with a topic notice and continue the pass.
+- **Why** — Replaying independent branches could overwrite an edited file or repeat a side effect.
+  Skipping the failed item prevents it from blocking unrelated flows at every poll.
+- **Other options** — Replaying every later step would preserve the old execution order at the cost of repeating unrelated work.
+  Retrying a broken trigger indefinitely would keep a bad item at the front of its queue.
