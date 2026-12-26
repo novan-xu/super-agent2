@@ -1,5 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import {
+  defaultFlowTimeoutMinutes,
+  FlowTimeoutMinutes,
   type FlowDefinition,
   FlowJsonSchema,
   type FlowInputSource,
@@ -301,6 +303,13 @@ export function NodeSettings({ node, update, selected, readOnly, modules, flows 
   return <NodeMode.Provider value={readOnly ? "read" : selected ? "selected" : "edit"}>
     <div className="flow-node-chips">
       {node.kind === "module" ? <ModuleFields node={node} update={update} tools={readOnly ? undefined : modules} /> : <KindFields node={node} update={update} flows={flows} />}
+      {node.kind === "script" || node.kind === "check" ? <TextField label={text("machine.loadMinutes")} name="timeoutMinutes" value={String(node.timeoutMinutes ?? defaultFlowTimeoutMinutes)}
+        display={`≤ ${node.timeoutMinutes ?? defaultFlowTimeoutMinutes}`} commit={(value) => {
+          const { timeoutMinutes: _previous, ...rest } = node;
+          if (!value.trim()) return update(rest);
+          const minutes = FlowTimeoutMinutes.safeParse(Number(value));
+          if (minutes.success) update({ ...rest, timeoutMinutes: minutes.data });
+        }} /> : null}
       {node.kind === "module" || node.kind === "script" ? <TextField label={text("flows.field.machine")} value={node.machine ?? ""} commit={(value) => {
         const { machine: _machine, ...rest } = node;
         update(value.trim() ? { ...rest, machine: value.trim() } : rest);

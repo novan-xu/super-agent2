@@ -29,6 +29,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused, type Flows } from "./flows.js";
+import { clip } from "./reports.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import type { TicketService } from "./tickets.js";
 
@@ -288,7 +289,7 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const notice = failureNotice(ticket.id);
       const lines = [
         ...(notice === null ? [] : [notice]),
-        ...(reason === null ? [] : [text("flows.run.endedReason", { reason: reason.slice(0, endedReasonCharacters) })]),
+        ...(reason === null ? [] : [text("flows.run.endedReason", { reason: clip(reason, endedReasonCharacters) })]),
         ...(done.length === 0 ? [] : [text("flows.run.endedSteps"), ...done]),
       ];
       return lines.length === 0 ? null : lines.join("\n");
