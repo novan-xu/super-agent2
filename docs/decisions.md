@@ -5975,3 +5975,25 @@ Assuming a valid account from the installed executable could route a job to a si
   The NAS itself was not measured.
 - **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
   One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
+
+## 2026-12-25 — Which worker program failures make a provider unavailable (#785)
+
+- **Chosen** — Antigravity's "empty conversation id" before any output is retried after 2, 4 and 8 seconds and then counts as an overload.
+  It was seen in production about 17 times and is in the program's own binary as "backend returned an empty conversation id".
+  Antigravity's exit text goes through the same classification as a turn's error, and a Go panic stays a failure.
+  Only a definite sign-in or refusal message counts as signed out.
+- **Why** — These are not the worker's mistakes, so they should not spend a guided round or a brain turn.
+- **Other options** — Retry in the runner for every program, or treat every unrecognised Antigravity error as unavailable.
+
+- **Chosen** — A used-up Codex quota is one reported at 100 percent, the latest of their reset times wins, and without one the provider is held for the short hold.
+  Codex's spend limits count as used-up quota, and its internal server error counts as an overload like a dropped stream.
+- **Why** — Codex does not name the quota that was reached, and returning at the other quota's reset fails again.
+- **Other options** — Take the reset of the fullest window, or read the limits again when a turn fails.
+
+- **Chosen** — The bridge to Antigravity removes every `pattern` with lookaround from tool schemas.
+- **Why** — Antigravity is a Go program, whose regular expressions have no lookaround, so this is the likely but unproven cause of the refused schemas.
+- **Other options** — Rewrite the patterns, or change them in the servers that offer the tools.
+
+- **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
+- **Why** — Probing every program that often would start many processes for no change.
+- **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.

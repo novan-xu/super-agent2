@@ -45,9 +45,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     const turnId = active;
     notify("turn/started", { turn: { id: turnId } });
     if (text === "limit") {
-      notify("account/rateLimits/updated", { rateLimits: { primary: { resetsAt: 1800000000 }, rateLimitReachedType: "rate_limit_reached" } });
+      notify("account/rateLimits/updated", { rateLimits: { primary: { usedPercent: 100, resetsAt: 1800000000 }, secondary: { usedPercent: 40, resetsAt: 1800500000 }, rateLimitReachedType: "rate_limit_reached" } });
       return finish("failed", { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" });
     }
+    if (text === "weekly limit") {
+      notify("account/rateLimits/updated", { rateLimits: { primary: { usedPercent: 40, resetsAt: 1800000000 }, secondary: { usedPercent: 100, resetsAt: 1800500000 }, rateLimitReachedType: "rate_limit_reached" } });
+      notify("account/rateLimits/updated", { rateLimits: { primary: { usedPercent: 41, resetsAt: 1800000000 }, secondary: null, rateLimitReachedType: null } });
+      return finish("failed", { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" });
+    }
+    if (text === "drop") return finish("failed", { message: "stream disconnected before completion", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } } });
     if (text === "wait") return;
     if (text === "move file") {
       notify("item/started", { turnId, item: { type: "fileChange", id: "patch", changes: [], status: "inProgress" } });
@@ -289,7 +295,7 @@ export class EventLog {
 }
 
 export const fakeAntigravitySource = `
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const log = process.env.FAKE_LOG;
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
@@ -309,6 +315,15 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   const result = (extra) => send({ event: "result", result: { conversation_id: conversation, ...extra } });
   step({ state: "DONE", step_type: "user_input" });
   index += 1;
+  const exit = (error) => process.stderr.write(error + "\\n", () => process.exit(1));
+  const startup = /^(result|exit) without a conversation (\\d+) times$/.exec(text);
+  const sent = () => readFileSync(log, "utf8").split("\\n").filter((entry) => entry.includes(JSON.stringify(text))).length;
+  if (startup && sent() <= Number(startup[2])) {
+    const error = "backend returned an empty conversation id";
+    return startup[1] === "exit" ? exit("Error: " + error) : result({ status: "ERROR", error, finished_reason: "error" });
+  }
+  if (text === "quota at exit") return exit("Error: RESOURCE_EXHAUSTED (code 429): weekly quota reached");
+  if (text === "panic at exit") return exit("panic: runtime error: slice bounds out of range with capacity 3");
   if (text === "wait") return step({ state: "ACTIVE", step_type: "agent_response", text_delta: "working" });
   if (text === "quota") return result({ status: "ERROR", error: "resource exhausted: weekly quota reached", finished_reason: "error" });
   if (text === "broken") return result({ status: "ERROR", error: "the model request failed", finished_reason: "error" });
