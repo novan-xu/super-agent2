@@ -247,6 +247,7 @@ case " $* " in
       if [ "$1" = --volume ]; then backup=\${2%:/backup}; fi
       shift
     done
+    if [ -z "\${backup:-}" ]; then exec "$2" "\${@:4}"; fi
     folder=\${backup#"$SUPERAGENT2_ROOT"/}
     code=$(printf '%s' "$5" | sed "s|/data|./data|g; s|/backup|./$folder|g")
     MSYS2_ARG_CONV_EXCL='*' "$2" "$4" "$code" "\${@:6}" ;;
