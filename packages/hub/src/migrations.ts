@@ -2178,6 +2178,16 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
     `,
   },
+  {
+    version: 129,
+    sql: `
+      CREATE TABLE local_project_declarations (
+        project TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        declared TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

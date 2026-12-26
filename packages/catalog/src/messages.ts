@@ -459,6 +459,7 @@ export const messages = {
   "flows.trigger.folder": "文件夹出现新内容",
   "flows.trigger.flow": "另一个流程结束后",
   "flows.trigger.label.folder": "文件夹 {path}",
+  "flows.trigger.folderReplace": "同名替换不会再次运行，请用新名称。",
   "flows.trigger.label.flow": "另一流程结束后",
   "flows.field.folderPath": "监视文件夹",
   "flows.field.pattern": "名称匹配",

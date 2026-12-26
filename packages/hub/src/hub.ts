@@ -463,7 +463,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     workstreamOf: (flow) => flows.confirmed(flow)?.definition.workstream,
     watchPath: (project, workstream, source, path) => {
       const found = localProjects.active(project);
-      const declared = found === undefined ? undefined : declaredOn(found, runners.statuses());
+      const declared = found === undefined ? undefined : localProjects.lastDeclared(found, runners.statuses());
       return projectWatchPath(declared, workstream, source, path);
     },
     projectPath: (project) => localProjects.active(project)?.path,
@@ -475,9 +475,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   runners.setFlowWatches(
     (machine) => {
       const allowed = new Set(localProjectTargets(localProjects.list(), machine).map((target) => target.id));
-      return triggers.watches().filter((watch) => allowed.has(watch.project));
+      return triggers.watches(allowed);
     },
-    (_machine, arrival) => { triggers.arrive(arrival); },
+    (_machine, arrival) => triggers.arrive(arrival),
   );
   const flowAction = (flow: string, action: FlowTriggerAction): boolean => {
     if (flows.get(flow) === undefined) return false;
