@@ -350,18 +350,6 @@ Each entry says what was chosen, why, and what the other options were, so it can
 - **Why:** The hub is the one place that survives every restart and sees every provider, so it can hand over exactly what a provider missed.
 - **Other options:** The brain keeping its own state on a volume; giving every provider the whole conversation each time; summarising the conversation for a handover.
 
-## 2026-11-17 — Choosing a provider
-
-- **Chosen:** Each turn starts with the first provider in the configured order that is not known to be out until a later time.
-  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
-  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn and tried again at the next.
-  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
-  When none is left, the turn fails with each provider's reason.
-  Nothing is decided from how long anything takes.
-- **Why:** The issue says the next one answers when the current one is out of allowance or failing, from what the program reports.
-  Trying a failed provider again at the next turn lets the preferred one return without a timer.
-- **Other options:** Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
-
 ## 2026-11-17 — The hub's tools for the brain
 
 - **Chosen:** The hub serves MCP itself at `/brain/mcp`: stateless Streamable HTTP with JSON responses, written by hand (`initialize`, `ping`, `tools/list`, `tools/call`; a notification gets 202 and `GET` gets 405), for protocol versions `2025-11-25` back to `2024-11-05`.
@@ -2266,7 +2254,8 @@ Each entry says what was chosen, why, and what the other options were, so it can
   there is still no limit after which anything is decided or failed, and still nothing is decided from time; the time only decides when the brain is asked to look, and the look decides, as "What a failure is, and what counts as a guided round" still says: a pipeline that never reports is not a failure, and is not counted as one.
 - **Why:** The owner's decision: far beyond the baseline the brain should look at what the problem is without interrupting anyone, and step in only when the look finds one.
   The system's first priority is unattended automation, so a pipeline that never reports (an agent that is off, a step that hangs, a stuck queue, a webhook that never arrived) must not leave a ticket verifying for days with nobody told, and no cap or fixed limit may turn a slow pipeline into a failure.
-- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap); also covering a pipeline that finished not green (`killed`, `blocked`, `declined`), which has ended rather than run long and stays out of this change; also covering a hub that cannot read Woodpecker at all, which the ticket already shows as waiting for Woodpecker.
+- **Other options:** A fixed limit, which would fail slow pipelines and miss fast repositories; telling at every poll or at fixed intervals; a limit after which the hub cancels or restarts the pipeline itself; a floor under the threshold for repositories whose pipelines take seconds (not done, so that no fixed time is hidden in the rule; a repository that fast would simply be looked at sooner, and the look is cheap).
+  "Telling the brain about every wait that does not end" (2026-12-26) supersedes the exception for halted pipelines and an unreachable Woodpecker service.
 
 ## 2026-11-17 — What is usual for a repository
 
@@ -4565,7 +4554,7 @@ Other options were to keep separate hand-written preset styles or attempt to upd
 - **Other options:** Maintain a separate inventory of independently implemented page and brain handlers.
 
 - **Chosen:** Require a current owner turn for delegated writes, and preserve the originating browser session for device operations that need it.
-  Mark relayed messages as delegated, including voice confirmations and to-do handoffs.
+  Mark relayed messages as delegated, including to-do handoffs.
 - **Why:** The owner can ask the brain to relay a message without that message creating fresh authority for a later action.
 - **Other options:** Treat every message sent by a tool as a fresh owner message.
 
@@ -5981,6 +5970,19 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — The owner hears of a paused flow the same day without a notice for every retry.
 - **Other options** — Notify on every refusal, notify only once until the flow resumes, or send a push notification.
 
+## 2026-12-25 — History search scans on a worker thread without an index (#791)
+
+- **Chosen** — Each `search_topic_history` call runs its scan on a new worker thread with a read-only connection and memory-mapped reads.
+  A record whose stored JSON does not contain the query is skipped before its fields are parsed.
+  Records with Unicode escapes and queries containing quotes, slashes, backslashes or control characters bypass this shortcut because the stored and decoded text can differ.
+  No index is added.
+- **Why** — The scan ran on the hub's main thread and stalled every other request for its whole duration.
+  Across 30,000 distinct synthetic records with 61.1 MB of JSON, the median of five desktop searches including worker startup was 277 ms for an absent word and 288 ms for an absent phrase containing a quote.
+  Both were below one second without increasing the database size.
+  The NAS itself was not measured.
+- **Other options** — An FTS5 trigram index would store a second copy of the text and still need the scan for two-character queries.
+  One long-lived worker would save the start of a thread per search, and would need handling for restarts and shutdown.
+
 ## 2026-12-25 — Ticket codes, push retries, system notices and approval locks (#800)
 
 - **Chosen** — A dated code is a ticket reference anywhere.
@@ -6015,6 +6017,31 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A signed-out program is checked by itself every five minutes and brought back only when it also lists models.
 - **Why** — Probing every program that often would start many processes for no change.
 - **Other options** — Probe all programs more often, or wait for the owner to ask for a recheck.
+
+## 2026-12-25 — Waiting, leftover folders and outages do not fail a ticket (#786)
+
+- **Chosen** — When a turn ends without a valid hand-back while a command still runs in the background, the runner waits for it before it prompts, and that turn does not count towards the cap of "End hand-back retries after three idle turns".
+  The runner learns of the command from what Claude Code, Codex and dsh report: background tasks, unfinished command items and jobs.
+  One wait lasts at most two hours, after which the runner prompts, says that the command is still running and does not wait for that command again.
+  A turn that Claude Code or dsh starts itself about a finished command is part of the wait.
+- **Why** — Three prompts in a row ended workers that were only waiting.
+  The programs keep child processes while idle, such as stdio MCP servers, a search server and prewarmed shells, so a child process does not show that a command runs.
+- **Other options** — Watching the program's process tree, as the issue suggested, would wait for the full limit after most turns.
+  A command detached by the shell itself and anything Antigravity runs are not reported, and only the worker guidance covers them.
+  No limit would leave a worker with a forgotten server running for good.
+
+- **Chosen** — A folder that is in the way inside the runner's `_agent` area is renamed to `<name>.leftover-<time>` when it holds no `.git`, or only a `.git` file that points nowhere, and the ticket starts.
+  A folder that another running ticket works in, one with a `.git` of its own and one outside the area are refused, with what to do.
+  Nothing deletes the renamed folders.
+- **Why** — A leftover kept one ticket from running until somebody deleted it, and renaming loses nothing.
+- **Other options** — Deleting the leftover could destroy the only copy of unfinished work.
+
+- **Chosen** — The hub retries only the article fetch after HTTP 502, 503 or 504 or a failed connection, first after 5 seconds and then doubling up to every 5 minutes, for as long as the ticket is open.
+  The ticket shows that it is fetching the file, and it raises no silent-worker notice meanwhile.
+  A missing article fails on the first 404.
+  Other non-outage failures keep the existing short retries.
+- **Why** — The article is already written, and another worker would only write it again.
+- **Other options** — Giving up after some minutes or hours would again send a worker after a longer outage.
 
 ## 2026-12-25 — Windows cleanup judges programs by their executable (#799)
 
@@ -6076,3 +6103,173 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Why** — Comparing against the default branch would rerun the tests of every lane already integrated, which approaches the full suite late in a batch.
   Tests that only other lanes' changes affect are left to the closing check.
 - **Other options** — Compare against the batch's starting commit, which needs that commit sent to the runner and selects more tests.
+
+## 2026-12-26 — Telling the brain about every wait that does not end
+
+- **Chosen** — The hub tells the brain about prolonged verification waits using the pipeline overrun threshold and doubling schedule.
+  It measures other waits from their first observation on each hand-in, even if their cause changes, until normal pipeline monitoring resumes.
+  Repository checks use the first-time allowance whether or not a runner has taken the check.
+  The hub reports `blocked` and `declined` immediately and lets the brain use `guide_ticket` within the usual round limit.
+  The ticket stays verifying so that approval or a restart can let verification continue.
+  The hub counts automatic returns by kind and tells the brain from the third occurrence, including conflicts, wave returns and instruction-file returns alongside batch and screenshot problems.
+  It checks the closing pull request against the default branch before reading CI, while CI runs and again before merging.
+  This replaces the exception in "Telling the brain when a pipeline runs far beyond the usual" (2026-11-17).
+- **Why** — A system review found three days of silence during a blocked pipeline, a refused connection and a 401, and six restarts of closing work with no notice.
+  The owner wants the brain to know what is holding up verification without time alone failing a ticket or automatic returns consuming guided rounds.
+- **Other options** — Treating blocked and declined pipelines as failures could stop a ticket at the round cap.
+  Restarting the clock on each error change could hide alternating outages indefinitely.
+  Requiring identical messages could hide repeated returns as commit hashes or missing screenshots change.
+
+## 2026-12-26 — Worker messages and transfer sends carry a send id (#780)
+
+- **Chosen** — The page gives each message to a worker and each transfer publish a send id, keeps it with the unsent content and reuses it until the hub answers.
+  A worker message takes the send id as its message id.
+  A transfer entry stores it in `transfer_entries.send_id`.
+  The hub answers a known id with the same content with the first result and refuses it with different content, before it checks whether the ticket still has a worker or the files are still free.
+  The content of a worker message is its ticket, sender, text and files, and that of a transfer entry is its text and files.
+  Both requests wait at most 20 seconds for an answer.
+- **Why** — A retry after a lost reply must not instruct a worker twice or make a second entry, and it must succeed even if the ticket or the files have moved on since the first send.
+- **Other options** — A separate table of send ids would outlive a deleted transfer entry, but would then answer a later send with an entry the owner can no longer see.
+  Keeping attachments across a reload would let a send with files be retried after one, and belongs to the composer's draft handling.
+
+## 2026-12-26 — Rolling back a failed program update, and retrying a failed runner update (#784)
+
+- **Chosen** — Before an npm update the runner renames the installed package aside, and npm installs into the empty place.
+  A failure renames it back.
+  When Windows refuses the rename, the package is left as it is and that pass reports a failure.
+- **Why** — A rename either moves the whole folder or nothing, and it works while an executable inside is running.
+  Deleting and copying back removed part of the package and then failed.
+- **Other options** — Copy a backup and repair the package file by file, or kill the processes that hold it, which could end the owner's own sessions.
+
+- **Chosen** — A newly installed npm package must answer `--version`, or the previous one is restored.
+  Vendor launchers were already checked this way.
+- **Why** — An npm run can succeed and leave a program that does not start, for instance when its platform package is missing.
+- **Other options** — Trust npm's exit code, as before.
+
+- **Chosen** — The runner waits up to 30 seconds for its own probes and allowance readings of a program to exit, and skips that update when one is still running.
+  Worker and brain sessions are not tracked.
+- **Why** — Updates already start only while no worker runs, and the rename tolerates a running executable.
+- **Other options** — Track every process the adapters start.
+
+- **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
+- **Why** — An hour is the interval the updater already used to accept another attempt.
+- **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
+## 2026-12-25 — Flow triggers and revisions do what the page shows (#792)
+
+This extends the decisions of 2026-11-29 on folder-event and flow-completion triggers.
+
+- **Chosen** — The hub passes a source flow's outputs as paths relative to the project root, resolved from the source flow's workstream.
+  The runner fails a run whose trigger values are invalid or lack a file that a step requires, including a run started by hand.
+- **Why** — The following flow may live in another workstream, and only the hub knows both flows.
+  A step that starts on a file with only the trigger's title produces work that looks real.
+- **Other options** — Let the runner resolve the path, which would need the source flow's workstream in every plan.
+  Keep the placeholder for runs started by hand, which hides the missing file.
+
+- **Chosen** — Confirmation refuses a flow that follows a flow the brain runs, follows a flow of another project, or needs a file the source flow does not write to a project path.
+  A followed flow cannot be handed to the brain until the following flows change their triggers.
+- **Why** — Such triggers were shown as enabled and could never do their work.
+- **Other options** — Support following a scheduled flow, which is a feature of its own.
+  Allow the change of executor and pause the following flows.
+
+- **Chosen** — A completion trigger counts source runs by when they ended, and is armed again on resume and when its source flow or outcome changes.
+- **Why** — A resume starts nothing for what ended during the pause, as already decided for folder triggers, while a source run still active at the resume is followed when it ends.
+- **Other options** — Count by when the source run started, which would lose a long run that spans the resume.
+
+- **Chosen** — A paused flow stays paused through every revision, including one with only a manual trigger.
+- **Why** — A confirmation approves the content of a flow, and only a resume should start it.
+- **Other options** — Carry the pause only when the executor changes.
+
+- **Chosen** — A schedule's instruction allows the same 20,000 characters as the prompt, and a migration restores the full prompt of schedules stored with a cut one.
+- **Why** — The page shows the whole prompt, so the whole prompt has to run.
+- **Other options** — Refuse prompts over 12,000 characters at confirmation.
+
+- **Chosen** — A one-time trigger whose time passed during a pause is marked as completed on resume, with a notice asking for a new time.
+- **Why** — Running at once would surprise the owner at a time they did not choose.
+- **Other options** — Refuse the resume until a new time is confirmed.
+
+## 2026-12-26 — Model and machine chat choices at the owner's request (#806)
+
+- **Chosen** — The brain can change a provider's default for future turns, choose a model when sending a message and switch a machine chat's program on the same terms as the page.
+  The settings reply explains when a default takes effect, and `read_hub_state` lists machine chat IDs and available programs.
+- **Why** — The owner wants to make these changes from a conversation and the brain needs a reliable way to identify the chat and its programs.
+  A relayed message still grants no authority to make another change.
+- **Other options** — Keep these choices on the page or ask the owner to supply the machine chat ID and program.
+
+## 2026-12-26 — Brain program updates run beside turns (#790)
+
+- **Chosen** — The version check and the install run in the background, and renaming a link activates each install without any pause in scheduling.
+  This replaces the queueing of new turns in the 2026-11-18 entry on brain program updates.
+  Running programs keep their install folder.
+  The brain removes folders that no link uses only when it starts, and applies the image version floor then, before it starts any program.
+- **Why** — The owner requires that checking and downloading never stop topics from starting turns, and the pause also delayed restart continuations after each deployment.
+  Every turn opens its own program process and an install never changes another install's files, so the switch needs no quiet moment.
+  A restart ends every program of the brain's container, which makes it the one point where an unlinked folder is certainly unused.
+- **Other options** — Pausing for the switch alone would wait for running turns, up to the longest of them, to protect files the switch does not touch.
+  Tracking which processes use a folder while the brain runs would free disk space sooner but cannot see the processes that programs start themselves.
+
+## 2026-12-25 — Design text matches the code, and unused tables go (#805)
+
+- **Chosen** — Code constraint 5 now names every way work starts, including the owner actions other than 开始 that open and start a ticket.
+  Code constraint 6 now names the Lark bot's inbox mount, machine conversations, and both kinds of command a runner takes from the hub: the declared repository check and the script and check steps of a confirmed flow.
+  The notices section says notices are not forwarded to Lark and lists what does reach it.
+  No behaviour changes with these three.
+- **Why** — Reviewers and models judge by this text, and the narrower sentences were wrong about running behaviour.
+- **Other options** — Naming only the check command, daily tasks and schedules, as the issue suggested, would leave flow runs and flow scripts contradicting the constraints.
+
+- **Chosen** — Keep `ticktick_receipts` and `schedule_proposal_flows` for compatibility.
+- **Why** — Old receipts still tell the owner to undo the task in TickTick.
+  Migration 87 fills the proposal mapping so old 定时 links and schedule actions still reach the right flow.
+- **Other options** — Dropping these tables would lose the specific undo instructions and break old links.
+
+## 2026-12-25 — Choosing a provider, and waiting for one to recover (#783)
+
+This replaces “Choosing a provider” of 2026-11-17.
+
+- **Chosen** — Each turn starts with the first provider in the configured order that is not known to be out until a later time, and the page reports exactly those as unavailable.
+  A provider that reports an exhausted allowance or a rate limit (Codex `usageLimitExceeded`, `rateLimitExceeded` or HTTP 429; Claude Code's `rate_limit` or `billing_error` errors or a `rejected` `rate_limit_event`; dsh `ACCOUNT_QUOTA`, `QUOTA` or `RATE_LIMIT`) is skipped until the reset time it reported, when it reported one.
+  A provider that fails in any other way (sign-in, overload, a crash, an unknown model) is skipped for the rest of that turn, stays reported as available and is tried again at the next.
+  Mail review still passes such a provider over until it succeeds again.
+  The turn continues with the next provider, which is told what happened so far; DeepSeek is last and so answers only while the others are unavailable.
+  When none is left and some provider reported a reset time, the turn stays open and continues by itself at the earliest one, and the topic shows that time.
+  While it waits, the owner can cancel it, resend it with another model or send more words, which join it.
+  A model the owner picks for it is tried even when its provider is marked as out.
+  A waiting turn holds no program slot, does not delay program updates and is ended by a topic merge.
+  When no reset time is known, the turn fails with each provider's reason.
+  Mail review is not kept waiting in this way, and keeps its own retry.
+  Nothing is decided from how long anything takes.
+- **Why** — A message sent while every allowance is used up has to be answered without the owner watching for the reset.
+  Keeping the turn open lets the next provider continue from the work already done without repeating its commands.
+  An ordinary failure says nothing about the next turn, so reporting it as an outage showed the wrong default.
+  A reset time can be for one model only, so the owner's explicit pick is worth a try.
+- **Other options** — Ending the turn and putting the message back in the queue, which can run the same commands twice.
+  Failing at once and leaving the owner to resend.
+  Asking each program for its remaining allowance before every turn; a fixed back-off; staying with the provider that answered last.
+
+## 2026-12-26 — The NAS owns a release through recovery (#764, #765)
+
+- **Chosen** — Run the release in a separate session with `setsid` where available, ignore hangup and send output directly to its log.
+  The initiating command and `wait <id>` read that log and return the recorded outcome.
+  On a catchable interruption after stopping services, try to start the current images and record what happened.
+  A shared lock covers the release through pruning and excludes manual rollback.
+  Only an unrecovered switch that still matches the installed and previous revisions can be rolled back by hand.
+  A manual restore requires explicit permission to lose writes since the backup.
+  GitHub compares the two commits before building unless the operator forces a release.
+- **Why** — The worker can lose SSH after stopping the hub and brain.
+  An earlier foreground release could then leave both down, and retrying rollback after a failed build could revert a healthy deployment and its database.
+  The NAS installs archives without Git history.
+- **Other options** — Keeping the foreground pipeline would depend on the worker's connection.
+  A local Git mirror could compare commits offline but would need its own fetch and storage.
+  Looking up the last successful release for rollback could cross a later failure that changed nothing.
+
+## 2026-12-26 — Retry incomplete Compose results and failed builds (#766)
+
+- **Chosen** — Retry a failed or incomplete running-service list twice before failing startup.
+  Retry the build once normally and once with an isolated BuildKit cache for both pnpm installs.
+  Treat all eight named volumes as external and create only missing names.
+- **Why** — One missing line can be transient, while a default service that stays down still needs recovery.
+  A new cache avoids reusing a suspect store without invalidating other builds.
+  Existing volumes have stable names but may lack Compose labels.
+- **Other options** — Ignoring persistent omissions could hide a missing converter.
+  Clearing the shared cache could disrupt another build or rehearsal.
+  Recreating volumes for labels would risk the data they hold.

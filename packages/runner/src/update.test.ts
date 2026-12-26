@@ -1,7 +1,8 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { entryFiles, installEntry, readState, writeState } from "./entry.js";
 import { createUpdater, defaultRetryMilliseconds, mainIn, readyFile, type Updater, type UpdateSteps, versionFolder } from "./update.js";
 import { checkoutOf, revisionFile } from "./version.js";
@@ -33,8 +34,29 @@ beforeEach(() => {
   reportedAs = undefined;
 });
 
-afterEach(() => {
-  rmSync(home, { recursive: true, force: true });
+const holders: ChildProcess[] = [];
+
+async function hold(folder: string): Promise<void> {
+  const child = spawn(process.execPath, ["-e", "process.stdout.write('ready');setInterval(()=>{},1000)"], { cwd: folder, stdio: ["ignore", "pipe", "ignore"] });
+  holders.push(child);
+  await new Promise((done, failed) => {
+    child.stdout.once("data", done);
+    child.once("error", failed);
+  });
+}
+
+async function release(): Promise<void> {
+  await Promise.all(holders.splice(0).map((child) => new Promise((done) => {
+    if (child.pid === undefined || child.exitCode !== null) return done(undefined);
+    child.once("close", done);
+    child.kill();
+  })));
+}
+
+afterEach(async () => {
+  vi.useRealTimers();
+  await release();
+  rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
 
 const steps: UpdateSteps = {
@@ -194,6 +216,89 @@ describe("a runner moving to the hub's version", () => {
     await update.settled();
     expect(calls).toEqual(["download 2", "extract", "install", "check"]);
     expect(restarts).toBe(1);
+  });
+
+  it("tries a failed update again by itself, without a reconnect", async () => {
+    vi.useFakeTimers();
+    failing.install = "no network";
+    const update = updater();
+    update.announced(next);
+    await update.settled();
+    calls.length = 0;
+    now += defaultRetryMilliseconds;
+    await vi.advanceTimersByTimeAsync(defaultRetryMilliseconds);
+    await update.settled();
+    expect(calls).toEqual(["download 2", "extract", "install"]);
+    delete failing.install;
+    calls.length = 0;
+    now += defaultRetryMilliseconds;
+    await vi.advanceTimersByTimeAsync(defaultRetryMilliseconds);
+    await update.settled();
+    expect(calls).toEqual(["download 2", "extract", "install", "check"]);
+    expect(restarts).toBe(1);
+    update.close();
+  });
+
+  it("keeps the retry for the requested version when a different preparation finishes", async () => {
+    vi.useFakeTimers();
+    writeState(entryFiles(home), { current: oldMain, currentVersion: running, failed: { version: later, reason: "offline", at: now, permanent: false } });
+    const update = updater();
+    update.announced(next);
+    update.announced(later);
+    await update.settled();
+    expect(restarts).toBe(0);
+    await vi.advanceTimersByTimeAsync(defaultRetryMilliseconds);
+    await update.settled();
+    expect(readState(entryFiles(home))?.currentVersion).toBe(later);
+    update.close();
+  });
+
+  it("times the next try after a failure that an earlier runner recorded, and stops when closed", async () => {
+    vi.useFakeTimers();
+    writeState(entryFiles(home), { current: oldMain, currentVersion: running, failed: { version: next, reason: "no network", at: now, permanent: false } });
+    const update = updater();
+    update.announced(next);
+    update.close();
+    await vi.advanceTimersByTimeAsync(defaultRetryMilliseconds);
+    expect(calls).toEqual([]);
+    const again = updater();
+    again.announced(next);
+    await vi.advanceTimersByTimeAsync(defaultRetryMilliseconds);
+    await again.settled();
+    expect(calls[0]).toBe("download 2");
+    again.close();
+  });
+
+  it.runIf(process.platform === "win32")("records the failure when the half made folder is locked", async () => {
+    const locked: UpdateSteps = {
+      ...steps,
+      install: async (folder) => {
+        await hold(folder);
+        throw new Error("pnpm build ended with 1");
+      },
+    };
+    const update = createUpdater({ home, mainPath: oldMain, version: running, supervised: true, steps: locked, busy: () => 0, restart: () => undefined, log: (line) => lines.push(line), now: () => now });
+    update.announced(next);
+    await update.settled();
+    expect(readState(entryFiles(home))?.failed).toMatchObject({ version: next, reason: "pnpm build ended with 1" });
+    expect(existsSync(versionFolder(join(home, "versions"), next))).toBe(true);
+    expect(lines.some((line) => line.startsWith("Could not remove "))).toBe(true);
+    update.close();
+  });
+
+  it.runIf(process.platform === "win32")("keeps going when an old version folder is locked, and removes it later", async () => {
+    const files = entryFiles(home);
+    const old = versionFolder(files.versions, later);
+    for (const version of [next, later]) mkdirSync(dirname(mainIn(versionFolder(files.versions, version))), { recursive: true });
+    writeState(files, { current: mainIn(versionFolder(files.versions, next)), currentVersion: next, trial: 1 });
+    await hold(old);
+    const update = updater();
+    expect(() => update.confirmed()).not.toThrow();
+    expect(readState(files)?.trial).toBeUndefined();
+    expect(existsSync(old)).toBe(true);
+    await release();
+    update.confirmed();
+    expect(existsSync(old)).toBe(false);
   });
 
   it("refuses a build whose runner does not say it is the version asked for", async () => {

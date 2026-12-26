@@ -421,8 +421,8 @@ export class PageController {
     return "saved";
   }
 
-  async messageTicket(ticket: number, text: string, attachments: readonly string[] = []): Promise<boolean> {
-    const sent = await this.options.api.messageWorker(ticket, text, attachments);
+  async messageTicket(ticket: number, text: string, attachments: readonly string[] = [], id?: string): Promise<boolean> {
+    const sent = await this.limited((signal) => this.options.api.messageWorker(ticket, text, attachments, { id, signal }));
     if (!sent.ok) {
       this.options.onFailure(sent.error);
       return false;
@@ -615,14 +615,18 @@ export class PageController {
     return answer.ok;
   }
 
-  async interrupt(): Promise<void> {
-    if (this.opened === null) {
+  async interrupt(conversation = this.opened): Promise<void> {
+    if (conversation === null) {
       return;
     }
-    const answer = await this.options.api.interrupt(this.opened);
+    const answer = await this.options.api.interrupt(conversation);
     if (!answer.ok) {
       this.options.onFailure(answer.error);
     }
+  }
+
+  retryWaiting(conversation: string, choice: BrainChoice): Promise<boolean> {
+    return this.editTopic(() => this.options.api.retryWaiting(conversation, choice));
   }
 
   async answer(key: string, verdict: Verdict): Promise<boolean> {

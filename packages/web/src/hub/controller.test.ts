@@ -39,6 +39,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     undoTopicMerge: (id, destination) => answer(`undo merge ${id} ${destination}`, { conversation }),
     moveMessage: (id, message, destination) => answer(`move ${id} ${message} ${destination}`, { conversation }),
     interrupt: (id) => answer(`interrupt ${id}`, { conversation }),
+    retryWaiting: (id, choice) => answer(`retry ${id} ${choice.model}`, { conversation }),
     release: (id, fingerprint) => answer(`release ${id} ${fingerprint}`, { command: record(id) }),
     refuse: (id, fingerprint) => answer(`refuse ${id} ${fingerprint}`, { command: record(id) }),
     tickets: (scope) => answer(`tickets ${scope ?? "open"}`, { tickets: [] }),
@@ -227,6 +228,31 @@ describe("PageController", () => {
     const answered = controller(api(), failures);
     answered.open(topic, topic === null);
     expect(await answered.send("你好", [], undefined, topic, undefined, undefined, id)).toBe(true);
+    expect(failures).toEqual(["timeout"]);
+  });
+
+  it("ends a message to a worker that gets no answer within the limit, says so, and passes the send's id", async () => {
+    const failures: Failure[] = [];
+    const limits: { readonly delay: number; readonly run: () => void }[] = [];
+    const attempts: { id?: string | undefined; signal?: AbortSignal | undefined }[] = [];
+    const page = new PageController({
+      api: api({ messageWorker: (_ticket, _text, _attachments, attempt = {}) => {
+        attempts.push(attempt);
+        return new Promise(() => undefined);
+      } }),
+      socket: { url: "ws://hub/ws", create: () => ({ isOpen: () => false, send: () => undefined, close: () => undefined }), schedule: (run, delay) => {
+        limits.push({ delay, run });
+        return () => undefined;
+      } },
+      onFailure: (failure) => failures.push(failure),
+    });
+    const id = "4f0c1d2e-3b4a-4c5d-8e6f-708192a3b4c5";
+    const sending = page.messageTicket(1, "use tabs", [], id);
+    expect(limits.map(({ delay }) => delay)).toEqual([20_000]);
+    expect(attempts.map((attempt) => attempt.id)).toEqual([id]);
+    limits[0]!.run();
+    expect(await sending).toBe(false);
+    expect(attempts[0]?.signal?.aborted).toBe(true);
     expect(failures).toEqual(["timeout"]);
   });
 

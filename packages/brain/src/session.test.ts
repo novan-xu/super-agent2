@@ -174,6 +174,10 @@ function lastTurn(id: string) {
   return detail(id).turns.at(-1);
 }
 
+function turnWaiting(id: string) {
+  return until(() => lastTurn(id)?.state === "running" && lastTurn(id)?.waitingUntil !== undefined);
+}
+
 function turnEnded(id: string, count: number) {
   return until(() => {
     const turns = detail(id).turns;
@@ -954,6 +958,64 @@ describe("the brain's session", () => {
     expect(turns[0]).toMatchObject({ state: "failed", reason: "gpt: authentication failed; deepseek: quota exhausted" });
   });
 
+  it("shows when a waiting message will continue, starts it then, and never starts a cancelled one", async () => {
+    await startHub();
+    let wake = () => undefined as void;
+    const current = startBrain(["gpt"], { schedule: (callback) => { wake = callback; return () => undefined; } });
+    const until = clock.now() + 3_600_000;
+    current.providers.markUnavailable("gpt", "usage limit", until);
+    const conversation = await newConversation();
+    await say(conversation.id, "明天提醒我。");
+    await turnWaiting(conversation.id);
+    expect(lastTurn(conversation.id)).toMatchObject({ state: "running", waitingUntil: until });
+    expect(detail(conversation.id).entries).toMatchObject([{ kind: "owner", taken: true }]);
+    expect(programs.gpt.handles).toHaveLength(0);
+    clock.advance(3_600_000);
+    wake();
+    const resumed = await programs.gpt.next();
+    expect(resumed.text).toContain("明天提醒我。");
+    resumed.handle.finish("好。");
+    await turnEnded(conversation.id, 1);
+    expect(lastTurn(conversation.id)).not.toHaveProperty("waitingUntil");
+
+    current.providers.markUnavailable("gpt", "usage limit", clock.now() + 3_600_000);
+    await say(conversation.id, "这条不要了。");
+    await turnWaiting(conversation.id);
+    expect((await owner(`/api/conversations/${conversation.id}/interrupt`, { method: "POST", body: "{}" })).status).toBe(202);
+    await turnEnded(conversation.id, 2);
+    clock.advance(3_600_000);
+    wake();
+    await current.settled();
+    expect(programs.gpt.handles).toHaveLength(1);
+    expect(lastTurn(conversation.id)).toMatchObject({ state: "interrupted" });
+  });
+
+  it("sends the waiting message with the model the owner picks, and keeps it through a brain restart", async () => {
+    await startHub();
+    const limited = () => startBrain(["gpt", "claude"]).providers.markUnavailable("gpt", "usage limit", clock.now() + 3_600_000);
+    limited();
+    brain!.providers.markUnavailable("claude", "usage limit", clock.now() + 3_600_000);
+    const conversation = await newConversation();
+    await say(conversation.id, "帮我看一下。");
+    await turnWaiting(conversation.id);
+    await stopBrain();
+    startBrain(["gpt", "claude"]).providers.markUnavailable("gpt", "usage limit", clock.now() + 3_600_000);
+    brain!.providers.markUnavailable("claude", "usage limit", clock.now() + 3_600_000);
+    await turnEnded(conversation.id, 1);
+    await turnWaiting(conversation.id);
+    expect(detail(conversation.id).entries.filter((entry) => entry.kind === "owner")).toMatchObject([{ text: "帮我看一下。", taken: true }]);
+    expect(detail(conversation.id).entries.filter((entry) => entry.kind === "notice")).toEqual([]);
+
+    const retry = { method: "POST", body: JSON.stringify({ brainChoice: { provider: "claude", model: "claude-model", effort: "high" } }) };
+    expect((await owner(`/api/conversations/${conversation.id}/retry`, retry)).status).toBe(202);
+    const retried = await programs.claude.next();
+    expect(retried.text).toContain("帮我看一下。");
+    retried.handle.finish("好。");
+    await turnEnded(conversation.id, 2);
+    expect(running().conversations.get(conversation.id)?.brainChoice).toMatchObject({ provider: "claude" });
+    expect((await owner(`/api/conversations/${conversation.id}/retry`, retry)).status).toBe(409);
+  });
+
   it("starts a new program session with the whole conversation when the old one is lost", async () => {
     await startHub();
     startBrain();
@@ -1461,7 +1523,7 @@ describe("topic corrections across the brain link", () => {
     expect(redirected.conversation.id).toBe(destination.id);
     expect(redirected.turns.map((turn) => turn.conversation)).toEqual([destination.id, destination.id, destination.id]);
     expect(hub.conversations.list().map(({ id }) => id)).toEqual([destination.id]);
-    expect(hub.conversations.topics.search("Monday", source.id, Number.MAX_SAFE_INTEGER, 5).messages)
+    expect((await hub.conversations.topics.search("Monday", source.id, Number.MAX_SAFE_INTEGER, 5)).messages)
       .toEqual(expect.arrayContaining([expect.objectContaining({ topic: destination.id })]));
 
     combined.handle.emit({ type: "session", session: "combined" });

@@ -495,6 +495,10 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
   );
   const previewStream = useCallback((request: StreamPreviewRequest, signal?: AbortSignal) => controller.previewStream(request, signal), [controller]);
   const stop = useCallback(() => void controller.interrupt(), [controller]);
+  const held = useMemo(() => ({
+    cancel: (conversation: string) => void controller.interrupt(conversation),
+    retry: (conversation: string, choice: BrainChoice) => void controller.retryWaiting(conversation, choice),
+  }), [controller]);
   const cardActions = useMemo(
     () => ({
       stop: (ticket: number) => controller.stopTicket(ticket),
@@ -557,7 +561,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
     () => ({
       stop: (ticket) => controller.stopTicket(ticket),
       reassign: (ticket, change) => controller.reassignTicket(ticket, change),
-      message: (ticket, message, attachments) => controller.messageTicket(ticket, message, attachments),
+      message: (ticket, message, attachments, id) => controller.messageTicket(ticket, message, attachments, id),
       review: (ticket, decision, review) => controller.reviewDecision(ticket, decision, review),
       decideAdoption: (ticket, plan, decision) => controller.decideAdoption(ticket, plan, decision),
       reassignOptions: (ticket) => controller.reassignOptions(ticket),
@@ -663,6 +667,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
           send={send}
           previewStream={previewStream}
           stop={stop}
+          held={held}
           topicActions={topicActions}
           loadOlder={() => controller.loadOlderStream()}
           now={now}
@@ -707,7 +712,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
               conversation={conversationId} scope={scope} state={currentTopic} stream={null}
               list={page.list} status={page.status} showBrainStatus={!desktop} linked={linked} model={model}
               hrefOf={conversationHref} open={openConversation} streamHref={pagePath(streamRoute)} openStream={openStream}
-              send={sendFromFlows} previewStream={previewStream} stop={stop} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
+              send={sendFromFlows} previewStream={previewStream} stop={stop} held={held} topicActions={topicActions} loadOlder={() => controller.loadOlderStream()} now={now}
             />} />
         </>
       ) : route.view === "remote" ? (

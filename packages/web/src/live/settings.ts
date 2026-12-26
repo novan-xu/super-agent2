@@ -8,6 +8,7 @@ import {
   noHiddenLevels,
   orderModels,
   programProvider,
+  providerUsable,
   MachineName,
   type MachineChoice,
   type MachineStatus,
@@ -89,7 +90,7 @@ export function availableNow(state: ProviderState | undefined, now: number): boo
   if (state === undefined) {
     return undefined;
   }
-  return state.available || (state.until !== null && state.until <= now);
+  return providerUsable(state, now);
 }
 
 export function subscriptionOf(subscriptions: readonly Subscription[], provider: Provider): Subscription | undefined {
