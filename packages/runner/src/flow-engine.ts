@@ -1,7 +1,8 @@
 import { closeSync, fstatSync, openSync, readSync, realpathSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import {
-  type DistilProposal,
+  defaultFlowTimeoutMinutes,
+  DistilProposal,
   DistilProposals,
   type FlowInputPort,
   type FlowNode,
@@ -21,6 +22,7 @@ import {
   type FlowTriggerPortValue,
   parseTriggerValue,
   readTriggerValue,
+  roundCap,
   untrustedServiceData,
   workPath,
   writeBackGate,
@@ -32,14 +34,23 @@ import type { CommandRunner } from "./local-project-check.js";
 import { validateAgainst } from "./local-project-check.js";
 import { applyWriteBack, planWriteBack, WriteBackFile, type WriteBackContext } from "./source-write-back.js";
 
+const Delivery = z.object({
+  files: z.array(z.string()),
+  texts: z.array(z.string()),
+  proposals: z.array(DistilProposal),
+});
+
 export const FlowRunState = z.object({
   done: z.array(z.string()).default([]),
+  deliveries: z.record(z.string(), Delivery).default({}),
+  returns: z.record(z.string(), z.number().int().nonnegative()).default({}),
   current: z.string().nullable().default(null),
   approvals: z.array(z.string()).default([]),
   pending: z.object({ id: z.uuid(), node: z.string() }).nullable().default(null),
   fix: z.object({ node: z.string(), reason: z.string() }).nullable().default(null),
   reports: z.record(z.string(), z.string()).default({}),
   failed: z.string().nullable().default(null),
+  limitReached: z.boolean().default(false),
   separate: z.object({ node: z.string(), main: z.string().nullable() }).nullable().default(null),
   writeBackPlans: z.record(z.string(), z.array(WriteBackFile)).default({}),
   writeBacks: z.array(SourceWriteBack).nullable().default(null),
@@ -393,15 +404,29 @@ function producerOf(plan: FlowRunPlan, node: string, order: readonly string[], s
   return candidates.sort((a, b) => order.indexOf(b) - order.indexOf(a))[0];
 }
 
+function countReturn(state: FlowRunState, node: string, reason: string): FlowRunState {
+  const count = (Object.hasOwn(state.returns, node) ? state.returns[node]! : 0) + 1;
+  const failed = count >= roundCap ? `Step ${node} reached the limit of ${roundCap} returns. ${reason}` : null;
+  return { ...state, returns: { ...state.returns, [node]: count }, failed, limitReached: failed !== null };
+}
+
 function sendBack(plan: FlowRunPlan, place: FlowPlace, state: FlowRunState, from: string, reason: string, changes: FlowNodeChange[]): FlowRunState {
   const order = flowSequence(plan);
   const producer = producerOf(plan, from, order);
   if (producer === undefined) return { ...state, failed: reason };
-  const index = order.indexOf(producer);
-  const reset = new Set(order.slice(index));
+  if (nodesOf(plan).get(from)?.kind === "check") {
+    state = countReturn(state, producer, reason);
+    if (state.failed !== null) return state;
+    reason += "\nFix the work of your step so that the check passes while the check itself stays as it is.";
+  }
+  const reset = new Set([producer]);
+  for (const id of order.slice(order.indexOf(producer) + 1)) {
+    if (plan.definition.graph.edges.some((edge) => edge.to.node === id && reset.has(edge.from.node))) reset.add(id);
+  }
+  const deliveries = Object.fromEntries(Object.entries(state.deliveries).filter(([id]) => !reset.has(id)));
   rmSync(handbackPath(place, producer), { force: true });
   changes.push({ node: producer, state: "running", note: reason });
-  return { ...state, done: state.done.filter((id) => !reset.has(id)), approvals: state.approvals.filter((id) => !reset.has(id)), current: null, fix: { node: producer, reason } };
+  return { ...state, deliveries, done: state.done.filter((id) => !reset.has(id)), approvals: state.approvals.filter((id) => !reset.has(id)), current: null, fix: { node: producer, reason } };
 }
 
 function previewImages(path: string | undefined): FlowPreviewImage[] {
@@ -420,7 +445,17 @@ function textOf(path: string | undefined): string | undefined {
   return readFileSync(path, "utf8").slice(0, 2000);
 }
 
-function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { kind: "output" }>, files: string[], topicFiles: string[], texts: string[], proposals: DistilProposal[]): string | undefined {
+function deliveryName(name: string, node: string, used: Set<string>): string {
+  let candidate = name.slice(0, 120);
+  for (let index = 1; used.has(candidate.toLowerCase()); index++) {
+    const prefix = index === 1 ? node : `${node}-${index}`;
+    candidate = `${prefix}-${name}`.slice(0, 120);
+  }
+  used.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { kind: "output" }>, used: Set<string>, { files, texts, proposals }: z.infer<typeof Delivery>): string | undefined {
   const destination = node.destination;
   for (const port of node.inputs) {
     const source = inputPath(plan, place, node, port);
@@ -450,10 +485,10 @@ function deliver(plan: FlowRunPlan, place: FlowPlace, node: Extract<FlowNode, { 
     mkdirSync(place.output, { recursive: true });
     const sources = isFolder ? readdirSync(source).sort().map((name) => join(source, name)).filter((path) => statSync(path).isFile()) : [source];
     for (const file of sources) {
-      const name = destination.type === "project-path" && !isFolder ? basename(destination.path) : `${node.id}-${port.name}-${basename(file)}`.slice(0, 120);
+      const base = destination.type === "project-path" && !isFolder ? basename(destination.path) : `${node.id}-${port.name}-${basename(file)}`;
+      const name = deliveryName(base, node.id, used);
       copyFileSync(file, join(place.output, name));
-      if (!files.includes(name)) files.push(name);
-      if (destination.type === "topic" && !topicFiles.includes(name)) topicFiles.push(name);
+      files.push(name);
     }
   }
   return undefined;
@@ -481,17 +516,21 @@ export function initialFlowState(plan: FlowRunPlan, place: FlowPlace): FlowRunSt
   return FlowRunState.parse({ done: kept, approvals: kept.filter((id) => nodes.get(id)?.kind === "approval") });
 }
 
-export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place: FlowPlace, run: CommandRunner, environment: Readonly<Record<string, string>>, newId: () => string): Promise<FlowAdvance> {
+interface FlowControl {
+  readonly signal: AbortSignal;
+  readonly waitedForBackground?: boolean;
+  readonly checkpoint: (state: FlowRunState, changes: readonly FlowNodeChange[]) => void;
+}
+
+export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place: FlowPlace, run: CommandRunner, environment: Readonly<Record<string, string>>, newId: () => string, control?: FlowControl): Promise<FlowAdvance> {
   const changes: FlowNodeChange[] = [];
   let state: FlowRunState = { ...given, done: [...given.done] };
   const nodes = nodesOf(plan);
   const order = flowSequence(plan);
   if (state.failed !== null) return { state, step: { kind: "failed", reason: state.failed }, changes };
   if (state.pending !== null) return { state, step: { kind: "waiting" }, changes };
-  const files: string[] = [];
-  const topicFiles: string[] = [];
-  const texts: string[] = [];
-  const proposals: DistilProposal[] = [];
+  const used = new Set(Object.values(state.deliveries).flatMap((delivery) => delivery.files.map((name) => name.toLowerCase())));
+  if (plan.definition.graph.nodes.some((node) => node.kind === "output" && node.destination.type === "topic" && node.inputs.some((port) => port.kind === "text"))) used.add("flow-result.txt");
   const writeBackNodes = plan.definition.graph.nodes.flatMap((node) => node.kind === "output" && node.destination.type === "source-write-back" ? [{ node, source: node.destination.name, gate: writeBackGate(plan.definition.graph, node) }] : []);
   const fail = (node: string, error: unknown): FlowAdvance => {
     const reason = error instanceof Error ? error.message : String(error);
@@ -517,15 +556,12 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
         state = { ...state, done: [...state.done, id] };
         continue;
       }
-      const problem = deliver(plan, place, node, files, topicFiles, texts, proposals);
-      if (problem !== undefined) {
-        changes.push({ node: id, state: "failed", note: problem });
-        return { state: { ...state, failed: problem }, step: { kind: "failed", reason: problem }, changes };
-      }
-      if (!state.done.includes(id)) {
-        state = { ...state, done: [...state.done, id] };
-        changes.push({ node: id, state: "done" });
-      }
+      if (state.done.includes(id)) continue;
+      const delivery = { files: [], texts: [], proposals: [] };
+      const problem = deliver(plan, place, node, used, delivery);
+      if (problem !== undefined) return fail(id, problem);
+      state = { ...state, done: [...state.done, id], deliveries: { ...state.deliveries, [id]: delivery } };
+      changes.push({ node: id, state: "done" });
       continue;
     }
     if (state.done.includes(id)) continue;
@@ -548,14 +584,19 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
           changes.push({ node: id, state: "running" });
           return { state: { ...state, current: id, fix: null }, step: { kind: "agent", node: id, prompt: agentPrompt(plan, place, node, fix), separate: node.separateSession === true }, changes };
         }
+        const retry = (reason: string, count = true): FlowAdvance => {
+          if (count) state = countReturn(state, id, reason);
+          if (state.failed !== null) return fail(id, state.failed);
+          rmSync(handbackPath(place, id), { force: true });
+          return { state, step: { kind: "agent", node: id, separate: node.separateSession === true, prompt: `[flow] ${reason}` }, changes };
+        };
         if (!existsSync(handbackPath(place, id))) {
-          return { state, step: { kind: "agent", node: id, separate: node.separateSession === true, prompt: `[flow] Step ${id} has not been handed back: there is no file at ${handbackPath(place, id)}. Produce its outputs, then write {"outcome":"done","report":"..."} there and end your turn.` }, changes };
+          return retry(`Step ${id} has not been handed back: there is no file at ${handbackPath(place, id)}. Produce its outputs, then write {"outcome":"done","report":"..."} there and end your turn.`, !control?.waitedForBackground);
         }
         const read = readJsonFile(handbackPath(place, id));
         const handback = read.ok ? NodeHandback.safeParse(read.value) : undefined;
         if (handback === undefined || !handback.success) {
-          rmSync(handbackPath(place, id), { force: true });
-          return { state, step: { kind: "agent", node: id, separate: node.separateSession === true, prompt: `[flow] The hand-back of step ${id} must be JSON like {"outcome":"done","report":"<one line>"}. Write it again at ${handbackPath(place, id)}.` }, changes };
+          return retry(`The hand-back of step ${id} must be JSON like {"outcome":"done","report":"<one line>"}. Write it again at ${handbackPath(place, id)}.`);
         }
         if (handback.data.outcome === "failed") {
           const reason = `Step ${id} failed: ${handback.data.report}`;
@@ -564,8 +605,7 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
         }
         const problems = outputProblems(place, node);
         if (problems.length > 0) {
-          rmSync(handbackPath(place, id), { force: true });
-          return { state, step: { kind: "agent", node: id, separate: node.separateSession === true, prompt: `[flow] Step ${id} does not have the outputs it declares:\n${problems.map((problem) => `- ${problem}`).join("\n")}\nWrite them where the step said, then hand back the step again at ${handbackPath(place, id)}.` }, changes };
+          return retry(`Step ${id} does not have the outputs it declares:\n${problems.map((problem) => `- ${problem}`).join("\n")}\nWrite them where the step said, then hand back the step again at ${handbackPath(place, id)}.`);
         }
         state = { ...state, current: null, reports: { ...state.reports, [id]: handback.data.report } };
         break;
@@ -587,7 +627,22 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
         }
         mkdirSync(nodeFolder(place, id), { recursive: true });
         changes.push({ node: id, state: "running" });
-        const outcome = await run(node.command, place.root, env);
+        control?.checkpoint(state, changes.splice(0));
+        const minutes = node.timeoutMinutes ?? defaultFlowTimeoutMinutes;
+        const timeout = new AbortController();
+        const timer = setTimeout(() => timeout.abort(), minutes * 60_000);
+        const signal = control ? AbortSignal.any([control.signal, timeout.signal]) : timeout.signal;
+        let outcome;
+        try {
+          outcome = await run(node.command, place.root, env, signal);
+        } finally {
+          clearTimeout(timer);
+        }
+        control?.signal.throwIfAborted();
+        if (timeout.signal.aborted) {
+          state = { ...state, limitReached: true };
+          return fail(id, `The ${node.kind} ${id} timed out after ${minutes} ${minutes === 1 ? "minute" : "minutes"}.\n${tail(outcome.output)}`);
+        }
         if (node.kind === "script") {
           const problems = outcome.code === 0 ? outputProblems(place, node) : [`The command exited with ${outcome.code ?? "no code"}:\n${tail(outcome.output)}`];
           if (problems.length > 0) {
@@ -598,11 +653,11 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
           break;
         }
         if (outcome.code !== node.pass.exitCode) {
-          const reason = `The check ${id} ${JSON.stringify(node.title)} failed: \`${node.command}\` exited with ${outcome.code ?? "no code"}, and it passes only with ${node.pass.exitCode}. Its output:\n${tail(outcome.output)}\nFix the work of your step so that the check passes; the check itself stays as it is.`;
+          const reason = `The check ${id} ${JSON.stringify(node.title)} failed: \`${node.command}\` exited with ${outcome.code ?? "no code"}, and it passes only with ${node.pass.exitCode}. Its output:\n${tail(outcome.output)}`;
           changes.push({ node: id, state: "failed", note: tail(outcome.output) });
           state = sendBack(plan, place, state, id, reason, changes);
-          if (state.failed !== null) return { state, step: { kind: "failed", reason }, changes };
-          return advanceFlow(plan, state, place, run, environment, newId).then((next) => ({ ...next, changes: [...changes, ...next.changes] }));
+          if (state.failed !== null) return { state, step: { kind: "failed", reason: state.failed }, changes };
+          return advanceFlow(plan, state, place, run, environment, newId, control).then((next) => ({ ...next, changes: [...changes, ...next.changes] }));
         }
         break;
       }
@@ -661,6 +716,14 @@ export async function advanceFlow(plan: FlowRunPlan, given: FlowRunState, place:
       return fail(writeBackNodes[0]!.node.id, error);
     }
   }
+  const deliveries = order.flatMap((id) => Object.hasOwn(state.deliveries, id) ? [state.deliveries[id]!] : []);
+  const files = deliveries.flatMap((delivery) => delivery.files);
+  const topicFiles = order.flatMap((id) => {
+    const node = nodes.get(id)!;
+    return node.kind === "output" && node.destination.type === "topic" ? state.deliveries[id]?.files ?? [] : [];
+  });
+  const texts = deliveries.flatMap((delivery) => delivery.texts);
+  const proposals = deliveries.flatMap((delivery) => delivery.proposals);
   const reports = order.flatMap((id) => state.reports[id] === undefined ? [] : [`${id}: ${state.reports[id]}`]);
   return {
     state,
