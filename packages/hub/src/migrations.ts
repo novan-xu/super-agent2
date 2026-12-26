@@ -2247,6 +2247,11 @@ export const migrations: readonly Migration[] = [
   { version: 134, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
   {
     version: 135,
+    sql: `CREATE INDEX ticket_work_events_by_approval ON ticket_work_events (ticket_id, id)
+      WHERE json_extract(event, '$.kind') IN ('flow.approval', 'adoption.plan');`,
+  },
+  {
+    version: 136,
     sql: `
       ALTER TABLE batches ADD COLUMN abandoned_at INTEGER;
       ALTER TABLE batches ADD COLUMN stop_told INTEGER REFERENCES tickets(id);
