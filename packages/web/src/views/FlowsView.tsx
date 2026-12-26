@@ -48,6 +48,7 @@ export interface FlowsViewProps {
   readonly selected: string | null | undefined;
   readonly localProjects: readonly LocalProject[];
   readonly machines: readonly MachineStatus[];
+  readonly awaiting?: ReadonlySet<string>;
   readonly flow?: string | undefined;
   readonly selectFlow?: (flow: string | null) => void;
   readonly followLinkedProject?: boolean;
@@ -75,6 +76,8 @@ function closeMenuOnEscape(event: KeyboardEvent<HTMLDetailsElement>) {
   event.currentTarget.open = false;
   event.currentTarget.querySelector("summary")?.focus();
 }
+
+const noneAwaiting: ReadonlySet<string> = new Set();
 
 const emptyDefinition: FlowDefinition = { title: "", graph: { nodes: [], edges: [] } };
 
@@ -149,7 +152,7 @@ function watchReadOnly(listener: () => void) {
   return () => media?.removeEventListener?.("change", listener);
 }
 
-export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, selectProject, followLinkedProject = true, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
+export function FlowsView({ projects, selected, localProjects, machines, awaiting = noneAwaiting, flow, selectFlow, selectProject, followLinkedProject = true, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
   const readOnly = useSyncExternalStore(watchReadOnly, readOnlySnapshot, () => false);
   const project = typeof selected === "string" ? projects.find((row) => sameRepository(row.id, selected)) ?? { id: selected, label: selected.split("/").at(-1) ?? selected, pinned: false } : undefined;
   const local = project?.local === true ? localProjects.find((row) => row.id === project.id) : undefined;
@@ -529,7 +532,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     <FlowBrowser id={listId} flows={flows} projects={projects} current={flow} select={pick} triggersOnly={triggersOnly} toggleFilter={() => setTriggersOnly(!triggersOnly)}
       peers={peers} sync={(peer) => void sync(peer)} setSync={(item, target) => void setSync(item, target)} syncNotice={syncNotice}
       busy={busy} create={() => void create()} distil={project?.local === true ? () => void create(distilFlowDefinition()) : undefined}
-      importFlow={() => newImporter.current?.click()} summary={flowPreview} runBadge={runBadge}>
+      importFlow={() => newImporter.current?.click()} summary={flowPreview} runBadge={runBadge} awaiting={awaiting}>
       {local === undefined ? null : <details className="flows-project-info"><summary>{local.path}</summary><MachineReach project={local} machines={machines} /></details>}
       <p className="flows-readonly muted">{text("flows.readOnly")}</p>
     </FlowBrowser>

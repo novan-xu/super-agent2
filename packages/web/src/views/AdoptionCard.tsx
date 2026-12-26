@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { type AdoptionDecision, chineseOf } from "@super-agent2/protocol";
+import { type AdoptionCounts as Counts, type AdoptionDecision, chineseOf } from "@super-agent2/protocol";
 import { useState } from "react";
 import type { LogItem } from "../live/work.js";
 
@@ -15,6 +15,17 @@ export function byteSize(bytes: number): string {
     unit += 1;
   }
   return `${unit === 0 ? value : value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+export function AdoptionCounts({ counts, workstreams, sources = [] }: { readonly counts: Counts; readonly workstreams: readonly string[]; readonly sources?: readonly string[] }) {
+  return <ul className="adoption-counts">
+    <li>{text("adoption.counts.files", { files: counts.files, size: byteSize(counts.bytes) })}</li>
+    <li>{text("adoption.counts.moves", { moved: counts.moved, unchanged: counts.unchanged })}</li>
+    <li>{text("adoption.counts.rewrites", { replaced: counts.replaced, documents: counts.documents })}</li>
+    <li>{text("adoption.counts.deletions", { deleted: counts.deleted, size: byteSize(counts.deletedBytes) })}</li>
+    <li>{text("adoption.counts.workstreams", { names: workstreams.join("、") })}</li>
+    {sources.length === 0 ? null : <li>{text("adoption.counts.sources", { names: sources.join("、") })}</li>}
+  </ul>;
 }
 
 export function AdoptionCard({ item, live, decide }: {
@@ -40,20 +51,13 @@ export function AdoptionCard({ item, live, decide }: {
     ...plan.deletions.map((entry) => ({ key: `d:${entry.path}`, from: entry.path, to: "", action: text("adoption.delete", { reason: entry.reason }) })),
   ];
   const state = item.decision === null ? (live ? "pending" : "closed") : item.decision;
-  return <section className="adoption-card" aria-label={text("adoption.title")}>
+  return <section className="adoption-card" data-state={state} aria-label={text("adoption.title")}>
     <header className="adoption-head">
       <h3>{text("adoption.title")}</h3>
       <span className={state === "approved" ? "z-badge z-badge-variant-primary-light" : state === "rejected" || state === "closed" ? "z-badge z-badge-variant-secondary" : "z-badge z-badge-variant-warning-light"}>{text(`adoption.state.${state}`)}</span>
     </header>
     <p className="adoption-summary">{chineseOf(plan.summary)}</p>
-    <ul className="adoption-counts">
-      <li>{text("adoption.counts.files", { files: counts.files, size: byteSize(counts.bytes) })}</li>
-      <li>{text("adoption.counts.moves", { moved: counts.moved, unchanged: counts.unchanged })}</li>
-      <li>{text("adoption.counts.rewrites", { replaced: counts.replaced, documents: counts.documents })}</li>
-      <li>{text("adoption.counts.deletions", { deleted: counts.deleted, size: byteSize(counts.deletedBytes) })}</li>
-      <li>{text("adoption.counts.workstreams", { names: plan.workstreams.map((workstream) => workstream.path).join("、") })}</li>
-      {plan.sources.length === 0 ? null : <li>{text("adoption.counts.sources", { names: plan.sources.map((source) => source.name).join("、") })}</li>}
-    </ul>
+    <AdoptionCounts counts={counts} workstreams={plan.workstreams.map((workstream) => workstream.path)} sources={plan.sources.map((source) => source.name)} />
     {plan.deletions.length === 0 ? null : <div className="adoption-deletions">
       <strong>{text("adoption.deletions")}</strong>
       <ul>{plan.deletions.map((entry) => <li key={entry.path}><span className="mono">{entry.path}</span><span className="muted">{entry.reason}</span></li>)}</ul>

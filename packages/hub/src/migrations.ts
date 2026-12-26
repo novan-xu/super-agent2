@@ -2178,6 +2178,11 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
     `,
   },
+  {
+    version: 129,
+    sql: `CREATE INDEX ticket_work_events_by_approval ON ticket_work_events (ticket_id, id)
+      WHERE json_extract(event, '$.kind') IN ('flow.approval', 'adoption.plan');`,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

@@ -83,6 +83,7 @@ import type { Runners } from "./runners.js";
 import type { TicketService } from "./tickets.js";
 import type { WorkService } from "./work.js";
 import type { ToolServer } from "./tools.js";
+import type { Approvals } from "./approvals.js";
 import type { Waiting } from "./waiting.js";
 import type { MachineAdmin } from "./machine-admin.js";
 import type { RepositoryAccounts } from "./repositories.js";
@@ -151,6 +152,8 @@ const ticketRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})$/;
 const ticketReassignRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/reassign$/;
 const ticketFileRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/files\/([^/]{1,400})$/;
 
+const approvalImageRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/approvals\/([0-9a-f-]{36})\/images\/([0-9])$/;
+
 const ticketWorkRoute = /^\/api\/tickets\/([1-9][0-9]{0,15})\/work$/;
 
 const maximumWorkEvents = 5_000;
@@ -184,6 +187,7 @@ export interface HubServerOptions {
   readonly brainToken?: BrainTokenCheck;
   readonly page?: PageFiles;
   readonly waiting?: Waiting;
+  readonly approvals?: Approvals;
   readonly push?: PushService;
   readonly runners?: Runners;
   readonly tickets?: TicketService;
@@ -1220,6 +1224,15 @@ export function createHubServer(options: HubServerOptions): HubServer {
     return true;
   };
 
+  const serveApprovalImage = (request: IncomingMessage, response: ServerResponse, ticket: number, approval: string, index: number): boolean => {
+    const image = options.approvals?.image(ticket, approval, index);
+    if (image === undefined) return false;
+    const { name, mediaType, data } = image;
+    sendFile(request, response, { name, mediaType, size: data.length, open: (range) => Readable.from([range === undefined ? data : data.subarray(range.start, range.end + 1)]) },
+      `attachment; filename*=UTF-8''${encodeURIComponent(name)}`, "private, max-age=86400, immutable");
+    return true;
+  };
+
   const serveHistory = (response: ServerResponse, url: URL, tickets: TicketService): boolean => {
     const limit = integerParameter(url, "limit", historyPageSize, historyLargestPage);
     const query = url.searchParams.get("q") ?? "";
@@ -1253,6 +1266,10 @@ export function createHubServer(options: HubServerOptions): HubServer {
     const fileRoute = ticketFileRoute.exec(path);
     if (fileRoute?.[1] !== undefined && fileRoute[2] !== undefined) {
       return serveTicketFile(request, response, Number(fileRoute[1]), fileRoute[2]);
+    }
+    const imageRoute = approvalImageRoute.exec(path);
+    if (imageRoute?.[1] !== undefined && imageRoute[2] !== undefined) {
+      return serveApprovalImage(request, response, Number(imageRoute[1]), imageRoute[2], Number(imageRoute[3]));
     }
     if (method !== "GET") return false;
     const reassigned = ticketReassignRoute.exec(path)?.[1];

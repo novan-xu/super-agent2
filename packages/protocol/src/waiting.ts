@@ -2,11 +2,14 @@ import { z } from "zod";
 import { CommandRecord } from "./commands.js";
 import { MachineChoice, StartChoice } from "./defaults.js";
 import { GeneratedText } from "./generated.js";
+import { FlowRunApproval } from "./flow-runs.js";
+import { FlowId } from "./flows.js";
 import { Hold } from "./holds.js";
+import { AdoptionCounts } from "./local-project-adoption.js";
 import { ProjectName } from "./repositories.js";
 import { Ticket, TicketId, TicketState } from "./tickets.js";
 
-export const cardKinds = ["hold", "start", "stuck"] as const;
+export const cardKinds = ["hold", "approval", "start", "stuck"] as const;
 
 export type CardKind = (typeof cardKinds)[number];
 
@@ -58,11 +61,39 @@ export const StuckCard = z.object({
 
 export type StuckCard = z.infer<typeof StuckCard>;
 
+export const ApprovalRequest = z.discriminatedUnion("type", [
+  FlowRunApproval.pick({ id: true, title: true, summary: true, writeBacks: true }).extend({
+    type: z.literal("flow"),
+    flow: FlowId,
+    images: z.array(z.object({ name: z.string().min(1), mediaType: z.string(), size: z.number().int().nonnegative() })),
+  }),
+  z.object({
+    type: z.literal("adoption"),
+    id: z.uuid(),
+    project: ProjectName,
+    summary: GeneratedText,
+    workstreams: z.array(z.string()),
+    counts: AdoptionCounts,
+  }),
+]);
+
+export type ApprovalRequest = z.infer<typeof ApprovalRequest>;
+
+export const ApprovalCard = z.object({
+  kind: z.literal("approval"),
+  key: z.string().min(1),
+  at: z.number().int(),
+  ticket: Ticket,
+  request: ApprovalRequest,
+});
+
+export type ApprovalCard = z.infer<typeof ApprovalCard>;
+
 export function stuckCardKey(ticket: number, at: number): string {
   return cardKey("stuck", `${ticket}-${at}`);
 }
 
-export const WaitingCard = z.discriminatedUnion("kind", [HoldCard, StartCard, StuckCard]);
+export const WaitingCard = z.discriminatedUnion("kind", [HoldCard, ApprovalCard, StartCard, StuckCard]);
 
 export type WaitingCard = z.infer<typeof WaitingCard>;
 
