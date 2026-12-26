@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections, type StreamEntry, type ToolEntry, type Turn } from "@super-agent2/protocol";
-import { chromium, errors, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
+import { chromium, errors, type Browser, type ElementHandle, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
@@ -109,6 +109,46 @@ async function openAggregateOnPhone(page: Page, width: Width): Promise<void> {
   const all = page.locator('.repository-row[data-project="all"] .repository-row-link');
   await page.locator(".repository-row-link:visible, .conv-main .composer:visible").first().waitFor();
   if (await all.isVisible()) await all.click();
+}
+
+async function drawEntriesOnScreen(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    let settled: string | null = null;
+    for (let frame = 0; frame < 120; frame += 1) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const shown = [...document.querySelectorAll(".stream-item[data-settled], .work-item[data-sized]")]
+        .map((item) => ({ item, box: item.getBoundingClientRect() }))
+        .filter(({ box }) => box.height > 0 && box.bottom > 0 && box.top < window.innerHeight);
+      const drawn = shown.every(({ item }) => item.firstElementChild?.checkVisibility({ contentVisibilityAuto: true }) !== false);
+      const places = JSON.stringify(shown.map(({ box }) => [box.top, box.height]));
+      if (drawn && places === settled) return;
+      settled = drawn ? places : null;
+    }
+    throw new Error("The entries on screen did not finish drawing");
+  });
+}
+
+async function applyAnimations(element: Element): Promise<void> {
+  for (let frame = 0; frame < 120 && element.getAnimations({ subtree: true }).length > 0; frame += 1) {
+    await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
+}
+
+async function drawnFontSizes(page: Page, message: ElementHandle<Element>, composer: ElementHandle<Element>) {
+  await drawEntriesOnScreen(page);
+  const read = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    return {
+      size: parseFloat(getComputedStyle(element).fontSize),
+      top: box.top,
+      bottom: box.bottom,
+      shown: box.height > 0 && box.bottom > 0 && box.top < window.innerHeight && element.checkVisibility({ contentVisibilityAuto: true }),
+    };
+  };
+  await message.evaluate(applyAnimations);
+  await composer.evaluate(applyAnimations);
+  return [await message.evaluate(read), await composer.evaluate(read)] as const;
 }
 
 async function loadImages(images: Locator): Promise<void> {
@@ -1810,9 +1850,7 @@ async function checkPhoneComposer(page: Page): Promise<void> {
   await destination.waitFor();
   if (await composer.locator("select").count() || await page.locator(".tabbar").count()) throw new Error("Old phone conversation controls are present");
   const singleRow = async () => {
-    await composer.evaluate(async (element) => {
-      await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
-    });
+    await composer.evaluate(applyAnimations);
     const [form, input, attach, send] = await Promise.all([
       composer.boundingBox(), field.boundingBox(), composer.locator(".composer-button").boundingBox(), composer.locator(".composer-action").boundingBox(),
     ]);
@@ -1861,9 +1899,9 @@ async function checkWrappedPhoneDraft(page: Page, composer: Locator, field: Loca
   for (const width of [320, 360, 393, 420]) {
     await page.setViewportSize({ width, height: original.height });
     await field.fill("手机端的输入框不应该被模型选择挤成一条窄列，换行以后要占满整个输入区域");
-    const problem = await composer.evaluate(async (form) => {
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      await Promise.all(form.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await composer.evaluate(applyAnimations);
+    const problem = await composer.evaluate((form) => {
       const style = getComputedStyle(form);
       const inner = form.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       const editor = form.querySelector("textarea")!.getBoundingClientRect();
@@ -2098,7 +2136,7 @@ async function checkWorkspaceStatus(browser: Browser, url: string): Promise<void
     const card = rings.locator(".rail-popover-content:popover-open");
     await ring.hover();
     await card.locator(".allowance-window").first().waitFor();
-    await card.evaluate((element) => Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined))));
+    await card.evaluate(applyAnimations);
     const [triggerBounds, cardBounds] = await Promise.all([ring.boundingBox(), card.boundingBox()]);
     if (triggerBounds === null || cardBounds === null || cardBounds.x < triggerBounds.x + triggerBounds.width
       || Math.abs(cardBounds.y + cardBounds.height - triggerBounds.y - triggerBounds.height) > 1) {
@@ -2787,6 +2825,8 @@ async function checkConversationStream(page: Page, stream: Locator, width: Width
     }
   }
   await page.setViewportSize(viewports[width]);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await stream.locator(".stream-item:not([data-settled])").first().waitFor({ state: "detached" });
   if (problems.length) throw new Error(problems.join("\n"));
 }
 
@@ -2926,19 +2966,24 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (mode.kind === "check" && phone && name === "code") {
       const message = page.locator(".stream .msg-text").first();
       const composer = page.locator(".composer textarea").first();
-      const sizes = async () => Promise.all([message, composer].map((item) => item.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))));
       await message.scrollIntoViewIfNeeded();
-      const baseline = await sizes();
+      const held = [(await message.elementHandle())!, (await composer.elementHandle())!] as const;
+      const baseline = await drawnFontSizes(page, ...held);
       await page.evaluate(() => {
         localStorage.setItem("superagent2.chatFontScale", "extraLarge");
         window.dispatchEvent(new StorageEvent("storage", { key: "superagent2.chatFontScale" }));
       });
       await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--chat-font-scale") === "1.25");
-      await Promise.all([message, composer].map((item) => item.evaluate(async (element) => {
-        await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
-      })));
-      const enlarged = await sizes();
-      if (enlarged.some((size, index) => Math.abs(size / baseline[index]! - 1.25) > 0.01)) throw new Error("Conversation font size did not update");
+      const enlarged = await drawnFontSizes(page, ...held);
+      const readings = ["message", "composer"].map((name, index) => {
+        const before = baseline[index]!;
+        const after = enlarged[index]!;
+        const ratio = after.size / before.size;
+        return { ratio, shown: before.shown && after.shown, text: `${name} ${before.size}px to ${after.size}px, ratio ${ratio.toFixed(3)}, spanning ${before.top.toFixed(0)}..${before.bottom.toFixed(0)} then ${after.top.toFixed(0)}..${after.bottom.toFixed(0)}` };
+      });
+      const measured = readings.map(({ text }) => text).join("; ");
+      if (readings.some(({ shown }) => !shown)) throw new Error(`Conversation text was not drawn on screen for the font size readings (${measured})`);
+      if (readings.some(({ ratio }) => Math.abs(ratio - 1.25) > 0.01)) throw new Error(`Conversation font size did not update (${measured})`);
       for (const width of [390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) throw new Error(`Conversation overflows at ${width}px`);
@@ -3212,6 +3257,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
           }
         }
       });
+      await drawEntriesOnScreen(page);
       await page.screenshot({ path: file, animations: "allow" });
       process.stdout.write(`Saved ${file}\n`);
     }
@@ -3621,10 +3667,8 @@ async function checkRowInsets(browser: Browser, url: string): Promise<void> {
     const hover = async (label: string, row: Locator) => {
       if (phone) return;
       await row.hover();
-      const background = await row.evaluate(async (element) => {
-        await Promise.all(element.getAnimations({ subtree: true }).map((animation) => animation.finished.catch(() => undefined)));
-        return getComputedStyle(element).backgroundColor;
-      });
+      await row.evaluate(applyAnimations);
+      const background = await row.evaluate((element) => getComputedStyle(element).backgroundColor);
       if (background === "rgba(0, 0, 0, 0)") problems.push(`${where}, ${label}: the hovered row has no background`);
       await measure(`${label} with a hovered row`);
     };

@@ -2133,8 +2133,9 @@ export const migrations: readonly Migration[] = [
       ALTER TABLE peer_handoffs_sent ADD COLUMN released INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1));
     `,
   },
+  { version: 123, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
   {
-    version: 123,
+    version: 124,
     sql: `
       ALTER TABLE flow_runs ADD COLUMN failure_key TEXT;
       ALTER TABLE flow_runs ADD COLUMN failure_count INTEGER NOT NULL DEFAULT 0;
@@ -2143,14 +2144,14 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
-    version: 124,
+    version: 125,
     sql: `
       ALTER TABLE transfer_entries ADD COLUMN send_id TEXT;
       CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
     `,
   },
   {
-    version: 125,
+    version: 126,
     sql: `
       WITH prompts AS (
         SELECT f.id AS flow, json_extract(node.value, '$.prompt') AS prompt
@@ -2162,15 +2163,15 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
-    version: 126,
+    version: 127,
     sql: `
       DROP TABLE light_task_proposals;
       DROP TABLE schedule_proposals;
     `,
   },
-  { version: 127, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
+  { version: 128, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
   {
-    version: 128,
+    version: 129,
     sql: `
       ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
       ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
@@ -2179,7 +2180,7 @@ export const migrations: readonly Migration[] = [
     `,
   },
   {
-    version: 129,
+    version: 130,
     sql: `
       CREATE TABLE local_project_declarations (
         project TEXT PRIMARY KEY,
@@ -2188,9 +2189,9 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
-  { version: 130, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
+  { version: 131, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
   {
-    version: 131,
+    version: 132,
     sql: `
       ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
       CREATE TABLE log_archives (
@@ -2223,14 +2224,14 @@ export const migrations: readonly Migration[] = [
     },
   },
   {
-    version: 132,
+    version: 133,
     sql: `
       CREATE INDEX ticket_work_events_for_flows ON ticket_work_events (ticket_id, attempt, seq)
         WHERE json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals');
     `,
   },
   {
-    version: 133,
+    version: 134,
     sql: `
       ALTER TABLE program_sessions ADD COLUMN turn_seen TEXT;
       ALTER TABLE program_sessions ADD COLUMN entries_seen INTEGER NOT NULL DEFAULT 0;
@@ -2244,7 +2245,6 @@ export const migrations: readonly Migration[] = [
       );
     `,
   },
-  { version: 134, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
   {
     version: 135,
     sql: `CREATE INDEX ticket_work_events_by_approval ON ticket_work_events (ticket_id, id)

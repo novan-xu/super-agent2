@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { text } from "@super-agent2/catalog";
@@ -42,7 +43,7 @@ afterEach(async () => {
   service = undefined;
   database.close();
   rmSync(dataDir, { recursive: true, force: true });
-  rmSync(workDir, { recursive: true, force: true });
+  await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function create(gate?: CommandGate) {
@@ -98,6 +99,7 @@ describe("running a command", () => {
       expect(process.kill(pid, 0)).toBe(true);
     } finally {
       process.kill(pid, "SIGKILL");
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
     }
   });
 

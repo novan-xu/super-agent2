@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -102,7 +102,7 @@ describe("the OpenBot style layer", () => {
   });
 
   it("imports every sheet once, either for the first screen or with the view that needs it", () => {
-    expect([...imported, ...onDemand].sort()).toEqual(css.map((path) => path.slice(styles.length)).sort());
+    expect([...imported, ...onDemand].sort()).toEqual(css.map((path) => relative(styles, path).split(sep).join("/")).sort());
   });
 
   it("has no od- class anywhere in markup or styles", () => {

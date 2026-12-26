@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { antigravityAdapter, antigravityFailure, antigravityResult } from "./antigravity.js";
 import { claudeAdapter } from "./claude.js";
 import { codexAdapter, codexBoundaryConfig, codexStdioServers, probeCodexSandbox } from "./codex.js";
@@ -30,7 +30,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(handles.map((handle) => handle.close()));
-  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 });
 
 function settings(program: string, model: string, effort: string): ProgramSettings {
@@ -73,6 +73,7 @@ describe("a program that does not die", () => {
       expect(lines).toContain(`Process ${pid} is still running after two kill attempts; it was left behind`);
     } finally {
       process.kill(pid, "SIGKILL");
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow(), { timeout: 10_000 });
     }
   });
 

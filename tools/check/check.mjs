@@ -6,6 +6,8 @@ import picomatch from "picomatch";
 
 const staticChecks = ["comments", "markup", "sentences"];
 const fullSuite = ["typecheck", "test", "build", "test:local", ...staticChecks, "layout"];
+const needsBuild = ["test:local", ...staticChecks, "layout"];
+const results = [];
 
 function git(root, ...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -49,12 +51,31 @@ if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === fi
   }
   if (plan.quick) console.log("Quick check: the full check runs later, on the head that is merged.");
   for (const step of plan.steps) {
-    if (step === "affected-tests") {
-      execFileSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--changed", plan.base, "--passWithNoTests"], { stdio: "inherit" });
-    } else if (step === "build-static-tools") {
-      execSync("pnpm --filter @super-agent2/sentence-lines... --filter @super-agent2/markup-text build", { stdio: "inherit" });
-    } else {
-      execSync(`pnpm ${step}`, { stdio: "inherit" });
+    const blocker = results.find(({ blocks }) => blocks.includes(step));
+    if (blocker) {
+      results.push({ step, outcome: `not run: ${blocker.reason}`, blocks: [] });
+      continue;
+    }
+    try {
+      if (step === "affected-tests") {
+        execFileSync(process.execPath, ["node_modules/vitest/vitest.mjs", "run", "--changed", plan.base, "--passWithNoTests"], { stdio: "inherit" });
+      } else if (step === "build-static-tools") {
+        execSync("pnpm --filter @super-agent2/sentence-lines... --filter @super-agent2/markup-text build", { stdio: "inherit" });
+      } else {
+        execSync(`pnpm ${step}`, { stdio: "inherit" });
+      }
+      results.push({ step, outcome: "passed", blocks: [] });
+    } catch (error) {
+      console.error(error.message);
+      const stopped = Boolean(error.signal) || error.status >= 128;
+      results.push({
+        step,
+        outcome: "failed",
+        blocks: stopped ? plan.steps : step.startsWith("build") ? needsBuild : [],
+        reason: stopped ? `the check was stopped during ${step}` : `${step} failed`,
+      });
     }
   }
+  console.log(["Check summary:", ...results.map(({ step, outcome }) => `  ${step}: ${outcome}`)].join("\n"));
+  if (results.some(({ outcome }) => outcome !== "passed")) process.exitCode = 1;
 }

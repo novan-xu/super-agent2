@@ -4,8 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { StreamEntry } from "../views/Entries.js";
 import { copyText } from "./CopyButton.js";
+import { highlight } from "./highlight.js";
 import { Markdown } from "./Markdown.js";
 import { csvCell } from "./MarkdownBlocks.js";
+
+vi.mock("./highlight.js", { spy: true });
 
 let root: Root;
 let host: HTMLDivElement;
@@ -20,6 +23,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await act(async () => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
@@ -32,12 +36,17 @@ async function click(label: string) {
 
 it("highlights a settled block and copies only its exact content", async () => {
   const code = "  const x = '<script>';  \n";
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await act(async () => root.render(<Markdown text={"~~~ts\n" + code + "\n~~~"} />));
   expect(host.querySelector(".markdown-header")?.textContent).toContain("ts");
-  await vi.waitFor(async () => {
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
-    expect(host.querySelector(".hljs-keyword")?.textContent).toBe("const");
-  }, { interval: 1, timeout: 5000 });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(160);
+    await vi.dynamicImportSettled();
+  });
+  expect(highlight).toHaveBeenCalledExactlyOnceWith("ts", code);
+  await act(async () => { await vi.mocked(highlight).mock.results[0]!.value; });
+  vi.useRealTimers();
+  expect(host.querySelector(".hljs-keyword")?.textContent).toBe("const");
   expect(host.querySelector("code")?.textContent).toBe(code);
   expect(host.querySelector("script")).toBeNull();
   await click(text("transfer.copy"));
