@@ -1,7 +1,7 @@
 import type { TicketTurn } from "./ticket-versions.js";
 import { randomBytes } from "node:crypto";
 import { text } from "@super-agent2/catalog";
-import { type Ticket, ticketReference, unmetWaits, waitMet } from "@super-agent2/protocol";
+import { parseOfflineQueueReason, type Ticket, ticketReference, waitMet } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import type { GitHubApi } from "./github-api.js";
@@ -75,7 +75,6 @@ export function createBatches(options: BatchOptions) {
   ) SELECT conversation_id, MIN(id) AS recipient FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL GROUP BY conversation_id`);
   const pending = db.prepare(`SELECT l.ticket_id, l.submitted, l.attempt FROM batch_lanes l JOIN tickets t ON t.id = l.ticket_id
     WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid`);
-  const attemptOf = db.prepare("SELECT state, machine, reason, unreachable_since FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
   const notices = createStallNotices(options.database);
   const stallAfter = (options.stallMinutes ?? 20) * 60_000;
   const stalls = new Map<string, number>();
@@ -157,19 +156,14 @@ export function createBatches(options: BatchOptions) {
     return next;
   }
 
-  const attempt = (id: number) => attemptOf.get(id) as { state: string; machine: string; reason: string | null; unreachable_since: number | null } | undefined;
-
-  function movement(ticket: Ticket, unfinished: ReadonlyMap<number, Ticket>): Movement {
+  function movement(ticket: Ticket): Movement {
     if (ticket.state === "stuck") return "stuck";
     if (ticket.state === "working") {
-      const latest = attempt(ticket.id);
+      const latest = ticket.work;
       const active = latest?.state === "preparing" || latest?.state === "running";
-      return latest?.state === "finished" || (active && latest.unreachable_since === null) ? "moving" : "idle";
+      return latest?.state === "finished" || (active && latest.unreachableSince === null) ? "moving" : "idle";
     }
-    if (ticket.state !== "waiting" && ticket.state !== "pending") return "moving";
-    const before = unmetWaits(ticket, unfinished).flatMap((wait) => unfinished.get(wait.ticket) ?? []).map((lane) => movement(lane, unfinished));
-    if (before.length === 0) return "idle";
-    return before.includes("moving") ? "moving" : before.every((state) => state === "stuck") ? "stuck" : "idle";
+    return ticket.state === "waiting" || ticket.state === "pending" ? "idle" : "moving";
   }
 
   function standing(ticket: Ticket): string {
@@ -178,9 +172,9 @@ export function createBatches(options: BatchOptions) {
       const before = ticket.waits.filter((wait) => !waitMet(wait, tickets.get(wait.ticket))).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
       return [ticket.state, before.length ? "after ticket " + before.join(", ") : null, ticket.startBlock?.en].filter(Boolean).join(", ");
     }
-    const latest = attempt(ticket.id);
-    if (latest === undefined) return "not started";
-    if (latest.unreachable_since !== null) return `on ${latest.machine}, unreachable since ${new Date(latest.unreachable_since).toISOString()}`;
+    const latest = ticket.work;
+    if (latest === null) return "not started";
+    if (latest.unreachableSince !== null) return `on ${latest.machine}, unreachable since ${new Date(latest.unreachableSince).toISOString()}`;
     return `${latest.state} on ${latest.machine}${latest.reason === null ? "" : `: ${latest.reason}`}`;
   }
 
@@ -188,7 +182,8 @@ export function createBatches(options: BatchOptions) {
     const { code, repository } = batch;
     const lanes = members(code).map((id) => tickets.get(id)!);
     const unfinished = new Map(lanes.filter((lane) => lane.state !== "merged" && lane.state !== "stopped").map((lane) => [lane.id, lane]));
-    const states = [...unfinished.values()].map((lane) => movement(lane, unfinished));
+    const rest = [...unfinished.values()];
+    const states = rest.filter((lane) => lane.state !== "waiting" || !lane.waits.some((wait) => !wait.waived && unfinished.has(wait.ticket))).map(movement);
     if (states.length === 0 || states.includes("moving") || !lanes.some((lane) => lane.state === "merged")) {
       stalls.delete(code);
       notices.forget(`batch-stall:${code}:`);
@@ -197,7 +192,8 @@ export function createBatches(options: BatchOptions) {
     const since = stalls.get(code) ?? clock.now();
     stalls.set(code, since);
     if (states.some((state) => state !== "stuck") && clock.now() - since < stallAfter) return;
-    const rest = [...unfinished.values()];
+    const only = rest.length === 1 ? rest[0]?.work : null;
+    if (only?.state === "queued" && only.reason && parseOfflineQueueReason(only.machine, only.reason)) return;
     const key = `batch-stall:${code}:${rest.map((lane) => lane.id).join(",")}`;
     if (notices.sent(key)) return;
     options.tell(rest[0]!.id, text("notice.batchStalled", { tickets: rest.map((lane) => lane.code).join("、") }), [
@@ -220,6 +216,11 @@ export function createBatches(options: BatchOptions) {
 
   function settled(code: string, failing: ReadonlySet<number | null>) {
     const counts = repeats.get(code);
+    if (failing.size === 0) {
+      repeats.delete(code);
+      notices.forget(`batch-error:${code}:`);
+      return;
+    }
     for (const scope of [null, ...members(code)]) {
       if (failing.has(scope)) continue;
       counts?.delete(scope);

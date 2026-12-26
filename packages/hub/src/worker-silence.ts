@@ -99,7 +99,7 @@ export function createWorkerSilence(
       const seen = presence.lastSeen(work.machine);
       const from = Math.max(work.created, seen ?? work.created);
       if (now - Math.max(from, startedAt) < threshold) continue;
-      const key = `queued:${work.ticket}:${work.attempt}:${seen ?? "never"}`;
+      const key = `queued:${work.ticket}:${work.attempt}:${work.machine}:${seen ?? "never"}`;
       if (notices.sent(key)) continue;
       const ticket = tickets.get(work.ticket);
       if (ticket === undefined) continue;
@@ -107,7 +107,7 @@ export function createWorkerSilence(
       const away = seen === null ? "has never connected" : `has been offline since ${new Date(seen).toISOString()}`;
       const prompt = [
         `[hub] Ticket ${reference} (${ticket.title.en}) is queued for the machine ${work.machine}, which ${away}. It has been waiting for ${durationWords(now - from)}, and nothing runs for it until that machine connects.`,
-        `Waiting is right if the machine is only away for a while. Otherwise tell the owner what waits for what: the owner can reassign the ticket on its card (ticket_action reassign when the owner asks)${ticket.lane ? ", and you can defer this batch lane with move_lane_to_next_batch so the other lanes can ship" : ""}.`,
+        `Waiting is right if the machine is only away for a while. Otherwise tell the owner what waits for what: the owner can reassign the ticket on its card (ticket_action reassign when the owner asks)${ticket.lane ? `, and you can defer this lane of batch ${ticket.lane.batch} with move_lane_to_next_batch so the other lanes can ship` : ""}.`,
       ].join("\n");
       try {
         tell(work.ticket, text("notice.queuedOffline", { ticket: ticket.code, machine: work.machine, time: durationChinese(now - from) }), prompt);
