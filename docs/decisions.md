@@ -5933,6 +5933,20 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
 
+## 2026-12-25 — The seed's topic board keeps to current topics (#788)
+
+- **Chosen** — A board snapshot lists active topics and those archived or merged in the last 7 days, and states how many older ones it left off.
+  Archived topics with nothing to read are kept off the snapshot and `read_topic_board`.
+  A task result and a notice from an outside source count as content, besides owner messages, replies, questions and tickets.
+  Merging a topic that was already archived dates its archive from the merge.
+  The per-turn board changes are unfiltered.
+- **Why** — The full board grew without bound and cost tens of thousands of tokens in every complete seed.
+  A handover left an archived topic on it under the owner's whole sentence.
+  Inbox and delivery topics can hold results with no reply, and a session that saw a topic as active learns from the changes that it was archived.
+- **Other options** — A count limit would drop active topics.
+  Keeping pinned or repository-linked old topics on the board adds exceptions for what `read_topic_board` and search already find.
+  Deleting shells or adding a column for them needs a data change that a query condition avoids.
+
 ## 2026-12-25 — Approvals wait in 等你, and one function decides its rows (#801)
 
 - **Chosen** — A flow approval and an adoption approval are `approval` cards in the waiting list, decided from 等你 through the routes the 流程 page and the ticket page already use.
