@@ -6700,3 +6700,10 @@ This changes when the release of "The NAS owns a release through recovery" backs
 - **Chosen** — A ticket at the retry cap still gets its rerun, and it stops for the owner when the brain asks to guide it instead.
 - **Why** — A rerun is no guided round, and intermittent failures should not stop a ticket.
 - **Other options** — Stop the ticket at once, as before.
+
+## 2026-12-26 — Migration numbers already on the default branch stay (closing batch 9f5f0261aacf)
+
+- **Chosen** — `history_revision` keeps migration number 123, as `main` has it since #809, and this batch's migrations 123 to 133 become 124 to 134.
+- **Why** — A hub deployed from `main` has already recorded 123 as `history_revision`.
+  With the batch's own numbering it would skip the new 123 and then fail to start when 134 added the same column again.
+- **Other options** — Keep the batch's numbers and make the `history_revision` migration tolerate an existing column, which still leaves the skipped 123 unapplied.
