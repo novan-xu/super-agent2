@@ -156,6 +156,11 @@ A worker does the same, decided by the hub.
   Where the machine lacks the next program, the next provider after that is taken.
   This is not a failure: no guided round is counted, the brain is not asked to guide and the ticket does not stop.
   A crash or an error is still a failure.
+- When Antigravity reports that it got no conversation id and has shown nothing of the turn, the runner starts it again after 2, 4 and 8 seconds, and after that it is unavailable as overloaded.
+  What Antigravity prints as it exits is classified like the error of a turn, except that a crash is a failure.
+  It counts as signed out only when the text says so or gives the service's authentication or refusal code, never for a word such as "login" alone.
+- A Codex response stream that drops, or a connection that fails without a client error, is an overload.
+  A used-up Codex allowance is held until the used-up quota resets, the later one when both are used up, and for the short hold when Codex names no used-up quota.
 - The new program cannot resume the other program's session.
   It gets the task again, a plain account that an earlier worker on another program worked in the folder and stopped because its provider became unavailable, and the state it finds: the branch, its commits, uncommitted changes, the pull requests handed in or merged, the issues closed, the messages and attachments the earlier worker was given, and the end of its output.
   Messages it had not read are given to the new worker.
@@ -2036,6 +2041,7 @@ It probes each program on its own, so one hanging or broken program cannot take 
 A sign-in check that does not finish or gives no readable answer is a doubt, not a signed-out answer.
 While a probe has doubts, the desktop runner keeps the earlier usable entry for up to 30 minutes and probes again after 1, 2, 4 and 8 minutes and then every 15 minutes.
 It also probes again on that schedule while no program is usable.
+Every five minutes it checks each installed program that is marked signed out, and offers it again as soon as it passes the check and lists its models.
 Each probe, with per-program results, timings and problems, is written to `probe.log` in the runner's folder, rotated at 2 MB.
 The machine report carries the time of the last probe, its problems and the next retry, which the machine page and the brain's allowance report show next to the programs, with a reason when there are none.
 The runner sends its report again as soon as the hub welcomes it, so a probe that finished between the greeting and the welcome is not lost.
@@ -2189,6 +2195,8 @@ It reads definitions and named token variables from its environment, sends selec
 Claude Code receives environment references in its strict MCP configuration, and Codex receives bearer token environment variable names.
 The dsh adapter uses its HTTP MCP client.
 Antigravity loads extra servers from a temporary configuration directory passed with `--add-dir`.
+It refuses a tool schema whose `pattern` uses lookaround, so the bridge it reaches those servers through leaves such patterns out of their tool lists and the runner logs the tools concerned.
+The servers still check the arguments, and the other programs see the schemas unchanged.
 The configuration starts a stdio bridge that authenticates to the HTTP MCP server with the token from its environment.
 The per-session permissions allow calls to the configured MCP servers, and the adapter removes the temporary directory when it closes.
 
