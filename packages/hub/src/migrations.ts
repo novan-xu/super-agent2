@@ -2168,8 +2168,9 @@ export const migrations: readonly Migration[] = [
       DROP TABLE schedule_proposals;
     `,
   },
+  { version: 127, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
   {
-    version: 127,
+    version: 128,
     sql: `
       CREATE TABLE local_project_declarations (
         project TEXT PRIMARY KEY,
