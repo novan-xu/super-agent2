@@ -15,6 +15,7 @@ import { openDatabase } from "./database.js";
 import { createTopicTidy } from "./topic-tidy.js";
 import type { Hub } from "./hub.js";
 import { migrations } from "./migrations.js";
+import { healthPath } from "./server.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { requestBrainTool, startToolTurn } from "./testing/brain-tools.js";
 import { fakeTarget, testCredentials } from "./testing/commands.js";
@@ -1504,12 +1505,41 @@ describe("topic context", () => {
     }
     addTool("bare-search", "search_topic_history", "launch query", "");
     const search = (before = Number.MAX_SAFE_INTEGER, limit = 2) => running.conversations.topics.search("launch", topic, before, limit);
-    const first = search();
+    const first = await search();
     expect(first.messages.map(({ id }) => id)).toEqual(["ticket", "command"]);
     expect(first.before).not.toBeNull();
-    expect(search(first.before!).messages.map(({ id }) => id)).toEqual([owner.id]);
-    expect(search(Number.MAX_SAFE_INTEGER, 10).messages.map(({ id }) => id)).toEqual(["ticket", "command", owner.id]);
+    expect((await search(first.before!)).messages.map(({ id }) => id)).toEqual([owner.id]);
+    expect((await search(Number.MAX_SAFE_INTEGER, 10)).messages.map(({ id }) => id)).toEqual(["ticket", "command", owner.id]);
     expect(running.conversations.topics.recent(topic, Number.MAX_SAFE_INTEGER, 1).messages[0]?.id).toBe("bare-search");
+  });
+
+  it("answers another request while a search over a large history is still running", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    running.database.connection.prepare(`WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 30000)
+      INSERT INTO conversation_entries (id, conversation_id, seq, kind, body, created_at, stream_seq)
+      SELECT 'bulk-' || n, ?, n, 'text', json_object('text', 'filler', 'unsearched', 'needle ' || hex(zeroblob(1000))), 1, n FROM numbers`).run(topic);
+    let finished = false;
+    const search = running.conversations.topics.search("needle", null, Number.MAX_SAFE_INTEGER, 10).finally(() => {
+      finished = true;
+    });
+    expect((await fetch(`${base(running)}${healthPath}`)).status).toBe(200);
+    expect(finished).toBe(false);
+    expect(await search).toEqual({ messages: [], before: null });
+  });
+
+  it("searches literal text, including what the stored record escapes", async () => {
+    const running = await start();
+    const topic = running.conversations.create().id;
+    const text = 'Open "C:\\temp\\Notes" now,\nthen check the 日期 field';
+    const entry = running.conversations.send(topic, text)!;
+    const found = async (query: string) => (await running.conversations.topics.search(query, topic, Number.MAX_SAFE_INTEGER, 10)).messages.map(({ id }) => id);
+    for (const query of ["日期", 'c:\\TEMP\\notes', '"C:', "now,\nthen", "CHECK THE"]) {
+      expect(await found(query), query).toEqual([entry.id]);
+    }
+    for (const query of ["期日", 'C:\\\\temp', "now,\\nthen", '"text"']) {
+      expect(await found(query), query).toEqual([]);
+    }
   });
 
   it("exposes board, archived history, search and complete omitted records through MCP", async () => {
@@ -1837,7 +1867,7 @@ describe("topic corrections and archive policy", () => {
     expect(service.get(system)).toMatchObject({ system: true, topicState: "active" });
     expect(service.list()).toContainEqual(expect.objectContaining({ id: idle, topicState: "archived" }));
     expect(running.tickets.get(ticket.id)?.conversation).toBe(idle);
-    expect(service.topics.search("searchable", idle, Number.MAX_SAFE_INTEGER, 5).messages[0]?.id).toBe(owner.id);
+    expect((await service.topics.search("searchable", idle, Number.MAX_SAFE_INTEGER, 5)).messages[0]?.id).toBe(owner.id);
     expect(db.prepare("SELECT topic_summary FROM turns WHERE id = ?").get("idle-turn")?.["topic_summary"]).toContain("Saved reply");
 
     const routed = await service.sendToStream(undefined, "Something new", []);
@@ -2325,7 +2355,7 @@ it("keeps machine topics outside brain routing, preserves sessions and hands rep
   const ordinary = conversations.create("Ordinary");
   expect(conversations.merge(id, ordinary.id).ok).toBe(false);
   expect(conversations.merge(ordinary.id, id).ok).toBe(false);
-  expect(conversations.topics.search("Windows", null, Number.MAX_SAFE_INTEGER, 10).messages).toEqual([]);
+  expect((await conversations.topics.search("Windows", null, Number.MAX_SAFE_INTEGER, 10)).messages).toEqual([]);
   expect(conversations.topics.board().some((topic) => topic.id === id)).toBe(false);
   expect(conversations.stream().entries).toEqual([]);
   conversations.send(id, "edition?");

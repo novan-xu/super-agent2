@@ -454,6 +454,7 @@ Follow the offset in a long `read_ticket` or `read_command` result to continue r
   Shells are kept off the board snapshot and `read_topic_board`.
   A merged topic keeps its place on the board, and so do the System topics.
 - Every topic can read another topic's recent messages or summary and search across topic history through hub tools.
+  The search scans the history on a worker thread with its own read-only connection, so the hub keeps serving other requests meanwhile.
   If the owner asks to combine work from two topics, either session can read what it needs.
 
 ### Ticket changes
