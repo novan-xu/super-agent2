@@ -2762,13 +2762,13 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         await field.fill(await field.inputValue() + " 对比上周的记录。");
         await page.reload();
         await page.locator(".flows-status").getByText("已恢复未保存的草稿").waitFor();
-        const table = page.locator(".stream .chat-message .msg-text table").first();
+        const table = page.locator(".flows-chat .stream .chat-message .msg-text .scroll-edges-view").filter({ has: page.locator("table") }).first();
         await table.evaluate((element) => {
           const stream = element.closest(".stream")!;
           const bubble = element.closest(".msg-text")!;
           stream.scrollTop += bubble.getBoundingClientRect().bottom - stream.getBoundingClientRect().bottom + 24;
         });
-        if (!phone) await table.hover({ position: { x: 12, y: 12 } });
+        await table.hover();
       }
       if (name === "remote-conversation") {
         const delivery = page.locator(".stream .delivery").first();

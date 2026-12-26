@@ -2161,6 +2161,34 @@ export const migrations: readonly Migration[] = [
       WHERE state <> 'deleted' AND EXISTS (SELECT 1 FROM prompts WHERE flow = schedules.id AND prompt <> json_extract(schedules.fields, '$.instruction'));
     `,
   },
+  {
+    version: 126,
+    sql: `
+      DROP TABLE light_task_proposals;
+      DROP TABLE schedule_proposals;
+    `,
+  },
+  { version: 127, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
+  {
+    version: 128,
+    sql: `
+      ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
+  {
+    version: 129,
+    sql: `
+      CREATE TABLE local_project_declarations (
+        project TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        declared TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
+  { version: 130, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

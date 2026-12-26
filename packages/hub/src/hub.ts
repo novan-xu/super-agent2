@@ -55,7 +55,7 @@ import { createStartDefaults, type StartDefaults, type SubscriptionAdjustment } 
 import { createWorkService, deliveredText, type WorkService } from "./work.js";
 import { createTicketFiles } from "./files.js";
 import { createTaskTransfer } from "./transfer.js";
-import { isAgentWringWriting } from "./agent-wring.js";
+import { type ArticleWait, isAgentWringWriting } from "./agent-wring.js";
 import { createTaskTickets, type LocalInstallation, type TaskTickets } from "./task-tickets.js";
 import { createWorkerQuestions } from "./worker-questions.js";
 import { createSchedules, type Schedules } from "./schedules.js";
@@ -122,6 +122,7 @@ export interface HubOptions {
   readonly verificationTicker?: Ticker;
   readonly workTicker?: Ticker;
   readonly workSchedule?: (drain: () => void) => void;
+  readonly articleWait?: ArticleWait;
   readonly scheduleTicker?: Ticker;
   readonly todoReminderTicker?: Ticker;
   readonly tickTickTicker?: Ticker;
@@ -462,7 +463,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     workstreamOf: (flow) => flows.confirmed(flow)?.definition.workstream,
     watchPath: (project, workstream, source, path) => {
       const found = localProjects.active(project);
-      const declared = found === undefined ? undefined : declaredOn(found, runners.statuses());
+      const declared = found === undefined ? undefined : localProjects.lastDeclared(found, runners.statuses());
       return projectWatchPath(declared, workstream, source, path);
     },
     projectPath: (project) => localProjects.active(project)?.path,
@@ -474,9 +475,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   runners.setFlowWatches(
     (machine) => {
       const allowed = new Set(localProjectTargets(localProjects.list(), machine).map((target) => target.id));
-      return triggers.watches().filter((watch) => allowed.has(watch.project));
+      return triggers.watches(allowed);
     },
-    (_machine, arrival) => { triggers.arrive(arrival); },
+    (_machine, arrival) => triggers.arrive(arrival),
   );
   const flowAction = (flow: string, action: FlowTriggerAction): boolean => {
     if (flows.get(flow) === undefined) return false;
@@ -661,6 +662,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         ...(config.workerSilenceMinutes === undefined ? {} : { silenceMinutes: config.workerSilenceMinutes }),
         ...(options.localInstallation === undefined ? {} : { pauseLocalWork: () => taskTickets?.pausesLocalWork() === true }),
         schedule: options.workSchedule ?? scheduleWorkDrain,
+        ...(options.articleWait === undefined ? {} : { articleWait: options.articleWait }),
         log: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
         tell: told.tell,
         deliver: told.deliver,
@@ -760,6 +762,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         deploymentBlocked: (ticket, reason) => told.tell(ticket.id, text("notice.batchDeploymentBlocked", { ticket: ticket.code }),
           `[hub] Ticket ${ticketReference(ticket)} merged but its automatic deployment could not start. ${reason} The hub will retry. Report the blocker and do not open a duplicate deployment.`),
         retry: (id, note) => work?.again(id, note).ok ?? false,
+        tell: told.tell,
+        ...(config.workerSilenceMinutes === undefined ? {} : { stallMinutes: config.workerSilenceMinutes }),
         report: options.report ?? ((line) => process.stderr.write(`${line}\n`)),
       }) }),
       database,

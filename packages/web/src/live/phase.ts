@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { activeWorkStates, detachedReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { activeWorkStates, detachedReason, fetchingArticleReason, noPhoneReason, parseOfflineQueueReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -11,6 +11,7 @@ export const ticketPhases = [
   "providerWaiting",
   "preparing",
   "running",
+  "fetching",
   "unreachable",
   "failed",
   "halted",
@@ -37,6 +38,7 @@ export const phaseLooks: Readonly<Record<TicketPhase, { readonly tone: Tone; rea
   providerWaiting: { tone: "warn", live: false },
   preparing: { tone: "ok", live: true },
   running: { tone: "ok", live: true },
+  fetching: { tone: "info", live: true },
   unreachable: { tone: "warn", live: false },
   failed: { tone: "bad", live: false },
   halted: { tone: "mute", live: false },
@@ -78,6 +80,9 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
           return "providerWaiting";
         case "preparing":
         case "running":
+          if (work.reason === fetchingArticleReason) {
+            return "fetching";
+          }
           if (work.unreachableSince !== null) {
             return "unreachable";
           }
@@ -94,7 +99,7 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
 export type TicketProblem =
   | { readonly kind: "waits"; readonly before: readonly { readonly id: number; readonly code: string | null; readonly title: string | null; readonly state: Ticket["state"] | null }[] }
   | { readonly kind: "beginFailed"; readonly reason: string }
-  | { readonly kind: "queued"; readonly machine: string; readonly reason?: string }
+  | { readonly kind: "queued"; readonly machine: string; readonly reason?: string; readonly offlineSince?: number | null }
   | { readonly kind: "providerWaiting" | "pinnedWaiting"; readonly reason: string }
   | { readonly kind: "unreachable"; readonly machine: string; readonly since: number }
   | { readonly kind: "failed"; readonly failure: WorkFailure; readonly reason: string }
@@ -104,7 +109,7 @@ export type TicketProblem =
   | { readonly kind: "conflicted"; readonly reason: string | null }
   | { readonly kind: "stuck"; readonly round: number; readonly failure: LoopFailureKind; readonly where: string | null; readonly detail: string };
 
-export function queueReason(work: Ticket["work"]): string | null {
+function queueReason(work: Ticket["work"]): string | null {
   if (work?.state !== "queued" || work.reason === null) return null;
   if (work.reason === noPhoneReason) return text("ticket.usbMissing");
   if (work.reason === detachedReason(work.machine)) return text("ticket.usbDetached", { machine: work.machine });
@@ -136,6 +141,8 @@ export function ticketProblem(ticket: Ticket, known: ReadonlyMap<number, Ticket>
       return { kind: "beginFailed", reason: ticket.beginFailure ?? "" };
     case "queued": {
       if (!work) return null;
+      const offline = work.reason === null ? null : parseOfflineQueueReason(work.machine, work.reason);
+      if (offline !== null) return { kind: "queued", machine: work.machine, offlineSince: offline.since };
       const reason = queueReason(work);
       return { kind: "queued", machine: work.machine, ...(reason === null ? {} : { reason }) };
     }
@@ -176,7 +183,7 @@ export interface PanelOffers {
 export function panelOffers(ticket: Ticket): PanelOffers {
   const open = ticket.state === "waiting" || ticket.state === "working" || ticket.state === "verifying";
   const work = ticket.work;
-  const reachable = work !== null && ((activeWorkStates.includes(work.state) && work.unreachableSince === null) || work.state === "unavailable");
+  const reachable = work !== null && ((activeWorkStates.includes(work.state) && work.unreachableSince === null && work.reason !== fetchingArticleReason) || work.state === "unavailable");
   return { stop: open || ticket.state === "pending", reassign: open, reply: (ticket.state === "working" || ticket.state === "verifying") && reachable };
 }
 

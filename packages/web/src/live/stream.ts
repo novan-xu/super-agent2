@@ -12,7 +12,8 @@ export type StreamItem =
   | { readonly kind: "day"; readonly key: string; readonly day: Day; readonly at: number }
   | { readonly kind: "entry"; readonly key: string; readonly entry: Exclude<ConversationEntry, ToolEntry>; readonly lead: boolean; readonly live: boolean; readonly topic?: string }
   | { readonly kind: "ended"; readonly key: string; readonly turn: Turn }
-  | { readonly kind: "status"; readonly key: string; readonly tool: ToolEntry | null; readonly topic?: string };
+  | { readonly kind: "status"; readonly key: string; readonly tool: ToolEntry | null; readonly topic?: string }
+  | { readonly kind: "held"; readonly key: string; readonly conversation: string; readonly until: number; readonly topic?: string };
 
 function dayOf(at: number): { readonly year: number; readonly month: number; readonly day: number } {
   const date = new Date(at);
@@ -55,7 +56,7 @@ export function combinedStreamItems(entries: readonly ConversationEntry[], turns
 function itemsOf(state: Pick<ConversationState, "entries" | "turns">, now: number, working: boolean, combined: boolean, submittedQuestions?: ReadonlySet<string>): readonly StreamItem[] {
   const items: StreamItem[] = [];
   const runningTurns = state.turns.filter((turn) => turn.state === "running");
-  const running = new Set(runningTurns.map((turn) => turn.id));
+  const running = new Set(runningTurns.filter((turn) => turn.waitingUntil === undefined).map((turn) => turn.id));
   const activeTools = new Map<string, ToolEntry>();
   const ended = endedTurns(state.turns);
   const lastOfTurn = new Map<string, string>();
@@ -121,13 +122,16 @@ function itemsOf(state: Pick<ConversationState, "entries" | "turns">, now: numbe
   }
   pushLoose(Number.POSITIVE_INFINITY);
   if (working) {
+    const held = runningTurns.find((turn) => turn.waitingUntil !== undefined);
     const tool = state.entries.findLast((entry): entry is ToolEntry => entry.kind === "tool" && entry.state === "running" && running.has(entry.turn)) ?? null;
-    items.push({ kind: "status", key: "status", tool });
+    items.push(held?.waitingUntil === undefined ? { kind: "status", key: "status", tool }
+      : { kind: "held", key: "status", conversation: held.conversation, until: held.waitingUntil });
   }
   if (combined) {
     const byTopic = new Map(runningTurns.map((turn) => [turn.conversation, turn]));
     for (const [topic, turn] of byTopic) {
-      items.push({ kind: "status", key: `status-${topic}`, topic, tool: activeTools.get(turn.id) ?? null });
+      items.push(turn.waitingUntil === undefined ? { kind: "status", key: `status-${topic}`, topic, tool: activeTools.get(turn.id) ?? null }
+        : { kind: "held", key: `status-${topic}`, conversation: topic, topic, until: turn.waitingUntil });
     }
   }
   return items;

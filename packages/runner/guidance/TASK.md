@@ -44,6 +44,8 @@ Your task may start with a note from the hub that says you hold a repair ticket:
 - Do what the task says.
   Its way of doing things is usually a suggestion; where the task marks something as the owner's explicit requirement, keep to it.
 - You own the result end to end: install what you need, run what the task needs, check that it did what it should, and fix what is in your way.
+- Run a long command such as a build or a test run in the foreground, or wait for it to finish before you end your turn.
+  Ending the turn hands the work back, so do not leave a command running in the background that you still need.
 - Prefer the smallest change to this machine that does the task, and leave things as you found them where the task does not say otherwise.
 - If a message arrives while you work, it comes from the owner, from the brain (the agent that gave you this task) or from the hub.
   Take it into account at once.
@@ -75,7 +77,14 @@ The runner checks that this machine is listed and fills in `{commit}` in any com
 
 - Deploy the commit of your checkout using the recipe's deploy command, and use the filled-in command from the task brief when one is given.
   Run the health check until it passes or its period is over.
-- When the new version does not come up, roll back with the rollback command, check health again, and hand back failed with what went wrong and whether the previous version answers again.
+- For Super Agent itself, use the rollback command only after `deploy.sh release` exits 12 (unrecovered) and health still fails.
+  Exit 0 means success, 10 means nothing switched and 11 means automatic rollback succeeded.
+  If SSH drops, reconnect to the NAS and run `bash /share/Container/superagent2/deploy.sh wait <id>` with the printed release ID to follow the log and get the original exit code.
+  Use `deploy.sh status` and the recorded commit to identify the release if necessary.
+  Never infer a failed switch from a connection error or an unknown exit code.
+  Get the owner's explicit approval before overriding ancestry with `--force` or accepting the printed data loss with `rollback --discard-newer-data`.
+- For other repositories, use the rollback command when the new version does not come up.
+  After a failure, check health again and hand back failed with what went wrong and whether the previous version answers again.
   Do not try the same broken version over and over.
 - A deployment may restart the hub this machine's runner talks to, and the brain with it.
   That is expected: your work goes on, and what you hand back is delivered when the hub is back.
