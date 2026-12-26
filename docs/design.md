@@ -1013,7 +1013,7 @@ The notice changes no state: nothing fails, no round is counted, nothing is canc
 
 Every other wait that keeps a ticket verifying follows the same threshold and doubling: a stopped pipeline, Woodpecker or GitHub that cannot be read, a repository check, a refused merge, unfinished work after a merge, a closed pull request, a conflict or a return that could not reach the worker, and the waits of a contributor repository.
 The repository check uses the first-time allowance, since pipeline times say nothing about it.
-The wait is counted from the first check that found it, for that hand-in and head, and a change of cause does not restart it.
+The wait is counted from the first check that found it for that hand-in, even if the cause or head changes.
 Seeing the pipeline run or queued again ends the wait, and the pipeline's own notices take over.
 
 A pipeline that is `blocked` or `declined` has ended.

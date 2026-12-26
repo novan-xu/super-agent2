@@ -5987,7 +5987,7 @@ Assuming a valid account from the installed executable could route a job to a si
 
 ## 2026-12-25 — Telling the brain about every wait that does not end
 
-- **Chosen:** Every wait that keeps a ticket verifying is told to the brain with the threshold and doubling of the pipeline overrun notice, counted from the first check that found the wait, for that hand-in and head.
+- **Chosen:** Every wait that keeps a ticket verifying is told to the brain with the threshold and doubling of the pipeline overrun notice, counted from the first check that found the wait for that hand-in.
   A change of cause does not restart the count, and seeing the pipeline run or queued again ends it.
   A repository check uses the first-time allowance, and its earlier single notice is folded into this one.
   A `blocked` or `declined` pipeline is told at once, and `guide_ticket` accepts any ticket whose pipeline stopped without going green; that round counts like any other.
