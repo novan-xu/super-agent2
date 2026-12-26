@@ -701,6 +701,7 @@ function RoutedPage({ address, controller, cache, page, appearance, chooseAppear
       ) : inWorkbench ? (
         <>
           <CanvasWorkbench
+            now={now}
             history={() => navigate({ view: "settings", section: "history" })}
             streamName={(project, stream) => {
               const declared = page.settings?.machines.flatMap((machine) => machine.report?.localProjects ?? [])
