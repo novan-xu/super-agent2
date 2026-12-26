@@ -3,6 +3,7 @@ import { defaultPushCategorySettings, type PageRoute, type SettingsSnapshot } fr
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { holdsUnsentWork } from "../hub/shell-update.js";
 import { settingsSnapshot } from "../live/fixtures.js";
 import type { PushPhase } from "../live/push.js";
 import { type SettingsActions, SettingsView } from "./SettingsView.js";
@@ -415,4 +416,16 @@ it("shows the levels each provider reports and applies a change to the visible o
   expect(actions.setHiddenLevels).toHaveBeenCalledWith({ provider: "gpt", hidden: ["persistent"] });
   await act(async () => groups[1]!.querySelectorAll<HTMLInputElement>('input[role="switch"]')[3]!.click());
   expect(actions.setHiddenLevels).toHaveBeenLastCalledWith({ provider: "claude", hidden: ["max"] });
+});
+
+it("holds back an automatic reload while a command that is shown once is on the page", async () => {
+  const added = { name: "laptop", command: "install --token once", system: "macos" as const };
+  const actions = actionsWith({ addMachine: vi.fn(async () => added) });
+  await show({ view: "settings", section: "machines", detail: "+new" }, settingsSnapshot(), actions);
+  const name = host.querySelector<HTMLInputElement>("form input:not([type=radio])")!;
+  await type(name, "laptop");
+  await act(async () => host.querySelector("form")!.requestSubmit());
+  expect(host.textContent).toContain(added.command);
+  name.remove();
+  expect(holdsUnsentWork(document)).toBe(true);
 });

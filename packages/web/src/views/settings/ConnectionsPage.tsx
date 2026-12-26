@@ -121,7 +121,7 @@ function AddInboxSource({ inbox, page }: { readonly inbox: InboxSources; readonl
   const command = created === null ? "" : inboxTestCommand(window.location.origin, created);
   const copy = () => void navigator.clipboard.writeText(command).then(() => setCopied(true));
   if (created !== null) return <SettingsSection title={text("inbox.command")} description={text("inbox.once")}>
-    <div className="cmd">
+    <div className="cmd" data-unsaved="">
       <code>{command}</code>
       <IconButton label={copied ? text("machine.copied") : text("inbox.copy")} onClick={copy}><Icon name={copied ? "check" : "copy"} /></IconButton>
     </div>
