@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { type FlowArrival, type FlowGraph, FlowRunPlan, type FlowWatch, flowWatchKey } from "@super-agent2/protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { advanceFlow, type FlowPlace, initialFlowState } from "./flow-engine.js";
-import { createFolderWatches, listWatchItems, observeFolder } from "./folder-watch.js";
+import { createFolderWatches, type FolderWatchOptions, listWatchItems, observeFolder } from "./folder-watch.js";
 
 let root: string;
 
@@ -52,18 +52,14 @@ describe("folder watches", () => {
   let online: boolean;
   let acknowledging: boolean;
   const sent: FlowArrival[] = [];
-  const measured: string[] = [];
-  const start = () => {
+  const start = (measure?: FolderWatchOptions["measure"]) => {
     const watches = createFolderWatches({
       file: join(root, ".runner", "flow-watches.json"), connected: () => online, log: () => undefined, platform: "linux",
       send: (message) => {
         sent.push(message);
         if (acknowledging) watches.acknowledge(message);
       },
-      measure: (path) => {
-        measured.push(basename(path));
-        return { size: 1, modified: 1 };
-      },
+      measure,
       ticker: (run) => { tick = run; return () => undefined; },
     });
     return watches;
@@ -73,7 +69,6 @@ describe("folder watches", () => {
     online = true;
     acknowledging = true;
     sent.length = 0;
-    measured.length = 0;
   });
 
   it("reports a copied dated folder exactly once after it stops changing, never the folders already there, and keeps that across restarts", () => {
@@ -82,6 +77,9 @@ describe("folder watches", () => {
     watches.set([watchOf()]);
     const folder = join(root, "inputs", "2026-11-29_drawings");
     mkdirSync(folder);
+    writeFileSync(join(folder, "a.pdf"), "part");
+    tick();
+    appendFileSync(join(folder, "a.pdf"), " more");
     tick();
     expect(sent).toEqual([]);
     tick();
@@ -141,6 +139,7 @@ describe("folder watches", () => {
     mkdirSync(join(root, "inputs", "2026-11-29_drawings"));
     tick();
     tick();
+    rmSync(join(root, "inputs", "2026-11-29_drawings"), { recursive: true });
     tick();
     expect(sent.map((message) => message.item)).toEqual(["inputs/2026-11-29_drawings", "inputs/2026-11-29_drawings"]);
     watches.close();
@@ -158,7 +157,11 @@ describe("folder watches", () => {
   it("does not walk the contents of entries it has already seen or reported", () => {
     mkdirSync(join(root, "inputs", "2026-11-01_survey"));
     acknowledging = false;
-    const watches = start();
+    const measured: string[] = [];
+    const watches = start((path) => {
+      measured.push(basename(path));
+      return { size: 1, modified: 1 };
+    });
     watches.set([watchOf()]);
     tick();
     expect(measured).toEqual([]);

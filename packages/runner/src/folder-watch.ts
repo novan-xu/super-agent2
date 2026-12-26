@@ -28,15 +28,10 @@ export function observeFolder(state: WatchState | undefined, listing: readonly W
   if (state === undefined) return { state: stateOf(listing.map((item) => item.name), {}, []), arrived: [] };
   const seen = new Set(state.seen);
   const waiting = new Set(state.reported);
-  const reported: string[] = [];
   const pending: WatchState["pending"] = {};
   const arrived: string[] = [];
   for (const item of listing) {
-    if (seen.has(item.name)) continue;
-    if (waiting.has(item.name)) {
-      reported.push(item.name);
-      continue;
-    }
+    if (seen.has(item.name) || waiting.has(item.name)) continue;
     const before = state.pending[item.name];
     if (before !== undefined && before.size === item.size && before.modified === item.modified) {
       arrived.push(item.name);
@@ -44,7 +39,7 @@ export function observeFolder(state: WatchState | undefined, listing: readonly W
       pending[item.name] = { size: item.size, modified: item.modified };
     }
   }
-  return { state: stateOf(seen, pending, [...reported, ...arrived]), arrived: arrived.sort() };
+  return { state: stateOf(seen, pending, [...waiting, ...arrived]), arrived: arrived.sort() };
 }
 
 export function acknowledgeArrival(state: WatchState, name: string): WatchState {
@@ -121,8 +116,8 @@ export function createFolderWatches(options: FolderWatchOptions): FolderWatches 
     const before = states[watch.key];
     let listing: WatchItem[];
     try {
-      const names = before === undefined ? readdirSync(folder) : [...before.seen, ...(before.reported ?? [])];
-      listing = listWatchItems(folder, watch.pattern, watch.items, platform, new Set(names), options.measure);
+      const known = new Set([...(before?.seen ?? []), ...(before?.reported ?? [])]);
+      listing = listWatchItems(folder, watch.pattern, watch.items, platform, known, before ? options.measure : () => ({ size: 0, modified: 0 }));
     } catch {
       return false;
     }
