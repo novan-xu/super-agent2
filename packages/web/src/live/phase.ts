@@ -104,7 +104,7 @@ export type TicketProblem =
   | { readonly kind: "conflicted"; readonly reason: string | null }
   | { readonly kind: "stuck"; readonly round: number; readonly failure: LoopFailureKind; readonly where: string | null; readonly detail: string };
 
-export function queueReason(work: Ticket["work"]): string | null {
+function queueReason(work: Ticket["work"]): string | null {
   if (work?.state !== "queued" || work.reason === null) return null;
   if (work.reason === noPhoneReason) return text("ticket.usbMissing");
   if (work.reason === detachedReason(work.machine)) return text("ticket.usbDetached", { machine: work.machine });
