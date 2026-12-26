@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pagePath, type AllowanceReport, type HubFeatures, type PageRoute, settingsSections, type StreamEntry, type ToolEntry, type Turn } from "@super-agent2/protocol";
-import { chromium, errors, type Browser, type Locator, type Page, type WebSocketRoute } from "playwright";
+import { chromium, errors, type Browser, type ElementHandle, type Locator, type Page, type WebSocketRoute } from "playwright";
 import { chromiumExecutable } from "./chromium.js";
 import { layoutProblems, type LayoutTargets } from "./layout-check.js";
 import { finalReply, interimReply, type LayoutFixture } from "./layout-fixture.js";
@@ -124,6 +124,24 @@ async function drawEntriesOnScreen(page: Page): Promise<void> {
     }
     throw new Error("The entries on screen did not finish drawing");
   });
+}
+
+async function drawnFontSizes(page: Page, message: ElementHandle<Element>, composer: ElementHandle<Element>) {
+  await drawEntriesOnScreen(page);
+  const read = async (element: Element) => {
+    for (let frame = 0; frame < 120 && element.getAnimations().length > 0; frame += 1) {
+      await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    const box = element.getBoundingClientRect();
+    return {
+      size: parseFloat(getComputedStyle(element).fontSize),
+      top: box.top,
+      bottom: box.bottom,
+      shown: box.height > 0 && box.bottom > 0 && box.top < window.innerHeight && element.checkVisibility({ contentVisibilityAuto: true }),
+    };
+  };
+  return [await message.evaluate(read), await composer.evaluate(read)] as const;
 }
 
 async function loadImages(images: Locator): Promise<void> {
@@ -2696,19 +2714,24 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     if (mode.kind === "check" && phone && name === "code") {
       const message = page.locator(".stream .msg-text").first();
       const composer = page.locator(".composer textarea").first();
-      const sizes = async () => Promise.all([message, composer].map((item) => item.evaluate((element) => parseFloat(getComputedStyle(element).fontSize))));
       await message.scrollIntoViewIfNeeded();
-      const baseline = await sizes();
+      const held = [(await message.elementHandle())!, (await composer.elementHandle())!] as const;
+      const baseline = await drawnFontSizes(page, ...held);
       await page.evaluate(() => {
         localStorage.setItem("superagent2.chatFontScale", "extraLarge");
         window.dispatchEvent(new StorageEvent("storage", { key: "superagent2.chatFontScale" }));
       });
       await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--chat-font-scale") === "1.25");
-      await Promise.all([message, composer].map((item) => item.evaluate(async (element) => {
-        await Promise.all(element.getAnimations().map((animation) => animation.finished.catch(() => undefined)));
-      })));
-      const enlarged = await sizes();
-      if (enlarged.some((size, index) => Math.abs(size / baseline[index]! - 1.25) > 0.01)) throw new Error("Conversation font size did not update");
+      const enlarged = await drawnFontSizes(page, ...held);
+      const readings = ["message", "composer"].map((name, index) => {
+        const before = baseline[index]!;
+        const after = enlarged[index]!;
+        const ratio = after.size / before.size;
+        return { ratio, shown: before.shown && after.shown, text: `${name} ${before.size}px to ${after.size}px, ratio ${ratio.toFixed(3)}, spanning ${before.top.toFixed(0)}..${before.bottom.toFixed(0)} then ${after.top.toFixed(0)}..${after.bottom.toFixed(0)}` };
+      });
+      const measured = readings.map(({ text }) => text).join("; ");
+      if (readings.some(({ shown }) => !shown)) throw new Error(`Conversation text was not drawn on screen for the font size readings (${measured})`);
+      if (readings.some(({ ratio }) => Math.abs(ratio - 1.25) > 0.01)) throw new Error(`Conversation font size did not update (${measured})`);
       for (const width of [390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         if (await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)) throw new Error(`Conversation overflows at ${width}px`);
