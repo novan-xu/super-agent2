@@ -259,7 +259,11 @@ it("runs every write without an owner gate for the brain as it does for the page
     const name = `${route.tool}.${route.action}`;
     const run = async (context: OwnerActionContext) => {
       const target = targets[name]?.() ?? actions.match({ method: route.method, pathname: examplePath(route.path) })!.target;
-      return (await route.run(target, inputs[name] ?? {}, context)).status;
+      const input = inputs[name] ?? {};
+      if (context.source === "page") return (await route.run(target, input, context)).status;
+      const reply = await actions.call(route.tool!, { ...target, action: route.action, ownerRequested: true, input }, context);
+      expect(reply.status, name).toBeLessThan(400);
+      return reply.status;
     };
     const status = await run(page);
     expect(status, `${name} needs an example input that succeeds`).toBeLessThan(400);
@@ -296,7 +300,10 @@ it("changes the default brain model, a message's model and a machine chat's prog
   ] as const;
 
   const unasked = turn(hub.conversations.create().id);
-  for (const [tool, action, args] of changes) await refuse(unasked, tool, action, args, "active owner turn");
+  for (const [tool, action, args] of changes) {
+    await refuse(unasked, tool, action, args, "active owner turn");
+    await refuse(scope, tool, action, { ...args, ownerRequested: false }, "ownerRequested: true");
+  }
   expect(sent.filter((message) => message.type === "defaults" || (message.type === "input" && message.conversation === ordinary))).toEqual([]);
   expect(hub.conversations.get(chat)?.machine?.pinned).toBe(false);
 
@@ -318,6 +325,8 @@ it("changes the default brain model, a message's model and a machine chat's prog
   const message = await call(scope, "topic_action", "send_in_topic", changes[1][2]);
   await expect.poll(() => sent.find((item) => item.type === "input" && item.conversation === ordinary))
     .toMatchObject({ input: { id: message.entry.id, brainChoice: choice } });
+  const relayed = turn(ordinary, [message.entry.id]);
+  for (const [tool, action, args] of changes) await refuse(relayed, tool, action, args, "active owner turn");
   expect(await call(scope, "topic_action", "machine_engine", changes[2][2]))
     .toMatchObject({ conversation: { machine: { engine: "codex", pinned: true } } });
 });

@@ -495,6 +495,11 @@ Two things follow:
 - GitHub carries no rule the owner's token cannot bypass.
   Merging with checks skipped is an ordinary operation.
 
+When the owner asks in the current message, the brain can set a provider's default model and effort, send a message with a chosen model and effort, or switch a machine chat's program.
+The new default applies from the next turn and leaves the running turn and explicit topic choices alone.
+A choice sent with a message stays on its topic until changed or cleared, just as on the page.
+The brain can look up machine chat IDs and available programs without sending commands to those machines.
+
 ## Ticket codes
 
 Code and task tickets share the same daily sequence of two lowercase letters, starting at `aa` and ending at `zz`.
@@ -1126,6 +1131,7 @@ This is the complete list.
 12. **Owner action parity.**
     The owner write route registry requires a brain tool for each action, with gates for starting a card, confirming or declining a memory suggestion, directly editing or deleting a memory, and releasing or refusing a held command.
     Delegated writes require an active owner turn and `ownerRequested: true`, and a relayed message carries no new owner confirmation.
+    The registry test exercises each ungated write through both the page handler and the brain tool with the same valid input.
 13. **Instruction files in contributor repositories.**
     The owner explicitly required a contributor repository's `AGENTS.md` and `CLAUDE.md` to stay unchanged unless the owner agrees, enforced by code.
     Before reading the GitHub checks, verification lists the pull request's changed files and sends it back to the worker, naming the files, when any path or old name of a renamed file has the file name `AGENTS.md` or `CLAUDE.md` in any folder and any case.
