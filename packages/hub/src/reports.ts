@@ -289,6 +289,10 @@ export function ticketReport(ticket: Ticket, moves: readonly TicketMove[] = []):
     if (verification.workflows.length > 0) {
       parts.push(`workflows ${verification.workflows.map((workflow) => `${workflow.name} ${workflow.state}`).join(", ")}`);
     }
+    if (verification.rerun !== undefined) {
+      const rerun = verification.rerun;
+      parts.push(`rerun of pipeline #${rerun.original}${rerun.pipeline === null ? " requested, not confirmed" : ` as #${rerun.pipeline} ${rerun.state}`} for ${rerun.checks.join("; ")} (${rerun.reason.en})`);
+    }
     if (verification.mergeCommit !== null) {
       parts.push(`merged as ${verification.mergeCommit}`);
     }

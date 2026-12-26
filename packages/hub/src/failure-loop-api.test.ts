@@ -339,6 +339,86 @@ describe("the failure loop, unattended", () => {
   });
 });
 
+describe("an intermittent failure", () => {
+  const intermittent = { checks: ["check: greeting server test (ECONNRESET)"], reason: { en: "A loopback reset unrelated to the change", zh: "与改动无关的回环连接重置" } };
+
+  async function red(issue: number, prepare: (running: Hub, ticket: Ticket) => void = () => undefined) {
+    const started = await start();
+    const { running, runner, conversation } = started;
+    const ticket = begin(running, conversation, issue);
+    prepare(running, ticket);
+    pullAt(12, "abc123", current(running, ticket.id).branch ?? "");
+    pipeline(1, "older1", 12, "success");
+    pipeline(2, "abc123", 12, "failure", ["FAIL first run: read ECONNRESET"]);
+    event(runner, ticket.id, 1, { kind: "phase", phase: "started", detail: "Started" });
+    event(runner, ticket.id, 1, { kind: "finished", pullRequest: 12, url: `https://github.com/${repository}/pull/12`, report: { en: "Done", zh: "做完了" } });
+    await settled(running);
+    return { ...started, ticket };
+  }
+
+  async function rerun(running: Hub, ticket: Ticket, conversation: string, state: "success" | "failure", log: readonly string[] = []) {
+    const answer = await callBrainTool(running, "rerun_verification", { ticket: ticket.code, ...intermittent }, conversation);
+    expect(answer.isError, answer.text).toBe(false);
+    expect(answer.text).toContain("Pipeline #3 reruns #2");
+    const found = forge.woodpecker.get(repository);
+    if (found !== undefined) found.pipelines = found.pipelines.filter((entry) => entry.number !== 3);
+    pipeline(3, "abc123", 12, state, log);
+    await running.verification.poll();
+    await settled(running);
+  }
+
+  it("is sorted by the brain, which reruns it through its tool without a guided round", async () => {
+    const { running, conversation, ticket } = await red(20);
+    const [told] = notices(running, conversation);
+    expect(told?.prompt).toContain("First sort every failure into intermittent or caused by the changes.");
+    expect(told?.prompt).toContain("call rerun_verification");
+    expect(told?.prompt).toContain("sentence check failure");
+    expect(told?.prompt).toContain("#1 on older1: success, every workflow passed.");
+    await rerun(running, ticket, conversation, "success");
+    expect(current(running, ticket.id)).toMatchObject({ state: "merged", round: 0, verification: { rerun: { state: "passed", original: 2, pipeline: 3 } } });
+    expect(notices(running, conversation).at(-1)?.prompt).toContain(intermittent.checks[0]);
+  });
+
+  it("goes back through a guided round with both logs when the rerun fails too", async () => {
+    const { running, conversation, ticket } = await red(21);
+    await rerun(running, ticket, conversation, "failure", ["FAIL second run: read ECONNRESET"]);
+    await running.verification.poll();
+    await settled(running);
+    const told = notices(running, conversation);
+    expect(told).toHaveLength(2);
+    expect(told[1]?.prompt).toContain("in pipeline #2, ends with:");
+    expect(told[1]?.prompt).toContain("FAIL first run: read ECONNRESET");
+    expect(told[1]?.prompt).toContain("in the rerun, pipeline #3, ends with:");
+    expect(told[1]?.prompt).toContain("FAIL second run: read ECONNRESET");
+    expect(told[1]?.prompt).toContain("This head has had its one rerun");
+    expect(told[1]?.prompt).not.toContain("First sort every failure");
+    const again = await callBrainTool(running, "rerun_verification", { ticket: ticket.code, ...intermittent }, conversation);
+    expect(again.isError).toBe(true);
+    const guided = await callBrainTool(running, "guide_ticket", { ticket: ticket.code, guidance: guidance(1) }, conversation);
+    expect(guided.isError, guided.text).toBe(false);
+    expect(current(running, ticket.id)).toMatchObject({ state: "working", round: 1 });
+  });
+
+  const atTheCap = (running: Hub, ticket: Ticket) => void running.database.connection.prepare("UPDATE tickets SET round = 3 WHERE id = ?").run(ticket.id);
+
+  it("still gets its rerun at the retry cap", async () => {
+    const { running, conversation, ticket } = await red(22, atTheCap);
+    expect(current(running, ticket.id).state).toBe("verifying");
+    expect(notices(running, conversation).at(-1)?.prompt).toContain("A rerun is no round");
+    await rerun(running, ticket, conversation, "success");
+    expect(current(running, ticket.id)).toMatchObject({ state: "merged", round: 3 });
+  });
+
+  it("stops for the owner at the cap when the brain asks to guide it instead", async () => {
+    const { running, conversation, ticket } = await red(23, atTheCap);
+    const guided = await callBrainTool(running, "guide_ticket", { ticket: ticket.code, guidance: guidance(4) }, conversation);
+    expect(guided.isError).toBe(true);
+    expect(guided.text).toContain("stopped it for the owner");
+    expect(current(running, ticket.id)).toMatchObject({ state: "stuck", round: 3, stuck: { from: "verifying" } });
+    expect(notices(running, conversation).at(-1)?.prompt).toContain("FAIL first run: read ECONNRESET");
+  });
+});
+
 describe("the retry cap", () => {
   it("stops a ticket after three guided rounds for the owner, keeps its work, and shows a card with a notification", async () => {
     const started = await start();

@@ -186,6 +186,7 @@ describe("the brain's ticket tools", () => {
       "proceed_ticket",
       "set_engine_row", "read_allowance", "recheck_machines",
       "choose_defaults",
+      "rerun_verification",
       "merge_ticket",
       "guide_ticket",
       "describe_stuck",

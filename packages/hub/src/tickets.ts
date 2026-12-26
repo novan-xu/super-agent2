@@ -705,6 +705,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
   const selectAttempt = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt DESC LIMIT 1");
   const selectAttempts = connection.prepare("SELECT * FROM ticket_attempts WHERE ticket_id = ? ORDER BY attempt");
   const selectVerification = connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = ?");
+  const selectRerun = connection.prepare(
+    "SELECT r.data FROM ticket_verifications v JOIN verification_reruns r ON r.ticket_id = v.ticket_id AND r.head = v.head WHERE v.ticket_id = ?",
+  );
   const deleteVerification = connection.prepare("DELETE FROM ticket_verifications WHERE ticket_id = ?");
   const selectPullRequests = connection.prepare("SELECT * FROM ticket_pull_requests WHERE ticket_id = ? ORDER BY seq");
   const insertPullRequest = connection.prepare(
@@ -896,7 +899,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       report: pair(value.report_en, value.report_zh),
       work: attempt === undefined ? null : workStatusOf(attempt),
       ...(approval === undefined ? {} : { approval }),
-      verification: verification === undefined ? null : verificationOf(verification),
+      verification: verification === undefined ? null : verificationOf(verification, (selectRerun.get(value.id)?.["data"] as string | undefined) ?? null),
       round: value.round,
       freeRetry: value.free_retry === 1,
       stuck: stuckOf(value),

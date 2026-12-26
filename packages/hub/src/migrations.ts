@@ -2287,6 +2287,18 @@ export const migrations: readonly Migration[] = [
         AND closing_ticket IN (SELECT id FROM tickets WHERE state NOT IN ('merged', 'stopped'));
     `,
   },
+  {
+    version: 138,
+    sql: `
+      CREATE TABLE verification_reruns (
+        ticket_id INTEGER NOT NULL REFERENCES tickets (id),
+        head TEXT NOT NULL,
+        data TEXT NOT NULL,
+        PRIMARY KEY (ticket_id, head)
+      ) STRICT;
+      ${ticketVersionTriggers("verification_reruns")}
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

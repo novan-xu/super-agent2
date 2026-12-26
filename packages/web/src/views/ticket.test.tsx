@@ -244,6 +244,10 @@ describe("a ticket's detail", () => {
     expect(text(red)).toContain("|验证没通过|");
     expect(red).toContain("check-windows 的 check 没通过");
     expect(text(render(detailOf(running)))).not.toContain("|验证|");
+    expect(text(red)).not.toContain("|重跑|");
+    const rerun = { state: "running" as const, original: 7, pipeline: 8, checks: ["check-windows: loopback test"], reason: { en: "A loopback reset", zh: "回环连接重置" } };
+    const again = { ...waiting, verification: verification({ waiting: "workflows", rerun }) };
+    expect(text(render(detailOf(again)))).toContain("|重跑|进行中|回环连接重置|check-windows: loopback test|");
   });
 
   it("shows the guided round when there is one, and none when there is not", () => {

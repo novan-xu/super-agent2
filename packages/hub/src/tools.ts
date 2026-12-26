@@ -289,6 +289,8 @@ const StuckArguments = z.object({ ticket: TicketReference, where: GeneratedText 
 
 const MergeArguments = z.object({ ticket: TicketReference, reason: z.string().trim().min(1) });
 
+const RerunArguments = z.object({ ticket: TicketReference, checks: z.array(z.string().trim().min(1)).min(1), reason: GeneratedText });
+
 const DefaultsArgument = z.object({
   phone: z.boolean().optional(),
   pen: z.boolean().optional(),
@@ -454,6 +456,21 @@ function loopText(outcome: LoopOutcome, done: (ticket: string) => string): ToolR
 
 function verificationDefinitions() {
   return [
+    {
+      name: "rerun_verification",
+      title: "Run an intermittent verification failure once more",
+      description: "Restart the failed Woodpecker pipeline of a verifying ticket when every failure is intermittent. It works once per head, after the pipeline has ended, and counts no guided round. Use guide_ticket when any failure is caused by the changes.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          ticket: ticketCodeSchema("The ticket whose verification failed"),
+          checks: { type: "array", items: { type: "string" }, minItems: 1, description: "Each failed check or test with its workflow, in English" },
+          reason: generatedSchema("reason why these failures are intermittent"),
+        },
+        required: ["ticket", "checks", "reason"],
+        additionalProperties: false,
+      },
+    },
     {
       name: "merge_ticket",
       title: "Merge a ticket with the verification rules skipped",
@@ -1758,6 +1775,25 @@ export function createToolServer(options: ToolServerOptions): ToolServer {
           return invalid(parsed.error);
         }
         return loopText(tools.loop.describe(resolve(parsed.data.ticket), parsed.data.where, writeTurn()), (ticket) => `The card of ticket ${ticket} now says where it is stuck. It waits for the owner.`);
+      }
+      case "rerun_verification": {
+        if (tools.verification === undefined) {
+          return undefined;
+        }
+        const parsed = RerunArguments.safeParse(raw);
+        if (!parsed.success) {
+          return invalid(parsed.error);
+        }
+        const outcome = await tools.verification.rerun(resolve(parsed.data.ticket), { checks: parsed.data.checks, reason: parsed.data.reason }, writeTurn());
+        if (!outcome.ok) {
+          return { text: `No rerun was started: ${outcome.reason}`, isError: true };
+        }
+        const decides = outcome.passed.length === 0
+          ? "Every workflow has to pass."
+          : outcome.baseMoved
+            ? "The base branch has moved since that pipeline, so every workflow has to pass."
+            : `${outcome.passed.join(", ")} passed there and stays passed while the base branch does not move.`;
+        return { text: `Pipeline #${outcome.pipeline} reruns #${outcome.original} of ticket ${ticketReference(outcome.ticket)}; no guided round is counted. ${decides} The hub merges if it passes and tells you if it fails.\n${ticketLine(outcome.ticket)}` };
       }
       case "merge_ticket": {
         if (tools.verification === undefined) {

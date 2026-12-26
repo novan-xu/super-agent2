@@ -8,7 +8,7 @@ import {
   type ClosedChainIssue,
   deploymentFile,
   type FailedStep,
-  type GeneratedText,
+  GeneratedText,
   mergedIssueNumbers,
   openIssueNumbers,
   pipelineNeedsDecision,
@@ -32,15 +32,16 @@ import type { HubDatabase } from "./database.js";
 import { accountFor } from "./filing.js";
 import { type ContributorWaves, createWaveWatch, instructionAllowance, instructionFiles, instructionsAllowed, readChecks } from "./contributor.js";
 import { createFollowUpRecords } from "./follow-ups.js";
-import { createGitHubApi, type ChangedFile, type Fetch, type GitHubApi, type MergeMethod, type MergeMethods, type PullRequestState } from "./github-api.js";
-import type { FailureReport } from "./failure-loop.js";
+import { createGitHubApi, type ChangedFile, type Fetch, ForgeError, type GitHubApi, type MergeMethod, type MergeMethods, type PullRequestState } from "./github-api.js";
+import { type FailureReport, rerunAdvice } from "./failure-loop.js";
 import { createPipelineTimes, durationChinese, durationWords, defaultFirstAllowanceMinutes, noticesDue, overrunFactor, thresholdOf, usualMinimum } from "./pipeline-times.js";
 import { decisionReport, tail } from "./reports.js";
 import type { TicketService } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { invalidUiConfig, screenshotProblem, touchesUi, uiPaths } from "./ui-verification.js";
-import { closedIssuesOf, closesOf, logsOf, returnStreaksOf, type StepLog, VerificationRow } from "./verification-record.js";
+import { closedIssuesOf, closesOf, logsOf, returnStreaksOf, type StepLog, VerificationRow, verificationOf } from "./verification-record.js";
 import { createVerificationChecks } from "./verification-checks.js";
+import { baseStayed, createReruns, failedStates, onlyFailedDecide, type OwnedRerun, passedWorkflows, pipelineEnded as hasEnded, type RerunRecord, runningStates } from "./verification-reruns.js";
 import type { Runners } from "./runners.js";
 import { createWoodpeckerApi, type Pipeline, pipelinePageSize, type PipelineSummary, type PipelineWorkflow, type WoodpeckerApi } from "./woodpecker.js";
 
@@ -94,12 +95,22 @@ export interface WaitedFor {
 
 export type SkipOutcome = { readonly ok: true; readonly ticket: Ticket } | { readonly ok: false; readonly reason: string };
 
+export interface RerunRequest {
+  readonly checks: readonly string[];
+  readonly reason: GeneratedText;
+}
+
+export type RerunOutcome =
+  | { readonly ok: true; readonly ticket: Ticket; readonly original: number; readonly pipeline: number; readonly passed: readonly string[]; readonly baseMoved: boolean }
+  | { readonly ok: false; readonly reason: string };
+
 export interface VerificationService {
   verifiesHead(repository: string): Promise<boolean>;
   check(ticket: number): Promise<void>;
   poll(): Promise<void>;
   refreshMerge(ticket: Ticket): Promise<boolean>;
   skip(ticket: number, reason: string, turn?: TicketTurn): Promise<SkipOutcome>;
+  rerun(ticket: number, request: RerunRequest, turn?: TicketTurn): Promise<RerunOutcome>;
   logs(ticket: number): StepLog[];
   waitedFor(ticket: number): WaitedFor | null;
   resume(): void;
@@ -128,9 +139,6 @@ export type Evidence =
   | { readonly kind: "green"; readonly workflows: readonly VerifiedWorkflow[] }
   | { readonly kind: "red"; readonly workflows: readonly VerifiedWorkflow[]; readonly failed: readonly FailedAt[]; readonly reason: string }
   | { readonly kind: "waiting"; readonly wait: VerificationWait; readonly workflows: readonly VerifiedWorkflow[]; readonly reason: string };
-
-const failedStates = new Set(["failure", "error", "killed"]);
-const runningStates = new Set(["pending", "running", "created"]);
 
 export function workflowName(path: string): string {
   const base = path.split("/").at(-1) ?? path;
@@ -291,6 +299,7 @@ const IdRow = z.object({ ticket_id: z.number().int() });
 const SeqRow = z.object({ seq: z.number().int().nullable() });
 
 const pipelinePages = 5;
+const earlierPipelines = 6;
 const returnsBeforeNotice = 3;
 const unstalled = { stall_entry: null, stall_since: null, stall_count: 0 } as const;
 
@@ -317,6 +326,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
   const tell: Tell = options.tell ?? (() => undefined);
   const ticker = options.ticker ?? intervalTicker(options.pollMilliseconds ?? defaultVerificationPoll);
   const times = createPipelineTimes(options.database);
+  const reruns = createReruns(options.database);
   const firstAllowance = (options.firstAllowanceMinutes ?? defaultFirstAllowanceMinutes) * 60_000;
   const tails = new Map<number, Promise<void>>();
   const pending = new Set<number>();
@@ -637,6 +647,32 @@ export function createVerification(options: VerificationOptions): VerificationSe
     return undefined;
   };
 
+  const keepRerun = (owned: OwnedRerun, turn?: TicketTurn) => {
+    if (closed) return;
+    tickets.change((writes) => {
+      reruns.save(owned);
+      writes.touched(owned.ticket);
+    }, turn);
+  };
+
+  const startedRerun = (owned: OwnedRerun, pipeline: number): OwnedRerun => {
+    const next: OwnedRerun = { ticket: owned.ticket, record: { ...owned.record, pipeline, state: "running" } };
+    keepRerun(next);
+    return next;
+  };
+
+  const sameBase = async (gitHub: GitHubApi, repository: string, record: RerunRecord, pipeline: Pipeline): Promise<boolean> => {
+    let pushes;
+    try {
+      pushes = await gitHub.pushes(repository, record.base);
+    } catch (error) {
+      if (error instanceof ForgeError && (error.status === 403 || error.status === 404)) return false;
+      throw error;
+    }
+    const cloned = Math.max(pipeline.created ?? 0, ...pipeline.workflows.map((workflow) => workflow.started ?? 0));
+    return baseStayed(pushes.times, pushes.complete, record.originalCreated, cloned || clock.now());
+  };
+
   const workflowsOutcome = async (woodpecker: WoodpeckerApi | "incomplete", repository: string, pull: PullRequestState, gitHub: GitHubApi, files: PullContext["files"], logLimit: number): Promise<Outcome> => {
     const { head, number: pullRequest } = pull;
     if (woodpecker === "incomplete") {
@@ -674,10 +710,18 @@ export function createVerification(options: VerificationOptions): VerificationSe
       if (summary === undefined) {
         return { kind: "waiting", wait: "pipeline", reason: `Woodpecker has no pipeline for the head ${short(head)} yet; the head defines ${names.join(", ")}`, pipeline: null, workflows: [] };
       }
-      const pipeline = await woodpecker.pipeline(known.id, summary.number);
-      const config = pipelineNeedsDecision(pipeline.status) ? [] : await woodpecker.config(known.id, summary.number);
+      let rerun = reruns.of(repository, head);
+      if (rerun?.record.state === "requested" && summary.number > rerun.record.original) rerun = startedRerun(rerun, summary.number);
+      const number = Math.max(summary.number, rerun?.record.pipeline ?? 0);
+      const pipeline = await woodpecker.pipeline(known.id, number);
+      const config = pipelineNeedsDecision(pipeline.status) ? [] : await woodpecker.config(known.id, number);
       const shown: VerifiedPipeline = { number: pipeline.number, url: woodpecker.pipelineUrl(known.id, pipeline.number), status: pipeline.status };
-      const evidence = judge(head, names, pipeline, config);
+      let judged = pipeline;
+      if (rerun?.record.pipeline === pipeline.number) {
+        const settled = onlyFailedDecide(pipeline, rerun.record.passed);
+        if (settled !== pipeline && pull.base === rerun.record.base && (rerun.record.state === "passed" || await sameBase(gitHub, repository, rerun.record, pipeline))) judged = settled;
+      }
+      const evidence = judge(head, names, judged, config);
       if (evidence.kind === "green") {
         if (pipeline.created !== null && pipeline.finished !== null) {
           times.record(repository, pipeline.number, pipeline.created, pipeline.finished);
@@ -686,6 +730,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
       }
       if (evidence.kind === "waiting") {
         return { kind: "waiting", wait: evidence.wait, reason: evidence.reason, pipeline: shown, workflows: evidence.workflows, detail: pipeline };
+      }
+      if (runningStates.has(judged.status)) {
+        return { kind: "waiting", wait: "workflows", reason: `${evidence.reason}; the other workflows are still running`, pipeline: shown, workflows: evidence.workflows, detail: pipeline };
       }
       const logs: StepLog[] = [];
       for (const step of evidence.failed) {
@@ -711,6 +758,37 @@ export function createVerification(options: VerificationOptions): VerificationSe
       };
     } catch (error) {
       return { kind: "waiting", wait: "woodpecker", reason: reasonOf(error), pipeline: null, workflows: [] };
+    }
+  };
+
+  const rerunsOf = (ticket: number): RerunRecord[] => [...tickets.lineage(ticket).map((piece) => piece.id), ticket].flatMap((id) => reruns.forTicket(id));
+
+  const history = async (ticket: number, repository: string, pullRequest: number, current: number): Promise<string[]> => {
+    const asked = rerunsOf(ticket)
+      .filter((record) => record.pullRequest === pullRequest && record.pipeline !== null && record.pipeline < current)
+      .map((record) => `Pipeline #${record.pipeline} was a rerun of #${record.original} for ${record.checks.join("; ")}; it ${record.state === "passed" ? "passed" : record.state === "failed" ? "failed again" : "did not finish"}.`);
+    const woodpecker = woodpeckerFor(repository);
+    if (woodpecker === undefined || woodpecker === "incomplete") return asked;
+    try {
+      const known = await woodpecker.repository(repository);
+      if (known === null) return asked;
+      const prefix = `refs/pull/${pullRequest}/`;
+      const earlier = (await woodpecker.pipelines(known.id, pullRequest, 1))
+        .filter((entry) => entry.number < current && entry.ref.startsWith(prefix) && (entry.event === "" || entry.event === "pull_request"))
+        .sort((a, b) => b.number - a.number)
+        .slice(0, earlierPipelines);
+      const lines = await Promise.all(earlier.map(async (entry) => {
+        const label = `#${entry.number} on ${short(entry.commit)}: ${entry.status}`;
+        if (entry.status === "success") return `${label}, every workflow passed.`;
+        const { workflows } = await woodpecker.pipeline(known.id, entry.number);
+        const failed = workflows.filter((workflow) => failedStates.has(workflow.state)).flatMap((workflow) =>
+          workflow.steps.filter((step) => failedStates.has(step.state)).map((step) => `${workflow.name}, step ${step.name} (step id ${step.id})`));
+        const passed = workflows.filter((workflow) => workflow.state === "success").map((workflow) => workflow.name);
+        return `${label}; failed: ${failed.join("; ") || "no step"}; passed: ${passed.join(", ") || "no workflow"}.`;
+      }));
+      return lines.length === 0 ? asked : [`Earlier pipelines of pull request #${pullRequest}, newest first (read a log at /api/repos/${known.id}/logs/<pipeline>/<step id> on Woodpecker):`, ...lines, ...asked];
+    } catch (error) {
+      return [...asked, `The earlier pipelines of pull request #${pullRequest} could not be read: ${reasonOf(error)}`];
     }
   };
 
@@ -760,6 +838,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
     const followUp = [ticket, ...tickets.lineage(id).reverse()].map((piece) => followUps.get(piece.id)).find((link) => link !== undefined);
     const original = followUp === undefined ? undefined : tickets.reference(followUp.original);
     const followed = followUps.outcome(id) ?? (followUp !== undefined && followUp.ticket_id !== id ? "takeover" : undefined);
+    const flaky = rerunsOf(id).filter((record) => record.state === "passed").map((record) =>
+      `Unstable checks: ${record.checks.join("; ")} failed in pipeline #${record.original} and passed on the rerun of the same commit, #${record.pipeline} (${record.reason.en}). Name them to the owner.`);
+    const fileIssues = `Then file an issue in ${ticket.repository ?? ""} for each cause of these unstable checks: search the open issues first (gh issue list --search) and use file_issue only when none covers it. The usual start rules apply to those tickets.`;
     const pieces = merged.map((pull) => `#${pull.number} (closed ${pull.closes.length === 0 ? "no issue of the chain" : pull.closes.map((number) => `#${number}`).join(", ")}${pull.mergeCommit === null ? "" : `, commit ${pull.mergeCommit}`})`);
     const lines = [
       `[hub] Ticket ${ticketReference(ticket)} (${ticket.title.en}) is merged: every issue of its chain is settled.`,
@@ -770,6 +851,7 @@ export function createVerification(options: VerificationOptions): VerificationSe
       `The last, #${ticket.pullRequest ?? 0}, was merged${row.head === null ? "" : ` at ${row.head}`}${row.merge_commit === null ? "" : ` as commit ${row.merge_commit}`}${rule === null ? "" : `, because ${ruleWords[rule]}${rule === "skipped" && row.skip_reason !== null ? ` (${row.skip_reason})` : ""}`}. That is the final merge commit; it contains every earlier one.`,
       `Issues closed: ${issues === "" ? "none" : issues}. Its worktree is removed, and the tickets that waited for it begin by themselves.`,
       ...closureLines(ticket),
+      ...flaky,
       ...(ticket.closingBatch && options.batches ? options.batches.integrated(ticket.closingBatch.code).flatMap((lane) => [
         `Lane ticket ${ticketReference(lane)}: ${lane.issues.map((issue) => `#${issue.number}`).join(", ")}.`,
         ...decisionReport(lane),
@@ -800,9 +882,10 @@ export function createVerification(options: VerificationOptions): VerificationSe
       lines.push(`Review the worker's screenshots with list_ticket_files and read_ticket_file for ${[...references].join(", ")} before reporting.`);
     }
     const recipients = ticket.closingBatch && options.batches ? options.batches.recipients(ticket.closingBatch.code) : [id];
-    for (const recipient of recipients) {
-      if (screenshots.length === 0) tell(recipient, notice, lines.join("\n"));
-      else tell(recipient, notice, lines.join("\n"), false, screenshots);
+    for (const [index, recipient] of recipients.entries()) {
+      const prompt = [...lines, ...(index === 0 && flaky.length > 0 ? [fileIssues] : [])].join("\n");
+      if (screenshots.length === 0) tell(recipient, notice, prompt);
+      else tell(recipient, notice, prompt, false, screenshots);
     }
   };
 
@@ -1443,6 +1526,9 @@ export function createVerification(options: VerificationOptions): VerificationSe
           return;
         }
         if (outcome.kind === "red") {
+          const found = reruns.of(repository, pull.head);
+          const rerun = found?.record.pipeline === outcome.pipeline.number ? found : undefined;
+          if (rerun?.record.state === "running") keepRerun({ ticket: rerun.ticket, record: { ...rerun.record, state: "failed" } });
           save(id, {
             rule: "workflows",
             state: "failed",
@@ -1454,30 +1540,49 @@ export function createVerification(options: VerificationOptions): VerificationSe
             failures: JSON.stringify(outcome.failed),
             logs: JSON.stringify(outcome.logs),
           });
+          const key = `failed:${entry}:${pull.head}:${outcome.pipeline.number}`;
+          if (rowOf(id)?.told === key) return;
+          const earlier = await history(id, repository, number, outcome.pipeline.number);
+          if (closed || tickets.get(id)?.state !== "verifying") return;
+          const open = found === undefined || found.record.state === "requested";
+          const logged = (logs: readonly StepLog[], where: string) =>
+            logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}${log.exitCode === null ? "" : ` (exit code ${log.exitCode})`}${where}, ends with:`, log.log || "(empty)"]);
+          const details = [
+            ...(rerun === undefined ? logged(outcome.logs, "") : [
+              `Pipeline #${outcome.pipeline.number} was the rerun of pipeline #${rerun.record.original} on the same head, asked for because: ${rerun.record.reason.en} (${rerun.record.checks.join("; ")}). It failed again.`,
+              ...logged(rerun.record.logs, ` in pipeline #${rerun.record.original}`),
+              ...logged(outcome.logs, ` in the rerun, pipeline #${outcome.pipeline.number}`),
+            ]),
+            ...earlier,
+          ];
           reportOnce(
             ticket,
-            `failed:${entry}:${pull.head}:${outcome.pipeline.number}`,
+            key,
             {
               ticket: id,
               failure: { kind: "workflow", detail: outcome.reason },
+              rerun: open ? "open" : "used",
               evidence: [
                 `The verification rules failed for ${described(ticket)}: ${outcome.reason}.`,
                 `Pull request #${number} in ${repository}, head ${pull.head}, branch ${ticket.branch ?? "(none)"}; pipeline ${outcome.pipeline.url}.`,
-                ...outcome.logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}${log.exitCode === null ? "" : ` (exit code ${log.exitCode})`}, ends with:`, log.log || "(empty)"]),
+                ...details,
               ].join("\n"),
             },
             text("notice.verificationFailed", { ticket: ticket.code }),
             [
               `[hub] The verification rules failed for ${described(ticket)}: ${outcome.reason}.`,
               `Pull request #${number} in ${repository}, head ${pull.head}; pipeline ${outcome.pipeline.url}.`,
-              ...outcome.logs.flatMap((log) => [`The log of workflow ${log.workflow}, step ${log.step}, ends with:`, log.log || "(empty)"]),
-              "The ticket stays verifying with this failure recorded. Nothing is retried and no pipeline is run again. Tell the owner in Chinese what failed. Merge it with merge_ticket only if the owner asks you to skip the rules; stop it with stop_ticket if it cannot be done.",
+              ...details,
+              ...rerunAdvice(open ? "open" : "used"),
+              "The ticket stays verifying with this failure recorded. Nothing is retried by itself. Tell the owner in Chinese what failed. Merge it with merge_ticket only if the owner asks you to skip the rules; stop it with stop_ticket if it cannot be done.",
             ].join("\n"),
           );
           return;
         }
         if (outcome.kind === "green") {
           rule = "workflows";
+          const found = reruns.of(repository, pull.head);
+          if (found?.record.state === "running" && found.record.pipeline === outcome.pipeline.number) keepRerun({ ticket: found.ticket, record: { ...found.record, state: "passed" } });
           save(id, { rule, pipeline: JSON.stringify(outcome.pipeline), workflows: JSON.stringify(outcome.workflows), reason: null, ...unwatched });
         } else if (promised || outcome.filtered) {
           if (row.state === "failed" && row.rule === "check") return;
@@ -1492,6 +1597,106 @@ export function createVerification(options: VerificationOptions): VerificationSe
       }
     }
     await merge(ticket, gitHub, pull, rule, mergeReason);
+  };
+
+  const requestRerun = async (id: number, request: RerunRequest, turn?: TicketTurn): Promise<RerunOutcome> => {
+    const refuse = (reason: string): RerunOutcome => ({ ok: false, reason });
+    const ticket = tickets.get(id);
+    if (ticket === undefined) return refuse(`There is no ticket ${tickets.reference(id) ?? "(unavailable)"}.`);
+    const name = `Ticket ${ticketReference(ticket)}`;
+    const notFailed = `${name} has no failed Woodpecker verification.`;
+    if (ticket.state !== "verifying") return refuse(`${name} is ${ticket.state}; only a failed verification can be rerun.`);
+    const checks = request.checks.map((check) => check.trim()).filter((check) => check !== "");
+    const reason = GeneratedText.safeParse(request.reason);
+    if (checks.length === 0 || !reason.success) return refuse("Name the failed checks and say in English and Chinese why they are intermittent.");
+    const repository = ticket.repository;
+    const number = ticket.pullRequest;
+    const row = rowOf(id);
+    if (row?.rule === "check") return refuse(`${name} failed its repository check; only a Woodpecker pipeline can be rerun.`);
+    if (repository === null || number === null || row === undefined || row.rule !== "workflows" || row.head === null) return refuse(notFailed);
+    const head = row.head;
+    const found = reruns.of(repository, head);
+    if (found !== undefined && found.record.state !== "requested") {
+      return refuse(`Head ${short(head)} was already rerun once, as pipeline #${found.record.pipeline}; a head is rerun only once.`);
+    }
+    const gitHub = gitHubFor(repository);
+    const woodpecker = woodpeckerFor(repository);
+    if (typeof gitHub === "string") return refuse(gitHub);
+    if (woodpecker === undefined || woodpecker === "incomplete") return refuse(notFailed);
+    const pull = await gitHub.pullRequest(repository, number);
+    if (!pull.open || pull.head !== head) return refuse(`Pull request #${number} is no longer open at the head ${short(head)} that failed.`);
+    const known = await woodpecker.repository(repository);
+    if (known === null) return refuse(`Woodpecker does not run ${repository}.`);
+    const latest = async () => (await findPipeline(woodpecker, known.id, repository, number, head))?.number;
+    const newest = await latest();
+    if (newest === undefined) return refuse(notFailed);
+
+    const done = (owned: OwnedRerun, pipeline: number, baseMoved: boolean): RerunOutcome => {
+      const started = startedRerun(owned, pipeline);
+      const after = tickets.get(id) ?? ticket;
+      return { ok: true, ticket: after, original: started.record.original, pipeline, passed: started.record.passed, baseMoved };
+    };
+
+    let owned: OwnedRerun;
+    let detail: Pipeline;
+    if (found !== undefined) {
+      if (newest > found.record.original) return done(found, newest, false);
+      owned = found;
+      detail = await woodpecker.pipeline(known.id, found.record.original);
+    } else {
+      detail = await woodpecker.pipeline(known.id, newest);
+      if (!hasEnded(detail)) return refuse(`Pipeline #${newest} is still running; only a pipeline that has ended can be rerun.`);
+      const failed = failedStates.has(detail.status) || detail.workflows.some((workflow) => failedStates.has(workflow.state));
+      if (row.state !== "failed" || !failed) return refuse(notFailed);
+      owned = {
+        ticket: id,
+        record: {
+          head,
+          pullRequest: number,
+          base: pull.base,
+          original: newest,
+          originalCreated: detail.created,
+          pipeline: null,
+          state: "requested",
+          passed: passedWorkflows(detail),
+          checks,
+          reason: reason.data,
+          failures: verificationOf(row).failures,
+          logs: logsOf(row),
+        },
+      };
+    }
+    const baseMoved = !(await sameBase(gitHub, repository, owned.record, { ...detail, created: clock.now(), workflows: [] }).catch(() => false));
+    if (closed || tickets.get(id)?.state !== "verifying") return refuse(`${name} changed meanwhile; read it again.`);
+    keepRerun(owned, turn);
+    let pipeline: number;
+    try {
+      pipeline = await woodpecker.restart(known.id, owned.record.original);
+    } catch (error) {
+      if (error instanceof ForgeError && error.status !== null && error.status < 500) {
+        tickets.change((writes) => {
+          reruns.remove(owned);
+          writes.touched(owned.ticket);
+        });
+        return refuse(`${reasonOf(error)}; nothing was restarted.`);
+      }
+      const seen = await latest().catch(() => undefined);
+      if (seen !== undefined && seen > owned.record.original) return done(owned, seen, baseMoved);
+      return refuse(`The restart call got no usable answer (${reasonOf(error)}) and no new pipeline shows yet. The hub sends nothing again by itself: call rerun_verification once more, which looks for the pipeline before asking a second time.`);
+    }
+    return done(owned, pipeline, baseMoved);
+  };
+
+  const queued = <T>(id: number, run: () => Promise<T>): Promise<T> => {
+    const result = (tails.get(id) ?? Promise.resolve()).then(run);
+    const next: Promise<void> = result.then(() => undefined, () => undefined);
+    tails.set(id, next);
+    void next.then(() => {
+      if (tails.get(id) === next) {
+        tails.delete(id);
+      }
+    });
+    return result;
   };
 
   const guarded = async (id: number): Promise<void> => {
@@ -1625,6 +1830,15 @@ export function createVerification(options: VerificationOptions): VerificationSe
       await check(id);
       const after = tickets.get(id);
       return after === undefined ? { ok: false, reason: `There is no ticket ${tickets.reference(id) ?? "(unavailable)"}.` } : { ok: true, ticket: after };
+    },
+    rerun: async (id, request, turn) => {
+      const outcome = await queued(id, () => requestRerun(id, request, turn).catch((error: unknown): RerunOutcome => {
+        if (error instanceof ForgeError) return { ok: false, reason: error.message };
+        throw error;
+      }));
+      if (!outcome.ok) return outcome;
+      await check(id);
+      return { ...outcome, ticket: tickets.get(id) ?? outcome.ticket };
     },
     logs: (id) => {
       const row = rowOf(id);

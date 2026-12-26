@@ -298,10 +298,8 @@ async function stuckOnSecondPull(): Promise<Stuck> {
     pipeline(attempt, `sha-${attempt}`, 22, "failure");
     handIn(runner, chain.id, attempt, 22, [8]);
     await settled(running);
-    if (attempt < 5) {
-      const guided = await callBrainTool(running, "guide_ticket", { ticket: chain.code, guidance: { en: `Round ${attempt - 1}: step 8 expects the number 8.`, zh: `第 ${attempt - 1} 轮：第 8 步要的是数字 8。` } }, conversation);
-      expect(guided.isError, guided.text).toBe(false);
-    }
+    const guided = await callBrainTool(running, "guide_ticket", { ticket: chain.code, guidance: { en: `Round ${attempt - 1}: step 8 expects the number 8.`, zh: `第 ${attempt - 1} 轮：第 8 步要的是数字 8。` } }, conversation);
+    expect(guided.isError, guided.text).toBe(attempt === 5);
   }
   const stuck = current(running, chain.id);
   expect(stuck).toMatchObject({ state: "stuck", round: 3, stuck: { from: "verifying", failure: { kind: "workflow" } } });

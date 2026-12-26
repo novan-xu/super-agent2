@@ -1,4 +1,4 @@
-import { ChangeLevel, FailedStep, TicketVerification, VerificationRule, VerificationState, VerificationWait, VerifiedPipeline, VerifiedWorkflow } from "@super-agent2/protocol";
+import { ChangeLevel, FailedStep, TicketVerification, VerificationRerun, VerificationRule, VerificationState, VerificationWait, VerifiedPipeline, VerifiedWorkflow } from "@super-agent2/protocol";
 import { z } from "zod";
 
 export const VerificationRow = z.object({
@@ -83,9 +83,21 @@ export function closesOf(row: VerificationRow): number[] | null {
   return row.closes === null ? null : parsedList(row.closes, z.number().int());
 }
 
-export function verificationOf(raw: unknown): TicketVerification {
+function parsedRerun(text: string | null): VerificationRerun | undefined {
+  if (text === null) {
+    return undefined;
+  }
+  try {
+    return VerificationRerun.safeParse(JSON.parse(text)).data;
+  } catch {
+    return undefined;
+  }
+}
+
+export function verificationOf(raw: unknown, rerun: string | null = null): TicketVerification {
   const row = VerificationRow.parse(raw);
   return TicketVerification.parse({
+    rerun: parsedRerun(rerun),
     head: row.head,
     level: ChangeLevel.nullable().catch(null).parse(row.level),
     rule: VerificationRule.nullable().catch(null).parse(row.rule),

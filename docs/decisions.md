@@ -6654,3 +6654,23 @@ This changes when the release of "The NAS owns a release through recovery" backs
   Keeping the older request lets it run if the newer one is stopped.
 - **Other options** — Ordering by ticket number or merge time can select an older revision.
   A lock in each deployment recipe would require every repository to provide one and would still allow sequential rollbacks.
+
+## 2026-12-26 — Rerun an intermittent verification failure once (#812)
+
+- **Chosen** — The brain judges whether every failure is intermittent and calls `rerun_verification`; the hub enforces one rerun per head of an ended, failed Woodpecker pipeline.
+- **Why** — Telling an unstable check from a real defect needs the logs and the changes, and the hub uses no LLM in verification.
+- **Other options** — Rerun every red pipeline once without judgement, or keep a list of known unstable tests in each repository.
+
+- **Chosen** — A green workflow of the first pipeline stands only when GitHub's repository activity shows no push to the base branch from that pipeline's creation until the rerun's workflows started.
+  A minute of clock difference is allowed for, and unreadable activity requires every workflow to be green.
+- **Why** — Woodpecker records no base commit for a pipeline, and the time of a push is exact where a commit date is not.
+- **Other options** — Record the base head when the hub first sees a pipeline, which misses a push between the pipeline's creation and that look, or always require every workflow to be green.
+
+- **Chosen** — A red workflow is reported only once its pipeline has ended.
+- **Why** — Only an ended pipeline can be restarted, and nothing would tell the brain later that it had ended.
+- **Other options** — Report at once and send a second notice when the pipeline ends.
+
+- **Chosen** — A ticket at the retry cap still gets its rerun, and it stops for the owner when the brain asks to guide it instead.
+- **Why** — A rerun is no guided round, and intermittent failures should not stop a ticket.
+- **Other options** — Stop the ticket at once, as before.
+

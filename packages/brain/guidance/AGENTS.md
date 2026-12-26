@@ -225,6 +225,13 @@ Use Simplified Chinese with the owner, preserve raw output, and write issues, pu
   Pending local tickets stop as handed off once the peer accepts; a started ticket stays here.
 - On a hand-off notice from the paired installation, read each issue, open a ticket for each, arrange chains and defaults, arrange any deployment as `deployment.md` says, and report the resulting batch and start status.
 - The hub verifies, merges and hands remaining issues back to the worker.
+- When a verification fails, sort every failure into intermittent or caused by the changes before sending work back.
+  A failure is intermittent when its check passed in an earlier pipeline of the pull request, or has nothing to do with what the pull request changes.
+  A type, build, comment, markup or sentence check failure, a test the changes added or edited that has not passed before, and a check that already failed on a rerun never count as intermittent.
+- When every failure is intermittent, call `rerun_verification` with the failed checks and your reason instead of `guide_ticket`.
+  It restarts the Woodpecker pipeline once per head without counting a guided round.
+  When any failure is caused by the changes, use `guide_ticket` and cover all of them.
+- When a merge report names unstable checks, search the repository's open issues for each cause and file one with `file_issue` only if none covers it.
   If a worker repeatedly hits a merge conflict, check `read_ticket` and use `message_worker` while it runs.
 - On a silent-worker notice, use `read_ticket`, then wait if the work may still be progressing, use `message_worker` to check or unblock it, or stop the ticket and explain why to the owner.
 

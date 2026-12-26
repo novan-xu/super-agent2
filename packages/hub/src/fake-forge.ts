@@ -78,6 +78,7 @@ export interface FakePipeline {
   errors?: unknown;
   created?: number;
   finished?: number;
+  parent?: number;
 }
 
 export interface FakeWoodpeckerRepository {
@@ -97,6 +98,9 @@ export interface FakeForge {
   beforePullRead: ((repository: string, pull: FakePull, reads: number) => void) | undefined;
   beforeMerge: ((repository: string, pull: FakePull) => void) | undefined;
   loseMergeAnswer: boolean;
+  loseRestartAnswer: "after" | "before" | undefined;
+  refuseRestart: number | undefined;
+  readonly pushes: Map<string, string[]>;
   failing: RegExp | undefined;
   readonly closedMeanwhile: Set<number>;
   repository(name: string): FakeRepository;
@@ -159,6 +163,9 @@ export function fakeForge(): FakeForge {
     beforePullRead: undefined,
     beforeMerge: undefined,
     loseMergeAnswer: false,
+    loseRestartAnswer: undefined,
+    refuseRestart: undefined,
+    pushes: new Map(),
     failing: undefined,
     closedMeanwhile: new Set(),
     repository: repositoryOf,
@@ -213,7 +220,7 @@ export function fakeForge(): FakeForge {
         return gitHub(method, path, url, init);
       }
       if (url.origin === fakeWoodpeckerServer) {
-        return woodpeckerAnswer(path, url);
+        return method === "POST" ? restart(path) : woodpeckerAnswer(path, url);
       }
       throw new TypeError(`fetch failed: nothing at ${url.origin}`);
     },
@@ -256,6 +263,10 @@ export function fakeForge(): FakeForge {
     const repository = github.get(name);
     if (repository === undefined) {
       return json(404, { message: "Not Found" });
+    }
+    if (rest === "activity") {
+      const ref = url.searchParams.get("ref") ?? "";
+      return json(200, (forge.pushes.get(ref.replace("refs/heads/", "")) ?? []).map((timestamp) => ({ ref, timestamp })));
     }
     if (rest === "") {
       return json(200, {
@@ -439,6 +450,27 @@ export function fakeForge(): FakeForge {
       );
     }
     return json(404, { message: "Not Found" });
+  };
+
+  const restart = (path: string): Response => {
+    const found = /^\/api\/repos\/(\d+)\/pipelines\/(\d+)$/.exec(path);
+    const pipelines = [...woodpecker.values()].find((entry) => entry.id === Number(found?.[1]));
+    const old = pipelines?.pipelines.find((entry) => entry.number === Number(found?.[2]));
+    if (pipelines === undefined || old === undefined) return json(404, null);
+    if (forge.refuseRestart !== undefined) return json(forge.refuseRestart, null);
+    const lost = forge.loseRestartAnswer;
+    forge.loseRestartAnswer = undefined;
+    if (lost === "before") throw new TypeError("fetch failed");
+    const number = Math.max(...pipelines.pipelines.map((entry) => entry.number)) + 1;
+    pipelines.pipelines.push({
+      ...structuredClone(old),
+      number,
+      parent: old.number,
+      status: "pending",
+      workflows: old.workflows.map((workflow) => ({ ...workflow, state: "pending", steps: workflow.steps.map((step) => ({ ...step, state: "pending", exitCode: null })) })),
+    });
+    if (lost === "after") throw new TypeError("fetch failed");
+    return json(200, { number, parent: old.number });
   };
 
   const woodpeckerAnswer = (path: string, url: URL): Response => {

@@ -569,6 +569,18 @@ function Panel({ ticket, known, actions, openApproval, now }: { readonly openApp
               </dd>
             </>
           )}
+          {verification?.rerun === undefined ? null : (
+            <>
+              <dt>{text("ticket.rerun")}</dt>
+              <dd>
+                {text(`verification.rerun.${verification.rerun.state}`)}
+                <div>{chineseOf(verification.rerun.reason)}</div>
+                {verification.rerun.checks.map((check) => (
+                  <div key={check} className="mono">{check}</div>
+                ))}
+              </dd>
+            </>
+          )}
           {ticket.round > 0 ? (
             <>
               <dt>{text("ticket.round")}</dt>

@@ -1169,6 +1169,29 @@ The repository check uses the first-time allowance, since pipeline times say not
 The wait is counted from the first check that found it for that hand-in, even if the cause or head changes.
 When the hub resumes watching for a pipeline or following its progress, the pipeline's own notices take over.
 
+A failed workflow is reported once the rest of its pipeline has ended, so that all of the run's failures are sorted together.
+
+### Rerunning an intermittent failure
+
+The brain sorts every failure of a red Woodpecker pipeline into intermittent or caused by the changes.
+A failure is intermittent when its check passed in an earlier pipeline of the same pull request, or has nothing to do with the changes.
+Type, build, comment, markup and sentence check failures never qualify, nor does a test the changes added or edited that has not passed before, or a check that already failed on a rerun.
+The failure notice names the earlier pipelines of the pull request and what failed in each.
+When every failure is intermittent, the brain calls `rerun_verification` with the failed checks and its reason, which restarts the pipeline.
+It does not count as a guided round.
+The hub accepts it only when the Woodpecker rule failed, the pipeline has ended and the head has not been rerun, so a new head gets its own rerun.
+When the answer to the restart call is lost, the hub reads the head's pipelines again and adopts a newer one before it ever asks a second time.
+
+Woodpecker restarts every workflow, but only the failed ones decide the rerun.
+A workflow that was green in the first pipeline stays green when the base branch received no push from the creation of that pipeline until the rerun's workflows started, as GitHub's repository activity shows.
+Otherwise, or when the activity cannot be read, every workflow must be green, because pull request pipelines run on the merge of the head and the base.
+
+A green rerun merges as usual, and the merge report names the unstable checks and asks the brain to file an issue for each cause that has none.
+A red rerun is reported once with the logs of both pipelines and goes back to the worker through a guided round.
+The ticket page shows that a rerun is running, why, and how it ended.
+A ticket at the retry cap still gets the rerun; if the brain then finds a failure caused by the changes, `guide_ticket` starts no round and stops the ticket for the owner.
+Contributor repositories and repository checks are never rerun.
+
 When Woodpecker reports `blocked` or `declined`, the hub immediately tells the brain and leaves the ticket verifying.
 The brain can use `guide_ticket` to request a change within the usual round limit.
 If the owner approves or restarts the pipeline, verification continues automatically.
@@ -1229,7 +1252,7 @@ This is the complete list.
    A credential file is a file like any other, so deleting one outside project folders is held by the rule above and nothing else about it is.
 2. **Retry cap.**
    After three guided rounds on one ticket without passing, the hub stops the ticket and notifies the owner.
-   Merge conflicts, returned UI hand-ins and unavailable programs do not count as failures or guided rounds.
+   Merge conflicts, returned UI hand-ins, unavailable programs and [reruns](#rerunning-an-intermittent-failure) do not count as failures or guided rounds.
    A merged pull request is progress: the count starts again for the next one.
    The owner can answer the stop directly or ask the brain to resume with a fresh count or give up, which opens a repair ticket that waits for the owner's start (see [Repair tickets](#repair-tickets)).
 3. **Verification rules** before an automatic merge.

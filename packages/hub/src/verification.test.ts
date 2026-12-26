@@ -1120,6 +1120,154 @@ describe("merging exactly once", () => {
   });
 });
 
+describe("rerunning an intermittent failure", () => {
+  const intermittent = { checks: ["check-windows: schedule API test (ECONNRESET)"], reason: { en: "A loopback reset unrelated to the change", zh: "与改动无关的回环连接重置" } };
+  type States = readonly [string, string];
+  const run = (number: number, head: string, pull: number, status: string, [macos, windows]: States, createdMinutesAgo = number === 2 ? 0 : 5): FakePipeline => {
+    const made = pipeline(number, head, pull, status, [["check-macos", macos], ["check-windows", windows]]);
+    made.created = ago(createdMinutesAgo);
+    return made;
+  };
+  const posts = () => forge.calledWith(/^POST https:\/\/woodpecker\.test/);
+  const pushed = (minutesAgo: number) => forge.pushes.set("main", [new Date(clock.now() - minutesAgo * minute).toISOString()]);
+  const rerun = async (id: number) => {
+    const outcome = await verification.rerun(id, intermittent);
+    await settle();
+    return outcome;
+  };
+
+  async function red(head = "flaky1", pull = 60): Promise<Ticket> {
+    woodpeckerRepository();
+    pushed(60);
+    const ticket = verifying([60], pull, head, ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    run(1, head, pull, "failure", ["success", "failure"]);
+    await poll();
+    expect(current(ticket.id).verification).toMatchObject({ state: "failed", pipeline: { number: 1 } });
+    return ticket;
+  }
+
+  it("restarts the pipeline once, merges when it passes and names the unstable checks", async () => {
+    const ticket = await red();
+    expect(await rerun(ticket.id)).toMatchObject({ ok: true, original: 1, pipeline: 2, passed: ["check-macos"], baseMoved: false });
+    expect(posts()).toEqual([`POST ${fakeWoodpeckerServer}/api/repos/6/pipelines/1`]);
+    expect(current(ticket.id).verification).toMatchObject({ state: "waiting", waiting: "workflows", rerun: { state: "running", original: 1, pipeline: 2, ...intermittent } });
+    run(2, "flaky1", 60, "success", ["success", "success"]);
+    await poll();
+    const merged = current(ticket.id);
+    expect(merged).toMatchObject({ state: "merged", round: 0, verification: { rerun: { state: "passed" } } });
+    expect(sentBack).toEqual([]);
+    const report = told.at(-1)?.prompt ?? "";
+    expect(report).toContain("check-windows: schedule API test (ECONNRESET) failed in pipeline #1 and passed on the rerun of the same commit, #2");
+    expect(report).toContain("search the open issues first");
+  });
+
+  it("refuses a verification that has not failed, a pipeline still running and a second rerun of the head", async () => {
+    woodpeckerRepository();
+    pushed(60);
+    const ticket = verifying([61], 61, "once1", ["src/app.ts"], ["src/app.ts", ...twoWorkflows]);
+    expect(await rerun(ticket.id)).toMatchObject({ ok: false, reason: expect.stringContaining("no failed Woodpecker verification") });
+    run(1, "once1", 61, "running", ["running", "failure"]);
+    await poll();
+    expect(told).toEqual([]);
+    expect(current(ticket.id).verification).toMatchObject({ state: "waiting", waiting: "workflows", reason: expect.stringContaining("still running") });
+    expect(await rerun(ticket.id)).toMatchObject({ ok: false, reason: expect.stringContaining("still running") });
+    run(1, "once1", 61, "blocked", ["pending", "pending"]);
+    await poll();
+    expect(await rerun(ticket.id)).toMatchObject({ ok: false, reason: expect.stringContaining("no failed Woodpecker verification") });
+    expect(posts()).toEqual([]);
+    run(1, "once1", 61, "failure", ["success", "failure"]);
+    await poll();
+    expect(await rerun(ticket.id)).toMatchObject({ ok: true });
+    const again = { ok: false, reason: expect.stringContaining("already rerun once, as pipeline #2") };
+    expect(await rerun(ticket.id)).toMatchObject(again);
+    run(2, "once1", 61, "failure", ["success", "failure"]);
+    await poll();
+    expect(await rerun(ticket.id)).toMatchObject(again);
+    expect(current(ticket.id).verification).toMatchObject({ state: "failed", rerun: { state: "failed" } });
+    expect(posts()).toHaveLength(1);
+    forge.tree(repository, "once2", ["src/app.ts", ...twoWorkflows]);
+    const pull = forge.repository(repository).pulls.get(61);
+    if (pull !== undefined) pull.head = "once2";
+    run(3, "once2", 61, "failure", ["success", "failure"]);
+    await poll();
+    expect(await rerun(ticket.id)).toMatchObject({ ok: true, original: 3, pipeline: 4 });
+  });
+
+  it("refuses a ticket that is no longer verifying", async () => {
+    const ticket = await red();
+    tickets.change((writes) => writes.move(ticket.id, "working"));
+    expect(await rerun(ticket.id)).toMatchObject({ ok: false, reason: expect.stringContaining("is working") });
+    expect(posts()).toEqual([]);
+  });
+
+  it("lets only the failed platform decide while the base has not moved", async () => {
+    const ticket = await red();
+    await rerun(ticket.id);
+    run(2, "flaky1", 60, "running", ["failure", "success"]);
+    await poll();
+    expect(current(ticket.id).state).toBe("merged");
+  });
+
+  it.each([
+    ["has moved", () => pushed(2)],
+    ["cannot be read", () => forge.pushes.clear()],
+  ])("requires every workflow to be green when the base %s", async (_case, change) => {
+    const ticket = await red();
+    change();
+    expect(await rerun(ticket.id)).toMatchObject({ ok: true, baseMoved: true });
+    run(2, "flaky1", 60, "failure", ["failure", "success"]);
+    await poll();
+    expect(mergeCalls()).toEqual([]);
+    expect(current(ticket.id).verification).toMatchObject({ state: "failed", failures: [{ workflow: "check-macos", step: "check" }], rerun: { state: "failed" } });
+  });
+
+  it("starts one rerun when the answer to the restart call is lost", async () => {
+    const ticket = await red();
+    forge.loseRestartAnswer = "after";
+    expect(await rerun(ticket.id)).toMatchObject({ ok: true, pipeline: 2 });
+    expect(await rerun(ticket.id)).toMatchObject({ ok: false });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("looks for the pipeline before asking a second time", async () => {
+    const ticket = await red();
+    forge.loseRestartAnswer = "before";
+    expect(await rerun(ticket.id)).toMatchObject({ ok: false, reason: expect.stringContaining("call rerun_verification once more") });
+    expect(current(ticket.id).verification).toMatchObject({ state: "failed", rerun: { state: "requested", pipeline: null } });
+    run(2, "flaky1", 60, "pending", ["pending", "pending"]);
+    expect(await verification.rerun(ticket.id, intermittent)).toMatchObject({ ok: true, original: 1, pipeline: 2 });
+    await settle();
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("adopts a late rerun on the next check, without asking again", async () => {
+    const ticket = await red();
+    forge.loseRestartAnswer = "before";
+    await rerun(ticket.id);
+    run(2, "flaky1", 60, "success", ["success", "success"]);
+    await poll();
+    expect(current(ticket.id)).toMatchObject({ state: "merged", verification: { rerun: { state: "passed", pipeline: 2 } } });
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("asks again after a lost request that never arrived", async () => {
+    const ticket = await red();
+    forge.loseRestartAnswer = "before";
+    await rerun(ticket.id);
+    expect(await rerun(ticket.id)).toMatchObject({ ok: true, pipeline: 2 });
+    expect(posts()).toHaveLength(2);
+  });
+
+  it("keeps the head open for a rerun when Woodpecker refuses the call", async () => {
+    const ticket = await red();
+    forge.refuseRestart = 403;
+    expect(await rerun(ticket.id)).toMatchObject({ ok: false, reason: expect.stringContaining("nothing was restarted") });
+    expect(current(ticket.id).verification?.rerun).toBeUndefined();
+    forge.refuseRestart = undefined;
+    expect(await rerun(ticket.id)).toMatchObject({ ok: true });
+  });
+});
+
 describe("judging a pipeline", () => {
   const base = { number: 4, status: "success", commit: "abc", errors: null, created: null, started: null, finished: null };
   const flow = (name: string, state: string) => ({ name, state, agent: null, started: null, finished: null, steps: [] });
