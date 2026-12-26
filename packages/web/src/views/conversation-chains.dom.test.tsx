@@ -79,13 +79,30 @@ it("shows all pending lanes of a batch with one start action", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const host = document.createElement("div");
   const root = createRoot(host);
-  const cards = [1, 2, 3].map((id) => startCard(id, { ticket: { lane: { batch: "abc123", late: false } } }));
+  const cards = [1, 2, 3].map((id) => startCard(id, { ticket: { lane: { batch: "abc123", number: 2, late: false } } }));
   const entry = { kind: "chains" as const, id: "e", conversation: "c", seq: 1, at: 1, turn: "t",
     chains: cards.slice(0, 2).map(({ ticket, fingerprint }) => ({ ticket: ticket.id, fingerprint })) };
   await act(async () => root.render(<ConversationChains entry={entry} tickets={[]} waiting={{ ...initialWaiting, known: true, cards }} start={() => undefined} />));
-  expect(host.textContent).toContain("批次 abc123");
+  expect(host.textContent).toContain("第 2 批");
   expect(host.querySelectorAll(".conversation-chain-title")).toHaveLength(3);
   expect(host.querySelectorAll("button")).toHaveLength(1);
   await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+it("names the engine and the batch as the workbench does", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const card = startCard(1, { choice: { engine: "claude" }, ticket: { lane: { batch: "f3f8a4230916", number: 3, late: false } } });
+  if (card.kind !== "start") throw new Error("missing start card");
+  const entry = { kind: "chains" as const, id: "e", conversation: "c", seq: 1, at: 1, turn: "t", chains: [{ ticket: 1, fingerprint: card.fingerprint }] };
+  await act(async () => root.render(<ConversationChains entry={entry} tickets={[]} waiting={{ ...initialWaiting, known: true, cards: [card] }} start={() => undefined} />));
+  expect(host.querySelector(".chain-block > strong")?.textContent).toBe("第 3 批");
+  expect(host.querySelector(".conversation-chain-engine")?.textContent).toBe("Claude Code");
+  expect(host.textContent).not.toContain("f3f8a4230916");
+  await act(async () => root.unmount());
+  host.remove();
   vi.unstubAllGlobals();
 });

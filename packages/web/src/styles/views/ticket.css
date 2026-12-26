@@ -100,6 +100,7 @@
 .steer .reply .ui-button { align-self: flex-end; }
 .decisions .decision-list { display: grid; gap: var(--space-2); }
 .ticket-page .dhead h2 { font-weight: 500; }
+.ticket-page .ticket-unread { position: sticky; top: var(--space-2); z-index: 2; grid-auto-flow: column; align-items: center; justify-content: space-between; margin-bottom: var(--space-3); background: linear-gradient(var(--danger-soft), var(--danger-soft)), var(--surface); }
 .ticket-page .dhead .badge-mono { height: auto; min-height: 22px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .ticket-page .panel-sec h3 { font-size: var(--text-sm); font-weight: 500; letter-spacing: normal; }
 .ticket-page .tl { grid-template-columns: var(--icon-md) minmax(0, 1fr); gap: var(--space-2); }
