@@ -2188,6 +2188,7 @@ export const migrations: readonly Migration[] = [
       ) STRICT;
     `,
   },
+  { version: 130, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

@@ -41,15 +41,17 @@ function MoveLane({ lane, batch }: { lane: Lane; batch: BoardBatch }) {
 }
 
 interface DetailProps {
+  queueNotes: ReadonlyMap<number, string>;
   batch: BoardBatch;
   open: (id: number, source: HTMLElement) => void;
   selected: number | undefined;
 }
 
-function LaneRow({ lane, batch, open, selected }: DetailProps & { lane: Lane }) {
+function LaneRow({ queueNotes, lane, batch, open, selected }: DetailProps & { lane: Lane }) {
+  const note = queueNotes.get(lane.id) ?? lane.update;
   const wait = lane.waits.map((id) => text("board.wait", { n: batch.lanes.findIndex((item) => item.id === id) + 1 })).join("、");
   const state = lane.state === "stuck" ? text("board.blocked") : lane.state === "merged" ? text("board.integrated")
-    : lane.state === "working" ? text("board.stage.running") : wait || text(`ticket.phase.${lane.state}`);
+    : queueNotes.has(lane.id) ? text("ticket.phase.queued") : lane.state === "working" ? text("board.stage.running") : wait || text(`ticket.phase.${lane.state}`);
   const where = [lane.machine, engineName(lane.engine)].filter(Boolean).join(" · ");
   const active = lane.issues.find((issue) => !issue.merged);
   return <section className="batch-lane wb-slot" data-ticket={lane.id} data-state={lane.state}>
@@ -72,11 +74,11 @@ function LaneRow({ lane, batch, open, selected }: DetailProps & { lane: Lane }) 
       {(batch.stage === "pending" || batch.stage === "running") && lane.state !== "merged" && lane.state !== "stopped" && <MoveLane batch={batch} lane={lane} />}
     </div>
     {lane.waitingBatches?.map((code) => <div key={code} className="batch-note">{text("board.waitBatch", { batch: code })}</div>)}
-    <div className="batch-line batch-note"><span className="board-cut" title={lane.update ?? undefined}>{lane.update ?? wait}</span><span>{where}</span></div>
+    <div className="batch-line batch-note"><span className="board-cut" title={note ?? undefined}>{note ?? wait}</span><span>{where}</span></div>
   </section>;
 }
 
-export function BatchDetail({ batch, open, selected }: DetailProps) {
+export function BatchDetail({ queueNotes, batch, open, selected }: DetailProps) {
   const primary = batch.deployment ?? batch.closer ?? batch.lanes[0]!.id;
   return <article className="board-panel batch-detail">
     <button type="button" className="batch-line batch-heading" onClick={(event) => open(primary, event.currentTarget)}>
@@ -90,7 +92,7 @@ export function BatchDetail({ batch, open, selected }: DetailProps) {
         <span aria-current={batch.stage === stage ? "step" : undefined} data-past={stages.findIndex((item) => item === batch.stage) > index}>{text(`board.stage.${stage}`)}</span>
       </Fragment>)}
     </div>
-    {batch.lanes.map((lane) => <LaneRow key={lane.id} lane={lane} batch={batch} open={open} selected={selected} />)}
+    {batch.lanes.map((lane) => <LaneRow queueNotes={queueNotes} key={lane.id} lane={lane} batch={batch} open={open} selected={selected} />)}
   </article>;
 }
 

@@ -1,9 +1,11 @@
 import type { TicketTurn } from "./ticket-versions.js";
 import { randomBytes } from "node:crypto";
-import { type Ticket, waitMet } from "@super-agent2/protocol";
+import { text } from "@super-agent2/catalog";
+import { parseOfflineQueueReason, type Ticket, ticketReference, waitMet } from "@super-agent2/protocol";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import type { GitHubApi } from "./github-api.js";
+import { createStallNotices } from "./stall-notices.js";
 import { TicketError, type TicketService, type TicketWrites } from "./tickets.js";
 
 export type BatchForge = Pick<GitHubApi, "repository" | "commit" | "compare" | "createBranch" | "fastForward">;
@@ -23,6 +25,21 @@ interface Batch {
   error: string | null;
 }
 
+export const batchErrorRepeats = 5;
+
+type Movement = "moving" | "idle" | "stuck";
+
+interface Failure {
+  readonly lane: number | null;
+  readonly error: unknown;
+}
+
+class LaneFailures extends Error {
+  constructor(readonly failures: readonly Failure[], words: string) {
+    super(words);
+  }
+}
+
 interface Submission {
   ticket_id: number;
   submitted: string;
@@ -38,6 +55,8 @@ export interface BatchOptions {
   retry(ticket: number, note: string): boolean;
   deploy(ticket: Ticket): Promise<void>;
   deploymentBlocked(ticket: Ticket, reason: string): void;
+  tell(ticket: number, notice: string, prompt: string): void;
+  stallMinutes?: number;
   report(message: string): void;
 }
 
@@ -56,6 +75,10 @@ export function createBatches(options: BatchOptions) {
   ) SELECT conversation_id, MIN(id) AS recipient FROM tickets JOIN sources USING(id) WHERE conversation_id IS NOT NULL GROUP BY conversation_id`);
   const pending = db.prepare(`SELECT l.ticket_id, l.submitted, l.attempt FROM batch_lanes l JOIN tickets t ON t.id = l.ticket_id
     WHERE l.batch = ? AND l.submitted IS NOT NULL AND t.state = 'working' ORDER BY l.rowid`);
+  const notices = createStallNotices(options.database);
+  const stallAfter = (options.stallMinutes ?? 20) * 60_000;
+  const stalls = new Map<string, number>();
+  const repeats = new Map<string, Map<number | null, number>>();
   const listeners = new Set<() => void>();
   const running = new Map<string, Promise<void>>();
   const dirty = new Set<string>();
@@ -131,6 +154,104 @@ export function createBatches(options: BatchOptions) {
     }, turn);
     resume();
     return next;
+  }
+
+  function movement(ticket: Ticket): Movement {
+    if (ticket.state === "stuck") return "stuck";
+    if (ticket.state === "working") {
+      const latest = ticket.work;
+      const active = latest?.state === "preparing" || latest?.state === "running";
+      return latest?.state === "finished" || (active && latest.unreachableSince === null) ? "moving" : "idle";
+    }
+    return ticket.state === "waiting" || ticket.state === "pending" ? "idle" : "moving";
+  }
+
+  function standing(ticket: Ticket): string {
+    if (ticket.state === "stuck") return "stuck and waiting for the owner";
+    if (ticket.state !== "working") {
+      const before = ticket.waits.filter((wait) => !waitMet(wait, tickets.get(wait.ticket), ticket)).map((wait) => tickets.reference(wait.ticket) ?? wait.reference);
+      return [ticket.state, before.length ? "after ticket " + before.join(", ") : null, ticket.startBlock?.en].filter(Boolean).join(", ");
+    }
+    const latest = ticket.work;
+    if (latest === null) return "not started";
+    if (latest.unreachableSince !== null) return `on ${latest.machine}, unreachable since ${new Date(latest.unreachableSince).toISOString()}`;
+    return `${latest.state} on ${latest.machine}${latest.reason === null ? "" : `: ${latest.reason}`}`;
+  }
+
+  function watch(batch: Batch) {
+    const { code, repository } = batch;
+    const lanes = members(code).map((id) => tickets.get(id)!);
+    const unfinished = new Map(lanes.filter((lane) => lane.state !== "merged" && lane.state !== "stopped").map((lane) => [lane.id, lane]));
+    const rest = [...unfinished.values()];
+    const states = rest.filter((lane) => lane.state !== "waiting" || !lane.waits.some((wait) => !wait.waived && unfinished.has(wait.ticket))).map(movement);
+    if (states.length === 0 || states.includes("moving") || !lanes.some((lane) => lane.state === "merged")) {
+      stalls.delete(code);
+      notices.forget(`batch-stall:${code}:`);
+      return;
+    }
+    const since = stalls.get(code) ?? clock.now();
+    stalls.set(code, since);
+    if (states.some((state) => state !== "stuck") && clock.now() - since < stallAfter) return;
+    const only = rest.length === 1 ? rest[0]?.work : null;
+    if (only?.state === "queued" && only.reason && parseOfflineQueueReason(only.machine, only.reason)) return;
+    const key = `batch-stall:${code}:${rest.map((lane) => lane.id).join(",")}`;
+    if (notices.sent(key)) return;
+    options.tell(rest[0]!.id, text("notice.batchStalled", { tickets: rest.map((lane) => lane.code).join("、") }), [
+      `[hub] Batch ${code} of ${repository} has changes merged into batch/${code}, and the batch cannot close while these lanes are not moving:`,
+      ...rest.map((lane) => `- ticket ${ticketReference(lane)} (${lane.title.en}): ${standing(lane)}`),
+      "To ship the merged lanes now, defer each of these with move_lane_to_next_batch, dependent lanes first. Otherwise unblock them, and tell the owner in Chinese what waits for what.",
+    ].join("\n"));
+    notices.mark(key);
+  }
+
+  function watchAll() {
+    for (const batch of db.prepare("SELECT * FROM batches WHERE state = 'open' AND started_at IS NOT NULL").all() as unknown as Batch[]) {
+      try {
+        watch(batch);
+      } catch (error) {
+        options.report(`Could not check whether batch ${batch.code} is stalled: ${String(error)}`);
+      }
+    }
+  }
+
+  function settled(code: string, failing: ReadonlySet<number | null>) {
+    const counts = repeats.get(code);
+    if (failing.size === 0) {
+      repeats.delete(code);
+      notices.forget(`batch-error:${code}:`);
+      return;
+    }
+    for (const scope of [null, ...members(code)]) {
+      if (failing.has(scope)) continue;
+      counts?.delete(scope);
+      notices.forget(`batch-error:${code}:${scope ?? "batch"}:`);
+    }
+  }
+
+  function failed(code: string, failures: readonly Failure[]) {
+    settled(code, new Set(failures.map((failure) => failure.lane)));
+    const counts = repeats.get(code) ?? new Map<number | null, number>();
+    repeats.set(code, counts);
+    const due: Failure[] = [];
+    for (const failure of failures) {
+      const count = (counts.get(failure.lane) ?? 0) + 1;
+      counts.set(failure.lane, count);
+      if (count >= batchErrorRepeats && !notices.sent(`batch-error:${code}:${failure.lane ?? "batch"}:`)) due.push(failure);
+    }
+    const batch = get(code);
+    if (due.length === 0 || !batch) return;
+    const lanes = due.flatMap((failure) => failure.lane === null ? [] : tickets.get(failure.lane) ?? []);
+    const target = lanes[0]?.id ?? batch.closing_ticket ?? members(code)[0];
+    if (target === undefined) return;
+    options.tell(target, lanes.length === 0 ? text("notice.batchErrorWhole") : text("notice.batchError", { tickets: lanes.map((lane) => lane.code).join("、") }), [
+      `[hub] Batch ${code} of ${batch.repository} has failed ${batchErrorRepeats} times in a row:`,
+      ...due.map((failure) => {
+        const lane = failure.lane === null ? undefined : tickets.get(failure.lane);
+        return `- ${lane === undefined ? "the batch itself" : `lane of ticket ${ticketReference(lane)} (${lane.title.en})`}: ${String(failure.error)}`;
+      }),
+      `The hub keeps retrying${lanes.length === 0 ? "" : " and integrates the other lanes meanwhile. Outside a fast-forward, a lane can be deferred with move_lane_to_next_batch"}. Read the ticket and tell the owner in Chinese what is blocked and why.`,
+    ].join("\n"));
+    for (const failure of due) notices.mark(`batch-error:${code}:${failure.lane ?? "batch"}:`);
   }
 
   async function prepare(batch: Batch, github: BatchForge, branch: string) {
@@ -235,7 +356,10 @@ export function createBatches(options: BatchOptions) {
       try {
         await options.deploy(ticket);
       } catch (error) {
-        if (!closed && batch.error !== String(error)) options.deploymentBlocked(ticket, String(error));
+        if (!closed) {
+          if (batch.error !== String(error)) options.deploymentBlocked(ticket, String(error));
+          notices.mark(`batch-error:${batch.code}:batch:`);
+        }
         throw error;
       }
     }
@@ -248,6 +372,7 @@ export function createBatches(options: BatchOptions) {
   }
 
   async function drain(code: string) {
+    const failures = new Map<number, unknown>();
     do {
       dirty.delete(code);
       const batch = get(code);
@@ -262,10 +387,19 @@ export function createBatches(options: BatchOptions) {
         ready();
         continue;
       }
-      const row = pending.all(code).find((submission) => canUseBranch(Number(submission["ticket_id"]))) as Submission | undefined;
-      if (!row) return;
-      await integrate(batch, options.forge(batch.repository), branch, row);
+      const row = (pending.all(code) as unknown as Submission[]).find((submission) =>
+        !failures.has(submission.ticket_id) && canUseBranch(submission.ticket_id));
+      if (!row) break;
+      try {
+        await integrate(batch, options.forge(batch.repository), branch, row);
+      } catch (error) {
+        failures.set(row.ticket_id, error);
+      }
     } while (!closed);
+    if (!closed && failures.size > 0) {
+      throw new LaneFailures([...failures].map(([lane, error]) => ({ lane, error })),
+        [...failures].map(([lane, error]) => `Lane ${tickets.reference(lane) ?? lane}: ${String(error)}`).join("; "));
+    }
   }
 
   let ready: () => void = () => undefined;
@@ -277,11 +411,17 @@ export function createBatches(options: BatchOptions) {
     }
     const before = get(code);
     const task = Promise.resolve().then(() => drain(code)).then(() => {
+      if (closed) return;
       db.prepare("UPDATE batches SET error = NULL WHERE code = ? AND error IS NOT NULL").run(code);
+      settled(code, new Set());
     }).catch((error: unknown) => {
       dirty.delete(code);
-      db.prepare("UPDATE batches SET error = ? WHERE code = ?").run(String(error), code);
-      options.report(`Batch ${code} will retry: ${String(error)}`);
+      const words = error instanceof LaneFailures ? error.message : String(error);
+      db.prepare("UPDATE batches SET error = ? WHERE code = ?").run(words, code);
+      options.report(`Batch ${code} will retry: ${words}`);
+      if (!closed) failed(code, error instanceof LaneFailures ? error.failures : [{ lane: null, error }]);
+    }).catch((error: unknown) => {
+      options.report(`Could not report the error of batch ${code}: ${String(error)}`);
     }).finally(() => {
       running.delete(code);
       const after = get(code);
@@ -298,6 +438,7 @@ export function createBatches(options: BatchOptions) {
         OR (b.state = 'merged' AND (t.deployed_at IS NOT NULL OR (v.deployment = 1 AND b.deployment_ticket IS NULL))))`).all()) {
       wake(String(row["code"]));
     }
+    if (!closed) watchAll();
   }
 
   const unsubscribe = tickets.subscribe((ticket) => {

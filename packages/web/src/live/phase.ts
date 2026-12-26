@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { activeWorkStates, detachedReason, fetchingArticleReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, waitingBatch, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { activeWorkStates, detachedReason, fetchingArticleReason, noPhoneReason, parseOfflineQueueReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, waitingBatch, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -99,7 +99,7 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
 export type TicketProblem =
   | { readonly kind: "waits"; readonly before: readonly { readonly id: number; readonly code: string | null; readonly title: string | null; readonly state: Ticket["state"] | null }[] }
   | { readonly kind: "beginFailed"; readonly reason: string }
-  | { readonly kind: "queued"; readonly machine: string; readonly reason?: string }
+  | { readonly kind: "queued"; readonly machine: string; readonly reason?: string; readonly offlineSince?: number | null }
   | { readonly kind: "providerWaiting" | "pinnedWaiting"; readonly reason: string }
   | { readonly kind: "unreachable"; readonly machine: string; readonly since: number }
   | { readonly kind: "failed"; readonly failure: WorkFailure; readonly reason: string }
@@ -109,7 +109,7 @@ export type TicketProblem =
   | { readonly kind: "conflicted"; readonly reason: string | null }
   | { readonly kind: "stuck"; readonly round: number; readonly failure: LoopFailureKind; readonly where: string | null; readonly detail: string };
 
-export function queueReason(work: Ticket["work"]): string | null {
+function queueReason(work: Ticket["work"]): string | null {
   if (work?.state !== "queued" || work.reason === null) return null;
   if (work.reason === noPhoneReason) return text("ticket.usbMissing");
   if (work.reason === detachedReason(work.machine)) return text("ticket.usbDetached", { machine: work.machine });
@@ -143,6 +143,8 @@ export function ticketProblem(ticket: Ticket, known: ReadonlyMap<number, Ticket>
       return { kind: "beginFailed", reason: ticket.beginFailure ?? "" };
     case "queued": {
       if (!work) return null;
+      const offline = work.reason === null ? null : parseOfflineQueueReason(work.machine, work.reason);
+      if (offline !== null) return { kind: "queued", machine: work.machine, offlineSince: offline.since };
       const reason = queueReason(work);
       return { kind: "queued", machine: work.machine, ...(reason === null ? {} : { reason }) };
     }

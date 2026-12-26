@@ -45,6 +45,12 @@ describe("what a ticket's row and panel say", () => {
     expect(phaseLooks.unreachable.tone).toBe("warn");
   });
 
+  it("distinguishes a last seen time from a machine that never connected", () => {
+    const problem = (reason: string) => ticketProblem(ticket(1, { state: "working", work: workStatus({ state: "queued", machine: "pc", reason }) }), none);
+    expect(problem("Waiting for pc, offline since 2026-12-25T00:00:00.000Z.")).toEqual({ kind: "queued", machine: "pc", offlineSince: Date.UTC(2026, 11, 25) });
+    expect(problem("Waiting for pc, which has never connected.")).toMatchObject({ offlineSince: null });
+  });
+
   it("shows the Chinese reason when a waiting ticket cannot begin", () => {
     const waiting = ticket(1, { state: "waiting", startBlock: { en: "missing engine", zh: "\u7f3a\u5c11\u5f15\u64ce" } });
     expect(ticketProblem(waiting, none)).toEqual({ kind: "beginFailed", reason: "\u7f3a\u5c11\u5f15\u64ce" });

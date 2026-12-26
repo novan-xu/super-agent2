@@ -209,6 +209,20 @@ export function loadQueueReason(machine: string): string {
   return `${machine} is under high load. Work starts when its load falls.`;
 }
 
+const neverConnected = ", which has never connected.";
+const offlineSince = ", offline since ";
+
+export function offlineQueueReason(machine: string, since: number | null): string {
+  return `Waiting for ${machine}${since === null ? neverConnected : `${offlineSince}${new Date(since).toISOString()}.`}`;
+}
+
+export function parseOfflineQueueReason(machine: string, reason: string): { readonly since: number | null } | null {
+  if (reason === offlineQueueReason(machine, null)) return { since: null };
+  const prefix = `Waiting for ${machine}${offlineSince}`;
+  const since = reason.startsWith(prefix) ? Date.parse(reason.slice(prefix.length, -1)) : Number.NaN;
+  return Number.isNaN(since) ? null : { since };
+}
+
 export function phoneQueueReason(machine: string, admission: MachineReport["phoneAdmission"]): string | null {
   switch (admission) {
     case "battery": return `${machine} is offline on battery.`;

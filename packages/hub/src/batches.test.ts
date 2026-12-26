@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deploymentFile, ticketReference, uiConfigFile, type HubToRunner, protocolVersion, startingEngineTable } from "@super-agent2/protocol";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { batchErrorRepeats } from "./batches.js";
 import { createBoard } from "./board.js";
 import type { Hub } from "./hub.js";
 import type { RunnerLink } from "./runners.js";
@@ -22,6 +23,7 @@ let links: Map<string, RunnerLink>;
 let starts: Extract<HubToRunner, { type: "work.start" }>[];
 let deployments: Extract<HubToRunner, { type: "work.task" }>[];
 let requests: string[];
+let brokenHead: string | undefined;
 let loseResponse: boolean;
 let race: boolean;
 let publishing: number;
@@ -38,6 +40,7 @@ async function boot() {
       requests.push(path);
       if (path.includes("/compare/")) {
         const [base, head] = path.split("/compare/")[1]!.split("...");
+        if (brokenHead && head === brokenHead) return Response.json({}, { status: 500 });
         return Response.json({ status: base === sha(1) && head === sha(2) || base === sha(7) ? "diverged" : "ahead" });
       }
       if (init?.method !== "PATCH") return forge.fetch(input, init);
@@ -84,6 +87,7 @@ beforeEach(async () => {
   forge = fakeForge();
   forge.repository(repository).mainline.push(sha(0));
   requests = [];
+  brokenHead = undefined;
   loseResponse = race = false;
   maximum = publishing = 0;
   await boot();
@@ -330,6 +334,55 @@ it("starts an existing pending chain without changing the protocol of running wo
   await start(pending.id);
   expect(starts.at(-1)?.task.integrationBranch).toBe(branch(pending.id));
   expect(read(old.id).lane).toBeUndefined();
+});
+
+it("notifies once when batch preparation repeatedly fails", async () => {
+  const id = add(1);
+  forge.repository(repository).mainline.length = 0;
+  await start(id);
+  const batches = hub.chains.batches!;
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE prompt LIKE '%the batch itself%'");
+  expect(notices.all()).toHaveLength(0);
+  for (let i = 0; i <= batchErrorRepeats; i++) {
+    batches.resume();
+    await batches.idle();
+  }
+  expect(notices.all()).toEqual([{ prompt: expect.stringContaining(batch(id)) }]);
+});
+
+it("names the last stuck lane once when the other lane has merged", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  hub.tickets.change((writes) => writes.stick(b, { kind: "workflow", detail: "red" }));
+  submit(a, 1);
+  await hub.chains.idle();
+  hub.chains.batches!.resume();
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE prompt LIKE '%batch cannot close%'").all();
+  expect(notices).toEqual([{ prompt: expect.stringContaining("ticket " + ticketReference(read(b))) }]);
+});
+
+it("integrates past a failing lane and reports its repeated error once", async () => {
+  const a = add(1);
+  const b = add(2);
+  await start(a);
+  brokenHead = sha(3);
+  submit(a, 3);
+  submit(b, 4);
+  await hub.chains.idle();
+  expect(read(b).state).toBe("merged");
+  expect(read(a).state).toBe("working");
+  const notices = hub.database.connection.prepare("SELECT prompt FROM conversation_entries WHERE prompt LIKE '%times in a row%'");
+  expect(notices.all()).toHaveLength(0);
+  for (let i = 0; i <= batchErrorRepeats; i++) {
+    hub.chains.batches!.resume();
+    await hub.chains.idle();
+  }
+  expect(notices.all()).toEqual([{ prompt: expect.stringContaining("ticket " + ticketReference(read(a))) }]);
+  brokenHead = undefined;
+  hub.chains.batches!.resume();
+  await hub.chains.idle();
+  expect(read(a).state).toBe("merged");
 });
 
 it("recovers an accepted fast-forward after a lost response and hub restart", async () => {
