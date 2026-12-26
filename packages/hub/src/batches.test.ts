@@ -884,9 +884,7 @@ it("tells every topic when the owner gives up a closing ticket and lets its repa
   const { id, ids, code } = await threeLanes();
   for (let round = 0; round <= roundCap; round++) {
     await handIn(id, sha(20 + round), "failure");
-    if (round < roundCap) {
-      expect((await callBrainTool(hub, "guide_ticket", { ticket: read(id).code, guidance: title }, read(id).conversation!)).isError).toBe(false);
-    }
+    expect((await callBrainTool(hub, "guide_ticket", { ticket: read(id).code, guidance: title }, read(id).conversation!)).isError).toBe(round === roundCap);
   }
   expect(read(id).state).toBe("stuck");
   const origin = `http://127.0.0.1:${hub.address.port}`;
