@@ -6124,3 +6124,11 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Chosen** — A failed runner self-update is tried again after an hour by a timer, and a version folder that cannot be deleted is logged and left for a later pass.
 - **Why** — An hour is the interval the updater already used to accept another attempt.
 - **Other options** — Retry sooner with growing delays, or wait for the next connection as before.
+
+## 2026-12-26 — Model and machine chat choices at the owner's request (#806)
+
+- **Chosen** — The brain can change a provider's default for future turns, choose a model when sending a message and switch a machine chat's program on the same terms as the page.
+  The settings reply explains when a default takes effect, and `read_hub_state` lists machine chat IDs and available programs.
+- **Why** — The owner wants to make these changes from a conversation and the brain needs a reliable way to identify the chat and its programs.
+  A relayed message still grants no authority to make another change.
+- **Other options** — Keep these choices on the page or ask the owner to supply the machine chat ID and program.
