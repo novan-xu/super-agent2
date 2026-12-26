@@ -538,8 +538,10 @@ async function showBoardCard(page: Page, selector: string): Promise<void> {
   if (key && !await card.isVisible()) {
     const trigger = page.locator(`.board-need[data-key="${key}"]`);
     const folded = page.locator('.board-toggle[aria-expanded="false"]');
-    if (await folded.count()) await folded.click();
-    await trigger.click();
+    const deadline = Date.now() + 20_000;
+    do {
+      if (await folded.count()) await folded.click();
+    } while (!await trigger.click({ timeout: 1_000 }).then(() => true, () => false) && Date.now() < deadline);
   }
   await card.waitFor();
   await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
