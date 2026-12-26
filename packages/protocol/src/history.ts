@@ -35,8 +35,14 @@ export function positionOfCursor(cursor: string): HistoryPosition | undefined {
   return endedAt === undefined || id === undefined || !Number.isSafeInteger(endedAt) || !Number.isSafeInteger(id) ? undefined : { endedAt, id };
 }
 
+export function stopOutcome(ticket: Ticket): "joined" | "superseded" | "stopped" {
+  const reason = ticket.stopReason?.en ?? "";
+  if (ticket.joinedInto !== null || /^Joined (?:into )?ticket /i.test(reason)) return "joined";
+  return /^(?:Superseded|Replaced by )/i.test(reason) ? "superseded" : "stopped";
+}
+
 export function isInHistory(ticket: Ticket): boolean {
-  return finishedTicketStates.includes(ticket.state) && ticket.endedAt !== null && ticket.joinedInto === null;
+  return finishedTicketStates.includes(ticket.state) && ticket.endedAt !== null;
 }
 
 export function positionOf(ticket: Ticket): HistoryPosition | undefined {

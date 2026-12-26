@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { activeWorkStates, detachedReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
+import { activeWorkStates, stopOutcome, detachedReason, noPhoneReason, phoneBusyPrefix, loadQueueReason, phoneQueueReason, type FailedStep, type LoopFailureKind, type Ticket, ticketProject, unmetWaits, type VerificationWait, type WorkFailure } from "@super-agent2/protocol";
 
 export const ticketPhases = [
   "pending",
@@ -21,6 +21,8 @@ export const ticketPhases = [
   "merged",
   "delivered",
   "awaitingReview",
+  "joined",
+  "superseded",
   "stopped",
 ] as const;
 export type TicketPhase = (typeof ticketPhases)[number];
@@ -47,6 +49,8 @@ export const phaseLooks: Readonly<Record<TicketPhase, { readonly tone: Tone; rea
   merged: { tone: "ok", live: false },
   delivered: { tone: "info", live: false },
   awaitingReview: { tone: "info", live: false },
+  joined: { tone: "mute", live: false },
+  superseded: { tone: "mute", live: false },
   stopped: { tone: "mute", live: false },
 };
 
@@ -61,8 +65,9 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
     case "pending":
     case "stuck":
     case "merged":
-    case "stopped":
       return ticket.state;
+    case "stopped":
+      return stopOutcome(ticket);
     case "working": {
       const work = ticket.work;
       if (ticket.beginFailure !== null && work === null) {

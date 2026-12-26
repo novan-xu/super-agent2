@@ -4,7 +4,7 @@ export const verificationRules = ["documentation", "workflows", "check", "no-che
 export const VerificationRule = z.enum(verificationRules);
 export type VerificationRule = z.infer<typeof VerificationRule>;
 
-export const verificationStates = ["checking", "waiting", "failed", "conflict", "merging", "merged"] as const;
+export const verificationStates = ["checking", "waiting", "failed", "conflict", "merging", "merged", "stopped"] as const;
 export const VerificationState = z.enum(verificationStates);
 export type VerificationState = z.infer<typeof VerificationState>;
 

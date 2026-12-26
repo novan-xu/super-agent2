@@ -393,7 +393,13 @@ describe("applyMigrations", () => {
     const move = connection.prepare("INSERT INTO ticket_moves (ticket_id, seq, from_state, to_state, at) VALUES (?, ?, ?, ?, ?)");
     move.run(1, 1, "verifying", "merged", 500);
     move.run(2, 1, "pending", "stopped", 600);
+    applyMigrations(connection, migrations.filter(({ version }) => version < 126), clock);
+    connection.exec("INSERT INTO ticket_verifications (ticket_id, state, waiting) VALUES (2, 'waiting', 'github'), (3, 'checking', NULL)");
     applyMigrations(connection, migrations, clock);
+    expect(connection.prepare("SELECT ticket_id, state, waiting FROM ticket_verifications ORDER BY ticket_id").all()).toEqual([
+      { ticket_id: 2, state: "stopped", waiting: null },
+      { ticket_id: 3, state: "checking", waiting: null },
+    ]);
     const rows = connection.prepare("SELECT id, ended_at, joined_into FROM tickets ORDER BY id").all();
     expect(rows.map((row) => ({ ...row }))).toEqual([
       { id: 1, ended_at: 500, joined_into: null },
