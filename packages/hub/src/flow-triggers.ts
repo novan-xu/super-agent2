@@ -73,8 +73,7 @@ export interface FlowTriggers {
   has(flow: string): boolean;
   change(flow: string, action: Exclude<FlowTriggerAction, "delete">): void;
   requestTargets(source: string, request: ServiceRequest): FlowRequestTargets;
-  watches(): FlowWatch[];
-  unresolved(): Held[];
+  watches(allowed: ReadonlySet<string>): { watches: FlowWatch[]; unresolved: FlowWatchHold[] };
   arrive(arrival: Omit<FlowArrival, "type">): boolean;
   tick(): void;
   resume(): void;
@@ -207,9 +206,17 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
     const watch = { flow: row.flow, node: row.node, project, root, path, pattern: node.trigger.pattern, items: node.trigger.items };
     return { ...watch, key: flowWatchKey(watch) };
   };
-  const resolved = () => activeRows.all().flatMap((raw) => resolve(TriggerRow.parse(raw)) ?? []);
-  const watches = () => resolved().filter((item): item is FlowWatch => !held(item));
-  const unresolved = () => resolved().filter(held);
+  const watches = (allowed: ReadonlySet<string>) => {
+    const watches: FlowWatch[] = [];
+    const unresolved: FlowWatchHold[] = [];
+    for (const raw of activeRows.all()) {
+      const watch = resolve(TriggerRow.parse(raw));
+      if (watch === undefined || !allowed.has(watch.project)) continue;
+      if (held(watch)) unresolved.push({ flow: watch.flow, node: watch.node });
+      else watches.push(watch);
+    }
+    return { watches, unresolved };
+  };
 
   const tick = () => {
     if (closed) return;
@@ -287,7 +294,6 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
       queueMicrotask(() => watchesChanged?.());
     },
     watches,
-    unresolved,
     arrive: ({ key, flow, node, item }) => {
       const row = rowsOf(flow).find((candidate) => candidate.node === node);
       const trigger = nodesOf(flow).find((candidate) => candidate.id === node);

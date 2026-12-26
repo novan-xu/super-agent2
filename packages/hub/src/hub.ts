@@ -460,8 +460,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   runners.setFlowWatches(
     (machine) => {
       const allowed = new Set(localProjectTargets(localProjects.list(), machine).map((target) => target.id));
-      const here = <T extends { readonly project: string }>(items: T[]) => items.filter((item) => allowed.has(item.project));
-      return { watches: here(triggers.watches()), unresolved: here(triggers.unresolved()).map(({ flow, node }) => ({ flow, node })) };
+      return triggers.watches(allowed);
     },
     (_machine, arrival) => triggers.arrive(arrival),
   );

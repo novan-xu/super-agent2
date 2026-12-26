@@ -114,6 +114,17 @@ const runs = async () => {
 const oneRun = [JSON.stringify({ item: { path: "01_EPS/inputs/new.dwg" } })];
 
 describe("a folder watch between the runner and the hub", () => {
+  it("picks up material added between the restarted runner's empty and complete reports", async () => {
+    (await watching()).stop();
+    const runner = startRunner();
+    writeFileSync(join(inputs, "new.dwg"), "new");
+    runner.declare();
+    expect(runner.watched.at(-1)).toEqual(["01_EPS/inputs"]);
+    runner.poll(3);
+    expect(await runs()).toEqual(oneRun);
+    runner.stop();
+  });
+
   it("is active again after a restart of both, and material added meanwhile starts one run", async () => {
     writeFileSync(join(inputs, "old.dwg"), "old");
     (await watching()).stop();
