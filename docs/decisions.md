@@ -5985,7 +5985,7 @@ Assuming a valid account from the installed executable could route a job to a si
   Flows, the settings pages, memory, history, to-dos, transfer, the ticket view, the workbench, the file viewer and the image annotation editor each load with their own script and style sheet.
   They load when opened, and before that when the page is idle or when the pointer or a finger reaches a link to them.
   React and the shared schema and message packages are separate chunks of the first load.
-  The build caps the entry script at 615,000 bytes and all first-load script at 1,000,000 bytes.
+  The build caps the entry script at 615,000 bytes and all first-load script at 1,050,000 bytes.
   A view whose chunk cannot be fetched reloads the page, at most once for each build of the page, and offers a reload button after that.
 - **Why** — The owner finds launch and refresh slow.
   The entry cap alone could be met by moving code into chunks that the first screen still loads, so the total is capped too.

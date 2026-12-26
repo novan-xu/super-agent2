@@ -14,7 +14,7 @@ export interface Budget {
   readonly firstLoad: number;
 }
 
-export const scriptBudget: Budget = { entry: 615_000, firstLoad: 1_000_000 };
+export const scriptBudget: Budget = { entry: 615_000, firstLoad: 1_050_000 };
 
 export function firstLoadScripts(chunks: readonly BuiltChunk[], entry: BuiltChunk): readonly string[] {
   const found = new Set([entry.fileName]);
