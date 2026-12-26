@@ -517,3 +517,20 @@ it("keeps a topic's saved level that the owner hides as its current value", asyn
   await submit();
   expect(send.mock.lastCall?.[5]).toBeUndefined();
 });
+
+it("shows as the default the model the next turn will use", async () => {
+  const state = (provider: "gpt" | "claude", model: string, until: number | null, failed?: true) =>
+    ({ provider, model, effort: "high", available: until === null, until, ...(failed ? { failed } : {}) });
+  const brain = (gpt: number | null, claude: number | null, failed?: true) => ({ linked: true, order: ["gpt" as const, "claude" as const], providers: [
+    state("gpt", "gpt-6.3-astra", gpt, failed), state("claude", "claude-opus-5-6", claude),
+  ] });
+  const pill = () => host.querySelector(".brain-pill")?.textContent;
+  const send = vi.fn<Props["send"]>().mockResolvedValue(false);
+  const later = Date.now() + 3_600_000;
+  await render(async () => undefined, send, { routing: undefined, brain: brain(null, null, true) });
+  expect(pill()).toContain("GPT-6.3 Astra");
+  await render(async () => undefined, send, { routing: undefined, brain: brain(later, null) });
+  expect(pill()).toContain("Claude Opus 5.6");
+  await render(async () => undefined, send, { routing: undefined, brain: brain(later + 1, later) });
+  expect(pill()).toContain("Claude Opus 5.6");
+});

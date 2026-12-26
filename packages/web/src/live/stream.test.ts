@@ -1,6 +1,6 @@
 import type { ConversationEntry, QuestionEntry, StreamEntry, TextEntry, Turn } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
-import type { ConversationState } from "./conversation.js";
+import { type ConversationState, emptyConversation } from "./conversation.js";
 import { combinedStreamItems, streamItems } from "./stream.js";
 import { initialTopicStream, receiveStream, resumeStream } from "./topic-stream.js";
 
@@ -30,7 +30,7 @@ function question(seq: number, time: number, answer: QuestionEntry["answer"] = n
 
 function state(entries: ConversationEntry[], turns: Turn[], working = false): ConversationState {
   return {
-    id,
+    ...emptyConversation(id),
     conversation: { id, title: "", state: working ? "working" : "idle", topicState: "active", repository: null, provider: null, createdAt: 0, updatedAt: 0 },
     turns,
     entries,
@@ -184,4 +184,15 @@ it("replays an unanswered card after reconnect so its answer is not missed", () 
   expect(resumeStream(page)).toBe(4);
   const answered = receiveStream(page, { type: "stream.entry", position: 5, entry: { ...card, answer: { kind: "message", text: "自选" } }, topic: { id, title: "", repository: null } });
   expect(resumeStream(answered)).toBe(5);
+});
+
+it("shows when a waiting turn continues in place of its live status", () => {
+  const time = at(17, 9);
+  const until = at(17, 14);
+  const entries = [owner(1, time), text(2, time)];
+  const turns = [turn({ state: "running", endedAt: null, waitingUntil: until })];
+  expect(streamItems(state(entries, turns, true), now).at(-1)).toEqual({ kind: "held", key: "status", conversation: id, until });
+  const combined = combinedStreamItems(entries, turns, now);
+  expect(combined.at(-1)).toEqual({ kind: "held", key: `status-${id}`, conversation: id, topic: id, until });
+  expect(combined.find((item) => item.key === "x2")).toMatchObject({ live: false });
 });

@@ -2168,10 +2168,87 @@ export const migrations: readonly Migration[] = [
       DROP TABLE schedule_proposals;
     `,
   },
+  { version: 127, sql: "ALTER TABLE turns ADD COLUMN waiting_until INTEGER;" },
   {
-    version: 127,
+    version: 128,
     sql: `
-      UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL
+      ALTER TABLE ticket_verifications ADD COLUMN stall_entry INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_since INTEGER;
+      ALTER TABLE ticket_verifications ADD COLUMN stall_count INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE ticket_verifications ADD COLUMN return_streaks TEXT NOT NULL DEFAULT '{}';
+    `,
+  },
+  {
+    version: 129,
+    sql: `
+      CREATE TABLE local_project_declarations (
+        project TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        declared TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
+  { version: 130, sql: "CREATE TABLE stall_notices (key TEXT PRIMARY KEY) STRICT;" },
+  {
+    version: 131,
+    sql: `
+      ALTER TABLE ticket_work_events ADD COLUMN first_id INTEGER;
+      CREATE TABLE log_archives (
+        source TEXT NOT NULL CHECK (source IN ('ticket', 'command')),
+        owner TEXT NOT NULL,
+        first_id INTEGER NOT NULL,
+        last_id INTEGER NOT NULL,
+        first_attempt INTEGER,
+        last_attempt INTEGER,
+        file TEXT NOT NULL,
+        rows INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        archived_at INTEGER NOT NULL,
+        PRIMARY KEY (source, owner, last_id)
+      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE ticket_log_compactions (
+        ticket_id INTEGER PRIMARY KEY REFERENCES tickets(id),
+        through_id INTEGER NOT NULL
+      ) STRICT;
+      CREATE TABLE storage_upkeep (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        completed_at INTEGER NOT NULL
+      ) STRICT;
+      ALTER TABLE peer_receipts ADD COLUMN received_at INTEGER;
+      ALTER TABLE inbox_idempotency ADD COLUMN received_at INTEGER;
+    `,
+    backfill: (connection, _timeZone, now) => {
+      connection.prepare("UPDATE peer_receipts SET received_at = ?").run(now);
+      connection.prepare("UPDATE inbox_idempotency SET received_at = coalesce((SELECT created_at FROM conversation_entries e WHERE e.id = inbox_idempotency.entry), ?)").run(now);
+    },
+  },
+  {
+    version: 132,
+    sql: `
+      CREATE INDEX ticket_work_events_for_flows ON ticket_work_events (ticket_id, attempt, seq)
+        WHERE json_extract(event, '$.kind') IN ('delivered', 'flow.approval', 'flow.artifacts', 'flow.node', 'flow.proposals');
+    `,
+  },
+  {
+    version: 133,
+    sql: `
+      ALTER TABLE program_sessions ADD COLUMN turn_seen TEXT;
+      ALTER TABLE program_sessions ADD COLUMN entries_seen INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE program_sessions ADD COLUMN entries_offered INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE program_sessions ADD COLUMN tickets_seen TEXT NOT NULL DEFAULT '{}';
+      ALTER TABLE program_sessions ADD COLUMN tickets_offered TEXT NOT NULL DEFAULT '{}';
+      UPDATE program_sessions SET entries_seen = through, entries_offered = through, turn_seen = (
+        SELECT e.turn_id FROM conversation_entries e JOIN turns t ON t.id = e.turn_id
+        WHERE e.conversation_id = program_sessions.conversation_id AND e.seq <= program_sessions.through AND e.taken IS NULL
+        ORDER BY e.seq DESC LIMIT 1
+      );
+    `,
+  },
+  { version: 134, sql: "ALTER TABLE conversations ADD COLUMN history_revision INTEGER NOT NULL DEFAULT 0;" },
+  {
+    version: 135,
+    sql: `
+      UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL, stall_since = NULL
       WHERE state <> 'merged' AND ticket_id IN (SELECT id FROM tickets WHERE state = 'stopped');
       CREATE VIEW ticket_outcomes AS
         SELECT id, ended_at, CASE
@@ -2181,7 +2258,7 @@ export const migrations: readonly Migration[] = [
           ELSE 'stopped'
         END AS outcome FROM tickets WHERE ended_at IS NOT NULL;
       CREATE TRIGGER stop_ticket_verification AFTER UPDATE OF state ON tickets WHEN NEW.state = 'stopped' BEGIN
-        UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL
+        UPDATE ticket_verifications SET state = 'stopped', waiting = NULL, wait_since = NULL, stall_since = NULL
         WHERE ticket_id = NEW.id AND state <> 'merged';
       END;
     `,

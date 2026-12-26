@@ -144,7 +144,9 @@ it("registers each HTTP write once as an available brain tool or as an explicit 
       isError: true, text: expect.stringContaining("ownerRequested: true"),
     });
   }
-  expect(await toolNames(turn(hub.conversations.create().id))).not.toContain("flow_action");
+  const background = turn(hub.conversations.create().id);
+  expect(await toolNames(background)).toEqual(tools);
+  await refuse(background, "hub_settings", "refresh_allowance", {}, "active owner turn");
   expect((await owner("/api/settings", "PUT", {})).status).toBe(404);
 });
 
@@ -229,6 +231,7 @@ it("runs every write without an owner gate for the brain as it does for the page
     "topic_action.undo_merge": { destination: randomUUID() },
     "topic_action.move_message": { message: randomUUID(), destination: null },
     "topic_action.machine_engine": { engine: "codex" },
+    "topic_action.retry_waiting": { brainChoice: choice },
     "topic_action.dismiss_question": { id: "card" },
     "topic_action.answer_question": { id: "card", answers: [] },
     "topic_action.send_in_topic": message,

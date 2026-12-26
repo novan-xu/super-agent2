@@ -19,6 +19,55 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
+  it.each([122, 125, 126, 127])("preserves an existing verification wait and its pipeline notices on upgrade from version %i", (from) => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= from) });
+    try {
+      prior.connection.exec(`
+        INSERT INTO tickets (id, kind, title_en, title_zh, summary_en, summary_zh, state, created_at, updated_at, code, code_date)
+          VALUES (1, 'fix', 'Title', 'Title', 'Summary', 'Summary', 'verifying', 0, 0, 'aa', '2026-12-26');
+        INSERT INTO ticket_verifications (ticket_id, state, waiting, wait_since, notice_key, notice_count)
+          VALUES (1, 'waiting', 'workflows', 100, '1:abc:2', 3);
+      `);
+    } finally {
+      prior.close();
+    }
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT * FROM ticket_verifications WHERE ticket_id = 1").get()).toMatchObject({
+        waiting: "workflows", wait_since: 100, notice_key: "1:abc:2", notice_count: 3,
+        stall_entry: null, stall_since: null, stall_count: 0, return_streaks: "{}",
+      });
+    } finally {
+      upgraded.close();
+    }
+  });
+
+  it("keeps what a saved session has seen when upgrading", () => {
+    const clock = new TestClock();
+    const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 133) });
+    prior.connection.exec(`
+      INSERT INTO conversations (id, title, state, created_at, updated_at) VALUES ('topic', 'Topic', 'idle', 1, 1), ('fresh', 'Fresh', 'idle', 1, 1);
+      INSERT INTO turns (id, conversation_id, provider, model, state, started_at) VALUES
+        ('one', 'topic', 'gpt', 'm', 'completed', 1), ('two', 'topic', 'claude', 'm', 'completed', 2);
+      INSERT INTO conversation_entries (id, conversation_id, seq, kind, turn_id, body, taken, created_at, stream_seq) VALUES
+        ('a', 'topic', 1, 'owner', 'one', '{"text":"a"}', 1, 1, 1), ('queued', 'topic', 2, 'owner', 'two', '{"text":"b"}', 1, 1, 2),
+        ('c', 'topic', 3, 'text', 'one', '{"text":"c"}', NULL, 1, 3), ('d', 'topic', 4, 'text', 'two', '{"text":"d"}', NULL, 1, 4);
+      INSERT INTO program_sessions (conversation_id, provider, session, through, updated_at) VALUES ('topic', 'gpt', 'g', 3, 1), ('topic', 'claude', 'c', 4, 1), ('fresh', 'gpt', 'f', 0, 1);
+    `);
+    prior.close();
+    const upgraded = openDatabase({ dataDir, clock });
+    try {
+      expect(upgraded.connection.prepare("SELECT session, turn_seen, entries_seen, entries_offered FROM program_sessions ORDER BY rowid").all()).toEqual([
+        { session: "g", turn_seen: "one", entries_seen: 3, entries_offered: 3 },
+        { session: "c", turn_seen: "two", entries_seen: 4, entries_offered: 4 },
+        { session: "f", turn_seen: null, entries_seen: 0, entries_offered: 0 },
+      ]);
+    } finally {
+      upgraded.close();
+    }
+  });
+
   it.each([true, false])("seeds the existing pc checkout once, preserving saved folders (%s)", (saved) => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version < 118) });
@@ -393,7 +442,7 @@ describe("applyMigrations", () => {
     const move = connection.prepare("INSERT INTO ticket_moves (ticket_id, seq, from_state, to_state, at) VALUES (?, ?, ?, ?, ?)");
     move.run(1, 1, "verifying", "merged", 500);
     move.run(2, 1, "pending", "stopped", 600);
-    applyMigrations(connection, migrations.filter(({ version }) => version < 127), clock);
+    applyMigrations(connection, migrations.filter(({ version }) => version < 135), clock);
     connection.exec("INSERT INTO ticket_verifications (ticket_id, state, waiting) VALUES (2, 'waiting', 'github'), (3, 'checking', NULL)");
     applyMigrations(connection, migrations, clock);
     expect(connection.prepare("SELECT ticket_id, state, waiting FROM ticket_verifications ORDER BY ticket_id").all()).toEqual([

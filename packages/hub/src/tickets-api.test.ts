@@ -334,6 +334,8 @@ describe("tickets for the page", () => {
     const detail = TicketDetail.parse(await (await owner(running, "/api/tickets/1")).json());
     expect(detail.moves.map((move) => move.to)).toEqual(["pending", "stopped"]);
     expect(detail.ticket.stopReason?.zh).toBe("不需要了");
+    expect(await (await owner(running, `/api/tickets/1?revision=${detail.revision}`)).json()).toEqual({ revision: detail.revision, unchanged: true });
+    expect(await (await owner(running, `/api/tickets/2?revision=${detail.revision}`)).json()).toMatchObject({ ticket: { id: 2 } });
     expect((await owner(running, "/api/tickets/9")).status).toBe(404);
     expect((await owner(running, "/api/tickets/abc")).status).toBe(404);
     expect((await owner(running, "/api/tickets?scope=some")).status).toBe(404);

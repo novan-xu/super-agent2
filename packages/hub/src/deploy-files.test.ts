@@ -167,6 +167,15 @@ describe("release and rollback, run by bash", () => {
     expect(tar.status, tar.stderr?.toString()).toBe(0);
   }
 
+  function targetMigrations(level: number) {
+    const dist = join(home, "target", "packages", "hub", "dist");
+    mkdirSync(dist, { recursive: true });
+    writeFileSync(join(dist, "package.json"), `{ "type": "module" }\n`);
+    const versions = Array.from({ length: level }, (_, index) => `{ version: ${index + 1} }`);
+    writeFileSync(join(dist, "migrations.js"), `export const migrations = [${versions.join(", ")}];\n`);
+    archive();
+  }
+
   function database(folder = join(root, "data")) {
     return new DatabaseSync(join(folder, "hub.sqlite"));
   }
@@ -184,6 +193,15 @@ describe("release and rollback, run by bash", () => {
     }
   }
 
+  function writes(folder?: string) {
+    const db = database(folder);
+    try {
+      return db.prepare("SELECT source FROM writes ORDER BY rowid").all().map(row => row["source"]);
+    } finally {
+      db.close();
+    }
+  }
+
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), "deploy release-"));
     root = join(home, "superagent2-test");
@@ -193,7 +211,7 @@ describe("release and rollback, run by bash", () => {
     }
     writeFileSync(join(root, "volumes"), volumeNames.map(name => `superagent2-test-${name}\n`).join(""));
     const db = database();
-    db.exec("CREATE TABLE migrations (version INTEGER PRIMARY KEY); INSERT INTO migrations VALUES (102)");
+    db.exec("CREATE TABLE migrations (version INTEGER PRIMARY KEY); INSERT INTO migrations VALUES (102); CREATE TABLE writes (source TEXT NOT NULL)");
     db.close();
     writeFileSync(join(root, "instance.env"), "HUB_PORT=18999\n");
     writeFileSync(join(root, "src", ".revision"), `${previous}\n`);
@@ -206,12 +224,19 @@ describe("release and rollback, run by bash", () => {
       'start_services() {\n  printf "target startup\\n" >> "$TEST_LOG"',
     );
     writeFileSync(join(home, "target", "deploy", "deploy.sh"), targetScript);
-    archive();
+    targetMigrations(103);
     writeFileSync(join(home, "bin", "docker"), `#!/bin/bash
 set -eu
 cd "$SUPERAGENT2_ROOT"
 printf '%s\\n' "$*" >> "$TEST_LOG"
+written() {
+  [ -z "\${WRITES:-}" ] || node -e 'new (require("node:sqlite").DatabaseSync)("data/hub.sqlite").prepare("INSERT INTO writes VALUES (?)").run(process.argv[1])' "$1"
+}
 case " $* " in
+  *' exec '*'drain-cli.js resume '*) ;;
+  *' exec '*'drain-cli.js '*)
+    if [ -n "\${NO_DRAIN:-}" ]; then echo 'Cannot find module drain-cli.js' >&2; exit 1; fi
+    echo "\${DRAIN_REPORT:-turns=2 remaining=0}" ;;
   *' config --services '*) printf 'hub\\nbrain\\n'; if grep -q new compose.yaml; then printf 'converter\\n'; fi ;;
   *' volume ls '*) cat volumes ;;
   *' volume create '*) echo "$3" >> volumes ;;
@@ -228,6 +253,8 @@ case " $* " in
     fi
     if [ -n "\${FAIL_BUILD:-}" ]; then exit 1; fi ;;
   *' stop brain hub '*)
+    written 'old hub until its stop'
+    if [ -n "\${STOP_FAILS:-}" ]; then exit 1; fi
     if [ -n "\${INTERRUPT:-}" ]; then
       kill -TERM "$(sed -n 's/^pid=//p' "releases/$(cat latest-release)/state")"
     fi
@@ -237,16 +264,20 @@ case " $* " in
     fi ;;
   *' image inspect '*':previous '*) if [ -n "\${NO_PREVIOUS:-}" ]; then exit 1; fi ;;
   *' up -d --no-deps hub '*)
+    if grep -q new compose.yaml; then written 'new hub'; fi
     if [ -n "\${MIGRATE:-}" ] && grep -q new compose.yaml; then
       node -e 'new (require("node:sqlite").DatabaseSync)("data/hub.sqlite").exec("INSERT OR IGNORE INTO migrations VALUES (103)")'
     fi ;;
   *' inspect -f '*) echo started ;;
-  *' logs --since '*) echo 'Linked to the hub' ;;
+  *' logs --since '*) if [ -n "\${UNLINKED_ONCE:-}" ] && [ ! -f unlinked ]; then touch unlinked; else echo 'Linked to the hub'; fi ;;
   *' run --rm '*)
+    if [ -n "\${FAIL_BACKUP:-}" ] && [ "\${!#}" = backup ]; then exit 1; fi
+    if [ -n "\${FAIL_LATE_READ:-}" ] && [ "\${!#}" = read ] && grep -q new compose.yaml; then exit 1; fi
     while [ "$1" != --entrypoint ]; do
       if [ "$1" = --volume ]; then backup=\${2%:/backup}; fi
       shift
     done
+    if [ -z "\${backup:-}" ]; then MSYS2_ARG_CONV_EXCL='*' exec "$2" "$4" "$(printf '%s' "$5" | sed "s|/app/|./src.next/|g")"; fi
     folder=\${backup#"$SUPERAGENT2_ROOT"/}
     code=$(printf '%s' "$5" | sed "s|/data|./data|g; s|/backup|./$folder|g")
     MSYS2_ARG_CONV_EXCL='*' "$2" "$4" "$code" "\${@:6}" ;;
@@ -420,6 +451,166 @@ esac
     expect(calls).toContain("up -d --no-deps brain");
     expect(command(["wait", basename(latest())]).status).toBe(10);
     expect(command(["wait", "../src"]).status).not.toBe(0);
+  });
+
+  const drainCall = "exec superagent2-test-brain node dist/drain-cli.js";
+
+  function calls() {
+    return readFileSync(log, "utf8").split("\n");
+  }
+
+  it("has the brain finish its running turns before release stops the services, and records the wait", () => {
+    const result = release();
+    expect(result.status, result.stderr).toBe(0);
+    const made = calls();
+    const drained = made.indexOf(`${drainCall} 300`);
+    expect(drained).toBeGreaterThan(made.findIndex((call) => call.includes("build hub brain")));
+    expect(drained).toBeLessThan(made.findIndex((call) => call.endsWith("stop brain hub")));
+    const outcome = "waited for 2 running brain turn(s), and none is still running";
+    expect(readFileSync(join(latest(), "log"), "utf8")).toContain(`drain: ${outcome}`);
+    expect(readFileSync(join(latest(), "state"), "utf8")).toContain(`drain=${outcome}\n`);
+  });
+
+  it("stops the services anyway when the wait runs out, after the wait the release was given", () => {
+    const result = release({ SUPERAGENT2_DRAIN_SECONDS: "42", DRAIN_REPORT: "turns=3 remaining=1" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(calls()).toContain(`${drainCall} 42`);
+    expect(result.stderr).toContain("waited 42s for 3 running brain turn(s); the wait ran out with 1 still running");
+    expect(calls().some((call) => call.endsWith("stop brain hub"))).toBe(true);
+  });
+
+  it("takes the wait from instance.env, and refuses one that is not a number", () => {
+    writeFileSync(join(root, "instance.env"), "HUB_PORT=18999\nDRAIN_SECONDS=90\n");
+    expect(command(["stop"]).status).toBe(0);
+    expect(calls()).toContain(`${drainCall} 90`);
+    const refused = release({ SUPERAGENT2_DRAIN_SECONDS: "5m" });
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toContain("is not a number of seconds");
+  });
+
+  it("releases over a brain that cannot be asked to wait", () => {
+    const result = release({ NO_DRAIN: "yes" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("could not be asked to wait for its running turns: Cannot find module drain-cli.js");
+  });
+
+  it("drains before the manual stop and lets the brain take turns again when the stop fails", () => {
+    expect(command(["stop"]).status).toBe(0);
+    const made = calls();
+    expect(made.indexOf(`${drainCall} 300`)).toBeLessThan(made.findIndex((call) => call.endsWith("stop brain hub")));
+    expect(made).not.toContain(`${drainCall} resume`);
+    expect(command(["stop"], { STOP_FAILS: "yes" }).status).not.toBe(0);
+    expect(calls()).toContain(`${drainCall} resume`);
+  });
+
+  it("lets the brain take turns again when a release cannot stop the services", () => {
+    const result = release({ STOP_FAILS: "yes" });
+    expect(result.status, result.stderr).toBe(10);
+    expect(calls()).toContain(`${drainCall} resume`);
+  });
+
+  it("drains again before going back to the previous version", () => {
+    const result = release({ MISSING_SERVICE: "yes" });
+    expect(result.status, result.stderr).toBe(11);
+    expect(calls().filter((call) => call === `${drainCall} 300`)).toHaveLength(2);
+  });
+
+  it("drains before a manual rollback when the hub still answers", () => {
+    failedSwitch();
+    const before = calls().filter((call) => call === `${drainCall} 300`).length;
+    const restored = command(["rollback", "--discard-newer-data"], { UNLINKED_ONCE: "yes" });
+    const made = calls();
+    expect(made.filter((call) => call === `${drainCall} 300`)).toHaveLength(before + 1);
+    expect(made.lastIndexOf(`${drainCall} 300`)).toBeLessThan(made.findLastIndex((call) => call.endsWith("stop brain hub")));
+    expect(restored.stderr).toContain("waited for 2 running brain turn(s)");
+  });
+
+  it("does not wait when the hub cannot take what the turns report", () => {
+    failedSwitch();
+    const before = calls().filter((call) => call === `${drainCall} 300`).length;
+    const restored = command(["rollback", "--discard-newer-data"], { UNHEALTHY: "yes" });
+    expect(restored.status, restored.stderr).toBe(0);
+    expect(restored.stderr).toContain("the hub does not answer");
+    expect(calls().filter((call) => call === `${drainCall} 300`)).toHaveLength(before);
+  });
+
+  describe("a release that adds no migration", () => {
+    beforeEach(() => targetMigrations(102));
+
+    it("backs up the database while the hub still runs and states the stopped time", () => {
+      const result = release({ WRITES: "yes" });
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("adds no migration");
+      expect(result.stderr).toMatch(/the hub and brain were stopped for \d+ s\n/);
+      expect(result.stderr.indexOf("backed up the hub's database")).toBeLessThan(result.stderr.indexOf("to switch"));
+      expect(writes(latest())).toEqual([]);
+      expect(writes()).toEqual(["old hub until its stop", "new hub"]);
+      const state = readFileSync(join(latest(), "state"), "utf8");
+      expect(state).toContain("backup_kind=live");
+      expect(state).toContain("backup_level=102");
+      expect(state).toMatch(/^stopped_seconds=\d+$/m);
+    });
+
+    it("waits for the running brain turns after the backup, right before the stop", () => {
+      const result = release();
+      expect(result.status, result.stderr).toBe(0);
+      const made = readFileSync(log, "utf8").split("\n");
+      const drained = made.indexOf("exec superagent2-test-brain node dist/drain-cli.js 300");
+      expect(drained).toBeGreaterThan(made.findIndex((call) => call.endsWith(" backup")));
+      expect(drained).toBeLessThan(made.findIndex((call) => call.endsWith("stop brain hub")));
+    });
+
+    it.each([
+      ["its level can be read", {}],
+      ["its level cannot be read", { FAIL_LATE_READ: "yes" }],
+    ])("rolls back by itself keeping the data written since the backup when %s", (_, env) => {
+      const result = release({ WRITES: "yes", MISSING_SERVICE: "yes", ...env });
+      expect(result.status, result.stderr).toBe(11);
+      expect(result.stderr).toContain("The database was kept as it was");
+      expect(result.stderr).toMatch(/the hub and brain were stopped for \d+ s\n/);
+      expect(writes()).toEqual(["old hub until its stop", "new hub", "old hub until its stop"]);
+      expect(existsSync(join(latest(), "replaced"))).toBe(false);
+    });
+
+    it("rolls back by hand keeping the data written since the backup, without asking to discard any", () => {
+      expect(release({ WRITES: "yes", MISSING_SERVICE: "yes", NO_PREVIOUS: "yes" }).status).toBe(12);
+      const result = command(["rollback"], { UNHEALTHY: "yes", WRITES: "yes" });
+      expect(result.status, result.stderr).toBe(0);
+      expect(writes()).toEqual(["old hub until its stop", "new hub", "old hub until its stop"]);
+      expect(existsSync(join(latest(), "replaced"))).toBe(false);
+    });
+
+    it("leaves the running version alone when the database cannot be backed up", () => {
+      const result = release({ FAIL_BACKUP: "yes" });
+      expect(result.status, result.stderr).toBe(10);
+      expect(readFileSync(log, "utf8")).not.toContain("stop brain hub");
+      expect(result.stderr).not.toContain("were stopped for");
+    });
+  });
+
+  it("stops the services before the backup of a release with a new migration and restores it on rollback", () => {
+    const result = release({ WRITES: "yes", MIGRATE: "yes", MISSING_SERVICE: "yes" });
+    expect(result.status, result.stderr).toBe(11);
+    expect(result.stderr).toContain("to back up the hub's database");
+    expect(result.stderr).toMatch(/the hub and brain were stopped for \d+ s\n/);
+    expect(readFileSync(join(latest(), "state"), "utf8")).toContain("backup_kind=stopped");
+    expect(writes(latest())).toEqual(["old hub until its stop"]);
+    expect(writes()).toEqual(["old hub until its stop"]);
+    expect(readData()).toEqual([102]);
+  });
+
+  it("keeps the stopped backup when the migrations of the release cannot be read", () => {
+    rmSync(join(home, "target", "packages"), { recursive: true });
+    archive();
+    const result = release({ WRITES: "yes" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("cannot compare the migrations");
+    expect(writes(latest())).toEqual(["old hub until its stop"]);
+  });
+
+  it("reads the migrations of a release where the hub image holds them", () => {
+    expect(repositoryFile("deploy/deploy.sh")).toContain('import("/app/packages/hub/dist/migrations.js")');
+    expect(existsSync(repositoryPath("packages/hub/src/migrations.ts"))).toBe(true);
   });
 
   it("refuses an ancestor before building unless explicitly forced", () => {

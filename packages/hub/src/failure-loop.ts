@@ -70,7 +70,7 @@ export const refusalWords: Readonly<Record<GuidanceRefusal, string>> = {
   closed: "it is not working or verifying, so it has no failure to guide",
   stuck: "it is stopped for the owner, and only the owner's answer on its card in 等你 can resume it",
   running: "its worker is still running; send it a message with message_worker instead",
-  "nothing-failed": "nothing has failed: a guided round answers a failure the hub reported",
+  "nothing-failed": "nothing has failed and no pipeline is blocked or declined",
   cap: `it has had ${roundCap} guided rounds without passing, the cap; only the owner can give it more`,
 };
 
@@ -99,7 +99,10 @@ export function workerNote(ticket: Ticket, failure: LoopFailure, guidance: Gener
     ticket.form === "task"
       ? "Start again from what is in your folders, and hand back as before."
       : `Continue on the same branch ${ticket.branch ?? ""}, from what is already there; push your changes and hand back${ticket.pullRequest === null ? "" : ` the same pull request #${ticket.pullRequest}`} as before.`;
-  return [head, `The last attempt failed: ${failureWords[failure.kind]}.`, failure.detail === "" ? "" : `What the hub recorded: ${failure.detail}`, "The brain's guidance:", guidance.en, back]
+  const result = ticket.state === "verifying" && ticket.verification?.waiting === "halted"
+    ? "The pipeline stopped before verification could finish."
+    : `The last attempt failed: ${failureWords[failure.kind]}.`;
+  return [head, result, failure.detail === "" ? "" : `What the hub recorded: ${failure.detail}`, "The brain's guidance:", guidance.en, back]
     .filter((line) => line !== "")
     .join("\n");
 }

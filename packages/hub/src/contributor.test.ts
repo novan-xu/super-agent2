@@ -164,6 +164,22 @@ describe("verification in a contributor repository", () => {
     expect(forge.repository(repository).issues.get(3)).toBe("open");
   });
 
+  it("tells the brain about a check that concluded without passing or failing, and again at each doubling", async () => {
+    const head = "a2".repeat(20);
+    const ticket = verifying(repository, [13], 46, head, "fix/stale-check");
+    checks(head, [["test", "completed", "stale"]]);
+    await poll();
+    expect(told).toEqual([]);
+    for (const [minutes, count] of [[119, 0], [1, 1], [120, 2]] as const) {
+      clock.advance(minutes * 60_000);
+      await poll();
+      expect(told).toHaveLength(count);
+    }
+    expect(told[0]?.prompt).toContain("test (stale)");
+    expect(current(ticket.id)).toMatchObject({ state: "verifying", verification: { waiting: "github-checks" } });
+    expect(reports).toEqual([]);
+  });
+
   it("sends a red check back to the worker through the failure loop and delivers the fixed head", async () => {
     const head = "b1".repeat(20);
     const ticket = verifying(repository, [5], 42, head, "fix/tide-table");

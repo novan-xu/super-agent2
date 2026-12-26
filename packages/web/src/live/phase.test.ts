@@ -45,6 +45,12 @@ describe("what a ticket's row and panel say", () => {
     expect(phaseLooks.unreachable.tone).toBe("warn");
   });
 
+  it("distinguishes a last seen time from a machine that never connected", () => {
+    const problem = (reason: string) => ticketProblem(ticket(1, { state: "working", work: workStatus({ state: "queued", machine: "pc", reason }) }), none);
+    expect(problem("Waiting for pc, offline since 2026-12-25T00:00:00.000Z.")).toEqual({ kind: "queued", machine: "pc", offlineSince: Date.UTC(2026, 11, 25) });
+    expect(problem("Waiting for pc, which has never connected.")).toMatchObject({ offlineSince: null });
+  });
+
   it("shows the Chinese reason when a waiting ticket cannot begin", () => {
     const waiting = ticket(1, { state: "waiting", startBlock: { en: "missing engine", zh: "\u7f3a\u5c11\u5f15\u64ce" } });
     expect(ticketProblem(waiting, none)).toEqual({ kind: "beginFailed", reason: "\u7f3a\u5c11\u5f15\u64ce" });
@@ -89,6 +95,13 @@ describe("what a ticket's row and panel say", () => {
     expect(ticketPhase(conflicted)).toBe("conflicted");
     expect(ticketProblem(conflicted, none)).toEqual({ kind: "conflicted", reason: "still conflicts" });
     expect(ticketProblem(ticket(1, { state: "verifying", verification: verification({ state: "checking", waiting: null }) }), none)).toBeNull();
+  });
+
+  it("names the batch even after the integrated lane leaves the open ticket list", () => {
+    const wait = { ticket: 1, deployment: false, waived: false, integrated: { batch: "abc123", batchMerged: false } };
+    const waiting = ticket(2, { state: "waiting", lane: { batch: "next", late: false }, waits: [wait] });
+    expect(ticketProblem(waiting, none)).toMatchObject({ kind: "waits", before: [{ title: "等批次 abc123 合并到默认分支" }] });
+    expect(ticketProblem({ ...waiting, lane: { batch: "abc123", late: false } }, none)).toEqual({ kind: "waits", before: [] });
   });
 
   it("lists what a waiting ticket still waits for, by title when it is known", () => {

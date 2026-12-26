@@ -300,7 +300,7 @@ export function runFlowBuiltin(command: string, root: string, env: Readonly<Reco
 }
 
 export function withFlowBuiltins(run: CommandRunner, now: () => Date): CommandRunner {
-  return async (command, cwd, env) => runFlowBuiltin(command, cwd, env, now()) ?? run(command, cwd, env);
+  return async (command, cwd, env, signal) => runFlowBuiltin(command, cwd, env, now()) ?? run(command, cwd, env, signal);
 }
 
 export function runMayChange(project: LocalProjectFile | undefined, path: string, exists: boolean, workstream: string | null = null): boolean {

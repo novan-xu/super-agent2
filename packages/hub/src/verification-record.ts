@@ -34,6 +34,10 @@ export const VerificationRow = z.object({
   wait_since: z.number().int().nullable(),
   notice_key: z.string().nullable(),
   notice_count: z.number().int(),
+  stall_entry: z.number().int().nullable(),
+  stall_since: z.number().int().nullable(),
+  stall_count: z.number().int(),
+  return_streaks: z.string(),
 });
 export type VerificationRow = z.infer<typeof VerificationRow>;
 
@@ -61,6 +65,14 @@ function parsedPipeline(text: string | null): VerifiedPipeline | null {
 
 export function logsOf(row: VerificationRow): StepLog[] {
   return parsedList(row.logs, StepLog);
+}
+
+export function returnStreaksOf(row: VerificationRow): Partial<Record<string, number>> {
+  try {
+    return z.record(z.string(), z.number().int()).catch({}).parse(JSON.parse(row.return_streaks));
+  } catch {
+    return {};
+  }
 }
 
 export function closedIssuesOf(row: VerificationRow): number[] {

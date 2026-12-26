@@ -7,11 +7,24 @@ export interface TopicStreamState {
   readonly before: number | null;
   readonly loading: boolean;
   readonly revision?: number | undefined;
+  readonly stale?: "cached" | "replaced" | undefined;
 }
 
 export const initialTopicStream: TopicStreamState = { entries: [], turns: [], before: null, loading: false };
 
+const cachedStreamEntries = 100;
+
+export function trimStream(state: TopicStreamState): TopicStreamState {
+  const cut = state.entries.length - cachedStreamEntries;
+  const first = state.entries[cut];
+  if (cut <= 0 || first === undefined) return state;
+  const entries = state.entries.slice(cut);
+  const shown = new Set(entries.flatMap(({ entry }) => (entry.kind === "owner" || entry.turn === null ? [] : [entry.turn])));
+  return { ...state, entries, turns: state.turns.filter((turn) => shown.has(turn.id) || turn.state === "running"), before: first.position };
+}
+
 export function resumeStream(state: TopicStreamState): number | undefined {
+  if (state.stale === "replaced") return undefined;
   const finished = new Set(state.turns.filter((turn) => turn.state !== "running").map((turn) => turn.id));
   const firstUnsettled = state.entries.find(({ entry }) => unsettled(entry, finished));
   return firstUnsettled === undefined ? state.entries.at(-1)?.position : firstUnsettled.position - 1;
@@ -36,9 +49,10 @@ function mergeEntries(earlier: readonly StreamEntry[], later: readonly StreamEnt
 }
 
 export function receiveStream(state: TopicStreamState, message: ServerMessage): TopicStreamState {
+  if (state.stale !== undefined && message.type !== "stream.page") return state;
   switch (message.type) {
     case "stream.page": {
-      const previous = message.reset ? initialTopicStream : state;
+      const previous = message.reset || state.stale === "replaced" ? initialTopicStream : state;
       const entries = previous.loading && message.resumed !== true
         ? mergeEntries(message.entries, previous.entries)
         : mergeEntries(previous.entries, message.entries);

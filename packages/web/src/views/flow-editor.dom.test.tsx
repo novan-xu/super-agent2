@@ -3,7 +3,9 @@ import { checkFlowDefinition, distilFlowDefinition, type FlowDefinition, type Fl
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Answer, FlowApi } from "../hub/api.js";
+import type { Answer } from "../hub/api.js";
+import type { FlowApi } from "../hub/flow-api.js";
+import { loadFlowDraft } from "../live/device-drafts.js";
 import { FlowsView } from "./FlowsView.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 
@@ -241,6 +243,17 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(host.querySelector(".flow-node[data-node='output-1']")?.classList.contains("has-problem")).toBe(true);
   expect(host.querySelector(".flows-problems--all")?.textContent).toContain(text("flows.rule.missing-input"));
 
+  for (const id of ["script-1", "check-1"]) {
+    await selectNode(id);
+    const chip = host.querySelector(`.flow-node[data-node='${id}'] [data-field=timeoutMinutes]`)!;
+    expect(chip.textContent).toContain("30");
+    await click(chip);
+    const input = host.querySelector<HTMLInputElement>("input[name=timeoutMinutes]")!;
+    await act(async () => {
+      input.value = "90";
+      input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+  }
   await selectNode("agent-1");
   const inputs = host.querySelector(".flow-node[data-node='agent-1'] .flow-ports--input")!;
   const outputs = host.querySelector(".flow-node[data-node='agent-1'] .flow-ports--output")!;
@@ -264,8 +277,11 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(agent.querySelectorAll(".flow-ports--input .flow-port")).toHaveLength(1);
   expect(agent.querySelectorAll(".flow-ports--output .flow-port")).toHaveLength(2);
 
+  expect(loadFlowDraft(id)?.base).toBe(1);
   await click(button(text("flows.save")));
+  expect(loadFlowDraft(id)).toBeNull();
   expect(fake.calls.at(-1)).toBe("propose 1");
+  for (const id of ["script-1", "check-1"]) expect(fake.revisions.at(-1)?.definition.graph.nodes.find((node) => node.id === id)).toMatchObject({ timeoutMinutes: 90 });
   expect(fake.revisions).toHaveLength(2);
   expect(host.textContent).not.toContain(text("flows.unsaved"));
   await click(button(text("flows.confirm", { revision: 2 })));
@@ -299,6 +315,36 @@ it("reloads a completed sketch, highlights the brain's edits and keeps the owner
   expect(fake.calls.at(-1)).toBe("confirm 3");
 });
 
+it("shows the revision and the flows it missed after a reconnection", async () => {
+  const fake = fakeApi();
+  const definition: FlowDefinition = { title: "Flow", graph: { nodes: [{ id: "step", kind: "agent", title: "Plan", prompt: "Plan.", inputs: [], outputs: [] }], edges: [] } };
+  await fake.api.create("local:rhino", definition);
+  let reachable = true;
+  let lists = 0;
+  let runs = 0;
+  const api: FlowApi = {
+    ...fake.api,
+    all: async () => { lists += 1; return fake.api.all(); },
+    runs: async (...args) => { runs += 1; return fake.api.runs(...args); },
+    flow: async (...args) => reachable ? fake.api.flow(...args) : { ok: false, error: "network" },
+  };
+  const props = { projects, selected: "local:rhino", localProjects: [], machines: [], flow: id, api };
+  await act(async () => root.render(<FlowsView {...props} connections={1} />));
+  await settle();
+  expect(host.textContent).toContain(text("flows.confirm", { revision: 1 }));
+  const before = { lists, runs };
+  fake.brain({ ...definition, title: "Completed" });
+  reachable = false;
+  await act(async () => root.render(<FlowsView {...props} connections={2} />));
+  await settle();
+  expect(host.textContent).toContain(text("flows.confirm", { revision: 1 }));
+  reachable = true;
+  await act(async () => root.render(<FlowsView {...props} connections={3} />));
+  await settle();
+  expect(host.textContent).toContain(text("flows.confirm", { revision: 2 }));
+  expect({ lists, runs }).toEqual({ lists: before.lists + 2, runs: before.runs + 2 });
+});
+
 it("preserves a local edit made while a live revision is loading", async () => {
   const fake = fakeApi();
   const definition: FlowDefinition = { title: "Flow", graph: { nodes: [{ id: "step", kind: "agent", title: "Plan", prompt: "Plan.", inputs: [], outputs: [] }], edges: [] } };
@@ -325,6 +371,16 @@ it("preserves a local edit made while a live revision is loading", async () => {
   expect(field.value).toBe("Also list changes.");
   expect(host.querySelector(".flows-status")?.textContent).toContain(text("flows.unsaved"));
   expect(host.querySelector(".flows-reload")?.textContent).toContain(text("flows.newerRevision", { revision: 2 }));
+  await act(async () => root.render(null));
+  await act(async () => root.render(<FlowsView {...props} />));
+  await settle();
+  expect(host.querySelector<HTMLTextAreaElement>("textarea.flow-node-content")?.value).toBe("Also list changes.");
+  expect(host.textContent).toContain(text("flows.restored"));
+  expect(host.textContent).toContain(text("flows.draftBase", { revision: 1 }));
+  expect(button(text("flows.save")).disabled).toBe(true);
+  await click(host.querySelector<HTMLButtonElement>(".flows-reload")!);
+  expect(host.querySelector<HTMLTextAreaElement>("textarea.flow-node-content")?.value).toBe("Plan.");
+  expect(host.textContent).not.toContain(text("flows.restored"));
 });
 
 it("shows a brain revision as pending with its changes highlighted until the owner discards it", async () => {
@@ -914,4 +970,18 @@ it("opts a single flow into sync and shows an offline request from the list", as
   const status = host.querySelector('.flows-sync-bar [role="status"]')?.textContent;
   expect(status).toContain(text("flows.sync.queued"));
   expect(status).toContain(text("flows.sync.offline", { peer: "NAS" }));
+});
+
+it("commits a focused workstream field to the draft on page hide", async () => {
+  const fake = fakeApi();
+  await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [], edges: [] } });
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const field = host.querySelector<HTMLInputElement>('[name="flow-workstream"]')!;
+  await act(async () => {
+    field.focus();
+    field.value = "weekly";
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  expect(loadFlowDraft(id)?.definition.workstream).toBe("weekly");
 });
