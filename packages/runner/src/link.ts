@@ -19,7 +19,8 @@ import {
   type LocalProjectTarget,
   type ChangeLocalProject,
   type ScaffoldLocalProject,
-  type FlowWatch,
+  type FlowArrivalAck,
+  type SetFlowWatches,
 } from "@super-agent2/protocol";
 import WebSocket from "ws";
 import type { RunnerConfig } from "./config.js";
@@ -70,7 +71,8 @@ export interface RunnerLinkOptions {
   readonly setLocalProjects?: (projects: readonly LocalProjectTarget[]) => void;
   readonly scaffold?: (request: ScaffoldLocalProject) => void;
   readonly changeProject?: (request: ChangeLocalProject) => void;
-  readonly setFlowWatches?: (watches: readonly FlowWatch[]) => void;
+  readonly setFlowWatches?: (message: SetFlowWatches) => void;
+  readonly flowArrived?: (ack: FlowArrivalAck) => void;
 }
 
 export interface RunnerLink {
@@ -252,7 +254,8 @@ export function createRunnerLink(options: RunnerLinkOptions): RunnerLink {
         if (message.type === "projects.set") { options.setLocalProjects?.(message.projects); return; }
         if (message.type === "projects.scaffold") { options.scaffold?.(message); return; }
         if (message.type === "projects.change") { options.changeProject?.(message); return; }
-        if (message.type === "flow.watches") { options.setFlowWatches?.(message.watches); return; }
+        if (message.type === "flow.watches") { options.setFlowWatches?.(message); return; }
+        if (message.type === "flow.arrival.ack") { options.flowArrived?.(message); return; }
         if (message.type === "check.run" || message.type === "check.cancel") { options.check?.(message); return; }
         options.works?.()?.receive(message);
       },

@@ -10,6 +10,7 @@ import {
   FlowTriggerState,
   type FlowTriggerValue,
   type FlowWatch,
+  type FlowWatchHold,
   flowWatchKey,
   isLocalProjectId,
   untrustedServiceData,
@@ -30,6 +31,8 @@ export type ServiceRequest = z.infer<typeof ServiceRequest>;
 type TriggerRow = z.infer<typeof TriggerRow>;
 type TriggerNode = Extract<FlowNode, { kind: "trigger" }>;
 
+type Held = FlowWatchHold & { readonly project: string; readonly key?: never };
+const held = (watch: FlowWatch | Held): watch is Held => !("key" in watch);
 const maxPendingRequests = 60;
 const maxInputLength = FlowRunInputs.valueType.maxLength!;
 
@@ -71,6 +74,7 @@ export interface FlowTriggers {
   change(flow: string, action: Exclude<FlowTriggerAction, "delete">): void;
   requestTargets(source: string, request: ServiceRequest): FlowRequestTargets;
   watches(): FlowWatch[];
+  unresolved(): Held[];
   arrive(arrival: Omit<FlowArrival, "type">): boolean;
   tick(): void;
   resume(): void;
@@ -192,18 +196,20 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
     }
   };
 
-  const watches = (): FlowWatch[] => activeRows.all().flatMap((raw) => {
-    const row = TriggerRow.parse(raw);
+  const resolve = (row: TriggerRow): FlowWatch | Held | undefined => {
     const node = nodesOf(row.flow).find((item) => item.id === row.node);
-    if (node === undefined || node.trigger.type !== "folder") return [];
+    if (node === undefined || node.trigger.type !== "folder") return undefined;
     const project = projectOf?.(row.flow);
     const root = project === null || project === undefined ? undefined : projectPath?.(project);
-    if (project === null || project === undefined || root === undefined) return [];
+    if (project === null || project === undefined || root === undefined) return undefined;
     const path = watchPath(project, workstreamOf?.(row.flow), node.trigger.source, node.trigger.path);
-    if (path === undefined) return [];
+    if (path === undefined) return { flow: row.flow, node: row.node, project };
     const watch = { flow: row.flow, node: row.node, project, root, path, pattern: node.trigger.pattern, items: node.trigger.items };
-    return [{ ...watch, key: flowWatchKey(watch) }];
-  });
+    return { ...watch, key: flowWatchKey(watch) };
+  };
+  const resolved = () => activeRows.all().flatMap((raw) => resolve(TriggerRow.parse(raw)) ?? []);
+  const watches = () => resolved().filter((item): item is FlowWatch => !held(item));
+  const unresolved = () => resolved().filter(held);
 
   const tick = () => {
     if (closed) return;
@@ -281,19 +287,21 @@ export function createFlowTriggers({ database, clock, runs, definition, notice, 
       queueMicrotask(() => watchesChanged?.());
     },
     watches,
+    unresolved,
     arrive: ({ key, flow, node, item }) => {
-      const watch = watches().find((candidate) => candidate.flow === flow && candidate.node === node);
       const row = rowsOf(flow).find((candidate) => candidate.node === node);
       const trigger = nodesOf(flow).find((candidate) => candidate.id === node);
-      if (row === undefined || trigger === undefined || trigger.trigger.type !== "folder") return false;
-      if (row.state !== "active" || watch?.key !== key) {
+      if (row === undefined || trigger === undefined || trigger.trigger.type !== "folder") return true;
+      const watch = row.state === "active" ? resolve(row) : undefined;
+      if (watch !== undefined && held(watch)) return false;
+      if (watch?.key !== key) {
         insertItem.run(flow, node, item, "skipped", "{}", clock.now());
-        return false;
+        return true;
       }
       const inputs = portsOf(trigger, (port) => port.kind === "text" ? { text: item } : port.kind === "json" ? { json: { path: item } } : { path: item });
       const added = insertItem.run(flow, node, item, "queued", inputs, clock.now()).changes > 0;
       if (added) queueMicrotask(poll);
-      return added;
+      return true;
     },
     has: (flow) => rowsOf(flow).length > 0,
     info: (flow, given) => {

@@ -2149,6 +2149,16 @@ export const migrations: readonly Migration[] = [
       CREATE UNIQUE INDEX transfer_send ON transfer_entries(send_id) WHERE send_id IS NOT NULL;
     `,
   },
+  {
+    version: 125,
+    sql: `
+      CREATE TABLE local_project_declarations (
+        project TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        declared TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

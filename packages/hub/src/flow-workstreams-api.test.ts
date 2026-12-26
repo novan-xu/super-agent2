@@ -96,6 +96,22 @@ describe("flows bound to workstreams", () => {
     expect(hub.flowRuns.plan(run!.ticket)?.inputs["when"]).toBe(JSON.stringify({ item: { path: "../Shop DWGs/A-102.dwg" } }));
   });
 
+  it("sends a new list when a declared path changes, and holds a watch whose source is gone", async () => {
+    const { runner, watches } = connectRunner();
+    const inside = hub.flows.create("local:met", flow({ type: "folder", path: "inputs", pattern: "*", items: "files" }, "eps"));
+    hub.flows.confirm(inside.id, 1);
+    const outside = hub.flows.create("local:met", flow({ type: "folder", path: ".", source: "shop-dwgs", pattern: "*", items: "files" }, "eps"));
+    hub.flows.confirm(outside.id, 1);
+    await settle();
+    expect(watches().map((watch) => watch.path).sort()).toEqual(["../Shop DWGs", "01_EPS drawings/inputs"]);
+    const moved = { workstreams: [{ id: "eps", name: "EPS drawings", path: "03_EPS" }], sources: [] };
+    runner.receive({ type: "report", machine: { ...report, localProjects: [{ id: "local:met", path: join(dataDir, "met"), reachable: true, declared: moved }] } });
+    expect(watches().map((watch) => watch.path)).toEqual(["03_EPS/inputs"]);
+    expect(hub.flowTriggers.unresolved()).toEqual([{ flow: outside.id, node: "when", project: "local:met" }]);
+    runner.receive({ type: "report", machine: { ...report, localProjects: [] } });
+    expect(watches().map((watch) => watch.path)).toEqual(["03_EPS/inputs"]);
+  });
+
   it("refuses an unknown workstream or source, and a workstream outside a local project", () => {
     connectRunner();
     const refusal = (action: () => unknown): FlowRefused => {
