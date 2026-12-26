@@ -27,7 +27,6 @@ function itemText(item: HistoryItem): string {
 }
 
 export function createTopicContext({ connection }: HubDatabase, itemOf: (row: unknown) => HistoryItem, resolve: (topic: string) => string) {
-  // A shell is an archived topic with nothing to read, such as the one a handover leaves behind. Merged topics are empty by design.
   const selectBoard = connection.prepare(
     `SELECT id, title, repository, topic_state AS state, board_status AS status, merged_into AS mergedInto, board_revision AS revision,
       topic_state = 'active' OR coalesce(archived_at, 0) >= ? AS recent,
