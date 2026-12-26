@@ -104,9 +104,12 @@ describe("adopting a folder through the API", () => {
     show(adoption.ticket, { kind: "phase", phase: "started", detail: "started" });
     const plan1 = "00000000-0000-4000-8000-0000000000a1";
     show(adoption.ticket, { kind: "adoption.plan", id: plan1, project: id, counts: { files: 2, bytes: 10, moved: 1, unchanged: 0, replaced: 0, deleted: 1, deletedBytes: 5, documents: 0 }, plan });
+    expect(hub.tickets.get(adoption.ticket)?.approval).toEqual({ kind: "adoption", id: plan1 });
+    expect(hub.waiting.cards()).toMatchObject([{ kind: "approval", key: `approval:${plan1}`, request: { type: "adoption", project: id, summary: plan.summary, workstreams: ["02_Stone"], counts: { deleted: 1 } } }]);
     expect((await call("POST", `/api/tickets/${adoption.ticket}/adoption/00000000-0000-4000-8000-0000000000ff`, { approved: true })).status).toBe(404);
     const declined = await call("POST", `/api/tickets/${adoption.ticket}/adoption/${plan1}`, { approved: false, comment: "Keep the backup." });
     expect(declined.status).toBe(202);
+    expect(hub.waiting.cards()).toEqual([]);
     const text = adoptionDecisionText(plan1, { approved: false, comment: "Keep the backup." });
     expect(sent.some((message) => message.type === "work.message" && message.text === text && message.from === "owner")).toBe(true);
     show(adoption.ticket, { kind: "message", id: "m1", from: "owner", text, delivery: "steered" });

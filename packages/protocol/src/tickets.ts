@@ -227,6 +227,13 @@ export const CommitRef = z
 export const TaskDeliveryMode = z.enum(["transfer", "agent_wring"]);
 export type TaskDeliveryMode = z.infer<typeof TaskDeliveryMode>;
 
+export const TicketApproval = z.object({
+  kind: z.enum(["flow", "adoption"]),
+  id: z.uuid(),
+  title: z.string().optional(),
+});
+export type TicketApproval = z.infer<typeof TicketApproval>;
+
 export const Ticket = z.object({
   closingBatch: z.object({ code: z.string(), lastLane: TicketId }).optional(),
   lane: z.object({
@@ -279,6 +286,7 @@ export const Ticket = z.object({
   decisions: z.array(TicketDecision).default([]),
   report: GeneratedText.nullable(),
   work: WorkStatus.nullable(),
+  approval: TicketApproval.optional(),
   verification: TicketVerification.nullable(),
   round: z.number().int().nonnegative(),
   freeRetry: z.boolean(),

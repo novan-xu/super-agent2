@@ -1,6 +1,7 @@
 import { text } from "@super-agent2/catalog";
 import { type FlowApprovalDecision, type FlowNode, type FlowRun, type TicketState, ticketStates } from "@super-agent2/protocol";
 import { useState } from "react";
+import { FlowApprovalContent } from "./FlowApprovalContent.js";
 
 export interface FlowRunsProps {
   readonly runs: readonly FlowRun[];
@@ -26,14 +27,9 @@ function Approval({ run, decide, busy }: { readonly run: FlowRun; readonly decid
   const approval = run.approval!;
   return <section className="flows-approval" aria-label={text("flows.run.approvalTitle", { node: approval.title })}>
     <h3>{text("flows.run.approvalTitle", { node: approval.title })}</h3>
-    <p className="flows-approval-summary">{approval.summary}</p>
-    {approval.writeBacks === undefined ? null : approval.writeBacks.length === 0 ? <p>{text("flows.run.noWriteBack")}</p> : <div>
-      <strong>{text("flows.run.writeBack")}</strong>
-      <ul className="flows-approval-summary">{approval.writeBacks.map(({ target, size }) => <li key={target}>{text("flows.run.writeBackFile", { target, size: size.toLocaleString() })}</li>)}</ul>
-    </div>}
-    {approval.images.length === 0 ? null : <div className="flows-approval-images">
-      {approval.images.map((image) => <img key={image.name} src={image.data} alt={image.name} />)}
-    </div>}
+    <FlowApprovalContent ticket={run.ticket} request={{ ...approval, images: approval.images.map(({ name, data }) => ({
+      name, mediaType: data.slice("data:".length, data.indexOf(";")), size: Math.floor((data.length - data.indexOf(",") - 1) * 3 / 4),
+    })) }} />
     <label className="flows-field"><span className="muted">{text("flows.run.comment")}</span>
       <textarea className="ui-textarea" data-size="md" rows={2} name="approval-comment" value={comment} onChange={(event) => setComment(event.target.value)} />
     </label>
@@ -54,7 +50,7 @@ export function FlowRuns({ runs, active, selected, selectedNodes, select, decide
         <button type="button" className="flows-run" data-state={run.state} aria-current={run.ticket === selected ? "true" : undefined} onClick={() => select(run.ticket)}>
           <span className="flows-revision-head">
             <strong>{run.reference}</strong>
-            <span className={stateChip(run.state)}>{(ticketStates as readonly string[]).includes(run.state) ? text(`ticket.state.${run.state as TicketState}`) : run.state}</span>
+            <span className={stateChip(run.state)}>{waitingApproval(run) ? text("ticket.phase.approval") : (ticketStates as readonly string[]).includes(run.state) ? text(`ticket.state.${run.state as TicketState}`) : run.state}</span>
             <span className="z-badge z-badge-variant-secondary">{text("flows.run.line", { revision: run.revision })}</span>
           </span>
           {run.approval?.decision === "approved" ? <span className="muted">{text("flows.run.decided.approved")}</span> : null}

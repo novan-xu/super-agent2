@@ -60,6 +60,7 @@ import {
   isLocalProjectId, projectLevel, TicketWorkstream,
 } from "@super-agent2/protocol";
 import { z } from "zod";
+import { createApprovals } from "./approvals.js";
 import type { Clock } from "./clock.js";
 import { storeTopic } from "./conversations.js";
 import type { HubDatabase } from "./database.js";
@@ -263,6 +264,7 @@ export interface TicketWrites {
 }
 
 export interface TicketService {
+  awaitingApproval(): Ticket[];
   announce(ids: readonly number[]): void;
   readonly versions: Pick<ReturnType<typeof createTicketVersions>, "requireActive" | "seen" | "trackStart">;
   open(request: TicketToOpen, turn?: TicketTurn): Ticket;
@@ -795,6 +797,9 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     "UPDATE tickets SET round = 0, free_retry = 0, stuck_at = NULL, stuck_round = NULL, stuck_from = NULL, stuck_failure = NULL, stuck_detail = NULL, stuck_where_en = NULL, stuck_where_zh = NULL WHERE id = ?",
   );
 
+  const approvals = createApprovals(options.database);
+  const selectAwaiting = connection.prepare("SELECT id FROM tickets WHERE state = 'working' AND light = 'transfer' ORDER BY id");
+
   const toTicket = (row: unknown): Ticket => {
     const value = TicketRow.parse(row);
     const issues = selectIssues.all(value.id).map((entry) => {
@@ -825,6 +830,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     const repaired = selectRepairedBy.get(value.id);
     const repairs = repairing === undefined ? null : RepairRow.parse(repairing).repairs;
     const repairedBy = repaired === undefined ? null : IdRow.parse(repaired).ticket_id;
+    const approval = value.state === "working" && value.light === "transfer" ? approvals.pending(value.id) : undefined;
     return Ticket.parse({
       id: value.id,
       closingBatch: selectClosing.get(value.id),
@@ -875,6 +881,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       decisions,
       report: pair(value.report_en, value.report_zh),
       work: attempt === undefined ? null : workStatusOf(attempt),
+      ...(approval === undefined ? {} : { approval }),
       verification: verification === undefined ? null : verificationOf(verification),
       round: value.round,
       freeRetry: value.free_retry === 1,
@@ -1847,6 +1854,10 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       return result;
     },
     change,
+    awaitingApproval: () => selectAwaiting.all().flatMap((row) => {
+      const ticket = get(Number(row["id"]));
+      return ticket?.approval === undefined ? [] : [ticket];
+    }),
     announce: (ids) => {
       for (const id of ids) {
         const ticket = get(id);

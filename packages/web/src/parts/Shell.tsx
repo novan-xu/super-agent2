@@ -109,6 +109,7 @@ export interface ShellProps {
   readonly subtitle?: string | null | undefined;
   readonly toast: Toast | null;
   readonly waiting: number;
+  readonly flowsWaiting?: number;
   readonly settingsCount?: number;
   readonly hasPeers?: boolean;
   readonly peers?: readonly PeerStatus[];
@@ -118,8 +119,8 @@ export interface ShellProps {
   readonly content?: ReactNode;
 }
 
-export function countOf(view: PageView, waiting: number, settingsCount = 0): number {
-  return view === "tickets" ? waiting : view === "settings" || view === "more" ? settingsCount : 0;
+export function countOf(view: PageView, waiting: number, settingsCount = 0, flowsWaiting = 0): number {
+  return view === "tickets" ? waiting : view === "flows" ? flowsWaiting : view === "settings" || view === "more" ? settingsCount : 0;
 }
 
 export function HubStatus({ status, linked, model, rail = false }: {
@@ -166,7 +167,7 @@ export function Shell(props: ShellProps) {
   const directRemote = phoneOnPeer ? "/remote" : solePeer?.online ? `${remotePeerPrefix(solePeer.name)}/` : undefined;
   const current = viewOf(props.route, props.ticketFrom);
   const phoneCurrent = current === "daily" || current === "transfer" ? "code" : current;
-  const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount);
+  const count = (view: PageView) => countOf(view, props.waiting, props.settingsCount, props.flowsWaiting);
   const link = (destination: Destination, className: string, inner: ReactNode, active = props.preset ?? current, close?: () => void) => {
     const offline = destination.view === "remote" && remoteOffline;
     const remoteHref = destination.view === "remote" ? directRemote : undefined;

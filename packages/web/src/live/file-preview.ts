@@ -16,7 +16,7 @@ export interface PreviewPage {
   readonly standalone?: true;
 }
 
-const filePath = /^\/api\/(?:attachments\/[0-9a-f]{32}|transfer\/files\/[0-9a-f]{32}|tickets\/[1-9][0-9]{0,15}\/files\/[^/?#\\]{1,400})$/;
+const filePath = /^\/api\/(?:attachments\/[0-9a-f]{32}|transfer\/files\/[0-9a-f]{32}|tickets\/[1-9][0-9]{0,15}\/(?:files\/[^/?#\\]{1,400}|approvals\/[0-9a-f-]{36}\/images\/[0-9]))$/;
 
 function allowed(file: ViewFile, peer: string | undefined): boolean {
   const remote = remotePeerRoute(file.url);

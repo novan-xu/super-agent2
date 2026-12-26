@@ -426,7 +426,7 @@ it("starts a run with the owner's inputs, shows node states on the canvas and se
   const approval = host.querySelector(".flows-approval")!;
   expect(approval.textContent).toContain("Dear gardener");
   expect(approval.textContent).toContain("/share/Report.xlsx · 123 字节");
-  expect(approval.querySelector("img")?.getAttribute("src")).toBe("data:image/png;base64,iVBORw==");
+  expect(approval.querySelector("img")?.getAttribute("src")).toBe("/api/tickets/1/approvals/00000000-0000-4000-8000-0000000000aa/images/0");
   const comment = approval.querySelector<HTMLTextAreaElement>("textarea")!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(comment, "Warmer, please.");
@@ -913,4 +913,17 @@ it("opts a single flow into sync and shows an offline request from the list", as
   const status = host.querySelector('.flows-sync-bar [role="status"]')?.textContent;
   expect(status).toContain(text("flows.sync.queued"));
   expect(status).toContain(text("flows.sync.offline", { peer: "NAS" }));
+});
+
+it("marks every flow that waits for approval, selected or not", async () => {
+  const fake = fakeApi();
+  fake.brain({ title: "Flow", graph: { nodes: [{ id: "start", kind: "trigger", title: "Start", trigger: { type: "manual" } }], edges: [] } });
+  const stored = await fake.api.flow(id);
+  if (!stored.ok) throw new Error(stored.error);
+  const ids = [1, 2, 3].map((index) => `00000000-0000-4000-8000-00000000000${index}`);
+  const flows = ids.map((flow, index) => ({ ...stored.value.flow, id: flow, title: `Flow ${index + 1}` }));
+  fake.api.all = () => Promise.resolve({ ok: true, value: { flows } });
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} api={fake.api} awaiting={new Set(ids.slice(0, 2))} />));
+  await settle();
+  expect([...host.querySelectorAll(".flows-item")].map((row) => row.textContent?.includes(text("flows.run.node.waiting")))).toEqual([true, true, false]);
 });

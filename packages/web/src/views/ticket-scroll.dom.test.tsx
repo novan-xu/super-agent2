@@ -2,7 +2,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDetail, receiveDetail, receiveDetailWork } from "../live/detail.js";
-import { ticket, workEvent } from "../live/fixtures.js";
+import { approvalCard, ticket, workEvent } from "../live/fixtures.js";
 import { TicketView, type TicketActions, type TicketOrigin } from "./TicketView.js";
 
 const actions: TicketActions = {
@@ -93,3 +93,14 @@ for (const origin of ["history", "tickets"] as const) {
     });
   });
 }
+
+it("names a waiting approval and leads to it", async () => {
+  const openApproval = vi.fn();
+  const waiting = approvalCard(1).ticket;
+  const detail = receiveDetail(openDetail(1), { ticket: waiting, moves: [], attempts: [], rounds: [], switches: [] });
+  await act(async () => root.render(<TicketView detail={detail} known={new Map()} actions={actions} origin="tickets" backHref="/tickets"
+    back={() => undefined} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} openApproval={openApproval} now={20_000} />));
+  expect(host.querySelector(".meta-row .status")?.textContent).toBe("等你审批");
+  await act(async () => host.querySelector<HTMLButtonElement>(".panel-approval")!.click());
+  expect(openApproval).toHaveBeenCalledExactlyOnceWith(approvalCard(1).key);
+});

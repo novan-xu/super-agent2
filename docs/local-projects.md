@@ -129,6 +129,7 @@ The worker maps historical files to `_archive` and moves explanations from scrip
 
 A valid plan reaches the hub as an `adoption.plan` event, and the topic gets a notice naming the ticket.
 The ticket page shows it as an approval card with the counts of moved, kept, rewritten and deleted files, the workstreams and sources, the deletions with their reasons and the full table of every file.
+等你 shows a shorter card with the summary, the counts and the workstreams, where the owner can also decide.
 Nothing in the folder changes before approval.
 `POST /api/tickets/<ticket>/adoption/<plan>` with `{ approved, comment? }`, or the `ticket_action` action `decide_adoption_plan`, decides the latest plan once.
 A rejection goes back to the worker with the comment, and it writes a new plan in the same way.

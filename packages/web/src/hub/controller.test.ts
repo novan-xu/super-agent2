@@ -1,8 +1,8 @@
-import type { CommandRecord, Conversation, ConversationList, OwnerEntry, Ticket, TicketHistory } from "@super-agent2/protocol";
+import type { CommandRecord, Conversation, ConversationList, FlowRun, OwnerEntry, Ticket, TicketHistory } from "@super-agent2/protocol";
 import { defaultPushCategorySettings } from "@super-agent2/protocol";
 import { describe, expect, it } from "vitest";
 import type { Answer, Failure, HubApi } from "./api.js";
-import { holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
+import { adoptionCard, approvalCard, holdCard, settingsSnapshot, startCard, ticket, workEvent } from "../live/fixtures.js";
 import { useOf } from "../live/waiting.js";
 import { PageController } from "./controller.js";
 import type { SocketEvents } from "./socket.js";
@@ -49,6 +49,7 @@ function api(overrides: Partial<HubApi> = {}): HubApi & { readonly calls: string
     stopTicket: (id) => answer(`stop ${id}`, { ticket: ticket(id, { state: "stopped", updatedAt: 99_000 }) }),
     reviewDecision: (id, decision, review) => answer(`review ${id} ${decision} ${review.verdict}`, { ticket: ticket(id, { updatedAt: 99_000 }) }),
     decideAdoption: (id, plan, decision) => answer(`adoption ${id} ${plan} ${decision.approved}`, { decision: { id: plan, approved: decision.approved } }),
+    decideFlowApproval: (id, approval, decision) => answer(`approval ${id} ${approval} ${decision.approved} ${decision.comment ?? ""}`.trim(), { run: {} as FlowRun }),
     answerStuck: (id, request) => answer(`answer ${id} ${JSON.stringify(request)}`, { ticket: ticket(id, { state: request.answer === "resume" ? "working" : "stopped", updatedAt: 99_000 }) }),
     reassignOptions: (ticket) => answer(`reassignOptions ${ticket}`, { machines: [], choice: null }),
     waiting: () => answer("waiting", { cards: [] }),
@@ -104,6 +105,22 @@ function controller(hub: HubApi, failures: Failure[] = []): PageController {
 }
 
 describe("PageController", () => {
+  it("sends an approval decision to its flow run or adoption and removes the answered card", async () => {
+    const hub = api();
+    const page = controller(hub);
+    const flow = approvalCard(4), adoption = adoptionCard(5);
+    page.store.dispatch({ type: "server", message: { type: "waiting", cards: [flow, adoption] } });
+    expect(await page.answerApproval(flow.key, true, "ignored")).toBe(true);
+    expect(page.store.getState().waiting.cards).toEqual([adoption]);
+    expect(await page.answerApproval(adoption.key, false, " Keep it. ")).toBe(true);
+    expect(page.store.getState().waiting.cards).toEqual([]);
+    expect(hub.calls).toEqual([`approval 4 ${flow.request.id} true`, `adoption 5 ${adoption.request.id} false`]);
+    const refused = controller(api({ decideFlowApproval: () => Promise.resolve({ ok: false, error: "conflict" }) }));
+    refused.store.dispatch({ type: "server", message: { type: "waiting", cards: [flow] } });
+    expect(await refused.answerApproval(flow.key, true, "")).toBe(false);
+    expect(useOf(refused.store.getState().waiting, flow.key).failure).toBe("conflict");
+  });
+
   it("preserves a live brain model update that arrives during a list refresh", async () => {
     const pending = Promise.withResolvers<Answer<ConversationList>>();
     const page = controller(api({ conversations: () => pending.promise }));

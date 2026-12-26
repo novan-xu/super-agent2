@@ -1,7 +1,6 @@
 import {
   type AdoptionDecision,
   adoptionDecisionText,
-  AdoptionPlanEvent,
   type AdoptionTarget,
   type GeneratedText,
   type LocalProject,
@@ -10,12 +9,12 @@ import {
   type LocalProjectTarget,
   localProjectAllows,
   openTicketStates,
-  parseAdoptionDecision,
   type Ticket,
   ticketReference,
   type WorkSender,
 } from "@super-agent2/protocol";
 import { z } from "zod";
+import { createApprovals } from "./approvals.js";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import type { LocalProjects } from "./local-projects.js";
@@ -32,8 +31,6 @@ const Row = z.object({
   created_at: z.number().int(),
 });
 type Row = z.infer<typeof Row>;
-
-const EventRow = z.object({ attempt: z.number().int(), event: z.string() });
 
 export class AdoptionRefused extends Error {
   constructor(message: string, readonly status: 404 | 409) {
@@ -83,12 +80,12 @@ export function adoptionTaskText(name: string, path: string, workstreams: readon
 
 export function createLocalProjectAdoptions(options: AdoptionOptions): LocalProjectAdoptions {
   const { connection } = options.database;
+  const approvals = createApprovals(options.database);
   const listeners = new Set<() => void>();
   const insert = connection.prepare("INSERT INTO local_project_adoptions (id, name, path, machines, ticket, adopted_at, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?)");
   const selectAll = connection.prepare("SELECT * FROM local_project_adoptions WHERE adopted_at IS NULL ORDER BY created_at");
   const selectTicket = connection.prepare("SELECT * FROM local_project_adoptions WHERE ticket = ?");
   const markAdopted = connection.prepare("UPDATE local_project_adoptions SET adopted_at = ? WHERE ticket = ? AND adopted_at IS NULL");
-  const selectEvents = connection.prepare("SELECT attempt, event FROM ticket_work_events WHERE ticket_id = ? AND json_extract(event, '$.kind') IN ('adoption.plan', 'message') ORDER BY attempt, seq");
 
   const changed = () => {
     for (const listener of listeners) {
@@ -169,24 +166,12 @@ export function createLocalProjectAdoptions(options: AdoptionOptions): LocalProj
       const found = options.tickets.get(ticket);
       if (row === undefined || found === undefined) throw new AdoptionRefused("There is no adoption with this ticket.", 404);
       if (found.state !== "working") throw new AdoptionRefused("The adoption ticket is not working, so no plan waits for a decision.", 409);
-      let latest: { readonly attempt: number; readonly id: string } | undefined;
-      const decided = new Set<string>();
-      for (const raw of selectEvents.all(ticket)) {
-        const { attempt, event } = EventRow.parse(raw);
-        const parsed: unknown = JSON.parse(event);
-        const proposal = AdoptionPlanEvent.safeParse(parsed);
-        if (proposal.success) {
-          latest = { attempt, id: proposal.data.id };
-          continue;
-        }
-        const text = typeof parsed === "object" && parsed !== null && Reflect.get(parsed, "from") === "owner" ? Reflect.get(parsed, "text") : undefined;
-        const answer = typeof text === "string" ? parseAdoptionDecision(text) : undefined;
-        if (answer !== undefined) decided.add(answer.id);
-      }
-      if (latest === undefined || latest.id !== plan) throw new AdoptionRefused("This plan is not the latest plan of the adoption.", 404);
-      if (decided.has(plan)) throw new AdoptionRefused("This plan was decided already.", 409);
+      const latest = approvals.latest(ticket);
+      if (latest === undefined || latest.approval.id !== plan) throw new AdoptionRefused("This plan is not the latest plan of the adoption.", 404);
+      if (latest.decided) throw new AdoptionRefused("This plan was decided already.", 409);
       const sent = options.message(ticket, adoptionDecisionText(plan, decision), "owner");
       if (!sent.ok) throw new AdoptionRefused("The decision could not be sent to the worker.", 409);
+      options.tickets.announce([ticket]);
       return { id: plan, approved: decision.approved };
     },
     subscribe: (listener) => {

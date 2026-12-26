@@ -500,6 +500,30 @@ async function showBoardCard(page: Page, selector: string): Promise<void> {
   await card.evaluate((element) => element.scrollIntoView({ block: "start", inline: "nearest" }));
 }
 
+const flowApproval = '[data-card^="approval:"]:has(.flows-approval-images)';
+
+async function showFlowApproval(page: Page): Promise<void> {
+  await showBoardCard(page, flowApproval);
+  await loadImages(page.locator(`${flowApproval} .flows-approval-images img`));
+}
+
+async function checkWaitingRows(page: Page, width: Width): Promise<void> {
+  const rows = page.locator(".board-need");
+  await rows.first().waitFor();
+  if (await rows.count() !== 3 || await rows.first().getAttribute("data-kind") !== "hold") throw new Error("The folded list does not start with the held command");
+  await page.locator(".board-toggle").click();
+  const kinds = await rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-kind")));
+  if (kinds.filter((kind) => kind === "approval").length !== 2) throw new Error(`Expected a flow and an adoption approval: ${kinds.join(", ")}`);
+  const drawer = width === "phone" ? await openPhoneDrawer(page) : undefined;
+  const badge = await page.locator(drawer ? `${phoneDrawer} a[href="/tickets"] .phone-drawer-badge` : '.side a[href="/tickets"] .rail-badge').textContent();
+  if (badge !== String(kinds.length)) throw new Error(`The menu shows ${badge} for ${kinds.length} waiting rows`);
+  if (drawer) {
+    await drawer.locator(".phone-drawer-close").click();
+    await drawer.waitFor({ state: "hidden" });
+  }
+  await page.locator(".board-toggle").click();
+}
+
 async function dragSelection(page: Page, width: Width, start: { x: number; y: number }, end: { x: number; y: number }, hold?: Locator) {
   if (width === "phone") {
     const touch = await page.context().newCDPSession(page);
@@ -768,9 +792,22 @@ const views = {
     ready: '[data-card^="hold:"]',
     targets: { "held command": '[data-card^="hold:"]', "hold actions": '[data-card^="hold:"] .card-actions' },
     prepare: async (page) => {
-      await page.locator('.board-need[data-kind="question"]').first().waitFor();
+      await page.locator('.board-need[data-kind="approval"]').first().waitFor();
       await showBoardCard(page, '[data-card^="hold:"]');
     },
+  },
+  "workbench-approval": {
+    route: { view: "tickets" },
+    ready: flowApproval,
+    targets: { "approval rows": '.board-need[data-kind="approval"]', "flow approval": flowApproval, "approval images": `${flowApproval} .flows-approval-images a`, "approval content link": `${flowApproval} .approval-content`, "approval actions": `${flowApproval} .card-actions .ui-button` },
+    prepare: showFlowApproval,
+  },
+  "approval-image": {
+    route: { view: "tickets" },
+    ready: flowApproval,
+    targets: {},
+    prepare: showFlowApproval,
+    after: (page) => showFile(page, page.locator(`${flowApproval} .flows-approval-images a`).first(), "image"),
   },
   "workbench-stuck": {
     route: { view: "tickets" },
@@ -956,6 +993,11 @@ const views = {
     targets: { "ticket title": ".dhead h2", "ticket timeline": ".timeline", "ticket actions": ".panel-actions button" },
     phone: { "ticket panel toggle": ".panel-toggle", "back link": ".dhead .back" },
     desktop: { "ticket popup": ".ticket-popup[open]", "ticket close": ".ticket-popup-close", "timeline navigation": ".ticket-jump button" },
+  },
+  "ticket-approval": {
+    route: ({ approval }) => ({ view: "ticket", ticket: approval }),
+    ready: ".panel-approval",
+    targets: { "ticket title": ".dhead h2", "ticket state": ".meta-row .status", "approval button": ".panel-approval" },
   },
   "ticket-reassign": {
     route: ({ blocked }) => ({ view: "ticket", ticket: blocked }),
@@ -2489,6 +2531,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && (name === "code" || name === "transfer" && phone)) await checkComposerKeyboard(page, phone);
     if (mode.kind === "check" && name === "workbench-canvas") {
+      await checkWaitingRows(page, width);
       await checkBatches(page, width);
       await checkTicketFilter(page, fixture);
       await checkBoardProjects(page);
@@ -2599,7 +2642,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         "preview filename": ".fv-header strong",
         "preview actions": ".fv-header button, .fv-header a",
       }));
-      if (mode.kind === "check" && issues.length === 0) await checkFilePreview(page, width, name as FileViewName, fixture);
+      if (mode.kind === "check" && issues.length === 0 && name !== "approval-image") await checkFilePreview(page, width, name as FileViewName, fixture);
     }
     if (mode.kind === "check" && name === "workbench-hold" && issues.length === 0) {
       const command = page.locator('[data-card^="hold:"]');

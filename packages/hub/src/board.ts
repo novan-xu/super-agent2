@@ -1,3 +1,4 @@
+import { text } from "@super-agent2/catalog";
 import { type BoardActivity, type BoardBatch, type BoardUpdate, type Ticket, unmetWaits } from "@super-agent2/protocol";
 import type { HubDatabase } from "./database.js";
 import type { TicketService } from "./tickets.js";
@@ -33,6 +34,7 @@ export function createBoard({ connection: db }: HubDatabase, tickets: TicketServ
   function update(ticket: Ticket) {
     if (ticket.stuck?.where) return ticket.stuck.where.zh;
     if (ticket.startBlock) return ticket.startBlock.zh;
+    if (ticket.approval) return text("flows.run.approvalPush", { node: ticket.approval.title ?? text("adoption.title") });
     if (ticket.state === "working") {
       const question = pending.get(ticket.id);
       if (question) return String(question["prompt"]);

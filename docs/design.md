@@ -1305,7 +1305,7 @@ Code tools that need GitHub issues or pull requests (`file_issue`, `open_ticket`
 代码 shows active local projects after the open repositories with a 本地 mark.
 
 The standard folder structure of a local project, its declaration files and the scaffold that creates it are specified in [local-projects.md](local-projects.md).
-A folder that already holds work is adopted instead of scaffolded: the runner takes an inventory with hashes, a worker drafts a migration plan the owner approves on the ticket page, and the runner carries it out, verifies every file against the inventory or restores the folder, as described in [its adoption section](local-projects.md#adoption).
+A folder that already holds work is adopted instead of scaffolded: the runner takes an inventory with hashes, a worker drafts a migration plan the owner approves in 等你 or on the ticket page, and the runner carries it out, verifies every file against the inventory or restores the folder, as described in [its adoption section](local-projects.md#adoption).
 A local project is one job with one folder per workstream, inputs and definitions in their owning workstream, and external sources registered by relative path.
 The runner reports the workstreams and sources it reads from each reachable project's declaration, and the hub shows them from that report rather than storing them, so the folder stays the source of truth.
 Every other ordinary first-level folder of the project is an implicit workstream that the runner reports beside the declared ones and that its first run declares, so the owner starts new work by creating a folder, as described in [implicit workstreams](local-projects.md#implicit-workstreams).
@@ -1452,7 +1452,9 @@ Artifacts live in `flow/<node>/` in the run folder: a file output is `<port>.<an
 After each agent step the runner checks every declared output against its kind and JSON Schema, and a missing or invalid output goes back to the worker with the port named.
 Script steps and checks run in the runner without an LLM, with each input and output path in `FLOW_INPUT_<PORT>` and `FLOW_OUTPUT_<PORT>` and parameters in `FLOW_PARAM_<NAME>`.
 A failing script fails the run, and a failing check sends its output back to the nearest agent step that produced what it checked, which runs again with every later node; the check itself never changes.
-An approval pauses the run, posts a notice in the flow's topic, sends a push notification, and shows the summary, the text inputs and up to four images of at most 512 KiB on the 流程 page.
+An approval pauses the run, posts a notice in the flow's topic, sends a push notification, and shows the summary, the text inputs and up to four images of at most 512 KiB in 等你 and on the 流程 page, where the owner can decide it.
+The 流程 menu entry counts the flows that wait, and each of them is marked 等待审批 in the list.
+An approval left undecided by an earlier attempt of the ticket no longer waits and can no longer be decided.
 The owner's approval or rejection travels to the worker as a recorded message, and a rejection with its comment goes back to the preceding agent step.
 Output nodes copy artifacts into the project for a local project, put text for the topic into the delivered text, and deliver other artifacts as files to 传输 with the run's result.
 A successful run posts in the flow's topic only the text and files its `topic` outputs received, and posts nothing there when it has none.
@@ -1674,7 +1676,8 @@ Proper nouns and technical terms may stay as they are.
   Used-up allowances, rate limits, balances, and program updates do not cause notices.
   Provider events carry a category when known; older events without one use their reason text for compatibility.
 
-What waits for the owner (a held operation, a stopped ticket, a question, a chain to start) shows in 工作台's 等你 and is sent as a push notification from the web page.
+What waits for the owner (a held operation, a question, a flow or adoption approval, a stopped ticket, a chain to start) shows in 工作台's 等你.
+Each of these except an adoption approval is also sent as a push notification from the web page.
 There is no Lark channel.
 The notification for a held operation names where it runs and the command, cut visibly when it is too long for a push message, and never its environment.
 The outcome notice for a held command from a brain turn goes to the topic that issued it, and a command without a topic keeps going to the System topic.
@@ -1872,7 +1875,11 @@ Both start actions submit the displayed fingerprints and report a conflict if th
   The picker creates a blank topic in the current scope without starting a brain turn.
   Topics can be renamed, merged or archived from the picker or the topic view.
 - 工单 follows the [desktop](ui/batch-board/concept-E-desktop.png) and [phone](ui/batch-board/concept-E-phone.png) designs for the global overview.
-  等你 counts questions, stuck work, failed checks, starts and command confirmations across every project even when the work below is filtered.
+  等你 lists command confirmations, questions, flow and adoption approvals, stuck work, failed checks and starts across every project even when the work below is filtered.
+  Command confirmations come first, then questions and approvals with the newest first, then stuck work and failed checks, then starts.
+  The folded list shows the first three rows, and the number in the menu is the number of rows in the full list.
+  An approval row opens a card with the content, a link to the full view, 批准 and 退回, and an image on it opens in the file viewer.
+  A ticket whose run waits for an approval reads 等你审批 on its card and its page, with a button that leads to the approval.
   Each pending batch has one start prompt with the existing choice dialog and its included lanes.
   当前批次 lists repository batches with their number, urgency, stage, lane counts and one progress segment per issue integrated into the batch branch.
   A wide board shows the selected batch on the right, while a phone or narrow pane expands its lanes under the tapped row.

@@ -815,7 +815,10 @@ button.flow-chip:hover, button.flow-port-name:hover, .flow-add-port:hover, .flow
 .flows-approval { display: grid; gap: var(--space-2); min-width: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); }
 .flows-approval h3 { margin: 0; font-size: var(--text-base); }
 .flows-approval-summary { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; font-size: var(--text-sm); }
-.flows-approval-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.flows-approval-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 6px; }
+.flows-approval-images a { display: block; max-width: 420px; cursor: zoom-in; }
+.approval-content { justify-self: start; display: inline-flex; align-items: center; gap: 4px; }
+.panel-approval { justify-self: start; }
 .flows-approval-images img { display: block; width: 100%; height: auto; border-radius: 6px; }
 .adoption-card { display: grid; gap: var(--space-2); min-width: 0; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 10px; background: var(--warn-soft); }
 .adoption-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-width: 0; }

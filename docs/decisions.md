@@ -5932,3 +5932,20 @@ Assuming a valid account from the installed executable could route a job to a si
   The composer's own width covers phones and panes with one rule, and staying in two rows avoids flipping back and forth at the wrap point.
 - **Other options** — An icon-only pill or a model choice in the conversation header would hide the current model.
   Returning to one row as soon as the text fits again would move the controls while the owner edits.
+
+## 2026-12-25 — Approvals wait in 等你, and one function decides its rows (#801)
+
+- **Chosen** — A flow approval and an adoption approval are `approval` cards in the waiting list, decided from 等你 through the routes the 流程 page and the ticket page already use.
+  One hub function decides whether an approval is pending, for the ticket, the card and both decisions, and an approval left by an earlier attempt is no longer pending.
+  One web function builds the rows of 等你, and the menu number is the length of its result.
+  The rows are ordered by kind: held commands, questions and approvals with the newest first, stuck work and failed checks, then starts.
+  The hub serves approval images at `/api/tickets/<ticket>/approvals/<id>/images/<index>`, and the pages open them in the file viewer.
+  On a ticket page the 去审批 button opens a flow's row in 等你, and scrolls to the migration plan that is already on the page for an adoption.
+  An adoption approval sends no push notification, as before.
+- **Why** — An approval stopped a run while 等你 showed nothing, and the menu counted other things than the list did.
+  A held command could be folded away behind a question, a stuck ticket and a start.
+  The viewer keeps its files in the browser history and in a link, so it needs an address rather than the image data, and the waiting list stays small without the data.
+  The runner starts a new attempt without the old approval, so a decision on it would reach nobody.
+- **Other options** — Showing the first row of each kind before the rest, as before, hides a second held command.
+  Letting the viewer accept image data would put megabytes into the browser history.
+  A new push for adoption approvals is a separate change.

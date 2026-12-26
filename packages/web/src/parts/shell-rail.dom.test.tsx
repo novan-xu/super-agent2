@@ -38,7 +38,7 @@ it("opens and dismisses the phone drawer and carries pending counts into navigat
     await act(async () => root.render(<Shell phone route={{ view: "tickets" }} navigate={navigate}
       destinationOf={(view) => view === "code" || view === "daily" || view === "conversations" ? { view, conversation: null }
         : view === "tickets" ? { view } : view === "flows" ? { view } : { view }}
-      hrefOf={(view) => `/${view}`} fill={false} toast={null} waiting={3} settingsCount={2}
+      hrefOf={(view) => `/${view}`} fill={false} toast={null} waiting={3} flowsWaiting={1} settingsCount={2}
       peers={[{ name: "mini", online: true }]} />));
     const menu = host.querySelector<HTMLButtonElement>(".phone-menu-button")!;
     const drawer = host.querySelector<HTMLDialogElement>(".phone-drawer")!;
@@ -47,6 +47,7 @@ it("opens and dismisses the phone drawer and carries pending counts into navigat
     expect(menu.getAttribute("aria-label")).toBe("主导航 5");
     expect(menu.querySelector(".phone-menu-dot")).not.toBeNull();
     expect(drawer.querySelector('a[href="/tickets"][aria-current="page"] .phone-drawer-badge')?.textContent).toBe("3");
+    expect(drawer.querySelector('a[href="/flows"] .phone-drawer-badge')?.textContent).toBe("1");
     expect(settings.querySelector(".phone-drawer-badge")?.textContent).toBe("2");
     expect(drawer.querySelector('a[href="/remote/mini/"]')).not.toBeNull();
     const open = async () => {

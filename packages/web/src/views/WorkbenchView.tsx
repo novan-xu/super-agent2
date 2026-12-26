@@ -19,6 +19,7 @@ export interface CardActions {
   start(keys: readonly string[], fingerprints?: Readonly<Record<string, string>>): void;
   choose(key: string, change: ChoiceChange): void;
   answerStuck(key: string, answer: StuckAnswer, words: string): void;
+  readonly answerApproval: (key: string, approved: boolean, comment: string) => void;
 }
 
 export interface WorkbenchViewProps {

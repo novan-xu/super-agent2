@@ -1,5 +1,5 @@
 import { text } from "@super-agent2/catalog";
-import { isDoneTicket, isOpenTicket, batchArrangement, type BoardUpdate, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { isDoneTicket, isOpenTicket, batchArrangement, type BoardBatch, type BoardUpdate, chineseOf, type Conversation, type StartCard as StartData, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { canvasOf } from "../live/canvas.js";
 import { BatchDetail, BatchRow, PastBatch, batchName, laneName } from "./BatchBoard.js";
@@ -9,9 +9,13 @@ import { canStartCard } from "../live/choice.js";
 import { ticketPhase } from "../live/phase.js";
 import { isWorkbenchHistoryTicket } from "../live/tickets.js";
 import { type WaitingState, useOf } from "../live/waiting.js";
+import { type WaitingRow, waitingRows } from "../live/waiting-rows.js";
+import { openTickets } from "../live/repository-summary.js";
+import { pagePath } from "../parts/app-path.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
+import { ApprovalCard } from "./ApprovalCard.js";
 import { HoldCard } from "./HoldCard.js";
 import { QuestionCard } from "./QuestionCard.js";
 import { StartCard } from "./StartCard.js";
@@ -36,6 +40,7 @@ export interface CanvasWorkbenchProps {
   readonly projects?: readonly ProjectItem[];
   readonly selectRepository?: (repository: string | null | undefined) => void;
   readonly openTicket: (ticket: Pick<Ticket, "id">, detail: boolean) => void;
+  readonly openFlow?: (flow: string) => void;
   readonly selected?: number | undefined;
   readonly openLinked?: (ticket: number) => void;
   readonly ticketHref: (ticket: number) => string;
@@ -43,6 +48,14 @@ export interface CanvasWorkbenchProps {
   readonly focused: (repository: string | null | undefined, ticket?: number) => void;
   readonly rearrange: () => Promise<boolean>;
   readonly rearranging: boolean;
+}
+
+interface Need {
+  readonly title: string;
+  readonly note: string;
+  readonly action: string;
+  readonly form?: ReactNode;
+  readonly execute?: (source: HTMLElement) => void;
 }
 
 function belongs(repository: string | null | undefined, value: string | null): boolean {
@@ -59,11 +72,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   const source = useRef<HTMLElement | null>(null);
   const starts = useMemo(() => new Map(waiting.cards.flatMap((card) => card.kind === "start" ? [[card.ticket.id, card] as const] : [])), [waiting.cards]);
   const stuck = useMemo(() => new Map(waiting.cards.flatMap((card) => card.kind === "stuck" ? [[card.ticket.id, card] as const] : [])), [waiting.cards]);
-  const all = useMemo(() => {
-    const map = new Map(tickets.map((ticket) => [ticket.id, ticket]));
-    for (const card of waiting.cards) if (card.kind !== "hold") map.set(card.ticket.id, card.ticket);
-    return [...map.values()];
-  }, [tickets, waiting.cards]);
+  const all = useMemo(() => openTickets(tickets, waiting), [tickets, waiting]);
   const [wide, setWide] = useState(false);
   const [chosen, choose] = useState<string>();
   const [expanded, expand] = useState(false);
@@ -99,7 +108,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
       }
       return;
     }
-    if (card?.kind === "hold") {
+    if (card?.kind === "hold" || card?.kind === "approval") {
       setHighlighted(card.key);
       focused(undefined);
     } else if (card?.kind === "start") {
@@ -129,9 +138,6 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
     if (element instanceof HTMLElement) centerIn(element, canvasElement.current);
   }, [answering]);
   const startable = waiting.cards.filter((card): card is StartData => card.kind === "start" && belongs(repository, ticketProject(card.ticket)) && canStartCard(card));
-  const questionCards = (props.topics ?? [])
-    .flatMap((topic) => (topic.pendingQuestions ?? []).flatMap((entry) =>
-      entry.answer === null && !submittedQuestions.has(entry.id) ? [{ entry, topic }] : []));
   const start = (cards: readonly StartData[]) => actions.start(cards.map((card) => card.key), Object.fromEntries(cards.map((card) => [card.key, card.fingerprint])));
   const activeStart = popup === null ? undefined : starts.get(popup);
   const later = activeStart === undefined ? [] : batchArrangement(activeStart.ticket.id, [...starts.values()].map((card) => card.ticket))
@@ -154,52 +160,50 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
   };
   const work = (items: typeof chains) => <BoardWork work={props.board?.work} chains={items} starts={starts} selected={selected}
     select={(ticket) => openTicket(ticket, true)} openStart={openStart} ticketHref={props.ticketHref} openLinked={props.openLinked} />;
-  const needs: { key: string; title: string; note: string; action: string; kind: string; form?: ReactNode; execute?: (source: HTMLElement) => void }[] = [];
-  for (const { entry, topic } of questionCards) {
-    needs.push({ key: `question:${entry.id}`, title: topic.title, note: entry.questions[0]!.prompt, kind: "question", action: text("board.answer"),
-      form: <QuestionCard entry={entry} board focused={highlighted === `question:${entry.id}`}
-        topic={<a className="wb-question-topic" href={props.topicHref?.(topic.id)} onClick={(event) => followLink(event, () => props.openTopic?.(topic.id))}>
-          <Icon name="chat" />{topic.title}
-        </a>} onSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))} /> });
-  }
-  for (const card of stuck.values()) {
-    const batch = batches.find((item) => item.code === (card.ticket.lane?.batch ?? card.ticket.closingBatch?.code));
-    const reason = card.ticket.stuck?.where?.zh ?? card.ticket.title.zh;
-    needs.push({ key: card.key, kind: "stuck", action: text("board.resolve"),
-      title: batch ? `${label(batch.repository)} · ${batchName(batch)}` : card.ticket.title.zh,
-      note: batch && card.ticket.lane ? `${laneName(batch, card.ticket.id)} · ${reason}` : reason,
-      form: <StuckCard card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key}
-        href={props.ticketHref(card.ticket.id)} open={() => openTicket(card.ticket, true)} answer={(answer, words) => actions.answerStuck(card.key, answer, words)} /> });
-  }
-  for (const ticket of all) {
-    if (!stuck.has(ticket.id) && (ticket.state === "stuck" || ticketPhase(ticket) === "verifyFailed" || ticketPhase(ticket) === "conflicted")) {
-      needs.push({ key: `check:${ticket.id}`, kind: "stuck", title: ticket.title.zh, note: ticket.stuck?.where?.zh ?? text(`ticket.phase.${ticketPhase(ticket)}`),
-        action: text("board.resolve"), execute: () => openTicket(ticket, true) });
+  const rows = waitingRows({ waiting, tickets, topics: props.topics, batches, submitted: submittedQuestions });
+  const batchTitle = (batch: BoardBatch) => `${label(batch.repository)} · ${batchName(batch)}`;
+  const needOf = (row: WaitingRow): Need => {
+    switch (row.kind) {
+      case "hold":
+        return { title: row.card.hold.description, note: row.card.command.target, action: text("hold.confirm"),
+          form: <HoldCard card={row.card} use={useOf(waiting, row.key)} focused={highlighted === row.key} answer={(verdict) => actions.answer(row.key, verdict)} /> };
+      case "approval": {
+        const { ticket, request } = row.card;
+        const flow = request.type === "flow" ? request.flow : undefined;
+        return { title: ticket.title.zh, note: request.type === "flow" ? request.title : request.summary.zh, action: text("board.review"),
+          form: <ApprovalCard card={row.card} use={useOf(waiting, row.key)} focused={highlighted === row.key}
+            href={flow === undefined ? props.ticketHref(ticket.id) : pagePath({ view: "flows", flow })}
+            open={() => flow === undefined ? openTicket(ticket, true) : props.openFlow?.(flow)}
+            answer={(approved, comment) => actions.answerApproval(row.key, approved, comment)} /> };
+      }
+      case "question": {
+        const { entry, topic } = row;
+        return { title: topic.title, note: entry.questions[0]!.prompt, action: text("board.answer"),
+          form: <QuestionCard entry={entry} board focused={highlighted === row.key}
+            topic={<a className="wb-question-topic" href={props.topicHref?.(topic.id)} onClick={(event) => followLink(event, () => props.openTopic?.(topic.id))}>
+              <Icon name="chat" />{topic.title}
+            </a>} onSubmitted={(id) => setSubmittedQuestions((current) => new Set(current).add(id))} /> };
+      }
+      case "stuck": {
+        const { card, batch } = row;
+        const reason = card.ticket.stuck?.where?.zh ?? card.ticket.title.zh;
+        return { action: text("board.resolve"), title: batch ? batchTitle(batch) : card.ticket.title.zh,
+          note: batch && card.ticket.lane ? `${laneName(batch, card.ticket.id)} · ${reason}` : reason,
+          form: <StuckCard card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key}
+            href={props.ticketHref(card.ticket.id)} open={() => openTicket(card.ticket, true)} answer={(answer, words) => actions.answerStuck(card.key, answer, words)} /> };
+      }
+      case "check":
+        return { title: row.ticket.title.zh, note: row.ticket.stuck?.where?.zh ?? text(`ticket.phase.${ticketPhase(row.ticket)}`),
+          action: text("board.resolve"), execute: () => openTicket(row.ticket, true) };
+      case "batch":
+        return { title: batchTitle(row.batch), note: text("board.blocked"), action: text("board.resolve"),
+          execute: () => openTicket({ id: row.batch.deployment ?? row.batch.closer ?? row.batch.lanes[0]!.id }, true) };
+      case "start":
+        return { title: row.batch ? batchTitle(row.batch) : row.card.ticket.title.zh, note: row.batch?.title ?? label(ticketProject(row.card.ticket)),
+          action: text("chains.start"), execute: (source) => openStart(row.card, source) };
     }
-  }
-  for (const batch of batches) {
-    if (!batch.blocked || batch.finished) continue;
-    const ids = [batch.closer, batch.deployment, ...batch.lanes.map((lane) => lane.id)];
-    if (all.some((ticket) => ids.includes(ticket.id) && (ticket.state === "stuck" || ticketPhase(ticket) === "verifyFailed" || ticketPhase(ticket) === "conflicted"))) continue;
-    const id = batch.deployment ?? batch.closer ?? batch.lanes[0]!.id;
-    needs.push({ key: `batch:${batch.code}`, kind: "stuck", title: `${label(batch.repository)} · ${batchName(batch)}`,
-      note: text("board.blocked"), action: text("board.resolve"), execute: () => openTicket({ id }, true) });
-  }
-  const pending = new Set<string>();
-  for (const card of [...starts.values()].sort((a, b) => Number(!!b.ticket.lane) - Number(!!a.ticket.lane))) {
-    const code = card.ticket.lane?.batch;
-    if (!card.startable || (code && pending.has(code))) continue;
-    const batch = batches.find((item) => item.code === code);
-    if (code) pending.add(code);
-    needs.push({ key: card.key, kind: "start", title: batch ? `${label(batch.repository)} · ${batchName(batch)}` : card.ticket.title.zh,
-      note: batch?.title ?? label(ticketProject(card.ticket)), action: text("chains.start"), execute: (source) => openStart(card, source) });
-  }
-  for (const card of waiting.cards) {
-    if (card.kind === "hold") needs.push({ key: card.key, kind: "hold", title: card.hold.description, note: card.command.target, action: text("hold.confirm"),
-      form: <HoldCard card={card} use={useOf(waiting, card.key)} focused={highlighted === card.key} answer={(verdict) => actions.answer(card.key, verdict)} /> });
-  }
-  const lead = ["question", "stuck", "start", "hold"].flatMap((kind) => needs.find((need) => need.kind === kind) ?? []);
-  const orderedNeeds = [...lead, ...needs.filter((need) => !lead.includes(need))];
+  };
+  const needs = rows.map((row) => ({ key: row.key, kind: row.kind === "check" || row.kind === "batch" ? "stuck" : row.kind, ...needOf(row) }));
   const toggleHistory = () => {
     if (!history.current) return;
     history.current.open = !history.current.open;
@@ -224,7 +228,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
         {needs.length > 3 && <button className="board-toggle" aria-expanded={expanded} type="button" onClick={() => { expand(!expanded); if (expanded) answer(null); }}>{text(expanded ? "board.collapse" : "board.expand")}<Icon name="down" /></button>}
       </div>
       <div className="board-needs">
-        {orderedNeeds.slice(0, expanded ? undefined : 3).map((need) => <button key={need.key} type="button" className="board-need" data-kind={need.kind} data-key={need.key}
+        {needs.slice(0, expanded ? undefined : 3).map((need) => <button key={need.key} type="button" className="board-need" data-kind={need.kind} data-key={need.key}
           aria-expanded={need.form ? answering === need.key : undefined}
           onClick={(event) => need.execute ? need.execute(event.currentTarget) : answer(answering === need.key ? null : need.key)}>
           <strong className="board-cut" title={need.title}>{need.title}</strong>
@@ -254,7 +258,7 @@ export function CanvasWorkbench(props: CanvasWorkbenchProps) {
               </button>)}
                 {ordered.map((ticket) => <Files key={ticket.id} ticket={ticket} work={props.board?.work.find((item) => item.id === ticket.id)} />)}
               </div>
-              <b data-state={now.state}>{now.state === "working" ? text("board.stage.running") : text(`ticket.phase.${ticketPhase(now)}`)}</b>
+              <b data-state={now.state}>{now.state === "working" && now.approval === undefined ? text("board.stage.running") : text(`ticket.phase.${ticketPhase(now)}`)}</b>
             </div>;
           })}
         </section>)}

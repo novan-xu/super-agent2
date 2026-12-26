@@ -9,6 +9,7 @@ export const ticketPhases = [
   "starting",
   "queued",
   "providerWaiting",
+  "approval",
   "preparing",
   "running",
   "unreachable",
@@ -35,6 +36,7 @@ export const phaseLooks: Readonly<Record<TicketPhase, { readonly tone: Tone; rea
   starting: { tone: "mute", live: false },
   queued: { tone: "mute", live: false },
   providerWaiting: { tone: "warn", live: false },
+  approval: { tone: "warn", live: false },
   preparing: { tone: "ok", live: true },
   running: { tone: "ok", live: true },
   unreachable: { tone: "warn", live: false },
@@ -64,6 +66,7 @@ export function ticketPhase(ticket: Ticket): TicketPhase {
     case "stopped":
       return ticket.state;
     case "working": {
+      if (ticket.approval !== undefined) return "approval";
       const work = ticket.work;
       if (ticket.beginFailure !== null && work === null) {
         return "beginFailed";

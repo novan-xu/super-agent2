@@ -493,8 +493,16 @@ describe("flow runs", () => {
       show(run.ticket, 1, { kind: "flow.node", node, state, ...(node === "draft" && state === "done" ? { outputs: { draft: "Hello" } } : {}) });
     }
     const approval = "00000000-0000-4000-8000-0000000000aa";
-    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [] });
+    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "letter.png", data: `data:image/png;base64,${Buffer.from("letter").toString("base64")}` }] });
     stop();
+    expect(hub.tickets.get(run.ticket)?.approval).toEqual({ kind: "flow", id: approval, title: "Review" });
+    const waiting = ((await (await call("GET", "/api/waiting")).json()) as { cards: unknown[] }).cards;
+    expect(waiting).toEqual([expect.objectContaining({ kind: "approval", key: `approval:${approval}`, request: {
+      type: "flow", id: approval, flow, title: "Review", summary: "Read it.\n\ndraft:\nDear gardener", images: [{ name: "letter.png", mediaType: "image/png", size: 6 }],
+    } })]);
+    const image = await call("GET", `/api/tickets/${run.ticket}/approvals/${approval}/images/0`);
+    expect([image.status, image.headers.get("content-type"), await image.text()]).toEqual([200, "image/png", "letter"]);
+    expect((await call("GET", `/api/tickets/${run.ticket}/approvals/${approval}/images/1`)).status).toBe(404);
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((id) => id === flow)).toBe(true);
     const listed = ((await (await call("GET", `/api/flows/${flow}/runs`)).json()) as { runs: FlowRun[] }).runs;
@@ -509,6 +517,25 @@ describe("flow runs", () => {
     expect(decided.status).toBe(200);
     expect(((await decided.json()) as { run: FlowRun }).run.approval).toMatchObject({ decision: "rejected", comment: "Make it warmer." });
     expect(sent.filter((message) => message.type === "work.message").map((message) => message.type === "work.message" ? message.text : "")).toEqual([`[flow-approval ${approval}] rejected: Make it warmer.`]);
+    expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${approval}`, { approved: true })).status).toBe(409);
+    expect(hub.tickets.get(run.ticket)).toMatchObject({ state: "working" });
+    expect(hub.tickets.get(run.ticket)?.approval).toBeUndefined();
+    expect(hub.waiting.cards()).toEqual([]);
+  });
+
+  it("drops an approval that a later attempt no longer waits for", async () => {
+    const flow = confirmedFlow();
+    const { show } = connectRunner();
+    const run = await startRun(flow);
+    tickWork();
+    const approval = "00000000-0000-4000-8000-0000000000ac";
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
+    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.", images: [] });
+    expect(hub.waiting.cards().map(({ key }) => key)).toEqual([`approval:${approval}`]);
+    hub.database.connection.prepare("INSERT INTO ticket_attempts (ticket_id, attempt, machine, engine, model, effort, state, created_at) VALUES (?, 2, 'mac', 'codex', 'model', 'low', 'running', 0)").run(run.ticket);
+    expect(hub.waiting.cards()).toEqual([]);
+    expect(hub.flowRuns.run(run.ticket)?.approval).toBeNull();
     expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${approval}`, { approved: true })).status).toBe(409);
   });
 

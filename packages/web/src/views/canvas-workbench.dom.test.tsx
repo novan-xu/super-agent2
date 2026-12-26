@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { hubApi } from "../hub/api.js";
-import { startCard, ticket, workStatus } from "../live/fixtures.js";
+import { adoptionCard, approvalCard, startCard, ticket, workStatus } from "../live/fixtures.js";
+import { FilePreviewProvider } from "../parts/FilePreview.js";
 import { initialWaiting } from "../live/waiting.js";
 import { CanvasWorkbench, type CanvasWorkbenchProps } from "./CanvasWorkbench.js";
 
@@ -12,7 +13,7 @@ const first = ticket(1, { repository: "org/one", state: "working", work: workSta
 const second = ticket(2, { repository: "org/one", waits: [{ ticket: 1, deployment: false, waived: false }], waitsFor: [1] });
 const props: CanvasWorkbenchProps = {
   tickets: [first, second], waiting: { ...initialWaiting, known: true },
-  actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop }, repository: undefined,
+  actions: { stop: async () => true, answer: noop, start: noop, choose: noop, answerStuck: noop, answerApproval: noop }, repository: undefined,
   openTicket: noop, ticketHref: (id) => `/tickets/${id}`,
   focus: null, focused: noop, rearrange: async () => true, rearranging: false,
 };
@@ -145,6 +146,38 @@ describe("workbench questions", () => {
     expect(host.querySelector<HTMLButtonElement>(".wb-question .question-prompt-footer button.ui-button-variant-default")?.disabled).toBe(false);
     await render({ ...topic, pendingQuestions: [] });
     expect(host.querySelector(".wb-owner")).toBeNull();
+  });
+});
+
+describe("workbench approvals", () => {
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".wb-holds > div:not([hidden]) button")].find((entry) => entry.textContent === label)!;
+
+  it("decides a flow approval in the list and opens its images in the viewer", async () => {
+    const card = approvalCard(4, { images: 2 });
+    const answerApproval = vi.fn(), openFlow = vi.fn(), preview = vi.fn();
+    await act(async () => root.render(<FilePreviewProvider open={preview}><CanvasWorkbench {...props} tickets={[card.ticket]} waiting={{ ...initialWaiting, known: true, cards: [card] }}
+      openFlow={openFlow} actions={{ ...props.actions, answerApproval }} /></FilePreviewProvider>));
+    expect(host.querySelector(".wb-card-meta")?.textContent).toContain("等你审批");
+    await act(async () => host.querySelector<HTMLButtonElement>('.board-need[data-kind="approval"]')!.click());
+    await act(async () => host.querySelectorAll<HTMLAnchorElement>(".flows-approval-images a")[1]!.click());
+    expect(preview).toHaveBeenCalledWith([1, 2].map((index) => ({ name: `chart-${index}.png`, size: 10, mime: "image/png", url: `/api/tickets/4/approvals/${card.request.id}/images/${index - 1}` })), 1);
+    await act(async () => host.querySelector<HTMLAnchorElement>(".approval-content")!.click());
+    expect(openFlow).toHaveBeenCalledWith("00000000-0000-4000-8000-00000000f10e");
+    await act(async () => button("批准").click());
+    expect(answerApproval).toHaveBeenLastCalledWith(card.key, true, "");
+  });
+
+  it("decides an adoption approval in the list and links to the full plan", async () => {
+    const card = adoptionCard(5);
+    const answerApproval = vi.fn(), openTicket = vi.fn();
+    await act(async () => root.render(<CanvasWorkbench {...props} tickets={[]} waiting={{ ...initialWaiting, known: true, cards: [card] }}
+      openTicket={openTicket} actions={{ ...props.actions, answerApproval }} />));
+    await act(async () => host.querySelector<HTMLButtonElement>(".board-need")!.click());
+    expect(host.querySelector(".adoption-counts")?.textContent).toContain("删除 1 个");
+    await act(async () => host.querySelector<HTMLAnchorElement>(".approval-content")!.click());
+    expect(openTicket).toHaveBeenCalledWith(card.ticket, true);
+    await act(async () => button("退回").click());
+    expect(answerApproval).toHaveBeenLastCalledWith(card.key, false, "");
   });
 });
 

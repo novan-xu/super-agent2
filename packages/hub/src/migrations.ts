@@ -2117,6 +2117,11 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 119, sql: "ALTER TABLE conversations ADD COLUMN brain_choice TEXT;" },
+  {
+    version: 120,
+    sql: `CREATE INDEX ticket_work_events_by_approval ON ticket_work_events (ticket_id, id)
+      WHERE json_extract(event, '$.kind') IN ('flow.approval', 'adoption.plan');`,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

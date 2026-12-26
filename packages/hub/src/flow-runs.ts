@@ -23,6 +23,7 @@ import {
 } from "@super-agent2/protocol";
 import { text } from "@super-agent2/catalog";
 import { z } from "zod";
+import { createApprovals } from "./approvals.js";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused, type Flows } from "./flows.js";
@@ -81,6 +82,7 @@ const endedStepCharacters = 500;
 
 export function createFlowRuns({ database, clock, flows, tickets, machines, message, history, modules }: FlowRunOptions): FlowRuns {
   const { connection } = database;
+  const approvals = createApprovals(database);
   const insert = connection.prepare("INSERT INTO flow_runs (ticket, flow, revision, inputs, resume_of, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const selectRun = connection.prepare("SELECT * FROM flow_runs WHERE ticket = ?");
   const activeRows = `FROM flow_runs r JOIN tickets t ON t.id = r.ticket
@@ -150,7 +152,9 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
     let approval: FlowRunApproval | null = null;
     if (view.approval !== undefined) {
       const decision = DecisionRow.optional().parse(selectDecision.get(view.approval.id));
-      approval = { ...view.approval, decision: decision === undefined ? null : decision.approved === 1 ? "approved" : "rejected", comment: decision?.comment ?? null };
+      if (decision !== undefined || approvals.latest(row.ticket) !== undefined) {
+        approval = { ...view.approval, decision: decision === undefined ? null : decision.approved === 1 ? "approved" : "rejected", comment: decision?.comment ?? null };
+      }
     }
     return {
       ticket: row.ticket,
@@ -167,8 +171,6 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       resumable: ticket.state === "stopped" && resumedBy.get(row.ticket) === undefined,
     };
   };
-
-  const pendingApproval = (run: FlowRun) => run.approval !== null && run.approval.decision === null && run.nodes[run.approval.node] === "waiting" && run.state === "working";
 
   return {
     start: (flow, given, resumeOf) => tickets.change((writes) => {
@@ -289,11 +291,12 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       const row = rowOf(ticket);
       const run = row === undefined ? undefined : runOf(row);
       if (run === undefined) throw new FlowRefused("There is no such run.", "not_found");
-      if (run.approval?.id !== approval || !pendingApproval(run)) throw new FlowRefused("This approval is no longer waiting.", "conflict");
+      if (run.state !== "working" || approvals.pending(ticket)?.id !== approval) throw new FlowRefused("This approval is no longer waiting.", "conflict");
       const sent = message(ticket, flowApprovalText(approval, decision));
       if (!sent.ok) throw new FlowRefused(sent.reason, "conflict");
       insertDecision.run(approval, ticket, decision.approved ? 1 : 0, decision.comment ?? null, clock.now());
       flows.announce(run.flow);
+      tickets.announce([ticket]);
       return runOf(row!)!;
     },
   };

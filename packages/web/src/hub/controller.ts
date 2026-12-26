@@ -642,6 +642,24 @@ export class PageController {
     return true;
   }
 
+  async answerApproval(key: string, approved: boolean, comment: string): Promise<boolean> {
+    const waiting = this.store.getState().waiting;
+    const card = cardOf(waiting, key);
+    if (card === undefined || card.kind !== "approval" || !canAnswer(waiting, key)) {
+      return false;
+    }
+    this.store.dispatch({ type: "waiting", action: { type: "sending", key, verdict: approved ? "approve" : "return" } });
+    const trimmed = comment.trim();
+    const send = card.request.type === "flow" ? this.options.api.decideFlowApproval : this.options.api.decideAdoption;
+    const answer = await send(card.ticket.id, card.request.id, { approved, ...(approved || trimmed === "" ? {} : { comment: trimmed }) });
+    if (!answer.ok) {
+      this.store.dispatch({ type: "waiting", action: { type: "failed", key, failure: answer.error } });
+      return false;
+    }
+    this.store.dispatch({ type: "waiting", action: { type: "answered", key } });
+    return true;
+  }
+
   async answerStuck(key: string, verdict: StuckAnswer, words: string): Promise<boolean> {
     const waiting = this.store.getState().waiting;
     const card = cardOf(waiting, key);

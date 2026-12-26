@@ -2,6 +2,7 @@ import {
   AttachmentUpload,
   attachmentsPath,
   ticketFileResource,
+  approvalImageResource,
   type ChainStartItem,
   type ChoiceChange,
   CommandResponse,
@@ -223,6 +224,7 @@ export const hubApi = {
   addRepositoryProject: (request: RepositoryProject) => call("/api/repositories", RepositoryProjectAdded, request),
   createLocalProject: (request: LocalProjectCreate) => call("/api/local-projects", LocalProjectCreateReply, request),
   decideAdoption: (ticket: number, plan: string, decision: AdoptionDecision) => call(`/api/tickets/${ticket}/adoption/${plan}`, AdoptionDecided, decision),
+  decideFlowApproval: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(`/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`, z.object({ run: FlowRun }), decision),
   setFlowPinned: (project: FlowPinChange["project"], pinned: boolean) => call("/api/flows/pin", SettingsSnapshot, { project, pinned }),
   setFlowOrder: (projects: FlowOrderChange["projects"]) => call("/api/flows/order", SettingsSnapshot, { projects }),
   setAlias: (repository: string, alias: string | null) => call("/api/repositories/alias", SettingsSnapshot, { repository, alias }),
@@ -261,7 +263,7 @@ export const flowApi = {
   exportHref: (id: string, revision: number) => appPath(`${flowPath(id)}/revisions/${revision}/export`),
   runs: (id: string) => call(`${flowPath(id)}/runs`, FlowRunList),
   startRun: (id: string, inputs: FlowRunInputs) => call(`${flowPath(id)}/runs`, z.object({ run: FlowRun.nullable() }), { inputs }),
-  decide: (ticket: number, approval: string, decision: FlowApprovalDecision) => call(`/api/flows/runs/${ticket}/approvals/${encodeURIComponent(approval)}`, z.object({ run: FlowRun }), decision),
+  decide: hubApi.decideFlowApproval,
   resume: (ticket: number) => call(`/api/flows/runs/${ticket}/resume`, z.object({ run: FlowRun.nullable() }), {}),
   proposals: (id: string) => call(`${flowPath(id)}/proposals`, FlowProposalList),
   modules: () => call("/api/modules", ModuleLibraryAnswer),
@@ -320,6 +322,10 @@ async function uploadPart(id: string, offset: number, part: Blob): Promise<Answe
   }
   const refusal = Refusal.safeParse(value);
   return { ok: false, error: refusal.success ? refusal.data.error : "network" };
+}
+
+export function approvalImagePath(ticket: number, approval: string, index: number): string {
+  return appPath(approvalImageResource(ticket, approval, index));
 }
 
 export function ticketFilePath(ticket: number, name: string): string {

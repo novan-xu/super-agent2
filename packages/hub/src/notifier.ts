@@ -80,6 +80,13 @@ export function payloadOf(card: WaitingCard): PushPayload {
   switch (card.kind) {
     case "hold":
       return holdPayload(card.key, card.command.target, card.command.command);
+    case "approval":
+      return {
+        title: text("waiting.title"),
+        body: text("flows.run.approvalPush", { node: card.ticket.approval?.title ?? text("adoption.title") }),
+        url: cardAddress(card.key),
+        tag: card.key,
+      };
     case "start":
       return {
         title: text("waiting.title"),
@@ -98,6 +105,7 @@ export function payloadOf(card: WaitingCard): PushPayload {
 }
 
 export function noticeKey(card: WaitingCard): string | undefined {
+  if (card.kind === "approval") return undefined;
   if (card.kind === "start") {
     return card.before.length === 0 ? `${card.key}:ready` : undefined;
   }

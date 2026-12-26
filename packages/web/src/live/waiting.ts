@@ -1,7 +1,7 @@
 import type { WaitingCard } from "@super-agent2/protocol";
 import type { Failure } from "../hub/api.js";
 
-export type Verdict = "release" | "refuse" | "resume" | "give-up";
+export type Verdict = "release" | "refuse" | "resume" | "give-up" | "approve" | "return";
 
 export type CardStep = "idle" | "sending";
 
@@ -69,6 +69,8 @@ function fingerprintOf(card: WaitingCard): string {
   switch (card.kind) {
     case "hold":
       return card.hold.fingerprint;
+    case "approval":
+      return card.request.id;
     case "start":
       return card.fingerprint;
     case "stuck":

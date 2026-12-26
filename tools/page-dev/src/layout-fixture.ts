@@ -10,6 +10,7 @@ import { demoTargetName } from "./harness.js";
 export interface LayoutFixture {
   readonly ticket: number;
   readonly adoption: number;
+  readonly approval: number;
   readonly blocked: number;
   readonly codeTopic: string;
   readonly legacyScheduleProposals: readonly string[];
@@ -181,7 +182,7 @@ async function seedTransfer(url: string, icon: Buffer): Promise<void> {
   await sent.body?.cancel();
 }
 
-function seedFlows(hub: Hub, project: string, destination: string): void {
+function seedFlows(hub: Hub, project: string, destination: string, icon: Buffer): number {
   const confirmed: FlowGraph = {
     nodes: [
       { id: "start", kind: "trigger", title: "每周一早上", trigger: { type: "cron", cron: "0 8 * * 1" } },
@@ -230,7 +231,7 @@ function seedFlows(hub: Hub, project: string, destination: string): void {
       kind: "flow.node", node, state: "done", ...(node === "analyze" ? { note: "已汇总温湿度记录并生成图表。" } : {}),
     })),
     { kind: "flow.node", node: "review", state: "waiting" },
-    { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", writeBacks: [{ target: "V:\\Greenhouse\\Reports\\Weekly inspection.pdf", size: 147520 }], images: [] },
+    { kind: "flow.approval", id: randomUUID(), node: "review", title: "确认图表", summary: "Check the charts before the report goes out.\n\nsummary:\n本周北区湿度两次超过 85%，其余指标正常。", writeBacks: [{ target: "V:\\Greenhouse\\Reports\\Weekly inspection.pdf", size: 147520 }], images: ["humidity.png", "temperature.png"].map((name) => ({ name, data: `data:image/png;base64,${icon.toString("base64")}` })) },
   ];
   const insert = hub.database.connection.prepare("INSERT INTO ticket_work_events (ticket_id, attempt, seq, at, event) VALUES (?, 1, ?, ?, ?)");
   events.forEach((event, index) => insert.run(run.id, index + 1, Date.now(), JSON.stringify(event)));
@@ -248,6 +249,7 @@ function seedFlows(hub: Hub, project: string, destination: string): void {
   seedProposals(hub, project, weekly.id, insert);
   seedModules(hub, project);
   seedFolderTriggers(hub, project, weekly.id);
+  return run.id;
 }
 
 function seedFolderTriggers(hub: Hub, project: string, weekly: string): void {
@@ -682,10 +684,9 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   const greenhouse = hub.localProjects.create({ name: "温室控制", path: "V:\\Greenhouse\\Control" });
   hub.localProjects.create({ name: "苗圃规划", path: "V:\\Nursery\\Planning" });
   for (const project of [repositories[0], repositories[1], repositories[2], repositories[5]]) hub.flowProjects.setPinned(project, true);
-  if (greenhouse.ok) {
-    hub.flowProjects.setPinned(greenhouse.project.id, true);
-    seedFlows(hub, greenhouse.project.id, hub.tickets.topic(inspection)!);
-  }
+  if (!greenhouse.ok) throw new Error(greenhouse.reason);
+  hub.flowProjects.setPinned(greenhouse.project.id, true);
+  const approval = seedFlows(hub, greenhouse.project.id, hub.tickets.topic(inspection)!, icon);
 
   const db = hub.database.connection;
   const seedBatch = (code: string, repository: string, zh: string, lanes: number[], urgent = false) => {
@@ -740,5 +741,5 @@ export async function seedLayout(hub: Hub, url: string, pageDir: string, deviceT
   db.prepare("DELETE FROM batch_lanes WHERE ticket_id = ?").run(blocked);
   hub.tickets.move(blocked, "waiting");
   if (deviceTransfer) await seedTransfer(url, icon);
-  return { ticket: detail, adoption, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
+  return { ticket: detail, adoption, approval, blocked, codeTopic: code, legacyScheduleProposals, startCard, previewName, deliveredPreview, todoDetail, graphs: [forkThenMerge, fork, merge] };
 }

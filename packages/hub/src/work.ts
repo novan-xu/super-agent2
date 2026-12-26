@@ -1338,13 +1338,19 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         case "flow.proposals":
         case "flow.artifacts": {
           const ticket = writes.get(attempt.ticket_id);
-          if (ticket !== undefined && current) publish = options.flowEvent?.(ticket, attempt.attempt, event);
+          if (ticket !== undefined && current) {
+            publish = options.flowEvent?.(ticket, attempt.attempt, event);
+            if (event.kind === "flow.approval") writes.touched(ticket.id);
+          }
           return;
         }
         case "adoption.plan":
         case "adoption.adopted": {
           const ticket = writes.get(attempt.ticket_id);
-          if (ticket !== undefined && current) publish = options.adoptionEvent?.(ticket, attempt.attempt, event);
+          if (ticket !== undefined && current) {
+            publish = options.adoptionEvent?.(ticket, attempt.attempt, event);
+            if (event.kind === "adoption.plan") writes.touched(ticket.id);
+          }
           return;
         }
         case "question": {

@@ -192,6 +192,30 @@ export function startCard(
   };
 }
 
+export function approvalCard(id: number, overrides: { readonly at?: number; readonly images?: number } = {}): Extract<WaitingCard, { kind: "approval" }> {
+  const approval = `00000000-0000-4000-8000-${String(id).padStart(12, "0")}`;
+  return {
+    kind: "approval", key: `approval:${approval}`, at: overrides.at ?? 1_000,
+    ticket: ticket(id, { form: "task", kind: "operation", repository: null, issues: [], state: "working", work: workStatus(), approval: { kind: "flow", id: approval, title: "确认图表" } }),
+    request: {
+      type: "flow", id: approval, flow: "00000000-0000-4000-8000-00000000f10e", title: "确认图表", summary: "核对图表",
+      images: Array.from({ length: overrides.images ?? 0 }, (_, index) => ({ name: `chart-${index + 1}.png`, mediaType: "image/png", size: 10 })),
+    },
+  };
+}
+
+export function adoptionCard(id: number): Extract<WaitingCard, { kind: "approval" }> {
+  const plan = `00000000-0000-4000-9000-${String(id).padStart(12, "0")}`;
+  return {
+    kind: "approval", key: `approval:${plan}`, at: 1_000,
+    ticket: ticket(id, { form: "task", kind: "operation", repository: null, project: "local:garden", issues: [], state: "working", work: workStatus(), approval: { kind: "adoption", id: plan } }),
+    request: {
+      type: "adoption", id: plan, project: "local:garden", summary: { en: "Two workstreams", zh: "分成两条工作线" }, workstreams: ["01_苗床"],
+      counts: { files: 9, bytes: 1024, moved: 6, unchanged: 0, replaced: 2, deleted: 1, deletedBytes: 512, documents: 3 },
+    },
+  };
+}
+
 export function stuckTicket(id: number, overrides: Partial<NonNullable<Ticket["stuck"]>> = {}): Ticket {
   return ticket(id, {
     state: "stuck",

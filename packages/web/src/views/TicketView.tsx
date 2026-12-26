@@ -1,5 +1,5 @@
 import { providerNoteText, text } from "@super-agent2/catalog";
-import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
+import { type AdoptionDecision, cardKey, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { type DetailState, isWorkLive, moveLabel, type TimelineEntry, timeline } from "../live/detail.js";
 import { kindKey, panelOffers, ticketPhase, ticketProblem, type TicketProblem } from "../live/phase.js";
@@ -43,6 +43,7 @@ export interface TicketViewProps {
   readonly back: () => void;
   readonly ticketHref: (ticket: number) => string;
   readonly openTicket: (ticket: number) => void;
+  readonly openApproval?: (card: string) => void;
   readonly now: number;
 }
 
@@ -469,7 +470,7 @@ function Actions({ ticket, actions }: { readonly ticket: Ticket; readonly action
   );
 }
 
-function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly actions: TicketActions; readonly now: number }) {
+function Panel({ ticket, known, actions, openApproval, now }: { readonly openApproval: () => void; readonly ticket: Ticket; readonly known: ReadonlyMap<number, Ticket>; readonly actions: TicketActions; readonly now: number }) {
   const repository = ticketProject(ticket);
   const [open, setOpen] = useState(false);
   const phase = ticketPhase(ticket);
@@ -495,6 +496,7 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
           </button>
         </div>
         {problem === null ? null : <ProblemBox problem={problem} now={now} />}
+        {ticket.approval === undefined ? null : <button className="ui-button ui-button-variant-default ui-button-size-sm panel-approval" type="button" onClick={openApproval}><Icon name="check" />{text("ticket.openApproval")}</button>}
         <dl className="kv">
           {machine === null || engine === null ? null : (
             <>
@@ -738,7 +740,7 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
   );
 }
 
-export function TicketView({ detail, known, actions, origin, popup = false, backHref, backLabel, back, ticketHref, openTicket, now }: TicketViewProps) {
+export function TicketView({ detail, known, actions, origin, popup = false, backHref, backLabel, back, ticketHref, openTicket, openApproval, now }: TicketViewProps) {
   const entries = useMemo(() => (detail === null ? [] : timeline(detail)), [detail]);
   const following = useRef(false);
   const [ends, setEnds] = useState({ top: true, bottom: true });
@@ -796,6 +798,17 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
     following.current = end === "bottom";
     main.scrollTop = end === "top" ? 0 : main.scrollHeight;
     setEnds({ top: main.scrollTop <= 1, bottom: main.scrollHeight - main.scrollTop - main.clientHeight <= 1 });
+  };
+
+  const showApproval = () => {
+    const approval = ticket?.approval;
+    if (approval === undefined) return;
+    if (approval.kind === "flow") {
+      openApproval?.(cardKey("approval", approval.id));
+      return;
+    }
+    following.current = false;
+    list.current?.querySelector('.adoption-card[data-state="pending"]')?.scrollIntoView({ block: "start" });
   };
 
   const send = useCallback(
@@ -883,7 +896,7 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
           {offers.reply ? <Reply key={ticket.id} ticket={ticket.id} send={send} /> : null}
         </div>
         <div className="detail-side">
-          <Panel ticket={ticket} known={known} actions={actions} now={now} />
+          <Panel ticket={ticket} known={known} actions={actions} openApproval={showApproval} now={now} />
           {ends.top && ends.bottom ? null : (
             <div className="ticket-jump" role="group" aria-label={text("ticket.timeline")}>
               <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" title={text("ticket.jumpTop")} disabled={ends.top} onClick={() => jump("top")}>
