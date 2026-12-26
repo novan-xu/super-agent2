@@ -1231,6 +1231,7 @@ export function createWorks(options: WorksOptions): Works {
     if (task.phoneSerial) setPhoneEnvironment(environment, task.phoneSerial);
     if ("repository" in task && task.integrationBranch) {
       environment.SUPERAGENT2_HUB_VERIFIES = "1";
+      environment.SUPERAGENT2_BATCH_LANE = "1";
       environment.SUPERAGENT2_CHECK_BASE = `refs/remotes/${trackingRemote(work.paths)}/${task.integrationBranch}`;
     } else if ("repository" in task && task.hubVerifies && !task.batchClose && !task.contributor) environment.SUPERAGENT2_HUB_VERIFIES = "1";
     if (work.paths.shared) environment.GH_REPO = work.record.repository;

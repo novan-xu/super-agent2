@@ -11,8 +11,13 @@ function git(root, ...args) {
   return execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 }
 
-export function checkPlan(root, signal, args, laneBase) {
-  if (signal !== "1" || args.includes("--full")) return { steps: fullSuite };
+const laneRefusal = "Refused: the full check belongs to the batch's closing ticket; in a lane run `pnpm check`, which is the quick mode.";
+
+export function checkPlan(root, environment, args) {
+  const lane = environment.SUPERAGENT2_BATCH_LANE === "1";
+  if (lane && args.includes("--full")) return { refused: laneRefusal, steps: [] };
+  if (!lane && (environment.SUPERAGENT2_HUB_VERIFIES !== "1" || args.includes("--full"))) return { steps: fullSuite };
+  const laneBase = environment.SUPERAGENT2_CHECK_BASE;
   let base;
   const refs = ["refs/remotes/superagent2/HEAD", "refs/remotes/origin/HEAD", "refs/heads/main"];
   for (const ref of laneBase ? [laneBase, ...refs] : refs) {
@@ -37,7 +42,11 @@ export function checkPlan(root, signal, args, laneBase) {
 }
 
 if (import.meta.main ?? (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url))) {
-  const plan = checkPlan(process.cwd(), process.env.SUPERAGENT2_HUB_VERIFIES, process.argv.slice(2), process.env.SUPERAGENT2_CHECK_BASE);
+  const plan = checkPlan(process.cwd(), process.env, process.argv.slice(2));
+  if (plan.refused) {
+    console.error(plan.refused);
+    process.exit(1);
+  }
   if (plan.quick) console.log("Quick check: the full check runs later, on the head that is merged.");
   for (const step of plan.steps) {
     if (step === "affected-tests") {

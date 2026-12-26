@@ -1,6 +1,5 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LaneHandback } from "@super-agent2/protocol";
 import { expect, it } from "vitest";
 import { workPaths } from "./workplace.js";
 import { repository, scratch, home, programs, git, start, task, ended, finishTurn, handBack } from "./testing/works.js";
@@ -21,7 +20,7 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   expect(handle.prompts[0]).not.toContain("gh pr create");
   expect(handle.prompts[0]).toContain('"check": "quick"');
   expect(handle.prompts[0]).not.toContain("fullCheck");
-  expect(handle.settings.environment).toMatchObject({ SUPERAGENT2_HUB_VERIFIES: "1", SUPERAGENT2_CHECK_BASE: `refs/remotes/origin/${integrationBranch}` });
+  expect(handle.settings.environment).toMatchObject({ SUPERAGENT2_HUB_VERIFIES: "1", SUPERAGENT2_BATCH_LANE: "1", SUPERAGENT2_CHECK_BASE: `refs/remotes/origin/${integrationBranch}` });
   const cwd = handle.options.workspace;
   const readme = join(cwd, "README.md");
   expect(readFileSync(readme, "utf8").replaceAll("\r", "")).toEqual("integration\n");
@@ -54,6 +53,9 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   give(head, {});
   await finishTurn(restarted, resumed);
   expect(resumed.prompts.at(-1)).toContain('check: "quick"');
+  give(head, { fullCheck: true });
+  await finishTurn(restarted, resumed);
+  expect(resumed.prompts.at(-1)).toContain('check: "quick"');
   give("a".repeat(40), { check: "quick" });
   await finishTurn(restarted, resumed);
   expect(resumed.prompts.at(-1)).toContain("exact checked HEAD");
@@ -63,14 +65,6 @@ it("checks out the batch head, resumes after restart and resolves overlapping ed
   await repo.must(["fetch", "origin", launch.task.branch], seed);
   await repo.must(["merge", "--ff-only", "FETCH_HEAD"], seed);
   expect(readFileSync(join(seed, "README.md"), "utf8").replaceAll("\r", "")).toBe("first lane\nsecond lane\n");
-});
-
-it("reads the earlier full-check hand-back and refuses one that states no check", () => {
-  const lane = { outcome: "lane", head: "a".repeat(40), summary: { en: "Done", zh: "完成" } };
-  expect(LaneHandback.parse({ ...lane, fullCheck: true })).toMatchObject({ check: "full" });
-  expect(LaneHandback.parse({ ...lane, check: "targeted" })).toMatchObject({ check: "targeted" });
-  expect(LaneHandback.safeParse({ ...lane, fullCheck: false }).success).toBe(false);
-  expect(LaneHandback.safeParse(lane).success).toBe(false);
 });
 
 it("resumes a lane session with a full closing brief and requires the same combined PR", async () => {
@@ -92,6 +86,7 @@ it("resumes a lane session with a full closing brief and requires the same combi
   expect(prompt).toContain(handle.options.workspace);
   expect(handle.settings.environment.SUPERAGENT2_HUB_VERIFIES).toBeUndefined();
   expect(handle.settings.environment.SUPERAGENT2_CHECK_BASE).toBeUndefined();
+  expect(handle.settings.environment.SUPERAGENT2_BATCH_LANE).toBeUndefined();
   handBack(7, 56, [11, 12], branch);
   await finishTurn(runner, handle);
   expect(handle.prompts.at(-1)).toContain("batch pull request #55");

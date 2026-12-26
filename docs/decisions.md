@@ -6056,12 +6056,20 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — Keep the full check for lanes with conflicts, or have the hub merge clean divergences itself.
   The first breaks the owner's rule, and the second would integrate a combination that no worker has checked.
 
-- **Chosen** — The hand-back file states `check` as `quick`, `targeted` or `full`, and the runner reads the earlier `fullCheck: true` as `full`.
-  The event the runner sends the hub is unchanged.
+- **Chosen** — The limit is enforced in code.
+  The runner marks lane sessions with `SUPERAGENT2_BATCH_LANE=1`, and under that marker this repository's check command refuses `--full` with a non-zero status, so `pnpm verify:checkout` fails too.
+  A single step such as `pnpm test` or `pnpm layout` stays available.
+- **Why** — The owner requires that a lane cannot run the full check.
+  A refusal cannot be mistaken for a passed full check, and single steps are how a lane runs targeted checks.
+- **Other options** — Fall back to the quick mode silently, which would let a caller report a full check that never ran.
+  Block the unfiltered test run too, which needs a second guard in the test configuration.
+
+- **Chosen** — The hand-back file states `check` as `quick` or `targeted`, and a new runner takes no `fullCheck` claim.
+  The event the runner sends the hub is unchanged, so the hub accepts lanes from runners that have not updated, which still ask for `fullCheck: true`.
   The hub's retry note asks for the check the lane's brief describes.
-- **Why** — Runners update only when idle and lane sessions remember the earlier form.
-  A runner that has not updated still tells its lane to run the full check and refuses any other hand-back, so a note asking for the quick check would contradict it.
-- **Other options** — Send the check level to the hub and record it, or refuse the earlier form.
+- **Why** — Runners update only when idle.
+  A note asking for the quick check would contradict the brief of a runner that has not updated.
+- **Other options** — Send the check level to the hub and record it, or keep reading the earlier form on new runners.
 
 - **Chosen** — A lane's quick check compares against the integration branch, through `SUPERAGENT2_CHECK_BASE`.
   Conflicts and changes of wide reach get whatever further targeted tests the worker judges necessary.

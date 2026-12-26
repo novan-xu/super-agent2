@@ -747,8 +747,11 @@ A lane added after start carries a late flag and starts automatically once its d
 Inside a batch the full check runs once, on the closing ticket.
 A lane worker pushes its own branch and reports its checked SHA and decisions.
 Its hand-back states which check ran: the repository's quick mode, or the checks the worker picked for its change where there is no quick mode.
-The runner checks the local branch and HEAD, and still accepts the `fullCheck: true` hand-back of the earlier form.
-The runner sets `SUPERAGENT2_HUB_VERIFIES=1` for every lane session and names the integration branch's tracking ref in `SUPERAGENT2_CHECK_BASE`, so that a quick mode selects tests by the lane's own changes.
+The runner checks the local branch and HEAD, and takes no claim of a full check.
+A runner that has not updated yet still asks its lanes for the full check, and the hub accepts their submissions, which look the same to it.
+The runner sets `SUPERAGENT2_BATCH_LANE=1` and `SUPERAGENT2_HUB_VERIFIES=1` for every lane session, and names the integration branch's tracking ref in `SUPERAGENT2_CHECK_BASE`, so that a quick mode selects tests by the lane's own changes.
+The closing session and direct tickets never carry the lane marker, even when the runner's own environment does.
+In this repository the check command refuses `--full` under that marker with a non-zero status, which covers `pnpm verify:checkout` too, and runs the quick mode otherwise.
 The hub checks the pushed ref and serializes non-forced fast-forwards per batch.
 Divergence sends the same worker back to merge the latest integration head, resolve conflicts and run the lane check again without using a guided round.
 The database preserves branch creation, submissions and outstanding ref updates so a restart can reconcile a lost GitHub response before retrying.
@@ -1020,6 +1023,7 @@ The runner writes the full output to the ticket's artifacts, and the brain recei
 The ticket page shows the rule that applied.
 Setting only one of the two Woodpecker settings leaves code verification waiting for a complete configuration.
 This repository declares `corepack pnpm verify:checkout`, which installs its locked dependencies and browser and then runs `pnpm check --full`.
+A batch lane session is refused that full run, as [Batches](#batches) describes.
 
 The hub reads the optional `.superagent2/ui.json` at the pull request's head and matches its `paths` globs against changed files, including the old name of a renamed file.
 A match requires screenshot files for the same head with an after image at both the phone and desktop widths and a paired before image wherever the view already existed.

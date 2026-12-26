@@ -179,8 +179,9 @@ Fetch the latest integration branch named in the brief from the repository.
 Merge it into your lane branch, resolving conflicts yourself and preserving the other lanes' work.
 Run the quick check on the combined result.
 The full check runs once for the whole batch, on the closing ticket, so leave it to that worker, after a retry too.
-Your session sets `SUPERAGENT2_HUB_VERIFIES=1`, so a check command with a quick mode picks it by itself.
-In Super Agent run `corepack pnpm check` after `corepack pnpm install --frozen-lockfile`, and after `corepack pnpm browser:install` as well for a UI change; do not pass `--full` or run `verify:checkout`.
+Your session sets `SUPERAGENT2_HUB_VERIFIES=1` and `SUPERAGENT2_BATCH_LANE=1`, so a check command with a quick mode picks it by itself.
+In Super Agent run `corepack pnpm check` after `corepack pnpm install --frozen-lockfile`, and after `corepack pnpm browser:install` as well for a UI change.
+There `pnpm check --full` and `pnpm verify:checkout` refuse to run in a lane.
 In a repository without a quick mode, run the checks relevant to your change.
 After a conflict, or a change with wide reach, add the targeted tests your judgement calls for.
 Push only your lane branch, then write the hand-back file with the exact checked commit from `git rev-parse HEAD`.

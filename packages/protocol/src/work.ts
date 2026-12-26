@@ -386,13 +386,10 @@ export const WorkerMessageResponse = z.object({
 });
 export type WorkerMessageResponse = z.infer<typeof WorkerMessageResponse>;
 
-export const LaneHandback = z.preprocess(
-  (value) => (typeof value === "object" && value !== null && !("check" in value) && "fullCheck" in value && value.fullCheck === true ? { ...value, check: "full" } : value),
-  z.discriminatedUnion("outcome", [
-    z.object({ outcome: z.literal("lane"), head: HeadCommit, check: z.enum(["quick", "targeted", "full"]), summary: GeneratedText, decisions: z.array(Decision).default([]) }),
-    z.object({ outcome: z.literal("failed"), report: GeneratedText }),
-  ]),
-);
+export const LaneHandback = z.discriminatedUnion("outcome", [
+  z.object({ outcome: z.literal("lane"), head: HeadCommit, check: z.enum(["quick", "targeted"]), summary: GeneratedText, decisions: z.array(Decision).default([]) }),
+  z.object({ outcome: z.literal("failed"), report: GeneratedText }),
+]);
 
 export const Handback = z.discriminatedUnion("outcome", [
   z.object({
