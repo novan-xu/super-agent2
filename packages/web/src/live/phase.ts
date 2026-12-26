@@ -180,34 +180,6 @@ export function panelOffers(ticket: Ticket): PanelOffers {
   return { stop: open || ticket.state === "pending", reassign: open, reply: (ticket.state === "working" || ticket.state === "verifying") && reachable };
 }
 
-export interface TicketGroup {
-  readonly key: string;
-  readonly repository: string | null;
-  readonly tickets: readonly Ticket[];
-}
-
-export function ticketGroups(open: readonly Ticket[]): TicketGroup[] {
-  const groups = new Map<string, { repository: string | null; tickets: Ticket[] }>();
-  for (const ticket of open) {
-    if (ticket.state === "pending") {
-      continue;
-    }
-    const repository = ticketProject(ticket);
-    const key = repository === null ? "tasks" : `repository:${repository.toLowerCase()}`;
-    const group = groups.get(key) ?? { repository, tickets: [] };
-    group.tickets.push(ticket);
-    groups.set(key, group);
-  }
-  return [...groups.entries()]
-    .map(([key, group]) => ({ key, repository: group.repository, tickets: group.tickets }))
-    .sort((a, b) => {
-      if (a.repository === null || b.repository === null) {
-        return a.repository === null ? (b.repository === null ? 0 : 1) : -1;
-      }
-      return a.repository.toLowerCase() < b.repository.toLowerCase() ? -1 : a.repository.toLowerCase() > b.repository.toLowerCase() ? 1 : 0;
-    });
-}
-
 export function kindKey(ticket: Pick<Ticket, "kind" | "deploys">): "ticket.kind.deploy" | `ticket.kind.${Ticket["kind"]}` {
   return ticket.deploys ? "ticket.kind.deploy" : `ticket.kind.${ticket.kind}`;
 }

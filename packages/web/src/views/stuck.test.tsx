@@ -1,23 +1,16 @@
-import type { TicketRound, WaitingCard } from "@super-agent2/protocol";
+import type { StuckCard as StuckCardData, TicketRound, WaitingCard } from "@super-agent2/protocol";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { openDetail, receiveDetail } from "../live/detail.js";
 import { stuckCard, ticket, workStatus } from "../live/fixtures.js";
 import { initialTickets } from "../live/tickets.js";
-import { initialWaiting, type WaitingState, waitingReducer } from "../live/waiting.js";
+import type { CardUse } from "../live/waiting.js";
 import { TicketView } from "./TicketView.js";
-import { type CardActions, WorkbenchView } from "./WorkbenchView.js";
+import { StuckCard } from "./StuckCard.js";
 
-const actions: CardActions = { stop: async () => true, answer: () => undefined, start: () => undefined, choose: () => undefined, answerStuck: () => undefined };
-
-function state(...cards: WaitingCard[]): WaitingState {
-  return waitingReducer(initialWaiting, { type: "snapshot", cards });
-}
-
-function render(waiting: WaitingState): string {
-  return renderToString(
-    <WorkbenchView waiting={waiting} actions={actions} focus={null} focused={() => undefined} tickets={initialTickets} ticketHref={(id) => `/tickets/${id}`} openTicket={() => undefined} now={0} />,
-  );
+function render(waiting: WaitingCard, use: CardUse = { step: "idle", verdict: null, failure: null }): string {
+  const card = waiting as StuckCardData;
+  return renderToString(<StuckCard card={card} use={use} focused={false} href={`/tickets/${card.ticket.id}`} open={() => undefined} answer={() => undefined} />);
 }
 
 function text(html: string): string {
@@ -26,33 +19,32 @@ function text(html: string): string {
 
 describe("a stopped ticket's card in 等你", () => {
   it("says what the ticket is, which round it is on, and where it is stuck alongside the last guidance", () => {
-    const shown = text(render(state(stuckCard(4, { where: { en: "Stuck on the greeting test", zh: "卡在问候的测试上，三轮都没改对" } }))));
+    const shown = text(render(stuckCard(4, { where: { en: "Stuck on the greeting test", zh: "卡在问候的测试上，三轮都没改对" } })));
     expect(shown).toContain("工作 4");
-    expect(render(state(stuckCard(4)))).toContain('<span class="mono wb-ticket-code">AD</span>');
-    expect(render(state(stuckCard(4)))).toContain('aria-label="工作 4 AD"');
+    expect(render(stuckCard(4))).toContain('<span class="mono wb-ticket-code">AD</span>');
+    expect(render(stuckCard(4))).toContain('aria-label="工作 4 AD"');
     expect(shown).toContain("第 3 轮");
     expect(shown).toContain("流水线没通过");
     expect(shown).toContain("卡在问候的测试上，三轮都没改对");
     expect(shown).toContain("让 greet 返回 hello");
     expect(shown).toContain("继续");
     expect(shown).toContain("放弃");
-    expect(render(state(stuckCard(4)))).toContain('href="/tickets/4"');
-    expect(render(state(stuckCard(4)))).toContain('<span class="count count--hot">1</span>');
+    expect(render(stuckCard(4))).toContain('href="/tickets/4"');
   });
 
   it("falls back to the last guidance and the failure when the brain has not said where it is stuck", () => {
-    const shown = text(render(state(stuckCard(4))));
+    const shown = text(render(stuckCard(4)));
     expect(shown).toContain("让 greet 返回 hello");
     expect(shown).toContain("Pipeline #9 on abc1234 failed: workflow check, step test (exit code 1)");
   });
 
   it("offers 继续 and 放弃 side by side, each answered by one press", () => {
-    const html = render(state(stuckCard(4)));
+    const html = render(stuckCard(4));
     expect(text(html)).toContain("继续");
     expect(text(html)).toContain("放弃");
     expect(text(html)).not.toContain("取消");
     expect(html.match(/<button/g)).toHaveLength(2);
-    const sending = render(waitingReducer(state(stuckCard(4)), { type: "sending", key: "stuck:4-40000", verdict: "give-up" }));
+    const sending = render(stuckCard(4), { step: "sending", verdict: "give-up", failure: null });
     expect(sending).toContain("is-busy");
     expect(text(sending)).toContain("继续");
   });

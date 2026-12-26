@@ -888,8 +888,6 @@ export const messages = {
   "failure.timeout": "hub 没有回应，消息可能仍会送到；草稿已保留，再发一次也不会重复",
 
   "waiting.title": "等你",
-  "waiting.empty": "没有等你的事",
-  "waiting.list": "等你的事",
   "hold.confirm": "确认",
   "hold.refuse": "拒绝",
   "hold.cancel": "取消",
@@ -932,9 +930,6 @@ export const messages = {
   "notice.waiting.hold": "{target} 上有一条命令等你确认：\n{command}",
   "notice.waiting.holdPlain": "有一条命令等你确认",
 
-  "tickets.title": "工单",
-  "tickets.list": "进行中的工单",
-  "tickets.empty": "没有进行中的工单",
   "history.list": "已结束的工单",
   "history.search": "搜索历史",
   "history.empty": "还没有结束的工单",
@@ -992,7 +987,6 @@ export const messages = {
   "workbench.waitMerge": "等工单 {ticket} 合并",
   "workbench.waitDeployment": "等工单 {ticket} 部署",
   "chains.list": "等你开始的工单",
-  "chains.now": "可以开始",
   "chains.later": "之后",
   "chains.start": "开始",
   "conversation.chains.batch": "批次 {batch}",
@@ -1066,7 +1060,6 @@ export const messages = {
   "notice.chainClosed": "工单 {ticket} 的问题已全部在 GitHub 关闭，工单已停止",
   "notice.chainClosedReason": "所有问题均已在 GitHub 关闭，本工单没有合并拉取请求",
 
-  "tickets.tasks": "任务",
   "ticket.missing": "找不到这个工单",
   "ticket.phase.pending": "待开始",
   "ticket.phase.waiting": "等前序",

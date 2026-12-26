@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { holdCard, stuckCard } from "./fixtures.js";
-import { canAnswer, initialWaiting, useOf, waitingCount, type WaitingAction, waitingReducer, type WaitingState } from "./waiting.js";
+import { canAnswer, initialWaiting, useOf, type WaitingAction, waitingReducer, type WaitingState } from "./waiting.js";
 
 function run(...actions: WaitingAction[]): WaitingState {
   return actions.reduce(waitingReducer, initialWaiting);
@@ -13,7 +13,7 @@ const stuck = stuckCard(7);
 describe("what waits", () => {
   it("knows nothing until the hub has said what waits", () => {
     expect(initialWaiting.known).toBe(false);
-    expect(waitingCount(initialWaiting)).toBe(0);
+    expect(initialWaiting.cards).toHaveLength(0);
   });
 
   it("takes the hub's list as it is, newest first", () => {
@@ -22,19 +22,18 @@ describe("what waits", () => {
     expect(state.cards.map((card) => card.key)).toEqual(["hold:b2", "hold:a1"]);
   });
 
-  it("counts exactly the cards it shows", () => {
+  it("holds exactly the cards it shows", () => {
     let state = run({ type: "snapshot", cards: [one, two] });
-    expect(waitingCount(state)).toBe(2);
+    expect(state.cards).toHaveLength(2);
     state = waitingReducer(state, { type: "answered", key: "hold:a1" });
-    expect(waitingCount(state)).toBe(state.cards.length);
-    expect(waitingCount(state)).toBe(1);
+    expect(state.cards).toHaveLength(1);
     state = waitingReducer(state, { type: "snapshot", cards: [] });
-    expect(waitingCount(state)).toBe(0);
+    expect(state.cards).toHaveLength(0);
     expect(state.known).toBe(true);
   });
 
   it("shows a card once even when the list names it twice", () => {
-    expect(waitingCount(run({ type: "snapshot", cards: [one, one] }))).toBe(1);
+    expect(run({ type: "snapshot", cards: [one, one] }).cards).toHaveLength(1);
   });
 
   it("takes a card away when the hub's list no longer has it, as when another device answered", () => {
@@ -87,7 +86,7 @@ describe("answering a card", () => {
   it("returns to idle with the reason when the hub refuses, so the owner can try again", () => {
     const state = run({ type: "snapshot", cards: [one] }, { type: "sending", key: "hold:a1", verdict: "release" }, { type: "failed", key: "hold:a1", failure: "conflict" });
     expect(useOf(state, "hold:a1")).toEqual({ step: "idle", verdict: null, failure: "conflict" });
-    expect(waitingCount(state)).toBe(1);
+    expect(state.cards).toHaveLength(1);
   });
 
   it("removes the card at once when it was answered, and does not bring it back from an older list", () => {

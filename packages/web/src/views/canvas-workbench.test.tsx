@@ -122,6 +122,15 @@ describe("workbench canvas", () => {
     expect(html).toContain('<span class="mono wb-ticket-code">AA</span>');
   });
 
+  it("counts exactly what waits for the owner, and shows no waiting list when nothing does", () => {
+    const show = (waiting: typeof initialWaiting) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} waiting={waiting} />);
+    expect(show(initialWaiting)).not.toContain("wb-owner");
+    expect(show({ ...initialWaiting, known: true })).not.toContain("wb-owner");
+    const html = show({ ...initialWaiting, known: true, cards: [holdCard("a1"), holdCard("b2", { at: 2000 })] });
+    expect(html).toContain('<b class="board-tag">2</b>');
+    expect(html.match(/class="board-need"/g)).toHaveLength(2);
+  });
+
   it("keeps all command confirmations available in every project", () => {
     const waiting = { ...initialWaiting, known: true, cards: [holdCard("met", { project: "local:met" }), holdCard("home")] };
     const show = (repository: string | null | undefined) => renderToStaticMarkup(<CanvasWorkbench {...props} tickets={[]} repository={repository} waiting={waiting} />);

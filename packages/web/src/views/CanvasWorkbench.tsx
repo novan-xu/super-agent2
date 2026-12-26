@@ -8,7 +8,7 @@ import { Menu, MenuItem } from "../ui/Menu.js";
 import { canStartCard } from "../live/choice.js";
 import { ticketPhase } from "../live/phase.js";
 import { isWorkbenchHistoryTicket } from "../live/tickets.js";
-import { type WaitingState, useOf } from "../live/waiting.js";
+import { type CardActions, type WaitingState, useOf } from "../live/waiting.js";
 import { Icon } from "../parts/icons.js";
 import { followLink } from "../parts/Shell.js";
 import { centerIn } from "../parts/scroll.js";
@@ -17,7 +17,6 @@ import { QuestionCard } from "./QuestionCard.js";
 import { StartCard } from "./StartCard.js";
 import { StuckCard } from "./StuckCard.js";
 import { TicketCodeLabel } from "./TicketParts.js";
-import type { CardActions } from "./WorkbenchView.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, projectLabel } from "./ProjectSelect.js";
 

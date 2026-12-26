@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ticket, verification, workStatus } from "./fixtures.js";
-import { panelOffers, phaseLooks, ticketGroups, ticketPhase, ticketProblem, whereOf } from "./phase.js";
+import { panelOffers, phaseLooks, ticketPhase, ticketProblem, whereOf } from "./phase.js";
 
 const none = new Map();
 
@@ -112,21 +112,6 @@ describe("what a ticket's row and panel say", () => {
     for (const state of ["merged", "delivered", "stopped"] as const) {
       expect(panelOffers(ticket(1, { state, work: workStatus() }))).toEqual({ stop: false, reassign: false, reply: false });
     }
-  });
-
-  it("groups open tickets by repository in name order, writing last, and leaves pending ones to their cards", () => {
-    const groups = ticketGroups([
-      ticket(1, { state: "working", repository: "novan-xu/b" }),
-      ticket(2, { state: "working", kind: "writing", repository: null, issues: [] }),
-      ticket(3, { state: "working", repository: "novan-xu/a" }),
-      ticket(4, { state: "pending", repository: "novan-xu/c" }),
-      ticket(5, { state: "waiting", repository: "novan-xu/b" }),
-    ]);
-    expect(groups.map((group) => [group.repository, group.tickets.map((entry) => entry.id)])).toEqual([
-      ["novan-xu/a", [3]],
-      ["novan-xu/b", [1, 5]],
-      [null, [2]],
-    ]);
   });
 
   it("says where the work runs, from the worker when there is one", () => {
