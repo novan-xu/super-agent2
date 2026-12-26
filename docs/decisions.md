@@ -6012,3 +6012,14 @@ Assuming a valid account from the installed executable could route a job to a si
 - **Other options** — `React.lazy` with `Suspense`, as the issue suggested.
   A single cap on the entry, which leaves the total free to grow.
   Getting all first-load script under 615,000 bytes needs a smaller schema library, message catalogs split by view or validation that starts after the first screen, all outside this change.
+
+## 2026-12-26 — A full check reports every failing step (#809)
+
+- **Chosen** — `pnpm check` runs on after a failed step and ends with a summary of each step as passed, failed or not run.
+  After a failed build, `test:local`, the static checks and the browser check are not run.
+  A step ended by a signal or an exit status of 128 or more stops the check.
+- **Why** — The owner wants every problem collected before any is fixed.
+  A Windows run that stopped at one failing test never ran the build or the browser check, so their results stayed unknown.
+  The steps after a failed build would read missing or stale output.
+- **Other options** — Stop at the first failure.
+  Run every step whatever failed before it, which reports false errors after a failed build.

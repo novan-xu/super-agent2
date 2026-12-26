@@ -107,6 +107,8 @@ The same install command runs on the macOS and Windows Woodpecker workers.
 The lockfile verifies the Playwright packages, and the browser installer verifies the pinned Chrome Headless Shell archive with SHA-256 before extraction.
 When updating Playwright, update the browser download version and checksums in `tools/page-dev/src/chromium.ts` to match the release.
 Run `pnpm check --full` for all checks or run `pnpm layout` after `pnpm build` to rerun the browser checks alone.
+A failed step does not stop the check, which ends with each step as passed, failed or not run and fails if any step did not pass.
+The steps that use the build output are not run after a failed build, and a killed step stops the whole check.
 The check opens the built page in the page development harness with sample data and checks key element bounds at 390 × 844 and 1440 × 900.
 It also checks phone overflow at 320 and 390 px in light and dark.
 Long code blocks, tables, repository tabs and the flow canvas may scroll inside their own bounded containers.

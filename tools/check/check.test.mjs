@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { checkPlan } from "./check.mjs";
 
@@ -58,4 +59,36 @@ it("checks all tracked paths in quick mode when the default branch is unavailabl
     base: undefined,
     steps: ["typecheck", "test", "build", "comments", "markup", "sentences", "layout"],
   });
+});
+
+it("runs independent steps after a failure, skips what needs a failed build and stops at a killed step", () => {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "pnpm.mjs"), "process.exit(JSON.parse(process.env.STEP_STATUS)[process.argv[2]] ?? 0);\n");
+  writeFileSync(join(bin, "pnpm"), `#!/bin/sh\nexec "${process.execPath}" "$(dirname "$0")/pnpm.mjs" "$@"\n`, { mode: 0o755 });
+  writeFileSync(join(bin, "pnpm.cmd"), `@"${process.execPath}" "%~dp0pnpm.mjs" %*\r\n`);
+  const check = (statuses) => spawnSync(process.execPath, [fileURLToPath(new URL("./check.mjs", import.meta.url))], {
+    cwd: root,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: [bin, process.env.PATH].join(process.platform === "win32" ? ";" : ":"),
+      SUPERAGENT2_BATCH_LANE: "",
+      SUPERAGENT2_HUB_VERIFIES: "",
+      STEP_STATUS: JSON.stringify(statuses),
+    },
+  });
+  const summary = (...lines) => ["Check summary:", ...lines.map((line) => `  ${line}`), ""].join("\n");
+
+  const failed = check({ typecheck: 2, build: 1 });
+  expect(failed.status).toBe(1);
+  expect(failed.stdout).toBe(summary("typecheck: failed", "test: passed", "build: failed", "test:local: not run: build failed", "comments: not run: build failed", "markup: not run: build failed", "sentences: not run: build failed", "layout: not run: build failed"));
+
+  const killed = check({ test: 130 });
+  expect(killed.status).toBe(1);
+  expect(killed.stdout).toBe(summary("typecheck: passed", "test: failed", ...["build", "test:local", "comments", "markup", "sentences", "layout"].map((step) => `${step}: not run: the check was stopped during test`)));
+
+  const passed = check({});
+  expect(passed.status).toBe(0);
+  expect(passed.stdout).not.toContain("failed");
 });
