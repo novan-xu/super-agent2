@@ -544,3 +544,61 @@ describe("Claude Code through stream-json", () => {
     expect(Object.keys(environment)).not.toContain("MCP_TIMEOUT");
   });
 });
+
+describe("commands left running after a turn", () => {
+  const release = () => writeFileSync(`${logFile}.release`, "");
+  const texts = (log: EventLog) => log.events.flatMap((event) => (event.type === "text" ? [event.delta] : []));
+
+  it.each([
+    ["claude", claudeAdapter, fakeClaudeSource, "claude-opus-5-5"],
+    ["dsh", dshAdapter, fakeDshSource, "deepseek-flash"],
+  ] as const)("waits for %s until the command and the turn it starts about it have ended", async (name, create, source, model) => {
+    const log = new EventLog();
+    const handle = track(create(settings(writeFake(directory, `${name}.mjs`, source), model, "high")).open(options(null), log.listener));
+    handle.start("background");
+    await log.ended();
+    const background = handle.background?.();
+    expect(background).not.toBeNull();
+    release();
+    await background?.ended;
+    expect(texts(log)).toContain("job done");
+    expect(handle.background?.()).toBeNull();
+    expect(log.events.filter((event) => event.type === "turn.finished")).toHaveLength(1);
+  });
+
+  it("waits for Codex until the command completes and reports it", async () => {
+    const log = new EventLog();
+    const handle = track(codexAdapter(settings(writeFake(directory, "codex.mjs", fakeCodexSource), "gpt-6-astra", "high")).open(options(null), log.listener));
+    handle.start("background");
+    await log.ended();
+    const background = handle.background?.();
+    expect(background).not.toBeNull();
+    release();
+    await background?.ended;
+    expect(log.events.at(-1)).toEqual({ type: "tool.finished", call: "exec-bg", output: "passed", ok: true });
+    expect(handle.background?.()).toBeNull();
+  });
+
+  it("stops waiting for a command once it is given up", async () => {
+    const log = new EventLog();
+    const handle = track(claudeAdapter(settings(writeFake(directory, "claude.mjs", fakeClaudeSource), "claude-opus-5-5", "high")).open(options(null), log.listener));
+    handle.start("background");
+    await log.ended();
+    const background = handle.background?.();
+    background?.abandon();
+    await background?.ended;
+    expect(handle.background?.()).toBeNull();
+  });
+
+  it("does not take the end of a turn Claude started itself for the end of a prompt sent meanwhile", async () => {
+    const log = new EventLog();
+    const handle = track(claudeAdapter(settings(writeFake(directory, "claude.mjs", fakeClaudeSource), "claude-opus-5-5", "high")).open(options(null), log.listener));
+    handle.start("background held");
+    await log.ended();
+    release();
+    await log.until(() => texts(log).includes("job done"));
+    handle.start("next");
+    await log.ended(2);
+    expect(texts(log)).toEqual(["job done", "answer: next"]);
+  });
+});

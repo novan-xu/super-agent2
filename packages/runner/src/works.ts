@@ -152,6 +152,7 @@ export interface WorksOptions {
   readonly probeTimeout?: number;
   readonly probeSandbox?: SandboxProbe;
   readonly deleteTree?: (path: string) => Promise<void>;
+  readonly backgroundTimer?: (expire: () => void) => () => void;
 }
 
 export interface Works {
@@ -197,6 +198,14 @@ function useLocation(paths: WorkPaths, workspace: WorkspaceLocation | null | und
 }
 
 const emptyTurnLimit = 3;
+const backgroundLimit = 2 * 60 * 60_000;
+const overdueBackground = "A command you left running in the background has not ended after 2 hours. Wait for it in the foreground or stop it, then hand back.";
+
+type Waited = "ended" | "expired";
+
+function afterWait(problem: string, waited: Waited | undefined): string {
+  return waited === "expired" ? `${problem} ${overdueBackground}` : problem;
+}
 
 const HandbackProgress = z.object({
   head: z.string().nullable(),
@@ -301,11 +310,17 @@ interface Work {
   stopping: boolean;
   pid: number | undefined;
   boundary?: WriteBoundary;
+  waited?: Waited;
 }
 
 export function createWorks(options: WorksOptions): Works {
   const now = options.now ?? Date.now;
   const log = options.log ?? (() => undefined);
+  const backgroundTimer = options.backgroundTimer ?? ((expire: () => void) => {
+    const timer = setTimeout(expire, backgroundLimit);
+    timer.unref();
+    return () => clearTimeout(timer);
+  });
   const acquirePen = createPenGate(options.pen ?? (() => systemPen(options.environment)), options.environment.SUPERAGENT2_PEN_AUTO_UPDATE !== "0");
   const adapters = options.adapters ?? defaultAdapters;
   const find = options.findProgram ?? ((executable: string) => findExecutable(executable, options.environment, process.platform));
@@ -816,7 +831,7 @@ export function createWorks(options: WorksOptions): Works {
 
   const flowNudges = new Map<number, { node: string; count: number }>();
 
-  const flowCheck = async (work: Work, assignment: TaskAssignment, given: FlowRunPlan) => {
+  const flowCheck = async (work: Work, assignment: TaskAssignment, given: FlowRunPlan, waited: Waited | undefined) => {
     const generation = work.generation;
     const where = flowPlace(work, assignment);
     mkdirSync(where.artifacts, { recursive: true });
@@ -845,8 +860,10 @@ export function createWorks(options: WorksOptions): Works {
     for (const change of advanced.changes) emit(work, { kind: "flow.node", ...change, ...(change.note === undefined ? {} : { note: change.note.slice(0, 4000) }) });
     const step = advanced.step;
     if (step.kind === "agent") {
+      const missing = step.prompt.startsWith(`[flow] Step ${step.node} has not been handed back`);
+      if (missing && waitForBackground(work)) return;
       const previous = flowNudges.get(work.record.ticket);
-      const count = previous?.node === step.node && step.prompt.startsWith(`[flow] Step ${step.node} has not been handed back`) ? previous.count + 1 : 0;
+      const count = previous?.node === step.node && missing ? previous.count + (waited === undefined ? 1 : 0) : 0;
       flowNudges.set(work.record.ticket, { node: step.node, count });
       if (count >= emptyTurnLimit) {
         await end(work, { kind: "failed", failure: "no-pull-request", reason: `Step ${step.node} was not handed back after ${count} turns.` });
@@ -867,7 +884,7 @@ export function createWorks(options: WorksOptions): Works {
         emit(work, { kind: "phase", phase: "resumed", detail: `Returned to the flow's session after step ${separate.node}` });
         openProgram(work, assignment, separate.main);
       }
-      startTurn(work, step.prompt);
+      startTurn(work, missing ? afterWait(step.prompt, waited) : step.prompt);
       return;
     }
     if (step.kind === "approval") {
@@ -917,10 +934,11 @@ export function createWorks(options: WorksOptions): Works {
     await end(work, { kind: "failed", failure: "task-failed", reason: outcome.problem });
   };
 
-  const adoptionNudge = async (work: Work, problem: string) => {
+  const adoptionNudge = async (work: Work, given: string, waited: Waited | undefined) => {
     const state = work.record.adoption;
-    if (state === null) return;
-    const nudges = state.nudges + 1;
+    if (state === null || waitForBackground(work)) return;
+    const problem = afterWait(given, waited);
+    const nudges = state.nudges + (waited === undefined ? 1 : 0);
     if (nudges >= emptyTurnLimit) {
       await end(work, { kind: "failed", failure: "task-failed", reason: `No valid ${state.stage === "planning" ? "migration plan" : "hand-back"} after ${nudges} turns. ${problem}` });
       return;
@@ -931,7 +949,7 @@ export function createWorks(options: WorksOptions): Works {
     startTurn(work, `[hub] ${problem}`);
   };
 
-  const adoptionCheck = async (work: Work, target: AdoptionTarget) => {
+  const adoptionCheck = async (work: Work, target: AdoptionTarget, waited: Waited | undefined) => {
     const state = work.record.adoption;
     if (state === null || state.stage === "approval" || state.stage === "done") return;
     const generation = work.generation;
@@ -958,17 +976,17 @@ export function createWorks(options: WorksOptions): Works {
       } catch (error) {
         await adoptionNudge(work, existsSync(path)
           ? `The plan ${path} is not valid JSON (${messageOf(error)}). Write it again and end your turn.`
-          : `Write the migration plan as JSON to ${path} as your task describes, then end your turn; nothing in the folder may change before the owner approves it.`);
+          : `Write the migration plan as JSON to ${path} as your task describes, then end your turn; nothing in the folder may change before the owner approves it.`, waited);
         return;
       }
       const parsed = AdoptionPlan.safeParse(raw);
       if (!parsed.success) {
-        await adoptionNudge(work, `The plan ${path} does not have the expected shape: ${parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "(plan)"}: ${issue.message}`).join("; ")}. Correct it and end your turn.`);
+        await adoptionNudge(work, `The plan ${path} does not have the expected shape: ${parsed.error.issues.slice(0, 20).map((issue) => `${issue.path.join(".") || "(plan)"}: ${issue.message}`).join("; ")}. Correct it and end your turn.`, waited);
         return;
       }
       const problems = adoptionPlanProblems(parsed.data, inventory);
       if (problems.length > 0) {
-        await adoptionNudge(work, `The plan ${path} does not match the inventory:\n- ${problems.join("\n- ")}\nCorrect it and end your turn.`);
+        await adoptionNudge(work, `The plan ${path} does not match the inventory:\n- ${problems.join("\n- ")}\nCorrect it and end your turn.`, waited);
         return;
       }
       if (!current()) return;
@@ -987,7 +1005,7 @@ export function createWorks(options: WorksOptions): Works {
     }
     const outcome = checkTaskHandback({ paths: work.paths });
     if (!outcome.ok) {
-      await adoptionNudge(work, outcome.problem);
+      await adoptionNudge(work, outcome.problem, waited);
       return;
     }
     const decisions = outcome.decisions.length === 0 ? {} : { decisions: [...outcome.decisions] };
@@ -1006,7 +1024,7 @@ export function createWorks(options: WorksOptions): Works {
     if (!current()) return;
     const checks = { passed: results.every((result) => result.ok), results };
     if (!checks.passed) {
-      await adoptionNudge(work, `The project check of ${state.root} failed. Fix the documents, never the checks, and hand back again:\n${checkReport(clipChecks(checks))}`);
+      await adoptionNudge(work, `The project check of ${state.root} failed. Fix the documents, never the checks, and hand back again:\n${checkReport(clipChecks(checks))}`, waited);
       return;
     }
     work.record = { ...work.record, adoption: { ...state, stage: "done" } };
@@ -1110,7 +1128,31 @@ export function createWorks(options: WorksOptions): Works {
     return `Took the inventory of ${target.path}: ${taken.inventory.files.length} file(s), ${bytes} bytes, changing nothing; ${boundaryNote(task.engine, boundary)}`;
   };
 
+  const waitForBackground = (work: Work): boolean => {
+    const handle = work.handle;
+    const background = handle?.background?.();
+    if (!background) return false;
+    const generation = work.generation;
+    let waiting = true;
+    let cancel = (): void => undefined;
+    const resume = (waited: Waited) => {
+      if (!waiting) return;
+      waiting = false;
+      cancel();
+      if (generation !== work.generation || work.handle !== handle || work.record.ended || work.stopping) return;
+      if (waited === "expired") background.abandon();
+      work.waited = waited;
+      track(work.record.ticket, check(work));
+    };
+    emit(work, { kind: "phase", phase: "turn", detail: "Waiting for a command the worker left running in the background before asking for the hand-back" });
+    cancel = backgroundTimer(() => resume("expired"));
+    void background.ended.then(() => resume("ended"));
+    return true;
+  };
+
   const check = async (work: Work) => {
+    const waited = work.waited;
+    work.waited = undefined;
     if (work.task === undefined && work.assignment === undefined) {
       return;
     }
@@ -1131,12 +1173,12 @@ export function createWorks(options: WorksOptions): Works {
     }
     const adoption = work.assignment?.adoption;
     if (work.assignment !== undefined && adoption !== undefined) {
-      await adoptionCheck(work, adoption);
+      await adoptionCheck(work, adoption, waited);
       return;
     }
     const plan = work.assignment?.flow;
     if (work.assignment !== undefined && plan !== undefined) {
-      await flowCheck(work, work.assignment, plan);
+      await flowCheck(work, work.assignment, plan, waited);
       return;
     }
     const generation = work.generation;
@@ -1153,6 +1195,7 @@ export function createWorks(options: WorksOptions): Works {
       await end(work, outcome.event);
       return;
     }
+    if (waitForBackground(work)) return;
     const head = await handbackHead(work);
     if (generation !== work.generation || work.record.ended || work.stopping) {
       return;
@@ -1161,7 +1204,7 @@ export function createWorks(options: WorksOptions): Works {
     const filePresent = existsSync(work.paths.handback);
     const committed = head !== null && previous?.head != null && head !== previous.head;
     const newFile = filePresent && !previous?.fileSeen;
-    const emptyTurns = committed || newFile ? 0 : (previous?.emptyTurns ?? 0) + 1;
+    const emptyTurns = committed || newFile ? 0 : (previous?.emptyTurns ?? 0) + (waited === undefined ? 1 : 0);
     work.record = { ...work.record, handbackProgress: {
       head: head ?? previous?.head ?? null,
       fileSeen: filePresent || (previous?.fileSeen ?? false),
@@ -1176,8 +1219,9 @@ export function createWorks(options: WorksOptions): Works {
       return;
     }
     save(work);
-    emit(work, { kind: "message", id: randomUUID(), from: "hub", text: outcome.problem, delivery: "steered" });
-    startTurn(work, `[hub] ${outcome.problem}`);
+    const problem = afterWait(outcome.problem, waited);
+    emit(work, { kind: "message", id: randomUUID(), from: "hub", text: problem, delivery: "steered" });
+    startTurn(work, `[hub] ${problem}`);
   };
 
   const openProgram = (work: Work, task: WorkTask | TaskAssignment, session: string | null): void => {

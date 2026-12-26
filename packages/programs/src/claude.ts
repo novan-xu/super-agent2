@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { conversationHeader, isNativeImage, providerImageBytes, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
+import { backgroundJobs } from "./background.js";
 import type { OpenOptions, ProgramAdapter, ProgramEvent, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
 import { extraMcpVariable, type ProgramSettings, toolTokenVariable } from "./settings.js";
@@ -184,6 +185,8 @@ const Output = z.looseObject({
   modelUsage: z.record(z.string(), z.looseObject({ contextWindow: z.number().int().positive().optional() })).optional().catch(undefined),
   errors: z.array(z.string()).optional(),
   terminal_reason: z.string().optional(),
+  tasks: z.array(z.looseObject({ task_id: z.string() })).optional().catch(undefined),
+  origin: z.looseObject({ kind: z.string() }).optional().catch(undefined),
   user_message_uuid: z.string().optional(),
   user_message_uuids: z.array(z.string()).optional(),
   rate_limit_info: z.looseObject({ status: z.string().optional(), resetsAt: z.number().optional() }).optional(),
@@ -271,6 +274,13 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
   const streamed = new Set<string>();
   let blocks = 0;
   let reportedModel: string | undefined;
+  const jobs = backgroundJobs();
+
+  const reportUsage = (output: Output) => {
+    if (output.usage !== undefined || output.total_cost_usd !== undefined) {
+      listener({ type: "usage", input: output.usage?.input_tokens ?? null, cacheRead: output.usage?.cache_read_input_tokens ?? null, cacheWrite: output.usage?.cache_creation_input_tokens ?? null, output: output.usage?.output_tokens ?? null, reasoning: null, costUsd: output.total_cost_usd ?? null });
+    }
+  };
 
   const finish = (event: ProgramEvent) => {
     running = false;
@@ -294,6 +304,26 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
         reportedModel = output.model;
         listener({ type: "model", model: output.model, effort: null });
       }
+      if (!running && !closed) {
+        jobs.beginOwnTurn();
+      }
+      return;
+    }
+    if (output.type === "system" && output.subtype === "background_tasks_changed") {
+      if (output.tasks === undefined) {
+        return;
+      }
+      const listed = new Set(output.tasks.map((task) => task.task_id));
+      const gone = jobs.ids().filter((id) => !listed.has(id));
+      for (const id of listed) {
+        jobs.add(id);
+      }
+      if (gone.length > 0 && !running) {
+        jobs.expectOwnTurn();
+      }
+      for (const id of gone) {
+        jobs.remove(id);
+      }
       return;
     }
     if (output.type === "rate_limit_event") {
@@ -301,7 +331,7 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
       limitUntil = info?.status === "rejected" && info.resetsAt !== undefined ? info.resetsAt * 1000 : null;
       return;
     }
-    if (!running) {
+    if (!running && !jobs.ownTurn) {
       return;
     }
     if (output.type === "control_response" && interruptId !== undefined) {
@@ -358,8 +388,13 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
       return;
     }
     if (output.type === "result") {
-      if (output.usage !== undefined || output.total_cost_usd !== undefined) {
-        listener({ type: "usage", input: output.usage?.input_tokens ?? null, cacheRead: output.usage?.cache_read_input_tokens ?? null, cacheWrite: output.usage?.cache_creation_input_tokens ?? null, output: output.usage?.output_tokens ?? null, reasoning: null, costUsd: output.total_cost_usd ?? null });
+      reportUsage(output);
+      const selfStarted = output.origin?.kind === "task-notification" && output.user_message_uuids === undefined && output.user_message_uuid === undefined;
+      if (selfStarted || !running) {
+        jobs.endOwnTurn();
+        if (!running || (interruptId === undefined && output.is_error !== true)) {
+          return;
+        }
       }
       if (interruptId !== undefined) {
         finish({ type: "turn.finished", outcome: "interrupted" });
@@ -395,6 +430,7 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
 
   void child.exited.then((exit) => {
     mcp.close?.();
+    jobs.clear();
     if (closed || !running) {
       running = false;
       return;
@@ -438,10 +474,12 @@ function openClaude(settings: ProgramSettings, options: OpenOptions, listener: P
     },
     close: async () => {
       closed = true;
+      jobs.clear();
       child.end();
       child.kill();
       await child.exited;
     },
     processId: () => child.pid,
+    background: () => jobs.current(),
   };
 }

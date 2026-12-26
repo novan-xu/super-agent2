@@ -65,6 +65,8 @@ Write document prose one sentence per line; `pnpm check` enforces this for Markd
   Check commands and hooks can select quick mode from `SUPERAGENT2_HUB_VERIFIES=1`.
   Report which mode ran.
   The repository's own conventions and instructions (`AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, its scripts and its CI configuration) are usually the best guide to how things are done there.
+- Run a long command such as a build or a test run in the foreground, or wait for it to finish before you end your turn.
+  Ending the turn hands the work back, so do not leave a command running in the background that you still need.
 - The machine is the owner's own computer, so keep your load light.
   Your session runs at below-normal priority, and your tools inherit it.
   `SUPERAGENT2_MAX_TEST_WORKERS` holds the largest number of parallel test workers to use.

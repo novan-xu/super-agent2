@@ -3,9 +3,16 @@ import { join } from "node:path";
 import type { ProgramEvent } from "../program.js";
 
 export const fakeCodexSource = `
-import { appendFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 const log = process.env.FAKE_LOG;
+const released = (then) => {
+  const timer = setInterval(() => {
+    if (!existsSync(log + ".release")) return;
+    clearInterval(timer);
+    then();
+  }, 10);
+};
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 const record = (entry) => appendFileSync(log, JSON.stringify(entry) + "\\n");
 record({ env: { token: process.env.SUPER_AGENT_HUB_TOKEN ?? null } });
@@ -49,6 +56,12 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       return finish("failed", { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" });
     }
     if (text === "wait") return;
+    if (text === "background") {
+      const item = { type: "commandExecution", id: "exec-bg", command: "pnpm test" };
+      notify("item/started", { turnId, item: { ...item, status: "inProgress" } });
+      released(() => notify("item/completed", { turnId, item: { ...item, status: "completed", aggregatedOutput: "passed", exitCode: 0 } }));
+      return finish("completed");
+    }
     if (text === "move file") {
       notify("item/started", { turnId, item: { type: "fileChange", id: "patch", changes: [], status: "inProgress" } });
       notify("item/completed", { turnId, item: { type: "fileChange", id: "patch", changes: [{ path: "a.txt", kind: { type: "update", move_path: "b.txt" } }], status: "completed" } });
@@ -84,10 +97,17 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 `;
 
 export const fakeDshSource = `
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 const log = process.env.FAKE_LOG;
+const released = (then) => {
+  const timer = setInterval(() => {
+    if (!existsSync(log + ".release")) return;
+    clearInterval(timer);
+    then();
+  }, 10);
+};
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\\n");
 const record = (entry) => appendFileSync(log, JSON.stringify(entry) + "\\n");
 const args = process.argv.slice(2);
@@ -147,6 +167,19 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     event(sid, "turn/start", { turn: 1 });
     if (text === "report capacity") event(sid, "request/context", { contextWindow: 1000000 });
     if (text === "wait") return event(sid, "assistant/message", { message: { id: "w", content: [{ type: "text", text: "waiting" }] } });
+    if (text === "background") {
+      event(sid, "job/registered", { jobId: "job-1" });
+      event(sid, "turn/end", { reason: { kind: "completed" } });
+      status(sid, "idle");
+      return released(() => {
+        event(sid, "job/settled", { jobId: "job-1" });
+        status(sid, "running");
+        event(sid, "turn/start", { turn: 2 });
+        event(sid, "assistant/message", { message: { id: "own", content: [{ type: "text", text: "job done" }] } });
+        event(sid, "turn/end", { reason: { kind: "completed" } });
+        status(sid, "idle");
+      });
+    }
     if (text === "quota") {
       event(sid, "turn/end", { reason: { kind: "error", error: { code: "ACCOUNT_QUOTA", message: "quota exhausted" } } });
       return status(sid, "idle");
@@ -162,9 +195,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
 `;
 
 export const fakeClaudeSource = `
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 const log = process.env.FAKE_LOG;
+const released = (then) => {
+  const timer = setInterval(() => {
+    if (!existsSync(log + ".release")) return;
+    clearInterval(timer);
+    then();
+  }, 10);
+};
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 const record = (entry) => appendFileSync(log, JSON.stringify(entry) + "\\n");
 const args = process.argv.slice(2);
@@ -179,6 +219,8 @@ let pending = [];
 let mode = "";
 const delta = (id, text) => send({ type: "stream_event", parent_tool_use_id: null, api_message_id: id, event: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text } } });
 const result = (uuids, extra = {}) => send({ type: "result", subtype: "success", is_error: false, user_message_uuids: uuids, ...extra });
+const jobs = (tasks) => send({ type: "system", subtype: "background_tasks_changed", tasks });
+const ownResult = () => send({ type: "result", subtype: "success", is_error: false, origin: { kind: "task-notification" } });
 createInterface({ input: process.stdin }).on("line", (line) => {
   const message = JSON.parse(line);
   record(message);
@@ -197,6 +239,25 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     return;
   }
   const text = message.message.content;
+  if (mode === "own turn") {
+    mode = "";
+    ownResult();
+    send({ type: "system", subtype: "init", session_id: session });
+    delta("msg-after", "answer: " + text);
+    return result([message.uuid]);
+  }
+  if (text === "background" || text === "background held") {
+    send({ type: "system", subtype: "init", session_id: session });
+    jobs([{ task_id: "job-1", task_type: "local_bash" }]);
+    result([message.uuid]);
+    return released(() => {
+      jobs([]);
+      send({ type: "system", subtype: "init", session_id: session });
+      delta("msg-own", "job done");
+      if (text === "background held") mode = "own turn";
+      else ownResult();
+    });
+  }
   if (process.env.FAKE_QUEUE_INPUTS || text === "queued" || mode === "queued") {
     mode = "queued";
     pending.push(message.uuid);

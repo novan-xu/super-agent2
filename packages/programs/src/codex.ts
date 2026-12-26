@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, existsSync } from "node:f
 import { join } from "node:path";
 import { conversationHeader, isNativeImage, turnHeader } from "@super-agent2/protocol";
 import { z } from "zod";
+import { backgroundJobs } from "./background.js";
 import type { OpenOptions, ProgramAdapter, ProgramHandle, ProgramListener, PromptImage, SteerResult } from "./program.js";
 import { exitReason, invocationOf, type LineProcess, spawnLines } from "./process.js";
 import { createRpc, type Rpc } from "./rpc.js";
@@ -250,6 +251,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
   let limitUntil: number | null = null;
   const finishedTurns = new Set<string>();
   const streamed = new Set<string>();
+  const jobs = backgroundJobs();
 
   const tools = options.tools;
   const hubToolsOnly = options.toolset === "mail" || options.toolset === "classification";
@@ -326,6 +328,9 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
         if (!event.success || !relevant(event.data.turnId)) {
           return;
         }
+        if (event.data.item.type === "commandExecution") {
+          jobs.add(event.data.item.id);
+        }
         const tool = toolOf(event.data.item);
         if (tool !== undefined) {
           listener({ type: "tool.started", call: event.data.item.id, name: tool.name, input: tool.input });
@@ -334,10 +339,14 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
       }
       case "item/completed": {
         const event = ItemEvent.safeParse(params);
-        if (!event.success || !relevant(event.data.turnId)) {
+        if (!event.success) {
           return;
         }
         const { item } = event.data;
+        const outlived = jobs.remove(item.id) && !relevant(event.data.turnId);
+        if (!relevant(event.data.turnId) && !outlived) {
+          return;
+        }
         if (item.type === "agentMessage") {
           if (!streamed.has(item.id) && item.text !== undefined && item.text !== "") {
             listener({ type: "text", block: item.id, delta: item.text });
@@ -433,6 +442,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
 
   void child.exited.then((exit) => {
     const reason = exitReason("codex", exit, child.stderr());
+    jobs.clear();
     client.failAll(reason);
     if (!closed) {
       fail(reason);
@@ -516,10 +526,12 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
     },
     close: async () => {
       closed = true;
+      jobs.clear();
       child.end();
       child.kill();
       await child.exited;
     },
     processId: () => child.pid,
+    background: () => jobs.current(),
   };
 }
