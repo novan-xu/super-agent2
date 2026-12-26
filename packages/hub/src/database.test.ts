@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe("openDatabase", () => {
-  it.each([122, 125, 126])("preserves an existing verification wait and its pipeline notices on upgrade from version %i", (from) => {
+  it.each([122, 125, 126, 127])("preserves an existing verification wait and its pipeline notices on upgrade from version %i", (from) => {
     const clock = new TestClock();
     const prior = openDatabase({ dataDir, clock, migrations: migrations.filter(({ version }) => version <= from) });
     try {
