@@ -38,6 +38,18 @@ describe("a worker's log", () => {
     ]);
   });
 
+  it("marks a message as waiting until the worker has it, in the same attempt or a later one", () => {
+    const waiting = receiveWork(emptyLog(1), [workEvent(1, { kind: "message", id: "m1", from: "owner", text: "Use tabs", delivery: "queued", waiting: true })]);
+    expect(waiting.attempts[0]?.items).toMatchObject([{ kind: "message", text: "Use tabs", waiting: true }]);
+    const given = receiveWork(waiting, [workEvent(2, { kind: "message", id: "m1", from: "owner", text: "Use tabs", delivery: "steered" })]);
+    expect(given.attempts[0]?.items).toMatchObject([{ kind: "message", text: "Use tabs", waiting: false }]);
+    const moved = receiveWork(waiting, [
+      workEvent(2, { kind: "failed", failure: "program", reason: "exit 1" }),
+      workEvent(3, { kind: "message", id: "m1", from: "owner", text: "Use tabs", delivery: "steered" }, { attempt: 2, seq: 1 }),
+    ]);
+    expect(moved.attempts.map((attempt) => attempt.items.map((item) => item.kind === "message" ? item.waiting : item.kind))).toEqual([["failed"], [false]]);
+  });
+
   it("shows an adoption plan as a card and folds the owner's decision into it instead of a message", () => {
     const plan: AdoptionPlan = {
       summary: { en: "One workstream.", zh: "一条工作线。" }, workstreams: [{ id: "stone", name: "Stone", path: "02_Stone" }],
