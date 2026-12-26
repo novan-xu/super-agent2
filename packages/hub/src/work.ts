@@ -30,6 +30,7 @@ import {
   detachedReason,
   needsPhone,
   noPhoneReason,
+  offlineQueueReason,
   phoneBusyPrefix,
   phoneQueueReason,
   type ProgramId,
@@ -70,6 +71,7 @@ import type { AttachmentStore } from "./attachments.js";
 import { mergedCommitFor, short } from "./task-tickets.js";
 import { createWorkerMessages } from "./worker-messages.js";
 import { createWorkerSilence } from "./worker-silence.js";
+import { createWorkLog, WorkLogRow } from "./work-log.js";
 import { switchOf, type TicketService, type TicketWork, type TicketWrites } from "./tickets.js";
 import type { TicketTurn } from "./ticket-versions.js";
 import { intervalTicker, type Ticker } from "./verification.js";
@@ -240,8 +242,6 @@ const Attempt = z.object({
 });
 type Attempt = z.infer<typeof Attempt>;
 
-const EventRow = z.object({ id: z.number().int(), ticket_id: z.number().int(), attempt: z.number().int(), seq: z.number().int(), at: z.number().int(), event: z.string() });
-
 const CountRow = z.object({ count: z.number().int() });
 
 const SeqRow = z.object({ seq: z.number().int().nullable() });
@@ -286,7 +286,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const tell: Tell = options.tell ?? (() => undefined);
   const log = options.log ?? (() => undefined);
   const budget = options.budget ?? (() => readingBudget("gpt"));
-  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, options.silenceMinutes);
+  const selectLastSeen = connection.prepare("SELECT last_seen_at FROM machines WHERE name = ?");
+  const lastSeen = (machine: string): number | null => z.object({ last_seen_at: z.number().int().nullable() }).optional().parse(selectLastSeen.get(machine))?.last_seen_at ?? null;
+  const silence = createWorkerSilence(options.database, clock, tickets, tell, log, budget, {
+    online: (machine) => runners.report(machine) !== undefined,
+    lastSeen,
+  }, options.silenceMinutes);
   const followUps = createFollowUpRecords(options.database);
   const suffix = options.branchSuffix ?? (() => randomBytes(2).toString("hex"));
   const listeners = new Set<WorkListener>();
@@ -356,7 +361,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   const markAllUnreachable = connection.prepare("UPDATE ticket_attempts SET unreachable_since = ? WHERE state IN ('preparing', 'running') AND unreachable_since IS NULL");
   const clearUnreachable = connection.prepare("UPDATE ticket_attempts SET unreachable_since = NULL WHERE machine = ? AND unreachable_since IS NOT NULL");
   const insertEvent = connection.prepare("INSERT OR IGNORE INTO ticket_work_events (ticket_id, attempt, seq, at, event, received_at) VALUES (?, ?, ?, ?, ?, ?)");
-  const selectEvents = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND id > ? ORDER BY id LIMIT ?");
+  const workLog = createWorkLog(options.database, log);
   const selectRecent = connection.prepare("SELECT * FROM ticket_work_events WHERE ticket_id = ? AND attempt = ? ORDER BY id DESC LIMIT ?");
   const selectCleanupFailure = connection.prepare(
     "SELECT 1 FROM ticket_work_events e JOIN ticket_attempts a ON a.ticket_id = e.ticket_id AND a.attempt = e.attempt WHERE e.ticket_id = ? AND a.machine = ? AND json_extract(e.event, '$.kind') = 'cleanup' AND json_extract(e.event, '$.state') = 'failed' LIMIT 1",
@@ -391,16 +396,16 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
   };
 
   const storedOf = (row: unknown): StoredWorkEvent | undefined => {
-    const value = EventRow.parse(row);
+    const value = WorkLogRow.parse(row);
     const event = WorkEvent.safeParse(JSON.parse(value.event));
     if (!event.success) {
       return undefined;
     }
-    return StoredWorkEvent.parse({ id: value.id, ticket: value.ticket_id, attempt: value.attempt, seq: value.seq, at: value.at, event: event.data });
+    return StoredWorkEvent.parse({ id: value.id, ticket: value.ticket_id, attempt: value.attempt, seq: value.seq, at: value.at, ...(value.first_id === null ? {} : { from: value.first_id }), event: event.data });
   };
 
   const outputOf = (ticket: number, attempt: number, limit: number): string => {
-    const rows = selectRecent.all(ticket, attempt, defaultEventLimit).reverse();
+    const rows = workLog.recent(ticket, attempt, defaultEventLimit);
     const parts: string[] = [];
     const streamed = new Map<string, string>();
     for (const row of rows) {
@@ -526,6 +531,12 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
     const followUp = followUpContext(ticket);
     const session = attempt.session ?? attempt.resume_session;
     const contributor = isContributor(ticket) ? { pullRequest: waveOf(ticket)?.pullRequest ?? null } : undefined;
+    const mergeDefault = ticket.lane && ticket.waits.some((wait) => {
+      if (wait.waived) return false;
+      const before = tickets.get(wait.ticket);
+      return before?.form === "code" && before.repository?.toLowerCase() === ticket.repository?.toLowerCase()
+        && before.lane?.batch !== ticket.lane?.batch;
+    });
     return {
       ticket: ticket.id,
       ...(ticket.pen ? { pen: true as const } : {}),
@@ -557,6 +568,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       environment: { GH_TOKEN: token, GITHUB_TOKEN: token },
       ...(options.extraMcp?.length ? { extraMcp: [...options.extraMcp] } : {}),
       ...(ticket.lane ? { integrationBranch: ticket.lane.previousBase ?? `batch/${ticket.lane.batch}` } : {}),
+      ...(mergeDefault ? { mergeDefault: true } : {}),
       ...(ticket.closingBatch ? { batchClose: { pullRequest: ticket.pullRequest } } : {}),
       ...(!ticket.lane && !ticket.closingBatch && contributor === undefined && attempt.verified_branch !== null && attempt.verified_branch === ticket.branch ? { hubVerifies: true } : {}),
       ...(contributor === undefined ? {} : { contributor }),
@@ -755,13 +767,15 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
         : null;
       const holder = projectHolder(ticket);
       const missingPen = ticket.pen && !report?.pen;
-      const reason = usbReason ?? (missingPen ? `${attempt.machine} has not reported Pen installed.` : holder !== undefined
-        ? holdReason(ticket, holder)
-        : loaded ? loadQueueReason(attempt.machine) : phoneReason);
+      const held = holder === undefined ? null : holdReason(ticket, holder);
+      const blocker = usbReason ?? (report === undefined ? held ?? phoneReason
+        : missingPen ? `${attempt.machine} has not reported Pen installed.`
+          : held ?? (loaded ? loadQueueReason(attempt.machine) : phoneReason));
+      const reason = blocker ?? (report === undefined ? offlineQueueReason(attempt.machine, lastSeen(attempt.machine)) : null);
       if (attempt.reason !== reason) {
         touch(ticket.id, () => updateQueueReason.run(reason, ticket.id, attempt.attempt));
       }
-      if (reason !== null) continue;
+      if (blocker !== null) continue;
       if (report === undefined) {
         if (options.defaults !== undefined && ticket.ownerChoice.machine === null && followUps.get(ticket.id) !== undefined) {
           const run = chosenRun(options.defaults.resolve(ticket));
@@ -2354,7 +2368,7 @@ export function createWorkService(options: WorkServiceOptions): WorkService {
       return result;
     },
     events: (ticket, after = 0, limit = defaultEventLimit) =>
-      selectEvents.all(ticket, after, limit).flatMap((row) => {
+      workLog.page(ticket, after, limit).flatMap((row) => {
         const stored = storedOf(row);
         return stored === undefined ? [] : [stored];
       }),

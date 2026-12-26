@@ -1,9 +1,25 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFileSync, createReadStream, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { type LocalSource, type LocalSourceUse, LocalSourceCopy } from "@super-agent2/protocol";
 
 export const sourceRecordFile = "source.json";
+
+export async function publishSourceCopy(partial: string, target: string, copy: string, rename = renameSync, platform = process.platform): Promise<void> {
+  const delays = [50, 150, 400];
+  for (let attempt = 0; ; attempt++) {
+    if (existsSync(target)) throw new Error(`${copy} already exists.`);
+    try {
+      return rename(partial, target);
+    } catch (error) {
+      const delay = delays[attempt];
+      const code = (error as NodeJS.ErrnoException).code;
+      if (platform !== "win32" || delay === undefined || !["EPERM", "EACCES", "EBUSY"].includes(code ?? "")) throw error;
+      await sleep(delay);
+    }
+  }
+}
 
 export async function hashFile(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -147,8 +163,7 @@ export async function copySource(root: string, workstream: string, source: Local
     }
     const record: LocalSourceCopy = { name: source.name, path: source.path, kind: source.kind, copy, copiedAt: new Date(Math.max(at.getTime(), latest ? Date.parse(latest.copiedAt) + 1 : at.getTime())).toISOString(), hash: digest, files };
     writeFileSync(join(partial, sourceRecordFile), `${JSON.stringify(record, null, 2)}\n`);
-    if (existsSync(target)) throw new Error(`${copy} already exists.`);
-    renameSync(partial, target);
+    await publishSourceCopy(partial, target, copy);
   } catch (error) {
     rmSync(partial, { recursive: true, force: true });
     return { ok: false, name: source.name, reason: `the source ${source.name} could not be copied: ${error instanceof Error ? error.message : String(error)}` };
