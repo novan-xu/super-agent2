@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,10 +10,18 @@ const bridge = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./mcp-st
 export function antigravityMcp(servers: readonly ExtraMcpServer[]) {
   const directory = mkdtempSync(join(tmpdir(), "superagent2-agy-mcp-"));
   const close = () => rmSync(directory, { recursive: true, force: true });
+  const notesFile = join(directory, "notes.log");
+  const notes = (): string[] => {
+    try {
+      return readFileSync(notesFile, "utf8").split("\n").filter((line) => line !== "");
+    } catch {
+      return [];
+    }
+  };
   try {
     const mcpServers = Object.fromEntries(servers.map((server, index) => [
       server.name,
-      { command: process.execPath, args: [bridge, server.url, extraMcpVariable(index)] },
+      { command: process.execPath, args: [bridge, server.url, extraMcpVariable(index), notesFile] },
     ]));
     const config = join(directory, ".agents");
     mkdirSync(config);
@@ -22,6 +30,7 @@ export function antigravityMcp(servers: readonly ExtraMcpServer[]) {
     return {
       args: ["--add-dir", realpathSync(directory), "--settings", JSON.stringify(settings)],
       environment: Object.fromEntries(servers.map((server, index) => [extraMcpVariable(index), server.token])),
+      notes,
       close,
     };
   } catch (error) {
