@@ -52,21 +52,30 @@ const TokenUsage = z.looseObject({
     last: z.object({ inputTokens: z.number().int().nonnegative(), cachedInputTokens: z.number().int().nonnegative(), cacheWriteInputTokens: z.number().int().nonnegative().optional(), outputTokens: z.number().int().nonnegative(), reasoningOutputTokens: z.number().int().nonnegative() }).optional().catch(undefined),
   }),
 });
+const RateLimitWindow = z.looseObject({ usedPercent: z.number(), resetsAt: z.number().nullable().optional() });
+type RateLimitWindow = z.infer<typeof RateLimitWindow>;
 const RateLimits = z.looseObject({
   rateLimits: z.looseObject({
-    primary: z.looseObject({ resetsAt: z.number().nullable().optional() }).nullable().optional(),
-    secondary: z.looseObject({ resetsAt: z.number().nullable().optional() }).nullable().optional(),
-    rateLimitReachedType: z.string().nullable().optional(),
+    limitId: z.string().nullable().optional(),
+    primary: RateLimitWindow.nullable().optional(),
+    secondary: RateLimitWindow.nullable().optional(),
   }),
 });
 
-const limitInfos = new Set(["usageLimitExceeded", "rateLimitExceeded"]);
+const limitInfos = new Set(["usageLimitExceeded", "rateLimitExceeded", "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded"]);
 
-const unavailableInfos = new Set(["unauthorized", "serverOverloaded", "sessionBudgetExceeded", "flexUnavailable"]);
+const overloadInfos = new Set(["serverOverloaded", "internalServerError"]);
+
+const unavailableInfos = new Set(["unauthorized", "sessionBudgetExceeded", "flexUnavailable"]);
+
+const connectionInfos = ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"];
+
+const droppedWords = /stream (?:disconnected|closed) before/i;
 
 export type CodexOutcome =
   | { readonly kind: "limit"; readonly reason: string }
   | { readonly kind: "unavailable"; readonly reason: string }
+  | { readonly kind: "overload"; readonly reason: string }
   | { readonly kind: "failed"; readonly reason: string };
 
 function statusOf(info: unknown): number | undefined {
@@ -91,10 +100,24 @@ export function classifyCodexError(error: { readonly message?: string | undefine
   if (status === 429 || status === 402) {
     return { kind: "limit", reason };
   }
-  if ((typeof info === "string" && unavailableInfos.has(info)) || status === 401 || status === 403 || (status ?? 0) >= 500) {
+  if ((typeof info === "string" && unavailableInfos.has(info)) || status === 401 || status === 403) {
+    return { kind: "unavailable", reason };
+  }
+  const connection = typeof info === "object" && info !== null && connectionInfos.some((name) => name in info);
+  const clientError = status !== undefined && status >= 400 && status < 500;
+  if ((typeof info === "string" && overloadInfos.has(info)) || (!clientError && (connection || droppedWords.test(reason)))) {
+    return { kind: "overload", reason };
+  }
+  if ((status ?? 0) >= 500) {
     return { kind: "unavailable", reason };
   }
   return { kind: "failed", reason };
+}
+
+export function codexResetTime(windows: Iterable<RateLimitWindow>): number | null {
+  const resets = [...windows].filter((window) => window.usedPercent >= 100).map((window) => window.resetsAt ?? null);
+  const known = resets.filter((reset) => reset !== null);
+  return known.length === 0 || known.length < resets.length ? null : Math.max(...known) * 1000;
 }
 
 function itemOutput(item: Item): string | null {
@@ -247,7 +270,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
   let turnStarting: Promise<string | undefined> | undefined;
   let running = false;
   let interruptRequested = false;
-  let limitUntil: number | null = null;
+  const limitWindows = new Map<string, RateLimitWindow>();
   const finishedTurns = new Set<string>();
   const streamed = new Set<string>();
 
@@ -369,8 +392,10 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
           return;
         }
         const limits = event.data.rateLimits;
-        const resetsAt = limits.primary?.resetsAt ?? limits.secondary?.resetsAt ?? null;
-        limitUntil = limits.rateLimitReachedType !== null && limits.rateLimitReachedType !== undefined && resetsAt !== null ? resetsAt * 1000 : null;
+        for (const name of ["primary", "secondary"] as const) {
+          const window = limits[name];
+          if (window) limitWindows.set(`${limits.limitId ?? "codex"}:${name}`, window);
+        }
         return;
       }
       case "turn/completed": {
@@ -401,7 +426,7 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
         if (outcome.kind === "failed") {
           listener({ type: "failed", reason: outcome.reason, lostSession: false });
         } else {
-          listener({ type: "unavailable", reason: outcome.reason, until: outcome.kind === "limit" ? limitUntil : null, category: outcome.kind === "limit" ? "limit" : turn.error?.codexErrorInfo === "serverOverloaded" ? "overload" : "problem" });
+          listener({ type: "unavailable", reason: outcome.reason, until: outcome.kind === "limit" ? codexResetTime(limitWindows.values()) : null, category: outcome.kind === "unavailable" ? "problem" : outcome.kind });
         }
         return;
       }
@@ -427,6 +452,8 @@ function openCodex(settings: ProgramSettings, options: OpenOptions, listener: Pr
     env: { ...settings.environment, ...(tools === null ? {} : { [toolTokenVariable]: tools.token }), ...Object.fromEntries((options.extraMcp ?? []).map((server, index) => [extraMcpVariable(index), server.token])) },
     onMessage: (message) => rpc?.handle(message),
     tree: settings.processTree === true,
+    termination: settings.termination,
+    log: settings.log,
   });
   rpc = createRpc({ write: (message) => child.write(message), jsonrpc: false, onNotification, onRequest });
   const client = rpc;

@@ -314,6 +314,34 @@ describe("a ticket's worker for the page and the brain", () => {
     expect(sent.some((message) => message.type === "work.message" && message.text === long.trim())).toBe(true);
   });
 
+  it("delivers a resent worker message once, and refuses its send id for different content", async () => {
+    const { running, ticket, sent } = await start();
+    const send = (body: unknown, target = ticket.id) => post(running, `/api/tickets/${target}/messages`, body);
+    const messages = () => sent.filter((message) => message.type === "work.message");
+    const id = "4f0c1d2e-3b4a-4c5d-8e6f-708192a3b4c5";
+    const made = await post(running, "/api/attachments", { name: "a.txt", size: 0, mediaType: "text/plain" });
+    const { attachment } = (await made.json()) as { attachment: { id: string } };
+    const body = { id, text: "Use the short greeting", attachments: [attachment.id] };
+    const first = await send(body);
+    const second = await send(body);
+    expect([first.status, second.status]).toEqual([202, 202]);
+    expect([await first.json(), await second.json()]).toEqual([{ id }, { id }]);
+    expect(messages()).toMatchObject([{ id, text: "Use the short greeting", attachments: [{ id: attachment.id }] }]);
+    expect((await send({ ...body, text: "Use the long greeting" })).status).toBe(409);
+    expect((await send({ ...body, attachments: [] })).status).toBe(409);
+    expect((await send({ id: "not-an-id", text: "hi" })).status).toBe(400);
+    const summary = { en: "Wave", zh: "挥手" };
+    const other = running.tickets.open({ repository: sandbox, issues: [{ repository: sandbox, number: 4, url: `https://github.com/${sandbox}/issues/4`, title: summary, summary }], title: summary, summary, kind: "feature" });
+    expect((await send(body, other.id)).status).toBe(409);
+    expect((await post(running, `/api/tickets/${ticket.id}/stop`, {})).status).toBe(202);
+    const after = await send(body);
+    expect(after.status).toBe(202);
+    expect(await after.json()).toEqual({ id });
+    expect((await send({ text: "Another" })).status).toBe(409);
+    expect(messages()).toHaveLength(1);
+    expect(running.database.connection.prepare("SELECT count(*) AS n FROM worker_messages").get()).toMatchObject({ n: 1 });
+  });
+
   it("lets the brain message the worker and read its output with the ticket", async () => {
     const { running, ticket, runner, sent } = await start();
     runner.receive({

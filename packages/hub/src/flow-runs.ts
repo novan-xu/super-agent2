@@ -29,6 +29,7 @@ import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { HubDatabase } from "./database.js";
 import { FlowRefused, type Flows } from "./flows.js";
+import type { TicketTurn } from "./ticket-versions.js";
 import type { TicketService } from "./tickets.js";
 
 const RunRow = z.object({ ticket: z.number().int(), flow: z.string(), revision: z.number().int(), inputs: z.string(), resume_of: z.number().int().nullable(), created_at: z.number().int() });
@@ -36,7 +37,7 @@ type RunRow = z.infer<typeof RunRow>;
 const EventRow = z.object({ attempt: z.number().int(), event: z.string() });
 const DecisionRow = z.object({ id: z.string(), approved: z.number().int(), comment: z.string().nullable() });
 
-export type FlowMessage = (ticket: number, text: string) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type FlowMessage = (ticket: number, text: string, turn?: TicketTurn) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
 
 interface FlowRunOptions {
   readonly database: HubDatabase;
@@ -63,7 +64,7 @@ export interface FlowRuns {
   flowOf(ticket: number): string | undefined;
   list(flow: string): FlowRun[];
   run(ticket: number): FlowRun | undefined;
-  decide(ticket: number, approval: string, decision: FlowApprovalDecision): FlowRun;
+  decide(ticket: number, approval: string, decision: FlowApprovalDecision, turn?: TicketTurn): FlowRun;
   active(flow: string): boolean;
   outcome(ticket: number): FlowRunOutcome | undefined;
   failureNotice(ticket: number): string | null;
@@ -309,12 +310,12 @@ export function createFlowRuns({ database, clock, flows, tickets, machines, mess
       return row === undefined ? undefined : runOf(row);
     },
     active: (flow) => activeTicket(flow) !== undefined,
-    decide: (ticket, approval, decision) => {
+    decide: (ticket, approval, decision, turn) => {
       const row = rowOf(ticket);
       const run = row === undefined ? undefined : runOf(row);
       if (run === undefined) throw new FlowRefused("There is no such run.", "not_found");
       if (run.approval?.id !== approval || !pendingApproval(run)) throw new FlowRefused("This approval is no longer waiting.", "conflict");
-      const sent = message(ticket, flowApprovalText(approval, decision));
+      const sent = message(ticket, flowApprovalText(approval, decision), turn);
       if (!sent.ok) throw new FlowRefused(sent.reason, "conflict");
       insertDecision.run(approval, ticket, decision.approved ? 1 : 0, decision.comment ?? null, clock.now());
       flows.announce(run.flow);

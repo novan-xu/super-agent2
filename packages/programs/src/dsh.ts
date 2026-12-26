@@ -365,6 +365,8 @@ function openDsh(settings: ProgramSettings, options: OpenOptions, listener: Prog
       },
       onMessage: (message) => rpc?.handle(message),
       tree: settings.processTree === true,
+      termination: settings.termination,
+      log: settings.log,
     });
     rpc = createRpc({
       write: (message) => child.write(message),

@@ -10,6 +10,8 @@ import { Spinner } from "../ui/Button.js";
 import { useComposerRows } from "./composer-rows.js";
 import { HeaderSlot } from "./header-slot.js";
 import type { Answer } from "../hub/api.js";
+import { defaultSendLimit } from "../hub/controller.js";
+import { sendAttempt } from "../live/drafts.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { Icon } from "../parts/icons.js";
 import { PhoneMenuButton } from "../parts/PhoneNavigation.js";
@@ -64,7 +66,7 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
   const deviceTransfer = useFeature("deviceTransfer");
   const [items, setItems] = useState<Item[]>([]);
   const [more, setMore] = useState(false);
-  const { draft: { text: draft }, sending, update, begin } = useComposerDraft("transfer");
+  const { draft: { text: draft, attempt }, sending, update, begin } = useComposerDraft("transfer");
   const [error, setError] = useState("");
   const rows = useComposerRows("transfer");
   const picker = useRef<HTMLDialogElement>(null);
@@ -105,8 +107,14 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
     try {
       const files = await attaching.settle();
       if (files === undefined) throw new Error();
-      const response = await fetch(appPath("/api/transfer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }) });
-      if (!response.ok) throw new Error();
+      const current = sendAttempt(attempt, JSON.stringify([draft, files]));
+      update({ attempt: current });
+      const abort = new AbortController();
+      const limit = window.setTimeout(() => abort.abort(), defaultSendLimit);
+      try {
+        const response = await fetch(appPath("/api/transfer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: current.id, text: draft, files, device: matchMedia("(pointer: coarse)").matches ? "phone" : "desktop" }), signal: abort.signal });
+        if (!response.ok) throw new Error();
+      } finally { window.clearTimeout(limit); }
       sent = true;
       attaching.clear(); following.current = true; await load();
     } catch { setError(t("transfer.sendFailed")); }

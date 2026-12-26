@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Hub } from "./hub.js";
 import { fingerprintOf } from "./lock.js";
 import { createPushDevice, type PushDevice, receivePush } from "./push-device.js";
-import { generateVapidKeys, type VapidKeys } from "./push.js";
+import { generateVapidKeys, pushRetryDelays, type VapidKeys } from "./push.js";
 import { assertion, keySet, serviceClaims, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
 import { fakeTarget, testCredentials, waitForState } from "./testing/commands.js";
 import { startTestHub } from "./testing/http.js";
@@ -78,7 +78,7 @@ async function start(options: { readonly push?: PushService; readonly vapid?: bo
     clock,
     targets: [fakeTarget("hub")],
     credentials: testCredentials,
-    ...(options.push === undefined ? {} : { pushFetch: options.push.fetch }),
+    ...(options.push === undefined ? {} : { pushFetch: options.push.fetch, pushWait: () => Promise.resolve() }),
   });
   return hub;
 }
@@ -361,7 +361,7 @@ describe("notifying a device", () => {
     await hold(running, "gh repo delete novan-xu/two --yes");
     await untilCards(running.waiting, 2);
     await running.push?.idle();
-    expect(service.received).toHaveLength(2);
+    expect(service.received).toHaveLength(2 * (pushRetryDelays.length + 1));
   });
 
   it("stores and shows a hold when no device is subscribed", async () => {

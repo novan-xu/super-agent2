@@ -52,6 +52,37 @@ describe("device transfer", () => {
     expect((await request(`/api/transfer/files/${attachment.id}`)).status).toBe(404);
     ws.close();
   });
+  it("publishes a resent entry once, with its files, and refuses its send id for different content", async () => {
+    hub = await startTestHub({ config: testConfig(dir), keySource: staticKeySource(keySet(key)), clock, credentials: testCredentials });
+    const base = `http://127.0.0.1:${hub.address.port}`;
+    const token = await assertion({ key, clock });
+    const request = (path: string, init: RequestInit = {}) => fetch(base + path, { ...init, headers: { "Cf-Access-Jwt-Assertion": token, origin: base, ...init.headers } });
+    const publish = (body: unknown) => request("/api/transfer", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const upload = async (name: string) => {
+      const created = await request("/api/transfer/files", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, size: 4, mediaType: "text/plain" }) });
+      const { attachment } = await created.json() as { attachment: { id: string } };
+      await request(`/api/transfer/files/${attachment.id}/upload?offset=0`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: "data" });
+      return attachment.id;
+    };
+    const files = [await upload("a.txt"), await upload("b.txt")];
+    const body = { id: "4f0c1d2e-3b4a-4c5d-8e6f-708192a3b4c5", text: "notes", device: "phone", files };
+    const first = await publish(body);
+    const second = await publish({ ...body, device: "desktop" });
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const answer = await first.json() as { entry: number };
+    expect(await second.json()).toEqual(answer);
+    expect((await publish({ ...body, text: "other notes" })).status).toBe(409);
+    expect((await publish({ ...body, files: [files[1], files[0]] })).status).toBe(409);
+    expect((await publish({ ...body, files: [files[0]] })).status).toBe(409);
+    expect((await publish({ ...body, id: "not-an-id" })).status).toBe(400);
+    const page = await (await request("/api/transfer")).json() as { items: { seq: number; text: string; files: { id: string }[] }[] };
+    expect(page.items).toMatchObject([{ seq: answer.entry, text: "notes", files: [{ id: files[0] }, { id: files[1] }] }]);
+    expect(page.items).toHaveLength(1);
+    const plain = { text: "plain", device: "desktop", files: [] };
+    await publish(plain);
+    await publish(plain);
+    expect((await (await request("/api/transfer")).json() as { items: unknown[] }).items).toHaveLength(3);
+  });
   it("renders transfer HTML using the same isolation as attachments", async () => {
     hub = await startTestHub({ config: testConfig(dir), keySource: staticKeySource(keySet(key)), clock, credentials: testCredentials });
     const base = `http://127.0.0.1:${hub.address.port}`;

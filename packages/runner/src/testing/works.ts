@@ -145,6 +145,8 @@ export let opened: Works[];
 
 export const inheritedCredentials: Record<string, string> = {
   SUPERAGENT2_HUB_VERIFIES: "1",
+  SUPERAGENT2_CHECK_BASE: "inherited-check-base",
+  SUPERAGENT2_BATCH_LANE: "inherited-lane-marker",
   GH_TOKEN: "inherited-gh-token",
   GITHUB_TOKEN: "inherited-github-token",
   GH_ENTERPRISE_TOKEN: "inherited-gh-enterprise-token",

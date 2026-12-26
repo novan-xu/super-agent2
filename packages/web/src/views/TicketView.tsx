@@ -1,3 +1,4 @@
+import { sendAttempt } from "../live/drafts.js";
 import { providerNoteText, text } from "@super-agent2/catalog";
 import { type AdoptionDecision, type ChoiceChange, chineseOf, type DecisionReview, type MachineChoice, mergedIssueNumbers, type ReassignOptions, type Ticket, ticketProject } from "@super-agent2/protocol";
 import { type KeyboardEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -26,7 +27,7 @@ const nearBottom = 48;
 export interface TicketActions {
   stop(ticket: number): Promise<boolean>;
   reassign(ticket: number, change: ChoiceChange): Promise<boolean>;
-  message(ticket: number, text: string, attachments?: readonly string[]): Promise<boolean>;
+  message(ticket: number, text: string, attachments?: readonly string[], id?: string): Promise<boolean>;
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
   decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
   reassignOptions(ticket: number): Promise<ReassignOptions | undefined>;
@@ -660,9 +661,9 @@ function Panel({ ticket, known, actions, now }: { readonly ticket: Ticket; reado
   );
 }
 
-function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[]) => Promise<boolean> }) {
+function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text: string, attachments: readonly string[], id: string) => Promise<boolean> }) {
   const draftKey = `ticket:${ticket}`;
-  const { draft: { text: draft }, sending, update, begin } = useComposerDraft(draftKey);
+  const { draft: { text: draft, attempt }, sending, update, begin } = useComposerDraft(draftKey);
   const field = useRef<HTMLTextAreaElement>(null);
   const attaching = useAttachments(draftKey);
   const empty = draft.trim() === "" && attaching.items.length === 0;
@@ -682,7 +683,12 @@ function Reply({ ticket, send }: { readonly ticket: number; readonly send: (text
     }
     const finish = begin();
     const attachments = await attaching.settle();
-    const sent = attachments === undefined ? false : await send(message, attachments);
+    let sent = false;
+    if (attachments !== undefined) {
+      const current = sendAttempt(attempt, JSON.stringify([message, attachments]));
+      update({ attempt: current });
+      sent = await send(message, attachments, current.id);
+    }
     finish(sent);
     if (sent) {
       attaching.clear();
@@ -789,12 +795,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
   };
 
   const send = useCallback(
-    async (message: string, attachments: readonly string[]) => {
+    async (message: string, attachments: readonly string[], sendId: string) => {
       if (ticket === null) {
         return false;
       }
       following.current = true;
-      return actions.message(ticket.id, message, attachments);
+      return actions.message(ticket.id, message, attachments, sendId);
     },
     [actions, ticket],
   );

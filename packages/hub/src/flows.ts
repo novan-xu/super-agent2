@@ -140,7 +140,7 @@ function relayRouting(definition: FlowDefinition, other: FlowDefinition) {
 export function createFlows({ database, clock, owner, project, topic, describe, completion, confirmed: onConfirmed, deactivate, unlink, problems: problemsOf, declared }: FlowOptions): Flows {
   const { connection } = database;
   const selectFlow = connection.prepare("SELECT * FROM flows WHERE id = ? AND deleted = 0");
-  const selectSync = connection.prepare("SELECT peer_name, received_copy, state, synced_at FROM flow_sync WHERE flow = ?");
+  const selectSync = connection.prepare("SELECT peer_name, received_copy, state, synced_at, refusal FROM flow_sync WHERE flow = ?");
   const selectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 ORDER BY created_at, rowid");
   const selectProjectFlows = connection.prepare("SELECT * FROM flows WHERE deleted = 0 AND project = ? COLLATE NOCASE ORDER BY created_at, rowid");
   const deleteFlow = connection.prepare("UPDATE flows SET deleted = 1, updated_at = ? WHERE id = ? AND deleted = 0");
@@ -224,7 +224,8 @@ export function createFlows({ database, clock, owner, project, topic, describe, 
     const link = selectSync.get(row.id);
     return {
       ...(link && { sync: { peer: String(link.peer_name), enabled: link.state === "on", lastSynced: link.synced_at === null ? null : Number(link.synced_at),
-        unknownProject: link.received_copy === 1 && row.project !== null && project(row.project) === undefined } }),
+        unknownProject: link.received_copy === 1 && row.project !== null && project(row.project) === undefined,
+        ...(link.state === "on" && link.refusal !== null && { refusal: String(link.refusal) }) } }),
       id: row.id,
       project: row.project,
       workstream: definition.workstream ?? null,

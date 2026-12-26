@@ -19,7 +19,7 @@ import {
 import { z } from "zod";
 import { flowOverview } from "./flow-engine.js";
 import type { Git } from "./git.js";
-import { checkWorktreePath, discardWorktree, prepareRepository, trackingRemote, type RemoteUrl, withClone, type WorkPaths } from "./workplace.js";
+import { addWorktree, checkWorktreePath, discardWorktree, prepareRepository, trackingRemote, type RemoteUrl, withClone, type WorkPaths } from "./workplace.js";
 import type { Removals } from "./removals.js";
 import type { ArtifactFolder } from "./storage.js";
 
@@ -91,9 +91,9 @@ export async function prepareCheckout(git: Git, remote: RemoteUrl, checkout: Non
       await discardWorktree(git, paths, removals);
     }
     mkdirSync(join(paths.worktree, ".."), { recursive: true });
-    await git.must(["worktree", "add", "--detach", paths.worktree, commit], paths.clone);
+    await addWorktree(git, paths, ["--detach", paths.worktree, commit]);
     return { commit, base, created: true };
-  });
+  }, git.signal);
 }
 
 export function deploymentProblem(reading: DeploymentFileReading | undefined, machine: string | undefined, commit: string): string | undefined {

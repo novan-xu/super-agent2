@@ -557,7 +557,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
     () => ({
       stop: (ticket) => controller.stopTicket(ticket),
       reassign: (ticket, change) => controller.reassignTicket(ticket, change),
-      message: (ticket, message, attachments) => controller.messageTicket(ticket, message, attachments),
+      message: (ticket, message, attachments, id) => controller.messageTicket(ticket, message, attachments, id),
       review: (ticket, decision, review) => controller.reviewDecision(ticket, decision, review),
       decideAdoption: (ticket, plan, decision) => controller.decideAdoption(ticket, plan, decision),
       reassignOptions: (ticket) => controller.reassignOptions(ticket),

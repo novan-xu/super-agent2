@@ -30,6 +30,8 @@ export type BrainAttachment = z.infer<typeof BrainAttachment>;
 export const initialInputCapacity: Readonly<Record<Provider, number>> = { gpt: 128_000, claude: 200_000, deepseek: 128_000 };
 export const asciiCharactersPerToken: Readonly<Record<Provider, number>> = { gpt: 4, claude: 3, deepseek: 3 };
 
+export const seedBoardArchiveDays = 7;
+
 export function readingBudget(provider: Provider, tokens = initialInputCapacity[provider]) {
   const characters = tokens * asciiCharactersPerToken[provider];
   return {
@@ -115,6 +117,7 @@ export const TopicSeed = z.object({
   olderTurns: z.number().int().nonnegative(),
   turns: z.array(z.array(HistoryItem)),
   tickets: z.array(z.object({ own: z.boolean(), line: z.string() })),
+  boardOmitted: z.number().int().nonnegative().default(0),
 });
 export type TopicSeed = z.infer<typeof TopicSeed>;
 

@@ -18,7 +18,9 @@ export interface Reference {
 
 const unitAfterNumber = /^\s*(个|轮|次|项|条|张|小时|分钟|分|秒|天|号|月|年|点|岁|万|千|百|%|ms\b|s\b|k\b|g\b|gb\b|mb\b|kb\b|px\b)/i;
 
-export function namedReferences(text: string, bare: boolean): Reference[] {
+export type KnownTicketCode = (code: string) => boolean;
+
+export function namedReferences(text: string, bare: boolean, knownCode: KnownTicketCode): Reference[] {
   const found: Reference[] = [];
   for (const match of text.matchAll(/tkt_([0-9a-f]{6,})/gi)) {
     const value = match[1]!.slice(0, 8).toLowerCase();
@@ -32,9 +34,13 @@ export function namedReferences(text: string, bare: boolean): Reference[] {
     const value = String(Number(match[2]));
     found.push({ kind: match[1]!.startsWith("工单") ? "ticket" : "issue", value, key: `n:${value}` });
   }
-  for (const match of text.matchAll(/(?:\bticket\s+|\u5de5\u5355\s*)([a-z]{2}(?:-\d{4}-\d{2}-\d{2})?)(?![a-z0-9-])/gi)) {
+  for (const match of text.matchAll(/(?<![a-z0-9_-])([a-z]{2}-\d{4}-\d{2}-\d{2})(?![a-z0-9-])/gi)) {
     const value = match[1]!.toLowerCase();
     found.push({ kind: "ticket", value, key: `ticket:${value}` });
+  }
+  for (const match of text.matchAll(/(?:\bticket\s+|\u5de5\u5355\s*)([a-z]{2})(?![a-z0-9-])/gi)) {
+    const value = match[1]!.toLowerCase();
+    if (knownCode(value)) found.push({ kind: "ticket", value, key: `ticket:${value}` });
   }
   if (bare) {
     for (const match of text.matchAll(/(?<![\d.:#\w-])(\d{2,4})(?![\d.:%\w-])/g)) {
@@ -48,6 +54,6 @@ export function namedReferences(text: string, bare: boolean): Reference[] {
   return found;
 }
 
-export function referencesIn(text: string, bare: boolean): Set<string> {
-  return new Set(namedReferences(text, bare).map((reference) => reference.key));
+export function referencesIn(text: string, bare: boolean, knownCode: KnownTicketCode): Set<string> {
+  return new Set(namedReferences(text, bare, knownCode).map((reference) => reference.key));
 }

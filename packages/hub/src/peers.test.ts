@@ -11,8 +11,8 @@ import WebSocket from "ws";
 import { assertionHeader } from "./access.js";
 import { loadConfig } from "./config.js";
 import { secretValues } from "./credentials.js";
-import type { Hub } from "./hub.js";
-import { createPeerQueue, sharedUpdateRepository } from "./peer-exchange.js";
+import type { Hub, HubOptions } from "./hub.js";
+import { createPeerQueue, nasPeer, sharedUpdateRepository } from "./peer-exchange.js";
 import { chainStartPath } from "./server.js";
 import { connectToPeer } from "./peer-link.js";
 import { createPeerStore } from "./peer-store.js";
@@ -835,3 +835,198 @@ it("syncs only opted-in confirmed flow definitions both ways through the paired 
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+async function pairedHubs(label: string, extra: { readonly nas?: Partial<HubOptions>; readonly local?: Partial<HubOptions> } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), `hub-peer-${label}-`));
+  const clock = new TestClock();
+  const key = await signingKey(label);
+  const signedOwner = await assertion({ key, clock, claims: personClaims() });
+  const signedPeer = await assertion({ key, clock, claims: { ...serviceClaims(), aud: [peerAudience], common_name: clientId } });
+  const nas = await startTestHub({
+    clock, credentials: testCredentials, environment: {}, ...extra.nas,
+    config: { ...testConfig(join(directory, "nas")), accessPeerAudience: peerAudience }, keySource: staticKeySource(keySet(key)),
+  });
+  const edge = await fakeEdge(() => nas, signedPeer);
+  edge.setOnline(false);
+  const token = createPeerStore(nas.database).add({ name: "work-laptop", clientId, accessTokenId: `${label}-token` });
+  const localDir = join(directory, "local");
+  const local = await startTestHub({
+    clock, credentials: testCredentials, environment: {}, ...extra.local,
+    config: { dataDir: localDir, host: "127.0.0.1", port: 0, ownerEmail: "owner@local.invalid", projectFolders: [],
+      brainTokenFile: join(localDir, "brain.token"), outboundPeer: { hub: edge.url, clientId, clientSecret, token } },
+  });
+  const close = async () => {
+    edge.close();
+    await local.close();
+    await nas.close();
+    rmSync(directory, { recursive: true, force: true });
+  };
+  return { clock, nas, local, edge, token, signedOwner, close };
+}
+
+const queuedMessages = (hub: Hub) => Number(hub.database.connection.prepare("SELECT count(*) AS count FROM peer_outbox").get()!.count);
+const allNotices = (hub: Hub) => hub.conversations.list().flatMap(({ id }) => hub.conversations.entries(id).flatMap((entry) => entry.kind === "notice" ? [entry.text] : []));
+const settled = (condition: () => unknown) => expect.poll(condition, { timeout: 9_000, interval: 70 });
+const draftFlow = (hub: Hub, title: string, description = "") => {
+  const flow = hub.flows.create(null, { title, description, graph: { nodes: [{ kind: "trigger", id: "when", title: "Cron", trigger: { type: "cron", cron: "0 8 * * *" } }, { kind: "agent", id: "draft", title: "Draft", prompt: "Draft a report.", inputs: [], outputs: [] }], edges: [] } });
+  hub.flows.confirm(flow.id, 1);
+  return flow.id;
+};
+
+it("skips a message whose apply step fails, remembers the refusal for a resend and sends updates first", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "hub-peer-refusal-"));
+  const hub = await startTestHub({ config: {
+    dataDir: directory, host: "127.0.0.1", port: 0, ownerEmail: "owner@local.invalid", projectFolders: [], brainTokenFile: join(directory, "brain.token"),
+  } });
+  try {
+    const refused: string[] = [];
+    const queue = createPeerQueue(hub.database, () => ["peer"], { refused: (_target, _payload, reason) => () => { refused.push(reason); }, secrets: () => ["a-very-secret-value"] });
+    queue.enqueue({ kind: "remember", item: 1, text: "The first preference." });
+    queue.enqueue({ kind: "remember", item: 2, text: "The second preference." });
+    queue.enqueue({ kind: "update", repository: sharedUpdateRepository, commit: "a".repeat(40) });
+    const update = queue.next("peer")!;
+    expect(update.payload.kind).toBe("update");
+    queue.acknowledge("peer", update.id);
+
+    const source = { id: "sender", name: "work-laptop" };
+    const first = queue.next("peer")!;
+    const failing = () => { throw new Error("no such column: newer"); };
+    const reason = queue.receive(source, first, failing);
+    expect(reason).toContain("no such column: newer");
+    expect(queue.receive(source, first, () => { throw new Error("A resend is not applied again"); })).toBe(reason);
+    queue.acknowledge("peer", first.id, reason);
+    expect(refused).toEqual([reason]);
+    expect(queue.next("peer")!.payload).toMatchObject({ item: 2 });
+
+    const busy = Object.assign(new Error("database is locked"), { errcode: 5 });
+    const second = queue.next("peer")!;
+    expect(() => queue.receive(source, second, () => { throw busy; })).toThrow("database is locked");
+    expect(queue.receive(source, second, () => undefined)).toBeUndefined();
+    expect(queue.receive(source, { id: randomUUID(), payload: second.payload }, () => ({ refused: "a-very-secret-value" }))).not.toContain("a-very-secret-value");
+  } finally {
+    await hub.close();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("skips what the paired installation cannot read or drops, and reports it where the owner looks", async () => {
+  const nasSecret = "only-the-nas-knows-this-value";
+  const { clock, nas, local, edge, close } = await pairedHubs("dropped", { nas: { environment: { GITHUB_TOKEN_NOVAN_XU: nasSecret } } });
+  try {
+    const shared = draftFlow(local, "Shared report");
+    const post = async (path: string, body: object = {}) => {
+      const origin = urlOf(local.address);
+      const response = await fetch(`${origin}/api/flows${path}`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
+      expect(response.ok, await response.text()).toBe(true);
+    };
+    await post(`/${shared}/sync`, { enabled: true });
+    await post("/sync");
+    edge.setOnline(true);
+    await settled(() => local.flows.get(shared)?.sync?.lastSynced).toEqual(expect.any(Number));
+    const synced = local.flows.get(shared)!.sync!.lastSynced;
+
+    edge.setOnline(false);
+    clock.advance(60_000);
+    const edit = (description: string) => local.flows.confirm(shared, local.flows.propose(shared, { ...local.flows.confirmed(shared)!.definition, description }, "brain").revision);
+    edit(`Uses ${nasSecret}`);
+    await post("/sync");
+    const target = nasPeer(edge.url, clientId).id;
+    local.database.connection.prepare("INSERT INTO peer_outbox (target, item, id, payload) VALUES (?, ?, ?, ?)")
+      .run(target, "future", randomUUID(), JSON.stringify({ kind: "future" }));
+    local.database.connection.prepare("INSERT INTO peer_outbox (target, item, id, payload) VALUES (?, ?, ?, ?)")
+      .run(target, "newer", randomUUID(), JSON.stringify({ kind: "remember", item: 7, text: "From a newer version.", added: true }));
+    expect(local.memories.add("你希望读不懂的消息不挡住后面的消息。", "general").ok).toBe(true);
+    edge.setOnline(true);
+
+    await settled(() => queuedMessages(local)).toBe(0);
+    expect(local.flows.get(shared)?.sync).toMatchObject({ lastSynced: synced, refusal: "那边发现流程内容含有凭据" });
+    expect(nas.flows.confirmed(shared)?.definition.description ?? "").toBe("");
+    expect(nas.memories.suggestions().map(({ text }) => text)).toEqual(["你希望读不懂的消息不挡住后面的消息。"]);
+    expect(allNotices(local)).toContainEqual(expect.stringMatching(/NAS 没有处理一条记忆建议.*读不懂.*added/));
+    const refusals = nas.database.connection.prepare("SELECT refusal FROM peer_receipts WHERE refusal IS NOT NULL").all();
+    expect(refusals).toHaveLength(3);
+    expect(allNotices(local)).toContainEqual(expect.stringContaining("future"));
+
+    edit("Safe again");
+    await post("/sync");
+    await settled(() => local.flows.get(shared)?.sync?.refusal).toBeUndefined();
+    expect(local.flows.get(shared)?.sync?.lastSynced).toBeGreaterThan(synced!);
+  } finally {
+    await close();
+  }
+}, 35_000);
+
+it("retries a hand-off after a temporary GitHub failure and releases open hand-offs of a removed peer", async () => {
+  const shared = "owner/app";
+  const issues = () => [1, 2].map((number) => ({ number, title: `Issue ${number}`, body: "Plan", state: "open" as const, pullRequest: false }));
+  const nasGitHub = fakeGitHub();
+  const localGitHub = fakeGitHub();
+  nasGitHub.repositories.set(shared, issues());
+  localGitHub.repositories.set(shared, issues());
+  const retries: (() => void)[] = [];
+  const ticker = (tick: () => void) => { retries.push(tick); return () => undefined; };
+  const nasTicks: (() => void)[] = [];
+  const { nas, local, edge, signedOwner, close } = await pairedHubs("release", {
+    nas: { targets: [nasGitHub], peerRetryTicker: (tick) => { nasTicks.push(tick); return () => undefined; } },
+    local: { targets: [localGitHub], peerRetryTicker: ticker },
+  });
+  const links = new Map<Hub, ReturnType<Hub["conversations"]["attach"]>>();
+  for (const hub of [nas, local]) {
+    const link = hub.conversations.attach({ send: () => undefined, close: () => undefined });
+    link.receive({ type: "hello", protocol: protocolVersion, running: [] });
+    links.set(hub, link);
+  }
+  const handOff = async (hub: Hub, peer: string, numbers: number[]) => {
+    const conversation = hub.conversations.create().id;
+    const origin = urlOf(hub.address);
+    const response = await fetch(`${origin}/api/conversations/${conversation}/messages`, {
+      method: "POST", headers: { origin, "content-type": "application/json", ...(hub === nas ? { [assertionHeader]: signedOwner } : {}) },
+      body: JSON.stringify({ text: "Send this work over." }),
+    });
+    const turn = randomUUID();
+    links.get(hub)!.receive({ type: "turn.started", conversation, turn, provider: "gpt", model: "test", inputs: [EntryResponse.parse(await response.json()).entry.id] });
+    const result = await requestBrainTool(hub, "hand_off_to_peer", { ownerRequested: true, peer, repository: shared, issues: numbers, note: "Context." }, { conversation, turn });
+    links.get(hub)!.receive({ type: "turn.finished", conversation, turn, outcome: "completed", reason: null });
+    return { conversation, result };
+  };
+  const received = () => nas.database.connection.prepare("SELECT state FROM peer_handoffs_received ORDER BY received_at, rowid").all().map(({ state }) => state);
+  try {
+    nasGitHub.unreachable = 2;
+    expect((await handOff(local, "NAS", [1])).result.isError).toBe(false);
+    edge.setOnline(true);
+    await settled(() => queuedMessages(local) === 0 && nasGitHub.unreachable === 0).toBe(true);
+    await settled(() => nasGitHub.jobs.length).toBe(2);
+    expect(received()).toEqual(["received"]);
+    expect(queuedMessages(nas)).toBe(0);
+    await settled(() => { nasTicks[0]!(); return received(); }).toEqual(["accepted"]);
+    await settled(() => local.database.connection.prepare("SELECT state FROM peer_handoffs_sent").get()?.state).toBe("accepted");
+
+    edge.setOnline(false);
+    const title = { en: "Export", zh: "导出" };
+    const ticket = nas.tickets.open({ repository: shared, kind: "feature", title, summary: title,
+      issues: [{ repository: shared, number: 2, title, summary: title, url: `https://github.com/${shared}/issues/2` }] });
+    const first = await handOff(nas, "work-laptop", [2]);
+    expect(first.result.isError, first.result.text).toBe(false);
+    expect((await handOff(nas, "work-laptop", [2])).result).toMatchObject({ isError: true, text: expect.stringContaining("already being handed off") });
+    const store = createPeerStore(nas.database);
+    store.remove("work-laptop");
+    nasTicks[0]!();
+    const released = expect.arrayContaining([expect.objectContaining({ kind: "notice", text: expect.stringContaining("已解除配对") })]);
+    await settled(() => nas.conversations.entries(first.conversation)).toEqual(released);
+    expect(nas.conversations.entries(nas.tickets.get(ticket.id)!.conversation!)).toEqual(released);
+    expect(nas.tickets.get(ticket.id)?.state).toBe("pending");
+    store.add({ name: "work-laptop", clientId: "replacement.access", accessTokenId: "replacement-token" });
+    const again = await handOff(nas, "work-laptop", [2]);
+    expect(again.result.isError, again.result.text).toBe(false);
+    const db = local.database.connection;
+    const pending = await handOff(local, "NAS", [1]);
+    expect(pending.result.isError, pending.result.text).toBe(false);
+    db.exec("UPDATE peer_handoffs_sent SET target = 'previous-hub' WHERE state = 'sent'; UPDATE peer_outbox SET target = 'previous-hub' WHERE item LIKE 'handoff:%'");
+    const previous = () => db.prepare("SELECT item FROM peer_outbox WHERE target = 'previous-hub'").all();
+    expect(previous()).toHaveLength(1);
+    retries[0]!();
+    await settled(previous).toHaveLength(0);
+  } finally {
+    await close();
+  }
+}, 35_000);

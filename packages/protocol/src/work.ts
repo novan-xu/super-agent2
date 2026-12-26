@@ -2,6 +2,7 @@ import { ExtraMcpServer } from "./extra-mcp.js";
 import { z } from "zod";
 import { Attachment, AttachmentId } from "./attachments.js";
 import { GitHubAccount } from "./commands.js";
+import { SendId } from "./conversations.js";
 import { Decision } from "./decisions.js";
 import { FlowProposalsEvent, ProjectEdit } from "./distillation.js";
 import { FlowApprovalEvent, FlowArtifactsEvent, FlowNodeEvent, FlowRunPlan } from "./flow-runs.js";
@@ -370,6 +371,7 @@ export type UnwatchTicket = z.infer<typeof UnwatchTicket>;
 
 export const WorkerMessage = z
   .strictObject({
+    id: SendId.optional(),
     text: z.string().trim(),
     attachments: z.array(AttachmentId).default([]),
   })
@@ -387,7 +389,7 @@ export const WorkerMessageResponse = z.object({
 export type WorkerMessageResponse = z.infer<typeof WorkerMessageResponse>;
 
 export const LaneHandback = z.discriminatedUnion("outcome", [
-  z.object({ outcome: z.literal("lane"), head: HeadCommit, fullCheck: z.literal(true), summary: GeneratedText, decisions: z.array(Decision).default([]) }),
+  z.object({ outcome: z.literal("lane"), head: HeadCommit, check: z.enum(["quick", "targeted"]), summary: GeneratedText, decisions: z.array(Decision).default([]) }),
   z.object({ outcome: z.literal("failed"), report: GeneratedText }),
 ]);
 

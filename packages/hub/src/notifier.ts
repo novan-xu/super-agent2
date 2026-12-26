@@ -1,5 +1,6 @@
 import { text } from "@super-agent2/catalog";
 import { cardAddress, type PushPayload, type WaitingCard } from "@super-agent2/protocol";
+import type { HubDatabase } from "./database.js";
 import { maximumPlaintext, type PushSender } from "./push.js";
 import type { SubscriptionStore } from "./subscriptions.js";
 import type { Waiting } from "./waiting.js";
@@ -9,8 +10,32 @@ export interface Notifier {
   close(): Promise<void>;
 }
 
+export interface NotifiedCards {
+  keys(): Set<string>;
+  add(keys: readonly string[]): void;
+  remove(keys: readonly string[]): void;
+}
+
+const adoptOpenCards = "";
+
+export function createNotifiedCards({ connection }: HubDatabase): NotifiedCards {
+  const select = connection.prepare("SELECT key FROM notified_cards");
+  const insert = connection.prepare("INSERT OR IGNORE INTO notified_cards (key) VALUES (?)");
+  const remove = connection.prepare("DELETE FROM notified_cards WHERE key = ?");
+  return {
+    keys: () => new Set(select.all().map((row) => String(row["key"]))),
+    add: (keys) => {
+      for (const key of keys) insert.run(key);
+    },
+    remove: (keys) => {
+      for (const key of keys) remove.run(key);
+    },
+  };
+}
+
 export interface NotifierOptions {
   readonly waiting: Waiting;
+  readonly notified: NotifiedCards;
   readonly store: SubscriptionStore;
   readonly sender: PushSender;
   readonly vapidKey: string;
@@ -123,36 +148,68 @@ function noticeKeys(cards: readonly WaitingCard[]): string[] {
 
 export function createNotifier(options: NotifierOptions): Notifier {
   const pending = new Set<Promise<void>>();
-  const known = new Set(noticeKeys(options.waiting.cards()));
+  const open = options.waiting.cards();
+  const known = new Set(noticeKeys(open));
   let closed = false;
 
-  const deliver = async (card: WaitingCard): Promise<void> => {
+  const deliver = async (card: WaitingCard): Promise<boolean> => {
     const payload = payloadOf(card);
     const targets = options.store.list(options.vapidKey);
-    await Promise.all(
+    const outcomes = await Promise.all(
       targets.map(async (target) => {
         const outcome = await options.sender.send(target, payload).catch(() => "failed" as const);
         if (outcome === "gone") {
           options.store.remove(target.endpoint);
         }
+        return outcome;
       }),
     );
+    return outcomes.includes("sent") || !outcomes.includes("failed");
   };
 
-  const unsubscribe = options.waiting.subscribe((cards) => {
-    const present = new Set(noticeKeys(cards));
-    const arrived = closed || options.allowed?.() === false ? [] : arrivals(known, cards);
-    known.clear();
-    for (const key of present) {
-      known.add(key);
+  const forget = (present: ReadonlySet<string>) => {
+    options.notified.remove([...options.notified.keys()].filter((key) => !present.has(key)));
+  };
+
+  const announce = (before: ReadonlySet<string>, cards: readonly WaitingCard[]) => {
+    if (closed) return;
+    const added = noticeKeys(cards).filter((key) => !before.has(key));
+    if (options.allowed?.() === false) {
+      options.notified.add(added);
+      return;
     }
-    for (const card of arrived) {
+    const starts = new Set(noticeKeys(cards.filter((card) => card.kind === "start")));
+    for (const card of arrivals(before, cards)) {
+      const covered = card.kind === "start" ? added.filter((key) => starts.has(key)) : [card.key];
       const work = deliver(card)
+        .then((delivered) => {
+          if (delivered) options.notified.add(covered.filter((key) => known.has(key)));
+        })
         .catch(() => undefined)
         .finally(() => pending.delete(work));
       pending.add(work);
     }
+  };
+
+  const unsubscribe = options.waiting.subscribe((cards) => {
+    const present = new Set(noticeKeys(cards));
+    const before = new Set(known);
+    known.clear();
+    for (const key of present) {
+      known.add(key);
+    }
+    forget(present);
+    announce(before, cards);
   });
+
+  const stored = options.notified.keys();
+  if (stored.has(adoptOpenCards)) {
+    options.notified.add([...known]);
+  }
+  forget(known);
+  if (!stored.has(adoptOpenCards)) {
+    announce(stored, open);
+  }
 
   const idle = async (): Promise<void> => {
     while (pending.size > 0) {

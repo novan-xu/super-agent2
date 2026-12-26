@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { limitedEnvironment, lowerPriority } from "./load-limits.js";
-import { killProcessTree } from "./tree.js";
+import { endProcess, type Termination } from "./tree.js";
 
 export interface Invocation {
   readonly command: string;
@@ -57,9 +57,13 @@ export interface SpawnOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly onMessage: (message: unknown) => void;
   readonly tree?: boolean;
+  readonly termination?: Termination | undefined;
+  readonly log?: ((line: string) => void) | undefined;
 }
 
 const stderrLimit = 4_000;
+
+const drainMilliseconds = 1_000;
 
 export function spawnLines(invocation: Invocation, options: SpawnOptions): LineProcess {
   let child: ChildProcessWithoutNullStreams;
@@ -100,10 +104,16 @@ export function spawnLines(invocation: Invocation, options: SpawnOptions): LineP
     }
   });
   child.on("exit", (code, signal) => {
-    if (alive) {
-      alive = false;
-      resolveExit({ code, signal });
+    if (!alive) {
+      return;
     }
+    alive = false;
+    const settle = () => {
+      clearTimeout(drain);
+      resolveExit({ code, signal });
+    };
+    const drain = setTimeout(settle, drainMilliseconds);
+    child.once("close", settle);
   });
   child.stdin.on("error", () => undefined);
   child.stderr.setEncoding("utf8");
@@ -124,6 +134,23 @@ export function spawnLines(invocation: Invocation, options: SpawnOptions): LineP
     }
     options.onMessage(message);
   });
+  let ending = false;
+  const end = (pid: number) => {
+    if (ending) return;
+    ending = true;
+    const tree = options.tree === true;
+    const kill = options.termination?.kill ?? (tree ? undefined : async () => { child.kill("SIGKILL"); });
+    void endProcess(pid, exited, { ...options.termination, ...(kill === undefined ? {} : { kill }), ...(options.log === undefined ? {} : { log: options.log }) }).then((ended) => {
+      ending = false;
+      if (ended || !alive) return;
+      alive = false;
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      resolveExit({ code: null, signal: null });
+    });
+  };
   return {
     write: (value) => {
       if (alive && child.stdin.writable) {
@@ -136,12 +163,8 @@ export function spawnLines(invocation: Invocation, options: SpawnOptions): LineP
       }
     },
     kill: () => {
-      if (options.tree === true && child.pid !== undefined) {
-        void killProcessTree(child.pid);
-        return;
-      }
-      if (alive) {
-        child.kill("SIGKILL");
+      if (child.pid !== undefined && (alive || options.tree === true)) {
+        end(child.pid);
       }
     },
     alive: () => alive,
