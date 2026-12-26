@@ -1,5 +1,6 @@
 import { switchMachineEngine } from "../hub/api.js";
 import { BrainPicker } from "./BrainPicker.js";
+import { HeldTurn, type HeldActions } from "./HeldTurn.js";
 import type { BrainChoice, BrainSettings, MachineChat, MachineEngine } from "@super-agent2/protocol";
 import { AnnotationTray } from "../parts/annotations/AnnotationTray.js";
 import { annotationMessage, useTray, readTray, writeTray } from "../live/annotations.js";
@@ -399,6 +400,7 @@ export interface ConversationViewProps {
   readonly send: ComposerSend;
   readonly previewStream?: PreviewStream;
   readonly stop: () => void;
+  readonly held?: HeldActions;
   readonly loadOlder: () => void;
   readonly now: number;
 }
@@ -559,7 +561,7 @@ export function ConversationView(props: ConversationViewProps) {
         {props.transferContent === undefined ? <>
         <TopicStream streamKey={draftKey} state={state} stream={stream} scope={scope} list={list} online={online} now={now} focusEntry={props.focusEntry} quoteTopic={conversation}
           following={following} hrefOf={hrefOf} open={open} loadOlder={props.loadOlder} selectQuote={selectQuote} repositoryLabel={browser?.repositoryLabel} mediaOpen={props.mediaOpen ?? false}
-          move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} />
+          move={props.topicActions.move} openEdit={openEdit} waiting={props.waiting} tickets={props.tickets} startChains={props.startChains} answerHold={props.answerHold} stopTicket={props.stopTicket} brain={props.brain} held={props.held} />
         {blocked ? <div className="machine-blocked" role="status">{blocked}</div> : <TopicComposer key={draftKey} brain={machine ? undefined : props.brain} topicChoice={selected?.brainChoice} working={working} canStop={conversation !== null} send={send} stop={props.stop} draftKey={draftKey}
           quote={quotes[draftKey]} clearQuote={clearQuote} phone={browser?.phone ?? props.phone ?? false} destinationSlot={destinationSlot}
           routing={conversation === null && props.previewStream !== undefined ? {
@@ -634,6 +636,8 @@ interface TopicStreamProps {
   readonly stopTicket?: (ticket: number) => Promise<boolean>;
   readonly startChains?: ((keys: readonly string[], fingerprints: Readonly<Record<string, string>>) => void) | undefined;
   readonly answerHold?: ((key: string, verdict: Verdict) => void) | undefined;
+  readonly brain?: BrainSettings | undefined;
+  readonly held?: HeldActions | undefined;
   readonly streamKey: string;
   readonly focusEntry?: string | undefined;
   readonly state: ConversationState | null;
@@ -666,7 +670,7 @@ function restoreStreamTop(element: HTMLElement, top: number, following: RefObjec
   return element.scrollTop;
 }
 
-export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, quoteTopic, selectQuote, move, openEdit, waiting, tickets, startChains, answerHold, stopTicket, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
+export function TopicStream({ streamKey, focusEntry, state, stream, scope, list, online, now, following, hrefOf, open, loadOlder, quoteTopic, selectQuote, move, openEdit, waiting, tickets, startChains, answerHold, stopTicket, brain, held, repositoryLabel = shortRepositoryName, mediaOpen = false }: TopicStreamProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const mediaScrollTop = useRef<number | null>(null);
   const restoredScroll = useRef<{ readonly top: number; applied: number } | null>(null);
@@ -823,6 +827,7 @@ export function TopicStream({ streamKey, focusEntry, state, stream, scope, list,
           const canSplit = joined && entry.seq === latestOwner.get(entry.conversation) && !olderOwners.has(entry.id);
           const match = entry?.kind === "owner" ? entry.possibleMatch : undefined;
           const source = entry?.kind === "owner" && entry.quotedMessage !== undefined ? previews.get(entry.quotedMessage) : undefined;
+          if (item.kind === "held" && held !== undefined) return <div key={item.key} className="stream-item"><HeldTurn conversation={item.conversation} until={item.until} now={now} brain={brain} actions={held} topic={id === undefined ? undefined : topicLabel(id)} /></div>;
           if (entry?.kind === "chains" && waiting !== undefined && startChains !== undefined) return <div key={item.key} className="stream-item"><ConversationChains entry={entry} waiting={waiting} tickets={tickets ?? []} start={startChains} stop={stopTicket} /></div>;
           if (entry?.kind === "hold" && waiting !== undefined && answerHold !== undefined) return <div key={item.key} data-entry={entry.id} className="stream-item"><ConversationHold entry={entry} waiting={waiting} answer={answerHold} /></div>;
           return <div key={item.key} data-entry={entry?.id} className="stream-item"><StreamEntry item={item} thisYear={thisYear} topic={id === undefined ? undefined : topicLabel(id)}

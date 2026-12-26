@@ -166,6 +166,16 @@ Nothing of ours re-implements an agent or calls a model API directly.
 The brain switches provider by itself when its program reports itself unavailable.
 A worker does the same, decided by the hub.
 
+- The brain skips a provider only while the reset time its program reported lies ahead, and the page reports exactly those providers as unavailable.
+  An ordinary failure moves the turn to the next provider and leaves the failed one first in line for the next turn.
+  The composer's default is therefore the model the next turn uses.
+- When no provider is left for a turn and at least one reported a reset time, the message waits.
+  The turn stays open, the topic says “预计 HH:MM 恢复后自动继续”, and the brain continues it at the earliest of those times.
+  The owner can cancel it, resend it with another model, or send more words, which join it.
+  When no reset time is known, the turn fails with each provider's reason.
+- A waiting message holds no program slot and does not delay program updates.
+  It survives a restart of the brain or the hub, and merging its topic ends it.
+
 - When a worker's program reports itself unavailable (a used-up subscription, a rate limit, a failed login, an overloaded or failing service), the ticket continues on the first available provider in the owner's worker order, on the same machine when that machine has the program, with the model and effort the start-defaults table gives for that provider and the ticket's difficulty.
   A code ticket whose machine lacks the program moves to another machine that fits the platform, after the first has pushed the branch; a task ticket never moves.
   Where the machine lacks the next program, the next provider after that is taken.
@@ -1132,11 +1142,23 @@ This is the complete list.
 3. **Verification rules** before an automatic merge.
 4. **Zero comments**, checked in CI across the whole repository.
 5. **Start by the owner.**
-   A chain starts from 开始 in the owner's authenticated session or from a confirmed schedule's authorized run.
-   The hub verifies that a run consumed its own scheduled input and starts only tickets that the hub recorded for that run.
+   Work starts in one of three ways.
+   - An owner action.
+     开始 on a card, only from the owner's authenticated session, authorizes the work the card arranges.
+     运行 or resuming a flow, accepting a consolidation proposal and adopting a folder as a local project each authorize the ticket that the action opens, and the brain may take these only at the owner's request (see constraint 12).
+   - A confirmed schedule or flow trigger.
+     A schedule's run authorizes the tickets the hub recorded for it, after the hub verifies that the run consumed its own scheduled input.
+     Each firing of a confirmed flow's trigger authorizes at most one run of the confirmed revision.
+   - The owner's agreement in the current topic, for a daily task, which has no repository and no project.
+     The brain opens it in a turn that carries an owner message; the hub checks for that message, and the brain judges whether it agrees to the work.
 6. **No reach into the NAS host or the work machines.**
    The brain's commands run only in the hub's container.
-   The hub has no target on the NAS host, mounts nothing of it but its own folders, and holds no key to sign in to it; a runner runs no command the hub sends, only the workers of tickets the owner started.
+   The hub has no target on the NAS host and holds no key to sign in to it.
+   Of the host's folders it mounts its own and one that belongs to another service: the inbox folder of the NAS-management Lark bot, so that the hub can hand that bot [flow reports](#flow-runs) and [mail summaries](#mail-intake-and-triage); only the production instance mounts it, when the folder exists.
+   A runner runs the workers of tickets started as constraint 5 says, and the sessions of [machine conversations](#machine-conversations) for the owner's messages.
+   Besides those, it runs two kinds of command the hub sends.
+   One is the check command a repository declares for itself, in a clean checkout with a temporary profile and only allowlisted runtime variables, without inherited credentials.
+   The other is the script and check steps of a confirmed flow revision, inside that flow's run and without inherited credential variables.
 7. **Nothing without the front door.**
    No route of the hub is open to the internet: every request through the host name carries a signed Access assertion for the application that covers its path, and the hub refuses any request without one.
    There is no Bypass rule; adding a machine needs none, because its credentials travel in the install line.
@@ -1789,7 +1811,8 @@ Only the owner decides whether to take either action.
   Provider events carry a category when known; older events without one use their reason text for compatibility.
 
 What waits for the owner (a held operation, a stopped ticket, a question, a chain to start) shows in 工作台's 等你 and is sent as a push notification from the web page.
-There is no Lark channel.
+The hub does not forward these 工作台 notifications to Lark.
+The hub writes to the Lark bot's inbox only for the `lark` output of flows (including schedules) and for [mail intake](#mail-intake-and-triage) summaries and notices.
 The notification for a held operation names where it runs and the command, cut visibly when it is too long for a push message, and never its environment.
 The outcome notice for a held command from a brain turn goes to the topic that issued it, and a command without a topic keeps going to the System topic.
 The brain's memory suggestions wait in 记忆, not in 等你, and send no notification.
