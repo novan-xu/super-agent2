@@ -50,6 +50,7 @@ describe("a resent message to a worker", () => {
     const sent: { text: string; id: string | undefined }[] = [];
     let answer = false;
     const actions: TicketActions = {
+      loadOlder: () => undefined,
       stop: async () => true, reassign: async () => true, review: async () => true, decideAdoption: async () => true,
       reassignOptions: () => Promise.resolve(undefined), retry: () => undefined,
       message: async (_ticket, text, _attachments, id) => { sent.push({ text, id }); return answer; },
@@ -91,7 +92,7 @@ describe("a resent transfer entry", () => {
 
   it("keeps its send id with the unsent text until the hub answers", async () => {
     let lost = true;
-    stubPosts(() => lost ? Promise.reject(new TypeError("lost")) : Promise.resolve(new Response("{}", { status: 201 })));
+    stubPosts(() => lost ? Promise.reject(new TypeError("lost")) : Promise.resolve(new Response(JSON.stringify({ ok: true, entry: 1 }), { status: 201 })));
     await act(async () => root.render(<TransferView />));
     await type("notes");
     await submit();

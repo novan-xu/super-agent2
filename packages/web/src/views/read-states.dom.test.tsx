@@ -3,7 +3,8 @@ import type { FlowDefinition, FlowDetail, FlowsUpdate } from "@super-agent2/prot
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Answer, FlowApi } from "../hub/api.js";
+import type { Answer } from "../hub/api.js";
+import type { FlowApi } from "../hub/flow-api.js";
 import { newNode } from "../live/flow-editor.js";
 import { FlowsView } from "./FlowsView.js";
 

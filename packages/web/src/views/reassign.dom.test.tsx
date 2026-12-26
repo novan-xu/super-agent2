@@ -29,6 +29,7 @@ const actions: TicketActions = {
   decideAdoption: () => Promise.resolve(true),
   reassignOptions: () => new Promise((resolve) => requests.push(resolve)),
   retry: () => undefined,
+  loadOlder: () => undefined,
 };
 
 async function show(value: Ticket): Promise<void> {

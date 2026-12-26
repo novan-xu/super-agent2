@@ -173,7 +173,7 @@ it("relays owner actions, live updates and streamed files without retaining lapt
     const messages: ServerMessage[] = [];
     socket.on("message", (data) => messages.push(ServerMessage.parse(JSON.parse(data.toString()))));
     await once(socket, "open", { signal: AbortSignal.timeout(4_000) });
-    socket.send(JSON.stringify({ type: "watch", conversation: topic.id, snapshot: true }));
+    socket.send(JSON.stringify({ type: "watch", conversation: topic.id }));
     await expect.poll(() => messages.some(({ type }) => type === "topic.detail")).toBe(true);
     expect((await post(`/api/conversations/${topic.id}/messages`, { text: requestMarker }, "https://unrelated.example")).status).toBe(403);
     expect((await post(`/api/conversations/${topic.id}/messages`, { text: requestMarker })).status).toBe(202);

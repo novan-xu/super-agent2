@@ -27,8 +27,9 @@ import {
   type MachineStatus,
 } from "@super-agent2/protocol";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import type { Answer } from "../hub/api.js";
+import { type FlowApi, flowApi } from "../hub/flow-api.js";
 import { flushSync } from "react-dom";
-import { type Answer, type FlowApi, flowApi } from "../hub/api.js";
 import { clearFlowDraft, loadFlowDraft, saveFlowDraft } from "../live/device-drafts.js";
 import { editFlow, editorOf, newNode } from "../live/flow-editor.js";
 import { Icon } from "../parts/icons.js";
@@ -44,6 +45,7 @@ import { FlowRuns, waitingApproval } from "./FlowRuns.js";
 import { MachineReach } from "./NewProjectDialogs.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 import { ProjectSelect, sameRepository } from "./ProjectSelect.js";
+import "../styles/views/flows.css";
 
 export interface FlowsViewProps {
   readonly projects: readonly ProjectItem[];
@@ -57,6 +59,7 @@ export interface FlowsViewProps {
   readonly topicChanged?: (topic: string | null) => void;
   readonly conversation?: ReactNode;
   readonly update?: FlowsUpdate | undefined;
+  readonly connections?: number;
   readonly api?: FlowApi;
   readonly triggersOnly?: boolean;
 }
@@ -152,7 +155,7 @@ function watchReadOnly(listener: () => void) {
   return () => media?.removeEventListener?.("change", listener);
 }
 
-export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, selectProject, followLinkedProject = true, topicChanged, conversation, update, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
+export function FlowsView({ projects, selected, localProjects, machines, flow, selectFlow, selectProject, followLinkedProject = true, topicChanged, conversation, update, connections = 0, api = flowApi, triggersOnly: initialFilter = false }: FlowsViewProps) {
   const readOnly = useSyncExternalStore(watchReadOnly, readOnlySnapshot, () => false);
   const project = typeof selected === "string" ? projects.find((row) => sameRepository(row.id, selected)) ?? { id: selected, label: selected.split("/").at(-1) ?? selected, pinned: false } : undefined;
   const local = project?.local === true ? localProjects.find((row) => row.id === project.id) : undefined;
@@ -228,7 +231,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       setListRead("ready");
     });
     return () => { live = false; };
-  }, [api, update, listAttempt]);
+  }, [api, connections, update, listAttempt]);
 
   useEffect(() => {
     let live = true;
@@ -307,9 +310,9 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   useEffect(() => {
     if (conversationProject === undefined) return;
     let live = true;
-    void api.conversation(conversationProject).then((answer) => { if (live) setOpened({ project: conversationProject, topic: answer.ok ? answer.value.topic : null }); });
+    void api.conversation(conversationProject).then((answer) => { if (live) setOpened((before) => ({ project: conversationProject, topic: answer.ok ? answer.value.topic : before?.project === conversationProject ? before.topic : null })); });
     return () => { live = false; };
-  }, [api, conversationProject]);
+  }, [api, connections, conversationProject]);
   const conversationTopic = opened !== undefined && opened.project === conversationProject ? opened.topic : null;
   useEffect(() => { topicChanged?.(conversationTopic); }, [conversationTopic, topicChanged]);
   useEffect(() => () => topicChanged?.(null), [topicChanged]);
@@ -340,7 +343,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     let live = true;
     void api.modules().then((answer) => { if (live && answer.ok) setLibrary(answer.value.library); });
     return () => { live = false; };
-  }, [api]);
+  }, [api, connections]);
 
   useEffect(() => {
     setRuns([]);
@@ -360,6 +363,16 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
       void loadProposals(flow);
     }
   }, [flowUpdate]);
+
+  const caughtUp = useRef(connections);
+  useEffect(() => {
+    if (caughtUp.current === connections) return;
+    caughtUp.current = connections;
+    if (flow === undefined) return;
+    void load(flow, true);
+    void loadRuns(flow);
+    void loadProposals(flow);
+  }, [connections, flow, load, loadRuns, loadProposals]);
 
   const problems = useMemo(() => checkFlowDefinition(editor.draft, { runnable: true }).problems, [editor.draft]);
   const latest = detail?.revisions.findLast((item) => item.state !== "discarded" && item.state !== "superseded");
@@ -572,7 +585,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   };
   const runBadge = runs.some(waitingApproval) ? text("flows.run.node.waiting") : runs[0]?.state === "stopped" ? text("ticket.state.stopped")
     : runs[0]?.state === "working" ? text("ticket.state.working") : undefined;
-  return <div className="flows" data-project={project?.id} data-phone-pane={phonePane} data-readonly={readOnly || undefined}>
+  return <div className="flows" data-project={project?.id} data-phone-pane={phonePane} data-readonly={readOnly || undefined} data-unsaved={editor.dirty ? "" : undefined}>
     <div className="flows-phone-switch" role="group" aria-label={text("flows.conversation")}>
       {(["flows", "conversation"] as const).map((pane) => <button key={pane} type="button" aria-pressed={phonePane === pane}
         className={phonePane === pane ? "ui-button ui-button-variant-secondary ui-button-size-sm" : "ui-button ui-button-variant-ghost ui-button-size-sm"}

@@ -1,0 +1,54 @@
+.rail-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; width: 100%; padding: var(--space-2) var(--space-3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--fg); text-align: left; }
+.rail-item:hover { background: var(--surface); }
+.rail-item > span { display: block; }
+.rail-item .ri-title { font-size: var(--text-md); font-weight: 600; }
+.rail-item .ri-meta { display: flex; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--text-xs); }
+a.rail-item { text-decoration: none; }
+a.rail-item:hover { text-decoration: none; }
+.conv-pick {
+  display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; padding: 0 var(--space-2);
+  border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--surface); color: var(--fg); font-size: var(--text-sm); font-weight: 600; white-space: nowrap;
+}
+.conv-pick:hover { border-color: var(--accent); }
+.conv-pick .ui-icon { color: var(--muted); }
+@media (min-width: 1100px) {
+  .transfer-files-button { display: none; }
+}
+@media (max-width: 767px) {
+  .conv-pick { min-height: 32px; }
+}
+.conv-list { display: grid; gap: 2px; }
+.rail-item[aria-current="page"] { background: var(--surface); box-shadow: var(--elev-ring); }
+.rail-item[aria-current="page"] .ri-title { color: var(--fg); }
+.conv-list li { display: flex; align-items: center; min-width: 0; gap: var(--space-1); }
+.conv-list .rail-item { min-width: 0; flex: 1; }
+.conv--transfer dialog.ui-confirm-dialog .conv-list { max-height: 60dvh; overflow-y: auto; }
+@container workspace-pane (max-width: 900px) {
+  .workspace-content .conv--transfer { grid-template-columns: minmax(0, 1fr); }
+  .workspace-content .transfer-files-button { display: inline-flex; }
+}
+.conv--transfer .conv-bar {
+  height: var(--shell-header);
+  min-height: var(--shell-header);
+  justify-content: center;
+  padding: 0 12px 0 8px;
+  border-bottom: 1px solid var(--openbot-border);
+  background: var(--panel);
+}
+.conv--transfer .conv-toolbar { flex-wrap: nowrap; min-height: var(--control-sm); gap: var(--space-1); }
+.transfer-files-button.conv-pick { min-height: var(--openbot-control-sm); height: var(--openbot-control-sm); gap: var(--openbot-space-1); border: 0; background: transparent; font-weight: var(--openbot-weight-medium); }
+.transfer-files-button.conv-pick:hover { background: var(--openbot-bg-control-hover); }
+.conversation-header .transfer-files-button.conv-pick { padding-inline: var(--openbot-space-2); border-radius: var(--openbot-radius-md); color: var(--openbot-text-secondary); font-size: var(--openbot-text-sm); font-weight: var(--openbot-weight-regular); }
+.conversation-header .transfer-files-button.conv-pick:hover { color: var(--openbot-text-primary); }
+@media (max-width: 767px) {
+  .conv--transfer .conv-bar { height: 44px; min-height: 44px; }
+}
+.conv--transfer .msg--me .msg-text { border-radius: var(--radius-bubble); }
+.conv--transfer .conv-main { grid-template-rows: minmax(0, 1fr) auto auto; }
+.conv--transfer .conv-main:has(> .conv-bar) { grid-template-rows: auto minmax(0, 1fr) auto auto; }
+.conv--transfer .rail { padding: var(--space-2); border-inline-start-color: var(--openbot-border); background: transparent; }
+.conv--transfer .rail-item:hover { background: var(--hover); }
+.conv--transfer .msg--me .msg-text { background: var(--surface); }
+.transfer-file-row { min-height: 48px; display: flex; align-items: center; gap: var(--space-2); }
+.transfer-file-row > .ui-icon { flex: none; color: var(--muted); }
+.transfer-file-row > span { min-width: 0; }
