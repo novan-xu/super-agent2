@@ -102,6 +102,8 @@ describe("flow triggers", () => {
     expect((await post(`/api/flows/${flow}/resume`)).status).toBe(200);
     expect(hub.flows.get(flow)?.triggers).toMatchObject([{ state: "completed", nextAt: null }]);
 
+    expect(hub.conversations.entries(hub.flows.topicOf(flow)).at(-1)).toMatchObject({ kind: "notice", text: expect.stringContaining("请选一个新时间") });
+
     const later = confirmed({ type: "once", at: clock.now() + 5 * minute });
     clock.advance(5 * minute);
     hub.flowTriggers.tick();
@@ -126,6 +128,44 @@ describe("flow triggers", () => {
     hub.flowTriggers.tick();
     hub.flowTriggers.tick();
     expect(runs(flow)).toHaveLength(2);
+  });
+
+  it("keeps a paused flow paused through revisions that change its executor or its triggers", () => {
+    const cron = { type: "cron", cron: "0 9 * * *" } as const;
+    const revise = (executor: "worker" | "brain", ...triggers: FlowTrigger[]) => {
+      const base = definition(...triggers);
+      const next = { ...base, graph: { ...base.graph, nodes: base.graph.nodes.map((node) => node.kind === "agent" ? { ...node, executor } : node) } };
+      hub.flows.confirm(flow, hub.flows.propose(flow, next, "brain").revision);
+      return hub.flows.get(flow)!;
+    };
+    const flow = confirmed(cron);
+    hub.flowAction(flow, "pause");
+    expect(revise("brain", cron)).toMatchObject({ scheduled: true, triggers: [{ state: "paused", nextAt: null }] });
+    expect(revise("worker", cron)).toMatchObject({ scheduled: false, triggers: [{ state: "paused", nextAt: null }] });
+    expect(revise("brain", cron)).toMatchObject({ scheduled: true, triggers: [{ state: "paused" }] });
+    expect(revise("worker", { type: "manual" }).triggers).toEqual([]);
+    expect(revise("worker", cron)).toMatchObject({ triggers: [{ state: "paused" }] });
+    clock.advance(48 * 60 * minute);
+    hub.flowTriggers.tick();
+    hub.schedules.tick();
+    expect(runs(flow)).toEqual([]);
+    hub.flowAction(flow, "resume");
+    expect(hub.flows.get(flow)).toMatchObject({ triggers: [{ state: "active" }] });
+    expect(revise("brain", cron)).toMatchObject({ scheduled: true, triggers: [{ state: "active" }] });
+  });
+
+  it("reports a one-time trigger as missed only when it did not run before the pause", () => {
+    const once = { type: "once", at: clock.now() + minute } as const;
+    const cron = { type: "cron", cron: "0 9 * * *" } as const;
+    const flow = confirmed(once, cron);
+    clock.advance(minute);
+    hub.flowTriggers.tick();
+    expect(runs(flow)).toHaveLength(1);
+    hub.flowAction(flow, "pause");
+    hub.flows.confirm(flow, hub.flows.propose(flow, { ...definition(once, cron), title: "Renamed" }, "brain").revision);
+    hub.flowAction(flow, "resume");
+    expect(hub.flows.get(flow)?.triggers).toMatchObject([{ state: "completed" }, { state: "active" }]);
+    expect(hub.conversations.entries(hub.flows.topicOf(flow)).filter((entry) => "text" in entry && entry.text?.includes("请选一个新时间"))).toEqual([]);
   });
 
   it("refuses a step the brain runs unless it is a single scheduled step reporting to the topic", () => {

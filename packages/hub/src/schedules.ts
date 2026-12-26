@@ -108,7 +108,7 @@ export function createSchedules({ database, clock, conversations, tickets, chain
   const insertReceipt = connection.prepare("INSERT INTO work_request_receipts (source, key, id, body_hash, received_at) VALUES (?, ?, ?, ?, ?)");
   const anySchedule = connection.prepare("SELECT 1 FROM schedules WHERE id = ?");
   const insertSchedule = connection.prepare(`INSERT INTO schedules (id, topic, fields, state, next_at, confirmed_at, confirmed_by)
-    VALUES (?, ?, ?, 'active', ?, ?, ?)`);
+    VALUES (?, ?, ?, ?, ?, ?, ?)`);
   const updateSchedule = connection.prepare(`UPDATE schedules SET fields = ?, state = ?, next_at = ?, confirmed_at = ?, confirmed_by = ?, revision = revision + 1
     WHERE id = ?`);
   const changeState = connection.prepare("UPDATE schedules SET state = ?, next_at = ?, revision = revision + 1 WHERE id = ?");
@@ -207,24 +207,25 @@ export function createSchedules({ database, clock, conversations, tickets, chain
     return next;
   };
 
-  const apply = (id: string, fields: ScheduleFields, topic: string | null): void => {
+  const apply = (id: string, fields: ScheduleFields, topic: string | null, paused = false): void => {
     const next = validate(fields);
     const row = rowOf(id);
     if (row !== undefined) {
-      updateSchedule.run(JSON.stringify(fields), row.state === "paused" ? "paused" : "active", next, clock.now(), owner, id);
+      updateSchedule.run(JSON.stringify(fields), paused || row.state === "paused" ? "paused" : "active", next, clock.now(), owner, id);
       clearTrigger.run(id);
       return;
     }
     if (anySchedule.get(id) !== undefined) {
-      updateSchedule.run(JSON.stringify(fields), "active", next, clock.now(), owner, id);
+      updateSchedule.run(JSON.stringify(fields), paused ? "paused" : "active", next, clock.now(), owner, id);
       clearTrigger.run(id);
       return;
     }
     const destination = topic ?? storeTopic(database, clock.now(), fields.title, { repository: fields.repository ?? null });
-    insertSchedule.run(id, destination, JSON.stringify(fields), next, clock.now(), owner);
+    insertSchedule.run(id, destination, JSON.stringify(fields), paused ? "paused" : "active", next, clock.now(), owner);
   };
 
   const change = (id: string, action: ScheduleAction): void => {
+    let notice: string | undefined;
     transaction(() => {
       const row = rowOf(id);
       if (row === undefined) throw new ScheduleRefused("This schedule was deleted.");
@@ -236,10 +237,16 @@ export function createSchedules({ database, clock, conversations, tickets, chain
         changeState.run(row.next_at === null && "at" in recurrence ? "completed" : "paused", row.next_at, id);
         clearTrigger.run(id);
       } else if (action === "resume" && row.state === "paused") {
-        const { recurrence } = fieldsOf(row);
-        changeState.run("active", nextOccurrence(recurrence, clock.now(), timeZone), id);
+        const { recurrence, title } = fieldsOf(row);
+        const now = clock.now();
+        if ("at" in recurrence && recurrence.at <= now) {
+          changeState.run("completed", null, id);
+          notice = randomUUID();
+          conversations.writePromptNotice(notice, row.topic, text("schedule.notice.expired", { title }));
+        } else changeState.run("active", nextOccurrence(recurrence, now, timeZone), id);
       }
     });
+    if (notice !== undefined) conversations.publishPromptNotice(notice);
     changed();
   };
 
@@ -372,8 +379,8 @@ export function createSchedules({ database, clock, conversations, tickets, chain
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    apply: (id: string, fields: ScheduleFields, topic: string | null): void => {
-      apply(id, fields, topic);
+    apply: (id: string, fields: ScheduleFields, topic: string | null, paused = false): void => {
+      apply(id, fields, topic, paused);
     },
     remove: (id: string): void => {
       if (rowOf(id) === undefined) return;
