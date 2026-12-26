@@ -1,9 +1,9 @@
-import { type HistoryItem, openTicketStates, ticketReference, TopicBoardEntry, type TopicSeed, type TurnOutcome } from "@super-agent2/protocol";
+import { type HistoryItem, openTicketStates, seedBoardArchiveDays, ticketReference, TopicBoardEntry, type TopicSeed, type TurnOutcome } from "@super-agent2/protocol";
 import { z } from "zod";
 import type { HubDatabase } from "./database.js";
 import { historyLookupTools } from "./topic-tools.js";
 
-const BoardRow = TopicBoardEntry.extend({ revision: z.number().int() });
+const BoardRow = TopicBoardEntry.extend({ revision: z.number().int(), recent: z.number(), shell: z.number() });
 const SeedTicket = z.object({ code: z.string(), codeDate: z.string(), own: z.number(), state: z.string(), repository: z.string().nullable(), title: z.string() });
 const HistoryRow = z.object({ id: z.string(), conversation_id: z.string(), turn_id: z.string().nullable(), stream_seq: z.number(), kind: z.string() });
 const TurnId = z.object({ id: z.string() });
@@ -27,9 +27,15 @@ function itemText(item: HistoryItem): string {
 }
 
 export function createTopicContext({ connection }: HubDatabase, itemOf: (row: unknown) => HistoryItem, resolve: (topic: string) => string) {
+  // A shell is an archived topic with nothing to read, such as the one a handover leaves behind. Merged topics are empty by design.
   const selectBoard = connection.prepare(
-    `SELECT id, title, repository, topic_state AS state, board_status AS status, merged_into AS mergedInto, board_revision AS revision
-      FROM conversations WHERE machine_name IS NULL AND board_revision > ? ORDER BY board_revision`,
+    `SELECT id, title, repository, topic_state AS state, board_status AS status, merged_into AS mergedInto, board_revision AS revision,
+      topic_state = 'active' OR coalesce(archived_at, 0) >= ? AS recent,
+      topic_state = 'archived' AND merged_into IS NULL AND system = 0 AND code_system = 0
+        AND NOT EXISTS (SELECT 1 FROM tickets WHERE conversation_id = c.id)
+        AND NOT EXISTS (SELECT 1 FROM conversation_entries WHERE conversation_id = c.id
+          AND (kind IN ('owner', 'text', 'question', 'delivery') OR (kind = 'notice' AND json_extract(body, '$.source') IS NOT NULL))) AS shell
+      FROM conversations AS c WHERE machine_name IS NULL AND board_revision > ? ORDER BY board_revision`,
   );
   const selectTickets = connection.prepare(
     `SELECT code, code_date AS codeDate, conversation_id IS ? AS own, state, coalesce(repository, project) AS repository, title_en AS title FROM tickets
@@ -103,7 +109,19 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
     return { own: own === 1, line: `ticket ${ticketReference(ticket)} [${state}]${repository === null ? "" : ` ${repository}`} — ${title.replace(/\s+/gu, " ")}` };
   });
 
-  const seed = (topic: string, exclude: ReadonlySet<string>, continuing: boolean): TopicSeed => {
+  const boardRows = (since: number, archivedSince = 0) => selectBoard.all(archivedSince, since).map((row) => {
+    const { recent, shell, revision, ...entry } = BoardRow.parse(row);
+    return { entry, revision, recent: recent === 1, shell: shell === 1 };
+  });
+
+  const seedBoard = (now: number) => {
+    const rows = boardRows(0, now - seedBoardArchiveDays * 24 * 60 * 60 * 1000);
+    const listed = rows.filter(({ shell }) => !shell);
+    const entries = listed.filter(({ recent }) => recent).map(({ entry }) => entry);
+    return { entries, omitted: listed.length - entries.length, revision: rows.at(-1)?.revision };
+  };
+
+  const seed = (topic: string, exclude: ReadonlySet<string>, continuing: boolean, boardOmitted: number): TopicSeed => {
     const ids = selectTurns.all(topic, Number(continuing)).map((row) => TurnId.parse(row).id).reverse();
     const count = z.object({ count: z.number() }).parse(countTurns.get(topic, Number(continuing))).count;
     const olderTurns = count - ids.length;
@@ -130,6 +148,7 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
       olderTurns,
       turns: ids.length === 0 ? (loose.length === 0 ? [] : [loose]) : [...groups.values()],
       tickets: tickets(topic),
+      boardOmitted,
     };
   };
 
@@ -142,7 +161,12 @@ export function createTopicContext({ connection }: HubDatabase, itemOf: (row: un
   };
 
   return {
-    board: (since = 0) => selectBoard.all(since).map((row) => BoardRow.parse(row)),
+    board: () => boardRows(0).filter(({ shell }) => !shell).map(({ entry }) => entry),
+    boardChanges: (since: number) => {
+      const rows = boardRows(since);
+      return { entries: rows.map(({ entry }) => entry), omitted: 0, revision: rows.at(-1)?.revision };
+    },
+    seedBoard,
     finish: (topic: string, turn: string, outcome: TurnOutcome) => {
       const details = turnSummary(turn, outcome);
       saveTurnSummary.run(details.summary, turn);
