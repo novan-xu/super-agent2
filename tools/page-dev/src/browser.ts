@@ -209,7 +209,7 @@ async function checkQuestionDraft(page: Page, url: string, fixture: LayoutFixtur
   const id = await card.evaluate((element) => element.closest("[data-entry]")?.getAttribute("data-entry"));
   await card.getByRole("link").click();
   const selector = `.wb-question[data-card="question:${id}"]`;
-  await showBoardCard(page, selector);
+  await page.locator(selector).waitFor();
   await verify(page.locator(selector));
   await page.goto(board);
 }
