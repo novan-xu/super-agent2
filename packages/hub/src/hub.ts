@@ -305,8 +305,10 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     if (end !== "stopped" || flow === undefined && ticket.scheduleRun === undefined) return;
     const body = text("push.run.stopped", { reason: ticket.stopReason?.zh ?? text("notice.lightTaskStopped") });
     const topic = ticket.conversation === null ? undefined : conversations.get(ticket.conversation);
-    if (flow !== undefined) push.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, body, flow, ticket.id));
-    else if (topic !== undefined) push.notify("schedules", lightPayload(ticket, body, topicAddress(topic, `light-ended-${ticket.id}`)));
+    if (flow !== undefined) {
+      const notice = flowRuns.failureNotice(ticket.id);
+      push.notify("schedules", flowRunPayload(flows.get(flow)?.title ?? ticket.title.zh, notice === null ? body : `${notice}${body}`, flow, ticket.id));
+    } else if (topic !== undefined) push.notify("schedules", lightPayload(ticket, body, topicAddress(topic, `light-ended-${ticket.id}`)));
   };
   const tickets = createTicketService({
     database, clock, machines: () => runners.statuses(), work: ticketWork, topicChanged: (id) => conversations.announce(id), entryChanged: (id) => conversations.announceEntry(id),
