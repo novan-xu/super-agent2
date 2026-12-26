@@ -690,6 +690,9 @@ function arrangedText(outcome: ArrangeOutcome, reference: TicketService["referen
   if (outcome.joined.length > 0) {
     lines.push(`Closed as joined into other chains: ${outcome.joined.map((id) => `ticket ${reference(id) ?? "(unavailable)"}`).join(", ")}.`);
   }
+  if (outcome.deferred.length > 0) {
+    lines.push(`Moved to the next batch because of what they wait for: ${outcome.deferred.map((id) => `ticket ${reference(id) ?? "(unavailable)"}`).join(", ")}.`);
+  }
   if (outcome.chains.some(({ ticket }) => ticket.lane)) lines.push("Tell the owner in Chinese which batch each lane joined and report its start status.");
   if (outcome.chains.some(({ ticket }) => !ticket.lane)) lines.push(scheduled
     ? "State the defaults for each chain and arrange any deployment in this turn. The hub will start scheduled work when the turn completes."
