@@ -224,7 +224,7 @@ The repository rule is an instruction to the full-access program, not a filesyst
   Each text reply records the model reported by the program or, if absent, the requested model.
 - New topics start on 默认, which uses the brain's provider order and each provider's default model and effort.
   The environment supplies the initial defaults and the owner can change them in 设置 → 模型.
-  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after program maintenance.
+  The brain refreshes Claude Code and Codex choices from the programs at startup, hourly and after each program update check.
   It keeps the last successful list when a probe fails.
   The dsh list comes from configuration, as it does for workers.
 - Each topic has its own long-lived program session.
@@ -369,8 +369,11 @@ The repository rule is an instruction to the full-access program, not a filesyst
   The program still compacts its own context as it grows.
 
 The brain checks npm `latest` for Codex, Claude Code and dsh at startup and every six hours.
-It waits until all turns finish, queues new inputs, closes idle program processes and installs newer versions into a persistent volume.
-Each successful install is activated atomically; a failure leaves the previous program in place and is retried at the next check.
+The check and the install run in the background while topics start and answer turns.
+Each newer version is installed into its own folder on a persistent volume, and renaming one link activates it, so no turn waits for an update.
+A program that is already running keeps the folder it started from, and the next turn starts the new version.
+A failure leaves the previous program in place and is retried at the next check.
+The brain removes the folders that no link uses only when it starts, before any program runs.
 The image pins remain the minimum versions, including dsh's prerelease when npm latest is older.
 Topics resume their saved sessions through the hub.
 The brain container logs updates and failures.
