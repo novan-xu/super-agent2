@@ -615,11 +615,11 @@ export class PageController {
     return answer.ok;
   }
 
-  async interrupt(): Promise<void> {
-    if (this.opened === null) {
+  async interrupt(conversation: string | null = this.opened): Promise<void> {
+    if (conversation === null) {
       return;
     }
-    const answer = await this.options.api.interrupt(this.opened);
+    const answer = await this.options.api.interrupt(conversation);
     if (!answer.ok) {
       this.options.onFailure(answer.error);
     }

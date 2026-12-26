@@ -8,6 +8,7 @@ import { AppReopened, type DesktopApp, type DesktopApps, unnamedRelease } from "
 import type { Attendance } from "./attendance.js";
 import { type ProgramHistory, programHistoryFile } from "./program-history.js";
 import type { Prober } from "./programs.js";
+import { explain } from "./update-reason.js";
 
 const report: ProgramReport = { id: "codex", installed: true, path: "/bin/codex", version: "1.0.0", models: [], source: "program", problem: null };
 const temporary: string[] = [];
@@ -175,7 +176,7 @@ describe("program updates", () => {
     await updater.settled();
     expect(installed).toEqual(["claude"]);
     expect(updater.report().entries).toMatchObject([
-      { program: "codex", state: "failed", version: "1.0.0", reason: "npm ERR! network; the previous version was kept" },
+      { program: "codex", state: "failed", version: "1.0.0", reason: "npm ERR! network; the previous version was kept", reasonParts: [{ code: "previousKept" }, { raw: "npm ERR! network" }] },
       { program: "claude", state: "updated", version: "2.0.0" },
     ]);
   });
@@ -184,7 +185,7 @@ describe("program updates", () => {
     const app = (program: DesktopApp["program"], open: boolean, extra: Partial<DesktopApp> = {}): DesktopApp => ({
       program, name: program, version: "1.0", open, route: "fixture", location: `/apps/${program}`, executable: `/apps/${program}`, identity: program, source: { kind: "feed", url: "x" }, ...extra,
     });
-    let apps = [app("antigravity", false), app("claude", true), app("dsh", true), app("codex", false, { unsupported: "The Microsoft Store updates ChatGPT" })];
+    let apps = [app("antigravity", false), app("claude", true), app("dsh", true), app("codex", false, { unsupported: explain("storeUnconfirmed") })];
     const events: string[] = [];
     let refuses = true;
     const desktop: DesktopApps = {
@@ -216,7 +217,7 @@ describe("program updates", () => {
     expect(probes).toBe(1);
     const state = () => Object.fromEntries(updater.report().entries.map((entry) => [entry.program, [entry.state, entry.version, entry.reason]]));
     expect(state()).toEqual({
-      antigravity: ["updated", "1.1", null], claude: ["waiting", "1.0", null], dsh: ["waiting", "1.0", null], codex: ["unsupported", "1.0", "The Microsoft Store updates ChatGPT"],
+      antigravity: ["updated", "1.1", null], claude: ["waiting", "1.0", null], dsh: ["waiting", "1.0", null], codex: ["unsupported", "1.0", expect.stringContaining("No confirmed Microsoft Store product")],
     });
     updater.request("00000000-0000-4000-8000-000000000004", ["claude", "dsh"]);
     await updater.settled();
@@ -483,12 +484,12 @@ describe("program updates", () => {
   it("answers requests on Android with every program marked not updatable", async () => {
     const updater = createProgramUpdater({
       busy: () => 1, report: () => [report], changed: () => undefined, lock: () => { throw new Error("no lock"); }, log: () => undefined,
-      reprobe: async () => undefined, automatic: false, unsupported: "Android runners do not update programs",
+      reprobe: async () => undefined, automatic: false, unsupported: explain("android"),
       steps: { check: async () => { throw new Error("not called"); } },
     });
     updater.check();
     updater.request("00000000-0000-4000-8000-000000000005");
-    expect(updater.report()).toMatchObject({ state: "idle", finished: "00000000-0000-4000-8000-000000000005", entries: [{ state: "unsupported", reason: "Android runners do not update programs" }] });
+    expect(updater.report()).toMatchObject({ state: "idle", finished: "00000000-0000-4000-8000-000000000005", entries: [{ state: "unsupported", reason: "Android runners do not update programs; update them in Termux", reasonParts: [{ code: "android" }] }] });
   });
 
   it("compares dotted app versions of any length", () => {

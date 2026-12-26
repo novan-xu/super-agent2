@@ -53,7 +53,7 @@ export function RecentFiles({ items, open }: { readonly items: readonly Item[]; 
       <Icon name="doc" size={16} />
       <span>
         <strong className="ri-title ui-text-truncate">{file.name}</strong>
-        <span className="ri-meta"><span>{sizeOf(file.size)}</span><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time><span className="ui-text-truncate">{item.title ?? (item.device === "phone" ? t("transfer.phone") : t("transfer.desktop"))}</span></span>
+        <span className="ri-meta"><span>{sizeOf(file.size)}</span><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString("zh-CN")}</time><span className="ui-text-truncate">{item.title ?? (item.device === "phone" ? t("transfer.phone") : t("transfer.desktop"))}</span></span>
       </span>
     </a>
   </li>)}</ul>;
@@ -127,7 +127,7 @@ export function TransferView({ phone = false, headerAction }: { readonly phone?:
       <div className="stream-inner" role="log" aria-label={t("conversation.transfer")}>
       {more && items[0] !== undefined ? <button className="ui-button ui-button-variant-outline ui-button-size-sm stream-older" type="button" onClick={() => { const el = scroller.current; if (el !== null) { following.current = false; older.current = { height: el.scrollHeight, top: el.scrollTop }; } void load(items[0]?.seq); }}>{t("transfer.older")}</button> : null}
       {items.length === 0 ? <p className="rail-empty">{t("transfer.empty")}</p> : items.map((item) => <article className="msg msg--me" key={item.seq}>
-        <div className="msg-who"><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString()}</time>{item.title === undefined ? <span>{item.device === "phone" ? t("transfer.phone") : t("transfer.desktop")}</span> : <strong>{item.title}</strong>}
+        <div className="msg-who"><time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleString("zh-CN")}</time>{item.title === undefined ? <span>{item.device === "phone" ? t("transfer.phone") : t("transfer.desktop")}</span> : <strong>{item.title}</strong>}
           {item.text !== "" ? <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => void navigator.clipboard.writeText(item.text).catch(() => setError(t("transfer.copyFailed")))}>{t("transfer.copy")}</button> : null}
           <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => void remove(item.seq)}>{t("transfer.delete")}</button>
         </div>

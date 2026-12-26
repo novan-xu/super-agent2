@@ -3,6 +3,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ProgramReport } from "@super-agent2/protocol";
 import type { Prober } from "./programs.js";
+import { shortError, UpdateError } from "./update-reason.js";
 import { lt, valid } from "semver";
 
 async function standaloneCodex(executable: string, localBin: string, home: string, prober: Prober): Promise<boolean> {
@@ -65,7 +66,7 @@ export async function selfUpdateFor(program: ProgramReport, prober: Prober, home
           const output = await prober.capture(executable, ["--version"]);
           const version = /\b(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)/.exec(output)?.[1];
           if (version === undefined || valid(version) === null || lt(version, installed)) {
-            throw new Error(`vendor updater returned an invalid or older version: ${version ?? output}`);
+            throw new UpdateError("badVendorVersion", { version: version ?? shortError(output) });
           }
         } catch (error) {
           const replacement = join(dirname(executable), `.sa2-restore-${process.pid}-${Date.now()}`);

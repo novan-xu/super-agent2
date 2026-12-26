@@ -494,7 +494,7 @@ function RoutedPage({ address, controller, page, appearance, chooseAppearance, o
     [controller, conversationId, flowId, scope],
   );
   const previewStream = useCallback((request: StreamPreviewRequest, signal?: AbortSignal) => controller.previewStream(request, signal), [controller]);
-  const stop = useCallback(() => void controller.interrupt(), [controller]);
+  const stop = useCallback((conversation?: string) => void controller.interrupt(conversation), [controller]);
   const cardActions = useMemo(
     () => ({
       stop: (ticket: number) => controller.stopTicket(ticket),

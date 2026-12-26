@@ -898,7 +898,12 @@ it("shows usage totals, daily provider figures, and top topics", async () => {
     ? Response.json({ daily, topics: [{ topic: "topic-1", title: "Test topic", tokens: 158 }], seeds: [{ turn: "turn-1", at: 1, provider: "gpt", title: "Test topic", seed: { input: 42 } }] })
     : Response.json({}, { status: 404 })));
   window.history.replaceState(null, "", "/settings/usage");
+  const local = Date.prototype.toLocaleString;
+  vi.spyOn(Date.prototype, "toLocaleString").mockImplementation(function (this: Date, locales?: Intl.LocalesArgument, options?: Intl.DateTimeFormatOptions) {
+    return local.call(this, locales ?? "en-US", options);
+  });
   await act(async () => root.render(<App />));
+  expect(host.textContent).toContain(`gpt · ${local.call(new Date(1), "zh-CN")}`);
   const tables = host.querySelectorAll("table");
   expect(tables).toHaveLength(2);
   expect(tables[0]?.textContent).toContain("120");
@@ -1231,4 +1236,35 @@ it("opens a permanent machine row and blocks input while its runner is offline",
   expect(host.querySelector(".conv-main .topic-actions-button")).toBeNull();
   await publish({ ...machine, machine: { ...machine.machine!, retired: true } });
   expect(host.querySelector(".machine-row")).toBeNull();
+});
+
+const runningTurn = (topic: Conversation, state: "running" | "interrupted" = "running") => ({
+  id: `${topic.id}-turn`, conversation: topic.id, provider: "gpt" as const, model: "gpt", state, reason: null, startedAt: at, endedAt: state === "running" ? null : at,
+});
+
+it("stops one working topic of a combined stream and leaves the other running", async () => {
+  const requested: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+    if (path.endsWith("/interrupt")) requested.push(path);
+    return path === "/api/conversations?all=1" ? Response.json({ conversations: topics, repositories, brain: { linked: true } }) : Response.json({}, { status: 404 });
+  }));
+  await open("/code");
+  const watch = lastWatch();
+  if (watch.type !== "watch.stream") throw new Error("Missing conversation stream");
+  await act(async () => TestSocket.current.deliver({
+    type: "stream.page", subscription: watch.subscription, entries: [first, second], before: null,
+    turns: [runningTurn(topics[1]!), runningTurn(topics[2]!)],
+  }));
+  const stops = () => [...host.querySelectorAll<HTMLButtonElement>(".stream-working .stream-stop")];
+  const main = () => host.querySelector(".conv-main .composer-stop");
+  expect(stops().map((button) => button.getAttribute("aria-label"))).toEqual([
+    text("conversation.stopTopic", { topic: "Topic 1" }), text("conversation.stopTopic", { topic: "Topic 2" }),
+  ]);
+  expect(main()).toBeNull();
+  await act(async () => stops()[0]!.click());
+  expect(requested).toEqual(["/api/conversations/topic-1/interrupt"]);
+  await act(async () => TestSocket.current.deliver({ type: "turn", turn: runningTurn(topics[1]!, "interrupted") }));
+  expect(stops().map((button) => button.getAttribute("aria-label"))).toEqual([text("conversation.stopTopic", { topic: "Topic 2" })]);
+  await act(async () => host.querySelector<HTMLButtonElement>(".conv-main .composer-stop")!.click());
+  expect(requested).toEqual(["/api/conversations/topic-1/interrupt", "/api/conversations/topic-2/interrupt"]);
 });

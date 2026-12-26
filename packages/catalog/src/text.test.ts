@@ -4,7 +4,7 @@ import { text, type Value, type Values } from "./text.js";
 
 const keys = Object.keys(messages) as MessageKey[];
 
-const keptAsTheyAre = ["Super Agent", "OpenAI", "API", "USD", "hub", "GitHub", "Lark", "macOS", "Windows", "Android", "Claude Code", "Codex", "dsh", "Antigravity", "PR", "Woodpecker", "Cloudflare", "nas", "ChatGPT", "GPT", "Claude", "DeepSeek", "Apple", "Chrome", "Firefox", "Edge", "JSON", "Markdown", "CSV", "cron"];
+const keptAsTheyAre = ["Super Agent", "OpenAI", "API", "USD", "hub", "GitHub", "Lark", "macOS", "Windows", "Android", "Claude Code", "Codex", "dsh", "Antigravity", "PR", "Woodpecker", "Cloudflare", "nas", "ChatGPT", "GPT", "Claude", "DeepSeek", "Apple", "Chrome", "Firefox", "Edge", "JSON", "Markdown", "CSV", "cron", "Termux", "Harness", "Microsoft Store", "HTTP", "app-update.yml"];
 
 function withoutPlaceholders(value: string): string {
   return value.replace(/\{\w+\}/g, "");

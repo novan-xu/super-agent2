@@ -55,10 +55,10 @@ describe("desktop app detection", () => {
       ],
     }, () => dshuFeed);
     expect(apps.map((app) => [app.program, app.source.kind, app.unsupported])).toEqual([
-      ["antigravity", "none", expect.stringContaining("administrator")],
-      ["dsh", "none", "Unrecognised DeepSeek Harness build from Someone; update it from its own source"],
+      ["antigravity", "none", expect.objectContaining({ reason: expect.stringContaining("administrator") })],
+      ["dsh", "none", { reason: "Unrecognised DeepSeek Harness build from Someone; update it from its own source", reasonParts: [{ code: "unknownHarnessFrom", values: { publisher: "Someone" } }] }],
     ]);
-    expect(classifyWindows({ arp: [pc.arp[1]!] }, () => "https://example.com/")[0]?.unsupported).toContain("not the project's own");
+    expect(classifyWindows({ arp: [pc.arp[1]!] }, () => "https://example.com/")[0]?.unsupported?.reason).toContain("not the project's own");
     expect(classifyWindows({}, () => undefined)).toEqual([]);
   });
 
@@ -70,11 +70,11 @@ describe("desktop app detection", () => {
       ],
     }, () => undefined);
     expect(apps.map((app) => [app.name, app.source.kind, app.unsupported])).toEqual([
-      ["ChatGPT", "none", expect.stringContaining("No confirmed Microsoft Store product")],
-      ["Claude", "none", expect.stringContaining("updates itself")],
+      ["ChatGPT", "none", expect.objectContaining({ reason: expect.stringContaining("No confirmed Microsoft Store product") })],
+      ["Claude", "none", expect.objectContaining({ reason: expect.stringContaining("updates itself") })],
     ]);
     const squirrel = classifyWindows({ arp: [{ hive: "user", key: "AnthropicClaude", name: "Claude", version: "1.0.0", publisher: "Anthropic PBC", location: `${local}\\AnthropicClaude` }] }, () => undefined);
-    expect(squirrel.map((app) => [app.source.kind, app.unsupported])).toEqual([["none", expect.stringContaining("updates itself")]]);
+    expect(squirrel.map((app) => [app.source.kind, app.unsupported])).toEqual([["none", expect.objectContaining({ reason: expect.stringContaining("updates itself") })]]);
   });
 
   it("uses Homebrew only for casks it installed and the vendor updater otherwise on macOS", () => {

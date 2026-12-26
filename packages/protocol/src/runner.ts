@@ -95,6 +95,14 @@ export const AutomaticUpdates = z.object({
 });
 export type AutomaticUpdates = z.infer<typeof AutomaticUpdates>;
 
+export const programUpdateReasonCodes = ["android", "unrecognised", "unrecognisedHarness", "noInstalledVersion", "noRoute", "noVersion", "checkFailed", "previousKept", "didNotQuit", "selfUpdating", "storeUnconfirmed", "machineWide", "unknownHarness", "unknownHarnessFrom", "foreignFeed", "notReplaceable", "wrongTeam", "noTeam", "noArchitecture", "antigravityFeed", "harnessFeed", "noAppVersion", "claudeNeedsAdmin", "needsAdmin", "downloadHttp", "checksum", "restoreFailed", "restoreLost", "notOneApp", "differentApp", "unadvertisedVersion", "publisherChanged", "downloadSigner", "appChanged", "unreadableApp", "noFeedRelease", "unknownTeam", "signedBy", "signedByNobody", "unsigned", "feedHttp", "installerSigner", "brokenInstall", "appGone", "stillVersion", "otherPublisher", "windowsStatus", "storeSilent", "storeFailed", "storeStopped", "storeNotOffered", "claudeFeedHttp", "claudeFeedPackage", "unreadableDownload", "invalidSignature", "differentPackage", "notNewer", "installSilent", "installRefused", "unknownError", "noArchive", "badVendorVersion"] as const;
+export type ProgramUpdateReasonCode = (typeof programUpdateReasonCodes)[number];
+export const ProgramUpdateText = z.union([
+  z.object({ code: z.enum(programUpdateReasonCodes), values: z.record(z.string(), z.string().max(300)).optional() }),
+  z.object({ raw: z.string().max(300) }),
+]);
+export type ProgramUpdateText = z.infer<typeof ProgramUpdateText>;
+
 export const ProgramUpdateEntry = z.object({
   kind: ProgramUpdateKind,
   program: ProgramId,
@@ -103,6 +111,7 @@ export const ProgramUpdateEntry = z.object({
   available: z.string().max(100).nullable(),
   state: ProgramUpdateState,
   reason: z.string().max(500).nullable(),
+  reasonParts: z.array(ProgramUpdateText).max(4).optional().catch(undefined),
   route: z.string().max(100).nullable(),
   open: z.boolean().optional(),
   at: z.number().int().nonnegative().nullable(),

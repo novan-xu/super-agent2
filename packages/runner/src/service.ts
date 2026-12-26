@@ -28,6 +28,7 @@ import { MachineStorage } from "./storage.js";
 import { createLocalProjectReaches, type PathProbe, systemDeclaredReader, systemPathProbe } from "./local-projects.js";
 import { changeLocalProject, scaffoldLocalProject } from "./local-project-scaffold.js";
 import { createWorks, type WorkMessage, type Works, type WorksOptions } from "./works.js";
+import { explain } from "./update-reason.js";
 
 export interface RunnerServiceOptions {
   readonly checkSignIn?: boolean;
@@ -407,7 +408,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     settings: null,
     ...(attendance === undefined ? {} : { attendance }),
     history: programHistoryFile(join(files.home, "program-updates.json"), log),
-    ...(phone ? { unsupported: "Android runners do not update programs; update them in Termux" } : {}),
+    ...(phone ? { unsupported: explain("android") } : {}),
     now,
     busy: () => busy() + (chat.busy() || cleaning() || probing ? 1 : 0),
     report: () => programs,

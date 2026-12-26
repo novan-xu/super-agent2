@@ -237,6 +237,17 @@ function AutomaticUpdates({ settings, actions, now }: { readonly settings: Setti
   </SettingsSection>;
 }
 
+function reasonOf({ reason, reasonParts }: ProgramUpdateEntry): string | null {
+  if (reasonParts === undefined) return reason;
+  return reasonParts.reduceRight((detail, part) => "raw" in part ? part.raw : text(`machine.update.reason.${part.code}`, { ...part.values, detail } as never), "");
+}
+
+function routeOf(route: string): string {
+  if (route === "in-app updater") return text("machine.update.route.inApp");
+  const allUsers = " (all users)";
+  return route.endsWith(allUsers) ? text("machine.update.route.allUsers", { route: route.slice(0, -allUsers.length) }) : route;
+}
+
 function MachineUpdates({ machine, actions, now }: { readonly machine: MachineStatus; readonly actions: SettingsActions; readonly now: number }) {
   const updates = machine.report?.programUpdates;
   const outdated = machine.online && machine.report != null && updates === undefined;
@@ -259,8 +270,8 @@ function MachineUpdates({ machine, actions, now }: { readonly machine: MachineSt
             last === undefined ? null : [versionsOf(last), text(last.automatic ? "machine.update.by.automatic" : "machine.update.by.request"), momentOf(last.at, now)].join(" · "),
             last !== undefined && (entry.available === null || entry.available === entry.version || entry.state === "updated") ? null : entry.version === null ? null : entry.available !== null && entry.available !== entry.version && entry.state !== "updated"
               ? `${entry.version} · ${text("machine.update.available", { version: entry.available })}` : entry.version,
-            entry.route === null ? null : text("machine.update.route", { route: entry.route }),
-            entry.reason,
+            entry.route === null ? null : text("machine.update.route", { route: routeOf(entry.route) }),
+            reasonOf(entry),
           ].filter((part) => part !== null && part !== "");
           const confirm = entry.kind === "app" && entry.state === "waiting" && entry.open === true && reachable;
           return <SettingsRow key={`${entry.kind}:${entry.program}`} size="compact"

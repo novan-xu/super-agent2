@@ -67,7 +67,7 @@ function Seeds({ seeds, page }: { readonly seeds: readonly Seed[]; readonly page
   return <SettingsSection title={text("usage.seeds")}>
     {seeds.length === 0 ? <Caption>{text("usage.empty")}</Caption> : <ItemGroup>
       {seeds.map((seed, index) => <SettingsLinkRow key={`${seed.turn}-${index}`} link={page.at(seedDetail(seed, index))} label={text("settings.open", { name: seed.title || seed.turn })}
-        title={seed.title || seed.turn} description={`${seed.provider} · ${new Date(seed.at).toLocaleString()}`}
+        title={seed.title || seed.turn} description={`${seed.provider} · ${new Date(seed.at).toLocaleString("zh-CN")}`}
         value={<span className="settings-link-value num">{number(seedTotal(seed))}</span>} />)}
     </ItemGroup>}
   </SettingsSection>;
@@ -75,7 +75,7 @@ function Seeds({ seeds, page }: { readonly seeds: readonly Seed[]; readonly page
 
 function SeedDetail({ seed }: { readonly seed: Seed }) {
   useDetailTitle(seed.title || seed.turn);
-  return <SettingsSection title={`${seed.provider} · ${new Date(seed.at).toLocaleString()}`}>
+  return <SettingsSection title={`${seed.provider} · ${new Date(seed.at).toLocaleString("zh-CN")}`}>
     <ItemGroup>
       {seedParts.map((key) => <SettingsRow key={key} title={text(`usage.seed.${key}`)}><span className="settings-row-value num">{number(seed.seed[key] ?? null)}</span></SettingsRow>)}
     </ItemGroup>
