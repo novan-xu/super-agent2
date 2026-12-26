@@ -318,7 +318,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     database, clock, tickets, localProjects,
     topicFor: (project, name, turn) => turn?.conversation
       ?? conversations.create(`接管 ${name}`, false, { kind: "repository", repository: project }).id,
-    message: (ticket, body, from) => work?.message(ticket, body, from) ?? { ok: false },
+    message: (ticket, body, from, turn) => work?.message(ticket, body, from, [], turn) ?? { ok: false },
   });
   const adoptionService = adoptions;
   adoptionService.subscribe(() => {
@@ -405,8 +405,8 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     database, clock, flows, tickets, machines: () => runners.statuses(),
     history: (flow) => flowProposals?.history(flow) ?? "{}",
     modules: (definition) => moduleLibrary?.bundles(definition) ?? [],
-    message: (ticket, body) => {
-      const outcome = work?.message(ticket, body, "owner");
+    message: (ticket, body, turn) => {
+      const outcome = work?.message(ticket, body, "owner", [], turn);
       return outcome === undefined ? { ok: false, reason: "No worker can be reached." } : outcome.ok ? { ok: true } : { ok: false, reason: outcome.reason };
     },
   });

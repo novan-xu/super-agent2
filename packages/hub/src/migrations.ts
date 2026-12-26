@@ -2117,6 +2117,13 @@ export const migrations: readonly Migration[] = [
     `,
   },
   { version: 119, sql: "ALTER TABLE conversations ADD COLUMN brain_choice TEXT;" },
+  {
+    version: 120,
+    sql: `
+      CREATE TABLE notified_cards (key TEXT PRIMARY KEY) STRICT;
+      INSERT INTO notified_cards (key) VALUES ('');
+    `,
+  },
 ];
 
 function migrateSchedulesToFlows(connection: DatabaseSync): void {

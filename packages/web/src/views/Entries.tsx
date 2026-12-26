@@ -4,7 +4,7 @@ import { QuestionCard } from "./QuestionCard.js";
 import { UiScreenshots } from "./UiScreenshots.js";
 import { useFilePreview } from "../parts/FilePreview.js";
 import { kindOf, text } from "@super-agent2/catalog";
-import { type ConversationEntry, type DeliveryEntry, type NoticeEntry, type OwnerEntry, type TextEntry, type Turn } from "@super-agent2/protocol";
+import { type ConversationEntry, type DeliveryEntry, machineTurnReasons, type NoticeEntry, type OwnerEntry, type TextEntry, type TopicLink, type Turn } from "@super-agent2/protocol";
 import { cardAddress, pagePath, ticketAddress } from "../parts/app-path.js";
 import { memo, useState, type ReactNode } from "react";
 import { ticketFilePath } from "../hub/api.js";
@@ -189,12 +189,16 @@ function Notice({ entry, topic, action }: { readonly entry: NoticeEntry; readonl
       <div className="msg-text msg-plain">{entry.text}</div>
     </div>;
   }
+  const topicHref = (topicId: string, repository: string | undefined) => pagePath(repository === undefined
+    ? { view: "daily", conversation: topicId }
+    : { view: "code", repository, conversation: topicId });
+  const mergedLink = (link: TopicLink) => <a href={topicHref(link.topic, link.repository)}>{link.title}</a>;
   return (<>
     <div className={`sysline sysline--note${entry.ticket !== undefined && entry.start !== true ? " sysline--progress" : ""}`}>
       <Icon name="swap" />
-      {entry.destination === undefined ? <span>{entry.text}</span> : <a href={pagePath(entry.destinationRepository === undefined
-        ? { view: "daily", conversation: entry.destination }
-        : { view: "code", repository: entry.destinationRepository, conversation: entry.destination })}>{entry.text}</a>}
+      {entry.merged !== undefined ? <span>
+        {text("notice.topicsMergedLead")}{mergedLink(entry.merged.source)}{text("notice.topicsMergedInto")}{mergedLink(entry.merged.destination)}{text("notice.topicsMergedEnd")}
+      </span> : entry.destination === undefined ? <span>{entry.text}</span> : <a href={topicHref(entry.destination, entry.destinationRepository)}>{entry.text}</a>}
       {entry.ticket === undefined || entry.start !== true ? null : <a href={ticketAddress(entry.ticket)}>{text("notice.taskOpen")}</a>}
       {entry.ticket === undefined || entry.start !== true ? null : <a href={cardAddress(`start:${entry.ticket}`)}>{text("notice.taskStart")}</a>}
       {entry.text.startsWith(text("notice.newModelsPrefix")) ? <a href={pagePath({ view: "settings", section: "models" })}>{text("notice.newModelsLink")}</a> : null}
@@ -205,12 +209,24 @@ function Notice({ entry, topic, action }: { readonly entry: NoticeEntry; readonl
   </>);
 }
 
+const machineReasonKeys = new Map<string, "turn.reason.machineDisconnected" | "turn.reason.machineRevoked" | "turn.reason.hubRestarted" | "turn.reason.interrupted">([
+  [machineTurnReasons.disconnected, "turn.reason.machineDisconnected"],
+  [machineTurnReasons.revoked, "turn.reason.machineRevoked"],
+  [machineTurnReasons.hubRestarted, "turn.reason.hubRestarted"],
+  [machineTurnReasons.interrupted, "turn.reason.interrupted"],
+]);
+
+function reasonText(reason: string): string {
+  const key = machineReasonKeys.get(reason);
+  return key === undefined ? reason : text(key);
+}
+
 function Ended({ turn, topic }: { readonly turn: Turn; readonly topic?: ReactNode }) {
   return (
     <div className={turn.state === "failed" ? "sysline sysline--bad" : "sysline sysline--warn"}>
       <Icon name="alert" />
       <span>{text(`turn.state.${turn.state}`)}</span>
-      {turn.reason === null ? null : <span className="sysline-reason">{turn.reason}</span>}
+      {turn.reason === null ? null : <span className="sysline-reason">{reasonText(turn.reason)}</span>}
       {topic}
     </div>
   );
