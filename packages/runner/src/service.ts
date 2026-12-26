@@ -16,7 +16,7 @@ import { probePhones } from "./usb-phone.js";
 import { machineReport } from "./machine.js";
 import { createLoadSampler, loadChanged, loadSampleInterval } from "./machine-load.js";
 import { inspectPrograms, type Prober, programDefinitions, systemProber } from "./programs.js";
-import { createProbeLog, describeProbe, retryBaseMilliseconds, retryDelay, settlePrograms } from "./program-registry.js";
+import { createProbeLog, describeProbe, retryBaseMilliseconds, retryDelay, settlePrograms, signedInAgain, signedOutPrograms, signInRecheckMilliseconds } from "./program-registry.js";
 import { createProgramUpdater, systemProgramUpdateSteps, type ProgramUpdateSteps } from "./program-update.js";
 import { type Attendance, createAttendance } from "./attendance.js";
 import { createDesktopApps, type DesktopApps, systemAppSystem } from "./desktop-apps.js";
@@ -345,11 +345,13 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
       restart: options.restart ?? (() => undefined),
       log,
       now,
+      paused: onBattery,
     });
   }
   const prober = options.prober ?? systemProber({ platform, environment: options.environment, cwd: files.probe });
   const definitions = programDefinitions(config.models);
   let probing = false;
+  let starting = !onBattery();
   const checkSignIn = options.checkSignIn
     ? async (id: ProgramReport["id"], path: string, version: string | null) => {
       if (phone && (id === "dsh" || id === "antigravity")) return { signedIn: null, reason: "This program's sign-in check is disabled on Android" };
@@ -409,7 +411,7 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     history: programHistoryFile(join(files.home, "program-updates.json"), log),
     ...(phone ? { unsupported: "Android runners do not update programs; update them in Termux" } : {}),
     now,
-    busy: () => busy() + (chat.busy() || cleaning() || probing ? 1 : 0),
+    busy: () => busy() + (chat.busy() || cleaning() || probing || starting ? 1 : 0),
     report: () => programs,
     changed: () => {
       if (reportSoon) return;
@@ -454,10 +456,10 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     probeLog.write(`Could not list the programs: ${message}`);
     log(`Could not list the programs: ${message}`);
   };
-  const probed = onBattery() ? Promise.resolve() : probe("runner start").then(() => { programUpdater?.check(); void programUpdater?.detect(); }).catch((error: unknown) => {
+  const probed = onBattery() ? Promise.resolve() : probe("runner start").finally(() => { starting = false; }).then(() => { programUpdater?.check(); void programUpdater?.detect(); }).catch((error: unknown) => {
     failed(error);
     scheduleRetry(true);
-  });
+  }).then(() => programUpdater?.changed());
   backgroundProbe = (reason) => {
     if (closed) return;
     if (updatingPrograms || probing) {
@@ -480,12 +482,34 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
   };
   const timer = phone ? undefined : setInterval(() => backgroundProbe("periodic"), options.reprobeMilliseconds ?? programCheckHours * 60 * 60 * 1000);
   timer?.unref();
+  const recheckSignIns = () => {
+    if (closed || updatingPrograms || probing) return;
+    const signedOut = signedOutPrograms(programs);
+    if (signedOut.length === 0) return;
+    probing = true;
+    void (async () => {
+      const probes = await inspectPrograms(definitions.filter((definition) => signedOut.includes(definition.id)), prober, checkSignIn, now);
+      const recovered = signedInAgain(programs, probes);
+      if (closed || recovered.length === 0) return;
+      programs = programs.map((entry) => recovered.find((report) => report.id === entry.id) ?? entry);
+      const listed = recovered.map((report) => `${report.id} ${report.version ?? "?"}`).join(", ");
+      probeLog.write(`Sign-in recheck found signed in again: ${listed}`);
+      log(`Signed in again: ${listed}`);
+      link.update();
+    })().catch(failed).finally(() => {
+      probing = false;
+      flushPrograms();
+      programUpdater?.changed();
+    });
+  };
+  const signInTimer = phone ? undefined : setInterval(recheckSignIns, signInRecheckMilliseconds);
+  signInTimer?.unref();
   requestAllowance = ({ id, program }) => {
     if (phone || closed || updatingPrograms) return;
     const source = programs.find((entry) => entry.id === program);
     void readAllowance(prober, programs, now, program).then(async (reading) => {
       if (closed) return;
-      if (reading.problem && source?.path && source.signedIn && program !== "antigravity" && checkSignIn) {
+      if (reading.problem && source?.path && source.signedIn && program !== "antigravity" && checkSignIn && !updatingPrograms) {
         const account = await checkSignIn(program, source.path, source.version);
         if (account?.signedIn === false) reading.problem = "signed out";
       }
@@ -555,9 +579,11 @@ export async function startRunnerService(options: RunnerServiceOptions): Promise
     close: async () => {
       closed = true;
       ready = false;
+      updater?.close();
       applyLoadLimits(undefined);
       clearInterval(loadTimer);
       clearInterval(timer);
+      clearInterval(signInTimer);
       clearTimeout(retryTimer);
       clearInterval(storageTimer);
       folderWatches?.close();

@@ -1,7 +1,8 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Git } from "./git.js";
-import { Locks } from "./git.js";
+import { InterruptedError, Locks } from "./git.js";
 import type { Removals } from "./removals.js";
 import type { ArtifactFolder } from "./storage.js";
 
@@ -50,13 +51,34 @@ export const leftoverSuffix = "-unfinished";
 
 const locks = new Locks();
 
-export function withClone<T>(clone: string, body: () => Promise<T>): Promise<T> {
+export function withClone<T>(clone: string, body: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const key = process.platform === "win32" ? windowsPath(clone) : existsSync(clone) ? realpathSync(clone) : clone;
-  return locks.with(`checkout:${key}`, body);
+  return locks.with(`checkout:${key}`, body, signal);
 }
 
-export function withRepository<T>(repository: string, body: () => Promise<T>): Promise<T> {
-  return locks.with(`repository:${repository.toLowerCase()}`, body);
+export function withRepository<T>(repository: string, body: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  return locks.with(`repository:${repository.toLowerCase()}`, body, signal);
+}
+
+async function cloneInto(git: Git, args: readonly string[], cwd: string, clone: string): Promise<void> {
+  try {
+    await git.must(args, cwd);
+  } catch (error) {
+    if (error instanceof InterruptedError) await rm(clone, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function addWorktree(git: Git, paths: WorkPaths, args: readonly string[]): Promise<void> {
+  try {
+    await git.must(["worktree", "add", ...args], paths.clone);
+  } catch (error) {
+    if (error instanceof InterruptedError) {
+      await rm(paths.worktree, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => undefined);
+      await git.run(["worktree", "remove", "--force", "--force", paths.worktree], paths.clone).catch(() => undefined);
+    }
+    throw error;
+  }
 }
 
 export function githubRepository(url: string): string | undefined {
@@ -158,10 +180,10 @@ export async function pathsInProjects(
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
-      await git.must(["clone", "--origin", "origin", "--", url, clone], root);
+      await cloneInto(git, ["clone", "--origin", "origin", "--", url, clone], root, clone);
     }
     return sharedPaths(agent, clone, ticket, matchedByName === undefined ? paths : { ...paths, matchedByName });
-  });
+  }, git.signal);
 }
 
 export async function matchesOrigin(git: Git, checkout: string, url: string, repository: string | undefined): Promise<boolean> {
@@ -216,7 +238,7 @@ export async function prepareRepository(git: Git, url: string, repository: strin
   if (!existsSync(join(clone, ".git"))) {
     rmSync(clone, { recursive: true, force: true });
     mkdirSync(dirname(clone), { recursive: true });
-    await git.must(["clone", "--no-checkout", url, clone], dirname(clone));
+    await cloneInto(git, ["clone", "--no-checkout", url, clone], dirname(clone), clone);
   } else {
     await git.must(["fetch", "--prune", "origin"], clone);
   }
@@ -396,14 +418,14 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
     }
     mkdirSync(dirname(paths.worktree), { recursive: true });
     if (await exists(git, `refs/heads/${branch}`, paths.clone)) {
-      await git.must(["worktree", "add", paths.worktree, branch], paths.clone);
+      await addWorktree(git, paths, [paths.worktree, branch]);
       return { base, created: true, switched: false, from: branch, leftover: null };
     }
     if (await exists(git, `refs/remotes/${tracking}/${branch}`, paths.clone)) {
-      await git.must(["worktree", "add", paths.shared ? "--no-track" : "--track", "-b", branch, paths.worktree, `${tracking}/${branch}`], paths.clone);
+      await addWorktree(git, paths, [paths.shared ? "--no-track" : "--track", "-b", branch, paths.worktree, `${tracking}/${branch}`]);
       return { base, created: true, switched: false, from: `${tracking}/${branch}`, leftover: null };
     }
-    await git.must(["worktree", "add", "--no-track", "-b", branch, paths.worktree, `${tracking}/${base}`], paths.clone);
+    await addWorktree(git, paths, ["--no-track", "-b", branch, paths.worktree, `${tracking}/${base}`]);
     if (integrationBranch && mergeDefault) {
       const result = await git.run(["merge", "--no-edit", "--ff", `refs/remotes/${tracking}/${defaultBase}`], paths.worktree);
       if (result.code !== 0 && (await git.run(["rev-parse", "-q", "--verify", "MERGE_HEAD"], paths.worktree)).code !== 0) {
@@ -411,7 +433,7 @@ export async function prepareWorktree(git: Git, remote: RemoteUrl, repository: s
       }
     }
     return { base, created: true, switched: false, from: `${tracking}/${base}`, leftover: null };
-  });
+  }, git.signal);
 }
 
 export async function removeWorktree(git: Git, branch: string, paths: WorkPaths, removals: Removals, reused: (movedOn: boolean) => boolean): Promise<"removed" | "reused"> {

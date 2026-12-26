@@ -9,7 +9,7 @@ import type { Hub } from "./hub.js";
 import { createPushDevice, receivePush } from "./push-device.js";
 import { generateVapidKeys } from "./push.js";
 import { assertion, keySet, signingKey, type SigningKey, staticKeySource, TestClock, testConfig } from "./testing/access.js";
-import { requestBrainTool } from "./testing/brain-tools.js";
+import { attachBrain, requestBrainTool, startOwnerTurn } from "./testing/brain-tools.js";
 import { startTestHub } from "./testing/http.js";
 import { defaultTopicArchiveMilliseconds } from "./topic-corrections.js";
 
@@ -532,6 +532,32 @@ describe("flow runs", () => {
     expect(((await decided.json()) as { run: FlowRun }).run.approval).toMatchObject({ decision: "rejected", comment: "Make it warmer." });
     expect(sent.filter((message) => message.type === "work.message").map((message) => message.type === "work.message" ? message.text : "")).toEqual([`[flow-approval ${approval}] rejected: Make it warmer.`]);
     expect((await call("POST", `/api/flows/runs/${run.ticket}/approvals/${approval}`, { approved: true })).status).toBe(409);
+  });
+
+  it("takes the ticket lock for an approval the brain decides, refusing it until the turn has read the current ticket", async () => {
+    const flow = confirmedFlow();
+    const { sent, show } = connectRunner();
+    const run = await startRun(flow);
+    tickWork();
+    show(run.ticket, 1, { kind: "phase", phase: "started", detail: "started" });
+    show(run.ticket, 1, { kind: "flow.node", node: "review", state: "waiting" });
+    const approval = "00000000-0000-4000-8000-0000000000aa";
+    show(run.ticket, 1, { kind: "flow.approval", id: approval, node: "review", title: "Review", summary: "Read it.", images: [] });
+    const scope = await startOwnerTurn(hub, attachBrain(hub), call, "Approve the letter.");
+    const read = () => requestBrainTool(hub, "read_ticket", { ticket: run.reference }, scope);
+    const decide = () => requestBrainTool(hub, "flow_action", { action: "decide_approval", ownerRequested: true, ticket: run.ticket, approval, input: { approved: true } }, scope);
+    const messages = () => sent.filter((message) => message.type === "work.message");
+
+    expect(await decide()).toMatchObject({ isError: true, text: expect.stringContaining("Read ticket") });
+    expect(await read()).toMatchObject({ isError: false });
+    hub.database.connection.prepare("UPDATE tickets SET branch = ? WHERE id = ?").run("changed-elsewhere", run.ticket);
+    expect(await decide()).toMatchObject({ isError: true, text: expect.stringContaining("changed since") });
+    expect(messages()).toEqual([]);
+    expect(hub.database.connection.prepare("SELECT * FROM flow_approvals").all()).toEqual([]);
+    expect(await read()).toMatchObject({ isError: false });
+    expect(await decide()).toMatchObject({ isError: false });
+    expect(messages()).toHaveLength(1);
+    expect(hub.database.connection.prepare("SELECT ticket_id FROM ticket_locks WHERE turn_id = ?").all(scope.turn)).toEqual([{ ticket_id: run.ticket }]);
   });
 
   it("resumes a stopped run as a new run that carries the finished nodes and their artifacts", async () => {
