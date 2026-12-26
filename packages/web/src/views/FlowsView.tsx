@@ -26,8 +26,9 @@ import {
   type LocalProject,
   type MachineStatus,
 } from "@super-agent2/protocol";
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { type Answer, type FlowApi, flowApi } from "../hub/api.js";
+import { clearFlowDraft, loadFlowDraft, saveFlowDraft } from "../live/device-drafts.js";
 import { editFlow, editorOf, newNode } from "../live/flow-editor.js";
 import { Icon } from "../parts/icons.js";
 import { nodeChoices } from "../live/flow-palette.js";
@@ -183,6 +184,10 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const loadRequest = useRef(0);
   const layoutWrites = useRef(Promise.resolve());
   const [base, setBase] = useState<number | null>(null);
+  const [restored, setRestored] = useState(false);
+  useLayoutEffect(() => {
+    if (flow !== undefined && loadedFlow.current === flow && editor.dirty && base !== null) saveFlowDraft(flow, base, editor.draft);
+  }, [flow, editor.dirty, editor.draft, base]);
   const importer = useRef<HTMLInputElement>(null);
   const [triggersOnly, setTriggersOnly] = useState(initialFilter);
   const [deleting, setDeleting] = useState(false);
@@ -215,7 +220,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     return () => { live = false; window.clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, [api]);
 
-  const load = useCallback(async (id: string, force: boolean | "clean") => {
+  const load = useCallback(async (id: string, refreshClean: boolean) => {
     if (activeFlow.current !== id) return;
     const request = ++loadRequest.current;
     const answer = await api.flow(id, loadedFlow.current !== id);
@@ -231,10 +236,12 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     setDefinitions(map);
     const visible = found.revisions.findLast((item) => item.state !== "discarded" && item.state !== "superseded");
     const latest = map.get(visible?.revision ?? found.latestRevision);
-    if (latest !== undefined && (loadedFlow.current !== id || force === true || (force === "clean" && !editorRef.current.dirty))) {
-      dispatch({ type: "load", definition: latest });
+    if (latest !== undefined && (loadedFlow.current !== id || (refreshClean && !editorRef.current.dirty))) {
+      const draft = loadedFlow.current === id ? null : loadFlowDraft(id);
+      dispatch({ type: "load", definition: draft?.definition ?? latest, restored: draft !== null });
+      setRestored(draft !== null);
       loadedFlow.current = id;
-      setBase(found.latestRevision);
+      setBase(draft?.base ?? found.latestRevision);
     }
   }, [api]);
 
@@ -245,7 +252,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
 
   useEffect(() => {
     if (flowUpdate === undefined || flow === undefined) return;
-    void load(flow, "clean");
+    void load(flow, true);
   }, [flowUpdate]);
 
   useEffect(() => {
@@ -360,10 +367,12 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   const create = (template?: FlowDefinition) => run(() => createFlow(template));
   const save = () => detail === null ? undefined : run(async () => {
     const answer = await api.propose(detail.id, editor.draft, base ?? detail.latestRevision);
+    if (answer.ok) clearFlowDraft(detail.id, editor.draft);
     if (answer.ok && activeFlow.current === detail.id) {
+      setRestored(false);
       setBase(answer.value.revision);
       if (editorRef.current.draft === editor.draft) dispatch({ type: "load", definition: editor.draft });
-      await load(detail.id, "clean");
+      await load(detail.id, true);
     }
     return answer;
   });
@@ -465,6 +474,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     if (answer.ok) {
       setDeleting(false);
       if (action === "delete") {
+        clearFlowDraft(detail.id);
         setAllFlows((current) => current.filter((item) => item.id !== detail.id));
         selectFlow?.(null);
       } else {
@@ -556,7 +566,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             select={(next) => selectProject(next, flow)} /></div>}
           {detail === null ? null : <div className="flows-toolbar canvas-hud" role="group" aria-label={text("flows.toolbar")}>
             <div className="flows-actions">
-              {readOnly ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-save" disabled={busy || !editor.dirty} onClick={() => void save()}>{text(busy ? "flows.saving" : "flows.save")}</button>}
+              {readOnly ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-save" disabled={busy || !editor.dirty || newer} onClick={() => void save()}>{text(busy ? "flows.saving" : "flows.save")}</button>}
               {reviewable ? reviewButtons("flows-confirm", "flows-discard") : null}
               {detail.scheduled ? null : <button type="button" className="ui-button ui-button-variant-default ui-button-size-sm flows-run-start" disabled={busy || activeRun !== undefined || runnable === undefined || unknownProject}
                 title={activeRun ? text("flows.run.active", { reference: activeRun.reference }) : runnable === undefined ? text("flows.run.needsConfirm") : undefined}
@@ -572,7 +582,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
                 <button type="button" className={deleting ? "ui-button ui-button-variant-destructive ui-button-size-sm flows-delete-flow" : "ui-button ui-button-variant-outline ui-button-size-sm flows-delete-flow"} disabled={busy}
                   onClick={() => { if (deleting) void act("delete"); else setDeleting(true); }}>{text(deleting ? "flows.deleteConfirm" : "flows.delete")}</button>
                 <a className="ui-button ui-button-variant-outline ui-button-size-sm" href={api.exportHref(detail.id, detail.latestRevision)} download>{text("flows.export")}</a>
-                <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy} onClick={() => importer.current?.click()}>{text("flows.import")}</button>
+                <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm" disabled={busy || editor.dirty} onClick={() => importer.current?.click()}>{text("flows.import")}</button>
                 <input ref={importer} type="file" accept="application/json,.json" hidden onChange={(event) => {
                   const file = event.target.files?.[0];
                   event.target.value = "";
@@ -599,10 +609,19 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
             else setActivityOpen(true);
             if (activity.current) activity.current.scrollTop = 0;
           }}>{text(waitingApproval(activeRun) ? "flows.run.awaitingApproval" : "flows.run.active", { reference: activeRun.reference })}</button> : shownRun === undefined ? null : <span className="z-badge z-badge-variant-secondary">{text("flows.run.showing", { reference: shownRun.reference })}</span>}
-          {editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text("flows.unsaved")}</span> : null}
+          {editor.dirty ? <span className="z-badge z-badge-variant-warning-light">{text(restored ? "flows.restored" : "flows.unsaved")}</span> : null}
           {completion === "pending" ? null : <span className={problems.length === 0 ? "z-badge z-badge-variant-primary-light" : "z-badge z-badge-variant-destructive-light"}>{problems.length === 0 ? text("flows.valid") : text("flows.problems", { count: problems.length })}</span>}
           {message === null ? null : <span className="z-badge z-badge-variant-destructive-light flows-message">{message}</span>}
-          {newer ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-reload" onClick={() => { if (detail !== null) void load(detail.id, true); }}>{text("flows.newerRevision", { revision: detail.latestRevision })} · {text("flows.reload")}</button> : null}
+          {newer && base !== null ? <span className="z-badge z-badge-variant-warning-light">{text("flows.draftBase", { revision: base })}</span> : null}
+          {editor.dirty || newer ? <button type="button" className="ui-button ui-button-variant-outline ui-button-size-sm flows-reload" disabled={busy || !definitions.has(latest?.revision ?? detail.latestRevision)} onClick={() => {
+            const saved = definitions.get(latest?.revision ?? detail.latestRevision);
+            if (!saved) return;
+            clearFlowDraft(detail.id);
+            setRestored(false);
+            setBase(detail.latestRevision);
+            setMessage(null);
+            dispatch({ type: "load", definition: saved });
+          }}>{newer ? text("flows.newerRevision", { revision: detail.latestRevision }) + " · " : ""}{text(editor.dirty ? "flows.discardDraft" : "flows.reload")}</button> : null}
         </div>}
       </div>
       {detail === null ? <div className="flows-canvas-empty"><Icon name="flow" /><strong>{text(flows.length === 0 ? "flows.listEmpty" : "flows.canvasEmpty")}</strong><button type="button" className="ui-button ui-button-variant-default ui-button-size-default flows-empty-new" disabled={busy} onClick={() => void create()}>{text("flows.new")}</button>{message === null ? null : <span role="alert">{message}</span>}</div> : <>

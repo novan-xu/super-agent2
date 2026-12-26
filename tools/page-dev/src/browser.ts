@@ -169,6 +169,50 @@ async function renderFlowList(scope: Page | Locator): Promise<void> {
   await list.screenshot();
 }
 
+async function checkFlowDraft(page: Page): Promise<void> {
+  const field = page.locator('.flow-node[data-node="analyze"] textarea.flow-node-content');
+  const original = await field.inputValue();
+  const draft = original + " Include the weekly totals.";
+  await field.fill(draft);
+  await page.locator(".flows-item", { hasText: "苗床浇水提醒" }).click();
+  await field.waitFor({ state: "detached" });
+  await page.locator(".flows-item", { hasText: "温室巡检周报" }).click();
+  const restored = page.locator(".flows-status").getByText("已恢复未保存的草稿");
+  await restored.waitFor();
+  if (await field.inputValue() !== draft) throw new Error("Switching flows lost the draft");
+  await page.reload();
+  await restored.waitFor();
+  if (await field.inputValue() !== draft) throw new Error("Reloading lost the flow draft");
+  await page.locator(".flows-status").getByRole("button", { name: "放弃草稿" }).click();
+  await restored.waitFor({ state: "detached" });
+  if (await field.inputValue() !== original) throw new Error("Discard did not restore the saved flow");
+}
+
+async function checkQuestionDraft(page: Page, url: string, fixture: LayoutFixture): Promise<void> {
+  const board = page.url();
+  const conversation = url + pagePath({ view: "code", conversation: fixture.codeTopic });
+  await page.goto(conversation);
+  const card = page.locator(".stream .question-card").filter({ hasText: "下一步核对哪份记录？" });
+  const note = "Compare both weeks";
+  await card.getByRole("radio", { name: "归档记录" }).check();
+  await card.getByRole("textbox").fill(note);
+  await page.goto(url + pagePath({ view: "flows" }));
+  await page.locator(".flows-list").waitFor();
+  await page.goto(conversation);
+  const verify = async (target: Locator) => {
+    if (await target.getByRole("textbox").inputValue() !== note || !await target.getByRole("radio", { name: "归档记录" }).isChecked()) {
+      throw new Error("The question lost its note or selection");
+    }
+  };
+  await verify(card);
+  const id = await card.evaluate((element) => element.closest("[data-entry]")?.getAttribute("data-entry"));
+  await card.getByRole("link").click();
+  const selector = `.wb-question[data-card="question:${id}"]`;
+  await showBoardCard(page, selector);
+  await verify(page.locator(selector));
+  await page.goto(board);
+}
+
 async function checkFlowCanvas(page: Page): Promise<void> {
   const canvas = page.locator(".flows-board");
   const list = page.locator(".flows-list");
@@ -2505,6 +2549,7 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
     }
     if (mode.kind === "check" && name === "flows-canvas" && !phone) {
       await page.locator(".flow-hud-zoom output").waitFor();
+      await checkFlowDraft(page);
       await checkFlowCanvas(page);
       await checkConversationStream(page, page.locator(".flows-chat .stream"), width, false);
     }
@@ -2631,6 +2676,8 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
       }
     }
     if (mode.kind === "check" && name === "workbench-question" && issues.length === 0 && !phone) {
+      await checkQuestionDraft(page, url, fixture);
+      await showBoardCard(page, ".wb-question:has(.question-prompt-custom-input:only-child)");
       const workerQuestion = page.locator(".wb-question").filter({ hasText: "花园周报发给谁？" });
       await workerQuestion.getByRole("textbox").fill("养护小组");
       await workerQuestion.getByRole("button", { name: "提交" }).click();
@@ -2694,7 +2741,18 @@ async function visit(browser: Browser, url: string, fixture: LayoutFixture, name
         await page.mouse.move(head.x + head.width / 2 - 8, head.y + head.height / 2 + 2, { steps: 3 });
         await page.locator(".flow-snap-guide").first().waitFor({ state: "attached" });
       }
+      if (name === "workbench-question") {
+        const question = page.locator(".wb-question:visible").filter({ has: page.getByRole("radio") });
+        await question.getByRole("radio", { name: "归档记录" }).check();
+        await question.getByRole("textbox").fill("对比上周的灌溉记录");
+        await page.reload();
+        await showBoardCard(page, ".wb-question:has(input[type=radio])");
+      }
       if (name === "flows-canvas" && !phone) {
+        const field = page.locator('.flow-node[data-node="analyze"] textarea.flow-node-content');
+        await field.fill(await field.inputValue() + " 对比上周的记录。");
+        await page.reload();
+        await page.locator(".flows-status").getByText("已恢复未保存的草稿").waitFor();
         const table = page.locator(".stream .chat-message .msg-text table").first();
         await table.evaluate((element) => {
           const stream = element.closest(".stream")!;

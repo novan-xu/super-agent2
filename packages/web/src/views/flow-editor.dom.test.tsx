@@ -325,6 +325,16 @@ it("preserves a local edit made while a live revision is loading", async () => {
   expect(field.value).toBe("Also list changes.");
   expect(host.querySelector(".flows-status")?.textContent).toContain(text("flows.unsaved"));
   expect(host.querySelector(".flows-reload")?.textContent).toContain(text("flows.newerRevision", { revision: 2 }));
+  await act(async () => root.render(null));
+  await act(async () => root.render(<FlowsView {...props} />));
+  await settle();
+  expect(host.querySelector<HTMLTextAreaElement>("textarea.flow-node-content")?.value).toBe("Also list changes.");
+  expect(host.textContent).toContain(text("flows.restored"));
+  expect(host.textContent).toContain(text("flows.draftBase", { revision: 1 }));
+  expect(button(text("flows.save")).disabled).toBe(true);
+  await click(host.querySelector<HTMLButtonElement>(".flows-reload")!);
+  expect(host.querySelector<HTMLTextAreaElement>("textarea.flow-node-content")?.value).toBe("Plan.");
+  expect(host.textContent).not.toContain(text("flows.restored"));
 });
 
 it("shows a brain revision as pending with its changes highlighted until the owner discards it", async () => {

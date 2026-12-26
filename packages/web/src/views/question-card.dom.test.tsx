@@ -18,6 +18,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  localStorage.clear();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -71,7 +72,9 @@ describe("question cards", () => {
   it("dismisses without answering and keeps the prompts visible", async () => {
     const dismiss = vi.spyOn(hubApi, "dismissQuestion").mockResolvedValue({ ok: true, value: { ...card, answer: { kind: "dismissed", at: 2 } } });
     await act(async () => root.render(<QuestionCard entry={card} />));
+    await typeAnswer(host.querySelector(".question-prompt-custom-input")!, "Draft");
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="跳过这个问题"]')!.click());
+    expect(localStorage.length).toBe(0);
     expect(dismiss).toHaveBeenCalledWith(card.conversation, card.id);
     expect(host.textContent).toContain("选择范围");
     expect(host.querySelector('[role="status"]')?.textContent).toBe("你已跳过这个问题");
@@ -121,6 +124,7 @@ describe("question cards", () => {
     expect(host.querySelector("[data-entry=card] .topic-label")?.textContent).toContain("Topic");
     await submit();
     expect(answer).toHaveBeenCalledWith(card.conversation, card.id, [{ question: "first", options: ["a"], text: "" }, { question: "second", options: [], text: "" }]);
+    expect(localStorage.length).toBe(0);
     expect(host.querySelector("[data-entry=card]")).toBeNull();
     expect(host.querySelector(".day")).toBeNull();
   });
@@ -150,4 +154,15 @@ describe("question cards", () => {
     expect(withdrawn?.querySelector('[role="status"]')?.textContent).toBe("已撤回：范围已经确定");
     expect(withdrawn?.querySelector("input, button")).toBeNull();
   });
+});
+
+it("shares a draft between live cards and clears it on withdrawal", async () => {
+  await act(async () => root.render(<><QuestionCard entry={card} /><QuestionCard entry={card} board /></>));
+  await typeAnswer(host.querySelector(".question-prompt-custom-input")!, "  in progress  ");
+  await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+  expect(host.querySelector<HTMLInputElement>(".wb-question .question-prompt-custom-input")?.value).toBe("  in progress  ");
+  expect(host.querySelector<HTMLInputElement>('.wb-question input[type="checkbox"]')?.checked).toBe(true);
+  expect(localStorage.length).toBe(1);
+  await act(async () => root.render(<QuestionCard entry={{ ...card, answer: { kind: "withdrawn", reason: "Done", at: 2 } }} />));
+  expect(localStorage.length).toBe(0);
 });

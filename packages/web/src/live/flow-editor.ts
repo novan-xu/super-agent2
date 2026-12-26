@@ -26,7 +26,7 @@ export interface FlowEditor {
 }
 
 export type FlowEditAction =
-  | { readonly type: "load"; readonly definition: FlowDefinition }
+  | { readonly type: "load"; readonly definition: FlowDefinition; readonly restored?: boolean }
   | { readonly type: "add"; readonly kind: FlowPaletteKind; readonly title: string; readonly position?: FlowPosition }
   | { readonly type: "insert"; readonly node: FlowNode; readonly center: FlowPosition }
   | { readonly type: "drag"; readonly node: string; readonly position: FlowPosition }
@@ -206,7 +206,7 @@ export function editFlow(state: FlowEditor, action: FlowEditAction): FlowEditor 
   const { graph } = state.draft;
   switch (action.type) {
     case "load":
-      return editorOf(action.definition);
+      return { ...editorOf(action.definition), dirty: action.restored === true };
     case "add": {
       const id = uniqueId(graph, action.kind);
       const lowest = Math.max(0, ...[...layoutOf(graph).entries()].map(([node, position]) => position.y + nodeHeight(graph.nodes.find((item) => item.id === node)!)));
