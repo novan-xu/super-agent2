@@ -77,7 +77,9 @@ const flowDraft = z.object({
 
 export function loadFlowDraft(id: string) {
   const value = parse(read(draftKey("flow", id)));
-  return flowDraft.safeParse(value).success ? value as { base: number; definition: FlowDefinition } : null;
+  const result = flowDraft.safeParse(value);
+  if (!result.success && result.error.issues.some((issue) => issue.code !== "too_big" && issue.code !== "too_small" && issue.code !== "invalid_format")) return null;
+  return value as { base: number; definition: FlowDefinition };
 }
 
 export function saveFlowDraft(id: string, base: number, definition: FlowDefinition) {

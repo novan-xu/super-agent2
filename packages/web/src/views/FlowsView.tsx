@@ -27,6 +27,7 @@ import {
   type MachineStatus,
 } from "@super-agent2/protocol";
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { type Answer, type FlowApi, flowApi } from "../hub/api.js";
 import { clearFlowDraft, loadFlowDraft, saveFlowDraft } from "../live/device-drafts.js";
 import { editFlow, editorOf, newNode } from "../live/flow-editor.js";
@@ -188,6 +189,17 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
   useLayoutEffect(() => {
     if (flow !== undefined && loadedFlow.current === flow && editor.dirty && base !== null) saveFlowDraft(flow, base, editor.draft);
   }, [flow, editor.dirty, editor.draft, base]);
+  const canvas = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const finishField = () => {
+      const field = document.activeElement;
+      if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && canvas.current?.contains(field)) {
+        flushSync(() => field.blur());
+      }
+    };
+    window.addEventListener("pagehide", finishField);
+    return () => window.removeEventListener("pagehide", finishField);
+  }, []);
   const importer = useRef<HTMLInputElement>(null);
   const [triggersOnly, setTriggersOnly] = useState(initialFilter);
   const [deleting, setDeleting] = useState(false);
@@ -559,7 +571,7 @@ export function FlowsView({ projects, selected, localProjects, machines, flow, s
     <TopicPaneDivider controls={sideId} widthKey={`flows.chatWidth:${installation}`} remaining={{ before: listId, minimum: 320 }}
       property="--flow-chat-width" className="flows-chat-divider" defaultWidth={336} label={text("workbench.resizePanel")} />
     <FlowTabs flows={allFlows} selected={flow} select={pick} />
-    <section className="flows-pane flows-canvas" aria-label={text("flows.canvas")} onKeyDown={keys} tabIndex={-1}>
+    <section ref={canvas} className="flows-pane flows-canvas" aria-label={text("flows.canvas")} onKeyDown={keys} tabIndex={-1}>
       <div className="flows-overlay-top">
         <div className="flows-controls">
           {selectProject === undefined ? null : <div className="flows-project-hud canvas-hud"><ProjectSelect className="flows-project" projects={pickerProjects} selected={selected}

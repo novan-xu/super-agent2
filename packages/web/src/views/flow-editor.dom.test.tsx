@@ -4,6 +4,7 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Answer, FlowApi } from "../hub/api.js";
+import { loadFlowDraft } from "../live/device-drafts.js";
 import { FlowsView } from "./FlowsView.js";
 import type { ProjectItem } from "./ProjectTabs.js";
 
@@ -264,7 +265,9 @@ it("builds a flow with every kind of node, shows and fixes its problems, saves a
   expect(agent.querySelectorAll(".flow-ports--input .flow-port")).toHaveLength(1);
   expect(agent.querySelectorAll(".flow-ports--output .flow-port")).toHaveLength(2);
 
+  expect(loadFlowDraft(id)?.base).toBe(1);
   await click(button(text("flows.save")));
+  expect(loadFlowDraft(id)).toBeNull();
   expect(fake.calls.at(-1)).toBe("propose 1");
   expect(fake.revisions).toHaveLength(2);
   expect(host.textContent).not.toContain(text("flows.unsaved"));
@@ -924,4 +927,18 @@ it("opts a single flow into sync and shows an offline request from the list", as
   const status = host.querySelector('.flows-sync-bar [role="status"]')?.textContent;
   expect(status).toContain(text("flows.sync.queued"));
   expect(status).toContain(text("flows.sync.offline", { peer: "NAS" }));
+});
+
+it("commits a focused workstream field to the draft on page hide", async () => {
+  const fake = fakeApi();
+  await fake.api.create("local:rhino", { title: "Flow", graph: { nodes: [], edges: [] } });
+  await act(async () => root.render(<FlowsView projects={projects} selected="local:rhino" localProjects={[]} machines={[]} flow={id} api={fake.api} />));
+  await settle();
+  const field = host.querySelector<HTMLInputElement>('[name="flow-workstream"]')!;
+  await act(async () => {
+    field.focus();
+    field.value = "weekly";
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  expect(loadFlowDraft(id)?.definition.workstream).toBe("weekly");
 });
