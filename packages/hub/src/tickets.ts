@@ -692,7 +692,8 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
     WHERE w.ticket_id = ? ORDER BY w.waits_for`);
   const selectStartBlock = connection.prepare("SELECT value FROM hub_settings WHERE key = ?");
   const selectClosing = connection.prepare("SELECT code, last_lane AS lastLane FROM batches WHERE closing_ticket = ?");
-  const selectLane = connection.prepare(`SELECT l.batch, l.late, l.previous_base, l.merged_sha, c.state IS 'merged' AS batch_merged
+  const selectLane = connection.prepare(`SELECT l.batch, l.late, l.previous_base, l.merged_sha, c.state IS 'merged' AS batch_merged,
+    (SELECT count(*) FROM batches earlier WHERE earlier.repository = b.repository AND (earlier.created_at, earlier.rowid) <= (b.created_at, b.rowid)) AS number
     FROM batch_lanes l JOIN batches b ON b.code = l.batch LEFT JOIN tickets c ON c.id = b.closing_ticket WHERE l.ticket_id = ?`);
   const batchFollowers = connection.prepare(`SELECT DISTINCT w.ticket_id FROM batch_lanes l JOIN ticket_waits w ON w.waits_for = l.ticket_id
     JOIN tickets t ON t.id = w.ticket_id WHERE l.batch = ? AND w.waived_at IS NULL AND t.state IN ('pending','waiting')`);
@@ -844,7 +845,7 @@ export function createTicketService(options: TicketServiceOptions): TicketServic
       id: value.id,
       closingBatch: selectClosing.get(value.id),
       ...(lane === undefined ? {} : { lane: {
-        batch: lane["batch"], batchMerged: lane["batch_merged"] === 1, late: lane["late"] === 1,
+        batch: lane["batch"], number: lane["number"], batchMerged: lane["batch_merged"] === 1, late: lane["late"] === 1,
         previousBase: lane["previous_base"] ?? undefined, merged: lane["merged_sha"] ?? undefined,
       } }),
       code: value.code,

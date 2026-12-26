@@ -34,6 +34,7 @@ export interface TicketActions {
   review(ticket: number, decision: number, review: DecisionReview): Promise<boolean>;
   decideAdoption(ticket: number, plan: string, decision: AdoptionDecision): Promise<boolean>;
   reassignOptions(ticket: number): Promise<ReassignOptions | undefined>;
+  retry(ticket: number): void;
   loadOlder(): void;
 }
 
@@ -903,6 +904,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
     [actions, ticket],
   );
 
+  const retry = detail?.failed !== true ? null : (
+    <button className="ui-button ui-button-variant-outline ui-button-size-sm" type="button" onClick={() => actions.retry(detail.id)}>
+      {text("read.retry")}
+    </button>
+  );
+
   const backLink = popup ? null : (
     <a className="back" href={backHref} onClick={(event) => followLink(event, back)}>
       <Icon name="back" />
@@ -918,7 +925,17 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
           <div className="empty">
             <strong>{text("ticket.missing")}</strong>
           </div>
-        ) : null}
+        ) : retry === null ? (
+          <div className="empty" role="status">
+            <strong>{text("read.loading")}</strong>
+          </div>
+        ) : (
+          <div className="empty" role="alert">
+            <Icon name="alert" />
+            <strong>{text("read.failed")}</strong>
+            {retry}
+          </div>
+        )}
       </div>
     );
   }
@@ -958,6 +975,12 @@ export function TicketView({ detail, known, actions, origin, popup = false, back
       <div className="detail">
         <div className="detail-main">
           <HoldPlace before={detail.before} measure={holdPlace} />
+          {retry === null ? null : (
+            <div className="reason ticket-unread" role="alert">
+              <strong>{text("read.failed")}</strong>
+              {retry}
+            </div>
+          )}
           <Decisions ticket={ticket} review={actions.review} />
           <UiScreenshots reports={ticket.pullRequests.flatMap((pull) => pull.screenshots === undefined || pull.state === "closed" ? [] :
             [{ ticket: ticket.id, pullRequest: pull.number, images: pull.screenshots.images }])} />

@@ -653,6 +653,15 @@ export class PageController {
     });
   }
 
+  retryTicket(ticket: number): Promise<void> {
+    if (ticket !== this.openedTicket) {
+      return Promise.resolve();
+    }
+    const detail = this.store.getState().detail;
+    this.store.dispatch({ type: "ticket.retry", ticket });
+    return detail?.paged === true || detail?.paging === "loading" ? this.readTicket(ticket) : this.loadTicket(ticket);
+  }
+
   private async loadTicket(ticket: number): Promise<void> {
     await Promise.all([this.readTicket(ticket), this.openWork(ticket)]);
   }
@@ -722,8 +731,8 @@ export class PageController {
     }
     if (detail.ok) {
       if (!isUnchanged(detail.value)) this.store.dispatch({ type: "ticket.detail", detail: detail.value });
-    } else if (detail.error === "not_found") {
-      this.store.dispatch({ type: "ticket.missing", ticket });
+    } else {
+      this.store.dispatch({ type: detail.error === "not_found" ? "ticket.missing" : "ticket.failed", ticket });
     }
   }
 
